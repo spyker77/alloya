@@ -76,6 +76,7 @@ from src.handlers.call_helpers.telephony.events import (
     TelephonyStreamStarted,
     TelephonyStreamStopped,
 )
+from src.handlers.call_helpers.telephony.livekit_bridge import WS_CLOSE_CALLER_LEFT
 from src.handlers.call_helpers.tool_runner import ToolCallRunner
 from src.handlers.call_helpers.tools import CallToolsExecutor
 from src.handlers.call_helpers.turn_engine import (
@@ -217,7 +218,6 @@ class CallWebSocketHandler(ControlPlaneMixin):
             await self.unregister_whisper_listener()
             if self.state.call_end_time is None:
                 self.state.call_end_time = utcnow()
-            await self.tool_runner.drain()
             await self.finalize_call_once()
             self.tasks.cancel_all()
             self._cancel_pending_control()
@@ -272,12 +272,15 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 open_turn = own_last if message.turn is TurnPlacementEnum.OPEN_TURN else None
             if open_turn is not None:
                 open_turn.content = message.content
-                async with db_context() as db:
-                    await db.execute(
-                        update(Message).where(Message.id == open_turn.id).values(content=message.content),
-                        execution_options={"synchronize_session": False},
-                    )
-                    await db.commit()
+                try:
+                    async with db_context() as db:
+                        await db.execute(
+                            update(Message).where(Message.id == open_turn.id).values(content=message.content),
+                            execution_options={"synchronize_session": False},
+                        )
+                        await db.commit()
+                except Exception:
+                    logger.exception(f"Call {self.call_id} - transcript row not persisted; the call continues")
                 await self._publish_live_transcript(open_turn, replaces_open_turn=True)
                 return True
 
@@ -295,9 +298,12 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
         self.state.messages.append(new_message)
 
-        async with db_context() as db:
-            db.add(new_message)
-            await db.commit()
+        try:
+            async with db_context() as db:
+                db.add(new_message)
+                await db.commit()
+        except Exception:
+            logger.exception(f"Call {self.call_id} - transcript row not persisted; the call continues")
 
         await self._publish_live_transcript(new_message, replaces_open_turn=False)
         return True
@@ -366,7 +372,10 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
     async def receive_from_caller(self) -> None:
         try:
-            async for message in self.websocket.iter_text():
+            while True:
+                # NOT iter_text(): Starlette swallows WebSocketDisconnect there, making the except
+                # below dead code — the call then lives on until the silence monitor.
+                message = await self.websocket.receive_text()
                 event = self.telephony.parse_event(message)
                 if event is None:
                     continue
@@ -383,8 +392,15 @@ class CallWebSocketHandler(ControlPlaneMixin):
                     case TelephonyDTMFReceived():
                         await self._handle_dtmf_event(event)
 
-        except WebSocketDisconnect:
-            logger.info(f"Client disconnected for call {self.call_id}")
+        except WebSocketDisconnect as disconnect:
+            if disconnect.code != WS_CLOSE_CALLER_LEFT:
+                self.hangup_state.media_lost = True
+                if self.hangup_state.own_teardown or self.state.finalized:
+                    logger.info(f"Media stream closed after our own teardown for call {self.call_id}")
+                else:
+                    logger.warning(f"Media leg lost for call {self.call_id} (code {disconnect.code})")
+            else:
+                logger.info(f"Client disconnected for call {self.call_id}")
             self.state.call_end_time = utcnow()
             await self.finalize_call_once()
         except Exception:
@@ -844,7 +860,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             return
         logger.info(f"Call {self.call_id} - *** CONTROL ESCALATE -> operator ***")
         await self.lifecycle_manager.drain_playback()
-        await self.tools_executor.execute_transfer(phone)
+        await self.tools_executor.execute_transfer(phone, tool_call_id=None)
 
     @property
     def _cp_caller_number(self) -> str | None:
@@ -929,6 +945,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             return
         if cut.audio_end_ms == 0 and not self.turn.audio_forwarded:
             await self._send_zero_truncate(cut.item_id)
+            await self._clear_carrier_queue()
             return
         await self._truncate_and_clear(cut.item_id)
 
@@ -1092,6 +1109,10 @@ class CallWebSocketHandler(ControlPlaneMixin):
         if self.state.finalized:
             return
 
+        await self.tool_runner.drain()
+        if self.state.finalized:  # drain awaits, and a concurrent path may have finalized meanwhile
+            return
+
         self.state.finalized = True
         self.tasks.cancel_all()
 
@@ -1158,6 +1179,8 @@ class CallWebSocketHandler(ControlPlaneMixin):
             return EndCallReasonEnum.ASSISTANT_REQUEST
         if duration >= (LIMITS.MAX_CALL_LENGTH - 1):
             return EndCallReasonEnum.MAX_DURATION_REACHED
+        if self.hangup_state.media_lost:
+            return EndCallReasonEnum.MEDIA_LOST
         return EndCallReasonEnum.USER_HANGUP
 
     def _update_call_record(self, end_call_reason: EndCallReasonEnum) -> None:
@@ -1219,11 +1242,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
         analysis = None
         try:
-            analysis = await analyze_post_call(
-                messages,
-                end_call_reason.value if end_call_reason else None,
-                system_prompt=self.system_message,
-            )
+            analysis = await analyze_post_call(messages, end_call_reason, system_prompt=self.system_message)
             self.call.outcome = analysis.outcome
             self.call.outcome_summary = analysis.outcome_summary
             self.call.outcome_extracted_data = analysis.extracted_data

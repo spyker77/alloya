@@ -3,7 +3,7 @@ from datetime import timedelta
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy import String, cast, distinct, func, select, update
+from sqlalchemy import Column, String, cast, distinct, func, select, update
 
 from src.config import CONFIG
 from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSyncReasonEnum
@@ -80,24 +80,41 @@ async def cleanup_stale_call_sessions_task() -> dict[str, Any]:
             return {"status": "error", "message": str(e)}
 
 
-@broker.task(schedule=[{"cron": "20 3 * * *"}])  # nightly
+ENUM_COLUMN_FLOOR = 59
+
+
+def enum_columns() -> list[tuple[str, Column]]:
+    return [
+        (table.name, column)
+        for table in Call.registry.metadata.tables.values()
+        for column in table.columns
+        if isinstance(column.type, sa.Enum) and column.type.enum_class is not None
+    ]
+
+
+@broker.task(schedule=[{"cron": "20 3 * * *"}])
 async def validate_enum_storage_task() -> dict[str, Any]:
+    columns = enum_columns()
+    if len(columns) < ENUM_COLUMN_FLOOR:
+        logger.error(f"Enum storage sweep REFUSED a verdict: saw {len(columns)} columns, expected {ENUM_COLUMN_FLOOR}+")
+        return {"invalid_enum_values": [], "scanned_columns": len(columns), "verdict": "refused"}
     invalid: list[str] = []
-    async with db_context() as db:
-        for table in Call.registry.metadata.tables.values():
-            for column in table.columns:
-                if not isinstance(column.type, sa.Enum) or column.type.enum_class is None:
-                    continue
+    try:
+        async with db_context() as db:
+            for table_name, column in columns:
                 raw = cast(column, String)
                 stored = (await db.execute(select(distinct(raw)).where(column.isnot(None)))).scalars().all()
                 for value in stored:
-                    if value in column.type._object_lookup:
+                    if value in column.type.enums:
                         continue
                     count = (await db.execute(select(func.count()).where(raw == value))).scalar_one()
-                    finding = f"{table.name}.{column.name}={value!r} ({count} rows)"
+                    finding = f"{table_name}.{column.name}={value!r} ({count} rows)"
                     invalid.append(finding)
                     logger.error(f"Invalid enum storage breaks reads of the whole table: {finding}")
-    return {"invalid_enum_values": invalid}
+    except Exception as e:
+        logger.exception("Enum storage sweep failed")
+        return {"status": "error", "message": str(e)}
+    return {"invalid_enum_values": invalid, "scanned_columns": len(columns), "verdict": "checked"}
 
 
 @broker.task(schedule=[{"cron": "*/5 * * * *"}])  # every 5 minutes

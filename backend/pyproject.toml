@@ -93,6 +93,7 @@ markers = [
     "concurrency: e2e load probe firing CALL_CONCURRENCY simultaneous inbound calls to find where the media edge sheds them; run via `make e2e-concurrency`",
     "recording: e2e subset that makes a full ~31s recording call; runs on its OWN stack via `make e2e-recording` so it never contends with the trunk canary",
     "transfer: e2e subset probing LiveKit teardown semantics on a transferred SIP leg; run via `make e2e-transfer`",
+    "medialoss: e2e subset tearing the media bridge out from under a live caller to prove the call is recorded as MEDIA_LOST, not as a hangup; run via `make e2e-medialoss`",
     "escalate: e2e subset driving a REAL inbound call through an escalate to a human; run via `make e2e-escalate`",
     "reroute: e2e subset driving a TWO-turn caller tape to prove a waiting caller is not routed twice; run via `make e2e-reroute`",
     "write: e2e subset driving scripted write tool calls into a fake vendor over real TLS, to prove the ledger/cap/read-back guards; run via `make e2e-write`",

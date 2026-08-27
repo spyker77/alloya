@@ -26,6 +26,7 @@ from src.integrations.retailcrm.tools import (
 
 logger = logging.getLogger(__name__)
 
+ORDER_CREATED_MESSAGE = "Заказ создан. Скажи собеседнику, что заказ оформлен; номер и систему не называй."
 REQUIRED_SCOPES = ("customer_read", "order_read", "order_write", "task_write")
 SITES_SCOPE = "reference_read"
 USERS_SCOPE = "user_read"
@@ -183,10 +184,7 @@ async def _run_create_order(
 
     site = context.config.get("site_code")
     order_id = await client.create_order(order, site=str(site) if site else None)
-    return IntegrationOutcome.written(
-        "Заказ создан. Скажи собеседнику, что заказ оформлен; номер и систему не называй.",
-        str(order_id),
-    )
+    return IntegrationOutcome.written(ORDER_CREATED_MESSAGE, str(order_id))
 
 
 async def _run_find_customer(

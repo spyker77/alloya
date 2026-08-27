@@ -35,6 +35,12 @@ make frontend-build      # production frontend build
 make frontend-generate   # regenerate openapi-ts SDK from frontend/openapi.json
 ```
 
+Every compose-backed target (`backend-test`, every `e2e-*`) tears its stack down from a shell `trap`, so a
+Ctrl-C or a timeout cleans up too — a plain sequential teardown is skipped when the shell is killed, and the
+stack then sits for hours holding ports and disk. A `kill -9` cannot run a trap; `make e2e-clean` removes any
+stack orphaned that way.
+
+
 `make backend-lint` is more than ruff. After `ruff format --check` and `ruff check` it runs four repo guards, each of
 which fails the target on its own:
 

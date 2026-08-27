@@ -10793,6 +10793,7 @@
           "busy",
           "assistant_request",
           "heartbeat_timeout",
+          "media_lost",
           "unknown"
         ],
         "title": "EndCallReasonEnum"

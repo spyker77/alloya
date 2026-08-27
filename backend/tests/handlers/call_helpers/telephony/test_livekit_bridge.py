@@ -55,3 +55,9 @@ def test_build_inbound_request_unsigned_when_secret_unset(monkeypatch):
     _, headers = lb.build_inbound_request("+7999", "+7495", "r")
     assert SIGNATURE_HEADER not in headers
     assert TIMESTAMP_HEADER not in headers
+
+
+def test_only_the_caller_leaving_closes_the_media_stream_cleanly():
+    assert lb.bridge_close_code(clean_end=True) == lb.WS_CLOSE_CALLER_LEFT
+    assert lb.bridge_close_code(clean_end=False) == lb.WS_CLOSE_MEDIA_LOST
+    assert lb.WS_CLOSE_CALLER_LEFT != lb.WS_CLOSE_MEDIA_LOST

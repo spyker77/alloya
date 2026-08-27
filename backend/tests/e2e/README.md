@@ -26,6 +26,8 @@ Regenerate this table from the Makefile's `##` help text when targets change.
 | `make e2e-handoff` | Team-handoff e2e: caller routing intent → fake classifier ROUTE → real mid-call swap |
 | `make e2e-kb-grounding` | KB answer quality on the TELEPHONY leg against REAL Yandex (real spend): paired telephony-vs-web, same assistant, same window. The only check that the web-leg KB numbers transfer to a real SIP call |
 | `make e2e-live` | Live-event conformance: a REAL inbound call watched on the dashboard socket — proves Мониторинг is fed |
+| `make e2e-matrix` | Every fake-stack suite above, sequentially |
+| `make e2e-medialoss` | Media-loss e2e: the bridge is torn out from under a live caller; the call must record MEDIA_LOST, and a real hangup must NOT |
 | `make e2e-playback` | Playback-clock e2e: a LONG answer must not trip the idle check-in while the carrier is still playing it |
 | `make e2e-recording` | Recording e2e on its OWN stack: full ~31s call → mp3 → MinIO → billed duration |
 | `make e2e-reroute` | Two-turn caller tape: routes once, then a waiting caller must NOT be routed again |

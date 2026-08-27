@@ -13,6 +13,7 @@ from tests.e2e.fake_vendor import HANG_FIRST_NAME, INTROSPECTION_PORT, RECEIVED_
 from tests.e2e.fake_yandex import ORDER_TURNS
 
 from src.enums.telephony import SpeakerEnum
+from src.handlers.call_helpers.messages import TOOL_RESULT_PREVIEW_LIMIT
 from src.handlers.call_helpers.readback import READBACK_REQUIRED_MESSAGE
 from src.handlers.call_helpers.write_ledger import (
     CAP_REACHED_MESSAGE,
@@ -20,6 +21,7 @@ from src.handlers.call_helpers.write_ledger import (
     UNCONFIRMED_WRITE_MESSAGE,
 )
 from src.infrastructure.db import engine
+from src.integrations.retailcrm.provider import ORDER_CREATED_MESSAGE
 from src.models.call import Call
 from src.models.message import Message
 
@@ -28,7 +30,7 @@ logger = logging.getLogger(__name__)
 pytestmark = [pytest.mark.e2e, pytest.mark.write]
 
 VENDOR_INTROSPECTION_URL = f"http://fake-vendor:{INTROSPECTION_PORT}{RECEIVED_PATH}"
-ORDER_CREATED = "Заказ создан в retailCRM"
+ORDER_CREATED = ORDER_CREATED_MESSAGE
 
 TAPE = orjson.loads((Path(__file__).parent / "stack" / "write_tape.json").read_bytes())
 (
@@ -95,47 +97,24 @@ async def write_run(writing_workspace, dial_loopback) -> WriteRun:
 
 async def test_a_declared_write_reaches_the_vendor_and_settles(write_run):
     landed = write_run.orders_named(FIRST_WRITE["first_name"])
-    assert len(landed) == 1, (
-        f"the first declared write never reached the vendor — the function_call -> integration dispatch chain "
-        f"is broken. vendor received: {write_run.orders}"
-    )
-    assert landed[0]["phone"] == CALLER, (
-        f"the write reached the vendor without the caller's line: the server-side phone injection did not run, "
-        f"so the order is unattributable. order: {landed[0]}"
-    )
+    assert len(landed) == 1
+    assert landed[0]["phone"] == CALLER
     # A settled ledger entry is what the replay in the next test reads; an unsettled one would hang the repeat.
-    assert any(ORDER_CREATED in result for result in write_run.results()), (
-        f"the vendor wrote the order but the assistant was never told — the write outcome did not settle. "
-        f"tool results seen: {write_run.results()}"
-    )
+    assert any(ORDER_CREATED in result for result in write_run.results())
 
 
 async def test_the_same_write_twice_in_one_call_is_replayed_not_rewritten(write_run):
-    assert REPEAT_OF_FIRST_WRITE == FIRST_WRITE, "the tape must repeat the SAME request for this to mean anything"
+    assert REPEAT_OF_FIRST_WRITE == FIRST_WRITE
 
-    assert len(write_run.orders_named(FIRST_WRITE["first_name"])) == 1, (
-        f"the caller was charged twice for one request: the identical repeat was dispatched to the vendor "
-        f"instead of being replayed from the ledger. vendor received: {write_run.orders}"
-    )
+    assert len(write_run.orders_named(FIRST_WRITE["first_name"])) == 1
     confirmations = [result for result in write_run.results() if ORDER_CREATED in result]
-    assert len(confirmations) >= 2, (
-        f"the repeat produced no answer at all — a deduped write must still confirm to the model, or the "
-        f"assistant is left silent mid-call. tool results seen: {write_run.results()}"
-    )
+    assert len(confirmations) >= 2
 
 
 async def test_the_write_cap_refuses_the_extra_write_without_ending_the_call(write_run):
-    assert len(write_run.orders) == MAX_WRITES_PER_CALL, (
-        f"the vendor received {len(write_run.orders)} requests for a call capped at {MAX_WRITES_PER_CALL} "
-        f"writes. vendor received: {write_run.orders}"
-    )
-    assert write_run.orders_named(OVER_THE_CAP["first_name"]) == [], (
-        f"the write past the cap still reached the vendor — the blast cap does not bound a runaway call. "
-        f"vendor received: {write_run.orders}"
-    )
-    assert any(CAP_REACHED_MESSAGE in result for result in write_run.results()), (
-        f"the capped write was refused without telling the model why. tool results seen: {write_run.results()}"
-    )
+    assert len(write_run.orders) == MAX_WRITES_PER_CALL
+    assert write_run.orders_named(OVER_THE_CAP["first_name"]) == []
+    assert any(CAP_REACHED_MESSAGE in result for result in write_run.results())
     # The caller must still be in a conversation after the refusal, not holding a dead line.
     refused_at = write_run.position_of(CAP_REACHED_MESSAGE)
     spoke_after_cap = [
@@ -143,39 +122,26 @@ async def test_the_write_cap_refuses_the_extra_write_without_ending_the_call(wri
         for index, (speaker, _) in enumerate(write_run.timeline)
         if speaker == SpeakerEnum.ASSISTANT and index > refused_at
     ]
-    assert spoke_after_cap, (
-        f"nobody said anything after the cap refusal — the call went silent on a caller who is still on the "
-        f"line. timeline: {write_run.timeline}"
-    )
+    assert spoke_after_cap
 
 
 async def test_an_unconfirmed_value_is_nudged_once_and_the_retry_goes_through(write_run):
-    assert NEVER_READ_BACK == READ_BACK_RETRY, "the tape must retry the SAME request for this to mean anything"
-    assert NEVER_READ_BACK["phone"] != CALLER, "a caller-supplied phone, not the ANI — the ANI is never read back"
+    assert NEVER_READ_BACK == READ_BACK_RETRY
+    assert NEVER_READ_BACK["phone"] != CALLER
 
     nudges = [result for result in write_run.results() if READBACK_REQUIRED_MESSAGE in result]
-    assert len(nudges) == 1, (
-        f"a phone the assistant never said out loud was written after {len(nudges)} nudges — the gate must "
-        f"nudge exactly once and then stop refusing. tool results seen: {write_run.results()}"
-    )
+    assert len(nudges) == 1
     landed = write_run.orders_named(NEVER_READ_BACK["first_name"])
-    assert len(landed) == 1, (
-        f"the retry after the nudge never reached the vendor — the read-back gate turned into a permanent veto "
-        f"and the caller's order was silently dropped. vendor received: {write_run.orders}"
-    )
+    assert len(landed) == 1
     assert landed[0]["phone"] == NEVER_READ_BACK["phone"]
 
 
 async def test_a_write_whose_outcome_is_unknown_is_not_retried(write_run):
-    assert OUTCOME_UNKNOWN == REPEAT_AFTER_UNKNOWN, "the tape must retry the SAME request for this to mean anything"
-    assert OUTCOME_UNKNOWN["first_name"] == HANG_FIRST_NAME, "the vendor only stops answering for this order"
+    assert OUTCOME_UNKNOWN == REPEAT_AFTER_UNKNOWN
+    assert OUTCOME_UNKNOWN["first_name"] == HANG_FIRST_NAME
 
-    assert len(write_run.orders_named(HANG_FIRST_NAME)) == 1, (
-        f"the timed-out write was sent to the vendor again: the vendor accepted the order and then went quiet, "
-        f"so the retry is a second real order the caller never asked for. vendor received: {write_run.orders}"
-    )
-    unconfirmed = [result for result in write_run.results() if UNCONFIRMED_WRITE_MESSAGE in result]
-    assert len(unconfirmed) == 2, (
-        f"the model was not told both times that the outcome is unknown and must not be repeated. "
-        f"tool results seen: {write_run.results()}"
-    )
+    assert len(write_run.orders_named(HANG_FIRST_NAME)) == 1
+    unconfirmed = [
+        result for result in write_run.results() if UNCONFIRMED_WRITE_MESSAGE[:TOOL_RESULT_PREVIEW_LIMIT] in result
+    ]
+    assert len(unconfirmed) == 2

@@ -2,11 +2,13 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Request, Response, status
 from livekit import api
 
 from src.config import CONFIG
+from src.handlers.call_helpers.constants import LIMITS
 from src.handlers.call_helpers.telephony.livekit_bridge import report_disposition, run_bridge
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import is_call_room
 from src.logging_config import route_uvicorn_to_root, setup_logging
 
 logger = logging.getLogger(__name__)
@@ -36,6 +38,7 @@ class BridgeDispatcher:
         self._secret = secret if secret is not None else CONFIG.LIVEKIT_API_SECRET
         self._spawn = spawn
         self._bridges: dict[str, asyncio.Task] = {}
+        self._accepting = True
 
     def _verifier(self) -> api.WebhookReceiver:
         return api.WebhookReceiver(api.TokenVerifier(self._key, self._secret))
@@ -50,6 +53,9 @@ class BridgeDispatcher:
         if not room:
             return
         if event.event == "room_started":
+            if not is_call_room(room):
+                logger.info(f"ignoring room_started for non-call room '{room}'")
+                return
             self.start_bridge(room)
         elif event.event == "room_finished":
             self.stop_bridge(room)
@@ -62,7 +68,17 @@ class BridgeDispatcher:
             return
         await report_disposition(event.room.name, getattr(p, "disconnect_reason", 0))
 
+    @property
+    def accepting(self) -> bool:
+        return self._accepting
+
+    def stop_accepting(self) -> None:
+        self._accepting = False
+
     def start_bridge(self, room_name: str) -> bool:
+        if not self._accepting:
+            logger.info(f"draining, refused a new bridge for room '{room_name}'")
+            return False
         if room_name in self._bridges:
             return False  # already bridging (webhook redelivery, or our own join echoed back)
         self._bridges[room_name] = asyncio.create_task(self._supervise(room_name))
@@ -77,6 +93,14 @@ class BridgeDispatcher:
         finally:
             self._bridges.pop(room_name, None)
 
+    async def stop_all_bridges(self) -> int:
+        tasks = [task for task in (self._bridges.pop(room) for room in list(self._bridges)) if not task.done()]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.wait(tasks, timeout=FORCE_STOP_GRACE_SECONDS)
+        return len(tasks)
+
     def stop_bridge(self, room_name: str) -> None:
         task = self._bridges.pop(room_name, None)
         if task and not task.done():
@@ -87,17 +111,52 @@ class BridgeDispatcher:
         return len(self._bridges)
 
 
+DRAIN_POLL_SECONDS = 1.0
+DRAIN_DEADLINE_SECONDS = LIMITS.MAX_CALL_LENGTH + 30
+FORCE_STOP_GRACE_SECONDS = 5.0
+
+
 def build_app(dispatcher: BridgeDispatcher) -> FastAPI:
     app = FastAPI()
 
     @app.post("/livekit/webhook")
     async def webhook(request: Request) -> Response:
+        if not dispatcher.accepting:
+            logger.warning("draining, refusing a webhook so LiveKit redelivers it")
+            return Response(status_code=503)
         try:
             await dispatcher.handle_webhook(await request.body(), request.headers.get("Authorization", ""))
         except Exception:
             logger.exception("rejected LiveKit webhook")
             return Response(status_code=401)
         return Response(status_code=200)
+
+    @app.get("/health", include_in_schema=False)
+    async def health(response: Response) -> dict[str, int | str]:
+        if not dispatcher.accepting:
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+            return {"status": "draining", "active_bridges": dispatcher.active}
+        return {"status": "ok", "active_bridges": dispatcher.active}
+
+    @app.get("/health/drain", include_in_schema=False)
+    async def drain(request: Request, response: Response) -> dict[str, int | str]:
+        client = request.client
+        if not client or client.host not in ("127.0.0.1", "::1"):
+            response.status_code = status.HTTP_404_NOT_FOUND
+            return {"status": "not_found"}
+        dispatcher.stop_accepting()
+        deadline = asyncio.get_running_loop().time() + DRAIN_DEADLINE_SECONDS
+        remaining = -1
+        while dispatcher.active and asyncio.get_running_loop().time() < deadline:
+            if dispatcher.active != remaining:
+                remaining = dispatcher.active
+                logger.info(f"draining: {remaining} bridge(s) still live")
+            await asyncio.sleep(DRAIN_POLL_SECONDS)
+        if dispatcher.active:
+            logger.warning(f"drain deadline: force-stopping {dispatcher.active} bridge(s)")
+            forced = await dispatcher.stop_all_bridges()
+            return {"status": "forced", "forced_bridges": forced}
+        return {"status": "drained", "active_bridges": 0}
 
     return app
 

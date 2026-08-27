@@ -172,9 +172,8 @@ class WebCallHandler(ControlPlaneMixin):
 
     async def receive_from_browser(self) -> None:
         try:
-            async for message in self.websocket.iter_text():
-                if self.state.finalized:
-                    break
+            while not self.state.finalized:
+                message = await self.websocket.receive_text()
 
                 data = orjson.loads(message)
                 event_type = data.get("type")
@@ -199,7 +198,6 @@ class WebCallHandler(ControlPlaneMixin):
         except WebSocketDisconnect:
             logger.info(f"Browser disconnected from web call {self.session_id}")
         except RuntimeError:
-            # Starlette raises this when the browser closes during iter_text().
             logger.info(f"Browser connection closed for web call {self.session_id}")
         except Exception:
             logger.exception(f"Error receiving from browser in web call {self.session_id}")

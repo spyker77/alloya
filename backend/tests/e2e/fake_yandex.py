@@ -10,6 +10,8 @@ from src.handlers.call_helpers.constants import CALL_VAD_SILENCE_MS
 
 GREETING_CHUNKS = ("Здравствуйте! ", "Чем могу ", "помочь?")
 GREETING = "".join(GREETING_CHUNKS)
+ANSWER_CHUNKS = ("Секундочку, ", "сейчас ", "помогу.")
+ANSWER = "".join(ANSWER_CHUNKS)
 VALID_FAULTS = frozenset({"empty_text", "ws_drop", "silent", "ack_then_silent"})
 CALLER_MUTING_FAULTS = frozenset({"empty_text", "ws_drop"})
 BARGE_UTTERANCE = "подождите, я вас перебью"
@@ -193,7 +195,8 @@ class FakeYandexRealtime:
             self._awaiting_tool_result = True
             await self._respond_with_tool_call(ws, rid, scripted)
             return
-        for chunk in GREETING_CHUNKS:
+        chunks = ANSWER_CHUNKS if answering_caller else GREETING_CHUNKS
+        for chunk in chunks:
             await _send(ws, {"type": "response.output_text.delta", "delta": chunk, "item_id": item, "response_id": rid})
         for i in range(max(1, self.audio_ms // 20)):  # 960 B of PCM16 @ 24 kHz == 20 ms
             await _send(
@@ -231,7 +234,7 @@ class FakeYandexRealtime:
                         {
                             "type": "message",
                             "role": "assistant",
-                            "content": [{"type": "output_audio", "transcript": GREETING}],
+                            "content": [{"type": "output_audio", "transcript": "".join(chunks)}],
                         }
                     ],
                     "usage": {},

@@ -136,6 +136,8 @@ class HangupState:
     last_audio_out_monotonic: float = 0.0
     silence_timeout: bool = False
     provider_error: bool = False
+    media_lost: bool = False
+    own_teardown: bool = False
 
 
 @dataclass

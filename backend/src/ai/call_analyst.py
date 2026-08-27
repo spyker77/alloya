@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pydantic_ai.usage import RunUsage
 
 from src.ai.agents.post_call_agent import MoodPoint, PostCallAnalysis, build_post_call_prompt, post_call_agent
-from src.enums.telephony import CallOutcomeEnum, SentimentEnum, SpeakerEnum
+from src.enums.telephony import CallOutcomeEnum, EndCallReasonEnum, SentimentEnum, SpeakerEnum
 from src.handlers.call_helpers.constants import LIMITS
 from src.handlers.call_helpers.messages import MessageInput
 from src.utils.time_utils import utcnow
@@ -41,20 +41,29 @@ def _get_conversation_messages(messages: list[MessageInput]) -> list[MessageInpu
     return [m for m in messages if m.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)]
 
 
-def _classify_from_metadata(end_reason: str | None) -> tuple[CallOutcomeEnum, str]:
-    if end_reason:
-        end_reason_lower = end_reason.lower()
-        if "busy" in end_reason_lower:
-            return CallOutcomeEnum.NO_CONNECTION, "Занято"
-        if "timeout" in end_reason_lower or "silence" in end_reason_lower:
-            return CallOutcomeEnum.ERROR, "Звонок прерван по таймауту"
-        if "error" in end_reason_lower:
-            return CallOutcomeEnum.ERROR, "Техническая ошибка"
+OUTCOME_BY_END_REASON: dict[EndCallReasonEnum, tuple[CallOutcomeEnum, str]] = {
+    EndCallReasonEnum.BUSY: (CallOutcomeEnum.NO_CONNECTION, "Занято"),
+    EndCallReasonEnum.NO_ANSWER: (CallOutcomeEnum.NO_CONNECTION, "Абонент не ответил"),
+    EndCallReasonEnum.SILENCE_TIMEOUT: (CallOutcomeEnum.ERROR, "Звонок прерван по таймауту"),
+    EndCallReasonEnum.HEARTBEAT_TIMEOUT: (CallOutcomeEnum.ERROR, "Звонок прерван по таймауту"),
+    EndCallReasonEnum.ERROR: (CallOutcomeEnum.ERROR, "Техническая ошибка"),
+    EndCallReasonEnum.MEDIA_LOST: (CallOutcomeEnum.ERROR, "Связь прервалась"),
+    EndCallReasonEnum.USER_HANGUP: (CallOutcomeEnum.NO_CONNECTION, "Абонент не ответил"),
+    EndCallReasonEnum.ASSISTANT_HANGUP: (CallOutcomeEnum.NO_CONNECTION, "Абонент не ответил"),
+    EndCallReasonEnum.ASSISTANT_REQUEST: (CallOutcomeEnum.NO_CONNECTION, "Абонент не ответил"),
+    EndCallReasonEnum.MAX_DURATION_REACHED: (CallOutcomeEnum.NO_CONNECTION, "Абонент не ответил"),
+    EndCallReasonEnum.UNKNOWN: (CallOutcomeEnum.NO_CONNECTION, "Абонент не ответил"),
+}
+NO_METADATA_OUTCOME = (CallOutcomeEnum.NO_CONNECTION, "Абонент не ответил")
 
-    return CallOutcomeEnum.NO_CONNECTION, "Абонент не ответил"
+
+def _classify_from_metadata(end_reason: EndCallReasonEnum | None) -> tuple[CallOutcomeEnum, str]:
+    if end_reason is None:
+        return NO_METADATA_OUTCOME
+    return OUTCOME_BY_END_REASON.get(end_reason, NO_METADATA_OUTCOME)
 
 
-def _fallback_result(end_reason: str | None) -> PostCallResult:
+def _fallback_result(end_reason: EndCallReasonEnum | None) -> PostCallResult:
     outcome, summary = _classify_from_metadata(end_reason)
     return PostCallResult(
         outcome=outcome,
@@ -69,7 +78,11 @@ def _fallback_result(end_reason: str | None) -> PostCallResult:
     )
 
 
-async def analyze_post_call(messages: list[MessageInput], end_reason: str | None, system_prompt: str) -> PostCallResult:
+async def analyze_post_call(
+    messages: list[MessageInput],
+    end_reason: EndCallReasonEnum | None,
+    system_prompt: str,
+) -> PostCallResult:
     conversation = _get_conversation_messages(messages)
     if len(conversation) < 2:
         return _fallback_result(end_reason)

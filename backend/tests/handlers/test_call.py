@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import contextlib
+import logging
 import time
 from datetime import timedelta
 from types import SimpleNamespace
@@ -9,7 +10,8 @@ from uuid import uuid4
 
 import orjson
 import pytest
-from sqlalchemy import select, update
+from fastapi.websockets import WebSocketDisconnect
+from sqlalchemy import String, literal, select, update
 from sqlalchemy.orm import undefer
 from tests.handlers._factories import make_call_handler
 
@@ -18,7 +20,7 @@ from src.ai.control import ControlOutcome
 from src.ai.models import Unit, price_usage
 from src.enums.assistant import ModelProviderEnum, OpenAIVoiceEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.billing import CostCategoryEnum
-from src.enums.telephony import AudioSourceEnum, CallStatusEnum, EndCallReasonEnum, SpeakerEnum
+from src.enums.telephony import AudioSourceEnum, CallStatusEnum, EndCallReasonEnum, SpeakerEnum, TurnPlacementEnum
 from src.handlers import call as call_module
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers import clock as clock_module
@@ -30,7 +32,7 @@ from src.handlers.call_helpers.control_plane import IDLE_FAREWELL_LINE, IDLE_REE
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.lifecycle import CallLifecycleManager
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
-from src.handlers.call_helpers.persistence import persist_call_record
+from src.handlers.call_helpers.persistence import persist_call_record, terminal_guarded_value
 from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
 from src.handlers.call_helpers.response_output import TurnVerdictEnum
 from src.handlers.call_helpers.state import (
@@ -42,6 +44,7 @@ from src.handlers.call_helpers.state import (
     TokenUsage,
 )
 from src.handlers.call_helpers.telephony.events import TelephonyMediaReceived
+from src.handlers.call_helpers.telephony.livekit_bridge import WS_CLOSE_MEDIA_LOST
 from src.handlers.call_helpers.tool_classification import ToolClassification
 from src.handlers.call_helpers.tools import CallToolsExecutor
 from src.infrastructure.db import db_context
@@ -899,7 +902,7 @@ async def test_control_end_hangs_up_promptly_after_the_prespoken_goodbye():
 async def test_control_escalate_forwards_to_operator():
     handler = _make_control_handler()
     await handler._cp_apply_escalate()
-    handler.tools_executor.execute_transfer.assert_awaited_once_with("+79991112233")
+    handler.tools_executor.execute_transfer.assert_awaited_once_with("+79991112233", tool_call_id=None)
 
 
 async def test_control_escalate_without_phone_does_not_forward():
@@ -1837,6 +1840,171 @@ async def test_persist_call_record_immune_to_generated_search_vector(create_call
     async with db_context() as db:
         row = (await db.execute(select(Call).where(Call.id == call.id))).scalars().first()
     assert row.duration == 42 and row.status == CallStatusEnum.COMPLETED
+
+
+def test_the_terminal_guard_binds_through_the_column_type_not_a_bare_string():
+    guarded = terminal_guarded_value(
+        Call.status.in_((CallStatusEnum.COMPLETED,)),
+        "end_call_reason",
+        EndCallReasonEnum.SILENCE_TIMEOUT,
+    )
+    compiled = update(Call).values(end_call_reason=guarded).compile()
+    bind = next(b for b in compiled.binds.values() if isinstance(b.value, EndCallReasonEnum))
+    processor = bind.type.bind_processor(compiled.dialect)
+
+    assert processor is not None
+    assert processor(bind.value) == EndCallReasonEnum.SILENCE_TIMEOUT.name
+
+    near_miss = literal(EndCallReasonEnum.SILENCE_TIMEOUT, String).type.bind_processor(compiled.dialect)
+    assert near_miss is None or type(near_miss(EndCallReasonEnum.SILENCE_TIMEOUT)) is not str
+
+
+async def test_our_own_teardown_does_not_log_the_close_as_a_surprise(monkeypatch, caplog):
+    handler = make_call_handler()
+    handler.finalize_call_once = AsyncMock()
+    handler.websocket.receive_text = AsyncMock(side_effect=WebSocketDisconnect(code=WS_CLOSE_MEDIA_LOST))
+    handler.hangup_state.own_teardown = True
+
+    with caplog.at_level(logging.WARNING, logger="src.handlers.call"):
+        await handler.receive_from_caller()
+
+    assert handler.hangup_state.media_lost is True
+    assert "Media leg lost" not in caplog.text
+
+
+async def test_a_genuine_media_loss_still_warns(caplog):
+    handler = make_call_handler()
+    handler.finalize_call_once = AsyncMock()
+    handler.websocket.receive_text = AsyncMock(side_effect=WebSocketDisconnect(code=WS_CLOSE_MEDIA_LOST))
+
+    with caplog.at_level(logging.WARNING, logger="src.handlers.call"):
+        await handler.receive_from_caller()
+
+    assert "Media leg lost" in caplog.text
+
+
+async def test_control_plane_escalate_reaches_the_real_transfer_executor():
+    handler = make_call_handler()
+    handler.assistant_config.forward_phone_number = "+79991234567"
+    handler.call.call_sid = "call_room"
+    handler.telephony_control.transfer_call = AsyncMock(return_value=True)
+    handler.update_call_messages = AsyncMock()
+    handler.enter_monitor_mode = AsyncMock()
+    handler.lifecycle_manager = AsyncMock()
+
+    await handler._cp_apply_escalate()
+
+    handler.telephony_control.transfer_call.assert_awaited_once_with("call_room", "+79991234567")
+
+
+def test_a_lost_media_leg_is_not_recorded_as_the_caller_hanging_up():
+    handler = make_call_handler()
+    handler.state.call_start_time = utcnow()
+    handler.state.call_end_time = utcnow()
+
+    handler.hangup_state.media_lost = True
+
+    assert handler._determine_end_call_reason() == EndCallReasonEnum.MEDIA_LOST
+
+
+def test_our_own_teardown_outranks_the_media_loss_it_causes():
+    handler = make_call_handler()
+    handler.state.call_start_time = utcnow()
+    handler.state.call_end_time = utcnow()
+
+    handler.hangup_state.requested = True
+    handler.hangup_state.media_lost = True
+
+    assert handler._determine_end_call_reason() == EndCallReasonEnum.ASSISTANT_REQUEST
+
+
+def test_a_clean_disconnect_is_still_the_caller_hanging_up():
+    handler = make_call_handler()
+    handler.state.call_start_time = utcnow()
+    handler.state.call_end_time = utcnow()
+
+    assert handler._determine_end_call_reason() == EndCallReasonEnum.USER_HANGUP
+
+
+async def test_the_bridge_close_code_is_what_marks_the_media_lost(monkeypatch):
+    handler = make_call_handler()
+    handler.finalize_call_once = AsyncMock()
+
+    def disconnect_with(code):
+        handler.websocket.receive_text = AsyncMock(side_effect=WebSocketDisconnect(code=code))
+
+    disconnect_with(WS_CLOSE_MEDIA_LOST)
+    await handler.receive_from_caller()
+    assert handler.hangup_state.media_lost is True
+
+    handler.hangup_state.media_lost = False
+    disconnect_with(1006)
+    await handler.receive_from_caller()
+    assert handler.hangup_state.media_lost is True
+
+    handler.hangup_state.media_lost = False
+    disconnect_with(1000)
+    await handler.receive_from_caller()
+    assert handler.hangup_state.media_lost is False
+
+
+async def test_a_db_failure_rewriting_an_open_turn_also_leaves_the_call_running(monkeypatch):
+    handler = make_call_handler()
+    session = AsyncMock()
+    session.execute = AsyncMock(side_effect=OSError("statement timeout"))
+
+    @contextlib.asynccontextmanager
+    async def _session():
+        yield session
+
+    monkeypatch.setattr("src.handlers.call.db_context", _session)
+
+    committed = await handler.update_call_messages(MessageBuilder.caller_message("запишите меня"))
+    assert committed is True
+
+    committed = await handler.update_call_messages(
+        MessageBuilder.caller_message(
+            "запишите меня на пятницу",
+            turn=TurnPlacementEnum.OPEN_TURN,
+        )
+    )
+
+    assert committed is True
+    assert len(handler.state.messages) == 1
+    assert handler.state.messages[-1].content == "запишите меня на пятницу"
+
+
+async def test_a_commit_failure_inside_the_write_also_leaves_the_call_running(monkeypatch):
+    handler = make_call_handler()
+    session = AsyncMock()
+    session.commit = AsyncMock(side_effect=OSError("commit failed"))
+
+    @contextlib.asynccontextmanager
+    async def _session():
+        yield session
+
+    monkeypatch.setattr("src.handlers.call.db_context", _session)
+
+    committed = await handler.update_call_messages(MessageBuilder.caller_message("перезвоните завтра"))
+
+    assert committed is True
+    assert handler.state.messages[-1].content == "перезвоните завтра"
+
+
+async def test_a_db_failure_on_a_caller_transcript_does_not_end_the_call(monkeypatch):
+    handler = make_call_handler()
+
+    @contextlib.asynccontextmanager
+    async def exploding_db():
+        raise OSError("connection reset by peer")
+        yield
+
+    monkeypatch.setattr("src.handlers.call.db_context", exploding_db)
+
+    committed = await handler.update_call_messages(MessageBuilder.caller_message("запишите меня на пятницу"))
+
+    assert committed is True
+    assert handler.state.messages[-1].content == "запишите меня на пятницу"
 
 
 async def test_terminalizing_persist_stores_enum_names_the_orm_can_read_back(create_call, db_session, fresh_session_db):

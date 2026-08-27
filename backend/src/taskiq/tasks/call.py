@@ -14,6 +14,7 @@ from src.enums.telephony import (
     TelephonyProviderEnum,
 )
 from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import outbound_room_name
 from src.infrastructure.db import db_context
 from src.infrastructure.rate_limiter import RateLimitConfig, RateLimiter
 from src.models.call import Call
@@ -161,7 +162,7 @@ async def _initiate_livekit_call(
     outgoing_number: str,
     trunk_id: str | None,
 ) -> str:
-    room_name = str(job_id)
+    room_name = outbound_room_name(job_id)
     if not await LiveKitControlClient().dial_outbound(
         room_name=room_name,
         to_number=called_number,

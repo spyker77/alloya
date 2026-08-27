@@ -38,6 +38,13 @@ def rejection_pcm() -> bytes | None:
 FRAME_MS = 20  # 160-sample frames; matches the provider's 20ms chunk so call.py's timestamp math holds
 SIP_WAIT_TIMEOUT = 30.0  # free the room if no SIP caller joins (failed/abandoned call)
 WS_OPEN_TIMEOUT = 10.0  # explicit bound on the media-stream WS handshake (was the websockets 10s default)
+WS_CLOSE_CALLER_LEFT = 1000
+WS_CLOSE_MEDIA_LOST = 4001
+
+
+def bridge_close_code(clean_end: bool) -> int:
+    return WS_CLOSE_CALLER_LEFT if clean_end else WS_CLOSE_MEDIA_LOST
+
 
 ATTR_CALLER = "sip.phoneNumber"
 ATTR_CALLED = "sip.trunkPhoneNumber"
@@ -148,6 +155,7 @@ async def run_bridge(
     operator_track: asyncio.Future[rtc.RemoteAudioTrack] = loop.create_future()
     sip_joined: asyncio.Future = loop.create_future()
     conversation_over = asyncio.Event()
+    clean_end = False
     sip_identity: str | None = None
     dtmf: asyncio.Queue[str] = asyncio.Queue()
 
@@ -167,6 +175,7 @@ async def run_bridge(
 
     @room.on("participant_disconnected")
     def _on_disconnect(participant):
+        nonlocal clean_end
         if sip_identity and participant.identity != sip_identity:
             if not operator_track.done():
                 return
@@ -174,13 +183,18 @@ async def run_bridge(
                 p for p in room.remote_participants.values() if p.identity not in (sip_identity, participant.identity)
             ]
             if not still_here:
-                conversation_over.set()  # the last operator hung up; the AI is gone, so nobody is left to talk to
+                clean_end = True  # the last operator hung up; the AI is gone, so nobody is left to talk to
+                conversation_over.set()
             return
         if _is_sip_participant(participant):
+            clean_end = True
             conversation_over.set()
 
     @room.on("disconnected")
     def _on_room_disconnected(reason):
+        # INFO, not WARNING: our own delete_room lands here too (reported CLIENT_INITIATED, so the
+        # reason cannot tell them apart). call.py owns the one WARNING for a genuine media loss.
+        logger.info(f"bridge left room '{room_name}' ({rtc.DisconnectReason.Name(reason)})")
         conversation_over.set()
 
     @room.on("sip_dtmf_received")
@@ -361,3 +375,7 @@ async def run_bridge(
             for r in results:
                 if isinstance(r, BaseException) and not isinstance(r, asyncio.CancelledError):
                     logger.warning(f"bridge worker crashed during teardown in '{room_name}'", exc_info=r)
+            code = bridge_close_code(clean_end)
+            with contextlib.suppress(Exception):
+                await ws.close(code=code)
+            logger.info(f"bridge '{room_name}' closed the media stream with {code}")

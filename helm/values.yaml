@@ -217,6 +217,8 @@ livekit:
   dispatcher:
     replicaCount: 1
     port: 9000
+    # MAX_CALL_LENGTH is 900s; the drain force-stops at 930s, so the kill only ever lands after that.
+    terminationGracePeriodSeconds: 960
     mediaStreamBaseUrl: "" # internal backend URL for the media-stream WS; empty -> in-cluster service
     ingressRoute:
       enabled: false # only when livekit-server runs OUTSIDE the cluster and must POST webhooks in

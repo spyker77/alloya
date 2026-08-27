@@ -143,6 +143,41 @@ const MIRRORS = [
 		backend: () => one(py('src/services/assistant.py'), /MAX_AVATAR_SIZE = ([\d *]+?)\s*#/, 'MAX_AVATAR_SIZE').trim(),
 		frontend: () =>
 			one(ts('src/lib/components/ui/avatar/helpers.ts'), /AVATAR_MAX_BYTES = ([\d *]+?);/, 'AVATAR_MAX_BYTES').trim()
+	},
+	{
+		// The dispatcher's drain must force-stop BEFORE the preStop hook times out, which must fit inside the
+		// pod's grace period — and all three hang off MAX_CALL_LENGTH. Bumping the limit without re-deriving
+		// the helm numbers re-creates SIGKILLed mid-call drains with every gate green.
+		name: 'dispatcher drain timing ladder (MAX_CALL_LENGTH → preStop → grace)',
+		backend: () => {
+			const maxCall = Number(
+				one(py('src/handlers/call_helpers/constants.py'), /MAX_CALL_LENGTH: int = (\d+)/, 'MAX_CALL_LENGTH')
+			);
+			const slack = Number(
+				one(
+					py('src/handlers/call_helpers/telephony/livekit_dispatcher.py'),
+					/DRAIN_DEADLINE_SECONDS = LIMITS\.MAX_CALL_LENGTH \+ (\d+)/,
+					'DRAIN_DEADLINE_SECONDS'
+				)
+			);
+			const deadline = maxCall + slack;
+			return { preStop: deadline + 10, grace: deadline + 30 };
+		},
+		frontend: () => {
+			const helm = (rel) => readFileSync(join(repoRoot, 'helm', rel), 'utf8');
+			return {
+				preStop: Number(
+					one(helm('templates/livekit/dispatcher.yaml'), /health\/drain', timeout=(\d+)/, 'preStop timeout')
+				),
+				grace: Number(
+					one(
+						between(helm('values.yaml'), 'dispatcher:', 'mediaStreamBaseUrl', 'dispatcher block'),
+						/terminationGracePeriodSeconds: (\d+)/,
+						'dispatcher grace'
+					)
+				)
+			};
+		}
 	}
 ];
 

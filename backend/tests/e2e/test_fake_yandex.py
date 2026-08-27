@@ -5,6 +5,7 @@ import orjson
 import pytest
 import websockets
 from tests.e2e.fake_yandex import (
+    ANSWER,
     DEFAULT_CALLER_SCRIPT,
     GREETING,
     WAITING_FOLLOWUP,
@@ -201,7 +202,7 @@ async def test_a_tape_without_tool_calls_still_answers_the_caller_out_loud():
             await _drain_until(ws, "response.done")
 
             after_caller = (await _drain_until(ws, "response.done"))[-1]
-            assert after_caller["response"]["output"][0]["content"][0]["transcript"] == GREETING
+            assert after_caller["response"]["output"][0]["content"][0]["transcript"] == ANSWER
     finally:
         await fake.stop()
 

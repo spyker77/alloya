@@ -1482,6 +1482,18 @@ async def test_parity_a_barge_in_after_response_done_still_cuts_playback(make_le
     assert leg.playback_cut()
 
 
+async def test_a_sub_millisecond_barge_in_still_clears_the_carrier_queue():
+    leg = _telephony_leg()
+    await leg.stream_provider_audio(1.0)
+    await leg.response_done([{"type": "message", "content": [{"type": "audio", "transcript": "Готово."}]}], heard=True)
+
+    leg.h.turn.response_start_monotonic = leg.h.clock.now()
+    await leg.caller_starts_speaking()
+
+    assert leg.h.turn.heard_ms == 0
+    assert leg.playback_cut()
+
+
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_a_superseded_turn_tells_the_model_what_the_caller_heard(make_leg):
     leg = make_leg()

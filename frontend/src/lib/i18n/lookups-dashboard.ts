@@ -1,4 +1,4 @@
-import type { CallStatusEnum } from '$lib/api/generated';
+import type { CallStatusEnum, EndCallReasonEnum } from '$lib/api/generated';
 import * as m from '$lib/i18n/messages-dashboard';
 import { formatCostMinor } from '$lib/utils';
 import { PaymentStatus, type PaymentStatusType, SubscriptionStatus, type SubscriptionStatusType } from '$lib/constants';
@@ -57,12 +57,13 @@ const CALL_END_REASON = {
 	error: m.calls_endreason_error,
 	heartbeat_timeout: m.calls_endreason_heartbeat_timeout,
 	max_duration_reached: m.calls_endreason_max_duration_reached,
+	media_lost: m.calls_endreason_media_lost,
 	silence_timeout: m.calls_endreason_silence_timeout,
 	no_answer: m.calls_endreason_no_answer,
 	busy: m.calls_endreason_busy,
 	unknown: m.calls_endreason_unknown,
 	user_hangup: m.calls_endreason_user_hangup
-} as const;
+} as const satisfies Record<EndCallReasonEnum, () => string>;
 
 export function callEndReasonLabel(reason: string) {
 	return CALL_END_REASON[reason as keyof typeof CALL_END_REASON]?.() ?? reason;

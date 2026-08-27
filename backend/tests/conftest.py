@@ -21,6 +21,7 @@ from redis.asyncio import Redis
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tenacity import wait_exponential, wait_random_exponential
+from tests._bind_typing import install as install_bind_typing
 
 import src.infrastructure.redis as redis_mod
 import src.security.password as pw_module
@@ -236,6 +237,11 @@ async def setup_storage():
     await init_storage()
     yield
     await close_storage()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def enforce_bind_typing():
+    install_bind_typing(engine)
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -381,6 +381,7 @@ export const calls_endreason_assistant_request = (): string => 'Ассистен
 export const calls_endreason_error = (): string => 'Ошибка';
 export const calls_endreason_heartbeat_timeout = (): string => 'Потеря соединения';
 export const calls_endreason_max_duration_reached = (): string => 'Достигнута макс. длительность';
+export const calls_endreason_media_lost = (): string => 'Обрыв связи';
 export const calls_endreason_silence_timeout = (): string => 'Завершён по тишине';
 export const calls_endreason_unknown = (): string => 'Неизвестно';
 export const calls_endreason_user_hangup = (): string => 'Собеседник завершил';

@@ -5,8 +5,13 @@ import pytest
 from pydantic_ai.usage import RunUsage
 
 from src.ai.agents.post_call_agent import MoodPoint, PostCallAnalysis, build_post_call_prompt, post_call_agent
-from src.ai.call_analyst import _classify_from_metadata, _format_transcript, analyze_post_call
-from src.enums.telephony import CallOutcomeEnum, SentimentEnum, SpeakerEnum
+from src.ai.call_analyst import (
+    OUTCOME_BY_END_REASON,
+    _classify_from_metadata,
+    _format_transcript,
+    analyze_post_call,
+)
+from src.enums.telephony import CallOutcomeEnum, EndCallReasonEnum, SentimentEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 
 
@@ -40,11 +45,12 @@ def test_format_transcript(messages, expected_in_output, expected_not_in_output)
 @pytest.mark.parametrize(
     "end_reason,expected_outcome,expected_summary_fragment",
     [
-        ("busy", CallOutcomeEnum.NO_CONNECTION, "Занято"),
-        ("silence_timeout", CallOutcomeEnum.ERROR, "таймауту"),
-        ("provider_error", CallOutcomeEnum.ERROR, "ошибка"),
+        (EndCallReasonEnum.BUSY, CallOutcomeEnum.NO_CONNECTION, "Занято"),
+        (EndCallReasonEnum.SILENCE_TIMEOUT, CallOutcomeEnum.ERROR, "таймауту"),
+        (EndCallReasonEnum.HEARTBEAT_TIMEOUT, CallOutcomeEnum.ERROR, "таймауту"),
+        (EndCallReasonEnum.ERROR, CallOutcomeEnum.ERROR, "ошибка"),
         (None, CallOutcomeEnum.NO_CONNECTION, "не ответил"),
-        ("user_hangup", CallOutcomeEnum.NO_CONNECTION, "не ответил"),
+        (EndCallReasonEnum.USER_HANGUP, CallOutcomeEnum.NO_CONNECTION, "не ответил"),
     ],
 )
 def test_classify_from_metadata(end_reason, expected_outcome, expected_summary_fragment):
@@ -52,6 +58,19 @@ def test_classify_from_metadata(end_reason, expected_outcome, expected_summary_f
 
     assert outcome == expected_outcome
     assert expected_summary_fragment in summary
+
+
+def test_a_dropped_media_leg_is_never_reported_as_the_caller_not_answering():
+    outcome, summary = _classify_from_metadata(EndCallReasonEnum.MEDIA_LOST)
+
+    assert outcome == CallOutcomeEnum.ERROR
+    assert "не ответил" not in summary
+
+
+def test_every_end_reason_has_a_deliberate_outcome():
+    unmapped = [reason.name for reason in EndCallReasonEnum if reason not in OUTCOME_BY_END_REASON]
+
+    assert unmapped == []
 
 
 def _analysis(**overrides) -> PostCallAnalysis:
@@ -70,7 +89,7 @@ def _analysis(**overrides) -> PostCallAnalysis:
 
 
 async def test_no_conversation_uses_metadata_fallback():
-    result = await analyze_post_call([], end_reason="busy", system_prompt="")
+    result = await analyze_post_call([], end_reason=EndCallReasonEnum.BUSY, system_prompt="")
 
     assert result.outcome == CallOutcomeEnum.NO_CONNECTION
     assert result.outcome_summary == "Занято"
@@ -122,7 +141,7 @@ async def test_llm_failure_falls_back_to_metadata(monkeypatch, error):
         MessageInput(SpeakerEnum.CALLER, "Добрый день."),
     ]
 
-    result = await analyze_post_call(messages, end_reason="provider_error", system_prompt="")
+    result = await analyze_post_call(messages, end_reason=EndCallReasonEnum.ERROR, system_prompt="")
 
     assert result.outcome == CallOutcomeEnum.ERROR
     assert result.sentiment is None  # sentiment is best-effort; the outcome quad must still land

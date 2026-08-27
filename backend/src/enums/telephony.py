@@ -100,6 +100,7 @@ class EndCallReasonEnum(StrEnum):
     BUSY = "busy"  # outbound call hit a busy signal
     ASSISTANT_REQUEST = "assistant_request"  # assistant used end_call tool
     HEARTBEAT_TIMEOUT = "heartbeat_timeout"  # session became stale (no heartbeat)
+    MEDIA_LOST = "media_lost"  # the media leg just vanished
     UNKNOWN = "unknown"  # fallback for unexpected cases
 
 

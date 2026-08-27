@@ -32,6 +32,7 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.livekit.dispatcher.terminationGracePeriodSeconds | default 600 }}
       containers:
         - name: dispatcher
           image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}"
@@ -65,7 +66,8 @@ spec:
             - name: PUBLIC_BASE_URL
               value: {{ $mediaUrl | quote }}
           readinessProbe:
-            tcpSocket:
+            httpGet:
+              path: /health
               port: http
             initialDelaySeconds: 5
             periodSeconds: 10
@@ -74,6 +76,10 @@ spec:
               port: http
             initialDelaySeconds: 10
             periodSeconds: 30
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:{{ .Values.livekit.dispatcher.port }}/health/drain', timeout=940)\" || true"]
           resources:
             {{- toYaml .Values.livekit.dispatcher.resources | nindent 12 }}
           securityContext:

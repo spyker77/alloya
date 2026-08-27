@@ -89,6 +89,7 @@ class CallLifecycleManager:
             return False
 
         logger.info(f"Terminating call {call_sid}")
+        self.handler.hangup_state.own_teardown = True
         success = await self.handler.telephony_control.terminate_call(call_sid)
 
         if success:

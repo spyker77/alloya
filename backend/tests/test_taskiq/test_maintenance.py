@@ -17,8 +17,10 @@ from src.models.call import Call
 from src.services.call_session import STALE_THRESHOLD_SECONDS
 from src.services.knowledge import KnowledgeService
 from src.taskiq.tasks.maintenance import (
+    ENUM_COLUMN_FLOOR,
     cleanup_stale_call_sessions_task,
     cleanup_stale_knowledge_documents_task,
+    enum_columns,
     reap_stuck_processing_calls_task,
     reconcile_assistant_vector_stores_task,
     reconcile_telephony_costs_task,
@@ -142,6 +144,22 @@ async def test_enum_validator_reports_a_value_the_orm_cannot_read(db_session, cr
         {"id": str(call.id)},
     )
     await db_session.commit()
+
+
+async def test_enum_validator_refuses_a_verdict_when_its_population_shrinks(monkeypatch, db_session):
+    monkeypatch.setattr("src.taskiq.tasks.maintenance.enum_columns", lambda: [])
+
+    result = await validate_enum_storage_task()
+
+    assert result["verdict"] == "refused"
+    assert result["scanned_columns"] == 0
+
+
+async def test_enum_validator_actually_scans_the_whole_schema():
+    scanned = enum_columns()
+
+    assert len(scanned) >= ENUM_COLUMN_FLOOR
+    assert {"calls", "call_sessions"} <= {table for table, _ in scanned}
 
 
 async def test_enum_validator_is_silent_on_healthy_storage(db_session, create_call):

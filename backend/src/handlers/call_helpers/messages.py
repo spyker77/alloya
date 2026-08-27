@@ -88,6 +88,9 @@ def _rewind_offset(offset_ms: int | None) -> int | None:
     return max(0, offset_ms - AUDIO.OFFSET_REWIND_MS)
 
 
+TOOL_RESULT_PREVIEW_LIMIT = 200
+
+
 class MessageBuilder:
     @staticmethod
     def system_message(content: str, kind: MessageKindEnum = MessageKindEnum.INTERNAL) -> MessageInput:
@@ -140,8 +143,8 @@ class MessageBuilder:
 
     @staticmethod
     def tool_result_message(tool_name: str, result: str) -> MessageInput:
-        truncated = result[:200] + "..." if len(result) > 200 else result
-        return MessageBuilder.system_message(f"Результат инструмента {tool_name}: {truncated}")
+        preview = result[:TOOL_RESULT_PREVIEW_LIMIT] + "..." if len(result) > TOOL_RESULT_PREVIEW_LIMIT else result
+        return MessageBuilder.system_message(f"Результат инструмента {tool_name}: {preview}")
 
     @staticmethod
     def dtmf_input_message(digits: str) -> MessageInput:

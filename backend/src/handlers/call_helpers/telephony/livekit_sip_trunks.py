@@ -1,6 +1,7 @@
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from uuid import UUID
 
 from livekit import api
 
@@ -8,6 +9,23 @@ from src.enums.telephony import SipTransportEnum
 from src.infrastructure.livekit import livekit_api
 
 logger = logging.getLogger(__name__)
+
+SIP_ROOM_PREFIX = "call"
+
+
+def outbound_room_name(job_id: UUID) -> str:
+    return str(job_id)
+
+
+def is_call_room(room_name: str) -> bool:
+    if room_name.startswith(f"{SIP_ROOM_PREFIX}_"):
+        return True
+    try:
+        UUID(room_name)
+    except ValueError:
+        return False
+    return True
+
 
 TRANSPORT_MAP: dict[SipTransportEnum, int] = {
     SipTransportEnum.UDP: api.SIPTransport.SIP_TRANSPORT_UDP,
@@ -104,7 +122,7 @@ class LiveKitSipTrunkManager:
         return any(r.sip_dispatch_rule_id == rule_id for r in resp.items)
 
     async def create_dispatch_rule(self, name: str, inbound_trunk_id: str) -> str:
-        rule = api.SIPDispatchRule(dispatch_rule_individual=api.SIPDispatchRuleIndividual(room_prefix="call"))
+        rule = api.SIPDispatchRule(dispatch_rule_individual=api.SIPDispatchRuleIndividual(room_prefix=SIP_ROOM_PREFIX))
         req = api.CreateSIPDispatchRuleRequest(rule=rule, trunk_ids=[inbound_trunk_id], name=name)
         async with self._client() as lk:
             info = await lk.sip.create_sip_dispatch_rule(req)

@@ -1,12 +1,19 @@
 import asyncio
 import types
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import httpx2
 import pytest
 from livekit import api, rtc
 
-from src.handlers.call_helpers.telephony.livekit_dispatcher import BridgeDispatcher, _to_ws, build_app
+from src.handlers.call_helpers.telephony.livekit_dispatcher import (
+    DRAIN_POLL_SECONDS,
+    BridgeDispatcher,
+    _to_ws,
+    build_app,
+)
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import SIP_ROOM_PREFIX, is_call_room, outbound_room_name
 
 
 async def _never(*_a) -> None:  # a bridge that stays up (live call)
@@ -59,15 +66,38 @@ async def test_supervise_swallows_bridge_crash():
 async def test_route_starts_on_room_started_and_stops_on_finished():
     d = _dispatcher()
     started = api.WebhookEvent(event="room_started")
-    started.room.name = "rm"
+    started.room.name = "call_+70000000002_abc"
     await d._route(started)
     assert d.active == 1
 
     finished = api.WebhookEvent(event="room_finished")
-    finished.room.name = "rm"
+    finished.room.name = "call_+70000000002_abc"
     await d._route(finished)
     await asyncio.sleep(0)
     assert d.active == 0
+
+
+async def test_route_never_bridges_a_room_neither_leg_would_have_created():
+    d = _dispatcher()
+    for name in ("e2e-idle", "monitor-42", "callback", "call"):
+        started = api.WebhookEvent(event="room_started")
+        started.room.name = name
+        await d._route(started)
+
+    assert d.active == 0
+
+
+def test_the_filter_matches_the_rooms_the_dispatch_rule_actually_creates():
+    rule = api.SIPDispatchRuleIndividual(room_prefix=SIP_ROOM_PREFIX)
+
+    assert is_call_room(f"{rule.room_prefix}_+79001234567_x7Ya")
+    assert not is_call_room(f"{rule.room_prefix}back_room")
+
+
+def test_the_filter_matches_the_room_an_outbound_call_actually_creates():
+    assert is_call_room(outbound_room_name(uuid4()))
+    assert not is_call_room("e2e-idle")
+    assert not is_call_room("")
 
 
 async def test_route_ignores_empty_room_and_other_events():
@@ -83,12 +113,12 @@ async def test_route_ignores_empty_room_and_other_events():
 async def test_handle_webhook_verifies_then_routes(monkeypatch):
     d = _dispatcher()
     event = api.WebhookEvent(event="room_started")
-    event.room.name = "rm"
+    event.room.name = "call_+70000000002_abc"
     monkeypatch.setattr(d, "_verifier", lambda: types.SimpleNamespace(receive=lambda body, auth: event))
 
     assert await d.handle_webhook(b"{}", "Bearer tok") == "room_started"
     assert d.active == 1
-    d.stop_bridge("rm")
+    d.stop_bridge("call_+70000000002_abc")
 
 
 async def test_handle_webhook_propagates_bad_signature(monkeypatch):
@@ -103,6 +133,9 @@ async def test_handle_webhook_propagates_bad_signature(monkeypatch):
 
 
 class _FakeDisp:
+    accepting = True
+    active = 0
+
     def __init__(self, raises: bool = False) -> None:
         self.calls: list[tuple[bytes, str]] = []
         self._raises = raises
@@ -173,3 +206,93 @@ async def test_route_ignores_participant_left(monkeypatch):
     monkeypatch.setattr("src.handlers.call_helpers.telephony.livekit_dispatcher.report_disposition", mock)
     await d._route(ev)
     mock.assert_not_awaited()
+
+
+async def test_draining_refuses_new_bridges_so_the_pod_can_finish_its_calls():
+    dispatcher = _dispatcher()
+    assert dispatcher.start_bridge("room-before") is True
+    transport = httpx2.ASGITransport(app=build_app(dispatcher))
+
+    async with httpx2.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+        draining = asyncio.create_task(client.get("/health/drain"))
+        await asyncio.sleep(DRAIN_POLL_SECONDS * 1.5)
+
+        assert dispatcher.start_bridge("room-after") is False
+        assert dispatcher.active == 1
+
+        dispatcher.stop_bridge("room-before")
+        await asyncio.wait_for(draining, timeout=5)
+
+
+async def test_drain_endpoint_blocks_while_a_call_is_still_bridged():
+    dispatcher = _dispatcher()
+    dispatcher.start_bridge("room-live")
+    app = build_app(dispatcher)
+    transport = httpx2.ASGITransport(app=app)
+
+    async with httpx2.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+        draining = asyncio.create_task(client.get("/health/drain"))
+        await asyncio.sleep(DRAIN_POLL_SECONDS * 1.5)
+        assert not draining.done()
+
+        dispatcher.stop_bridge("room-live")
+        response = await asyncio.wait_for(draining, timeout=5)
+
+    assert response.json() == {"status": "drained", "active_bridges": 0}
+
+
+async def test_drain_endpoint_is_not_reachable_from_outside_the_pod():
+    dispatcher = _dispatcher()
+    transport = httpx2.ASGITransport(app=build_app(dispatcher), client=("10.0.0.9", 5000))
+
+    async with httpx2.AsyncClient(transport=transport, base_url="http://alloya") as client:
+        response = await client.get("/health/drain")
+
+    assert response.status_code == 404
+
+
+async def test_a_draining_pod_reports_unready_so_kubernetes_stops_routing_to_it():
+    dispatcher = _dispatcher()
+    transport = httpx2.ASGITransport(app=build_app(dispatcher))
+
+    async with httpx2.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+        assert (await client.get("/health")).status_code == 200
+
+        dispatcher.stop_accepting()
+        draining = await client.get("/health")
+
+    assert draining.status_code == 503
+    assert draining.json()["status"] == "draining"
+
+
+async def test_a_draining_pod_makes_livekit_redeliver_instead_of_dropping_the_call():
+    dispatcher = _dispatcher()
+    dispatcher.stop_accepting()
+    transport = httpx2.ASGITransport(app=build_app(dispatcher))
+
+    async with httpx2.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+        refused = await client.post("/livekit/webhook", content=b"{}")
+
+    assert refused.status_code == 503
+    assert dispatcher.active == 0
+
+
+async def test_force_stopping_a_wedged_bridge_lets_it_run_its_cleanup():
+    cleaned: list[str] = []
+
+    async def wedged(*_a) -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)  # the real bridge awaits ws.close(4001) here
+            cleaned.append("closed")
+
+    d = _dispatcher(spawn=wedged)
+    d.start_bridge("call_+70000000002_wedged")
+    await asyncio.sleep(0)
+
+    forced = await d.stop_all_bridges()
+
+    assert forced == 1
+    assert cleaned == ["closed"]
+    assert d.active == 0

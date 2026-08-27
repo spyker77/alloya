@@ -16,7 +16,7 @@ e2e_log      = $${TMPDIR:-/tmp}/alloya-e2e-$$$$.log
 
 .PHONY: help all lint fix test build \
         backend-lint backend-fix backend-test backend-purge-test manual \
-        e2e-live e2e-kb-grounding e2e-concurrency e2e-telephony e2e-handoff e2e-recording e2e-transfer e2e-escalate e2e-reroute e2e-write e2e-chain e2e-stall e2e-barge e2e-webstall e2e-acksilent e2e-playback \
+        e2e-live e2e-kb-grounding e2e-concurrency e2e-telephony e2e-handoff e2e-recording e2e-transfer e2e-escalate e2e-reroute e2e-write e2e-chain e2e-stall e2e-barge e2e-webstall e2e-acksilent e2e-playback e2e-medialoss e2e-matrix e2e-clean \
         frontend-install frontend-ci frontend-generate frontend-relock \
         frontend-dev frontend-build frontend-check frontend-lint \
         frontend-format frontend-test frontend-tech-debt \
@@ -60,10 +60,11 @@ backend-fix:  ## Ruff format + lint --fix
 	$(lint_cmd) --fix --no-cache
 
 backend-test:  ## Full backend test suite (compose stack)
+	trap 'rm -f $(test_log); $(dc) -p $(test_project) -f compose.test.yml down -v' EXIT INT TERM; \
 	HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -p $(test_project) -f compose.test.yml up --build --abort-on-container-exit --exit-code-from backend-test 2>&1 | tee $(test_log); \
 	if grep -q 'PYTEST_EXIT=0' $(test_log); then status=0; else \
 		status=1; grep -q 'PYTEST_EXIT=' $(test_log) || echo 'FAILED: pytest reported no verdict — the suite never ran'; fi; \
-	rm -f $(test_log); $(dc) -p $(test_project) -f compose.test.yml down -v; exit $$status
+	exit $$status
 
 backend-purge-test:  ## Tear down test stack + remove its images
 	$(dc) -f compose.test.yml down -v --rmi all
@@ -95,10 +96,11 @@ E2E_LIVE_FILE = $(if $(E2E_LIVE),-f compose.e2e-live.yml,)
 E2E_UP = HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -p $(e2e_project) -f compose.test.yml $(E2E_LIVE_FILE) --profile e2e up --build \
 	--attach-dependencies --abort-on-container-exit --exit-code-from e2e-runner e2e-runner
 define e2e-run
+trap 'rm -f $(e2e_log); $(dc) -p $(e2e_project) -f compose.test.yml $(E2E_LIVE_FILE) --profile e2e down -v' EXIT INT TERM; \
 $(E2E_UP) 2>&1 | tee $(e2e_log); \
 if grep -q 'PYTEST_EXIT=0' $(e2e_log); then status=0; else \
 	status=1; grep -q 'PYTEST_EXIT=' $(e2e_log) || echo 'FAILED: pytest reported no verdict — the e2e run never started'; fi; \
-rm -f $(e2e_log); $(dc) -p $(e2e_project) -f compose.test.yml $(E2E_LIVE_FILE) --profile e2e down -v; exit $$status
+exit $$status
 endef
 
 e2e-telephony:  ## Full telephony e2e: real backend+dispatcher+livekit, fake Yandex only (no PSTN/Exolve). Needs Docker.
@@ -120,6 +122,9 @@ e2e-concurrency:  ## Load probe: CALL_CONCURRENCY simultaneous inbound calls; fi
 
 e2e-transfer:  ## Probe LiveKit teardown on a transferred SIP leg: does delete_room drop the bridged call? Needs Docker.
 	E2E_SELECT="e2e and transfer" $(e2e-run)
+
+e2e-medialoss:  ## Kill the media bridge under a live caller: the call must record MEDIA_LOST, not a hangup. Needs Docker.
+	E2E_SELECT="e2e and medialoss" $(e2e-run)
 
 e2e-escalate:  ## Real inbound call escalated to a human: nothing hangs up, the operator leg is recorded. Needs Docker.
 	FAKE_YANDEX_SCRIPT=1 FAKE_CLASSIFIER_ACTION=escalate E2E_SELECT="e2e and escalate" $(e2e-run)
@@ -149,6 +154,15 @@ e2e-acksilent:  ## Ack-then-silent e2e: provider acknowledges the turn then dies
 
 e2e-playback:  ## Playback-clock e2e: a LONG answer must not trip the idle check-in while the carrier is still playing it.
 	FAKE_YANDEX_AUDIO_MS=30000 E2E_SELECT="e2e and playback" $(e2e-run)
+
+e2e-clean:  ## Remove any orphaned test/e2e stacks (a SIGKILL cannot run the teardown trap).
+	@for p in $$($(dc) ls -aq | grep -E '^alloya-(e2e|test)-' || true); do \
+		echo "removing $$p"; $(dc) -p $$p -f compose.test.yml $(E2E_LIVE_FILE) --profile e2e down -v --remove-orphans; done
+	@echo "no orphaned alloya test stacks remain"
+
+e2e-matrix:  ## Every fake-stack e2e suite, sequentially. The pre-release gate: red suites rotted unseen for weeks because nothing ran them.
+	@set -e; for t in e2e-telephony e2e-medialoss e2e-handoff e2e-transfer e2e-escalate e2e-reroute e2e-write e2e-stall e2e-barge e2e-webstall e2e-acksilent e2e-playback e2e-chain e2e-live e2e-recording; do \
+		echo "=== $$t"; $(MAKE) $$t; done
 
 e2e-chain:  ## Tool-chain e2e: one caller turn, lookup -> our follow-up turn -> the write lands at the vendor.
 	FAKE_YANDEX_SCRIPT=orders FAKE_CLASSIFIER_ACTION=stay \
