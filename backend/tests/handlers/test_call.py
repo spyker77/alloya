@@ -2397,11 +2397,12 @@ async def test_telephony_injected_clip_stops_when_the_caller_talks_over_it(monke
     rate, seconds = 8000, 60.0
     pcm = b"\x00\x00" * int(rate * seconds)
 
-    async def abort_after_two_frames(_seconds):
-        if handler.telephony.send_audio.await_count == 2:
+    async def barge_in_once_two_frames_are_out(*_args, **_kwargs):
+        if handler.telephony.send_audio.await_count >= 2:
             handler._cp_on_caller_turn()
 
-    monkeypatch.setattr("asyncio.sleep", abort_after_two_frames)
+    handler.telephony.send_audio.side_effect = barge_in_once_two_frames_are_out
+    monkeypatch.setattr("asyncio.sleep", AsyncMock())
 
     await handler._cp_play_pcm(pcm, rate, "длинный ответ из базы знаний")
 

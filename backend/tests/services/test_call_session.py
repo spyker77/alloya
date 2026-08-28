@@ -2,6 +2,7 @@ from datetime import timedelta
 from uuid import uuid4
 
 from sqlalchemy import select
+from tests.conftest import active_session_for
 
 from src.enums.campaign import CampaignStatusEnum
 from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, EndCallReasonEnum
@@ -77,7 +78,7 @@ async def test_heartbeat_updates_timestamp(create_call, create_phone_number, tes
     assert result is True
 
     # Verify session still exists and is active.
-    updated_session = await session_service.get_active_session_for_call(call.id)
+    updated_session = await active_session_for(db_session, call.id)
     assert updated_session is not None
     assert updated_session.last_heartbeat_at is not None
 
@@ -136,31 +137,6 @@ async def test_end_session_returns_none_for_unknown_call(db_session):
     result = await session_service.end_session(uuid4())
 
     assert result is None
-
-
-async def test_get_active_sessions_for_workspace(create_call, create_phone_number, test_user, db_session):
-    session_service = CallSessionService(db_session)
-    phone = await create_phone_number()
-
-    # Create two calls with sessions.
-    call1 = await create_call(status=CallStatusEnum.PROCESSING, phone_number_id=phone.id)
-    call2 = await create_call(status=CallStatusEnum.PROCESSING, phone_number_id=phone.id)
-
-    await session_service.acquire_slot(
-        call_id=call1.id,
-        phone_number_id=phone.id,
-        workspace_id=test_user.workspace_id,
-    )
-    await session_service.acquire_slot(
-        call_id=call2.id,
-        phone_number_id=phone.id,
-        workspace_id=test_user.workspace_id,
-    )
-    await db_session.commit()
-
-    sessions = await session_service.get_active_sessions_for_workspace(test_user.workspace_id)
-
-    assert len(sessions) == 2
 
 
 async def test_cleanup_stale_sessions(create_call, create_phone_number, create_call_session, test_user, db_session):

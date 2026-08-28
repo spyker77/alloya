@@ -1,12 +1,4 @@
-export const YandexAmplua = {
-	NEUTRAL: 'neutral',
-	GOOD: 'good',
-	FRIENDLY: 'friendly',
-	STRICT: 'strict',
-	EVIL: 'evil',
-	WHISPER: 'whisper'
-} as const;
-export type YandexAmpluaType = (typeof YandexAmplua)[keyof typeof YandexAmplua];
+export type YandexAmpluaType = 'neutral' | 'good' | 'friendly' | 'strict' | 'evil' | 'whisper';
 
 export const VOICE_AMPLUA_COMPATIBILITY: Record<string, readonly YandexAmpluaType[]> = {
 	marina: ['neutral', 'whisper', 'friendly'],

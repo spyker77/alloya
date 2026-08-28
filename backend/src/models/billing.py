@@ -1,7 +1,19 @@
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -22,9 +34,20 @@ from src.utils.time_utils import utcnow
 
 class BillingPlan(AbstractBase):
     __tablename__ = "billing_plans"
+    __table_args__ = (
+        UniqueConstraint("slug", "version", name="uq_billing_plans_slug_version"),
+        Index(
+            "uq_billing_plans_one_current_version",
+            "slug",
+            unique=True,
+            postgresql_where=text("is_current"),
+        ),
+    )
 
     name: Mapped[str] = mapped_column(String(100), nullable=False)
-    slug: Mapped[str] = mapped_column(String(50), unique=True, nullable=False, index=True)
+    slug: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     tier: Mapped[str] = mapped_column(String(50), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     monthly_price: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -46,7 +69,7 @@ class Subscription(AbstractBase):
     __tablename__ = "subscriptions"
     __table_args__ = (
         CheckConstraint("credit_balance >= 0", name="ck_subscriptions_credit_balance_nonneg"),
-        CheckConstraint("period_bundle_seconds_used >= 0", name="ck_subscriptions_period_bundle_seconds_nonneg"),
+        CheckConstraint("cycle_bundle_seconds_used >= 0", name="ck_subscriptions_cycle_bundle_seconds_nonneg"),
     )
 
     status: Mapped[SubscriptionStatusEnum] = mapped_column(
@@ -67,14 +90,16 @@ class Subscription(AbstractBase):
     )
     current_period_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     current_period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    usage_cycle_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     cancel_at_period_end: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     credit_balance: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    period_debit_minor: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    period_bundle_seconds_used: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)
+    cycle_debit_minor: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    cycle_bundle_seconds_used: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)
     spend_cap: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    provider_token: Mapped[str | None] = mapped_column(String(255), nullable=True)
     low_balance_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     workspace_id: Mapped[UUID] = mapped_column(

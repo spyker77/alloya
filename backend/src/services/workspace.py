@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.enums.billing import LegalEntityProfileStatusEnum
 from src.enums.common import WorkspaceRoleEnum
-from src.infrastructure.db import get_db
+from src.infrastructure.db import get_db, lock_rows
 from src.models.billing import LegalEntityProfile
 from src.models.user import User
 from src.models.workspace import Workspace, WorkspaceInvite
@@ -172,13 +172,12 @@ class WorkspaceService:
         return True
 
     async def _lock_owner_memberships(self, workspace_id: UUID) -> list[WorkspaceMembership]:
-        result = await self.db.execute(
-            select(WorkspaceMembership)
-            .where(
+        result = await lock_rows(
+            self.db,
+            select(WorkspaceMembership).where(
                 WorkspaceMembership.workspace_id == workspace_id,
                 WorkspaceMembership.role == WorkspaceRoleEnum.OWNER,
-            )
-            .with_for_update()
+            ),
         )
         return list(result.scalars().all())
 

@@ -6,6 +6,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.enums.common import CountryCodeEnum, CurrencyEnum, WorkspaceRoleEnum
+from src.enums.partner import PartnerTierEnum
 from src.models._base import AbstractBase
 
 
@@ -28,6 +29,11 @@ class Workspace(AbstractBase):
     attribution: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     referral_code: Mapped[str | None] = mapped_column(String(32), unique=True, nullable=True, index=True)
     partner_enrolled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    partner_tier: Mapped[PartnerTierEnum | None] = mapped_column(
+        Enum(PartnerTierEnum, native_enum=False, length=32),
+        nullable=True,
+    )
+    partner_tier_below_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     partner_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("workspaces.id", ondelete="SET NULL"),

@@ -116,6 +116,7 @@ def test_the_link_helper_list_is_derived_not_maintained():
     assert declared_link_helpers() == {
         "BILLING_URL",
         "CALLS_URL",
+        "PARTNER_URL",
         "PRIVACY_URL",
         "TERMS_URL",
         "call_url",

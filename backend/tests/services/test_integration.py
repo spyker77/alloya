@@ -15,10 +15,12 @@ from src.services.integration import IntegrationService
 
 
 async def test_create_connection_validates_and_persists(
-    db_session, test_user, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
+    db_session,
+    test_user,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
-    # Pin the account id so we can assert the exact value flows through from
-    # the validator to the persisted row.
     validator_result = ConnectResult(
         external_account_id="acct-pinned-123",
         external_account_name="Fake Account",
@@ -88,7 +90,11 @@ async def test_create_unknown_provider_400(db_session, test_user, integration_cr
 
 
 async def test_create_duplicate_connection_409(
-    db_session, test_user, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
+    db_session,
+    test_user,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
     registry.register(fake_integration_spec_factory())
     service = IntegrationService(db_session)
@@ -168,7 +174,11 @@ async def test_get_connection_other_workspace_404(
 
 
 async def test_update_display_name_only_does_not_revalidate(
-    db_session, test_user, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
+    db_session,
+    test_user,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
     registry.register(fake_integration_spec_factory())
     service = IntegrationService(db_session)
@@ -192,7 +202,11 @@ async def test_update_display_name_only_does_not_revalidate(
 
 
 async def test_update_credentials_revalidates(
-    db_session, test_user, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
+    db_session,
+    test_user,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
     registry.register(fake_integration_spec_factory())
     service = IntegrationService(db_session)
@@ -212,7 +226,11 @@ async def test_update_credentials_revalidates(
 
 
 async def test_update_credentials_rejects_account_mismatch(
-    db_session, test_user, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
+    db_session,
+    test_user,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
     registry.register(fake_integration_spec_factory())
     service = IntegrationService(db_session)
@@ -227,7 +245,10 @@ async def test_update_credentials_rejects_account_mismatch(
     registry.TOOL_PREFIXES.clear()
     registry.register(
         fake_integration_spec_factory(
-            validator_result=ConnectResult(external_account_id="acct-OTHER", external_account_name="Other"),
+            validator_result=ConnectResult(
+                external_account_id="acct-OTHER",
+                external_account_name="Other",
+            ),
         )
     )
     with pytest.raises(HTTPException) as e:
@@ -240,7 +261,11 @@ async def test_update_credentials_rejects_account_mismatch(
 
 
 async def test_delete_connection(
-    db_session, test_user, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
+    db_session,
+    test_user,
+    fake_integration_spec_factory,
+    integration_crypto_keys,
+    clean_integration_registry,
 ):
     registry.register(fake_integration_spec_factory())
     service = IntegrationService(db_session)
@@ -275,22 +300,6 @@ async def test_delete_other_workspace_404(
     with pytest.raises(HTTPException) as e:
         await service.delete_connection(workspace_id=other.workspace_id, connection_id=connection.id)
     assert e.value.status_code == 404
-
-
-async def test_mark_status_persists(
-    db_session, test_user, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
-):
-    registry.register(fake_integration_spec_factory())
-    service = IntegrationService(db_session)
-    connection = await service.create_connection(
-        workspace_id=test_user.workspace_id,
-        provider=IntegrationProviderEnum.YCLIENTS,
-        display_name="X",
-        credentials={"user_token": "secret"},
-    )
-    await service.mark_status(connection, IntegrationStatusEnum.NEEDS_REAUTH, error="token expired")
-    assert connection.status == IntegrationStatusEnum.NEEDS_REAUTH
-    assert connection.last_error == "token expired"
 
 
 async def test_create_connection_refuses_marketplace_provider(
@@ -354,8 +363,6 @@ async def test_install_from_marketplace_is_idempotent(
     integration_crypto_keys,
     clean_integration_registry,
 ):
-    # Same salon reinstalling must upsert (not 409). Walk a 2-step result iterator
-    # since registry.register() is idempotent — can't swap specs mid-test.
     results = iter(
         [
             MarketplaceInstall(
@@ -498,8 +505,6 @@ async def test_delete_connection_skips_uninstaller_for_form_input_provider(
     integration_crypto_keys,
     clean_integration_registry,
 ):
-    # Form-input providers don't carry a marketplace_uninstaller — delete must
-    # short-circuit the uninstall branch entirely.
     registry.register(fake_integration_spec_factory())  # default = STATIC_TOKEN, no uninstaller
     service = IntegrationService(db_session)
     connection = await service.create_connection(
@@ -508,8 +513,10 @@ async def test_delete_connection_skips_uninstaller_for_form_input_provider(
         display_name="X",
         credentials={"user_token": "secret"},
     )
-    # Should run cleanly without calling any external hook.
     await service.delete_connection(workspace_id=test_user.workspace_id, connection_id=connection.id)
+
+    remaining = await service.list_connections(test_user.workspace_id)
+    assert [c.id for c in remaining] == []
 
 
 async def test_delete_connection_swallows_uninstaller_errors(
@@ -519,8 +526,6 @@ async def test_delete_connection_swallows_uninstaller_errors(
     integration_crypto_keys,
     clean_integration_registry,
 ):
-    # If the marketplace_uninstaller raises (e.g. provider's API is down), we
-    # MUST still delete the local row — leaving stale records would block reinstalls.
     install = MarketplaceInstall(
         external_account_id="42",
         external_account_name="Beauty Place",

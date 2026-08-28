@@ -300,6 +300,8 @@ async def test_ws_media_is_captured_into_room(monkeypatch):
     await _hangup(room, task)
 
     source.capture_frame.assert_awaited()
+    forwarded = [call.args[0] for call in lb.rtc.AudioFrame.call_args_list if call.args]
+    assert lb.ulaw2lin(lb.lin2ulaw(b"\x10\x00" * 160)) in forwarded
 
 
 def test_the_rejection_asset_is_committed_playable_pcm():
@@ -451,12 +453,11 @@ async def test_a_transfer_nobody_answered_leaves_the_caller_with_the_assistant(m
 
 async def test_bridge_leaves_once_the_last_human_is_gone(monkeypatch):
     room = _FakeRoom({"sip": _sip_participant()})
-    _patch_sdk(monkeypatch, room, _fake_source(), _FakeStream([]), _FakeWS())
+    _patch_sdk(monkeypatch, room, _fake_source(), _FakeStream([], block=True), _FakeWS())
     task = await _start(room)
 
+    operator = _answer(room, "transfer-+74951234567")
     room.remote_participants.clear()  # caller already dropped; operator hangs up last
-    operator = MagicMock()
-    operator.identity = "transfer-+74951234567"
     room.fire("participant_disconnected", operator)
 
     await asyncio.wait_for(task, timeout=2)  # empty room -> teardown

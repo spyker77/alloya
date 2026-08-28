@@ -1,6 +1,6 @@
 from datetime import timedelta
 
-from src.enums.billing import BillingIntervalEnum, LegalEntityProfileStatusEnum, PaymentProviderEnum
+from src.enums.billing import BillingIntervalEnum, LegalEntityProfileStatusEnum, PaymentChannelEnum, PaymentProviderEnum
 from src.services.payment import PaymentService
 from src.services.payment_reconciler import PaymentReconciler
 from src.utils.time_utils import utcnow
@@ -16,7 +16,10 @@ async def test_primary_wire_provider_switch_routes_issuance_to_tochka(
     create_legal_entity_profile,
 ):
     tochka_config()
-    monkeypatch.setattr("src.services.payment.CONFIG.PRIMARY_WIRE_PROVIDER", PaymentProviderEnum.TOCHKA_BUSINESS)
+    monkeypatch.setattr(
+        "src.services.payment_purchase.CONFIG.PRIMARY_WIRE_PROVIDER",
+        PaymentProviderEnum.TOCHKA_BUSINESS,
+    )
     captured = patch_wire_provider(
         PaymentProviderEnum.TOCHKA_BUSINESS, {"Data": {"documentId": "doc-uuid-xyz"}, "Links": {}, "Meta": {}}
     )
@@ -49,7 +52,10 @@ async def test_sbp_routes_through_primary_wire_provider(
     tochka_config,
 ):
     tochka_config()
-    monkeypatch.setattr("src.services.payment.CONFIG.PRIMARY_WIRE_PROVIDER", PaymentProviderEnum.TOCHKA_BUSINESS)
+    monkeypatch.setattr(
+        "src.services.payment_purchase.CONFIG.PRIMARY_WIRE_PROVIDER",
+        PaymentProviderEnum.TOCHKA_BUSINESS,
+    )
     captured = patch_wire_provider(
         PaymentProviderEnum.TOCHKA_BUSINESS,
         {"Data": {"qrcId": "AS-test-qr", "payload": "https://qr.nspk.ru/test"}, "Links": {}, "Meta": {}},
@@ -88,7 +94,10 @@ async def test_debounce_is_per_rail_so_failover_reissue_is_not_suppressed(
     profile.invoiced_via = PaymentProviderEnum.TBANK_BUSINESS
     await db_session.commit()
 
-    monkeypatch.setattr("src.services.payment.CONFIG.PRIMARY_WIRE_PROVIDER", PaymentProviderEnum.TOCHKA_BUSINESS)
+    monkeypatch.setattr(
+        "src.services.payment_purchase.CONFIG.PRIMARY_WIRE_PROVIDER",
+        PaymentProviderEnum.TOCHKA_BUSINESS,
+    )
     captured = patch_wire_provider(
         PaymentProviderEnum.TOCHKA_BUSINESS, {"Data": {"documentId": "fresh-doc"}, "Links": {}, "Meta": {}}
     )
@@ -133,10 +142,14 @@ async def test_debounce_holds_when_invoiced_via_matches_primary(
         plan_id=test_billing_plan.id,
         billing_interval=BillingIntervalEnum.MONTHLY,
         provider_transaction_id="tbk_existing_uuid",
+        provider_data={"channel": PaymentChannelEnum.INVOICE},
     )
     await db_session.commit()
 
-    monkeypatch.setattr("src.services.payment.CONFIG.PRIMARY_WIRE_PROVIDER", PaymentProviderEnum.TBANK_BUSINESS)
+    monkeypatch.setattr(
+        "src.services.payment_purchase.CONFIG.PRIMARY_WIRE_PROVIDER",
+        PaymentProviderEnum.TBANK_BUSINESS,
+    )
 
     service = PaymentService(db_session)
     returned = await service.create_invoice_for_subscription(
@@ -156,7 +169,10 @@ async def test_reconciler_polls_each_rail_with_its_own_client(
     monkeypatch,
     create_payment,
 ):
-    monkeypatch.setattr("src.services.payment.CONFIG.PRIMARY_WIRE_PROVIDER", PaymentProviderEnum.TOCHKA_BUSINESS)
+    monkeypatch.setattr(
+        "src.services.payment_purchase.CONFIG.PRIMARY_WIRE_PROVIDER",
+        PaymentProviderEnum.TOCHKA_BUSINESS,
+    )
 
     old_payment = await create_payment(
         amount=test_billing_plan.monthly_price,

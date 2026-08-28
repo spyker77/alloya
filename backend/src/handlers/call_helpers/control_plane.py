@@ -15,7 +15,14 @@ from src.ai.agents.callback_extract_agent import CallbackDeps, ExtractedCallback
 from src.ai.agents.control_agent import ControlAction, SideActionEnum
 from src.ai.agents.tool_intent_agent import ToolIntentDeps, read_tools_json, tool_intent_agent
 from src.ai.control import ControlOutcome, decide_action
-from src.ai.models import DEFAULT_AGENT_MODEL, DEFAULT_REALTIME_MODEL, get_chat_model
+from src.ai.models import (
+    DEFAULT_AGENT_MODEL,
+    DEFAULT_REALTIME_MODEL,
+    SYNTHESIS_MODEL,
+    Unit,
+    get_chat_model,
+    synthesis_requests,
+)
 from src.ai.prompt_assembler import (
     HANDOFF_ANNOUNCE_PATTERN,
     KB_DENIAL_PATTERN,
@@ -844,6 +851,7 @@ class ControlPlaneMixin(ABC):
         if self._cp_speech_in_flight:
             self._cp_compensate(CompensationEnum.INVARIANT_OVERLAPPING_INJECTION, f"text={text[:40]!r}")
         self._cp_speech_in_flight += 1
+        synthesized = False
         try:
             try:
                 pcm = await synthesize_injected_line(
@@ -856,6 +864,7 @@ class ControlPlaneMixin(ABC):
             except Exception:
                 logger.exception(f"{self._cp_label} - injected-line synth failed")
                 return False  # nothing was spoken → don't leave a phantom transcript line the caller never heard
+            synthesized = True
             if self._cp_caller_turns != turns_before:
                 return False  # the caller took the turn while we were synthesizing — speaking now talks over them
             await self._cp_commit_injected_line(text)
@@ -863,6 +872,15 @@ class ControlPlaneMixin(ABC):
             return True
         finally:
             self._cp_speech_in_flight -= 1
+            if synthesized:
+                with contextlib.suppress(Exception):
+                    await CostService.record_cost(
+                        self.assistant_config.workspace_id,
+                        self._cp_cost_call_id,
+                        CostCategoryEnum.SPEECH_SYNTHESIS,
+                        SYNTHESIS_MODEL,
+                        {Unit.SYNTHESIS_REQUEST: synthesis_requests(text)},
+                    )
 
     async def _cp_recover_narrated_search(self, ws: Any, query: str) -> None:
         snippets = await self._cp_kb_snippets(query) if query else ""

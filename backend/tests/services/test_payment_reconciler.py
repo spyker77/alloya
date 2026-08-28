@@ -52,6 +52,7 @@ async def test_reconcile_empty_returns_zero_stats(db_session):
         "failed": 0,
         "still_pending": 0,
         "expired_to_failed": 0,
+        "unresolved_unknown": 0,
         "errors": 0,
     }
 
@@ -351,8 +352,8 @@ async def test_recovery_never_double_charges_an_already_settled_call(
     assert sub.credit_balance == 100_000 - first
 
 
-async def test_the_card_sweep_never_selects_a_manual_wire_row(create_payment, db_session):
-    await _make_stale_payment(create_payment, payment_provider=PaymentProviderEnum.BANK_TRANSFER)
+async def test_the_card_sweep_never_selects_a_wire_row(create_payment, db_session):
+    await _make_stale_payment(create_payment, payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS)
     await db_session.commit()
 
     with patch("src.services.payment_reconciler.create_payment_provider") as mock_factory:

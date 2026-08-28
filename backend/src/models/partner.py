@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.enums.common import CurrencyEnum
-from src.enums.partner import PartnerStatementStatusEnum
+from src.enums.partner import PartnerStatementStatusEnum, PartnerTierEnum
 from src.models._base import AbstractBase
 
 
@@ -19,7 +19,7 @@ class PartnerStatement(AbstractBase):
     period_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     currency: Mapped[CurrencyEnum] = mapped_column(Enum(CurrencyEnum, native_enum=False, length=64), nullable=False)
-    tier: Mapped[str] = mapped_column(String(32), nullable=False)
+    tier: Mapped[PartnerTierEnum] = mapped_column(Enum(PartnerTierEnum, native_enum=False, length=32), nullable=False)
     gross_commission: Mapped[int] = mapped_column(Integer, nullable=False)  # minor units
     line_items: Mapped[list[dict]] = mapped_column(JSONB(none_as_null=True), nullable=False, default=list)
     status: Mapped[PartnerStatementStatusEnum] = mapped_column(

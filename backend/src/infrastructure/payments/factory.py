@@ -16,8 +16,6 @@ def create_payment_provider(provider: PaymentProviderEnum) -> CardProvider | Wir
             return TBankBusinessProvider()
         case PaymentProviderEnum.TOCHKA_BUSINESS:
             return TochkaBusinessProvider()
-        case PaymentProviderEnum.BANK_TRANSFER:
-            raise ValueError(f"Bank transfer is a manual flow with no provider integration: {provider}")
         case _:
             raise ValueError(f"Unknown payment provider: {provider}")
 

@@ -123,6 +123,9 @@
 	const periodLabel = (iso: string): string =>
 		parseUTCDate(iso).toLocaleDateString(getLocale(), { month: 'long', year: 'numeric' });
 
+	const periodDayLabel = (iso: string): string =>
+		parseUTCDate(iso).toLocaleDateString(getLocale(), { day: 'numeric', month: 'long', year: 'numeric' });
+
 	function bonusLabel(expiresAt: string): string {
 		const days = Math.max(0, Math.ceil((parseUTCDate(expiresAt).getTime() - Date.now()) / 86_400_000));
 		return `${m.partner_starterbonus()} +${STARTER_BONUS_PCT * 100} п.п. · ещё ${days} ${plural(days, { one: 'день', few: 'дня', many: 'дней', other: 'дней' })}`;
@@ -194,7 +197,16 @@
 							{#if acc.bonus_expires_at}
 								<p class="mt-1"><Badge variant="secondary">{bonusLabel(acc.bonus_expires_at)}</Badge></p>
 							{/if}
-							{#if acc.next_threshold !== null}
+							{#if acc.protected_until && acc.retain_threshold !== null}
+								<p class="mt-1">
+									<Badge variant="secondary">
+										{m.partner_levelhelduntil(periodDayLabel(acc.protected_until))}
+									</Badge>
+								</p>
+								<p class="text-muted-foreground mt-2 text-xs">
+									{m.partner_leveltoregain(formatCostMinor(acc.retain_threshold, acc.currency, 0))}
+								</p>
+							{:else if acc.next_threshold !== null}
 								<div class="mt-2 space-y-1">
 									<div
 										class="bg-muted h-2 overflow-hidden rounded-full"
@@ -206,10 +218,16 @@
 									>
 										<div class="bg-primary h-full rounded-full" style="width: {progressPct(acc)}%"></div>
 									</div>
-									<p class="text-muted-foreground text-xs">
-										{formatCostMinor(Math.max(acc.next_threshold - acc.active_mrr, 0), acc.currency, 0)}
-										{m.partner_tonexttier()}
-									</p>
+									{#if acc.active_mrr >= acc.next_threshold}
+										<p class="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+											{m.partner_levelrisesnextmonth()}
+										</p>
+									{:else}
+										<p class="text-muted-foreground text-xs">
+											{formatCostMinor(acc.next_threshold - acc.active_mrr, acc.currency, 0)}
+											{m.partner_tonexttier()}
+										</p>
+									{/if}
 								</div>
 							{:else}
 								<p class="text-muted-foreground mt-2 text-xs">{m.partner_toptier()}</p>

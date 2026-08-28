@@ -3,17 +3,23 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import joinedload
 
 from src.enums.billing import (
     BillingIntervalEnum,
     LegalEntityProfileStatusEnum,
+    PaymentChannelEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
 )
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
-from src.models.billing import LegalEntityProfile, Subscription
-from src.services.payment_reconciler import PaymentReconciler
+from src.models.billing import Invoice, LegalEntityProfile, Payment, Subscription
+from src.services.billing import resolve_entitlement
+from src.services.payment import PaymentService
+from src.services.payment_purchase import MAX_PENDING_WIRE_PAYMENTS
+from src.services.payment_reconciler import PaymentReconciler, mark_payment_failed
 from src.services.subscription_renewal import RETRY_DELAYS_DAYS, process_subscription_renewal, process_wire_renewal
 from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
@@ -116,7 +122,7 @@ async def test_wire_renewal_without_profile_marks_past_due(
 
     assert result["status"] == "past_due"
     assert result["reason"] == "no_legal_profile"
-    assert len(captured["requests"]) == 0, "T-API should not be hit when profile is missing"
+    assert captured["requests"] == []
 
     await db_session.refresh(sub)
     assert sub.status == SubscriptionStatusEnum.PAST_DUE
@@ -211,6 +217,12 @@ async def test_wire_renewal_full_credit_advances_period_without_t_api(
     assert sub.current_period_end > original_period_end
     # Credit was debited.
     assert sub.credit_balance == 1000
+
+    invoice = (
+        await db_session.execute(select(Invoice).where(Invoice.workspace_id == test_user.workspace_id))
+    ).scalar_one()
+    assert invoice.credit_applied == test_billing_plan.monthly_price
+    assert invoice.payment_id is None
 
 
 async def test_wire_reconciler_promotes_paid_invoice_to_succeeded(
@@ -485,6 +497,7 @@ async def test_wire_renewal_skips_when_invoice_already_in_flight(
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
         plan_id=test_billing_plan.id,
         billing_interval=BillingIntervalEnum.MONTHLY,
+        provider_data={"channel": PaymentChannelEnum.INVOICE},
     )
     await db_session.commit()
 
@@ -492,7 +505,7 @@ async def test_wire_renewal_skips_when_invoice_already_in_flight(
 
     assert result["status"] == "skipped"
     assert result["reason"] == "concurrent_invoice_in_flight"
-    assert len(captured["requests"]) == 0, "must not issue a duplicate invoice"
+    assert captured["requests"] == []
 
 
 async def test_wire_renewal_email_quotes_the_full_invoice_not_a_phantom_credit_discount(
@@ -517,7 +530,7 @@ async def test_wire_renewal_email_quotes_the_full_invoice_not_a_phantom_credit_d
     sub.credit_balance = test_billing_plan.monthly_price // 3  # partial: not enough to renew via credit
     await db_session.commit()
 
-    with patch("src.services.subscription_cancel.dispatch_notification_task.kiq", new_callable=AsyncMock) as notify:
+    with patch("src.taskiq.tasks.notification.dispatch_notification_task.kiq", new_callable=AsyncMock) as notify:
         result = await process_subscription_renewal(str(sub.id))
 
     assert result["status"] == "wire_invoice_issued"
@@ -525,3 +538,161 @@ async def test_wire_renewal_email_quotes_the_full_invoice_not_a_phantom_credit_d
     assert format_amount(test_billing_plan.monthly_price, test_billing_plan.currency) in body
     discounted = test_billing_plan.monthly_price - sub.credit_balance
     assert format_amount(discounted, test_billing_plan.currency) not in body
+
+
+async def test_the_pending_pileup_cap_never_blocks_a_system_renewal_invoice(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_legal_entity_profile,
+    create_payment,
+    patch_wire_provider,
+    tbank_config,
+):
+    tbank_config()
+    patch_wire_provider(PaymentProviderEnum.TBANK_BUSINESS, {"invoiceId": "tbk_renewal_despite_pileup"})
+
+    sub, _ = await _seed_wire_subscription(
+        db_session, test_billing_plan, create_subscription, create_legal_entity_profile, period_end_in_past=True
+    )
+    for i in range(MAX_PENDING_WIRE_PAYMENTS):
+        await create_payment(
+            amount=100_000 + i,
+            status=PaymentStatusEnum.PENDING,
+            payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
+            plan_id=None,
+            provider_transaction_id=f"qr-pileup-{i}",
+            provider_data={"channel": PaymentChannelEnum.SBP_B2B, "deeplink": f"https://qr.nspk.ru/{i}"},
+        )
+    await db_session.commit()
+
+    with pytest.raises(ValueError):
+        await PaymentService(db_session).create_sbp_payment_for_topup(test_user.workspace_id, 200_000)
+
+    result = await process_wire_renewal(sub.id)
+    assert result["status"] == "wire_invoice_issued"
+
+
+async def test_a_wire_customer_who_never_pays_is_eventually_cancelled(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    subscription = await create_subscription(
+        payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
+        current_period_end=utcnow() - timedelta(days=1),
+    )
+    await db_session.commit()
+    price = test_billing_plan.monthly_price
+    plan_id = test_billing_plan.id
+    sub_id = subscription.id
+
+    for attempt in range(len(RETRY_DELAYS_DAYS) + 1):
+        payment = await create_payment(
+            amount=price,
+            plan_id=plan_id,
+            subscription_id=sub_id,
+            payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
+            billing_interval=BillingIntervalEnum.MONTHLY,
+            provider_transaction_id=f"inv-unpaid-{attempt}",
+        )
+        await db_session.commit()
+        await mark_payment_failed(payment.id, reason="grace_exceeded")
+        db_session.expire_all()
+
+    final = (await db_session.execute(select(Subscription).where(Subscription.id == sub_id))).scalar_one()
+    await db_session.refresh(final)
+
+    assert final.status == SubscriptionStatusEnum.CANCELLED
+
+
+async def test_a_wire_payment_that_never_reached_the_bank_is_failed_out(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    await create_subscription(payment_provider=PaymentProviderEnum.TBANK_BUSINESS)
+    stranded = await create_payment(
+        amount=test_billing_plan.monthly_price,
+        plan_id=test_billing_plan.id,
+        payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        provider_transaction_id=None,
+        created_at=utcnow() - timedelta(days=22),
+    )
+    await db_session.commit()
+    payment_id = stranded.id
+
+    await PaymentReconciler().reconcile_wire_invoices()
+
+    db_session.expire_all()
+    settled = (await db_session.execute(select(Payment).where(Payment.id == payment_id))).scalar_one()
+
+    assert settled.status == PaymentStatusEnum.FAILED
+    assert (settled.provider_data or {}).get("reconcile_reason") == "never_reached_the_bank"
+
+
+async def test_an_sbp_payment_past_grace_is_escalated_not_failed(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+    caplog,
+):
+    await create_subscription(payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS)
+    unverifiable = await create_payment(
+        amount=test_billing_plan.monthly_price,
+        plan_id=test_billing_plan.id,
+        payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        provider_transaction_id="qr-lost-webhook",
+        provider_data={"channel": PaymentChannelEnum.SBP_B2B, "qr_id": "qr-lost-webhook"},
+        created_at=utcnow() - timedelta(days=22),
+    )
+    await db_session.commit()
+    payment_id = unverifiable.id
+
+    with caplog.at_level("ERROR"):
+        stats = await PaymentReconciler().reconcile_wire_invoices()
+
+    db_session.expire_all()
+    still = (await db_session.execute(select(Payment).where(Payment.id == payment_id))).scalar_one()
+
+    assert stats["unverifiable"] == 1
+    assert stats["expired_to_failed"] == 0
+    assert still.status == PaymentStatusEnum.PENDING
+    assert any("cannot be polled" in record.message for record in caplog.records)
+
+
+async def test_a_wire_customer_keeps_service_for_the_whole_invoice_term(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+):
+    subscription = await create_subscription(
+        payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
+        credit_balance=0,
+        current_period_end=utcnow() - timedelta(days=3),
+        next_retry_at=utcnow() + timedelta(days=11),
+    )
+    await db_session.commit()
+
+    served = (
+        (
+            await db_session.execute(
+                select(Subscription).options(joinedload(Subscription.plan)).where(Subscription.id == subscription.id)
+            )
+        )
+        .unique()
+        .scalar_one()
+    )
+    entitlement = await resolve_entitlement(served)
+
+    assert entitlement.admits is True

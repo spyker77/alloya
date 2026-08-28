@@ -140,15 +140,6 @@ class AssistantService:
         )
         return result.scalar_one_or_none() is not None
 
-    async def get_assistant_by_name(self, name: str, workspace_id: UUID) -> Assistant | None:
-        result = await self.db.execute(
-            select(Assistant).where(
-                Assistant.workspace_id == workspace_id,
-                Assistant.name == name,
-            )
-        )
-        return result.scalar_one_or_none()
-
     async def _sync_knowledge_documents(
         self,
         assistant: Assistant,

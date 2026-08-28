@@ -5,6 +5,7 @@ import pytest
 from tests.conftest import FakeCrypto, FakeSipTrunkManager
 
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum, SipTransportEnum
+from src.infrastructure.tenancy import bind_workspace, release_workspace
 from src.schemas.phone_number import ByocSipCreate
 from src.services.phone_number import PhoneNumberService, _country_code_for
 
@@ -427,3 +428,25 @@ async def test_retry_refuses_to_start_a_second_provisioner(db_session, test_user
 
     assert result is not None
     assert len(trunks.outbound_calls) == created_before
+
+
+@pytest.mark.parametrize("held_by", ["another_workspace", "the_pool"])
+async def test_a_number_held_anywhere_on_the_platform_is_seen_as_taken(
+    db_session,
+    test_user,
+    create_test_user,
+    create_phone_number,
+    held_by,
+):
+    other = await create_test_user()
+    overrides = {"workspace_id": None} if held_by == "the_pool" else {}
+    phone = await create_phone_number(owner=other, phone_number=f"+7495{uuid4().int % 10_000_000:07d}", **overrides)
+    await db_session.flush()
+
+    token = bind_workspace(test_user.workspace_id)
+    try:
+        exists = await PhoneNumberService(db_session).check_phone_number_exists(phone.phone_number)
+    finally:
+        release_workspace(token)
+
+    assert exists is True

@@ -34,6 +34,8 @@ GATED_ROUTES = [
     ("POST", "/api/phone-numbers/byoc/forwarding"),
     ("POST", "/api/billing/subscribe"),
     ("POST", "/api/billing/topup"),
+    ("POST", "/api/billing/topup/invoice"),
+    ("POST", "/api/billing/topup/sbp"),
     ("POST", "/api/campaigns/{campaign_id}/start"),
     ("POST", "/api/campaigns/{campaign_id}/rerun"),
     ("POST", "/api/workspace/request-invoice"),

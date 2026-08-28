@@ -54,8 +54,10 @@ taskiq:
       requests:
         cpu: "500m"
         memory: "1Gi"
+        ephemeral-storage: "1Gi"
       limits:
         memory: "2Gi"
+        ephemeral-storage: "2Gi"
   scheduler:
     enabled: true
     # Scheduler must be a singleton or crons fire twice.
@@ -64,8 +66,10 @@ taskiq:
       requests:
         cpu: "100m"
         memory: "256Mi"
+        ephemeral-storage: "512Mi"
       limits:
         memory: "512Mi"
+        ephemeral-storage: "1Gi"
 
 autoscaling:
   backend:

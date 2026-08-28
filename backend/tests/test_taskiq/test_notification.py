@@ -115,10 +115,20 @@ def test_every_notification_event_declares_a_category():
     assert undeclared == []
 
 
-def test_no_transactional_event_is_ever_batchable():
-    batchable = [e.value for e, spec in EVENTS.items() if spec.digestible and spec.category is not ACTIVITY]
+MUST_REACH_THE_CUSTOMER_IMMEDIATELY = {
+    NotificationEventEnum.BILLING_INVOICE_ISSUED,
+    NotificationEventEnum.BILLING_RENEWED,
+    NotificationEventEnum.BILLING_PAST_DUE,
+    NotificationEventEnum.BILLING_CANCELLED,
+    NotificationEventEnum.BALANCE_LOW,
+    NotificationEventEnum.PARTNER_TIER_PROMOTED,
+}
 
-    assert batchable == []
+
+def test_no_transactional_event_is_ever_batchable():
+    undigestible = {event for event, spec in EVENTS.items() if not spec.digestible}
+
+    assert undigestible == MUST_REACH_THE_CUSTOMER_IMMEDIATELY
 
 
 async def test_dispatch_notification_task_invalid_user_id(db_session, clean_notification_registry):

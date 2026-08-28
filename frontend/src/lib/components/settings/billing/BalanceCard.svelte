@@ -33,7 +33,9 @@
 	let { subscription, rentalAtRisk, onReload, onTopupClick }: Props = $props();
 
 	let creditBalance = $derived(subscription?.credit_balance ?? 0);
-	let canTopup = $derived(subscription?.status !== SubscriptionStatus.TRIALING);
+	let canTopup = $derived(
+		subscription !== null && subscription !== undefined && subscription.status !== SubscriptionStatus.TRIALING
+	);
 
 	// Narrow currency symbol (e.g. "₽") for the amount-input labels.
 	const currencySymbol =

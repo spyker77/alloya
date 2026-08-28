@@ -17,23 +17,6 @@ from src.models.call import Call
 from src.services.call import CallService
 
 
-async def test_get_call_by_id(test_call, db_session):
-    call_service = CallService(db_session)
-    await db_session.commit()
-
-    result = await call_service.get_call_by_id(test_call.id)
-
-    assert result is not None
-    assert result.id == test_call.id
-
-
-async def test_get_call_by_id_not_found(db_session):
-    call_service = CallService(db_session)
-    result = await call_service.get_call_by_id(uuid4())
-
-    assert result is None
-
-
 async def test_get_call_for_workspace(test_call, test_user, db_session):
     call_service = CallService(db_session)
     await db_session.commit()
@@ -270,45 +253,6 @@ async def test_load_assistant_config_with_assistant(create_assistant, test_user,
 async def test_load_assistant_config_nonexistent_assistant(db_session, test_user):
     call_service = CallService(db_session)
     result = await call_service.load_assistant_config(uuid4(), test_user.workspace_id)
-
-    assert result is None
-
-
-async def test_get_call_by_sid(create_call, db_session):
-    call_service = CallService(db_session)
-    call = await create_call(call_sid="CA_TEST_SID_123")
-    await db_session.commit()
-
-    result = await call_service.get_call_by_sid("CA_TEST_SID_123")
-
-    assert result is not None
-    assert result.id == call.id
-
-
-async def test_get_call_by_sid_not_found(db_session):
-    call_service = CallService(db_session)
-    result = await call_service.get_call_by_sid("CA_UNKNOWN")
-    assert result is None
-
-
-async def test_get_call_by_sid_for_workspace(create_call, test_user, db_session):
-    call_service = CallService(db_session)
-    call = await create_call(call_sid="CA_WORKSPACE_SID")
-    await db_session.commit()
-
-    result = await call_service.get_call_by_sid_for_workspace("CA_WORKSPACE_SID", test_user.workspace_id)
-
-    assert result is not None
-    assert result.id == call.id
-
-
-async def test_get_call_by_sid_for_workspace_wrong_workspace(create_call, create_test_user, db_session):
-    call_service = CallService(db_session)
-    await create_call(call_sid="CA_OTHER_WORKSPACE")
-    await db_session.commit()
-    other_user = await create_test_user()
-
-    result = await call_service.get_call_by_sid_for_workspace("CA_OTHER_WORKSPACE", other_user.workspace_id)
 
     assert result is None
 

@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 
+from src.config import CONFIG
 from src.dependencies import (
     InvoiceSvc,
     JwtUser,
@@ -11,6 +12,8 @@ from src.dependencies import (
     WorkspaceMember,
     WorkspaceOwner,
 )
+from src.enums.billing import SubscriptionStatusEnum
+from src.infrastructure.payments.base import wire_provider_configured
 from src.schemas.billing import (
     BillingOverviewResponse,
     BillingPlanResponse,
@@ -23,13 +26,18 @@ from src.schemas.billing import (
     SpendCapUpdateRequest,
     SubscribeRequest,
     SubscriptionWithPlanResponse,
+    TopupInvoiceResponse,
     TopupRequest,
     TrialSummaryResponse,
+    WireTopupRequest,
 )
+from src.schemas.workspace import SbpPaymentResponse
 from src.services.billing import (
     compute_balance_runway,
-    get_period_billed_minor,
-    get_period_usage_seconds,
+    get_cycle_billed_minor,
+    get_cycle_usage_seconds,
+    renewal_credit_applied,
+    renewal_price,
     resolve_entitlement,
 )
 from src.services.trial import get_trial_summary
@@ -50,23 +58,38 @@ async def get_billing_overview(ws: WorkspaceOwner, payment_service: PaymentSvc) 
     subscription = await payment_service.get_subscription(ws.workspace_id)
     recent_payments = await payment_service.list_payments(ws.workspace_id, limit=10)
 
-    period_billed = 0
-    period_seconds = 0
+    cycle_billed = 0
+    cycle_seconds = 0
     if subscription:
-        period_billed = await get_period_billed_minor(subscription)
-        period_seconds = await get_period_usage_seconds(subscription)
+        cycle_billed = await get_cycle_billed_minor(subscription)
+        cycle_seconds = await get_cycle_usage_seconds(subscription)
 
     entitlement = await resolve_entitlement(subscription)
+
+    renewal_price_minor = 0
+    renewal_credit_minor = 0
+    if (
+        subscription
+        and subscription.plan
+        and subscription.status == SubscriptionStatusEnum.ACTIVE
+        and not subscription.cancel_at_period_end
+    ):
+        renewal_price_minor = renewal_price(subscription)
+        renewal_credit_minor = renewal_credit_applied(subscription)
 
     return BillingOverviewResponse(
         subscription=subscription,
         recent_payments=recent_payments,
         trial=await get_trial_summary(ws.workspace_id),
-        period_billed_minor=period_billed,
-        period_seconds_used=period_seconds,
+        cycle_billed_minor=cycle_billed,
+        cycle_seconds_used=cycle_seconds,
         monthly_burn_minor=(await compute_balance_runway(ws.workspace_id)).monthly_burn_minor,
         calls_admitted=entitlement.admits,
         calls_blocked_i18n_key=entitlement.blocked_i18n_key,
+        renewal_price_minor=renewal_price_minor,
+        renewal_credit_minor=renewal_credit_minor,
+        autopay_enabled=bool(subscription and subscription.provider_token),
+        card_provider=CONFIG.PRIMARY_CARD_PROVIDER,
     )
 
 
@@ -133,6 +156,71 @@ async def topup_balance(
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+
+
+@router.post("/topup/invoice", status_code=status.HTTP_201_CREATED)
+async def topup_by_invoice(
+    data: WireTopupRequest,
+    ws: VerifiedOwner,
+    payment_service: PaymentSvc,
+) -> TopupInvoiceResponse:
+    """
+    Выставляет счёт на пополнение баланса по безналу. Требует заполненных
+    реквизитов юр. лица. Баланс зачисляется автоматически после поступления
+    средств на расчётный счёт.
+    """
+    if not wire_provider_configured(CONFIG.PRIMARY_WIRE_PROVIDER):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Выставление счетов временно недоступно. Используйте оплату картой.",
+        )
+    try:
+        payment = await payment_service.create_invoice_for_topup(ws.workspace_id, data.amount)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+
+    metadata = payment.provider_data or {}
+    return TopupInvoiceResponse(
+        payment_id=payment.id,
+        amount=payment.amount,
+        invoice_number=metadata.get("invoice_number"),
+        pdf_url=metadata.get("pdf_url"),
+        incoming_invoice_url=metadata.get("incoming_invoice_url"),
+    )
+
+
+@router.post("/topup/sbp", status_code=status.HTTP_201_CREATED)
+async def topup_by_sbp(
+    data: WireTopupRequest,
+    ws: VerifiedOwner,
+    payment_service: PaymentSvc,
+) -> SbpPaymentResponse:
+    """
+    Возвращает ссылку и QR-код СБП (B2B) для пополнения баланса с расчётного
+    счёта организации. Баланс зачисляется автоматически после оплаты.
+    """
+    if not wire_provider_configured(CONFIG.PRIMARY_WIRE_PROVIDER):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Оплата через СБП временно недоступна. Используйте оплату картой.",
+        )
+    try:
+        payment, deeplink = await payment_service.create_sbp_payment_for_topup(ws.workspace_id, data.amount)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+
+    if payment.provider_transaction_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="SBP payment created without provider transaction id",
+        )
+
+    return SbpPaymentResponse(
+        payment_id=payment.id,
+        qr_id=payment.provider_transaction_id,
+        deeplink=deeplink,
+        amount=payment.amount,
+    )
 
 
 @router.put("/spend-cap")

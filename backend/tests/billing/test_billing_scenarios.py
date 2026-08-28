@@ -17,6 +17,7 @@ from src.enums.notification import NotificationEventEnum
 from src.infrastructure.payments.base import WebhookEvent, WebhookEventType
 from src.models.billing import Subscription
 from src.services import subscription_cancel
+from src.services.billing import CallUsage, settle_call_usage
 from src.services.ledger import apply_balance_delta
 from src.services.payment import PaymentService
 from src.services.subscription_cancel import cancel_subscription
@@ -147,7 +148,7 @@ async def test_a_wire_renewal_covered_by_credit_restores_service(db_session, cre
 async def test_cancelling_notifies_the_owner_that_service_has_ended(create_subscription, db_session):
     subscription = await create_subscription()
 
-    with patch("src.services.subscription_cancel.dispatch_notification_task.kiq", new_callable=AsyncMock) as notify:
+    with patch("src.taskiq.tasks.notification.dispatch_notification_task.kiq", new_callable=AsyncMock) as notify:
         await cancel_subscription(db_session, subscription, "test")
 
     assert subscription.status == SubscriptionStatusEnum.CANCELLED
@@ -159,7 +160,7 @@ async def test_cancelling_notifies_the_owner_that_service_has_ended(create_subsc
 async def test_cancelling_twice_notifies_once(create_subscription, db_session):
     subscription = await create_subscription()
 
-    with patch("src.services.subscription_cancel.dispatch_notification_task.kiq", new_callable=AsyncMock) as notify:
+    with patch("src.taskiq.tasks.notification.dispatch_notification_task.kiq", new_callable=AsyncMock) as notify:
         await cancel_subscription(db_session, subscription, "first")
         await cancel_subscription(db_session, subscription, "retried task")
 
@@ -170,7 +171,7 @@ async def test_a_broker_outage_never_blocks_the_cancellation(create_subscription
     subscription = await create_subscription()
 
     with patch(
-        "src.services.subscription_cancel.dispatch_notification_task.kiq",
+        "src.taskiq.tasks.notification.dispatch_notification_task.kiq",
         new_callable=AsyncMock,
         side_effect=RuntimeError("broker down"),
     ):
@@ -191,3 +192,19 @@ def test_every_cancellation_writes_through_the_chokepoint():
                 offenders.append(f"{path.name}:{number} {line.strip()}")
 
     assert offenders == []
+
+
+async def test_a_call_delivered_before_cancellation_is_still_billed(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_call,
+):
+    await create_subscription(status=SubscriptionStatusEnum.CANCELLED, credit_balance=5_000_000)
+    call = await create_call()
+    await db_session.commit()
+
+    charged = await settle_call_usage(CallUsage(workspace_id=test_user.workspace_id, call_id=call.id, seconds=600))
+
+    assert charged > 0

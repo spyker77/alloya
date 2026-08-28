@@ -8,6 +8,8 @@ from src.ai.models import (
     DEFAULT_REALTIME_MODEL,
     MODEL_REGISTRY,
     STREAMING_STT_MODEL,
+    SYNTHESIS_CHARS_PER_REQUEST,
+    SYNTHESIS_MODEL,
     Unit,
     price_usage,
 )
@@ -36,9 +38,10 @@ TIMEWEB_SERVERS_URL = "https://timeweb.cloud/services/cloud-servers"
 MOBILE_SAMPLE_NUMBER = "+79001234567"
 MOSCOW_SAMPLE_NUMBER = "+74951234567"
 
-# Yandex TTS v3 bills per request, one unit per 250 characters.
-SPEECHKIT_RUB_PER_REQUEST = 0.1626
-SPEECHKIT_CHARS_PER_UNIT = 250
+# Yandex TTS v3 bills per request, one unit per 250 characters — read from the production
+# registry so the model and the meter can never quote different prices.
+SPEECHKIT_RUB_PER_REQUEST = MODEL_REGISTRY[SYNTHESIS_MODEL].rates[Unit.SYNTHESIS_REQUEST]
+SPEECHKIT_CHARS_PER_UNIT = SYNTHESIS_CHARS_PER_REQUEST
 STT_BLOCK_SECONDS = 15
 TRANSCRIBED_LEGS_PER_CALL = 2
 
@@ -183,6 +186,12 @@ class Assumptions:
 
     acquiring_fee_pct: float
 
+    # Обязательная маркировка звонков: billed per outbound DIAL, unanswered attempts included,
+    # so the per-connected-call cost is the dial fee divided by the answer rate.
+    markirovka_rub_per_dial: float
+
+    outbound_answer_rate: float
+
     inbound_rub_per_minute: float
 
     # UNVERIFIED — nothing in the repo prices any of this. See print_founder_inputs() for the spec list.
@@ -202,6 +211,8 @@ def central_assumptions() -> Assumptions:
         tts_chars_per_line=180.0,
         reflection_enabled=True,
         acquiring_fee_pct=3.0,
+        markirovka_rub_per_dial=0.30,
+        outbound_answer_rate=0.40,
         inbound_rub_per_minute=0.0,
         platform_infra_rub_monthly=30_000.0,
         storage_rub_per_call_minute=0.02,
@@ -220,6 +231,8 @@ def optimistic_assumptions() -> Assumptions:
         tts_chars_per_line=120.0,
         reflection_enabled=False,
         acquiring_fee_pct=1.5,
+        markirovka_rub_per_dial=0.30,
+        outbound_answer_rate=0.70,
         inbound_rub_per_minute=0.0,
         platform_infra_rub_monthly=20_000.0,
         storage_rub_per_call_minute=0.01,
@@ -238,6 +251,8 @@ def pessimistic_assumptions() -> Assumptions:
         tts_chars_per_line=400.0,
         reflection_enabled=True,
         acquiring_fee_pct=4.0,
+        markirovka_rub_per_dial=0.30,
+        outbound_answer_rate=0.25,
         inbound_rub_per_minute=0.50,
         platform_infra_rub_monthly=45_000.0,
         storage_rub_per_call_minute=0.05,
@@ -349,6 +364,7 @@ class CallCost:
     speechkit_tts: float
     telephony: float
     storage: float
+    markirovka: float
     transcription: float = 0.0
 
     def components(self) -> tuple[tuple[str, float], ...]:
@@ -359,8 +375,9 @@ class CallCost:
             ("Realtime text tokens", self.realtime_text),
             ("Control-plane classifier", self.control_plane),
             ("Post-call agents", self.post_call),
-            ("SpeechKit TTS [unbilled today]", self.speechkit_tts),
+            ("SpeechKit TTS", self.speechkit_tts),
             ("Telephony (Exolve)", self.telephony),
+            ("Маркировка (÷ answer rate)", self.markirovka),
             ("Recording storage", self.storage),
         )
 
@@ -406,6 +423,7 @@ def compute_call_cost(shape: CallShape, assume: Assumptions) -> CallCost:
         speechkit_tts=tts,
         telephony=telephony_rub(shape, assume),
         storage=(shape.duration_seconds / 60.0) * assume.storage_rub_per_call_minute,
+        markirovka=(assume.markirovka_rub_per_dial / assume.outbound_answer_rate if shape.outbound_mobile else 0.0),
         transcription=transcription,
     )
 
@@ -510,7 +528,14 @@ def print_founder_inputs(assume: Assumptions) -> None:
         ("barge-in wasted output audio", f"{assume.barge_in_waste_fraction}", "metered before the discard check"),
         ("SpeechKit lines / call", f"{assume.tts_requests_per_call}", "NOT recorded by CostService at all"),
         ("SpeechKit chars / line", f"{assume.tts_chars_per_line}", "TTS v3 bills 1 unit per 250 chars"),
-        ("acquiring fee %", f"{assume.acquiring_fee_pct}", "CloudPayments publishes no rate card"),
+        (
+            "acquiring fee %",
+            f"{assume.acquiring_fee_pct}",
+            "CP has no rate card — read the LK contract; wire/СБП B2B ≈ 0, blend scales with card share",
+        ),
+        ("маркировка ₽/dial", f"{assume.markirovka_rub_per_dial}", "billed per ATTEMPT — unanswered dials included"),
+        ("outbound answer rate", f"{assume.outbound_answer_rate}", "divides the dial fee into per-connected-call cost"),
+        ("fiscalization ₽/чек", "n/a", "Cloud Чеки fee unknown until enabled in the CP cabinet — NOT modelled"),
         ("inbound ₽/min", f"{assume.inbound_rub_per_minute}", "Exolve publishes only 8-800 (3,05 ₽/мин)"),
         ("platform infra ₽/month", f"{assume.platform_infra_rub_monthly}", "k8s + PG + Valkey + S3 + LB + obs"),
         ("recording storage ₽/call-min", f"{assume.storage_rub_per_call_minute}", "purge job unimplemented"),
@@ -585,6 +610,14 @@ def print_plan_table(shape: CallShape, absorption: float, customers: int) -> Non
             f"{rub(mid.fixed_rub):>11s}{rub(mid.gross_profit()):>13s}{band:>20s}"
         )
     print("\n  Margin band = pessimistic ↔ optimistic inputs; the central column is the point estimate.")
+    print("\n  Margins above are DIRECT-customer figures. Partner share is lifetime % of revenue, so a")
+    print("  partner-attributed customer loses exactly that many points:")
+    for plan in active_plans():
+        minutes = plan.included_minutes * absorption / 100.0
+        mid = compute_plan_month(plan, shape, central_assumptions(), minutes, customers)
+        direct = mid.gross_margin_pct()
+        tiers = " · ".join(f"{tier}%: {direct - tier:.0f}%" for tier in (10, 20, 30))
+        print(f"    {plan.name:8s} direct {direct:.0f}%  →  {tiers}")
 
 
 def print_breakeven(customers: int) -> None:
@@ -619,7 +652,6 @@ def print_fixed_sensitivity(shape: CallShape) -> None:
 def print_leaks() -> None:
     print("\n=== Cost paths the product does not bill or record ===\n")
     for line in (
-        "SpeechKit TTS      real cash out, zero CostEvent — no Unit exists for it (src/ai/models.py:10)",
         "Realtime tools     native file_search is resolved SERVER-SIDE: the realtime socket emits no tool-token field and no file_search_call event, so the 0.3 RUB/search is real cash we CANNOT observe — reconcile from Yandex billing, not from CostEvents",
         "Cancelled control  LATENT not active: measured 2026-08-16 on a real call, 23 dispatched / 0 superseded / 23 recorded (classifier ~800ms vs STT increments 3-30s apart). Fires only if the classifier ever slows past the STT cadence, and would be invisible in CostEvents by construction",
         "Playground         web_call.py:557 records cost with call_id=None and never debits the customer",

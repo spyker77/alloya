@@ -1,7 +1,9 @@
 import logging
+from datetime import datetime, timedelta
 
 from src.enums.billing import SubscriptionStatusEnum
 from src.models.billing import Subscription
+from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -40,4 +42,19 @@ def transition(subscription: Subscription, to_status: SubscriptionStatusEnum, re
 
     subscription.status = to_status
     logger.info(f"Subscription {subscription.id} {current.value} → {to_status.value} ({reason})")
+    return True
+
+
+RETRY_DELAYS_DAYS = [1, 3, 5, 7]
+
+
+def hold_until(subscription: Subscription, when: datetime | None) -> None:
+    subscription.next_retry_at = when
+
+
+def schedule_dunning_retry(subscription: Subscription) -> bool:
+    subscription.retry_count += 1
+    if subscription.retry_count > len(RETRY_DELAYS_DAYS):
+        return False
+    hold_until(subscription, utcnow() + timedelta(days=RETRY_DELAYS_DAYS[subscription.retry_count - 1]))
     return True

@@ -3,7 +3,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import CONFIG
@@ -32,18 +32,18 @@ async def emit_conversion(
     price_minor: int | None = None,
     currency: str | None = None,
 ) -> None:
-    try:
-        async with db.begin_nested():
-            db.add(
-                ConversionEvent(
-                    workspace_id=workspace_id,
-                    goal=goal,
-                    occurred_at=occurred_at,
-                    price_minor=price_minor,
-                    currency=currency,
-                )
-            )
-    except IntegrityError:
+    result = await db.execute(
+        pg_insert(ConversionEvent)
+        .values(
+            workspace_id=workspace_id,
+            goal=goal,
+            occurred_at=occurred_at,
+            price_minor=price_minor,
+            currency=currency,
+        )
+        .on_conflict_do_nothing()
+    )
+    if not result.rowcount:
         logger.info(f"Skipping duplicate {goal.value} conversion for workspace {workspace_id}")
         return
 

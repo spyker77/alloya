@@ -6,7 +6,7 @@ from sqlalchemy import delete, exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.infrastructure.db import get_db
+from src.infrastructure.db import get_db, lock_rows
 from src.models.assistant import Assistant
 from src.models.team import Team
 from src.schemas.assistant import AssistantCreate
@@ -84,7 +84,7 @@ class TeamService:
         members = await self._resolve_members(data.member_ids, workspace_id)
         losing_team_ids = {m.team_id for m in members if m.team_id is not None}
         if losing_team_ids:
-            await self.db.execute(select(Team.id).where(Team.id.in_(losing_team_ids)).with_for_update())
+            await lock_rows(self.db, select(Team.id).where(Team.id.in_(losing_team_ids)))
         entry_id = self._resolve_entry(data.entry_assistant_id, members)
         team = Team(workspace_id=workspace_id, name=data.name, description=data.description, members=members)
         self.db.add(team)
@@ -94,9 +94,7 @@ class TeamService:
         return await self.get_team_by_id(team.id, workspace_id)
 
     async def update_team(self, team_id: UUID, data: TeamUpdate, workspace_id: UUID) -> Team | None:
-        await self.db.execute(
-            select(Team.id).where(Team.id == team_id, Team.workspace_id == workspace_id).with_for_update()
-        )
+        await lock_rows(self.db, select(Team.id).where(Team.id == team_id, Team.workspace_id == workspace_id))
         team = await self.get_team_by_id(team_id, workspace_id)  # eager-loads members for safe reassignment
         if not team:
             return None

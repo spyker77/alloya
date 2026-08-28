@@ -1,14 +1,15 @@
+import asyncio
 import logging
 from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ai.models import MODEL_REGISTRY, Unit, price_usage, serialize_units
 from src.config import CONFIG
-from src.enums.billing import CostCategoryEnum
+from src.enums.billing import VENDOR_SPEND_CATEGORIES, CostCategoryEnum
 from src.enums.common import CurrencyEnum
 from src.infrastructure.db import db_context
 from src.models.cost_event import CostEvent
@@ -17,13 +18,15 @@ from src.services.fx import get_usd_to_rub
 logger = logging.getLogger(__name__)
 
 COST_PRECISION = 6
+FX_LOOKUP_TIMEOUT_SECONDS = 2.0
 
 
 class CostService:
     @staticmethod
     async def _usd_to_rub_or_none(category: CostCategoryEnum) -> float | None:
         try:
-            return await get_usd_to_rub()
+            async with asyncio.timeout(FX_LOOKUP_TIMEOUT_SECONDS):
+                return await get_usd_to_rub()
         except Exception:
             logger.warning(f"FX rate unavailable; {category.value} keeps its RUB amount without the USD detail")
             return None
@@ -121,42 +124,43 @@ class CostService:
             if detail:
                 merged_detail.update(detail)
 
-            cost_event = CostEvent(
-                workspace_id=workspace_id,
-                call_id=call_id,
-                category=category,
-                amount_minor=round(amount_usd * usd_to_rub * 100),
-                currency=CONFIG.DEFAULT_CURRENCY,
-                source=source,
-                detail=merged_detail,
+            stmt = (
+                pg_insert(CostEvent)
+                .values(
+                    workspace_id=workspace_id,
+                    call_id=call_id,
+                    category=category,
+                    amount_minor=round(amount_usd * usd_to_rub * 100),
+                    currency=CONFIG.DEFAULT_CURRENCY,
+                    source=source,
+                    detail=merged_detail,
+                )
+                .on_conflict_do_nothing()
             )
 
             async with db_context() as db:
-                db.add(cost_event)
-                # Explicit flush forces INSERT here so IntegrityError fires inside our catch.
-                try:
-                    await db.flush()
-                except IntegrityError:
-                    # Expected under reconciler cron overlap.
-                    await db.rollback()
-                    sid = (detail or {}).get("message_sid") or (detail or {}).get("call_sid")
-                    logger.info(f"Skipping duplicate {category.value} cost for call {call_id} ({source}, sid={sid})")
-                    return False
+                result = await db.execute(stmt)
                 await db.commit()
-                return True
+                if result.rowcount:
+                    return True
+                sid = (detail or {}).get("message_sid") or (detail or {}).get("call_sid")
+                logger.info(f"Skipping duplicate {category.value} cost for call {call_id} ({source}, sid={sid})")
+                return False
         except Exception as e:
             scope = f"call {call_id}" if call_id else f"workspace {workspace_id}"
             logger.warning(f"Failed to record {category.value} cost for {scope}: {e}")
             return False
 
     @staticmethod
-    async def aggregate_workspace_costs(
+    async def vendor_spend_by_category(
         workspace_id: UUID,
         period_start: datetime | None = None,
         period_end: datetime | None = None,
     ) -> dict[str, int]:
-        # Amounts in kopecks; display layer divides by 100 for RUB.
-        filters = [CostEvent.workspace_id == workspace_id]
+        filters = [
+            CostEvent.workspace_id == workspace_id,
+            CostEvent.category.in_([c.value for c in VENDOR_SPEND_CATEGORIES]),
+        ]
         if period_start is not None:
             filters.append(CostEvent.created_at >= period_start)
         if period_end is not None:

@@ -3,19 +3,25 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
+from sqlalchemy.orm import joinedload
 
 from src.enums.billing import (
     BillingIntervalEnum,
-    CostCategoryEnum,
     LegalEntityProfileStatusEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
 )
-from src.infrastructure.payments.base import CardProvider, CheckoutResult, WebhookEvent
+from src.infrastructure.payments.base import CardProvider, CheckoutResult, WebhookEvent, WebhookEventType
+from src.models.balance_entry import BalanceEntry
 from src.models.billing import Payment, Subscription
-from src.services.billing import calculate_call_billing, can_workspace_make_calls, debit_balance
+from src.services.billing import (
+    calculate_call_billing,
+    can_workspace_make_calls,
+    renewal_credit_applied,
+    renewal_price,
+)
 from src.services.payment import PaymentService
 from src.utils.time_utils import utcnow
 
@@ -32,7 +38,7 @@ async def test_create_card_topup_opens_checkout(db_session, test_user, create_su
     mock_provider = AsyncMock(spec=CardProvider)
     mock_provider.create_checkout = AsyncMock(return_value=mock_result)
 
-    with patch("src.services.payment.create_card_provider", return_value=mock_provider):
+    with patch("src.services.payment_purchase.create_card_provider", return_value=mock_provider):
         resp = await service.create_topup(
             workspace_id=test_user.workspace_id,
             amount=500_000,
@@ -110,49 +116,242 @@ async def test_topup_is_refused_on_a_trial(db_session, test_user, create_subscri
         )
 
 
-async def test_wire_topup_requires_legal_entity_profile(db_session, test_user, create_subscription):
+async def test_wire_topup_requires_legal_entity_profile(db_session, test_user, create_subscription, tochka_config):
+    tochka_config()
     await create_subscription()
     service = PaymentService(db_session)
     with pytest.raises(ValueError, match="реквизиты юридического лица"):
+        await service.create_invoice_for_topup(test_user.workspace_id, 500_000)
+
+
+async def test_invoice_topup_issues_a_real_invoice(
+    db_session,
+    test_user,
+    create_legal_entity_profile,
+    create_subscription,
+    tochka_config,
+    patch_wire_provider,
+):
+    tochka_config()
+    captured = patch_wire_provider(
+        PaymentProviderEnum.TOCHKA_BUSINESS,
+        {"Data": {"documentId": "doc-topup-1"}, "Links": {}, "Meta": {}},
+    )
+    await create_legal_entity_profile(status=LegalEntityProfileStatusEnum.INVOICED)
+    await create_subscription()
+    await db_session.commit()
+
+    service = PaymentService(db_session)
+    payment = await service.create_invoice_for_topup(test_user.workspace_id, 5_000_000)
+
+    assert payment.payment_provider == PaymentProviderEnum.TOCHKA_BUSINESS
+    assert payment.status == PaymentStatusEnum.PENDING
+    assert payment.plan_id is None
+    assert payment.amount == 5_000_000
+    assert payment.provider_data["invoice_number"]
+    assert "/invoice/v1.0/bills" in captured["requests"][0]["url"]
+
+
+async def test_sbp_topup_returns_qr_deeplink(
+    db_session,
+    test_user,
+    create_subscription,
+    tochka_config,
+    patch_wire_provider,
+):
+    tochka_config()
+    patch_wire_provider(
+        PaymentProviderEnum.TOCHKA_BUSINESS,
+        {"Data": {"qrcId": "AS-topup-qr", "payload": "https://qr.nspk.ru/topup"}, "Links": {}, "Meta": {}},
+    )
+    await create_subscription()
+    await db_session.commit()
+
+    service = PaymentService(db_session)
+    payment, deeplink = await service.create_sbp_payment_for_topup(test_user.workspace_id, 500_000)
+
+    assert payment.plan_id is None
+    assert payment.provider_transaction_id == "AS-topup-qr"
+    assert payment.provider_data["channel"] == "sbp_b2b"
+    assert deeplink == "https://qr.nspk.ru/topup"
+
+
+async def test_wire_topup_is_blocked_during_trial(db_session, test_user, create_subscription, tochka_config):
+    tochka_config()
+    await create_subscription(status=SubscriptionStatusEnum.TRIALING)
+    service = PaymentService(db_session)
+    with pytest.raises(ValueError, match="после выбора тарифа"):
+        await service.create_sbp_payment_for_topup(test_user.workspace_id, 500_000)
+
+
+async def test_a_pending_topup_invoice_never_answers_a_subscription_request(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_legal_entity_profile,
+    create_subscription,
+    tochka_config,
+    patch_wire_provider,
+):
+    tochka_config()
+    patch_wire_provider(
+        PaymentProviderEnum.TOCHKA_BUSINESS,
+        {"Data": {"documentId": "doc-scope"}, "Links": {}, "Meta": {}},
+    )
+    await create_legal_entity_profile(status=LegalEntityProfileStatusEnum.INVOICED)
+    await create_subscription(status=SubscriptionStatusEnum.PAST_DUE)
+    await db_session.commit()
+
+    service = PaymentService(db_session)
+    topup = await service.create_invoice_for_topup(test_user.workspace_id, 500_000)
+    subscription_invoice = await service.create_invoice_for_subscription(
+        workspace_id=test_user.workspace_id,
+        plan_id=test_billing_plan.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        is_renewal=False,
+        subscription_id=None,
+    )
+
+    assert subscription_invoice.id != topup.id
+    assert subscription_invoice.plan_id == test_billing_plan.id
+
+
+async def test_wire_topup_webhook_credits_the_wallet(
+    db_session,
+    test_user,
+    create_legal_entity_profile,
+    create_subscription,
+    tochka_config,
+    patch_wire_provider,
+):
+    tochka_config()
+    patch_wire_provider(
+        PaymentProviderEnum.TOCHKA_BUSINESS,
+        {"Data": {"documentId": "doc-credit"}, "Links": {}, "Meta": {}},
+    )
+    await create_legal_entity_profile(status=LegalEntityProfileStatusEnum.INVOICED)
+    await create_subscription()
+    await db_session.commit()
+
+    service = PaymentService(db_session)
+    payment = await service.create_invoice_for_topup(test_user.workspace_id, 500_000)
+
+    event = WebhookEvent(
+        event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+        provider_transaction_id=payment.provider_transaction_id,
+        amount=500_000,
+        currency="RUB",
+    )
+    await service.process_payment_webhook(event, PaymentProviderEnum.TOCHKA_BUSINESS, skip_cross_check=True)
+
+    sub = (
+        await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
+    ).scalar_one()
+    await db_session.refresh(sub)
+    assert sub.credit_balance == 500_000
+
+
+async def test_card_topup_requires_a_subscription_row(db_session, test_user):
+    await db_session.execute(delete(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
+    service = PaymentService(db_session)
+    with pytest.raises(ValueError, match="после оформления подписки"):
         await service.create_topup(
             workspace_id=test_user.workspace_id,
             amount=500_000,
-            payment_provider=PaymentProviderEnum.BANK_TRANSFER,
+            payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
             customer_email="me@example.com",
             success_url="https://example.com/ok",
             fail_url="https://example.com/fail",
         )
 
 
-async def test_wire_topup_creates_pending_payment(
-    db_session,
-    test_user,
-    create_legal_entity_profile,
-    create_subscription,
-):
-    # Attach a profile in INVOICED status (wire-ready).
-    await create_legal_entity_profile(status=LegalEntityProfileStatusEnum.INVOICED)
-    await create_subscription()
+async def test_wire_topup_requires_a_subscription_row(db_session, test_user, tochka_config):
+    tochka_config()
+    await db_session.execute(delete(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
+    service = PaymentService(db_session)
+    with pytest.raises(ValueError, match="после оформления подписки"):
+        await service.create_sbp_payment_for_topup(test_user.workspace_id, 500_000)
+
+
+async def test_topup_webhook_without_subscription_mints_no_money(db_session, test_user, create_payment):
+    payment = await create_payment(provider_transaction_id="txn-nosub-1")
+    await db_session.execute(delete(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
     await db_session.commit()
 
     service = PaymentService(db_session)
-    resp = await service.create_topup(
-        workspace_id=test_user.workspace_id,
-        amount=5_000_000,  # 50 000 ₽
-        payment_provider=PaymentProviderEnum.BANK_TRANSFER,
-        customer_email="me@example.com",
-        success_url="https://example.com/ok",
-        fail_url="https://example.com/fail",
+    event = WebhookEvent(
+        event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+        provider_transaction_id="txn-nosub-1",
+        amount=990_000,
+        currency="RUB",
     )
-    # Wire topups return no checkout URL — ops acts on the pending row.
-    assert resp.redirect_url is None
-    assert resp.checkout_token is None
+    await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
 
-    payment_result = await db_session.execute(select(Payment).where(Payment.workspace_id == test_user.workspace_id))
-    payment = payment_result.scalar_one()
-    assert payment.payment_provider == PaymentProviderEnum.BANK_TRANSFER
-    assert payment.status == PaymentStatusEnum.PENDING
-    assert payment.amount == 5_000_000
+    await db_session.refresh(payment)
+    assert payment.status == PaymentStatusEnum.SUCCEEDED
+    entries = await db_session.execute(select(BalanceEntry).where(BalanceEntry.workspace_id == test_user.workspace_id))
+    assert entries.scalars().all() == []
+
+
+async def test_renewal_preview_wire_partial_credit_stays_untouched(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+):
+    await create_subscription(
+        payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
+        credit_balance=test_billing_plan.monthly_price // 3,
+    )
+    sub = (
+        await db_session.execute(
+            select(Subscription)
+            .options(joinedload(Subscription.plan))
+            .where(Subscription.workspace_id == test_user.workspace_id)
+        )
+    ).scalar_one()
+
+    assert renewal_price(sub) == test_billing_plan.monthly_price
+    assert renewal_credit_applied(sub) == 0
+
+
+async def test_renewal_preview_full_credit_covers_everything(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+):
+    await create_subscription(
+        payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
+        credit_balance=test_billing_plan.monthly_price + 5_000,
+    )
+    sub = (
+        await db_session.execute(
+            select(Subscription)
+            .options(joinedload(Subscription.plan))
+            .where(Subscription.workspace_id == test_user.workspace_id)
+        )
+    ).scalar_one()
+
+    assert renewal_credit_applied(sub) == test_billing_plan.monthly_price
+
+
+async def test_renewal_preview_card_partial_credit_splits(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+):
+    await create_subscription(credit_balance=test_billing_plan.monthly_price // 3)
+    sub = (
+        await db_session.execute(
+            select(Subscription)
+            .options(joinedload(Subscription.plan))
+            .where(Subscription.workspace_id == test_user.workspace_id)
+        )
+    ).scalar_one()
+
+    assert renewal_credit_applied(sub) == test_billing_plan.monthly_price // 3
 
 
 async def test_admit_allows_when_bundle_has_space(test_user, create_subscription, create_call):
@@ -172,7 +371,7 @@ async def test_admit_blocks_when_bundle_exhausted_and_balance_zero(
         included_minutes=10,
         price_per_extra_minute=1_000,
     )
-    await create_subscription(plan=tight_plan, period_bundle_seconds_used=600)  # bundle spent, balance 0
+    await create_subscription(plan=tight_plan, cycle_bundle_seconds_used=600)  # bundle spent, balance 0
 
     allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
     assert allowed is False
@@ -202,7 +401,7 @@ async def test_admit_blocks_at_spend_cap_even_with_balance(test_user, create_sub
         included_minutes=10,
         price_per_extra_minute=1_000,
     )
-    await create_subscription(plan=plan, credit_balance=1_000_000, spend_cap=5_000, period_debit_minor=5_000)
+    await create_subscription(plan=plan, credit_balance=1_000_000, spend_cap=5_000, cycle_debit_minor=5_000)
 
     allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
     assert allowed is False
@@ -219,7 +418,7 @@ async def test_exhausted_trial_is_blocked_even_holding_a_balance(
         plan=plan,
         status=SubscriptionStatusEnum.TRIALING,
         credit_balance=100_000,
-        period_bundle_seconds_used=600,  # the 10 trial minutes are spent
+        cycle_bundle_seconds_used=600,  # the 10 trial minutes are spent
     )
 
     allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
@@ -238,7 +437,7 @@ async def test_trialing_exhausted_without_balance_is_blocked(
         plan=plan,
         status=SubscriptionStatusEnum.TRIALING,
         credit_balance=0,
-        period_bundle_seconds_used=600,
+        cycle_bundle_seconds_used=600,
     )
     allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
     assert allowed is False
@@ -309,48 +508,6 @@ async def test_active_subscription_within_its_period_keeps_its_bundle(
     assert await calculate_call_billing(test_user.workspace_id, 600) == 0, "in-bundle minutes are not overage"
 
 
-async def test_debit_balance_reduces_credit_balance(test_user, create_subscription, db_session):
-    sub = await create_subscription(credit_balance=10_000)
-    await debit_balance(test_user.workspace_id, 3_500)
-    await db_session.refresh(sub)
-    assert sub.credit_balance == 6_500
-
-
-async def test_debit_balance_floors_at_zero(test_user, create_subscription, db_session):
-    sub = await create_subscription(credit_balance=1_000)
-    await debit_balance(test_user.workspace_id, 5_000)
-    await db_session.refresh(sub)
-    assert sub.credit_balance == 0
-
-
-async def test_overage_debit_below_threshold_fires_a_low_balance_alert(db_session, create_subscription, test_user):
-    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=52_000)  # just above 50_000
-
-    with patch("src.taskiq.tasks.billing.notify_low_balance_task.kiq", new_callable=AsyncMock) as notify:
-        await debit_balance(test_user.workspace_id, 5_000, cost_category=CostCategoryEnum.CUSTOMER_CALL_CHARGE)
-        await debit_balance(test_user.workspace_id, 1_000, cost_category=CostCategoryEnum.CUSTOMER_CALL_CHARGE)
-
-    notify.assert_awaited_once()  # not twice
-    sub = (
-        await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
-    ).scalar_one()
-    assert sub.low_balance_notified_at is not None
-    assert sub.credit_balance == 46_000
-
-
-async def test_debit_that_stays_above_threshold_does_not_alert(db_session, create_subscription, test_user):
-    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
-
-    with patch("src.taskiq.tasks.billing.notify_low_balance_task.kiq", new_callable=AsyncMock) as notify:
-        await debit_balance(test_user.workspace_id, 5_000, cost_category=CostCategoryEnum.CUSTOMER_CALL_CHARGE)
-
-    notify.assert_not_awaited()
-    sub = (
-        await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
-    ).scalar_one()
-    assert sub.low_balance_notified_at is None
-
-
 @pytest.mark.parametrize("provider", [PaymentProviderEnum.TBANK_BUSINESS, PaymentProviderEnum.TOCHKA_BUSINESS])
 async def test_a_wire_provider_cannot_open_a_card_topup(db_session, test_user, create_subscription, provider):
     await create_subscription()
@@ -372,7 +529,7 @@ async def test_a_wire_provider_cannot_open_a_card_topup(db_session, test_user, c
 
 @pytest.mark.parametrize(
     "provider",
-    [PaymentProviderEnum.TBANK_BUSINESS, PaymentProviderEnum.TOCHKA_BUSINESS, PaymentProviderEnum.BANK_TRANSFER],
+    [PaymentProviderEnum.TBANK_BUSINESS, PaymentProviderEnum.TOCHKA_BUSINESS],
 )
 async def test_a_wire_provider_cannot_open_a_card_subscription(db_session, test_user, create_billing_plan, provider):
     plan = await create_billing_plan()
@@ -391,3 +548,62 @@ async def test_a_wire_provider_cannot_open_a_card_subscription(db_session, test_
 
     rows = await db_session.execute(select(Payment).where(Payment.workspace_id == test_user.workspace_id))
     assert rows.scalars().all() == []
+
+
+async def test_wire_payment_pileup_is_refused(
+    db_session,
+    test_user,
+    create_legal_entity_profile,
+    create_subscription,
+    create_payment,
+    tochka_config,
+):
+    tochka_config()
+    await create_legal_entity_profile(status=LegalEntityProfileStatusEnum.INVOICED)
+    await create_subscription()
+    for i in range(8):
+        await create_payment(
+            amount=100_000 + i,
+            plan_id=None,
+            payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
+            provider_transaction_id=f"pileup-{i}",
+        )
+    await db_session.commit()
+
+    service = PaymentService(db_session)
+    with pytest.raises(ValueError, match="Слишком много неоплаченных"):
+        await service.create_sbp_payment_for_topup(test_user.workspace_id, 500_000)
+    with pytest.raises(ValueError, match="Слишком много неоплаченных"):
+        await service.create_invoice_for_topup(test_user.workspace_id, 500_000)
+
+
+async def test_the_topup_debounces_are_channel_scoped(
+    db_session,
+    test_user,
+    create_legal_entity_profile,
+    create_subscription,
+    tochka_config,
+    patch_wire_provider,
+):
+    tochka_config()
+    patch_wire_provider(
+        PaymentProviderEnum.TOCHKA_BUSINESS,
+        {
+            "Data": {"documentId": "doc-cross", "qrcId": "AS-cross-qr", "payload": "https://qr.nspk.ru/cross"},
+            "Links": {},
+            "Meta": {},
+        },
+    )
+    await create_legal_entity_profile(status=LegalEntityProfileStatusEnum.INVOICED)
+    await create_subscription()
+    await db_session.commit()
+
+    service = PaymentService(db_session)
+    invoice_payment = await service.create_invoice_for_topup(test_user.workspace_id, 500_000)
+    sbp_payment, _ = await service.create_sbp_payment_for_topup(test_user.workspace_id, 500_000)
+    assert sbp_payment.id != invoice_payment.id
+
+    invoice_again = await service.create_invoice_for_topup(test_user.workspace_id, 500_000)
+    assert invoice_again.id == invoice_payment.id
+    sbp_again, _ = await service.create_sbp_payment_for_topup(test_user.workspace_id, 500_000)
+    assert sbp_again.id == sbp_payment.id

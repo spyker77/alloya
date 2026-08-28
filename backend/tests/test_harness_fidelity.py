@@ -11,7 +11,12 @@ import tests.e2e
 import tests.manual
 from tests.handlers._factories import make_call_handler, make_web_handler
 
-from src.enums.billing import CostCategoryEnum, PaymentProviderEnum
+from src.enums.billing import (
+    REVENUE_COST_CATEGORIES,
+    VENDOR_SPEND_CATEGORIES,
+    CostCategoryEnum,
+    PaymentProviderEnum,
+)
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers.realtime_provider import (
     OpenAIRealtimeProvider,
@@ -230,7 +235,7 @@ def test_every_implementation_satisfies_the_seam_it_is_handed_to(seam, protocol,
 def test_every_payment_provider_is_classified_into_exactly_one_role():
     card, wire = set(CARD_PROVIDERS), set(WIRE_PROVIDERS)
     assert not card & wire
-    unclassified = set(PaymentProviderEnum) - card - wire - {PaymentProviderEnum.BANK_TRANSFER}
+    unclassified = set(PaymentProviderEnum) - card - wire
     assert not unclassified
 
 
@@ -271,3 +276,112 @@ def test_every_cost_category_is_wired_somewhere_in_src():
     planned = {"TELEPHONY_SMS", "CALL_LABELING"}
     missing = {member.name for member in CostCategoryEnum} - referenced - planned
     assert not missing
+
+
+def test_every_cost_category_declares_whether_it_is_spend_or_revenue():
+    assert set(CostCategoryEnum) == VENDOR_SPEND_CATEGORIES | REVENUE_COST_CATEGORIES
+    assert not (VENDOR_SPEND_CATEGORIES & REVENUE_COST_CATEGORIES)
+
+
+def test_no_aggregate_sums_cost_events_without_filtering_by_category():
+    src_root = Path(inspect.getfile(CostCategoryEnum)).parent.parent
+    aggregates: list[str] = []
+    offenders: list[str] = []
+    for path in src_root.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "sum"):
+                continue
+            summed = ast.unparse(node)
+            if "CostEvent.amount_minor" not in summed:
+                continue
+            enclosing = next(
+                (
+                    fn
+                    for fn in ast.walk(tree)
+                    if isinstance(fn, ast.AsyncFunctionDef | ast.FunctionDef)
+                    and fn.lineno <= node.lineno <= (fn.end_lineno or node.lineno)
+                ),
+                None,
+            )
+            where = f"{path.relative_to(src_root)}:{node.lineno}"
+            aggregates.append(where)
+            body = ast.unparse(enclosing) if enclosing is not None else ""
+            if "CostEvent.category.in_" not in body:
+                offenders.append(where)
+
+    assert aggregates
+    assert offenders == []
+
+
+REFRESH_EXEMPT_RECHECKS = {("payment.py", "_apply_refund")}
+LOCK_CHOKEPOINT = "infrastructure/db.py"
+
+
+def raw_lock_sites() -> list[str]:
+    src_root = Path(inspect.getfile(CostCategoryEnum)).parent.parent
+    raw = []
+    for path in src_root.rglob("*.py"):
+        rel = str(path.relative_to(src_root))
+        raw.extend(
+            f"{rel}:{node.lineno}"
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            if isinstance(node, ast.Call)
+            and (
+                (isinstance(node.func, ast.Attribute) and node.func.attr == "with_for_update")
+                or any(kw.arg == "with_for_update" for kw in node.keywords)
+            )
+        )
+    return raw
+
+
+def locking_recheck_sites() -> list[tuple[str, str, int, bool]]:
+    src_root = Path(inspect.getfile(CostCategoryEnum)).parent.parent
+    sites: list[tuple[str, str, int, bool]] = []
+    for path in src_root.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for fn in ast.walk(tree):
+            if not isinstance(fn, ast.AsyncFunctionDef | ast.FunctionDef):
+                continue
+            for node in ast.walk(fn):
+                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+                    continue
+                if node.func.id not in ("lock_rows", "lock_and_refresh"):
+                    continue
+                locked = ast.unparse(node)
+                entity = re.search(r"select\((\w+)\)", locked)
+                if entity is None:
+                    continue
+                unlocked_earlier = any(
+                    isinstance(n, ast.Call)
+                    and isinstance(n.func, ast.Name)
+                    and n.func.id == "select"
+                    and n.lineno < node.lineno
+                    and f"select({entity.group(1)})" in ast.unparse(n)
+                    and not any(
+                        isinstance(o, ast.Call)
+                        and isinstance(o.func, ast.Name)
+                        and o.func.id in ("lock_rows", "lock_and_refresh")
+                        and o.lineno == n.lineno
+                        for o in ast.walk(fn)
+                    )
+                    for n in ast.walk(fn)
+                )
+                if unlocked_earlier:
+                    sites.append((path.name, fn.name, node.lineno, node.func.id == "lock_and_refresh"))
+    return sites
+
+
+def test_row_locks_only_happen_inside_the_chokepoint():
+    raw = [site for site in raw_lock_sites() if not site.startswith(LOCK_CHOKEPOINT)]
+
+    assert raw_lock_sites(), "no with_for_update found at all — the scan has stopped detecting"
+    assert raw == []
+
+
+def test_every_locking_recheck_refreshes_from_the_database():
+    sites = locking_recheck_sites()
+    stale = [(f, fn, ln) for f, fn, ln, refreshed in sites if not refreshed and (f, fn) not in REFRESH_EXEMPT_RECHECKS]
+
+    assert sites, "the scan found no locking re-checks at all — the detector has stopped detecting"
+    assert stale == []

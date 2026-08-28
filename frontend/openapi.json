@@ -6387,6 +6387,106 @@
         ]
       }
     },
+    "/api/billing/topup/invoice": {
+      "post": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Topup By Invoice",
+        "description": "Выставляет счёт на пополнение баланса по безналу. Требует заполненных\nреквизитов юр. лица. Баланс зачисляется автоматически после поступления\nсредств на расчётный счёт.",
+        "operationId": "topup_by_invoice",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireTopupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopupInvoiceResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/billing/topup/sbp": {
+      "post": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Topup By Sbp",
+        "description": "Возвращает ссылку и QR-код СБП (B2B) для пополнения баланса с расчётного\nсчёта организации. Баланс зачисляется автоматически после оплаты.",
+        "operationId": "topup_by_sbp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireTopupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SbpPaymentResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/billing/spend-cap": {
       "put": {
         "tags": [
@@ -8647,14 +8747,14 @@
               }
             ]
           },
-          "period_billed_minor": {
+          "cycle_billed_minor": {
             "type": "integer",
-            "title": "Period Billed Minor",
+            "title": "Cycle Billed Minor",
             "default": 0
           },
-          "period_seconds_used": {
+          "cycle_seconds_used": {
             "type": "integer",
-            "title": "Period Seconds Used",
+            "title": "Cycle Seconds Used",
             "default": 0
           },
           "monthly_burn_minor": {
@@ -8677,12 +8777,31 @@
               }
             ],
             "title": "Calls Blocked I18N Key"
+          },
+          "renewal_price_minor": {
+            "type": "integer",
+            "title": "Renewal Price Minor",
+            "default": 0
+          },
+          "renewal_credit_minor": {
+            "type": "integer",
+            "title": "Renewal Credit Minor",
+            "default": 0
+          },
+          "autopay_enabled": {
+            "type": "boolean",
+            "title": "Autopay Enabled",
+            "default": false
+          },
+          "card_provider": {
+            "$ref": "#/components/schemas/PaymentProviderEnum"
           }
         },
         "type": "object",
         "required": [
           "subscription",
-          "recent_payments"
+          "recent_payments",
+          "card_provider"
         ],
         "title": "BillingOverviewResponse"
       },
@@ -12992,8 +13111,7 @@
             "title": "Currency"
           },
           "tier": {
-            "type": "string",
-            "title": "Tier"
+            "$ref": "#/components/schemas/PartnerTierEnum"
           },
           "base_share": {
             "type": "number",
@@ -13013,6 +13131,29 @@
               }
             ],
             "title": "Next Threshold"
+          },
+          "retain_threshold": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retain Threshold"
+          },
+          "protected_until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protected Until"
           },
           "gross_commission": {
             "type": "integer",
@@ -13045,6 +13186,8 @@
           "base_share",
           "active_mrr",
           "next_threshold",
+          "retain_threshold",
+          "protected_until",
           "gross_commission",
           "bonus_expires_at",
           "customers"
@@ -13091,8 +13234,7 @@
             "title": "Currency"
           },
           "tier": {
-            "type": "string",
-            "title": "Tier"
+            "$ref": "#/components/schemas/PartnerTierEnum"
           },
           "gross_commission": {
             "type": "integer",
@@ -13175,12 +13317,20 @@
         ],
         "title": "PartnerStatsResponse"
       },
+      "PartnerTierEnum": {
+        "type": "string",
+        "enum": [
+          "consultant",
+          "integrator",
+          "strategist"
+        ],
+        "title": "PartnerTierEnum"
+      },
       "PaymentProviderEnum": {
         "type": "string",
         "enum": [
           "cloudpayments",
           "bepaid",
-          "bank_transfer",
           "tbank_business",
           "tochka_business"
         ],
@@ -15089,10 +15239,66 @@
         ],
         "title": "TelephonyProviderEnum"
       },
+      "TopupInvoiceResponse": {
+        "properties": {
+          "payment_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Payment Id"
+          },
+          "amount": {
+            "type": "integer",
+            "title": "Amount"
+          },
+          "invoice_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoice Number"
+          },
+          "pdf_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pdf Url"
+          },
+          "incoming_invoice_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incoming Invoice Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "payment_id",
+          "amount",
+          "invoice_number",
+          "pdf_url",
+          "incoming_invoice_url"
+        ],
+        "title": "TopupInvoiceResponse"
+      },
       "TopupRequest": {
         "properties": {
           "amount": {
             "type": "integer",
+            "maximum": 100000000.0,
             "minimum": 10000.0,
             "title": "Amount",
             "description": "Topup amount in minor units (kopecks for RUB, etc.)"
@@ -15389,6 +15595,22 @@
           "token"
         ],
         "title": "VerifyEmailRequest"
+      },
+      "WireTopupRequest": {
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "maximum": 100000000.0,
+            "minimum": 10000.0,
+            "title": "Amount",
+            "description": "Topup amount in minor units (kopecks)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount"
+        ],
+        "title": "WireTopupRequest"
       },
       "WorkspaceAttribution": {
         "properties": {

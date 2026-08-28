@@ -100,6 +100,7 @@ class Config(BaseSettings):
     )
 
     PRIMARY_WIRE_PROVIDER: PaymentProviderEnum = Field(default=PaymentProviderEnum.TOCHKA_BUSINESS)
+    PRIMARY_CARD_PROVIDER: PaymentProviderEnum = Field(default=PaymentProviderEnum.CLOUDPAYMENTS)
 
     SENTRY_DSN: str = Field(default="")
     DADATA_API_KEY: str = Field(default="")
@@ -171,6 +172,10 @@ class Config(BaseSettings):
     @property
     def BILLING_URL(self) -> str:
         return f"{self.PUBLIC_BASE_URL.rstrip('/')}/dashboard/settings?tab=billing"
+
+    @property
+    def PARTNER_URL(self) -> str:
+        return f"{self.PUBLIC_BASE_URL.rstrip('/')}/dashboard/settings?tab=partner"
 
     @property
     def CALLS_URL(self) -> str:

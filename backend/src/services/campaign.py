@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.enums.campaign import CallPurposeEnum, CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.telephony import CallStatusEnum
-from src.infrastructure.db import get_db
+from src.infrastructure.db import get_db, lock_rows
 from src.models.call import Call
 from src.models.campaign import Campaign
 from src.models.campaign_attestation import CampaignAttestation
@@ -40,9 +40,7 @@ class CampaignService:
         for_update: bool = False,
     ) -> Campaign | None:
         query = select(Campaign).where(Campaign.id == campaign_id, Campaign.workspace_id == workspace_id)
-        if for_update:
-            query = query.with_for_update()
-        result = await self.db.execute(query)
+        result = await (lock_rows(self.db, query) if for_update else self.db.execute(query))
         return result.scalar_one_or_none()
 
     async def list_campaigns(
@@ -316,7 +314,7 @@ class CampaignService:
         return clone
 
     async def check_and_complete_campaign(self, campaign_id: UUID) -> bool:
-        result = await self.db.execute(select(Campaign).where(Campaign.id == campaign_id).with_for_update())
+        result = await lock_rows(self.db, select(Campaign).where(Campaign.id == campaign_id))
         campaign = result.scalar_one_or_none()
 
         if not campaign or campaign.status != CampaignStatusEnum.RUNNING:

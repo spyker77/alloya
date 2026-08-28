@@ -45,7 +45,8 @@ def test_the_hand_uploaded_demo_kb_states_the_real_partner_terms():
     text = DEMO_KB.read_text(encoding="utf-8")
     flat = re.sub(r"[\s ]+", " ", text)
 
-    for _key, pct, threshold in PARTNER_TIERS:
+    for tier in PARTNER_TIERS:
+        pct, threshold = tier.pct, tier.threshold_minor
         assert f"{pct}%" in flat, f"partner tier {pct}% is missing from the demo KB"
         if threshold:
             rubles = threshold // 100

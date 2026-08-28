@@ -24,6 +24,7 @@ from src.enums.telephony import (
 )
 from src.infrastructure.db import db_context
 from src.infrastructure.storage import get_file_url
+from src.infrastructure.tenancy import workspace_scope
 from src.models.call import Call
 from src.schemas.dial import CALL_CONTEXT_MAX_CHARS
 from src.schemas.mcp_telephony import (
@@ -512,7 +513,8 @@ def build_mcp_app():
             )
         )
         try:
-            await inner(scope, receive, send)
+            async with workspace_scope(resolved.workspace_id):
+                await inner(scope, receive, send)
         finally:
             _principal_ctx.reset(token)
 

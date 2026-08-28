@@ -7,6 +7,7 @@ from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 from src.enums.websocket import WebSocketCloseEnum
 from src.handlers.web_call import WebCallHandler
 from src.infrastructure.db import db_context
+from src.infrastructure.tenancy import bind_workspace, release_workspace
 from src.security.auth import (
     WORKSPACE_MEMBER_ROLES,
     accept_websocket_with_protocol,
@@ -42,6 +43,8 @@ async def web_call_websocket(websocket: WebSocket, assistant_id: UUID = Query(..
     if not auth:
         await reject_websocket(websocket, WebSocketCloseEnum.AUTH_FAILED)
         return
+
+    workspace_token = bind_workspace(auth.workspace.workspace_id)
 
     try:
         async with db_context() as db:
@@ -79,5 +82,6 @@ async def web_call_websocket(websocket: WebSocket, assistant_id: UUID = Query(..
         with suppress(Exception):
             await websocket.send_json({"type": "error", "message": str(e)})
     finally:
+        release_workspace(workspace_token)
         with suppress(Exception):
             await websocket.close()

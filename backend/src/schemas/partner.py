@@ -2,6 +2,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from src.enums.partner import PartnerTierEnum
+
 
 class PartnerCustomer(BaseModel):
     label: str  # stable pseudonym ("Клиент A1B2C3") — real workspace names are never exposed to partners
@@ -12,10 +14,12 @@ class PartnerCustomer(BaseModel):
 
 class PartnerAccrued(BaseModel):
     currency: str
-    tier: str
+    tier: PartnerTierEnum
     base_share: float
     active_mrr: int  # minor units
     next_threshold: int | None  # minor units; None at the top tier
+    retain_threshold: int | None  # minor units
+    protected_until: datetime | None
     gross_commission: int  # minor units
     bonus_expires_at: datetime | None  # §4.5 partner-level starter-bonus window end, when active
     customers: list[PartnerCustomer]
@@ -24,7 +28,7 @@ class PartnerAccrued(BaseModel):
 class PartnerStatementOut(BaseModel):
     period_start: datetime
     currency: str
-    tier: str
+    tier: PartnerTierEnum
     gross_commission: int  # minor units
     status: str
     paid_at: datetime | None

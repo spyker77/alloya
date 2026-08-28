@@ -117,7 +117,7 @@ async def test_trial_admit_vs_usage(
         plan=trial_plan,
         status=SubscriptionStatusEnum.TRIALING,
         payment_provider=None,
-        period_bundle_seconds_used=usage_seconds,
+        cycle_bundle_seconds_used=usage_seconds,
     )
 
     allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
@@ -158,7 +158,7 @@ async def test_billing_trial_plan_overage_is_zero(create_subscription, create_bi
         plan=trial_plan,
         status=SubscriptionStatusEnum.TRIALING,
         payment_provider=None,
-        period_bundle_seconds_used=600,
+        cycle_bundle_seconds_used=600,
     )
 
     cost = await calculate_call_billing(test_user.workspace_id, 120)
@@ -177,7 +177,7 @@ async def test_checkout_succeeds_while_on_trial(db_session, test_user, test_bill
     mock_provider = AsyncMock(spec=CardProvider)
     mock_provider.create_checkout = AsyncMock(return_value=mock_result)
 
-    with patch("src.services.payment.create_card_provider", return_value=mock_provider):
+    with patch("src.services.payment_purchase.create_card_provider", return_value=mock_provider):
         resp = await service.create_checkout(
             workspace_id=test_user.workspace_id,
             plan_id=test_billing_plan.id,
@@ -270,7 +270,7 @@ async def test_get_trial_summary_rounds_used_minutes_up(test_user, db_session):
     await db_session.execute(
         update(Subscription)
         .where(Subscription.workspace_id == test_user.workspace_id)
-        .values(period_bundle_seconds_used=1)
+        .values(cycle_bundle_seconds_used=1)
     )
     await db_session.commit()
     summary = await get_trial_summary(test_user.workspace_id)
@@ -293,7 +293,7 @@ async def test_get_trial_summary_flags_at_cap(test_user, create_subscription, cr
         plan=trial_plan,
         status=SubscriptionStatusEnum.TRIALING,
         payment_provider=None,
-        period_bundle_seconds_used=600,  # 10 min exactly
+        cycle_bundle_seconds_used=600,  # 10 min exactly
     )
 
     summary = await get_trial_summary(test_user.workspace_id)

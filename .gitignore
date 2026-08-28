@@ -65,3 +65,6 @@ frontend/package/
 frontend/coverage/
 frontend/vite.config.*.timestamp-*
 frontend/src/lib/api/generated/
+
+# Rendered chart output from `make helm-render-prod`
+rendered/

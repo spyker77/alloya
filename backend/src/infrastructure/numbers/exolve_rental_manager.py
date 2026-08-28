@@ -203,19 +203,3 @@ class ExolveRentalManager:
     async def ensure_forwarding(self, attached: AttachedRental) -> None:
         # Re-points an already-owned DID (pool claim) at our SIP edge; idempotent.
         await self._set_call_forwarding(int(str(attached.provider_resource_id).lstrip("+")))
-
-    async def list_owned(self) -> list[AttachedRental]:
-        data = await self._api.post_idempotent("customer/v1/GetList", {})  # customer-scoped: the purchased numbers
-        owned: list[AttachedRental] = []
-        for raw in data.get("numbers") or []:
-            number = raw.get("number_name")  # purchased numbers use number_name (the bare E.164 string)
-            if not number:
-                continue
-            owned.append(
-                AttachedRental(
-                    provider_resource_id=str(number),
-                    e164_number=_e164(number),
-                    monthly_fee_minor=_major_to_minor(raw.get("subscription_fee")),
-                )
-            )
-        return owned

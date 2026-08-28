@@ -8,7 +8,7 @@ from sqlalchemy.orm import joinedload
 from src.config import CONFIG
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.telephony import CallStatusEnum
-from src.infrastructure.db import db_context
+from src.infrastructure.db import db_context, lock_rows_skipping_locked
 from src.models.call import Call
 from src.models.campaign import Campaign
 from src.models.workspace import Workspace
@@ -46,10 +46,8 @@ async def process_campaign_pending_calls_task() -> dict[str, Any]:
                     continue
                 # Lock the rows so a concurrent promoter (the campaign-start task, or a slow tick overlapping
                 # the next) can't grab the same QUEUED calls and dial them twice; SKIP LOCKED keeps it non-blocking.
-                calls_result = await db.execute(
-                    select(Call.id)
-                    .where(Call.campaign_id == campaign.id, Call.status == CallStatusEnum.QUEUED)
-                    .with_for_update(skip_locked=True)
+                calls_result = await lock_rows_skipping_locked(
+                    db, select(Call.id).where(Call.campaign_id == campaign.id, Call.status == CallStatusEnum.QUEUED)
                 )
                 selected_ids = list(calls_result.scalars().all())
 
@@ -64,15 +62,16 @@ async def process_campaign_pending_calls_task() -> dict[str, Any]:
             # dial at their time regardless of campaign membership or calling hours. Campaign-flow picks above
             # are already PROCESSING in this transaction, so the QUEUED filter can't double-select them.
             # PAUSED campaigns hold theirs until resume (the worker would just requeue them each tick).
-            scheduled_result = await db.execute(
+            scheduled_result = await lock_rows_skipping_locked(
+                db,
                 select(Call.id)
                 .outerjoin(Campaign, Campaign.id == Call.campaign_id)
                 .where(
                     Call.status == CallStatusEnum.QUEUED,
                     Call.schedule_type == ScheduleTypeEnum.SCHEDULED,
                     or_(Call.campaign_id.is_(None), Campaign.status != CampaignStatusEnum.PAUSED),
-                )
-                .with_for_update(of=Call, skip_locked=True)
+                ),
+                of=Call,
             )
             scheduled_ids = list(scheduled_result.scalars().all())
             if scheduled_ids:

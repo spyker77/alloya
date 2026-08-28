@@ -262,14 +262,19 @@ cancel paths — cancel-at-period-end, wire auto-cancel after retries, full
 plan refund — release inside the transaction that writes
 `status = CANCELLED`.
 
-**Two crons detect, they do not repair.** `detect_unrevived_suspended_phones_task`
-and `detect_unreleased_cancelled_phones_task` scan for the state pairs the
-above transactions make impossible (funded wallet + SUSPENDED phone;
-CANCELLED subscription + live rented phone) and log at error level with the
-offending workspace ids. If either fires, it is a bug to fix, not a state to
-sweep. Reconcilers that talk to an external party — `reconcile_pending_payments`,
-`reconcile_wire_invoices`, `reconcile_provisioning_phones` — stay repairers,
-because you cannot share a transaction with a PSP or a carrier.
+**Two crons repair, and still shout.** `revive_funded_suspended_phones_task` and
+`release_unreleased_cancelled_phones_task` scan for the state pairs the above
+transactions are supposed to make impossible (funded wallet + SUSPENDED phone;
+CANCELLED subscription + live rented phone). They used to only log, on the
+principle that a hit is a transactional bug rather than a state to sweep — but
+both pairs were reachable in practice (a renewal refund restored the wallet and
+left the phone suspended until it was pooled 30 days later), and a log nobody
+reads costs the customer their number. They now perform the repair AND keep the
+error log with the offending workspace ids, so the underlying bug stays visible
+instead of being silently absorbed. Reconcilers that talk to an external party —
+`reconcile_pending_payments`, `reconcile_wire_invoices`,
+`reconcile_provisioning_phones` — were always repairers, because you cannot share
+a transaction with a PSP or a carrier.
 
 **Catalog cache lives in Valkey** — shared across all FastAPI workers in a
 k8s deployment. Without this, autoscaling out from 1 → N workers triggers

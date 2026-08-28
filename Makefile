@@ -14,17 +14,26 @@ e2e_log      = $${TMPDIR:-/tmp}/alloya-e2e-$$$$.log
 
 .DEFAULT_GOAL := help
 
+# The one list of fake-stack e2e suites. e2e stays OUT of CI by decision (velocity + credits):
+# run `make e2e-matrix` by hand before a release.
+E2E_MATRIX_SUITES = e2e-telephony e2e-medialoss e2e-handoff e2e-transfer e2e-escalate e2e-reroute \
+                    e2e-write e2e-stall e2e-barge e2e-webstall e2e-acksilent e2e-playback \
+                    e2e-chain e2e-live e2e-recording
+# Suites held out of the matrix: they bill real vendor spend.
+E2E_SPEND_SUITES = e2e-kb-grounding e2e-concurrency
+
+
 .PHONY: help all lint fix test build \
         backend-lint backend-fix backend-test backend-purge-test manual \
-        e2e-live e2e-kb-grounding e2e-concurrency e2e-telephony e2e-handoff e2e-recording e2e-transfer e2e-escalate e2e-reroute e2e-write e2e-chain e2e-stall e2e-barge e2e-webstall e2e-acksilent e2e-playback e2e-medialoss e2e-matrix e2e-clean \
+        $(E2E_MATRIX_SUITES) $(E2E_SPEND_SUITES) e2e-matrix e2e-clean \
         frontend-install frontend-ci frontend-generate frontend-relock \
         frontend-dev frontend-build frontend-check frontend-lint \
-        frontend-format frontend-test frontend-tech-debt \
+        frontend-format frontend-test frontend-tech-debt generate-api check-api \
         up up-d up-fresh down logs logs-frontend shell db-shell \
         migrate-state migrate-check migrate-gen migrate-run \
         seed generate-api compensation-report manual-measured \
         purge-app purge-all \
-        k8s-prereqs k8s-build k8s-load k8s-up k8s-down \
+        helm-render-prod k8s-prereqs k8s-build k8s-load k8s-up k8s-down \
         k8s-logs k8s-logs-worker k8s-ps k8s-template
 
 help:  ## Show this help
@@ -36,7 +45,7 @@ help:  ## Show this help
 
 all: lint test frontend-build  ## Everything CI runs (lint + test + frontend build, both sides)
 
-lint: backend-lint frontend-lint frontend-check  ## Lint backend + frontend
+lint: backend-lint check-api frontend-lint frontend-check  ## Lint backend + frontend (+ OpenAPI drift, as CI does)
 
 fix: backend-fix frontend-format  ## Auto-fix backend + frontend
 
@@ -161,8 +170,8 @@ e2e-clean:  ## Remove any orphaned test/e2e stacks (a SIGKILL cannot run the tea
 	@echo "no orphaned alloya test stacks remain"
 
 e2e-matrix:  ## Every fake-stack e2e suite, sequentially. The pre-release gate: red suites rotted unseen for weeks because nothing ran them.
-	@set -e; for t in e2e-telephony e2e-medialoss e2e-handoff e2e-transfer e2e-escalate e2e-reroute e2e-write e2e-stall e2e-barge e2e-webstall e2e-acksilent e2e-playback e2e-chain e2e-live e2e-recording; do \
-		echo "=== $$t"; $(MAKE) $$t; done
+	@test -n "$(strip $(E2E_MATRIX_SUITES))" || { echo "E2E_MATRIX_SUITES is empty" >&2; exit 1; }
+	@set -e; for t in $(E2E_MATRIX_SUITES); do echo "=== $$t"; $(MAKE) $$t; done
 
 e2e-chain:  ## Tool-chain e2e: one caller turn, lookup -> our follow-up turn -> the write lands at the vendor.
 	FAKE_YANDEX_SCRIPT=orders FAKE_CLASSIFIER_ACTION=stay \
@@ -263,8 +272,13 @@ seed:  ## Seed demo data into the running stack
 record-refund:  ## Record a manual wire refund (legal/wire-refund-runbook.md) — ARGS="--provider-txn X --amount N"
 	$(dc) exec backend python -m scripts.record_refund $(ARGS)
 
+openapi_export = cd backend && uv run python -m scripts.export_openapi
+
 generate-api:  ## Export OpenAPI spec to frontend/openapi.json
-	$(dc) run --rm -T --no-deps backend python -m scripts.export_openapi > frontend/openapi.json
+	@$(openapi_export) > ../frontend/openapi.json
+
+check-api:  ## Fail if frontend/openapi.json is stale — run 'make generate-api' and commit it
+	@$(openapi_export) | diff -u ../frontend/openapi.json -
 
 # === Cleanup ===
 
@@ -344,6 +358,11 @@ k8s-logs-worker:  ## Tail taskiq-worker pod logs
 
 k8s-ps:  ## List pods in the local k8s namespace
 	kubectl -n $(helm_ns) get pods
+
+helm-render-prod:  ## Render the chart the way prod deploys it, with placeholder secrets (the CI security scan reads this)
+	@sed 's/: ""$$/: "scan-placeholder"/' helm/secrets-prod.example.yaml \
+		| helm template $(helm_release) ./helm -f helm/values.yaml -f helm/values-prod.yaml -f - \
+			--set backend.image.tag=scan --set frontend.image.tag=scan
 
 k8s-template:  ## Render the chart locally (no install) for inspection
 	helm template $(helm_release) ./helm $(helm_args_local)

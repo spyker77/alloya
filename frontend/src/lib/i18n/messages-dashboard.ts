@@ -255,7 +255,7 @@ export const billing_blocked_bundle_exhausted = (): string => 'Пакет мин
 export const billing_blocked_cancelled = (): string => 'Подписка отменена';
 export const billing_blocked_no_plan = (): string => 'Тариф недоступен — обратитесь в поддержку';
 export const billing_blocked_no_subscription = (): string => 'Нет активной подписки';
-export const billing_blocked_spend_cap = (): string => 'Достигнут лимит расходов за период';
+export const billing_blocked_spend_cap = (): string => 'Достигнут лимит расходов за месяц';
 export const billing_blocked_trial_exhausted = (): string => 'Пробные минуты закончились';
 export const billing_blocked_trial_unavailable = (): string => 'Пробный период недоступен';
 export const billing_blocked_unpaid = (): string => 'Подписка не продлена — звонки остановлены';
@@ -276,11 +276,11 @@ export const billing_banner_past_due_body_balance = (): string =>
 	'Пока подписка не оплачена, звонки идут с баланса, а аренда номеров недоступна.';
 export const billing_banner_past_due_heading = (): string => 'Подписка не продлена';
 export const billing_banner_spend_cap_body = (): string =>
-	'Звонки приостановлены до начала следующего периода или увеличения лимита.';
+	'Звонки приостановлены до начала следующего месяца или увеличения лимита.';
 export const billing_banner_spend_cap_heading = (): string => 'Достигнут лимит расходов';
 export const billing_spend_cap_amount = (): string => 'Лимит в месяц';
 export const billing_spend_cap_description = (): string =>
-	'Останавливать новые звонки, когда расходы за период (звонки и аренда номеров) достигнут лимита.';
+	'Останавливать новые звонки, когда расходы за месяц (звонки и аренда номеров) достигнут лимита.';
 export const billing_spend_cap_invalid = (): string => 'Укажите лимит целым числом больше нуля.';
 export const billing_spend_cap_save = (): string => 'Сохранить';
 export const billing_spend_cap_title = (): string => 'Лимит расходов';
@@ -294,14 +294,32 @@ export const billing_status_trialing = (): string => 'Пробный перио�
 export const billing_topup_cancel = (): string => 'Отмена';
 export const billing_topup_custom = (): string => 'Другая сумма';
 export const billing_topup_description = (): string =>
-	'Выберите сумму — деньги зачисляются на баланс сразу после оплаты.';
+	'Деньги зачисляются на баланс сразу после оплаты. Это разовое списание — без автоплатежей.';
 export const billing_topup_min_amount = (): string => 'Минимальная сумма пополнения — 100 ₽.';
 export const billing_topup_no_redirect = (): string =>
 	'Не удалось перейти к оплате — платёж не прошёл. Попробуйте ещё раз.';
-export const billing_topup_one_off_hint = (): string =>
-	'Разовое списание — спишется только выбранная сумма, без автоплатежей.';
 export const billing_topup_submit = (): string => 'Оплатить';
 export const billing_topup_title = (): string => 'Пополнить баланс';
+export const billing_topup_method_card = (): string => 'Картой';
+export const billing_topup_method_sbp = (): string => 'СБП';
+export const billing_topup_method_invoice = (): string => 'По счёту';
+export const billing_topup_get_invoice = (): string => 'Выставить счёт';
+export const billing_topup_invoice_issued = (p: { number: string }): string => `Счёт № ${p.number} выставлен`;
+export const billing_topup_invoice_hint = (): string =>
+	'Оплатите счёт с расчётного счёта организации — баланс пополнится автоматически после поступления средств.';
+export const billing_topup_invoice_pdf = (): string => 'Скачать счёт (PDF)';
+export const billing_topup_sbp_qr_instructions = (): string =>
+	'Отсканируйте QR-код приложением вашего банка для бизнеса (Т-Бизнес, СберБизнес, ВТБ Бизнес и др.) и подтвердите платёж. Баланс пополнится сразу после поступления средств.';
+export const billing_topup_sbp_description = (): string =>
+	'Для юрлиц: отсканируйте QR-код из приложения банка вашей организации — деньги придут моментально.';
+export const billing_topup_invoice_description = (): string =>
+	'Выставим счёт на вашу организацию — потребуются заполненные реквизиты юр. лица.';
+export const billing_renewal_split = (p: { balance: string; card: string }): string =>
+	`Спишется ${p.balance} с баланса + ${p.card} картой`;
+export const billing_renewal_from_balance = (p: { amount: string }): string => `Спишется с баланса: ${p.amount}`;
+export const billing_renewal_from_card = (p: { amount: string }): string => `Спишется с карты: ${p.amount}`;
+export const billing_downgrade_bundle_hint = (): string =>
+	'Минуты, израсходованные в текущем периоде, останутся учтёнными. Если их больше нового пакета, дальнейшие звонки до конца периода пойдут по стоимости сверх пакета.';
 export const calls_calldetails = (): string => 'О звонке';
 export const calls_calling = (): string => 'Вызов...';
 export const calls_details_aiassistant = (): string => 'ИИ-ассистент';
@@ -1465,6 +1483,10 @@ export const partner_tier_strategist = (): string => 'Стратег';
 export const partner_share = (): string => 'ваша доля';
 export const partner_tonexttier = (): string => 'до следующего уровня';
 export const partner_toptier = (): string => 'Максимальный уровень';
+export const partner_levelrisesnextmonth = (): string => 'Порог пройден — уровень повысится со следующего месяца';
+export const partner_levelhelduntil = (until: string): string => `Уровень сохраняется до ${until}`;
+export const partner_leveltoregain = (amount: string): string =>
+	`Верните Active MRR до ${amount}, чтобы сохранить уровень`;
 export const partner_customers = (): string => 'Приведённые клиенты';
 export const partner_customershint = (): string => 'Кто пришёл по вашей ссылке и сколько принёс за месяц.';
 export const partner_col_customer = (): string => 'Клиент';

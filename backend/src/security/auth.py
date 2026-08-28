@@ -1,6 +1,6 @@
 import hmac
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -16,6 +16,7 @@ from src.enums.common import WorkspaceRoleEnum
 from src.enums.websocket import WebSocketCloseEnum
 from src.infrastructure.db import db_context, get_db
 from src.infrastructure.redis import redis_context
+from src.infrastructure.tenancy import bind_workspace, release_workspace
 from src.models.api_key import APIKey
 from src.models.user import User
 from src.models.workspace_membership import WorkspaceMembership
@@ -129,8 +130,12 @@ async def get_current_user(auth: AuthContext = Depends(_get_auth_context)) -> Us
     return auth.user
 
 
-async def get_active_workspace(auth: AuthContext = Depends(_get_auth_context)) -> ActiveWorkspace:
-    return auth.workspace
+async def get_active_workspace(auth: AuthContext = Depends(_get_auth_context)) -> AsyncGenerator[ActiveWorkspace]:
+    token = bind_workspace(auth.workspace.workspace_id)
+    try:
+        yield auth.workspace
+    finally:
+        release_workspace(token)
 
 
 def bearer_token(headers: Mapping[str, str]) -> str:

@@ -17,7 +17,7 @@ from src.models.workspace_membership import WorkspaceMembership
 from src.services.partner import PARTNER_TIERS
 
 # Tier → commission percent, for estimating the overstatement a post-close refund leaves in a frozen statement.
-TIER_PCT = {key: pct for key, pct, _ in PARTNER_TIERS}
+TIER_PCT = {tier.key: tier.pct for tier in PARTNER_TIERS}
 
 # Free mailbox providers: a partner and a client sharing one of these domains is coincidence,
 # not a self-referral signal — only shared corporate domains count.

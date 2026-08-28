@@ -24,12 +24,11 @@ async def test_get_phone_number_by_id(db_session, create_phone_number, test_user
     "method, args_fn, expected",
     [
         ("get_phone_number_by_id", lambda ws_id: (uuid4(), ws_id), None),
-        ("get_phone_number_by_number", lambda ws_id: ("+14155559999",), None),
         ("get_phone_number_by_number_any_status", lambda ws_id: ("+14155559998",), None),
         ("update_phone_number", lambda ws_id: (uuid4(), PhoneNumberUpdate(friendly_name="Ghost"), ws_id), None),
         ("delete_phone_number", lambda ws_id: (uuid4(), ws_id), False),
     ],
-    ids=["get-by-id", "get-by-number", "get-by-number-any-status", "update", "delete"],
+    ids=["get-by-id", "get-by-number-any-status", "update", "delete"],
 )
 async def test_not_found(db_session, test_user, method, args_fn, expected):
     phone_number_service = PhoneNumberService(db_session)
@@ -45,25 +44,6 @@ async def test_get_phone_number_by_id_wrong_workspace(db_session, create_phone_n
     phone = await create_phone_number(owner=user1, phone_number="+14155551001")
 
     result = await phone_number_service.get_phone_number_by_id(phone.id, user2.workspace_id)
-
-    assert result is None
-
-
-async def test_get_phone_number_by_number(db_session, create_phone_number):
-    phone_number_service = PhoneNumberService(db_session)
-    phone = await create_phone_number(phone_number="+14155551002")
-
-    result = await phone_number_service.get_phone_number_by_number("+14155551002")
-
-    assert result is not None
-    assert result.id == phone.id
-
-
-async def test_get_phone_number_by_number_inactive(db_session, create_phone_number):
-    phone_number_service = PhoneNumberService(db_session)
-    await create_phone_number(phone_number="+14155551003", status=PhoneNumberStatusEnum.RELEASED)
-
-    result = await phone_number_service.get_phone_number_by_number("+14155551003")
 
     assert result is None
 

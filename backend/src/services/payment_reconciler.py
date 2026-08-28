@@ -7,9 +7,14 @@ from uuid import UUID
 
 from sqlalchemy import select, update
 
-from src.enums.billing import PaymentProviderEnum, PaymentStatusEnum
+from src.enums.billing import (
+    PaymentChannelEnum,
+    PaymentProviderEnum,
+    PaymentStatusEnum,
+    SubscriptionStatusEnum,
+)
 from src.enums.telephony import CallStatusEnum
-from src.infrastructure.db import db_context
+from src.infrastructure.db import db_context, lock_rows
 from src.infrastructure.payments.base import (
     CARD_PROVIDERS,
     WIRE_PROVIDERS,
@@ -18,10 +23,15 @@ from src.infrastructure.payments.base import (
     poll_wire_payment,
 )
 from src.infrastructure.payments.factory import create_payment_provider, create_wire_provider
-from src.models.billing import Payment
+from src.models.billing import Payment, Subscription
 from src.models.call import Call
-from src.services.billing import SETTLEMENT_FAILED_KEY, CallUsage, settle_call_usage
+from src.models.phone_number import PhoneNumber
+from src.services.billing import SETTLEMENT_FAILED_KEY, CallUsage, is_paid_through, settle_call_usage
 from src.services.payment import PaymentService
+from src.services.phone_number import publish_phone_statuses
+from src.services.renewal_settlement import refund_reserved_credit
+from src.services.subscription_cancel import cancel_subscription
+from src.services.subscription_state import schedule_dunning_retry, transition
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -49,6 +59,7 @@ class PaymentReconciler:
             "failed": 0,
             "still_pending": 0,
             "expired_to_failed": 0,
+            "unresolved_unknown": 0,
             "errors": 0,
         }
 
@@ -59,7 +70,7 @@ class PaymentReconciler:
 
         async with db_context() as db:
             result = await db.execute(
-                select(Payment.id, Payment.payment_provider, Payment.created_at)
+                select(Payment.id, Payment.payment_provider, Payment.created_at, Payment.provider_data)
                 .where(
                     Payment.status == PaymentStatusEnum.PENDING,
                     Payment.created_at <= stale_cutoff,
@@ -74,12 +85,20 @@ class PaymentReconciler:
         if not work:
             return stats
 
-        for payment_id, provider_enum, created_at in work:
+        for payment_id, provider_enum, created_at, provider_data in work:
             stats["checked"] += 1
             try:
                 provider = create_payment_provider(provider_enum)
                 event = await provider.get_status(str(payment_id))
                 if event is None:
+                    if (provider_data or {}).get("unknown_outcome") is not None:
+                        stats["unresolved_unknown"] += 1
+                        logger.error(
+                            f"Card charge for payment {payment_id} returned UNKNOWN and the provider still has "
+                            f"no record of it. Leaving it PENDING so the subscription cannot be charged again "
+                            f"under a new key — resolve it in the provider cabinet."
+                        )
+                        continue
                     if created_at <= max_age_cutoff:
                         await mark_payment_failed(payment_id, reason="reconcile_exhausted")
                         stats["expired_to_failed"] += 1
@@ -89,8 +108,6 @@ class PaymentReconciler:
 
                 async with db_context() as db:
                     service = PaymentService(db)
-                    # Reconciler already fetched the status via get_status; skip
-                    # the wire defense-in-depth re-check inside the handler.
                     await service.process_payment_webhook(event, provider_enum, skip_cross_check=True)
 
                 if event.event_type == WebhookEventType.PAYMENT_SUCCEEDED:
@@ -160,6 +177,7 @@ class PaymentReconciler:
             "failed": 0,
             "still_pending": 0,
             "expired_to_failed": 0,
+            "unverifiable": 0,
             "errors": 0,
         }
 
@@ -187,6 +205,21 @@ class PaymentReconciler:
             )
             work = list(result.all())
 
+        async with db_context() as db:
+            orphans = await db.execute(
+                select(Payment.id).where(
+                    Payment.payment_provider.in_(WIRE_PROVIDERS),
+                    Payment.status == PaymentStatusEnum.PENDING,
+                    Payment.provider_transaction_id.is_(None),
+                    Payment.created_at <= now - WIRE_MAX_AGE,
+                )
+            )
+            orphan_ids = list(orphans.scalars())
+
+        for orphan_id in orphan_ids:
+            await mark_payment_failed(orphan_id, reason="never_reached_the_bank")
+            stats["expired_to_failed"] += 1
+
         if not work:
             return stats
 
@@ -207,7 +240,7 @@ class PaymentReconciler:
             return_exceptions=True,
         )
 
-        for (payment_id, invoice_id, created_at, provider_enum, _), event in zip(work, events, strict=True):
+        for (payment_id, invoice_id, created_at, provider_enum, pdata), event in zip(work, events, strict=True):
             stats["checked"] += 1
             try:
                 if isinstance(event, BaseException):
@@ -217,7 +250,15 @@ class PaymentReconciler:
                     event = replace(event, provider_transaction_id=invoice_id)
 
                 if event is None:
-                    if created_at <= max_age_cutoff:
+                    if (pdata or {}).get("channel") == PaymentChannelEnum.SBP_B2B:
+                        stats["unverifiable"] += 1
+                        if created_at <= max_age_cutoff:
+                            logger.error(
+                                f"SBP B2B payment {payment_id} is past grace and Tochka publishes no B2B QR status "
+                                f"endpoint, so it cannot be polled. Leaving it PENDING rather than failing a payment "
+                                f"the customer may have made — check the bank statement."
+                            )
+                    elif created_at <= max_age_cutoff:
                         await mark_payment_failed(payment_id, reason="reconcile_exhausted")
                         stats["expired_to_failed"] += 1
                     else:
@@ -251,7 +292,7 @@ class PaymentReconciler:
 
 async def mark_payment_failed(payment_id: UUID, reason: str) -> None:
     async with db_context() as db:
-        result = await db.execute(select(Payment).where(Payment.id == payment_id).with_for_update())
+        result = await lock_rows(db, select(Payment).where(Payment.id == payment_id))
         payment = result.scalar_one_or_none()
         if not payment or payment.status != PaymentStatusEnum.PENDING:
             return
@@ -260,5 +301,29 @@ async def mark_payment_failed(payment_id: UUID, reason: str) -> None:
         merged = dict(payment.provider_data or {})
         merged["reconcile_reason"] = reason
         payment.provider_data = merged
+        await refund_reserved_credit(db, payment)
+        workspace_id = payment.workspace_id
+        released = await _advance_dunning_for(db, payment, reason)
         await db.commit()
+
+    if released:
+        await publish_phone_statuses(workspace_id, released)
     logger.warning(f"Wire payment {payment_id} marked FAILED via reconciler (reason={reason})")
+
+
+async def _advance_dunning_for(db, payment: Payment, reason: str) -> list[PhoneNumber]:
+    if payment.plan_id is None or payment.subscription_id is None:
+        return []
+    subscription = (
+        await lock_rows(db, select(Subscription).where(Subscription.id == payment.subscription_id))
+    ).scalar_one_or_none()
+    if subscription is None or subscription.status not in (
+        SubscriptionStatusEnum.ACTIVE,
+        SubscriptionStatusEnum.PAST_DUE,
+    ):
+        return []
+    if not is_paid_through(subscription):
+        transition(subscription, SubscriptionStatusEnum.PAST_DUE, f"plan payment failed: {reason}")
+    if schedule_dunning_retry(subscription):
+        return []
+    return await cancel_subscription(db, subscription, f"renewal exhausted retries: {reason}")

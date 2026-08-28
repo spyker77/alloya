@@ -25,7 +25,7 @@ async def voice_sample(
     if amplua not in VOICE_AMPLUA_COMPATIBILITY[voice]:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Амплуа несовместимо с этим голосом")
 
-    audio = await synthesize_preview(voice, amplua, text)
+    audio = await synthesize_preview(ws.workspace_id, voice, amplua, text)
     if not audio:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Не удалось сгенерировать образец голоса")
 

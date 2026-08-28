@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select, update
 
-from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
+from src.enums.billing import BillingIntervalEnum, CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.models.billing import Subscription
@@ -15,12 +15,13 @@ from src.services.phone_number import PhoneNumberService
 from src.taskiq.tasks.billing import (
     PHONE_SUSPEND_GRACE_DAYS,
     charge_phone_renewals_task,
-    detect_unreleased_cancelled_phones_task,
-    detect_unrevived_suspended_phones_task,
     process_phone_renewal_task,
     reconcile_provisioning_phones_task,
     release_expired_suspended_phones_task,
+    release_unreleased_cancelled_phones_task,
+    revive_funded_suspended_phones_task,
 )
+from src.utils.billing_dates import next_billing_date
 from src.utils.time_utils import utcnow
 
 
@@ -170,9 +171,9 @@ async def test_process_phone_renewal_anchors_from_previous_due_date(
     await process_phone_renewal_task(str(phone.id))
 
     await db_session.refresh(phone)
-    expected_next = previous_due + timedelta(days=30)
-    drift = abs((phone.next_charged_at - expected_next).total_seconds())
-    assert drift < 1, f"Anchor drift: {drift}s between expected {expected_next} and actual {phone.next_charged_at}"
+    expected_next = next_billing_date(phone.created_at.day, previous_due, BillingIntervalEnum.MONTHLY)
+
+    assert phone.next_charged_at == expected_next
 
 
 async def test_process_phone_renewal_suspends_on_insufficient_balance(
@@ -640,7 +641,7 @@ async def test_reconcile_provisioning_leaves_fresh_byoc_sip_alone(db_session, te
     assert fresh_sip.status == PhoneNumberStatusEnum.PROVISIONING
 
 
-async def test_detector_reports_a_funded_workspace_with_suspended_phones(
+async def test_a_funded_workspace_has_its_suspended_phones_revived(
     db_session,
     test_user,
     create_subscription,
@@ -659,15 +660,15 @@ async def test_detector_reports_a_funded_workspace_with_suspended_phones(
     await db_session.commit()
 
     with caplog.at_level("ERROR"):
-        result = await detect_unrevived_suspended_phones_task()
+        result = await revive_funded_suspended_phones_task()
 
-    assert result == {"status": "success", "detected": 1}
+    assert result == {"status": "success", "detected": 1, "revived": 1}
     assert any(str(test_user.workspace_id) in r.message for r in caplog.records)
     await db_session.refresh(suspended)
-    assert suspended.status == PhoneNumberStatusEnum.SUSPENDED
+    assert suspended.status == PhoneNumberStatusEnum.ACTIVE
 
 
-async def test_detector_ignores_a_workspace_that_cannot_afford_the_fee(
+async def test_a_workspace_that_cannot_afford_the_fee_keeps_its_phones_suspended(
     db_session,
     test_user,
     create_subscription,
@@ -684,12 +685,12 @@ async def test_detector_ignores_a_workspace_that_cannot_afford_the_fee(
     )
     await db_session.commit()
 
-    result = await detect_unrevived_suspended_phones_task()
+    result = await revive_funded_suspended_phones_task()
 
-    assert result == {"status": "success", "detected": 0}
+    assert result == {"status": "success", "detected": 0, "revived": 0}
 
 
-async def test_detector_reports_a_cancelled_workspace_still_holding_phones(
+async def test_a_cancelled_workspace_has_its_held_phones_released(
     db_session,
     test_user,
     create_subscription,
@@ -707,15 +708,15 @@ async def test_detector_reports_a_cancelled_workspace_still_holding_phones(
     await db_session.commit()
 
     with caplog.at_level("ERROR"):
-        result = await detect_unreleased_cancelled_phones_task()
+        result = await release_unreleased_cancelled_phones_task()
 
-    assert result == {"status": "success", "detected": 1}
+    assert result == {"status": "success", "detected": 1, "released": 1}
     assert any(str(test_user.workspace_id) in r.message for r in caplog.records)
     await db_session.refresh(held)
-    assert held.status == PhoneNumberStatusEnum.ACTIVE
+    assert held.status == PhoneNumberStatusEnum.POOLED
 
 
-async def test_detector_is_silent_when_cancelled_workspace_was_released(
+async def test_a_cancelled_workspace_already_released_needs_no_repair(
     db_session,
     test_user,
     create_subscription,
@@ -733,6 +734,6 @@ async def test_detector_is_silent_when_cancelled_workspace_was_released(
     await PhoneNumberService(db_session).release_workspace_rented_phones(test_user.workspace_id)
     await db_session.commit()
 
-    result = await detect_unreleased_cancelled_phones_task()
+    result = await release_unreleased_cancelled_phones_task()
 
-    assert result == {"status": "success", "detected": 0}
+    assert result == {"status": "success", "detected": 0, "released": 0}

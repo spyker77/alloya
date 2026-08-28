@@ -2,42 +2,97 @@
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
-	import { topupBalance } from '$lib/api/generated';
+	import { topupBalance, topupByInvoice, topupBySbp } from '$lib/api/generated';
+	import type { PaymentProviderEnum, SbpPaymentResponse, TopupInvoiceResponse } from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
+	import { SegmentedControl } from '$lib/components/ui/segmented-control';
+	import { FileText } from 'lucide-svelte';
 	import { formatCostMinor, getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
+	import SbpQrPanel from './SbpQrPanel.svelte';
+	import QRCode from 'qrcode';
 
 	interface Props {
 		open: boolean;
+		cardProvider: PaymentProviderEnum;
 		onReload: () => Promise<void> | void;
 	}
 
-	let { open = $bindable(), onReload }: Props = $props();
+	let { open = $bindable(), cardProvider, onReload }: Props = $props();
 
 	const TOPUP_PRESETS_KOPECKS = [300_000, 1_000_000, 3_000_000, 10_000_000] as const;
+	type TopupMethod = 'card' | 'sbp' | 'invoice';
+
 	let topupAmountKopecks = $state<number>(TOPUP_PRESETS_KOPECKS[1]);
+	let method = $state<TopupMethod>('card');
+	let sbpResult = $state<SbpPaymentResponse | null>(null);
+	let sbpQrDataUrl = $state<string | null>(null);
+	let invoiceResult = $state<TopupInvoiceResponse | null>(null);
+
+	const METHOD_LABELS: Record<TopupMethod, () => string> = {
+		card: m.billing_topup_method_card,
+		sbp: m.billing_topup_method_sbp,
+		invoice: m.billing_topup_method_invoice
+	};
+
+	const METHOD_DESCRIPTIONS: Record<TopupMethod, () => string> = {
+		card: m.billing_topup_description,
+		sbp: m.billing_topup_sbp_description,
+		invoice: m.billing_topup_invoice_description
+	};
+
+	function resetResults() {
+		sbpResult = null;
+		sbpQrDataUrl = null;
+		invoiceResult = null;
+	}
+
+	function closeAfterPayment() {
+		resetResults();
+		open = false;
+		void onReload();
+	}
+
 	const topup = createResource(
 		async () => {
-			const origin = window.location.origin;
-			const resp = await topupBalance({
-				body: {
-					amount: topupAmountKopecks,
-					payment_provider: 'cloudpayments',
-					success_url: `${origin}/dashboard/settings?tab=billing&topup=success`,
-					fail_url: `${origin}/dashboard/settings?tab=billing&topup=fail`
-				},
-				throwOnError: true
-			});
-			if (resp.redirect_url) {
-				window.location.href = resp.redirect_url;
+			if (method === 'card') {
+				const origin = window.location.origin;
+				const resp = await topupBalance({
+					body: {
+						amount: topupAmountKopecks,
+						payment_provider: cardProvider,
+						success_url: `${origin}/dashboard/settings?tab=billing&topup=success`,
+						fail_url: `${origin}/dashboard/settings?tab=billing&topup=fail`
+					},
+					throwOnError: true
+				});
+				if (resp.redirect_url) {
+					window.location.href = resp.redirect_url;
+					return;
+				}
+				toast.error(m.billing_topup_no_redirect());
+				await onReload();
 				return;
 			}
-			toast.error(m.billing_topup_no_redirect());
-			await onReload();
+			if (method === 'sbp') {
+				const result = await topupBySbp({ body: { amount: topupAmountKopecks }, throwOnError: true });
+				const qrDataUrl = await QRCode.toDataURL(result.deeplink, {
+					margin: 1,
+					width: 320,
+					color: { dark: '#000000', light: '#ffffff' }
+				});
+				if (!open) return;
+				sbpQrDataUrl = qrDataUrl;
+				sbpResult = result;
+				return;
+			}
+			const invoice = await topupByInvoice({ body: { amount: topupAmountKopecks }, throwOnError: true });
+			if (!open) return;
+			invoiceResult = invoice;
 		},
 		{
 			onError: (err) => {
@@ -57,44 +112,102 @@
 	}
 </script>
 
-<Dialog bind:open title={m.billing_topup_title()}>
-	<div class="space-y-4">
-		<p class="text-muted-foreground text-sm">{m.billing_topup_description()}</p>
+<Dialog
+	bind:open
+	title={m.billing_topup_title()}
+	onOpenChange={(o) => {
+		if (o) {
+			resetResults();
+			return;
+		}
+		const settled = sbpResult !== null || invoiceResult !== null;
+		resetResults();
+		if (settled) void onReload();
+	}}
+>
+	{#if sbpResult && sbpQrDataUrl}
+		<SbpQrPanel
+			amount={sbpResult.amount}
+			qrId={sbpResult.qr_id}
+			deeplink={sbpResult.deeplink}
+			qrDataUrl={sbpQrDataUrl}
+			instructions={m.billing_topup_sbp_qr_instructions()}
+			onClose={closeAfterPayment}
+		/>
+	{:else if invoiceResult}
+		<div class="space-y-5">
+			<div class="flex flex-col items-center gap-3 text-center">
+				<FileText class="text-primary h-10 w-10" aria-hidden="true" />
+				<div>
+					<div class="text-foreground font-semibold">
+						{m.billing_topup_invoice_issued({ number: invoiceResult.invoice_number ?? '—' })}
+					</div>
+					<div class="text-foreground mt-1 text-2xl font-bold">
+						{formatCostMinor(invoiceResult.amount, 'RUB', 0)}
+					</div>
+				</div>
+			</div>
 
-		<div class="grid grid-cols-2 gap-2">
-			{#each TOPUP_PRESETS_KOPECKS as preset (preset)}
-				<Button
-					variant={topupAmountKopecks === preset ? 'default' : 'outline'}
-					onclick={() => (topupAmountKopecks = preset)}
-				>
-					{formatCostMinor(preset, 'RUB', 0)}
-				</Button>
-			{/each}
+			<p class="text-muted-foreground text-sm">{m.billing_topup_invoice_hint()}</p>
+
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				{#if invoiceResult.pdf_url}
+					<Button variant="outline" href={invoiceResult.pdf_url} target="_blank" rel="noopener">
+						{m.billing_topup_invoice_pdf()}
+					</Button>
+				{:else}
+					<span></span>
+				{/if}
+				<Button onclick={closeAfterPayment}>{m.common_close()}</Button>
+			</div>
 		</div>
-
-		<div>
-			<Label for="topup-custom">{m.billing_topup_custom()} (₽)</Label>
-			<Input
-				id="topup-custom"
-				type="number"
-				min="100"
-				value={Math.floor(topupAmountKopecks / 100)}
-				oninput={(e) => {
-					const v = parseInt((e.target as HTMLInputElement).value || '0', 10);
-					topupAmountKopecks = v > 0 ? v * 100 : 0;
-				}}
+	{:else}
+		<div class="space-y-4">
+			<SegmentedControl
+				segments={Object.entries(METHOD_LABELS).map(([id, label]) => ({ id, label: label() }))}
+				value={method}
+				onchange={(id) => (method = id as TopupMethod)}
 			/>
-		</div>
 
-		<p class="text-muted-foreground text-xs">{m.billing_topup_one_off_hint()}</p>
+			<p class="text-muted-foreground min-h-10 text-sm">{METHOD_DESCRIPTIONS[method]()}</p>
 
-		<div class="flex justify-end gap-2">
-			<Button variant="outline" onclick={() => (open = false)}>
-				{m.billing_topup_cancel()}
-			</Button>
-			<Button disabled={topup.isLoading} onclick={submitTopup} data-testid="billing-topup-submit">
-				{m.billing_topup_submit()}
-			</Button>
+			<div class="grid grid-cols-2 gap-2">
+				{#each TOPUP_PRESETS_KOPECKS as preset (preset)}
+					<Button
+						variant={topupAmountKopecks === preset ? 'default' : 'outline'}
+						onclick={() => (topupAmountKopecks = preset)}
+					>
+						{formatCostMinor(preset, 'RUB', 0)}
+					</Button>
+				{/each}
+			</div>
+
+			<div>
+				<Label for="topup-custom">{m.billing_topup_custom()} (₽)</Label>
+				<Input
+					id="topup-custom"
+					type="number"
+					min="100"
+					value={Math.floor(topupAmountKopecks / 100)}
+					oninput={(e) => {
+						const v = parseInt((e.target as HTMLInputElement).value || '0', 10);
+						topupAmountKopecks = v > 0 ? v * 100 : 0;
+					}}
+				/>
+			</div>
+
+			<div class="flex justify-end gap-2">
+				<Button variant="outline" disabled={topup.isLoading} onclick={() => (open = false)}>
+					{m.billing_topup_cancel()}
+				</Button>
+				<Button disabled={topup.isLoading} onclick={submitTopup} data-testid="billing-topup-submit">
+					{method === 'invoice'
+						? m.billing_topup_get_invoice()
+						: method === 'sbp'
+							? m.settings_sbp_get_qr()
+							: m.billing_topup_submit()}
+				</Button>
+			</div>
 		</div>
-	</div>
+	{/if}
 </Dialog>

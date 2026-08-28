@@ -84,9 +84,9 @@ const MIRRORS = [
 		name: 'partner tiers',
 		backend: () =>
 			all(
-				seq(py('src/services/partner.py'), 'PARTNER_TIERS:', 'PARTNER_TIERS').replace(/_/g, ''),
-				/\("(\w+)",\s*(\d+),\s*(\d+)\)/g,
-				(m) => ({ key: m[1], pct: Number(m[2]), rub: Number(m[3]) / 100 })
+				seq(py('src/services/partner_tier.py'), 'COMMISSION_SCHEDULES:', 'COMMISSION_SCHEDULES').replace(/_/g, ''),
+				/Tier\(PartnerTierEnum\.(\w+),\s*(\d+),\s*(\d+)\)/g,
+				(m) => ({ key: m[1].toLowerCase(), pct: Number(m[2]), rub: Number(m[3]) / 100 })
 			),
 		frontend: () =>
 			all(

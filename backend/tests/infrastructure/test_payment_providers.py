@@ -4,7 +4,6 @@ from base64 import b64encode
 
 import httpx2
 import orjson
-import pytest
 
 from src.enums.billing import PaymentProviderEnum
 from src.infrastructure.payments.base import WebhookEvent, WebhookEventType, parse_int_or_none
@@ -44,12 +43,6 @@ def test_factory_create_cloudpayments():
 def test_factory_create_bepaid():
     provider = create_payment_provider(PaymentProviderEnum.BEPAID)
     assert isinstance(provider, BePaidProvider)
-
-
-def test_factory_bank_transfer_has_no_provider_integration():
-    # BANK_TRANSFER is a manual flow — no automated provider is wired up.
-    with pytest.raises(ValueError, match="Bank transfer"):
-        create_payment_provider(PaymentProviderEnum.BANK_TRANSFER)
 
 
 async def test_cp_webhook_verify_valid(monkeypatch):
@@ -331,6 +324,7 @@ async def test_cp_http_create_checkout_success(monkeypatch, mock_json_handler):
         success_url="https://example.com/success",
         fail_url="https://example.com/fail",
         notification_url="https://example.com/webhook",
+        account_id="ws-test-1",
     )
 
     assert result.success is True
@@ -364,6 +358,7 @@ async def test_cp_http_create_checkout_with_metadata(monkeypatch, mock_json_hand
         success_url="https://example.com/ok",
         fail_url="https://example.com/fail",
         notification_url="https://example.com/webhook",
+        account_id="ws-test-1",
         metadata={"plan_id": "plan-abc"},
     )
 
@@ -385,6 +380,7 @@ async def test_cp_http_create_checkout_api_failure(monkeypatch, mock_json_handle
         success_url="https://example.com/ok",
         fail_url="https://example.com/fail",
         notification_url="https://example.com/webhook",
+        account_id="ws-test-1",
     )
 
     assert result.success is False
@@ -406,6 +402,7 @@ async def test_cp_http_create_checkout_http_error(monkeypatch):
         success_url="https://example.com/ok",
         fail_url="https://example.com/fail",
         notification_url="https://example.com/webhook",
+        account_id="ws-test-1",
     )
 
     assert result.success is False
@@ -433,6 +430,7 @@ async def test_bp_http_create_checkout_success(monkeypatch, mock_json_handler):
         success_url="https://example.com/success",
         fail_url="https://example.com/fail",
         notification_url="https://example.com/webhook",
+        account_id="ws-test-1",
     )
 
     assert result.success is True
@@ -465,6 +463,7 @@ async def test_bp_http_create_checkout_with_metadata(monkeypatch, mock_json_hand
         success_url="https://example.com/ok",
         fail_url="https://example.com/fail",
         notification_url="https://example.com/webhook",
+        account_id="ws-test-1",
         metadata={"plan_id": "plan-abc", "workspace_id": "ws-1"},
     )
 
@@ -486,6 +485,7 @@ async def test_bp_http_create_checkout_api_failure(monkeypatch, mock_json_handle
         success_url="https://example.com/ok",
         fail_url="https://example.com/fail",
         notification_url="https://example.com/webhook",
+        account_id="ws-test-1",
     )
 
     assert result.success is False
@@ -507,6 +507,7 @@ async def test_bp_http_create_checkout_http_error(monkeypatch):
         success_url="https://example.com/ok",
         fail_url="https://example.com/fail",
         notification_url="https://example.com/webhook",
+        account_id="ws-test-1",
     )
 
     assert result.success is False
@@ -648,76 +649,6 @@ async def test_bp_get_status_http_error_returns_none(monkeypatch):
     _bp_config(monkeypatch)
     provider = BePaidProvider(transport=httpx2.MockTransport(_raising_handler(httpx2.ConnectError("down"))))
     assert await provider.get_status("pay-5") is None
-
-
-async def test_cp_subscription_checkout_sends_account_id_and_behavior(monkeypatch, mock_json_handler):
-    _cp_config(monkeypatch)
-    handler = mock_json_handler(
-        {
-            "Success": True,
-            "Model": {"Id": "ord-sub-1", "Url": "https://pay.cloudpayments.ru/ord-sub-1"},
-        }
-    )
-    provider = CloudPaymentsProvider(transport=httpx2.MockTransport(handler))
-
-    result = await provider.create_subscription_checkout(
-        amount=299_000,
-        currency="RUB",
-        order_id="order-sub-1",
-        description="Tree plan",
-        customer_email="test@example.com",
-        account_id="ws-abc",
-        interval="CreateMonthly",
-        success_url="https://example.com/ok",
-        fail_url="https://example.com/fail",
-    )
-
-    assert result.success is True and result.redirect_url == "https://pay.cloudpayments.ru/ord-sub-1"
-    body = handler.last["body"]
-    assert handler.last["request"].url.path == "/orders/create"
-    assert body["AccountId"] == "ws-abc"
-    assert body["SubscriptionBehavior"] == "CreateMonthly"
-    assert body["Amount"] == 2990.00  # kopecks → rubles
-
-
-async def test_cp_find_subscription_id_by_account(monkeypatch, mock_json_handler):
-    _cp_config(monkeypatch)
-    handler = mock_json_handler({"Success": True, "Model": [{"Id": "sc-777", "Status": "Active"}]})
-    provider = CloudPaymentsProvider(transport=httpx2.MockTransport(handler))
-
-    sub_id = await provider.find_subscription_id("ws-abc")
-
-    assert sub_id == "sc-777"
-    assert handler.last["request"].url.path == "/subscriptions/find"
-    assert handler.last["body"]["accountId"] == "ws-abc"
-
-
-async def test_cp_find_subscription_id_returns_none_when_absent(monkeypatch, mock_json_handler):
-    _cp_config(monkeypatch)
-    handler = mock_json_handler({"Success": False, "Model": None})
-    provider = CloudPaymentsProvider(transport=httpx2.MockTransport(handler))
-
-    assert await provider.find_subscription_id("ws-none") is None
-
-
-async def test_cp_cancel_subscription(monkeypatch, mock_json_handler):
-    _cp_config(monkeypatch)
-    handler = mock_json_handler({"Success": True})
-    provider = CloudPaymentsProvider(transport=httpx2.MockTransport(handler))
-
-    ok = await provider.cancel_subscription("sc-777")
-
-    assert ok is True
-    assert handler.last["request"].url.path == "/subscriptions/cancel"
-    assert handler.last["body"]["Id"] == "sc-777"
-
-
-async def test_cp_cancel_already_cancelled_subscription_is_false_not_error(monkeypatch, mock_json_handler):
-    _cp_config(monkeypatch)
-    handler = mock_json_handler({"Success": False, "Message": "Subscription not found"})
-    provider = CloudPaymentsProvider(transport=httpx2.MockTransport(handler))
-
-    assert await provider.cancel_subscription("gone") is False
 
 
 def test_a_notification_carries_our_payment_id_even_without_pass_through_data():

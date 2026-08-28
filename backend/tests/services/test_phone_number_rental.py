@@ -3,7 +3,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import select, update
-from tests.conftest import FakeRentalManager
+from tests.conftest import FakeRentalManager, _rolled_back_session
 
 from src.enums.billing import SubscriptionStatusEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
@@ -876,3 +876,38 @@ async def test_a_price_drift_refund_revives_suspended_phones_in_the_same_transac
     await db_session.refresh(sub)
     assert suspended.status == PhoneNumberStatusEnum.ACTIVE
     assert sub.credit_balance == 100_000 - 50_000 + 20_000 - 37_000
+
+
+async def test_the_finalize_guard_sees_a_release_committed_by_another_session(
+    db_session,
+    db_connection,
+    test_user,
+    create_subscription,
+):
+    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
+
+    class ReleasingFromAnotherSession(FakeRentalManager):
+        def __init__(self):
+            super().__init__(
+                attach=AttachedRental(
+                    provider_resource_id="race-778",
+                    e164_number="+74951230778",
+                    monthly_fee_minor=37_000,
+                )
+            )
+
+        async def attach(self, spec):
+            attached = await super().attach(spec)
+            async with _rolled_back_session(db_connection) as other:
+                await other.execute(
+                    update(PhoneNumber)
+                    .where(PhoneNumber.status == PhoneNumberStatusEnum.PROVISIONING)
+                    .values(status=PhoneNumberStatusEnum.RELEASED)
+                )
+                await other.commit()
+            return attached
+
+    service = _make_service(db_session, ReleasingFromAnotherSession())
+
+    with pytest.raises(RuntimeError, match="reconciled away"):
+        await service.rent_phone_number(_make_request(), test_user.workspace_id)

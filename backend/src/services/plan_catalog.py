@@ -1,6 +1,6 @@
 from dataclasses import asdict, dataclass
 
-from sqlalchemy import select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -82,33 +82,47 @@ PLAN_CATALOG: tuple[PlanSpec, ...] = (
 )
 
 
-SYNC_FIELDS = (
-    "name",
-    "tier",
-    "description",
+TERM_FIELDS = (
     "monthly_price",
     "yearly_price",
     "currency",
     "included_minutes",
     "price_per_extra_minute",
-    "is_active",
-    "sort_order",
 )
+
+PRESENTATION_FIELDS = ("name", "tier", "description", "is_active", "sort_order")
 
 
 async def _reconcile(db: AsyncSession) -> None:
-    # Upsert by slug is race-safe under concurrent startup (rolling deploys, xdist).
     for spec in PLAN_CATALOG:
-        row_values = asdict(spec)
-        row_values["currency"] = spec.currency.value
-        stmt = insert(BillingPlan).values(**row_values)
-        stmt = stmt.on_conflict_do_update(
-            index_elements=["slug"],
-            set_={f: getattr(stmt.excluded, f) for f in SYNC_FIELDS},
+        values = asdict(spec)
+        values["currency"] = spec.currency.value
+
+        await db.execute(
+            update(BillingPlan)
+            .where(
+                BillingPlan.slug == spec.slug,
+                BillingPlan.is_current,
+                or_(*(getattr(BillingPlan, field) != values[field] for field in TERM_FIELDS)),
+            )
+            .values(is_current=False, is_active=False)
         )
+
+        next_version = (
+            select(func.coalesce(func.max(BillingPlan.version), 0) + 1)
+            .where(BillingPlan.slug == spec.slug)
+            .scalar_subquery()
+        )
+        stmt = insert(BillingPlan).values(**values, version=next_version, is_current=True)
+        stmt = stmt.on_conflict_do_nothing()
         await db.execute(stmt)
 
-    # Retired (not deleted): subscriptions FK with ondelete=RESTRICT.
+        await db.execute(
+            update(BillingPlan)
+            .where(BillingPlan.slug == spec.slug, BillingPlan.is_current)
+            .values(**{field: values[field] for field in PRESENTATION_FIELDS})
+        )
+
     catalog_slugs = {spec.slug for spec in PLAN_CATALOG}
     dead = await db.execute(
         select(BillingPlan.slug).where(BillingPlan.slug.notin_(catalog_slugs), BillingPlan.is_active)

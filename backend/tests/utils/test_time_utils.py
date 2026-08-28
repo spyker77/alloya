@@ -1,6 +1,8 @@
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+import pytest
+
 from src.utils.time_utils import is_within_calling_hours, parse_local_future_iso, utcnow, utcnow_iso
 
 
@@ -64,164 +66,40 @@ def test_utcnow_iso_is_close_to_now():
     assert before <= parsed <= after
 
 
-def test_is_within_calling_hours_within_hours():
-    # Mock time to be Wednesday at 10:00 UTC.
-    mock_time = datetime(2025, 1, 15, 10, 0, 0, tzinfo=UTC)  # Wednesday
-
-    calling_hours = {
-        "start": "09:00",
-        "end": "18:00",
-        "days": [1, 2, 3, 4, 5],  # Monday-Friday
-    }
-
-    with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        result = is_within_calling_hours(calling_hours, "UTC")
-
-    assert result is True
+WORKDAYS = [1, 2, 3, 4, 5]
+EVERY_DAY = [1, 2, 3, 4, 5, 6, 7]
 
 
-def test_is_within_calling_hours_outside_hours_too_early():
-    # Mock time to be Wednesday at 08:00 UTC (before 09:00 start).
-    mock_time = datetime(2025, 1, 15, 8, 0, 0, tzinfo=UTC)  # Wednesday
-
-    calling_hours = {
-        "start": "09:00",
-        "end": "18:00",
-        "days": [1, 2, 3, 4, 5],
-    }
-
-    with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        result = is_within_calling_hours(calling_hours, "UTC")
-
-    assert result is False
-
-
-def test_is_within_calling_hours_outside_hours_too_late():
-    # Mock time to be Wednesday at 19:00 UTC (after 18:00 end).
-    mock_time = datetime(2025, 1, 15, 19, 0, 0, tzinfo=UTC)  # Wednesday
-
-    calling_hours = {
-        "start": "09:00",
-        "end": "18:00",
-        "days": [1, 2, 3, 4, 5],
-    }
-
-    with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        result = is_within_calling_hours(calling_hours, "UTC")
-
-    assert result is False
-
-
-def test_is_within_calling_hours_wrong_day():
-    # Mock time to be Saturday at 10:00 UTC (within hours but wrong day).
-    mock_time = datetime(2025, 1, 18, 10, 0, 0, tzinfo=UTC)  # Saturday = day 6
-
-    calling_hours = {
-        "start": "09:00",
-        "end": "18:00",
-        "days": [1, 2, 3, 4, 5],  # Monday-Friday only
-    }
-
-    with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        result = is_within_calling_hours(calling_hours, "UTC")
-
-    assert result is False
-
-
-def test_is_within_calling_hours_weekend_allowed():
-    # Mock time to be Saturday at 10:00 UTC.
-    mock_time = datetime(2025, 1, 18, 10, 0, 0, tzinfo=UTC)  # Saturday = day 6
-
-    calling_hours = {
-        "start": "09:00",
-        "end": "18:00",
-        "days": [6, 7],  # Saturday-Sunday only
-    }
-
-    with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        result = is_within_calling_hours(calling_hours, "UTC")
-
-    assert result is True
-
-
-def test_is_within_calling_hours_at_exact_start():
-    # Mock time to be exactly at start time.
-    mock_time = datetime(2025, 1, 15, 9, 0, 0, tzinfo=UTC)  # Wednesday 09:00
-
-    calling_hours = {
-        "start": "09:00",
-        "end": "18:00",
-        "days": [1, 2, 3, 4, 5],
-    }
-
-    with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        result = is_within_calling_hours(calling_hours, "UTC")
-
-    assert result is True
-
-
-def test_is_within_calling_hours_at_exact_end():
-    # Mock time to be exactly at end time.
-    mock_time = datetime(2025, 1, 15, 18, 0, 0, tzinfo=UTC)  # Wednesday 18:00
-
-    calling_hours = {
-        "start": "09:00",
-        "end": "18:00",
-        "days": [1, 2, 3, 4, 5],
-    }
-
-    with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        result = is_within_calling_hours(calling_hours, "UTC")
-
-    assert result is True
-
-
-def test_is_within_calling_hours_all_days():
-    # Allow all days of the week.
-    mock_time = datetime(2025, 1, 19, 12, 0, 0, tzinfo=UTC)  # Sunday = day 7
-
-    calling_hours = {
-        "start": "00:00",
-        "end": "23:59",
-        "days": [1, 2, 3, 4, 5, 6, 7],
-    }
-
-    with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        result = is_within_calling_hours(calling_hours, "UTC")
-
-    assert result is True
-
-
-def test_is_within_calling_hours_narrow_window():
-    # Very narrow 1-hour window.
-    mock_time = datetime(2025, 1, 15, 12, 30, 0, tzinfo=UTC)  # Wednesday 12:30
-
-    calling_hours = {
-        "start": "12:00",
-        "end": "13:00",
-        "days": [3],  # Wednesday only
-    }
-
-    with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        result = is_within_calling_hours(calling_hours, "UTC")
-
-    assert result is True
-
-
-def test_is_within_calling_hours_just_outside_window():
-    # Just outside the narrow window.
-    mock_time = datetime(2025, 1, 15, 13, 1, 0, tzinfo=UTC)  # Wednesday 13:01
-
-    calling_hours = {
-        "start": "12:00",
-        "end": "13:00",
-        "days": [3],
-    }
-
-    with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        result = is_within_calling_hours(calling_hours, "UTC")
-
-    assert result is False
+@pytest.mark.parametrize(
+    "moment,start,end,days,expected",
+    [
+        (datetime(2025, 1, 15, 10, 0, tzinfo=UTC), "09:00", "18:00", WORKDAYS, True),
+        (datetime(2025, 1, 15, 8, 0, tzinfo=UTC), "09:00", "18:00", WORKDAYS, False),
+        (datetime(2025, 1, 15, 19, 0, tzinfo=UTC), "09:00", "18:00", WORKDAYS, False),
+        (datetime(2025, 1, 18, 10, 0, tzinfo=UTC), "09:00", "18:00", WORKDAYS, False),
+        (datetime(2025, 1, 18, 10, 0, tzinfo=UTC), "09:00", "18:00", [6, 7], True),
+        (datetime(2025, 1, 15, 9, 0, tzinfo=UTC), "09:00", "18:00", WORKDAYS, True),
+        (datetime(2025, 1, 15, 18, 0, tzinfo=UTC), "09:00", "18:00", WORKDAYS, True),
+        (datetime(2025, 1, 19, 12, 0, tzinfo=UTC), "00:00", "23:59", EVERY_DAY, True),
+        (datetime(2025, 1, 15, 12, 30, tzinfo=UTC), "12:00", "13:00", [3], True),
+        (datetime(2025, 1, 15, 13, 1, tzinfo=UTC), "12:00", "13:00", [3], False),
+    ],
+    ids=[
+        "inside the window",
+        "before the window opens",
+        "after the window closes",
+        "right time on an excluded weekday",
+        "a weekend-only window allows Saturday",
+        "exactly at the opening minute",
+        "exactly at the closing minute",
+        "every day, around the clock",
+        "inside a one-hour window",
+        "one minute past a one-hour window",
+    ],
+)
+def test_is_within_calling_hours(moment, start, end, days, expected):
+    with patch("src.utils.time_utils.utcnow", return_value=moment):
+        assert is_within_calling_hours({"start": start, "end": end, "days": days}, "UTC") is expected
 
 
 def test_is_within_calling_hours_window_evaluated_in_local_tz():

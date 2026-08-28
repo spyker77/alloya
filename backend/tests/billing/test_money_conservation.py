@@ -16,6 +16,7 @@ from src.infrastructure import db as db_module
 from src.models.billing import Subscription
 from src.services.ledger import apply_balance_delta, ledger_balance
 from src.services.payment import PaymentService
+from src.services.payment_purchase import TOPUP_MAX_KOPECKS
 from src.taskiq.tasks.billing import reconcile_wallet_ledger_task
 
 from ._spec import SRC, balance_mutation_sites, period_debit_mutation_sites, report
@@ -244,32 +245,32 @@ async def test_only_usage_and_rentals_count_toward_the_spend_cap(
 ):
     sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE)
     await apply_balance_delta(db_session, sub, 100_000, BalanceReasonEnum.TOPUP)
-    sub.period_debit_minor = 0
+    sub.cycle_debit_minor = 0
 
     await apply_balance_delta(db_session, sub, delta, reason)
 
-    assert sub.period_debit_minor == expected_spend
+    assert sub.cycle_debit_minor == expected_spend
 
 
 async def test_a_rental_refund_gives_back_the_spend_it_reverses(db_session, create_subscription):
     sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE)
     await apply_balance_delta(db_session, sub, 100_000, BalanceReasonEnum.TOPUP)
-    sub.period_debit_minor = 0
+    sub.cycle_debit_minor = 0
     await apply_balance_delta(db_session, sub, -21_000, BalanceReasonEnum.PHONE_RENTAL)
 
     await apply_balance_delta(db_session, sub, 21_000, BalanceReasonEnum.PHONE_RENTAL_REFUND)
 
-    assert sub.period_debit_minor == 0
+    assert sub.cycle_debit_minor == 0
 
 
 async def test_an_uncovered_debit_only_counts_what_was_actually_taken(db_session, create_subscription):
     sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE)
     await apply_balance_delta(db_session, sub, 3_000, BalanceReasonEnum.TOPUP)
-    sub.period_debit_minor = 0
+    sub.cycle_debit_minor = 0
 
     await apply_balance_delta(db_session, sub, -10_000, BalanceReasonEnum.CALL_CHARGE)
 
-    assert sub.period_debit_minor == 3_000
+    assert sub.cycle_debit_minor == 3_000
 
 
 async def test_the_reconciler_sees_a_wallet_that_has_no_ledger_at_all(db_session, create_subscription, caplog):
@@ -303,6 +304,14 @@ async def test_two_racing_debits_settle_to_the_ledger_not_past_each_other(commit
     subscription = await world.subscription()
     assert subscription.credit_balance == 0
     assert first + second == -10_000_000
-    assert subscription.period_debit_minor == 10_000_000
+    assert subscription.cycle_debit_minor == 10_000_000
     async with db_module.async_session_maker() as session:
         assert await ledger_balance(session, world.subscription_id) == subscription.credit_balance
+
+
+async def test_a_topup_can_never_overflow_the_balance_column(db_session, create_subscription):
+    subscription = await create_subscription(credit_balance=0)
+    service = PaymentService(db_session)
+
+    with pytest.raises(ValueError, match="Максимальная"):
+        await service._ensure_topup_allowed(subscription.workspace_id, TOPUP_MAX_KOPECKS + 1)

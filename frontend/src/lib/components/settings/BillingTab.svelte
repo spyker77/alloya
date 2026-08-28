@@ -54,7 +54,7 @@
 		deriveRunway({
 			trial: trialSummary,
 			subscription,
-			periodSecondsUsed: billing.data?.period_seconds_used ?? 0,
+			cycleSecondsUsed: billing.data?.cycle_seconds_used ?? 0,
 			monthlyBurnMinor: billing.data?.monthly_burn_minor ?? 0
 		})
 	);
@@ -115,6 +115,9 @@
 			{plan}
 			{trialSummary}
 			{runway}
+			renewalPriceMinor={billing.data?.renewal_price_minor ?? 0}
+			renewalCreditMinor={billing.data?.renewal_credit_minor ?? 0}
+			autopayEnabled={billing.data?.autopay_enabled ?? false}
 			blocked={billing.data?.calls_admitted === false}
 			isLoading={billing.isLoading}
 			isResuming={resume.isLoading}
@@ -136,13 +139,18 @@
 	{/if}
 </div>
 
-<TopupDialog bind:open={showTopupDialog} onReload={billing.refresh} />
+<TopupDialog
+	bind:open={showTopupDialog}
+	cardProvider={billing.data?.card_provider ?? 'cloudpayments'}
+	onReload={billing.refresh}
+/>
 
 <ChangePlanDialog
 	bind:open={showChangePlanDialog}
 	currentPlanId={plan?.id ?? null}
 	currentBillingInterval={subscription?.billing_interval ?? null}
 	subscriptionStatus={subscription?.status ?? null}
+	cardProvider={billing.data?.card_provider ?? 'cloudpayments'}
 	onChanged={billing.refresh}
 />
 

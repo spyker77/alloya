@@ -1,115 +1,14 @@
-from uuid import uuid4
-
 import pytest
-from sqlalchemy import select
 from tests.conftest import FakeRentalManager
 
-from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
+from src.enums.billing import SubscriptionStatusEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
-from src.models.call import Call
-from src.models.cost_event import CostEvent
 from src.services.billing import (
     can_workspace_claim_pooled_phones,
     can_workspace_rent_phones,
     compute_balance_runway,
-    debit_balance,
 )
 from src.services.phone_number import PhoneNumberService
-
-
-async def test_debit_balance_with_category_logs_cost_event(db_session, test_user, create_subscription):
-    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
-    phone_id = uuid4()
-
-    await debit_balance(
-        test_user.workspace_id,
-        37_000,
-        cost_category=CostCategoryEnum.PHONE_NUMBER_RENTAL,
-        detail={"phone_id": str(phone_id)},
-    )
-
-    await db_session.refresh(sub)
-    assert sub.credit_balance == 63_000
-
-    events = (
-        (
-            await db_session.execute(
-                select(CostEvent).where(
-                    CostEvent.workspace_id == test_user.workspace_id,
-                    CostEvent.category == CostCategoryEnum.PHONE_NUMBER_RENTAL.value,
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    assert len(events) == 1
-    assert events[0].amount_minor == 37_000
-    assert events[0].detail["phone_id"] == str(phone_id)
-
-
-async def test_debit_balance_clamps_at_zero(db_session, test_user, create_subscription):
-    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=2_000)
-
-    await debit_balance(test_user.workspace_id, 5_000)
-
-    await db_session.refresh(sub)
-    assert sub.credit_balance == 0
-
-
-async def test_debit_balance_no_event_logged_without_category(db_session, test_user, create_subscription):
-    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=10_000)
-
-    await debit_balance(test_user.workspace_id, 1_000)
-
-    events = (
-        (await db_session.execute(select(CostEvent).where(CostEvent.workspace_id == test_user.workspace_id)))
-        .scalars()
-        .all()
-    )
-    assert events == []
-
-
-@pytest.mark.parametrize("amount", [0, -1, -100], ids=["zero", "negative-one", "negative-hundred"])
-async def test_debit_balance_no_op_for_non_positive(db_session, test_user, create_subscription, amount):
-    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=50_000)
-
-    await debit_balance(test_user.workspace_id, amount)
-
-    await db_session.refresh(sub)
-    assert sub.credit_balance == 50_000
-
-
-async def test_debit_balance_idempotent_per_call(db_session, test_user, create_subscription):
-    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
-    call = Call(workspace_id=test_user.workspace_id, called_number="+79161234567", outgoing_number="+74951234567")
-    db_session.add(call)
-    await db_session.flush()
-
-    for _ in range(2):  # the second pass simulates re-finalization
-        await debit_balance(
-            test_user.workspace_id,
-            30_000,
-            cost_category=CostCategoryEnum.CUSTOMER_CALL_CHARGE,
-            call_id=call.id,
-        )
-
-    await db_session.refresh(sub)
-    assert sub.credit_balance == 70_000  # debited exactly once (not 40_000)
-
-    events = (
-        (
-            await db_session.execute(
-                select(CostEvent).where(
-                    CostEvent.call_id == call.id,
-                    CostEvent.category == CostCategoryEnum.CUSTOMER_CALL_CHARGE.value,
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    assert len(events) == 1  # the partial unique index blocked the duplicate
 
 
 async def test_compute_balance_runway_no_phones(db_session, test_user, create_subscription):
@@ -185,6 +84,23 @@ async def test_can_workspace_rent_phones_subscription_status_gating(
     assert ok is expected
 
 
+async def test_rent_gate_blocks_at_spend_cap(db_session, test_user, create_subscription):
+    await create_subscription(spend_cap=50_000, cycle_debit_minor=50_000)
+
+    ok, reason = await can_workspace_rent_phones(test_user.workspace_id)
+
+    assert ok is False
+    assert "лимит" in reason.lower()
+
+
+async def test_rent_gate_allows_below_spend_cap(db_session, test_user, create_subscription):
+    await create_subscription(spend_cap=50_000, cycle_debit_minor=49_999)
+
+    ok, _ = await can_workspace_rent_phones(test_user.workspace_id)
+
+    assert ok is True
+
+
 @pytest.mark.parametrize(
     "status, expected",
     [
@@ -219,15 +135,6 @@ async def test_can_workspace_claim_pooled_phones_past_due_reason_is_distinct(
     ok, reason = await can_workspace_claim_pooled_phones(test_user.workspace_id)
     assert ok is False
     assert "просрочена" in reason  # not the cancelled-subscription wording
-
-
-async def test_debit_balance_increments_period_debit_minor(db_session, test_user, create_subscription):
-    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000, period_debit_minor=0)
-
-    await debit_balance(test_user.workspace_id, 25_000)
-
-    await db_session.refresh(sub)
-    assert sub.period_debit_minor == 25_000
 
 
 async def test_revive_revives_suspended_phone_after_credit(

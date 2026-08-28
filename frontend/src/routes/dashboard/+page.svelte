@@ -208,7 +208,7 @@
 		deriveRunway({
 			trial: trial.state.summary,
 			subscription: billingOverview.data?.subscription ?? null,
-			periodSecondsUsed: billingOverview.data?.period_seconds_used ?? 0,
+			cycleSecondsUsed: billingOverview.data?.cycle_seconds_used ?? 0,
 			monthlyBurnMinor: billingOverview.data?.monthly_burn_minor ?? 0
 		})
 	);

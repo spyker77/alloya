@@ -3,9 +3,16 @@ from fastapi.routing import APIRoute
 
 from src.enums.billing import SubscriptionStatusEnum
 from src.main import app
-from src.services.subscription_state import recovery_route_for
+from src.services.subscription_state import ALLOWED_TRANSITIONS, recovery_route_for
 
-from ._spec import report, status_write_sites
+from ._spec import (
+    dunning_anchor_write_sites,
+    period_write_sites,
+    plan_row_write_sites,
+    rental_clock_write_sites,
+    report,
+    status_write_sites,
+)
 
 
 def served_routes() -> set[tuple[str, str]]:
@@ -25,18 +32,15 @@ def served_routes() -> set[tuple[str, str]]:
 
 
 STATUS_CHOKEPOINT = "src/services/subscription_state.py"
+PERIOD_CHOKEPOINT = "src/services/subscription_period.py"
+RENTAL_CLOCK_CHOKEPOINT = "src/services/rental_period.py"
+DUNNING_CHOKEPOINT = "src/services/subscription_state.py"
+PLAN_CATALOG_CHOKEPOINT = "src/services/plan_catalog.py"
 
 ACTIVE = SubscriptionStatusEnum.ACTIVE
 TRIALING = SubscriptionStatusEnum.TRIALING
 PAST_DUE = SubscriptionStatusEnum.PAST_DUE
 CANCELLED = SubscriptionStatusEnum.CANCELLED
-
-ALLOWED_TRANSITIONS = {
-    TRIALING: {ACTIVE, CANCELLED},
-    ACTIVE: {PAST_DUE, CANCELLED},
-    PAST_DUE: {ACTIVE, CANCELLED},
-    CANCELLED: {ACTIVE},
-}
 
 SPEND_BLOCKING = {PAST_DUE, CANCELLED}
 
@@ -64,3 +68,27 @@ def test_a_blocked_customer_can_always_reach_a_paid_state(blocking):
 
     assert route is not None
     assert route in served_routes()
+
+
+def test_only_the_chokepoint_moves_a_billing_period():
+    outside = [site for site in period_write_sites() if site.module != PERIOD_CHOKEPOINT]
+
+    assert report(outside) == ""
+
+
+def test_only_the_chokepoint_moves_the_rental_clock():
+    outside = [site for site in rental_clock_write_sites() if site.module != RENTAL_CLOCK_CHOKEPOINT]
+
+    assert report(outside) == ""
+
+
+def test_only_the_chokepoint_stamps_the_dunning_anchor():
+    outside = [site for site in dunning_anchor_write_sites() if site.module != DUNNING_CHOKEPOINT]
+
+    assert report(outside) == ""
+
+
+def test_only_the_catalog_writes_plan_rows():
+    outside = [site for site in plan_row_write_sites() if site.module != PLAN_CATALOG_CHOKEPOINT]
+
+    assert report(outside) == ""

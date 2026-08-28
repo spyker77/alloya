@@ -25,12 +25,26 @@ spec:
           effect: NoSchedule
       imagePullSecrets:
         - name: craas-432ee26e-alloya
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10000
+        runAsGroup: 10000
+        seccompProfile:
+          type: RuntimeDefault
       initContainers:
+        # /data is a hostPath, which fsGroup does not manage — the only way a non-root
+        # openobserve can own its store is to chown it here. Idempotent, and `-c` skips
+        # the 171k-file walk once ownership already matches.
         - name: fix-perms
           image: busybox:1.38.0
-          command: ["sh", "-c", "chmod 0777 /data"]
+          command: ["sh", "-c", "chown -Rc 10000:10000 /data && chmod 0750 /data"]
           securityContext:
+            runAsNonRoot: false
             runAsUser: 0
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+              add: ["CHOWN", "FOWNER", "DAC_OVERRIDE"]
           volumeMounts:
             - name: data
               mountPath: /data
@@ -47,6 +61,10 @@ spec:
               containerPort: 5080
             - name: grpc
               containerPort: 5081
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           volumeMounts:
             - name: data
               mountPath: /data

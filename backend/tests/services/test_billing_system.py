@@ -3,8 +3,10 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
+import time_machine
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import joinedload
 
 from src.enums.billing import (
     BillingIntervalEnum,
@@ -20,12 +22,11 @@ from src.infrastructure.payments.base import CardProvider, CheckoutResult, Webho
 from src.models.billing import Invoice, Payment, Subscription
 from src.models.conversion_event import ConversionEvent
 from src.models.workspace import Workspace
-from src.services.billing import can_workspace_make_calls
+from src.services.billing import can_workspace_make_calls, resolve_entitlement
 from src.services.invoice import InvoiceService
-from src.services.payment import PaymentService, compute_plan_change_quote
-from src.services.subscription_renewal import (
-    process_subscription_renewal,
-)
+from src.services.payment import PaymentService
+from src.services.payment_plan_change import compute_plan_change_quote
+from src.services.subscription_renewal import process_subscription_renewal
 from src.taskiq.tasks.billing import (
     check_subscription_renewals_task,
     process_subscription_renewal_task,
@@ -115,8 +116,8 @@ async def test_checkout_stores_plan_context_on_payment(
     mock_provider.create_checkout = AsyncMock(return_value=mock_result)
 
     with (
-        patch("src.services.payment.create_card_provider", return_value=mock_provider),
-        patch("src.services.payment.CONFIG") as mock_config,
+        patch("src.services.payment_purchase.create_card_provider", return_value=mock_provider),
+        patch("src.services.payment_purchase.CONFIG") as mock_config,
     ):
         mock_config.DOMAIN = "api.alloya.ru"
         result = await service.create_checkout(
@@ -267,7 +268,7 @@ async def test_renewal_leaves_a_paid_through_card_subscription_active(
         result = await process_subscription_renewal(str(sub.id))
 
     assert result["status"] == "skipped"
-    assert result["reason"] == "awaiting_provider_charge"
+    assert result["reason"] == "no_token_within_grace"
     mock_kiq.assert_not_awaited()
 
     await db_session.refresh(sub)
@@ -311,7 +312,7 @@ async def test_no_payment_method_dispatches_past_due_notification(
     call_kwargs = mock_kiq.await_args.kwargs
     assert call_kwargs["user_id"] == str(test_user.user.id)
     assert call_kwargs["event"] == NotificationEventEnum.BILLING_PAST_DUE.value
-    assert "пополните баланс" in call_kwargs["body_text"].lower()
+    assert "оплатите продление" in call_kwargs["body_text"].lower()
 
 
 async def test_successful_renewal_does_not_dispatch_dunning_notification(
@@ -327,8 +328,8 @@ async def test_successful_renewal_does_not_dispatch_dunning_notification(
         result = await process_subscription_renewal(str(sub.id))
 
     assert result["status"] == "renewed"
-    # Happy path: no dunning messages.
-    mock_kiq.assert_not_awaited()
+    assert mock_kiq.await_count == 1
+    assert mock_kiq.await_args.kwargs["event"] == NotificationEventEnum.BILLING_RENEWED.value
 
 
 async def test_dunning_notification_enqueue_failure_does_not_rollback_billing(
@@ -500,8 +501,8 @@ async def test_create_checkout_locks_workspace_before_duplicate_check(
     mock_provider.create_checkout = AsyncMock(return_value=mock_result)
 
     with (
-        patch("src.services.payment.create_card_provider", return_value=mock_provider),
-        patch("src.services.payment.CONFIG") as mock_config,
+        patch("src.services.payment_purchase.create_card_provider", return_value=mock_provider),
+        patch("src.services.payment_purchase.CONFIG") as mock_config,
     ):
         mock_config.DOMAIN = "api.alloya.ru"
         await service.create_checkout(
@@ -557,7 +558,7 @@ async def test_interval_change_upgrade_debits_full_price_and_resets_period(
         current_period_end=original_end,
     )
     sub.credit_balance = 10_000_000
-    sub.period_debit_minor = 42_000
+    sub.cycle_debit_minor = 42_000
     await db_session.flush()
 
     service = PaymentService(db_session)
@@ -578,7 +579,7 @@ async def test_interval_change_upgrade_debits_full_price_and_resets_period(
     # A full-price yearly charge must buy a FULL year — re-anchored to today, not the old billing day.
     assert updated.billing_anchor_day == now.day
     assert now + timedelta(days=364) <= updated.current_period_end <= now + timedelta(days=367)
-    assert updated.period_debit_minor == 0
+    assert updated.cycle_debit_minor == 42_000  # same calendar month: a monthly spend cap is not reset by it
 
     invoice = (await db_session.execute(select(Invoice).where(Invoice.subscription_id == sub.id))).scalar_one()
     assert invoice.total == 0  # fully wallet-funded
@@ -834,7 +835,7 @@ async def test_paid_upgrade_debits_balance_and_keeps_period(
         current_period_end=original_end,
     )
     sub.credit_balance = 10_000_000
-    sub.period_debit_minor = 30_000
+    sub.cycle_debit_minor = 30_000
     await db_session.flush()
 
     service = PaymentService(db_session)
@@ -855,7 +856,7 @@ async def test_paid_upgrade_debits_balance_and_keeps_period(
     # Same-interval upgrade keeps the period and the spend odometer (an upgrade is not metered spend).
     assert updated.current_period_start == original_start
     assert updated.current_period_end == original_end
-    assert updated.period_debit_minor == 30_000
+    assert updated.cycle_debit_minor == 30_000
 
     invoice = (await db_session.execute(select(Invoice).where(Invoice.subscription_id == sub.id))).scalar_one()
     assert invoice.total == 0
@@ -1396,3 +1397,96 @@ async def test_non_rub_renewal_end_to_end_credit_covered(
     assert invoice.subtotal == 4_500_000
     assert invoice.credit_applied == 4_500_000
     assert invoice.total == 0
+
+
+async def test_a_late_upgrade_grants_only_the_share_of_the_bundle_it_paid_for(
+    db_session,
+    test_user,
+    create_billing_plan,
+    create_subscription,
+):
+    old_plan = await create_billing_plan(slug="prorate-old", monthly_price=100_000, included_minutes=500)
+    new_plan = await create_billing_plan(slug="prorate-new", monthly_price=400_000, included_minutes=2000)
+    now = utcnow()
+    sub = await create_subscription(
+        plan=old_plan,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        billing_anchor_day=(now - timedelta(days=27)).day,
+        current_period_start=now - timedelta(days=27),
+        current_period_end=now + timedelta(days=3),
+        credit_balance=10_000_000,
+    )
+    await db_session.flush()
+
+    await PaymentService(db_session).change_plan(
+        workspace_id=test_user.workspace_id,
+        new_plan_id=new_plan.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+    )
+
+    updated = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    granted = new_plan.included_minutes * 60 - updated.cycle_bundle_seconds_used
+    whole_month_delta = (new_plan.included_minutes - old_plan.included_minutes) * 60
+
+    assert granted < whole_month_delta // 2
+
+
+async def test_a_yearly_subscriber_gets_the_bundle_again_every_month(
+    db_session,
+    test_user,
+    create_billing_plan,
+    create_subscription,
+):
+    plan = await create_billing_plan(slug="yearly-bundle", monthly_price=990_000, included_minutes=1000)
+    start = utcnow()
+    sub = await create_subscription(
+        plan=plan,
+        billing_interval=BillingIntervalEnum.YEARLY,
+        billing_anchor_day=start.day,
+        current_period_start=start,
+        current_period_end=start + timedelta(days=365),
+    )
+    sub.cycle_bundle_seconds_used = plan.included_minutes * 60
+    await db_session.flush()
+
+    loaded = (
+        await db_session.execute(
+            select(Subscription).options(joinedload(Subscription.plan)).where(Subscription.id == sub.id)
+        )
+    ).scalar_one()
+    exhausted = await resolve_entitlement(loaded)
+    with time_machine.travel(start + timedelta(days=40), tick=False):
+        next_month = await resolve_entitlement(loaded)
+
+    assert exhausted.included_seconds_remaining == 0
+    assert next_month.included_seconds_remaining == plan.included_minutes * 60
+
+
+async def test_flipping_the_billing_interval_does_not_hand_out_a_fresh_bundle(
+    db_session,
+    test_user,
+    create_billing_plan,
+    create_subscription,
+):
+    plan = await create_billing_plan(slug="flip", monthly_price=100_000, yearly_price=1_000_000, included_minutes=1000)
+    now = utcnow()
+    sub = await create_subscription(
+        plan=plan,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        billing_anchor_day=now.day,
+        current_period_start=now,
+        current_period_end=now + timedelta(days=30),
+        credit_balance=100_000_000,
+    )
+    sub.cycle_bundle_seconds_used = plan.included_minutes * 60
+    await db_session.flush()
+
+    await PaymentService(db_session).change_plan(
+        workspace_id=test_user.workspace_id,
+        new_plan_id=plan.id,
+        billing_interval=BillingIntervalEnum.YEARLY,
+    )
+
+    updated = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+
+    assert updated.cycle_bundle_seconds_used == plan.included_minutes * 60

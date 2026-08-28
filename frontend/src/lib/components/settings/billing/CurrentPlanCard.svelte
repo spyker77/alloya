@@ -9,7 +9,7 @@
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { ArrowLeftRight, CreditCard, ExternalLink, Sparkles } from 'lucide-svelte';
-	import { formatCostMajor, formatDateShort, formatNumber, minorToMajor } from '$lib/utils';
+	import { formatCostMajor, formatCostMinor, formatDateShort, formatNumber, minorToMajor } from '$lib/utils';
 	import { SubscriptionStatus } from '$lib/constants';
 	import { hasLapsed as isLapsed } from './helpers';
 	import { pricingTierMessages } from '$lib/i18n/lookups-website';
@@ -23,6 +23,9 @@
 		blocked: boolean;
 		isLoading: boolean;
 		isResuming: boolean;
+		renewalPriceMinor: number;
+		renewalCreditMinor: number;
+		autopayEnabled: boolean;
 		onCancelClick: () => void;
 		onResumeClick: () => void;
 		onChangePlanClick: () => void;
@@ -36,6 +39,9 @@
 		blocked,
 		isLoading,
 		isResuming,
+		renewalPriceMinor,
+		renewalCreditMinor,
+		autopayEnabled,
 		onCancelClick,
 		onResumeClick,
 		onChangePlanClick
@@ -52,7 +58,6 @@
 	);
 
 	let isYearly = $derived(subscription?.billing_interval === 'yearly');
-	// Only claim a renewal that is actually ahead: a lapsed period would advertise a date in the past.
 	let renewsOn = $derived(
 		subscription?.current_period_end &&
 			!subscription.cancel_at_period_end &&
@@ -61,6 +66,20 @@
 			: null
 	);
 	let planRunway = $derived(runway?.kind === 'plan' ? runway : null);
+	let renewalSplit = $derived.by(() => {
+		if (!renewsOn || renewalPriceMinor <= 0) return null;
+		if (renewalCreditMinor >= renewalPriceMinor)
+			return m.billing_renewal_from_balance({ amount: formatCostMinor(renewalPriceMinor, 'RUB', 0) });
+		if (!autopayEnabled) return null;
+		if (renewalCreditMinor <= 0)
+			return m.billing_renewal_from_card({ amount: formatCostMinor(renewalPriceMinor, 'RUB', 0) });
+		const balanceRubles = Math.round(renewalCreditMinor / 100);
+		const priceRubles = Math.round(renewalPriceMinor / 100);
+		return m.billing_renewal_split({
+			balance: formatCostMinor(balanceRubles * 100, 'RUB', 0),
+			card: formatCostMinor((priceRubles - balanceRubles) * 100, 'RUB', 0)
+		});
+	});
 </script>
 
 <Card>
@@ -136,6 +155,9 @@
 							{` · ${m.settings_renews_on({ date: formatDateShort(renewsOn, true) })}`}
 						{/if}
 					</p>
+					{#if renewalSplit}
+						<p class="text-muted-foreground mt-0.5 text-xs">{renewalSplit}</p>
+					{/if}
 				</div>
 
 				<div class="grid gap-3 {planRunway ? '@xl:grid-cols-3' : '@xl:grid-cols-2'}">

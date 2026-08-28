@@ -261,17 +261,6 @@ class IntegrationService:
         await self.db.delete(connection)
         await self.db.commit()
 
-    async def mark_status(
-        self,
-        connection: IntegrationConnection,
-        new_status: IntegrationStatusEnum,
-        error: str | None = None,
-    ) -> None:
-        connection.status = new_status
-        connection.last_error = error
-        connection.last_health_check_at = utcnow()
-        await self.db.commit()
-
     def _require_ready_spec(self, provider: IntegrationProviderEnum) -> ProviderSpec:
         spec = self._require_spec(provider)
         if not spec.ready:

@@ -21,7 +21,7 @@ def _is_transient_safe(exc: BaseException) -> bool:
 
 
 def _is_transient_unsafe(exc: BaseException) -> bool:
-    return isinstance(exc, httpx2.RequestError)
+    return isinstance(exc, httpx2.ConnectError)
 
 
 class ExolveApi:

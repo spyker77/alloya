@@ -408,18 +408,26 @@ async def test_hangup_demo_call_leaves_a_processing_call_running(create_call, db
     assert call.end_call_reason is None
 
 
-async def test_hangup_demo_call_missing_call_is_noop(db_session):
-    # No exception, no state change — just returns.
-    await hangup_demo_call(uuid4())
+async def test_hangup_demo_call_missing_call_is_noop(db_session, caplog):
+    with caplog.at_level("WARNING", logger="src.services.live"):
+        await hangup_demo_call(uuid4())
+
+    assert [r.getMessage() for r in caplog.records] == []
 
 
 async def test_a_stalled_dashboard_socket_never_holds_the_manager_lock():
     manager = LiveConnectionManager()
-    stalled = SimpleNamespace(send_json=AsyncMock(side_effect=lambda _m: asyncio.sleep(3600)), close=AsyncMock())
+    sending = asyncio.Event()
+
+    async def stall(_message):
+        sending.set()  # a bare sleep(0) below would not prove the send was ever reached
+        await asyncio.sleep(3600)
+
+    stalled = SimpleNamespace(send_json=AsyncMock(side_effect=stall), close=AsyncMock())
     manager.active_connections["ws-1"] = [stalled]
 
     delivery = asyncio.create_task(manager._deliver_to_local_connections("ws-1", {"type": "transcript"}))
-    await asyncio.sleep(0)
+    await asyncio.wait_for(sending.wait(), timeout=1)
 
     async with asyncio.timeout(1):
         await manager.add_whisper_listener(uuid4(), lambda _t: None)

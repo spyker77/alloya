@@ -4,8 +4,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.enums.billing import BalanceReasonEnum
+from src.infrastructure.db import lock_rows
 from src.models.balance_entry import BalanceEntry
 from src.models.billing import Subscription
+from src.services.usage_cycle import roll_usage_cycle
+from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -26,12 +29,15 @@ async def apply_balance_delta(
     if delta_minor == 0:
         return 0
 
+    roll_usage_cycle(subscription, utcnow())
     await db.flush()
-    balance, period_debit = (
-        await db.execute(
-            select(Subscription.credit_balance, Subscription.period_debit_minor)
-            .where(Subscription.id == subscription.id)
-            .with_for_update()
+    balance, cycle_debit = (
+        await lock_rows(
+            db,
+            select(
+                Subscription.credit_balance,
+                Subscription.cycle_debit_minor,
+            ).where(Subscription.id == subscription.id),
         )
     ).one()
 
@@ -43,7 +49,7 @@ async def apply_balance_delta(
 
     subscription.credit_balance = balance + applied
     if reason in CAPPED_SPEND_REASONS:
-        subscription.period_debit_minor = period_debit - applied
+        subscription.cycle_debit_minor = cycle_debit - applied
     db.add(
         BalanceEntry(
             workspace_id=subscription.workspace_id,

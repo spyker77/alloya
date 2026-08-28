@@ -10,10 +10,10 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from src.config import CONFIG
 from src.enums.billing import (
     BillingIntervalEnum,
     LegalEntityProfileStatusEnum,
-    PaymentProviderEnum,
     PaymentStatusEnum,
 )
 from src.infrastructure.db import db_context
@@ -102,7 +102,7 @@ async def _run(args: argparse.Namespace) -> int:
             currency=plan.currency,
             status=PaymentStatusEnum.SUCCEEDED,
             description=f"Wire transfer: {plan.name} ({interval.value})",
-            payment_provider=PaymentProviderEnum.BANK_TRANSFER,
+            payment_provider=CONFIG.PRIMARY_WIRE_PROVIDER,
             provider_transaction_id=args.reference_number,
             paid_at=utcnow(),
         )
@@ -113,7 +113,7 @@ async def _run(args: argparse.Namespace) -> int:
             await db.rollback()
             if "ix_payments_provider_txn_unique" in str(e.orig):
                 logger.error(
-                    f"Reference number '{args.reference_number}' has already been used for a BANK_TRANSFER payment. This run is a no-op — the earlier activation already succeeded.",
+                    f"Reference number '{args.reference_number}' has already been used for a wire payment. This run is a no-op — the earlier activation already succeeded.",
                 )
                 return 3
             raise
@@ -123,7 +123,7 @@ async def _run(args: argparse.Namespace) -> int:
         subscription = await payment_service._activate_or_create_subscription(
             workspace_id=workspace.id,
             plan_id=plan.id,
-            payment_provider=PaymentProviderEnum.BANK_TRANSFER,
+            payment_provider=CONFIG.PRIMARY_WIRE_PROVIDER,
             billing_interval=interval,
         )
         payment.subscription_id = subscription.id

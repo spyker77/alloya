@@ -88,10 +88,27 @@ make manual M=probe_yandex_endpointing ARGS="--sweep 900 700 500 --repeats 3"
 
 # B4: how close to the end of speech can the window be re-armed before the VAD wedges
 make manual M=probe_yandex_endpointing ARGS="--b4 --repeats 3"
+
+# C: run the session with turn_detection=null and close every turn ourselves, against a server_vad control
+make manual M=probe_yandex_endpointing ARGS="--manual --repeats 5 --turns 3"
+
+# Barge-in under manual turns, via truncate (--cancel shows why NOT response.cancel: it crashes the session)
+make manual M=probe_yandex_endpointing ARGS="--bargein --repeats 3"
 ```
 
 ## Settled questions
 
-`probe_yandex_endpointing` and `check_rag_ab` back decisions that are already made — Smart Turn
-is parked on Yandex having no early commit, and the RAG retrieval shape shipped. Keep them for
-re-validation when Yandex changes under us; don't re-open the decisions from scratch.
+`check_rag_ab` backs a decision that is already made — the RAG retrieval shape shipped. Keep it for
+re-validation when Yandex changes under us; don't re-open the decision from scratch.
+
+`probe_yandex_endpointing` is the opposite: its `--manual` arm (2026-08-28) **reopened** the Smart Turn
+question. Smart Turn was parked because Yandex appeared to offer no early commit, but that was only ever
+measured with a server_vad owning the turn. Under `turn_detection: null` the commit is honoured and the
+900ms window disappears — median first audio 341ms vs 1268ms, distributions not overlapping (n=16 vs 8).
+Two constraints came with it, both measured, both unsolved: any `input_audio_buffer.append` while a manual
+response is in flight wedges that response permanently (3/3 dead with appends, 3/3 alive without, for
+digital silence and for dither noise alike), and ~9% of manual turns (2/23) start a response that never
+produces audio. Barge-in itself is fine — `--bargein` recovers the interrupted turn 6/6 via
+`conversation.item.truncate`, the gesture prod already uses — but `--cancel` shows `response.cancel`
+crashes the Yandex session with a server-side NPE, so never send it. Re-run these arms before spending
+anything on an app-layer EOU model.

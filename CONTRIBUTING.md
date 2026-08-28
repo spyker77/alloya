@@ -32,6 +32,8 @@ make frontend-format     # prettier --write
 make frontend-check      # svelte-check
 make frontend-test       # vitest with coverage
 make frontend-build      # production frontend build
+make generate-api        # re-export frontend/openapi.json from the backend
+make check-api           # fail if the committed spec is stale (the CI drift gate; no side effects)
 make frontend-generate   # regenerate openapi-ts SDK from frontend/openapi.json
 ```
 

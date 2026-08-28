@@ -245,10 +245,3 @@ async def test_attach_raises_without_delete_when_target_ip_unset(monkeypatch):
     with pytest.raises(NumberManagementError, match="LIVEKIT_SIP_STATIC_IP"):
         await _manager(api).attach(_SPEC)
     assert _delete_awaits(api) == []  # bought number kept; nothing may ever call v1/Delete
-
-
-async def test_list_owned_maps_numbers():
-    api = _api(**{"customer/v1/GetList": {"numbers": [{"number_name": "79991234567", "subscription_fee": "150"}]}})
-    owned = await _manager(api).list_owned()
-    assert owned[0].e164_number == "+79991234567"
-    assert owned[0].monthly_fee_minor == 15000  # "150" RUB string -> kopecks

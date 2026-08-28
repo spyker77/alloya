@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.enums.billing import BillingIntervalEnum, InvoiceStatusEnum
 from src.infrastructure.db import get_db
+from src.infrastructure.tenancy import CROSS_WORKSPACE
 from src.models.billing import BillingPlan, Invoice, Subscription
 from src.utils.time_utils import utcnow
 
@@ -27,7 +28,11 @@ class InvoiceService:
         prefix = f"INV-{now.year}{now.month:02d}-"
 
         result = await self.db.execute(
-            select(Invoice.number).where(Invoice.number.like(f"{prefix}%")).order_by(Invoice.number.desc()).limit(1)
+            select(Invoice.number)
+            .where(Invoice.number.like(f"{prefix}%"))
+            .order_by(Invoice.number.desc())
+            .limit(1)
+            .execution_options(**{CROSS_WORKSPACE: True})
         )
         last_number = result.scalar_one_or_none()
 
@@ -83,7 +88,7 @@ class InvoiceService:
                 )
         raise RuntimeError("Failed to generate unique invoice number after retries")
 
-    async def create_renewal_invoice(
+    async def create_period_invoice(
         self,
         subscription: Subscription,
         plan: BillingPlan,
@@ -91,11 +96,11 @@ class InvoiceService:
         period_end: datetime,
         payment_id: UUID | None,
         credit_balance: int,
+        billing_interval: BillingIntervalEnum | None = None,
     ) -> Invoice:
         # Base plan charge only — overages were paid pay-as-you-go from prepaid balance.
-        plan_price = (
-            plan.yearly_price if subscription.billing_interval == BillingIntervalEnum.YEARLY else plan.monthly_price
-        )
+        interval = billing_interval or subscription.billing_interval
+        plan_price = plan.yearly_price if interval == BillingIntervalEnum.YEARLY else plan.monthly_price
         subtotal = plan_price
         credit_applied = min(credit_balance, subtotal)
         total = max(subtotal - credit_applied, 0)
@@ -103,7 +108,7 @@ class InvoiceService:
         line_items: list[dict] = [
             {
                 "type": "subscription",
-                "description": f"{plan.name} — {subscription.billing_interval.value}",
+                "description": f"{plan.name} — {interval.value}",
                 "amount": plan_price,
                 "quantity": 1,
             },

@@ -26,10 +26,12 @@ jobs:
     if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v9.0.0
+      - uses: astral-sh/setup-uv@v10.0.1
         with:
           enable-cache: true
       - run: make backend-lint
+      - name: OpenAPI spec matches the backend
+        run: make check-api
 
   lint-frontend:
     name: lint / frontend
@@ -187,3 +189,30 @@ jobs:
           kubectl -n alloya-prod rollout status deploy/alloya-frontend --timeout=600s
       - name: Post-deploy smoke test
         run: curl -fsS --retry 10 --retry-delay 6 --retry-all-errors --connect-timeout 5 --max-time 10 https://alloya.ru/health
+
+  security:
+    name: security / trivy
+    runs-on: ubuntu-latest
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Scan dependencies, secrets and configs
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+      - uses: azure/setup-helm@v5
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: Render the chart the way prod deploys it
+        run: mkdir -p rendered && make helm-render-prod > rendered/manifests.yaml
+      - name: Scan rendered manifests
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: config
+          scan-ref: rendered
+          severity: HIGH,CRITICAL
+          exit-code: "1"

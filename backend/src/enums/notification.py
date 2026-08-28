@@ -22,14 +22,11 @@ class NotificationCategoryEnum(StrEnum):
 
 
 class NotificationEventEnum(StrEnum):
-    # Keep short — each event needs a stable rendering contract across every channel adapter.
     NEW_CALL = "new_call"
     DAILY_DIGEST = "daily_digest"
-    # Renewal invoice issued and awaiting a wire — the SUCCESS path, not dunning.
     BILLING_INVOICE_ISSUED = "billing_invoice_issued"
-    # Dunning: renewal charge failed → PAST_DUE. Includes retry count + next retry date.
+    BILLING_RENEWED = "billing_renewed"
     BILLING_PAST_DUE = "billing_past_due"
-    # Terminal dunning: retries exhausted, subscription auto-cancelled.
     BILLING_CANCELLED = "billing_cancelled"
-    # Prepaid continuity: balance dropped low while spending overage — top up before calls stop.
     BALANCE_LOW = "balance_low"
+    PARTNER_TIER_PROMOTED = "partner_tier_promoted"

@@ -8,7 +8,7 @@ export const LOW_BALANCE_THRESHOLD_MINOR = 50_000;
 export interface RunwayInput {
 	trial: TrialSummaryResponse | null;
 	subscription: SubscriptionWithPlanResponse | null;
-	periodSecondsUsed: number;
+	cycleSecondsUsed: number;
 	monthlyBurnMinor: number;
 }
 
@@ -37,7 +37,7 @@ function remainingPercent(remaining: number, included: number): number {
 
 // A trial summary only exists while the subscription is TRIALING, so its presence decides the variant.
 export function deriveRunway(input: RunwayInput): Runway | null {
-	const { trial, subscription, periodSecondsUsed, monthlyBurnMinor } = input;
+	const { trial, subscription, cycleSecondsUsed, monthlyBurnMinor } = input;
 	const rentalAtRisk = monthlyBurnMinor > 0 && (subscription?.credit_balance ?? 0) < monthlyBurnMinor;
 
 	if (trial) {
@@ -69,8 +69,8 @@ export function deriveRunway(input: RunwayInput): Runway | null {
 	const includedMinutes = plan?.included_minutes ?? 0;
 	const includedSeconds = includedMinutes * 60;
 	// Seconds, not rounded minutes — this is the same boundary the backend admit check uses.
-	const bundleExhausted = includedSeconds > 0 && periodSecondsUsed >= includedSeconds;
-	const usedMinutes = Math.ceil(periodSecondsUsed / 60);
+	const bundleExhausted = includedSeconds > 0 && cycleSecondsUsed >= includedSeconds;
+	const usedMinutes = Math.ceil(cycleSecondsUsed / 60);
 	const remainingMinutes = Math.max(0, includedMinutes - usedMinutes);
 	const balanceMinor = subscription.credit_balance;
 

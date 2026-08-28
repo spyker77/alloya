@@ -13,6 +13,7 @@ from src.enums.telephony import CallStatusEnum
 from src.enums.websocket import WebSocketCloseEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.redis import redis_context, subscribe_confirmed
+from src.infrastructure.tenancy import bind_workspace, release_workspace
 from src.models.call import Call
 from src.schemas.call import CallResponse
 from src.schemas.live_events import LiveCallStartedData, LiveCallStartedEvent, LiveTranscriptMessage
@@ -93,6 +94,7 @@ async def live_monitoring_websocket(websocket: WebSocket) -> None:
         return
 
     workspace_id = auth.workspace.workspace_id
+    workspace_token = bind_workspace(workspace_id)  # confines every ORM read below to this workspace
     await live_manager.connect(websocket, workspace_id)
 
     try:
@@ -110,6 +112,7 @@ async def live_monitoring_websocket(websocket: WebSocket) -> None:
     except Exception:
         logger.exception(f"WebSocket error for user {auth.user.id}")
     finally:
+        release_workspace(workspace_token)
         await live_manager.disconnect(websocket, workspace_id)
 
 
@@ -276,6 +279,8 @@ async def listen_to_call(websocket: WebSocket, call_id: UUID) -> None:
         await reject_websocket(websocket, WebSocketCloseEnum.CALL_NOT_ACTIVE)
         return
 
+    workspace_token = bind_workspace(workspace_id)
+
     # Subscribe to audio + live channel (live channel needed for call_ended detection).
     audio_channel = f"{LiveConnectionManager.AUDIO_CHANNEL_PREFIX}{call_id}"
     live_channel = f"{LiveConnectionManager.CHANNEL_PREFIX}ws:{workspace_id}"
@@ -300,6 +305,7 @@ async def listen_to_call(websocket: WebSocket, call_id: UUID) -> None:
         except Exception:
             logger.exception(f"Error in listen WebSocket for call {call_id}")
         finally:
+            release_workspace(workspace_token)
             await pubsub.unsubscribe()
             await pubsub.aclose()
             logger.info(f"User {auth.user.id} stopped listening to call {call_id}")

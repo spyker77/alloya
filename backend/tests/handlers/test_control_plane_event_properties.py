@@ -1,8 +1,12 @@
+import asyncio
 import logging
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
+from tests.handlers._factories import make_call_handler
 from tests.handlers.test_realtime_replay import (
     _EMPTY_RESPONSE,
     _audio,
@@ -13,6 +17,9 @@ from tests.handlers.test_realtime_replay import (
     _Tape,
 )
 
+from src.ai.models import SYNTHESIS_MODEL, Unit
+from src.enums.billing import CostCategoryEnum
+from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.constants import TIMEOUTS
 
 settings.register_profile(
@@ -101,6 +108,25 @@ class _SwallowedErrors(logging.Handler):
             self.records.append(record)
 
 
+def _pending_background_tasks(handler: object) -> list[asyncio.Task]:
+    owners = [handler, getattr(handler, "tasks", None)]
+    return [
+        value
+        for owner in owners
+        if owner is not None
+        for value in vars(owner).values()
+        if isinstance(value, asyncio.Task) and not value.done()
+    ]
+
+
+async def _drain_background_tasks(handler: object) -> None:
+    pending = _pending_background_tasks(handler)
+    for task in pending:
+        task.cancel()
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
+
+
 async def _drive(leg: str, events: list[tuple]) -> None:
     h, chunk, spoken_texts = _delivery_leg(leg)
     h._cp_play_reengagement = AsyncMock(return_value=True)
@@ -134,9 +160,10 @@ async def _drive(leg: str, events: list[tuple]) -> None:
                     clock.advance(0.3)
         await h._cp_await_tail()
     finally:
-        if h._patience_task is not None and not h._patience_task.done():
-            h._patience_task.cancel()
+        await _drain_background_tasks(h)
         logging.getLogger().removeHandler(catcher)
+
+    assert _pending_background_tasks(h) == []
 
     swallowed = [f"{r.name}: {r.getMessage()}" for r in catcher.records]
     assert swallowed == []
@@ -165,3 +192,83 @@ async def test_any_event_soup_leaves_the_web_control_plane_coherent(events):
 @given(events=EVENTS)
 async def test_any_event_soup_leaves_the_telephony_control_plane_coherent(events):
     await _drive("telephony", events)
+
+
+async def test_an_injected_line_meters_its_synthesis_as_vendor_spend(monkeypatch):
+    handler = make_call_handler()
+    handler.assistant_config.workspace_id = uuid4()
+    handler.assistant_config.amplua = SimpleNamespace(value="neutral")
+    handler.assistant_config.voice = SimpleNamespace(value="marina")
+    handler._cp_audio_rate = 8000
+    handler._cp_speech_in_flight = 0
+    handler._cp_caller_turns = 0
+    handler._cp_commit_injected_line = AsyncMock()
+    handler._cp_play_pcm = AsyncMock()
+    monkeypatch.setattr(control_plane_module, "synthesize_injected_line", AsyncMock(return_value=b"\x00\x00"))
+
+    recorded = AsyncMock()
+    monkeypatch.setattr(control_plane_module.CostService, "record_cost", recorded)
+
+    spoken = await handler._cp_play_reengagement("x" * 300)
+
+    assert spoken is True
+    recorded.assert_awaited_once()
+    args = recorded.await_args.args
+    assert args[0] == handler.assistant_config.workspace_id
+    assert args[1] == handler._cp_cost_call_id
+    assert args[2] is CostCategoryEnum.SPEECH_SYNTHESIS
+    assert args[3] == SYNTHESIS_MODEL
+    assert args[4] == {Unit.SYNTHESIS_REQUEST: 2}
+
+
+async def test_synthesis_is_metered_even_when_the_caller_takes_the_turn(monkeypatch):
+    handler = make_call_handler()
+    handler.assistant_config.workspace_id = uuid4()
+    handler.assistant_config.amplua = SimpleNamespace(value="neutral")
+    handler.assistant_config.voice = SimpleNamespace(value="marina")
+    handler._cp_audio_rate = 8000
+    handler._cp_speech_in_flight = 0
+    handler._cp_caller_turns = 0
+    played = AsyncMock()
+    handler._cp_commit_injected_line = AsyncMock()
+    handler._cp_play_pcm = played
+
+    async def synth_then_caller_speaks(*args, **kwargs):
+        handler._cp_caller_turns += 1
+        return b"\x00\x00"
+
+    monkeypatch.setattr(
+        control_plane_module,
+        "synthesize_injected_line",
+        AsyncMock(side_effect=synth_then_caller_speaks),
+    )
+    recorded = AsyncMock()
+    monkeypatch.setattr(control_plane_module.CostService, "record_cost", recorded)
+
+    spoken = await handler._cp_play_reengagement("короткая строка")
+
+    assert spoken is False
+    played.assert_not_awaited()
+    recorded.assert_awaited_once()
+
+
+async def test_a_failed_synthesis_is_never_metered(monkeypatch):
+    handler = make_call_handler()
+    handler.assistant_config.workspace_id = uuid4()
+    handler.assistant_config.amplua = SimpleNamespace(value="neutral")
+    handler.assistant_config.voice = SimpleNamespace(value="marina")
+    handler._cp_audio_rate = 8000
+    handler._cp_speech_in_flight = 0
+    handler._cp_caller_turns = 0
+    monkeypatch.setattr(
+        control_plane_module,
+        "synthesize_injected_line",
+        AsyncMock(side_effect=RuntimeError("tts down")),
+    )
+    recorded = AsyncMock()
+    monkeypatch.setattr(control_plane_module.CostService, "record_cost", recorded)
+
+    spoken = await handler._cp_play_reengagement("текст")
+
+    assert spoken is False
+    recorded.assert_not_awaited()

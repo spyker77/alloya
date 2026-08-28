@@ -1,0 +1,165 @@
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from src.enums.billing import BillingIntervalEnum
+from src.models.billing import Subscription
+from src.services.usage_cycle import (
+    bundle_seconds_used,
+    cycle_end_for,
+    cycle_start_for,
+    debit_minor,
+    roll_usage_cycle,
+)
+
+ANCHOR = 15
+START = datetime(2027, 3, 15, tzinfo=UTC)
+
+
+def _sub(interval, used=0, debited=0):
+    return Subscription(
+        billing_anchor_day=ANCHOR,
+        billing_interval=interval,
+        current_period_start=START,
+        current_period_end=START + timedelta(days=365 if interval is BillingIntervalEnum.YEARLY else 31),
+        usage_cycle_start=START,
+        cycle_bundle_seconds_used=used,
+        cycle_debit_minor=debited,
+    )
+
+
+@pytest.mark.parametrize(
+    "interval", [BillingIntervalEnum.MONTHLY, BillingIntervalEnum.YEARLY], ids=["monthly", "yearly"]
+)
+@pytest.mark.parametrize("month", range(1, 12))
+def test_the_cycle_is_one_calendar_month_whatever_the_billing_interval(interval, month):
+    subscription = _sub(interval)
+    now = START + timedelta(days=31 * month)
+
+    span = (cycle_end_for(subscription, now) - cycle_start_for(subscription, now)).days
+
+    assert 28 <= span <= 31
+
+
+def test_a_new_month_inside_a_yearly_period_zeroes_both_odometers():
+    subscription = _sub(BillingIntervalEnum.YEARLY, used=60_000, debited=5_000)
+
+    rolled = roll_usage_cycle(subscription, START + timedelta(days=32))
+
+    assert rolled is True
+    assert (subscription.cycle_bundle_seconds_used, subscription.cycle_debit_minor) == (0, 0)
+
+
+def test_a_monthly_period_holds_exactly_one_cycle_so_nothing_rolls_mid_period():
+    subscription = _sub(BillingIntervalEnum.MONTHLY, used=60_000, debited=5_000)
+
+    rolled = [roll_usage_cycle(subscription, START + timedelta(days=d)) for d in (1, 15, 30, 32)]
+
+    assert rolled == [False, False, False, False]
+    assert subscription.cycle_bundle_seconds_used == 60_000
+
+
+def test_the_same_month_leaves_the_odometers_alone():
+    subscription = _sub(BillingIntervalEnum.MONTHLY, used=60_000, debited=5_000)
+
+    rolled = roll_usage_cycle(subscription, START + timedelta(days=5))
+
+    assert rolled is False
+    assert (subscription.cycle_bundle_seconds_used, subscription.cycle_debit_minor) == (60_000, 5_000)
+
+
+@pytest.mark.parametrize("reader", [bundle_seconds_used, debit_minor])
+def test_a_stale_odometer_reads_as_spent_nothing_without_being_written(reader):
+    subscription = _sub(BillingIntervalEnum.YEARLY, used=60_000, debited=5_000)
+
+    assert reader(subscription, START + timedelta(days=5)) > 0
+    assert reader(subscription, START + timedelta(days=40)) == 0
+    assert subscription.usage_cycle_start == START
+
+
+def test_a_yearly_subscription_refills_its_bundle_twelve_times():
+    subscription = _sub(BillingIntervalEnum.YEARLY)
+
+    starts = {cycle_start_for(subscription, START + timedelta(days=d)) for d in range(0, 360, 5)}
+
+    assert len(starts) == 12
+
+
+@pytest.mark.parametrize("years", [1, 3, 10])
+def test_a_long_dormant_subscription_stops_at_the_last_cycle_it_paid_for(years):
+    subscription = _sub(BillingIntervalEnum.YEARLY)
+    now = START + timedelta(days=365 * years)
+
+    start = cycle_start_for(subscription, now)
+
+    assert subscription.usage_cycle_start <= start < subscription.current_period_end
+
+
+@pytest.mark.parametrize("anchor", [28, 29, 30, 31])
+def test_the_anchor_day_never_drifts_backwards_through_february(anchor):
+    subscription = _sub(BillingIntervalEnum.YEARLY)
+    subscription.billing_anchor_day = anchor
+    subscription.usage_cycle_start = datetime(2028, 1, min(anchor, 31), tzinfo=UTC)
+
+    days = {
+        cycle_start_for(subscription, subscription.usage_cycle_start + timedelta(days=31 * m)).day for m in range(12)
+    }
+
+    assert max(days) == anchor
+
+
+@given(
+    anchor_day=st.integers(min_value=1, max_value=31),
+    cycle_day=st.integers(min_value=1, max_value=31),
+    offset_days=st.integers(min_value=0, max_value=400),
+)
+def test_the_cycle_never_starts_before_its_own_anchor(anchor_day, cycle_day, offset_days):
+    cycle_anchor = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(days=cycle_day - 1)
+    subscription = _sub(BillingIntervalEnum.YEARLY)
+    subscription.billing_anchor_day = anchor_day
+    subscription.usage_cycle_start = cycle_anchor
+    now = cycle_anchor + timedelta(days=offset_days)
+
+    start = cycle_start_for(subscription, now)
+
+    assert cycle_anchor <= start <= now
+
+
+@pytest.mark.parametrize("new_anchor", [1, 15, 28])
+def test_rebilling_on_a_new_anchor_day_does_not_truncate_the_running_cycle(new_anchor):
+    subscription = _sub(BillingIntervalEnum.YEARLY)
+    subscription.usage_cycle_start = datetime(2026, 1, 31, tzinfo=UTC)
+    subscription.billing_anchor_day = new_anchor
+    now = datetime(2026, 2, 1, tzinfo=UTC)
+
+    assert cycle_start_for(subscription, now) == subscription.usage_cycle_start
+    assert cycle_end_for(subscription, now) == datetime(2026, 2, 28, tzinfo=UTC)
+
+
+def test_a_trial_bundle_is_one_shot_and_never_refills():
+    trial = _sub(BillingIntervalEnum.MONTHLY, used=3600)
+    trial.current_period_end = None
+
+    used = [bundle_seconds_used(trial, START + timedelta(days=d)) for d in (1, 31, 62, 400)]
+
+    assert used == [3600, 3600, 3600, 3600]
+
+
+def test_a_period_nobody_renewed_never_refills_the_bundle():
+    lapsed = _sub(BillingIntervalEnum.MONTHLY, used=30_000)
+    lapsed.current_period_end = START + timedelta(days=31)
+
+    used = [bundle_seconds_used(lapsed, START + timedelta(days=d)) for d in (5, 32, 65, 400)]
+
+    assert used == [30_000] * 4
+
+
+@given(offset_days=st.integers(min_value=0, max_value=800))
+def test_a_cycle_never_starts_at_or_after_the_paid_period_ends(offset_days):
+    subscription = _sub(BillingIntervalEnum.YEARLY, used=1_000)
+
+    start = cycle_start_for(subscription, START + timedelta(days=offset_days))
+
+    assert start < subscription.current_period_end

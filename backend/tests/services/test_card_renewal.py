@@ -1,0 +1,1343 @@
+from datetime import timedelta
+from unittest.mock import AsyncMock, patch
+from uuid import UUID, uuid4
+
+import httpx2
+import orjson
+import pytest
+import time_machine
+from sqlalchemy import select
+from sqlalchemy.orm import joinedload, selectinload
+
+from src.enums.billing import (
+    BalanceReasonEnum,
+    BillingIntervalEnum,
+    PaymentProviderEnum,
+    PaymentStatusEnum,
+    SubscriptionStatusEnum,
+)
+from src.enums.common import TaskSkipReasonEnum
+from src.enums.notification import NotificationEventEnum
+from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
+from src.infrastructure.db import db_context
+from src.infrastructure.payments.base import (
+    ChargeOutcome,
+    ChargeResult,
+    CheckoutResult,
+    WebhookEvent,
+    WebhookEventType,
+)
+from src.infrastructure.payments.cloudpayments import CloudPaymentsProvider
+from src.models.balance_entry import BalanceEntry
+from src.models.billing import Invoice, Payment, Subscription
+from src.services.billing import resolve_entitlement
+from src.services.payment import PaymentService
+from src.services.payment_reconciler import PaymentReconciler, mark_payment_failed
+from src.services.renewal_settlement import settle_renewal_payment
+from src.services.subscription_cancel import cancel_subscription
+from src.services.subscription_renewal import process_subscription_renewal
+from src.taskiq.tasks.notification import dispatch_notification_task
+from src.utils.time_utils import utcnow
+
+
+def _charging_provider(result: ChargeResult):
+    provider = AsyncMock()
+    provider.charge_saved = AsyncMock(return_value=result)
+    return provider
+
+
+async def _run_renewal(sub_id, provider):
+    with (
+        patch("src.services.subscription_renewal.create_card_provider", return_value=provider),
+        patch.object(dispatch_notification_task, "kiq", new_callable=AsyncMock) as mock_kiq,
+    ):
+        result = await process_subscription_renewal(str(sub_id))
+    return result, mock_kiq
+
+
+async def test_cp_charge_saved_sends_the_merchant_initiated_contract():
+    captured = {}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        captured["url"] = str(request.url)
+        captured["headers"] = dict(request.headers)
+        captured["body"] = orjson.loads(request.content)
+        return httpx2.Response(200, json={"Success": True, "Model": {"TransactionId": 987654, "Status": "Completed"}})
+
+    provider = CloudPaymentsProvider(transport=httpx2.MockTransport(handler))
+    result = await provider.charge_saved(
+        token="tok-abc",
+        amount=2_490_000,
+        currency="RUB",
+        order_id="order-1",
+        account_id="ws-1",
+        description="Alloya — renewal",
+        payer_phone="+79001112233",
+    )
+
+    assert result.outcome is ChargeOutcome.APPROVED
+    assert result.provider_transaction_id == "987654"
+    assert captured["url"].endswith("/payments/tokens/charge")
+    assert captured["headers"]["x-request-id"] == "order-1"
+    body = captured["body"]
+    assert body["Amount"] == 24_900.0
+    assert body["Token"] == "tok-abc"
+    assert body["AccountId"] == "ws-1"
+    assert body["InvoiceId"] == "order-1"
+    assert body["TrInitiatorCode"] == 0
+    assert body["PaymentScheduled"] == 1
+    assert body["Payer"]["Phone"] == "+79001112233"
+
+
+async def test_cp_charge_saved_decline_reports_the_reason():
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200,
+            json={
+                "Success": False,
+                "Model": {"TransactionId": 111, "Status": "Declined", "CardHolderMessage": "Недостаточно средств"},
+            },
+        )
+
+    provider = CloudPaymentsProvider(transport=httpx2.MockTransport(handler))
+    result = await provider.charge_saved(
+        token="tok-abc",
+        amount=100_000,
+        currency="RUB",
+        order_id="order-2",
+        account_id="ws-1",
+        description="Alloya — renewal",
+        payer_phone=None,
+    )
+
+    assert result.outcome is ChargeOutcome.DECLINED
+    assert result.provider_transaction_id == "111"
+    assert "Недостаточно средств" in (result.error or "")
+
+
+async def test_card_renewal_charges_the_token_and_advances_the_period(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+):
+    period_end = utcnow() + timedelta(hours=1)
+    sub = await create_subscription(
+        provider_token="tok-live",
+        credit_balance=500_000,
+        current_period_end=period_end,
+        cycle_debit_minor=77_000,
+        cycle_bundle_seconds_used=1234,
+    )
+    await db_session.commit()
+
+    provider = _charging_provider(ChargeResult(ChargeOutcome.APPROVED, provider_transaction_id="42"))
+    result, mock_kiq = await _run_renewal(sub.id, provider)
+
+    assert result["status"] == "renewed"
+    charge_call = provider.charge_saved.await_args.kwargs
+    assert charge_call["token"] == "tok-live"
+    assert charge_call["amount"] == test_billing_plan.monthly_price - 500_000
+    assert charge_call["account_id"] == str(test_user.workspace_id)
+
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    await db_session.refresh(refreshed)
+    assert refreshed.status == SubscriptionStatusEnum.ACTIVE
+    assert refreshed.current_period_start == period_end
+    assert refreshed.cycle_debit_minor == 0
+    assert refreshed.cycle_bundle_seconds_used == 0
+    assert refreshed.credit_balance == 0
+
+    payment = (await db_session.execute(select(Payment).where(Payment.subscription_id == sub.id))).scalar_one()
+    assert payment.status == PaymentStatusEnum.SUCCEEDED
+    assert payment.amount == test_billing_plan.monthly_price - 500_000
+    assert payment.provider_transaction_id == "42"
+
+    ledger = (
+        await db_session.execute(
+            select(BalanceEntry).where(
+                BalanceEntry.subscription_id == sub.id,
+                BalanceEntry.reason == BalanceReasonEnum.RENEWAL_CHARGE,
+            )
+        )
+    ).scalar_one()
+    assert ledger.delta_minor == -500_000
+
+    assert mock_kiq.await_args.kwargs["event"] == NotificationEventEnum.BILLING_RENEWED.value
+
+
+async def test_card_renewal_decline_walks_the_retry_ladder(db_session, test_user, create_subscription):
+    sub = await create_subscription(provider_token="tok-declined", current_period_end=utcnow() - timedelta(days=3))
+    await db_session.commit()
+
+    provider = _charging_provider(ChargeResult(ChargeOutcome.DECLINED, error="Недостаточно средств"))
+    result, mock_kiq = await _run_renewal(sub.id, provider)
+
+    assert result["status"] == "past_due"
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    await db_session.refresh(refreshed)
+    assert refreshed.status == SubscriptionStatusEnum.PAST_DUE
+    assert refreshed.retry_count == 1
+    assert refreshed.next_retry_at is not None
+
+    payment = (await db_session.execute(select(Payment).where(Payment.subscription_id == sub.id))).scalar_one()
+    assert payment.status == PaymentStatusEnum.FAILED
+    assert mock_kiq.await_args.kwargs["event"] == NotificationEventEnum.BILLING_PAST_DUE.value
+
+
+async def test_card_renewal_decline_after_exhausted_ladder_cancels(db_session, test_user, create_subscription):
+    sub = await create_subscription(
+        provider_token="tok-dead",
+        current_period_end=utcnow() - timedelta(days=1),
+        status=SubscriptionStatusEnum.PAST_DUE,
+        retry_count=4,
+    )
+    await db_session.commit()
+
+    provider = _charging_provider(ChargeResult(ChargeOutcome.DECLINED, error="Карта заблокирована"))
+    result, mock_kiq = await _run_renewal(sub.id, provider)
+
+    assert result["status"] == "cancelled"
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    await db_session.refresh(refreshed)
+    assert refreshed.status == SubscriptionStatusEnum.CANCELLED
+    assert mock_kiq.await_args.kwargs["event"] == NotificationEventEnum.BILLING_CANCELLED.value
+
+
+async def test_card_renewal_without_token_holds_within_the_paid_period(db_session, test_user, create_subscription):
+    sub = await create_subscription(current_period_end=utcnow() + timedelta(hours=6))
+    await db_session.commit()
+
+    provider = _charging_provider(ChargeResult(ChargeOutcome.APPROVED))
+    result, _ = await _run_renewal(sub.id, provider)
+
+    assert result["status"] == "skipped"
+    assert result["reason"] == "no_token_within_grace"
+    provider.charge_saved.assert_not_awaited()
+
+
+async def test_card_renewal_without_token_past_grace_starts_the_ladder(db_session, test_user, create_subscription):
+    sub = await create_subscription(current_period_end=utcnow() - timedelta(days=3))
+    await db_session.commit()
+
+    provider = _charging_provider(ChargeResult(ChargeOutcome.APPROVED))
+    result, mock_kiq = await _run_renewal(sub.id, provider)
+
+    assert result["status"] == "past_due"
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    await db_session.refresh(refreshed)
+    assert refreshed.status == SubscriptionStatusEnum.PAST_DUE
+    assert refreshed.retry_count == 1
+    assert refreshed.next_retry_at is not None
+    provider.charge_saved.assert_not_awaited()
+    assert mock_kiq.await_args.kwargs["event"] == NotificationEventEnum.BILLING_PAST_DUE.value
+
+
+async def test_successful_renewal_never_charges_twice(db_session, test_user, create_subscription):
+    sub = await create_subscription(provider_token="tok-live", current_period_end=utcnow() + timedelta(hours=1))
+    await db_session.commit()
+
+    provider = _charging_provider(ChargeResult(ChargeOutcome.APPROVED, provider_transaction_id="42"))
+    first, _ = await _run_renewal(sub.id, provider)
+    second, _ = await _run_renewal(sub.id, provider)
+
+    assert first["status"] == "renewed"
+    assert second["status"] == "skipped"
+    assert provider.charge_saved.await_count == 1
+
+
+async def test_webhook_success_stores_the_provider_token(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    sub = await create_subscription()
+    payment = await create_payment(
+        amount=test_billing_plan.monthly_price,
+        plan_id=test_billing_plan.id,
+        provider_transaction_id="txn-token-1",
+    )
+    await db_session.commit()
+
+    event = WebhookEvent(
+        event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+        provider_transaction_id="txn-token-1",
+        amount=payment.amount,
+        currency="RUB",
+        token="tok-fresh",
+        card_last_four="4242",
+    )
+    await PaymentService(db_session).process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
+
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    await db_session.refresh(refreshed)
+    assert refreshed.provider_token == "tok-fresh"
+
+
+async def test_a_topup_in_the_period_does_not_block_the_renewal(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    sub = await create_subscription(provider_token="tok-live", current_period_end=utcnow() + timedelta(hours=1))
+    await create_payment(
+        amount=500_000,
+        status=PaymentStatusEnum.SUCCEEDED,
+        subscription_id=sub.id,
+        plan_id=None,
+        paid_at=utcnow(),
+    )
+    await db_session.commit()
+
+    provider = _charging_provider(ChargeResult(ChargeOutcome.APPROVED, provider_transaction_id="42"))
+    result, _ = await _run_renewal(sub.id, provider)
+
+    assert result["status"] == "renewed"
+    provider.charge_saved.assert_awaited()
+
+
+async def test_two_matching_plan_payments_in_the_period_skip_without_crashing(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    sub = await create_subscription(provider_token="tok-live", current_period_end=utcnow() + timedelta(hours=1))
+    for txn in ("txn-dup-a", "txn-dup-b"):
+        await create_payment(
+            amount=300_000,
+            status=PaymentStatusEnum.SUCCEEDED,
+            subscription_id=sub.id,
+            plan_id=test_billing_plan.id,
+            billing_interval=BillingIntervalEnum.MONTHLY,
+            provider_transaction_id=txn,
+            paid_at=utcnow(),
+        )
+    await db_session.commit()
+
+    provider = _charging_provider(ChargeResult(ChargeOutcome.APPROVED, provider_transaction_id="43"))
+    result, _ = await _run_renewal(sub.id, provider)
+
+    assert result["status"] == "skipped"
+    provider.charge_saved.assert_not_awaited()
+
+
+async def test_a_decline_inside_the_paid_period_schedules_a_retry_without_cutting_service(
+    db_session,
+    test_user,
+    create_subscription,
+):
+    sub = await create_subscription(provider_token="tok-declined", current_period_end=utcnow() + timedelta(hours=1))
+    await db_session.commit()
+
+    provider = _charging_provider(ChargeResult(ChargeOutcome.DECLINED, error="Недостаточно средств"))
+    result, _ = await _run_renewal(sub.id, provider)
+
+    assert result["status"] == "past_due"
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    await db_session.refresh(refreshed)
+    assert refreshed.status == SubscriptionStatusEnum.ACTIVE
+    assert refreshed.next_retry_at is not None
+
+
+async def test_an_unknown_charge_outcome_never_duns_and_leaves_the_payment_for_the_reconciler(
+    db_session,
+    test_user,
+    create_subscription,
+):
+    sub = await create_subscription(provider_token="tok-timeout", current_period_end=utcnow() - timedelta(days=3))
+    await db_session.commit()
+
+    provider = _charging_provider(ChargeResult(ChargeOutcome.UNKNOWN, error="read timeout"))
+    result, mock_kiq = await _run_renewal(sub.id, provider)
+
+    assert result["status"] == "pending"
+    assert result["reason"] == "charge_outcome_unknown"
+    mock_kiq.assert_not_awaited()
+
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    await db_session.refresh(refreshed)
+    assert refreshed.status == SubscriptionStatusEnum.ACTIVE
+    assert refreshed.retry_count == 0
+
+    payment = (await db_session.execute(select(Payment).where(Payment.subscription_id == sub.id))).scalar_one()
+    assert payment.status == PaymentStatusEnum.PENDING
+
+
+async def test_an_unsupported_provider_duns_without_claiming_the_card_was_declined(
+    db_session,
+    test_user,
+    create_subscription,
+):
+    sub = await create_subscription(
+        provider_token="tok-bepaid",
+        payment_provider=PaymentProviderEnum.BEPAID,
+        current_period_end=utcnow() - timedelta(days=3),
+    )
+    await db_session.commit()
+
+    provider = _charging_provider(ChargeResult(ChargeOutcome.UNSUPPORTED, error="not_implemented"))
+    result, mock_kiq = await _run_renewal(sub.id, provider)
+
+    assert result["status"] == "past_due"
+    body = mock_kiq.await_args.kwargs["body_text"]
+    assert "отклонён" not in body
+    assert "недоступно" in body
+
+
+async def test_webhook_settlement_reports_the_reserved_credit_without_debiting_again(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    sub = await create_subscription(
+        provider_token="tok-live",
+        credit_balance=0,
+        current_period_end=utcnow() - timedelta(minutes=1),
+    )
+    period_end_before = sub.current_period_end
+    payment = await create_payment(
+        amount=test_billing_plan.monthly_price - 500_000,
+        plan_id=test_billing_plan.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        subscription_id=sub.id,
+        provider_transaction_id="txn-webhook-settled",
+        provider_data={"credit_applied": 500_000},
+    )
+    await db_session.commit()
+
+    event = WebhookEvent(
+        event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+        provider_transaction_id="txn-webhook-settled",
+        amount=payment.amount,
+        currency="RUB",
+    )
+    await PaymentService(db_session).process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
+
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    await db_session.refresh(refreshed)
+    assert refreshed.credit_balance == 0
+    assert refreshed.current_period_start == period_end_before
+    settlement_debits = (
+        (
+            await db_session.execute(
+                select(BalanceEntry).where(
+                    BalanceEntry.subscription_id == sub.id,
+                    BalanceEntry.reason == BalanceReasonEnum.RENEWAL_CHARGE,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert settlement_debits == []
+
+
+async def test_a_card_topup_saves_no_token_so_the_no_autopay_promise_holds(
+    db_session,
+    test_user,
+    create_subscription,
+    create_payment,
+):
+    sub = await create_subscription()
+    payment = await create_payment(amount=500_000, plan_id=None, provider_transaction_id="txn-topup-token")
+    await db_session.commit()
+
+    event = WebhookEvent(
+        event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+        provider_transaction_id="txn-topup-token",
+        amount=payment.amount,
+        currency="RUB",
+        token="tok-from-topup",
+    )
+    await PaymentService(db_session).process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
+
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    await db_session.refresh(refreshed)
+    assert refreshed.provider_token is None
+    assert refreshed.credit_balance == 500_000
+
+
+async def test_a_cross_provider_activation_moves_provider_and_token_together(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    sub = await create_subscription(
+        provider_token="tok-cloudpayments",
+        payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
+    )
+    payment = await create_payment(
+        amount=test_billing_plan.monthly_price,
+        plan_id=test_billing_plan.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        payment_provider=PaymentProviderEnum.BEPAID,
+        provider_transaction_id="txn-bepaid-cross",
+    )
+    await db_session.commit()
+
+    event = WebhookEvent(
+        event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+        provider_transaction_id="txn-bepaid-cross",
+        amount=payment.amount,
+        currency="RUB",
+        token="tok-bepaid",
+    )
+    await PaymentService(db_session).process_payment_webhook(event, PaymentProviderEnum.BEPAID)
+
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    await db_session.refresh(refreshed)
+    assert refreshed.payment_provider == PaymentProviderEnum.BEPAID
+    assert refreshed.provider_token == "tok-bepaid"
+
+
+async def test_cancelling_a_subscription_releases_the_saved_card(db_session, test_user, create_subscription):
+    sub = await create_subscription(provider_token="tok-to-release")
+    await db_session.commit()
+
+    await cancel_subscription(db_session, sub, "customer cancelled")
+    await db_session.commit()
+
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    await db_session.refresh(refreshed)
+    assert refreshed.provider_token is None
+
+
+async def test_an_unknown_charge_outcome_keeps_the_reserved_credit_held(db_session, test_user, create_subscription):
+    sub = await create_subscription(
+        provider_token="tok-held",
+        credit_balance=500_000,
+        current_period_end=utcnow() - timedelta(days=3),
+    )
+    await db_session.commit()
+
+    provider = _charging_provider(ChargeResult(ChargeOutcome.UNKNOWN, error="read timeout"))
+    result, _ = await _run_renewal(sub.id, provider)
+    assert result["status"] == "pending"
+
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    await db_session.refresh(refreshed)
+    assert refreshed.credit_balance == 0
+
+    payment = (await db_session.execute(select(Payment).where(Payment.subscription_id == sub.id))).scalar_one()
+    assert payment.status == PaymentStatusEnum.PENDING
+    assert (payment.provider_data or {}).get("credit_applied") == 500_000
+
+    entries = (
+        (
+            await db_session.execute(
+                select(BalanceEntry).where(BalanceEntry.subscription_id == sub.id).order_by(BalanceEntry.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [(e.reason, e.delta_minor) for e in entries] == [(BalanceReasonEnum.RENEWAL_CHARGE, -500_000)]
+
+
+async def test_a_reconciler_failure_refunds_the_held_credit_exactly_once(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    sub = await create_subscription(credit_balance=0, current_period_end=utcnow() - timedelta(minutes=1))
+    payment = await create_payment(
+        amount=test_billing_plan.monthly_price - 500_000,
+        plan_id=test_billing_plan.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        subscription_id=sub.id,
+        provider_transaction_id="txn-reconcile-fail",
+        provider_data={"credit_applied": 500_000},
+    )
+    await db_session.commit()
+    payment_id = payment.id
+
+    await mark_payment_failed(payment_id, reason="reconcile_exhausted")
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    await db_session.refresh(refreshed)
+    assert refreshed.credit_balance == 500_000
+
+    failed_again = (await db_session.execute(select(Payment).where(Payment.id == payment_id))).scalar_one()
+    await db_session.refresh(failed_again)
+    failed_again.status = PaymentStatusEnum.PENDING
+    await db_session.commit()
+    await mark_payment_failed(payment_id, reason="reconcile_exhausted")
+
+    refunds = (
+        (
+            await db_session.execute(
+                select(BalanceEntry).where(
+                    BalanceEntry.subscription_id == sub.id,
+                    BalanceEntry.reason == BalanceReasonEnum.RENEWAL_CHARGE_REFUND,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [e.delta_minor for e in refunds] == [500_000]
+
+
+async def test_a_failed_webhook_refunds_the_held_credit(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    sub = await create_subscription(credit_balance=0, current_period_end=utcnow() - timedelta(minutes=1))
+    await create_payment(
+        amount=test_billing_plan.monthly_price - 300_000,
+        plan_id=test_billing_plan.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        subscription_id=sub.id,
+        provider_transaction_id="txn-webhook-fail",
+        provider_data={"credit_applied": 300_000},
+    )
+    await db_session.commit()
+
+    event = WebhookEvent(
+        event_type=WebhookEventType.PAYMENT_FAILED,
+        provider_transaction_id="txn-webhook-fail",
+        amount=test_billing_plan.monthly_price - 300_000,
+        currency="RUB",
+    )
+    await PaymentService(db_session).process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
+
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    await db_session.refresh(refreshed)
+    assert refreshed.credit_balance == 300_000
+
+
+async def test_a_declined_renewal_is_not_recharged_before_its_scheduled_retry(
+    db_session,
+    test_user,
+    create_subscription,
+):
+    sub = await create_subscription(provider_token="tok-retry-gate", current_period_end=utcnow() - timedelta(days=3))
+    await db_session.commit()
+
+    provider = _charging_provider(ChargeResult(ChargeOutcome.DECLINED, error="Недостаточно средств"))
+    first, _ = await _run_renewal(sub.id, provider)
+    assert first["status"] == "past_due"
+    assert provider.charge_saved.await_count == 1
+
+    second, _ = await _run_renewal(sub.id, provider)
+    assert second["status"] == "skipped"
+    assert second["reason"] == "retry_not_due"
+    assert provider.charge_saved.await_count == 1
+
+    payments = (await db_session.execute(select(Payment).where(Payment.subscription_id == sub.id))).scalars().all()
+    assert len(payments) == 1
+
+
+async def test_a_webhook_that_settles_mid_charge_does_not_double_advance(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+):
+    sub = await create_subscription(
+        provider_token="tok-race",
+        credit_balance=500_000,
+        current_period_end=utcnow() - timedelta(days=1),
+    )
+    await db_session.commit()
+
+    async def settle_then_approve(**kwargs):
+        async with db_context() as db:
+            payment = (await db.execute(select(Payment).where(Payment.id == UUID(kwargs["order_id"])))).scalar_one()
+            subscription = (
+                await db.execute(
+                    select(Subscription).options(selectinload(Subscription.plan)).where(Subscription.id == sub.id)
+                )
+            ).scalar_one()
+            payment.status = PaymentStatusEnum.SUCCEEDED
+            payment.paid_at = utcnow()
+            await settle_renewal_payment(db, payment, subscription, subscription.plan)
+            await db.commit()
+        return ChargeResult(ChargeOutcome.APPROVED, provider_transaction_id="race")
+
+    provider = AsyncMock()
+    provider.charge_saved = AsyncMock(side_effect=settle_then_approve)
+    result, _ = await _run_renewal(sub.id, provider)
+
+    assert result["settled_by"] == "webhook"
+
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    await db_session.refresh(refreshed)
+    invoices = (
+        (await db_session.execute(select(Invoice).where(Invoice.workspace_id == test_user.workspace_id)))
+        .scalars()
+        .all()
+    )
+    assert len(invoices) == 1
+    assert refreshed.current_period_end == invoices[0].period_end
+
+
+async def test_a_full_refund_of_a_renewal_returns_the_reserved_credit(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    sub = await create_subscription(credit_balance=0, provider_token="tok-refund")
+    payment = await create_payment(
+        amount=test_billing_plan.monthly_price - 400_000,
+        plan_id=test_billing_plan.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        subscription_id=sub.id,
+        status=PaymentStatusEnum.SUCCEEDED,
+        provider_transaction_id="txn-refund-credit",
+        provider_data={"credit_applied": 400_000},
+    )
+    await db_session.commit()
+
+    event = WebhookEvent(
+        event_type=WebhookEventType.REFUND,
+        provider_transaction_id="txn-refund-credit",
+        amount=payment.amount,
+        currency="RUB",
+    )
+    await PaymentService(db_session).process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
+
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    await db_session.refresh(refreshed)
+    assert refreshed.credit_balance == 400_000
+
+
+async def test_a_plan_change_is_refused_while_a_renewal_payment_is_in_flight(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+    create_billing_plan,
+):
+    sub = await create_subscription(provider_token="tok-inflight")
+    other = await create_billing_plan(slug="other-plan", monthly_price=4_990_000)
+    await create_payment(
+        amount=test_billing_plan.monthly_price,
+        plan_id=test_billing_plan.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        subscription_id=sub.id,
+        status=PaymentStatusEnum.PENDING,
+        provider_transaction_id="txn-inflight",
+    )
+    await db_session.commit()
+
+    with pytest.raises(ValueError, match="продление"):
+        await PaymentService(db_session).change_plan(test_user.workspace_id, other.id, BillingIntervalEnum.MONTHLY)
+
+
+async def test_cancel_at_period_end_actually_finalizes_when_the_period_ends(
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
+):
+    sub = await create_subscription(current_period_end=utcnow() - timedelta(hours=1))
+    phone = await create_phone_number(source=PhoneNumberSourceEnum.PROVIDER_RENTED, status=PhoneNumberStatusEnum.ACTIVE)
+    await PaymentService(db_session).cancel_subscription(test_user.workspace_id)
+
+    result = await process_subscription_renewal(str(sub.id))
+
+    assert result["status"] == "cancelled"
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    await db_session.refresh(refreshed)
+    assert refreshed.status == SubscriptionStatusEnum.CANCELLED
+
+    await db_session.refresh(phone)
+    assert phone.status == PhoneNumberStatusEnum.RELEASED
+
+
+async def test_cancel_at_period_end_stops_a_past_due_subscription_renewing(db_session, test_user, create_subscription):
+    sub = await create_subscription(
+        status=SubscriptionStatusEnum.PAST_DUE,
+        provider_token="tok-cancelling",
+        current_period_end=utcnow() + timedelta(days=2),
+    )
+    await PaymentService(db_session).cancel_subscription(test_user.workspace_id)
+
+    provider = _charging_provider(ChargeResult(ChargeOutcome.APPROVED, provider_transaction_id="nope"))
+    result, _ = await _run_renewal(sub.id, provider)
+
+    assert result["reason"] == "cancel_pending_period_end"
+    provider.charge_saved.assert_not_awaited()
+
+
+async def test_a_renewal_payment_for_a_vanished_subscription_refunds_and_grants_nothing(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    sub = await create_subscription(credit_balance=0, status=SubscriptionStatusEnum.CANCELLED)
+    payment = await create_payment(
+        amount=test_billing_plan.monthly_price - 200_000,
+        plan_id=test_billing_plan.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        subscription_id=sub.id,
+        provider_transaction_id="txn-stranded",
+        provider_data={"credit_applied": 200_000},
+    )
+    await db_session.commit()
+    period_end_before = sub.current_period_end
+
+    event = WebhookEvent(
+        event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+        provider_transaction_id="txn-stranded",
+        amount=payment.amount,
+        currency="RUB",
+    )
+    await PaymentService(db_session).process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
+
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    await db_session.refresh(refreshed)
+    assert refreshed.credit_balance == 200_000
+    assert refreshed.status == SubscriptionStatusEnum.CANCELLED
+    assert refreshed.current_period_end == period_end_before
+
+
+async def test_settlement_prices_the_invoice_from_the_payment_not_live_state(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    sub = await create_subscription(credit_balance=0, current_period_end=utcnow() - timedelta(minutes=1))
+    payment = await create_payment(
+        amount=test_billing_plan.monthly_price,
+        plan_id=test_billing_plan.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        subscription_id=sub.id,
+        provider_transaction_id="txn-interval-drift",
+    )
+    await db_session.commit()
+
+    sub.billing_interval = BillingIntervalEnum.YEARLY
+    await db_session.commit()
+
+    event = WebhookEvent(
+        event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+        provider_transaction_id="txn-interval-drift",
+        amount=payment.amount,
+        currency="RUB",
+    )
+    await PaymentService(db_session).process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
+
+    invoice = (
+        await db_session.execute(select(Invoice).where(Invoice.workspace_id == test_user.workspace_id))
+    ).scalar_one()
+    assert invoice.subtotal == test_billing_plan.monthly_price
+
+
+async def _customer_checkout(db_session, user, plan):
+    provider = AsyncMock()
+    provider.create_checkout = AsyncMock(
+        return_value=CheckoutResult(
+            success=True,
+            checkout_token="tok",
+            redirect_url="https://pay",
+            provider_payment_id="pp-1",
+        )
+    )
+    with patch("src.services.payment_purchase.create_card_provider", return_value=provider):
+        return await PaymentService(db_session).create_checkout(
+            workspace_id=user.workspace_id,
+            plan_id=plan.id,
+            payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
+            customer_email=user.user.email,
+            success_url="https://ok",
+            fail_url="https://no",
+            billing_interval=BillingIntervalEnum.MONTHLY,
+        )
+
+
+async def test_a_past_due_customer_payment_stops_the_retry_sweep_charging_again(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+):
+    subscription = await create_subscription(
+        status=SubscriptionStatusEnum.PAST_DUE,
+        provider_token="tok-saved",
+        current_period_end=utcnow() - timedelta(days=1),
+    )
+    await _customer_checkout(db_session, test_user, test_billing_plan)
+
+    charger = _charging_provider(
+        ChargeResult(
+            outcome=ChargeOutcome.APPROVED,
+            provider_transaction_id="tx-double",
+            error=None,
+        )
+    )
+    result, _ = await _run_renewal(subscription.id, charger)
+
+    charger.charge_saved.assert_not_awaited()
+    assert result["status"] == "skipped"
+
+
+async def test_a_customer_purchase_never_names_a_subscription_it_did_not_create(
+    db_session, test_user, test_billing_plan, create_subscription
+):
+    await create_subscription(status=SubscriptionStatusEnum.PAST_DUE)
+    await _customer_checkout(db_session, test_user, test_billing_plan)
+
+    payment = (
+        await db_session.execute(
+            select(Payment)
+            .where(Payment.workspace_id == test_user.workspace_id, Payment.plan_id.isnot(None))
+            .order_by(Payment.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one()
+
+    assert payment.subscription_id is None
+
+
+async def test_settling_a_recovery_payment_renews_rather_than_re_anchoring_the_period(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    period_end = utcnow() - timedelta(days=1)
+    subscription = await create_subscription(status=SubscriptionStatusEnum.PAST_DUE, current_period_end=period_end)
+    payment = await create_payment(
+        amount=test_billing_plan.monthly_price,
+        plan_id=test_billing_plan.id,
+        subscription_id=subscription.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        provider_transaction_id="txn-recovery",
+    )
+    await db_session.commit()
+
+    await PaymentService(db_session).process_payment_webhook(
+        WebhookEvent(
+            event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+            provider_transaction_id="txn-recovery",
+            amount=payment.amount,
+            currency="RUB",
+        ),
+        PaymentProviderEnum.CLOUDPAYMENTS,
+    )
+
+    invoice = (
+        (await db_session.execute(select(Invoice).where(Invoice.subscription_id == subscription.id))).scalars().first()
+    )
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == subscription.id))).scalar_one()
+    await db_session.refresh(refreshed)
+
+    assert invoice is not None
+    assert refreshed.status == SubscriptionStatusEnum.ACTIVE
+    assert refreshed.current_period_start == period_end
+
+
+async def test_a_plan_payment_that_names_no_subscription_still_stops_the_sweep(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    subscription = await create_subscription(
+        status=SubscriptionStatusEnum.PAST_DUE,
+        provider_token="tok-saved",
+        current_period_end=utcnow() - timedelta(days=1),
+    )
+    await create_payment(
+        amount=test_billing_plan.monthly_price,
+        plan_id=test_billing_plan.id,
+        subscription_id=None,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+    )
+    await db_session.commit()
+
+    charger = _charging_provider(
+        ChargeResult(
+            outcome=ChargeOutcome.APPROVED,
+            provider_transaction_id="tx-legacy",
+            error=None,
+        )
+    )
+    result, _ = await _run_renewal(subscription.id, charger)
+
+    charger.charge_saved.assert_not_awaited()
+    assert result["status"] == "skipped"
+
+
+@pytest.mark.parametrize("names_subscription", [True, False])
+async def test_the_payment_that_bought_this_period_does_not_block_the_next_renewal(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+    names_subscription,
+):
+    now = utcnow()
+    subscription = await create_subscription(
+        provider_token="tok-saved",
+        current_period_start=now - timedelta(days=30),
+        current_period_end=now - timedelta(hours=1),
+    )
+    await create_payment(
+        amount=test_billing_plan.monthly_price,
+        plan_id=test_billing_plan.id,
+        subscription_id=subscription.id if names_subscription else None,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        status=PaymentStatusEnum.SUCCEEDED,
+        created_at=now - timedelta(days=20),
+    )
+    await db_session.commit()
+
+    charger = _charging_provider(
+        ChargeResult(
+            outcome=ChargeOutcome.APPROVED,
+            provider_transaction_id="tx-next",
+            error=None,
+        )
+    )
+    result, _ = await _run_renewal(subscription.id, charger)
+
+    assert result["status"] != "skipped"
+
+
+async def test_a_recovery_payment_moves_the_subscription_onto_the_plan_that_was_paid_for(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+    create_billing_plan,
+):
+    bought = await create_billing_plan(slug="bought-plan", monthly_price=4_990_000)
+    subscription = await create_subscription(
+        status=SubscriptionStatusEnum.PAST_DUE,
+        current_period_end=utcnow() - timedelta(days=1),
+        cancel_at_period_end=True,
+    )
+    payment = await create_payment(
+        amount=bought.monthly_price,
+        plan_id=bought.id,
+        subscription_id=subscription.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        provider_transaction_id="txn-switch",
+    )
+    await db_session.commit()
+
+    await PaymentService(db_session).process_payment_webhook(
+        WebhookEvent(
+            event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+            provider_transaction_id="txn-switch",
+            amount=payment.amount,
+            currency="RUB",
+        ),
+        PaymentProviderEnum.CLOUDPAYMENTS,
+    )
+
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == subscription.id))).scalar_one()
+    await db_session.refresh(refreshed)
+
+    assert refreshed.plan_id == bought.id
+    assert refreshed.cancel_at_period_end is False
+    assert refreshed.cancelled_at is None
+
+
+async def test_a_failed_plan_payment_does_not_block_the_renewal(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    subscription = await create_subscription(
+        provider_token="tok-saved",
+        current_period_start=utcnow() - timedelta(days=30),
+        current_period_end=utcnow() - timedelta(hours=1),
+    )
+    await create_payment(
+        amount=test_billing_plan.monthly_price,
+        plan_id=test_billing_plan.id,
+        subscription_id=subscription.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        status=PaymentStatusEnum.FAILED,
+    )
+    await db_session.commit()
+
+    charger = _charging_provider(
+        ChargeResult(
+            outcome=ChargeOutcome.APPROVED,
+            provider_transaction_id="tx-after-fail",
+            error=None,
+        )
+    )
+    result, _ = await _run_renewal(subscription.id, charger)
+
+    assert result["status"] != "skipped"
+
+
+async def test_a_failed_renewal_webhook_leaves_the_subscription_reachable_by_the_retry_sweep(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    subscription = await create_subscription(
+        current_period_start=utcnow() - timedelta(days=32),
+        current_period_end=utcnow() - timedelta(days=2),
+    )
+    payment = await create_payment(
+        amount=test_billing_plan.monthly_price,
+        plan_id=test_billing_plan.id,
+        subscription_id=subscription.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        provider_transaction_id="txn-async-decline",
+    )
+    await db_session.commit()
+
+    await PaymentService(db_session).process_payment_webhook(
+        WebhookEvent(
+            event_type=WebhookEventType.PAYMENT_FAILED,
+            provider_transaction_id="txn-async-decline",
+            amount=payment.amount,
+            currency="RUB",
+        ),
+        PaymentProviderEnum.CLOUDPAYMENTS,
+    )
+
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == subscription.id))).scalar_one()
+    await db_session.refresh(refreshed)
+
+    assert refreshed.status == SubscriptionStatusEnum.PAST_DUE
+    assert refreshed.next_retry_at is not None
+    assert refreshed.retry_count == 1
+
+
+async def test_a_refunded_payment_can_never_settle(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    subscription = await create_subscription(
+        status=SubscriptionStatusEnum.PAST_DUE,
+        current_period_end=utcnow() - timedelta(days=1),
+    )
+    payment = await create_payment(
+        amount=test_billing_plan.monthly_price,
+        plan_id=test_billing_plan.id,
+        subscription_id=subscription.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        provider_transaction_id="txn-refunded",
+        refunded_amount=test_billing_plan.monthly_price,
+    )
+    await db_session.commit()
+
+    await PaymentService(db_session).process_payment_webhook(
+        WebhookEvent(
+            event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+            provider_transaction_id="txn-refunded",
+            amount=payment.amount,
+            currency="RUB",
+        ),
+        PaymentProviderEnum.CLOUDPAYMENTS,
+    )
+
+    await db_session.refresh(payment)
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == subscription.id))).scalar_one()
+    await db_session.refresh(refreshed)
+
+    assert payment.status == PaymentStatusEnum.PENDING
+    assert refreshed.status == SubscriptionStatusEnum.PAST_DUE
+
+
+async def test_an_unknown_charge_outcome_is_never_failed_out_by_the_reconciler(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    subscription = await create_subscription(current_period_end=utcnow() - timedelta(days=1))
+    payment = await create_payment(
+        amount=test_billing_plan.monthly_price,
+        plan_id=test_billing_plan.id,
+        subscription_id=subscription.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        created_at=utcnow() - timedelta(days=2),
+        provider_data={"unknown_outcome": "gateway timeout"},
+    )
+    await db_session.commit()
+    payment_id = payment.id
+
+    silent = AsyncMock()
+    silent.get_status = AsyncMock(return_value=None)
+    with patch("src.services.payment_reconciler.create_payment_provider", return_value=silent):
+        stats = await PaymentReconciler().reconcile()
+
+    db_session.expire_all()
+    unresolved = (await db_session.execute(select(Payment).where(Payment.id == payment_id))).scalar_one()
+
+    assert stats["unresolved_unknown"] == 1
+    assert stats["expired_to_failed"] == 0
+    assert unresolved.status == PaymentStatusEnum.PENDING
+
+
+async def test_a_decline_inside_the_paid_period_does_not_cut_service(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    subscription = await create_subscription(current_period_end=utcnow() + timedelta(hours=2))
+    payment = await create_payment(
+        amount=test_billing_plan.monthly_price,
+        plan_id=test_billing_plan.id,
+        subscription_id=subscription.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        provider_transaction_id="txn-early-decline",
+    )
+    await db_session.commit()
+
+    await PaymentService(db_session).process_payment_webhook(
+        WebhookEvent(
+            event_type=WebhookEventType.PAYMENT_FAILED,
+            provider_transaction_id="txn-early-decline",
+            amount=payment.amount,
+            currency="RUB",
+        ),
+        PaymentProviderEnum.CLOUDPAYMENTS,
+    )
+
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == subscription.id))).scalar_one()
+    await db_session.refresh(refreshed)
+
+    assert refreshed.status == SubscriptionStatusEnum.ACTIVE
+    assert refreshed.next_retry_at is not None
+
+
+async def test_renewal_subscription_not_found():
+    result = await process_subscription_renewal(str(uuid4()))
+    assert result["status"] == "not_found"
+
+
+async def test_renewal_not_active(create_subscription):
+    sub = await create_subscription(status=SubscriptionStatusEnum.CANCELLED)
+    result = await process_subscription_renewal(str(sub.id))
+    assert result["status"] == "skipped"
+    assert result["reason"] == "cancelled"
+
+
+async def test_cancel_at_period_end_is_held_until_the_period_actually_ends(db_session, create_subscription):
+    sub = await create_subscription(cancel_at_period_end=True)
+
+    result = await process_subscription_renewal(str(sub.id))
+
+    assert result["status"] == "skipped"
+    updated = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    assert updated.status == SubscriptionStatusEnum.ACTIVE  # not cancelled early
+
+
+async def test_cancel_at_period_end_finalises_once_the_period_has_ended(db_session, create_subscription):
+    sub = await create_subscription(cancel_at_period_end=True, current_period_end=utcnow() - timedelta(hours=1))
+
+    result = await process_subscription_renewal(str(sub.id))
+
+    assert result["status"] == "cancelled"
+    updated = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
+    assert updated.status == SubscriptionStatusEnum.CANCELLED
+
+
+async def test_renewal_no_payment_method(db_session, create_subscription):
+    sub = await create_subscription(current_period_end=utcnow() - timedelta(days=2))
+    result = await process_subscription_renewal(str(sub.id))
+    assert result["status"] == "past_due"
+    assert result["reason"] == "no_payment_method"
+
+    # Verify subscription marked as past_due.
+    db_result = await db_session.execute(select(Subscription).where(Subscription.id == sub.id))
+    updated = db_result.scalar_one()
+    assert updated.status == SubscriptionStatusEnum.PAST_DUE
+
+
+async def test_renewal_idempotency_skips_duplicate(
+    db_session,
+    test_user,
+    create_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    plan = await create_billing_plan(slug="renewal-idem")
+    sub = await create_subscription(plan=plan, current_period_end=utcnow() + timedelta(hours=1))
+
+    await create_payment(
+        status=PaymentStatusEnum.SUCCEEDED,
+        subscription_id=sub.id,
+        plan_id=plan.id,
+        created_at=sub.current_period_end - timedelta(minutes=1),
+    )
+
+    result = await process_subscription_renewal(str(sub.id))
+    assert result["status"] == "skipped"
+    assert result["reason"] == TaskSkipReasonEnum.ALREADY_PROCESSED
+
+
+OFERTA_SUSPENSION_FLOOR_DAYS = 3  # Оферта §6.7
+
+
+async def _entitlement_for(db, sub_id):
+    sub = (
+        await db.execute(select(Subscription).options(joinedload(Subscription.plan)).where(Subscription.id == sub_id))
+    ).scalar_one()
+    return sub, await resolve_entitlement(sub)
+
+
+async def test_suspension_never_lands_within_three_days_of_the_debt_notice(db_session, create_subscription):
+    period_end = utcnow().replace(microsecond=0) + timedelta(days=1)
+    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE)
+    sub.credit_balance = 0
+    sub.provider_token = "tok"
+    sub.current_period_end = period_end
+    await db_session.commit()
+
+    declined = _charging_provider(ChargeResult(outcome=ChargeOutcome.DECLINED, error="nope"))
+    first_notice_at, blocked_at = None, None
+    for day in range(16):
+        at = period_end - timedelta(days=1) + timedelta(days=day)
+        with time_machine.travel(at, tick=False):
+            fresh, _ = await _entitlement_for(db_session, sub.id)
+            if fresh.next_retry_at is None or fresh.next_retry_at <= utcnow():
+                _, kiq = await _run_renewal(sub.id, declined)
+                if first_notice_at is None and any(
+                    c.kwargs["event"] == NotificationEventEnum.BILLING_PAST_DUE.value for c in kiq.await_args_list
+                ):
+                    first_notice_at = at
+            _, entitlement = await _entitlement_for(db_session, sub.id)
+            if blocked_at is None and not entitlement.admits:
+                blocked_at = at
+        if first_notice_at and blocked_at:
+            break
+
+    assert (blocked_at - first_notice_at).days >= OFERTA_SUSPENSION_FLOOR_DAYS

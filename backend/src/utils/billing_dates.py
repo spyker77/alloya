@@ -4,25 +4,20 @@ from datetime import datetime
 from src.enums.billing import BillingIntervalEnum
 
 
+def add_months(anchor_day: int, from_date: datetime, months: int) -> datetime:
+    total = from_date.year * 12 + from_date.month - 1 + months
+    year, month = divmod(total, 12)
+    month += 1
+    day = min(anchor_day, monthrange(year, month)[1])
+    return from_date.replace(year=year, month=month, day=day)
+
+
 def next_billing_date(
     anchor_day: int,
     from_date: datetime,
     interval: BillingIntervalEnum = BillingIntervalEnum.MONTHLY,
 ) -> datetime:
-    # Clamps to last day of target month (e.g. anchor 31 in Feb → 28/29).
-    if interval == BillingIntervalEnum.YEARLY:
-        year = from_date.year + 1
-        month = from_date.month
-    else:
-        year = from_date.year
-        month = from_date.month + 1
-        if month > 12:
-            month = 1
-            year += 1
-
-    max_day = monthrange(year, month)[1]
-    day = min(anchor_day, max_day)
-    return from_date.replace(year=year, month=month, day=day)
+    return add_months(anchor_day, from_date, 12 if interval == BillingIntervalEnum.YEARLY else 1)
 
 
 def prorate_amount(

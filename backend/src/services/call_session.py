@@ -124,26 +124,6 @@ class CallSessionService:
         logger.info(f"Ended call session {session.id} for call {call_id}: {session.status.value}")
         return session
 
-    async def get_active_sessions_for_workspace(self, workspace_id: UUID) -> list[CallSession]:
-        result = await self.db.execute(
-            select(CallSession)
-            .where(
-                CallSession.workspace_id == workspace_id,
-                CallSession.status.in_([CallSessionStatusEnum.CONNECTING, CallSessionStatusEnum.ACTIVE]),
-            )
-            .order_by(CallSession.started_at.desc())
-        )
-        return list(result.scalars().all())
-
-    async def get_active_session_for_call(self, call_id: UUID) -> CallSession | None:
-        result = await self.db.execute(
-            select(CallSession).where(
-                CallSession.call_id == call_id,
-                CallSession.status.in_([CallSessionStatusEnum.CONNECTING, CallSessionStatusEnum.ACTIVE]),
-            )
-        )
-        return result.scalar_one_or_none()
-
     async def cleanup_stale_sessions(self) -> int:
         stale_threshold = utcnow() - timedelta(seconds=STALE_THRESHOLD_SECONDS)
 

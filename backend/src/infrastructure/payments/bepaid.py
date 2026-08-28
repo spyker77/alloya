@@ -10,6 +10,8 @@ import orjson
 from src.config import CONFIG
 from src.enums.common import EnvironmentEnum
 from src.infrastructure.payments.base import (
+    ChargeOutcome,
+    ChargeResult,
     CheckoutResult,
     WebhookEvent,
     WebhookEventType,
@@ -95,6 +97,7 @@ class BePaidProvider:
         success_url: str,
         fail_url: str,
         notification_url: str,
+        account_id: str,
         metadata: dict | None = None,
     ) -> CheckoutResult:
         try:
@@ -174,6 +177,18 @@ class BePaidProvider:
             return None
 
         return self._parse_webhook_data(transaction)
+
+    async def charge_saved(
+        self,
+        token: str,
+        amount: int,
+        currency: str,
+        order_id: str,
+        account_id: str,
+        description: str,
+        payer_phone: str | None,
+    ) -> ChargeResult:
+        return ChargeResult(ChargeOutcome.UNSUPPORTED, error="bepaid_token_charges_not_implemented")
 
     async def verify_webhook(self, body: bytes, headers: dict[str, str]) -> WebhookEvent | None:
         # bePaid authenticates webhooks via HTTP Basic Auth

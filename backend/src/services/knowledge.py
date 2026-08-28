@@ -13,7 +13,7 @@ from src.enums.knowledge import (
     KnowledgeSyncReasonEnum,
     KnowledgeSyncStatusEnum,
 )
-from src.infrastructure.db import get_db
+from src.infrastructure.db import get_db, lock_rows
 from src.infrastructure.storage import delete_file, save_file
 from src.models.assistant import Assistant, assistant_knowledge_documents
 from src.models.knowledge_document import KnowledgeDocument
@@ -139,9 +139,7 @@ class KnowledgeService:
             return assistant.vector_store_id
 
         current = (
-            await self.db.execute(
-                select(Assistant.vector_store_id).where(Assistant.id == assistant.id).with_for_update()
-            )
+            await lock_rows(self.db, select(Assistant.vector_store_id).where(Assistant.id == assistant.id))
         ).scalar_one()
         if current:
             assistant.vector_store_id = current

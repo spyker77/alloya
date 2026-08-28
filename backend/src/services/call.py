@@ -83,10 +83,6 @@ class CallService:
         self.session_service = CallSessionService(db)
         self.phone_service = PhoneNumberService(db)
 
-    async def get_call_by_id(self, call_id: UUID) -> Call | None:
-        result = await self.db.execute(select(Call).options(selectinload(Call.messages)).where(Call.id == call_id))
-        return result.scalar_one_or_none()
-
     async def get_call_for_workspace(self, call_id: UUID, workspace_id: UUID) -> Call | None:
         result = await self.db.execute(
             select(Call)
@@ -96,21 +92,6 @@ class CallService:
                 Call.workspace_id == workspace_id,
             )
         )
-        return result.scalar_one_or_none()
-
-    async def get_call_by_sid_for_workspace(self, call_sid: str, workspace_id: UUID) -> Call | None:
-        result = await self.db.execute(
-            select(Call)
-            .options(selectinload(Call.messages))
-            .where(
-                Call.call_sid == call_sid,
-                Call.workspace_id == workspace_id,
-            )
-        )
-        return result.scalar_one_or_none()
-
-    async def get_call_by_sid(self, call_sid: str) -> Call | None:
-        result = await self.db.execute(select(Call).where(Call.call_sid == call_sid))
         return result.scalar_one_or_none()
 
     async def get_outbound_call_for_bridge(self, session_id: str) -> Call | None:

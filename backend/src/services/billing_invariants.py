@@ -1,0 +1,161 @@
+from dataclasses import dataclass
+from itertools import pairwise
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
+
+from src.enums.billing import InvoiceStatusEnum, PaymentStatusEnum, SubscriptionStatusEnum
+from src.models.billing import Invoice, Payment, Subscription
+from src.services.billing import RENEWAL_GRACE, is_paid_through, resolve_entitlement
+from src.services.usage_cycle import bundle_seconds_used, debit_minor
+from src.utils.time_utils import utcnow
+
+
+@dataclass(frozen=True)
+class Violation:
+    invariant: str
+    detail: str
+
+
+async def billing_violations(db: AsyncSession, workspace_id: UUID) -> list[Violation]:
+    found: list[Violation] = []
+
+    subscription = (
+        (
+            await db.execute(
+                select(Subscription)
+                .options(joinedload(Subscription.plan))
+                .where(Subscription.workspace_id == workspace_id)
+            )
+        )
+        .unique()
+        .scalar_one_or_none()
+    )
+    if subscription is None:
+        return found
+
+    if (
+        subscription.current_period_start is not None
+        and subscription.current_period_end is not None
+        and subscription.current_period_end <= subscription.current_period_start
+    ):
+        found.append(
+            Violation(
+                "period_sanity",
+                f"period ends {subscription.current_period_end} at or before it starts "
+                f"{subscription.current_period_start}",
+            )
+        )
+
+    if (
+        subscription.current_period_end is not None
+        and subscription.usage_cycle_start >= subscription.current_period_end
+    ):
+        found.append(
+            Violation(
+                "usage_cycle_within_period",
+                f"usage cycle starts {subscription.usage_cycle_start}, at or after the paid period ends "
+                f"{subscription.current_period_end} — a bundle refilled past what was paid for",
+            )
+        )
+
+    if subscription.plan is not None and subscription.status != SubscriptionStatusEnum.CANCELLED:
+        entitlement = await resolve_entitlement(subscription)
+        bundle_left = subscription.plan.included_minutes * 60 - bundle_seconds_used(subscription, utcnow())
+        out_of_everything = bundle_left <= 0 and subscription.credit_balance <= 0
+        capped = subscription.spend_cap is not None and debit_minor(subscription, utcnow()) >= subscription.spend_cap
+        promised_until = subscription.next_retry_at
+        still_owed_service = is_paid_through(subscription) or (promised_until is not None and promised_until > utcnow())
+        if still_owed_service and not entitlement.admits and not out_of_everything and not capped:
+            found.append(
+                Violation(
+                    "paid_service_is_delivered",
+                    f"subscription {subscription.id} is owed service until "
+                    f"{promised_until or subscription.current_period_end} but calls are refused: {entitlement.reason}",
+                )
+            )
+
+    invoices = list(
+        (
+            await db.execute(
+                select(Invoice).where(Invoice.subscription_id == subscription.id).order_by(Invoice.period_start)
+            )
+        ).scalars()
+    )
+    for earlier, later in pairwise(invoices):
+        if earlier.period_end != later.period_start:
+            found.append(
+                Violation(
+                    "invoice_chain_contiguous",
+                    f"invoice {earlier.number} ends {earlier.period_end} but {later.number} starts "
+                    f"{later.period_start} — the customer was billed for a gap or an overlap",
+                )
+            )
+
+    periods = [i.period_start for i in invoices]
+    if len(periods) != len(set(periods)):
+        found.append(Violation("one_invoice_per_period", f"two invoices share a period start in {periods}"))
+
+    settled = list(
+        (
+            await db.execute(
+                select(Payment).where(
+                    Payment.workspace_id == workspace_id,
+                    Payment.plan_id.isnot(None),
+                    Payment.status == PaymentStatusEnum.SUCCEEDED,
+                )
+            )
+        ).scalars()
+    )
+    invoiced_payments = {i.payment_id for i in invoices if i.payment_id is not None}
+    for payment in settled:
+        if payment.refunded_amount and payment.refunded_amount >= payment.amount:
+            continue
+        if payment.id not in invoiced_payments:
+            found.append(
+                Violation(
+                    "settled_plan_payment_is_invoiced",
+                    f"payment {payment.id} took {payment.amount} for a plan but no invoice records it",
+                )
+            )
+
+    by_id = {p.id: p for p in settled}
+    for invoice in invoices:
+        paid = by_id.get(invoice.payment_id) if invoice.payment_id is not None else None
+        if invoice.status is not InvoiceStatusEnum.FINALIZED or paid is None:
+            continue
+        moved = paid.amount - (paid.refunded_amount or 0)
+        if invoice.total != moved:
+            found.append(
+                Violation(
+                    "invoice_matches_the_money",
+                    f"invoice {invoice.number} says {invoice.total} was due but payment {paid.id} moved {moved}",
+                )
+            )
+
+    if subscription.status == SubscriptionStatusEnum.PAST_DUE and subscription.next_retry_at is None:
+        found.append(
+            Violation(
+                "past_due_is_sweep_reachable",
+                f"subscription {subscription.id} is PAST_DUE with no next_retry_at - no cron selects it",
+            )
+        )
+
+    held_for_payment = subscription.next_retry_at is not None and subscription.next_retry_at > utcnow()
+    if (
+        subscription.status == SubscriptionStatusEnum.ACTIVE
+        and subscription.current_period_end is not None
+        and not held_for_payment
+    ):
+        overdue = utcnow() - subscription.current_period_end
+        if overdue > RENEWAL_GRACE * 2:
+            found.append(
+                Violation(
+                    "renewal_liveness",
+                    f"subscription is ACTIVE but its period ended {overdue} ago — renewal has stopped firing",
+                )
+            )
+
+    return found

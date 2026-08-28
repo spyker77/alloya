@@ -55,16 +55,6 @@ export type SubscriptionStatusType = SubscriptionStatusEnum;
 
 export type PaymentStatusType = PaymentStatusEnum;
 
-// `bank_transfer` covers wire-transfer billing for Russian legal entities.
-
-export const BillingPlanTier = {
-	SPROUT: 'sprout',
-	TREE: 'tree',
-	OASIS: 'oasis'
-} as const;
-
-export type BillingPlanTierType = (typeof BillingPlanTier)[keyof typeof BillingPlanTier];
-
 // Yandex-only: realtime runs on Yandex; OpenAI voices intentionally absent from picker.
 export const VOICES = [
 	'marina',

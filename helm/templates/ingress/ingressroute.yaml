@@ -14,6 +14,7 @@
     (dict "name" "calls-demo"     "path" "/api/calls/demo"     "match" "Path"       "average" 5    "period" "1m"  "burst" 5)
     (dict "name" "knowledge-sync" "path" "/api/knowledge/sync" "match" "Path"       "average" 1    "period" "1m"  "burst" 1)
     (dict "name" "contact"        "path" "/api/contact"        "match" "Path"       "average" 10   "period" "1h"  "burst" 5)
+    (dict "name" "billing-topup"  "path" "/api/billing/topup"  "match" "PathPrefix" "average" 10   "period" "1m"  "burst" 10)
 }}
 {{- $extra := list
     (dict "name" "api"      "average" 3000 "period" "1m" "burst" 1000)
@@ -30,11 +31,21 @@ spec:
   entryPoints:
     - websecure
   routes:
-    # Unmetered: health probes, provider webhooks, realtime voice WebSocket.
-    - match: Host(`{{ $host }}`) && (PathPrefix(`/health`) || PathPrefix(`/api/webhook`) || PathPrefix(`/ws`))
+    # Unmetered: health probes and the realtime voice WebSocket — never buffered.
+    - match: Host(`{{ $host }}`) && (PathPrefix(`/health`) || PathPrefix(`/ws`))
       kind: Rule
       priority: 100
       middlewares:
+        - name: {{ $sec }}
+      services:
+        - name: {{ $backend }}
+          port: {{ $bport }}
+    # Unmetered provider webhooks get a body cap instead of a rate zone.
+    - match: Host(`{{ $host }}`) && PathPrefix(`/api/webhook`)
+      kind: Rule
+      priority: 100
+      middlewares:
+        - name: {{ .Release.Name }}-webhook-body-cap
         - name: {{ $sec }}
       services:
         - name: {{ $backend }}
@@ -139,6 +150,19 @@ spec:
     stsIncludeSubdomains: true
     stsPreload: true
     {{- end }}
+---
+# Provider webhooks are unmetered, so cap their body size instead: the largest
+# legitimate payload (a Tochka JWT notification) is well under 64KB.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: {{ .Release.Name }}-webhook-body-cap
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "alloya.labels" . | nindent 4 }}
+spec:
+  buffering:
+    maxRequestBodyBytes: 262144
 {{- range concat $zones $extra }}
 ---
 apiVersion: traefik.io/v1alpha1

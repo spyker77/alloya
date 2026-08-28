@@ -27,6 +27,3 @@ export const FORWARDING_CODES: ForwardingCode[] = [
 	{ mode: 'Когда занято', activate: '**67*<номер>#', check: '*#67#', deactivate: '##67#' },
 	{ mode: 'Когда недоступен', activate: '**62*<номер>#', check: '*#62#', deactivate: '##62#' }
 ];
-
-export const FORWARDING_MASTER_OFF = '##002#';
-export const FORWARDING_TIMER_EXAMPLE = '**61*<номер>**20#';

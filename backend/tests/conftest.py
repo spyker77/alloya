@@ -2,6 +2,7 @@ import asyncio
 import base64
 import os
 import re
+from calendar import monthrange
 from contextlib import ExitStack, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -364,6 +365,7 @@ async def committed_billing_world(_override_db, monkeypatch):
             billing_interval=BillingIntervalEnum.MONTHLY,
             current_period_start=now,
             current_period_end=next_billing_date(anchor_day, now, BillingIntervalEnum.MONTHLY),
+            usage_cycle_start=now,
             credit_balance=10_000_000,
         )
         session.add(subscription)
@@ -1009,6 +1011,16 @@ async def test_billing_plan(create_billing_plan):
     return await create_billing_plan()
 
 
+def _period_start_before(end, interval, anchor_day):
+    if interval == BillingIntervalEnum.YEARLY:
+        year, month = end.year - 1, end.month
+    elif end.month > 1:
+        year, month = end.year, end.month - 1
+    else:
+        year, month = end.year - 1, 12
+    return end.replace(year=year, month=month, day=min(anchor_day, monthrange(year, month)[1]))
+
+
 @pytest.fixture
 async def create_subscription(db_session, test_user, test_billing_plan):
 
@@ -1037,11 +1049,21 @@ async def create_subscription(db_session, test_user, test_billing_plan):
             "current_period_end": next_billing_date(anchor_day, now, interval),
         }
         data.update(overrides)
+        if (
+            "current_period_end" in overrides
+            and "current_period_start" not in overrides
+            and data["current_period_end"] is not None
+        ):
+            data["billing_anchor_day"] = overrides.get("billing_anchor_day", data["current_period_end"].day)
+            data["current_period_start"] = _period_start_before(
+                data["current_period_end"], data["billing_interval"], data["billing_anchor_day"]
+            )
         if data["status"] == SubscriptionStatusEnum.TRIALING:
             if "payment_provider" not in overrides:
                 data["payment_provider"] = None
             if "current_period_end" not in overrides:
                 data["current_period_end"] = None
+        data.setdefault("usage_cycle_start", data["current_period_start"])
         sub = Subscription(**data)
         db_session.add(sub)
         await db_session.flush()
@@ -1172,8 +1194,9 @@ def patch_wire_provider(monkeypatch):
 
             return patched_factory
 
-        monkeypatch.setattr("src.services.payment.create_card_provider", stub_or(create_card_provider))
-        monkeypatch.setattr("src.services.payment.create_wire_provider", stub_or(create_wire_provider))
+        monkeypatch.setattr("src.services.payment_purchase.create_card_provider", stub_or(create_card_provider))
+        monkeypatch.setattr("src.services.payment_purchase.create_wire_provider", stub_or(create_wire_provider))
+        monkeypatch.setattr("src.services.payment_settlement.create_wire_provider", stub_or(create_wire_provider))
         monkeypatch.setattr("src.services.payment_reconciler.create_payment_provider", stub_or(create_payment_provider))
         monkeypatch.setattr("src.services.payment_reconciler.create_wire_provider", stub_or(create_wire_provider))
         return captured
@@ -1614,3 +1637,13 @@ async def clean_reflection_lock(redis_client):
 
     for key in keys:
         await redis_client.delete(key)
+
+
+async def active_session_for(db, call_id):
+    result = await db.execute(
+        select(CallSession).where(
+            CallSession.call_id == call_id,
+            CallSession.status.in_([CallSessionStatusEnum.CONNECTING, CallSessionStatusEnum.ACTIVE]),
+        )
+    )
+    return result.scalar_one_or_none()

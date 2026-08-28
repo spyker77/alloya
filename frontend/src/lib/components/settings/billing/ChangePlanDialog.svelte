@@ -3,7 +3,12 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { changePlan, listPlans, previewChangePlan, subscribe } from '$lib/api/generated';
-	import type { BillingPlanResponse, BillingIntervalEnum, PlanChangePreviewResponse } from '$lib/api/generated';
+	import type {
+		BillingPlanResponse,
+		BillingIntervalEnum,
+		PaymentProviderEnum,
+		PlanChangePreviewResponse
+	} from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
 	import { SavingsBadge } from '$lib/components/ui/savings-badge';
 	import { Badge } from '$lib/components/ui/badge';
@@ -23,6 +28,7 @@
 		currentPlanId: string | null;
 		currentBillingInterval: BillingIntervalEnum | null;
 		subscriptionStatus?: string | null;
+		cardProvider: PaymentProviderEnum;
 		onChanged: () => Promise<void> | void;
 	}
 
@@ -31,6 +37,7 @@
 		currentPlanId,
 		currentBillingInterval,
 		subscriptionStatus = null,
+		cardProvider,
 		onChanged
 	}: Props = $props();
 
@@ -144,7 +151,7 @@
 				const resp = await subscribe({
 					body: {
 						plan_id: pendingPlan.id,
-						payment_provider: 'cloudpayments',
+						payment_provider: cardProvider,
 						billing_interval: billingInterval,
 						success_url: `${origin}/dashboard/settings?tab=billing&checkout=success`,
 						fail_url: `${origin}/dashboard/settings?tab=billing&checkout=fail`
@@ -236,6 +243,9 @@
 				<p class="text-muted-foreground text-sm">
 					{m.settings_changeplan_preview_credit({ amount: previewAmount })}
 				</p>
+				{#if !preview.interval_changed}
+					<p class="text-muted-foreground text-xs">{m.billing_downgrade_bundle_hint()}</p>
+				{/if}
 			{:else if preview === null}
 				<p class="text-error-700 text-sm">{m.settings_changeplan_preview_failed()}</p>
 			{/if}

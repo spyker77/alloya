@@ -40,24 +40,6 @@ async def test_get_assistant_by_id_wrong_user(db_session, create_assistant, crea
     assert result is None
 
 
-async def test_get_assistant_by_name(db_session, create_assistant, test_user):
-    assistant_service = AssistantService(db_session)
-    name = f"Unique Name {uuid4()}"
-    assistant = await create_assistant(name=name)
-
-    result = await assistant_service.get_assistant_by_name(name, test_user.workspace_id)
-
-    assert result is not None
-    assert result.id == assistant.id
-
-
-async def test_get_assistant_by_name_not_found(db_session, test_user):
-    assistant_service = AssistantService(db_session)
-    result = await assistant_service.get_assistant_by_name("Nonexistent Name", test_user.workspace_id)
-
-    assert result is None
-
-
 async def test_create_assistant(db_session, assistant_create_factory, test_user):
     assistant_service = AssistantService(db_session)
     data = assistant_create_factory(

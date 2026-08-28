@@ -4,7 +4,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from src.ai.models import Unit, price_usage
+from src.ai.models import SYNTHESIS_MODEL, Unit, price_usage, synthesis_requests
 from src.enums.billing import CostCategoryEnum
 from src.enums.common import CurrencyEnum
 from src.models.cost_event import CostEvent
@@ -259,7 +259,7 @@ async def test_record_external_usd_workspace_scope_skips_non_positive(amount, te
     assert result.scalar_one_or_none() is None
 
 
-async def test_aggregate_workspace_costs_groups_by_category(create_call, test_user, db_session):
+async def test_vendor_spend_by_category_groups_by_category(create_call, test_user, db_session):
     call_a = await create_call()
     call_b = await create_call()
     await db_session.commit()
@@ -285,7 +285,7 @@ async def test_aggregate_workspace_costs_groups_by_category(create_call, test_us
         amount_usd=0.05,
     )
 
-    agg = await CostService.aggregate_workspace_costs(test_user.workspace_id)
+    agg = await CostService.vendor_spend_by_category(test_user.workspace_id)
 
     # round(0.10 + 0.20, ...) suffers float noise; sum the per-row rounded values instead.
     expected_voice = round(0.10 * USD_TO_RUB * 100) + round(0.20 * USD_TO_RUB * 100)
@@ -347,7 +347,7 @@ async def test_record_external_usd_dedups_sms_per_message_sid(create_call, test_
     assert any("Skipping duplicate telephony_sms" in r.message and "SM_a" in r.message for r in caplog.records)
 
 
-async def test_aggregate_workspace_costs_respects_period_bounds(create_call, test_user, db_session):
+async def test_vendor_spend_by_category_respects_period_bounds(create_call, test_user, db_session):
     # (call_id, category) is unique-per-call for telephony — use two calls so both rows persist.
     call_old = await create_call()
     call_recent = await create_call()
@@ -375,11 +375,11 @@ async def test_aggregate_workspace_costs_respects_period_bounds(create_call, tes
     await db_session.commit()
 
     # No bounds → both rows.
-    full = await CostService.aggregate_workspace_costs(test_user.workspace_id)
+    full = await CostService.vendor_spend_by_category(test_user.workspace_id)
     assert full[CostCategoryEnum.TELEPHONY_VOICE.value] == 15_000
 
     # Period that includes only the recent row.
-    scoped = await CostService.aggregate_workspace_costs(
+    scoped = await CostService.vendor_spend_by_category(
         test_user.workspace_id,
         period_start=now - timedelta(days=1),
         period_end=now + timedelta(minutes=1),
@@ -387,8 +387,8 @@ async def test_aggregate_workspace_costs_respects_period_bounds(create_call, tes
     assert scoped[CostCategoryEnum.TELEPHONY_VOICE.value] == 5_000
 
 
-async def test_aggregate_workspace_costs_empty_returns_empty_dict(test_user):
-    agg = await CostService.aggregate_workspace_costs(uuid4())
+async def test_vendor_spend_by_category_empty_returns_empty_dict(test_user):
+    agg = await CostService.vendor_spend_by_category(uuid4())
     assert agg == {}
 
 
@@ -453,3 +453,88 @@ async def test_a_dead_fx_rate_still_skips_usd_priced_usage(create_call, test_use
         .all()
     )
     assert rows == []
+
+
+async def test_synthesis_is_priced_per_started_250_character_request(create_call, test_user, db_session):
+    call = await create_call()
+
+    await CostService.record_cost(
+        test_user.workspace_id,
+        call.id,
+        CostCategoryEnum.SPEECH_SYNTHESIS,
+        SYNTHESIS_MODEL,
+        {Unit.SYNTHESIS_REQUEST: synthesis_requests("x" * 251)},
+    )
+
+    event = (
+        await db_session.execute(select(CostEvent).where(CostEvent.category == CostCategoryEnum.SPEECH_SYNTHESIS.value))
+    ).scalar_one()
+    assert event.amount_minor == round(0.1626 * 2 * 100)
+    assert event.source == SYNTHESIS_MODEL
+    assert event.call_id == call.id
+
+
+async def test_vendor_spend_excludes_the_customer_charge(create_call, test_user, db_session):
+    call = await create_call()
+    db_session.add_all(
+        [
+            CostEvent(
+                workspace_id=test_user.workspace_id,
+                call_id=call.id,
+                category=CostCategoryEnum.SPEECH_SYNTHESIS.value,
+                amount_minor=1_000,
+                currency=CurrencyEnum.RUB,
+            ),
+            CostEvent(
+                workspace_id=test_user.workspace_id,
+                call_id=call.id,
+                category=CostCategoryEnum.CUSTOMER_CALL_CHARGE.value,
+                amount_minor=9_999,
+                currency=CurrencyEnum.RUB,
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    spend = await CostService.vendor_spend_by_category(test_user.workspace_id)
+
+    assert spend == {CostCategoryEnum.SPEECH_SYNTHESIS.value: 1_000}
+
+
+async def test_the_same_telephony_cost_is_recorded_once_under_cron_overlap(create_call, test_user, db_session):
+    call = await create_call()
+    detail = {"call_sid": "CA-duplicate-under-overlap"}
+
+    first = await CostService.record_external_usd(
+        test_user.workspace_id,
+        CostCategoryEnum.TELEPHONY_VOICE,
+        "exolve",
+        0.05,
+        call_id=call.id,
+        detail=detail,
+    )
+    second = await CostService.record_external_usd(
+        test_user.workspace_id,
+        CostCategoryEnum.TELEPHONY_VOICE,
+        "exolve",
+        0.05,
+        call_id=call.id,
+        detail=detail,
+    )
+
+    assert first is True
+    assert second is False
+
+    rows = (
+        (
+            await db_session.execute(
+                select(CostEvent).where(
+                    CostEvent.call_id == call.id,
+                    CostEvent.category == CostCategoryEnum.TELEPHONY_VOICE.value,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 1

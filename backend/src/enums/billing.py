@@ -6,7 +6,6 @@ class BillingIntervalEnum(StrEnum):
     YEARLY = "yearly"
 
 
-SUBSCRIPTION_BEHAVIOR = {BillingIntervalEnum.MONTHLY: "CreateMonthly"}
 TRIAL_PLAN_SLUG = "trial"
 
 
@@ -33,7 +32,6 @@ class PaymentStatusEnum(StrEnum):
 class PaymentProviderEnum(StrEnum):
     CLOUDPAYMENTS = "cloudpayments"
     BEPAID = "bepaid"
-    BANK_TRANSFER = "bank_transfer"
     TBANK_BUSINESS = "tbank_business"
     TOCHKA_BUSINESS = "tochka_business"
 
@@ -42,6 +40,11 @@ class PaymentChannelEnum(StrEnum):
     INVOICE = "invoice"
     SBP_B2B = "sbp_b2b"
     WIRE = "wire"
+
+
+class PaymentInitiatorEnum(StrEnum):
+    CUSTOMER = "customer"
+    SYSTEM = "system"
 
 
 class LegalFormEnum(StrEnum):
@@ -80,6 +83,7 @@ class BalanceReasonEnum(StrEnum):
     PLAN_CHANGE_CHARGE = "plan_change_charge"
     PLAN_CHANGE_CREDIT = "plan_change_credit"
     RENEWAL_CHARGE = "renewal_charge"
+    RENEWAL_CHARGE_REFUND = "renewal_charge_refund"
     CALL_CHARGE = "call_charge"
     PHONE_RENTAL = "phone_rental"
     PHONE_RENTAL_REFUND = "phone_rental_refund"
@@ -104,6 +108,31 @@ class CostCategoryEnum(StrEnum):
     CALL_LABELING = "call_labeling"
     KB_RETRIEVAL = "kb_retrieval"
     TOOL_SELECTION = "tool_selection"
+    SPEECH_SYNTHESIS = "speech_synthesis"
+
+
+REVENUE_COST_CATEGORIES = frozenset({CostCategoryEnum.CUSTOMER_CALL_CHARGE})
+VENDOR_SPEND_CATEGORIES = frozenset(
+    {
+        CostCategoryEnum.REALTIME_TOKENS,
+        CostCategoryEnum.CONTROL_PLANE,
+        CostCategoryEnum.POST_CALL_ANALYSIS,
+        CostCategoryEnum.FRAUD_DETECTION,
+        CostCategoryEnum.TIME_PARSING,
+        CostCategoryEnum.HANDOVER_TRANSCRIPTION,
+        CostCategoryEnum.TELEPHONY_VOICE,
+        CostCategoryEnum.TELEPHONY_TRANSFER,
+        CostCategoryEnum.TELEPHONY_SMS,
+        CostCategoryEnum.PHONE_NUMBER_RENTAL,
+        CostCategoryEnum.PLAYGROUND,
+        CostCategoryEnum.SELF_LEARNING,
+        CostCategoryEnum.SELF_LEARNING_DEDUP,
+        CostCategoryEnum.CALL_LABELING,
+        CostCategoryEnum.KB_RETRIEVAL,
+        CostCategoryEnum.TOOL_SELECTION,
+        CostCategoryEnum.SPEECH_SYNTHESIS,
+    }
+)
 
 
 class PlanChangeDirectionEnum(StrEnum):

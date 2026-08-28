@@ -1,4 +1,4 @@
-// Mirrors Partner Agreement §4 and backend PARTNER_TIERS (src/services/partner.py, minor units / %) —
+// Mirrors Partner Agreement §4 and backend COMMISSION_SCHEDULES (src/services/partner_tier.py, minor units / %) —
 // keep all three in sync when the agreement bumps. Thresholds here are in RUBLES for display.
 
 export type PartnerTierKey = 'consultant' | 'integrator' | 'strategist';

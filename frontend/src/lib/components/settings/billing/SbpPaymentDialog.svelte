@@ -8,11 +8,9 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Spinner } from '$lib/components/ui/spinner';
-	import { Smartphone } from 'lucide-svelte';
-	import { formatCostMajor, getErrorMessage, minorToMajor } from '$lib/utils';
-	import { CopyButton } from '$lib/components/ui/copy-button';
-	import { REGION } from '$lib/region';
+	import { getErrorMessage } from '$lib/utils';
 	import PlanPickerList from './PlanPickerList.svelte';
+	import SbpQrPanel from './SbpQrPanel.svelte';
 	import QRCode from 'qrcode';
 
 	interface Props {
@@ -58,12 +56,14 @@
 				body: { plan_id: selectedPlanId, billing_interval: billingInterval },
 				throwOnError: true
 			});
-			qrPaymentResult = result;
-			qrDataUrl = await QRCode.toDataURL(result.deeplink, {
+			const dataUrl = await QRCode.toDataURL(result.deeplink, {
 				margin: 1,
 				width: 320,
 				color: { dark: '#000000', light: '#ffffff' }
 			});
+			if (!open) return;
+			qrPaymentResult = result;
+			qrDataUrl = dataUrl;
 			dialogState = 'show_qr';
 		} catch (err) {
 			toast.error(getErrorMessage(err, m.settings_sbp_request_failed()));
@@ -97,36 +97,13 @@
 			</div>
 		</div>
 	{:else if dialogState === 'show_qr' && qrDataUrl && qrPaymentResult}
-		<div class="space-y-5">
-			<div class="flex flex-col items-center gap-3">
-				<img
-					src={qrDataUrl}
-					alt={m.settings_sbp_qr_alt()}
-					class="bg-card rounded-lg border-2 border-white p-2"
-					width="320"
-					height="320"
-				/>
-				<div class="text-center">
-					<div class="text-foreground text-2xl font-bold">
-						{formatCostMajor(minorToMajor(qrPaymentResult.amount), REGION.DEFAULT_CURRENCY, 0)}
-					</div>
-					<div class="text-muted-foreground text-xs tabular-nums">
-						{m.settings_sbp_qr_id_label()}: {qrPaymentResult.qr_id.slice(0, 13)}…
-					</div>
-				</div>
-			</div>
-
-			<div class="bg-muted/30 space-y-2 rounded-lg p-3 text-sm">
-				<div class="flex items-start gap-2">
-					<Smartphone class="text-primary mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-					<div class="text-foreground">{m.settings_sbp_qr_instructions()}</div>
-				</div>
-			</div>
-
-			<div class="flex flex-wrap items-center justify-between gap-2">
-				<CopyButton text={qrPaymentResult.deeplink} label={m.settings_sbp_copy_link()} />
-				<Button onclick={close}>{m.common_close()}</Button>
-			</div>
-		</div>
+		<SbpQrPanel
+			amount={qrPaymentResult.amount}
+			qrId={qrPaymentResult.qr_id}
+			deeplink={qrPaymentResult.deeplink}
+			{qrDataUrl}
+			instructions={m.settings_sbp_qr_instructions()}
+			onClose={close}
+		/>
 	{/if}
 </Dialog>

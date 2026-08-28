@@ -1,6 +1,7 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from tests.conftest import active_session_for
 
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.telephony import CallStatusEnum, PhoneNumberSourceEnum
@@ -95,7 +96,7 @@ async def test_process_call_task_blocked_when_billing_inactive(
     await db_session.refresh(call)
     assert call.status == CallStatusEnum.CANCELLED
     # The reserved slot is released, not left dangling for the stale-session reaper.
-    assert await CallSessionService(db_session).get_active_session_for_call(call.id) is None
+    assert await active_session_for(db_session, call.id) is None
 
 
 async def test_a_cancelled_call_is_never_dialled(

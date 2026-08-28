@@ -151,7 +151,9 @@ class SpendCapUpdateRequest(BaseModel):
 
 
 class TopupRequest(BaseModel):
-    amount: int = Field(..., ge=10_000, description="Topup amount in minor units (kopecks for RUB, etc.)")
+    amount: int = Field(
+        ..., ge=10_000, le=100_000_000, description="Topup amount in minor units (kopecks for RUB, etc.)"
+    )
     payment_provider: PaymentProviderEnum
     success_url: str = Field(..., max_length=2048)
     fail_url: str = Field(..., max_length=2048)
@@ -162,6 +164,18 @@ class TopupRequest(BaseModel):
         if not v.startswith("https://"):
             raise ValueError("URL must use HTTPS scheme")
         return v
+
+
+class WireTopupRequest(BaseModel):
+    amount: int = Field(..., ge=10_000, le=100_000_000, description="Topup amount in minor units (kopecks)")
+
+
+class TopupInvoiceResponse(BaseModel):
+    payment_id: UUID
+    amount: int
+    invoice_number: str | None
+    pdf_url: str | None
+    incoming_invoice_url: str | None
 
 
 class TrialSummaryResponse(BaseModel):
@@ -178,8 +192,12 @@ class BillingOverviewResponse(BaseModel):
     subscription: SubscriptionWithPlanResponse | None
     recent_payments: list[PaymentResponse]
     trial: TrialSummaryResponse | None = None
-    period_billed_minor: int = 0
-    period_seconds_used: int = 0
+    cycle_billed_minor: int = 0
+    cycle_seconds_used: int = 0
     monthly_burn_minor: int = 0
     calls_admitted: bool = True
     calls_blocked_i18n_key: str | None = None
+    renewal_price_minor: int = 0
+    renewal_credit_minor: int = 0
+    autopay_enabled: bool = False
+    card_provider: PaymentProviderEnum

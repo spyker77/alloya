@@ -176,8 +176,8 @@ async def test_subscribe_success(test_client, auth_headers, create_billing_plan)
     mock_provider.create_checkout = AsyncMock(return_value=mock_result)
 
     with (
-        patch("src.services.payment.create_card_provider", return_value=mock_provider),
-        patch("src.services.payment.CONFIG") as mock_config,
+        patch("src.services.payment_purchase.create_card_provider", return_value=mock_provider),
+        patch("src.services.payment_purchase.CONFIG") as mock_config,
     ):
         mock_config.DOMAIN = "api.alloya.ru"
         response = await test_client.post(
@@ -270,8 +270,8 @@ async def test_topup_success(test_client, auth_headers, create_subscription):
         )
     )
     with (
-        patch("src.services.payment.create_card_provider", return_value=mock_provider),
-        patch("src.services.payment.CONFIG") as mock_config,
+        patch("src.services.payment_purchase.create_card_provider", return_value=mock_provider),
+        patch("src.services.payment_purchase.CONFIG") as mock_config,
     ):
         mock_config.DOMAIN = "api.alloya.ru"
         response = await test_client.post(

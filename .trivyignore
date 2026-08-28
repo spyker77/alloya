@@ -1,0 +1,4 @@
+# readOnlyRootFilesystem=false is set EXPLICITLY in the chart next to an otherwise
+# hardened securityContext (non-root, all capabilities dropped, RuntimeDefault seccomp).
+# Flipping it needs per-pod writable /tmp mounts across 16 containers — planned post-launch.
+KSV-0014

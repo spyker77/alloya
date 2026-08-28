@@ -19,9 +19,10 @@ from src.enums.telephony import (
     TelephonyProviderEnum,
 )
 from src.handlers.call_helpers.telephony.livekit_sip_trunks import LiveKitSipTrunkManager, parse_sip_address
-from src.infrastructure.db import get_db
+from src.infrastructure.db import get_db, lock_and_refresh, lock_rows, lock_rows_skipping_locked
 from src.infrastructure.numbers.factory import get_rental_manager, rental_cost_source_for
 from src.infrastructure.redis import redis_context
+from src.infrastructure.tenancy import CROSS_WORKSPACE
 from src.integrations.crypto import IntegrationCrypto, get_default_crypto
 from src.models.billing import Subscription
 from src.models.phone_number import PhoneNumber
@@ -50,6 +51,7 @@ from src.services.numbers import (
     SipTestResult,
     UnsupportedCountryError,
 )
+from src.services.rental_period import schedule_next_rental_charge
 from src.utils.db_utils import paginate
 from src.utils.phone_geo import country_for_e164
 from src.utils.time_utils import utcnow
@@ -97,15 +99,6 @@ class PhoneNumberService:
                 PhoneNumber.id == phone_number_id,
                 PhoneNumber.workspace_id == workspace_id,
                 PhoneNumber.status != PhoneNumberStatusEnum.RELEASED,  # tombstones are invisible to customers
-            )
-        )
-        return result.scalar_one_or_none()
-
-    async def get_phone_number_by_number(self, phone_number: str) -> PhoneNumber | None:
-        result = await self.db.execute(
-            select(PhoneNumber).where(
-                PhoneNumber.phone_number == phone_number,
-                PhoneNumber.status == PhoneNumberStatusEnum.ACTIVE,
             )
         )
         return result.scalar_one_or_none()
@@ -241,9 +234,7 @@ class PhoneNumberService:
             await self._mark_failed(phone, "Не удалось создать SIP-транк в LiveKit")
             return
 
-        locked = (
-            await self.db.execute(select(PhoneNumber).where(PhoneNumber.id == phone.id).with_for_update())
-        ).scalar_one_or_none()
+        locked = (await lock_rows(self.db, select(PhoneNumber).where(PhoneNumber.id == phone.id))).scalar_one_or_none()
         if locked is None or locked.status != PhoneNumberStatusEnum.PROVISIONING:
             observed = locked.status.value if locked else "deleted"
             phone_id = phone.id
@@ -394,7 +385,11 @@ class PhoneNumberService:
         return True
 
     async def check_phone_number_exists(self, phone_number: str) -> bool:
-        result = await self.db.execute(select(PhoneNumber).where(PhoneNumber.phone_number == phone_number))
+        result = await self.db.execute(
+            select(PhoneNumber)
+            .where(PhoneNumber.phone_number == phone_number)
+            .execution_options(**{CROSS_WORKSPACE: True})
+        )
         return result.scalar_one_or_none() is not None
 
     async def get_available_phone_for_workspace(
@@ -488,6 +483,7 @@ class PhoneNumberService:
                 PhoneNumber.pooled_at <= quarantine_cutoff,
             )
             .order_by(PhoneNumber.pooled_at.asc())
+            .execution_options(**{CROSS_WORKSPACE: True})
         )
 
     async def _list_claimable_pooled_numbers(self, country_code: str) -> list[AvailableNumber]:
@@ -580,9 +576,7 @@ class PhoneNumberService:
 
         # PHASE 1 — Reserve (atomic, local DB; no HTTP).
         phone_id = uuid4()
-        sub_result = await self.db.execute(
-            select(Subscription).where(Subscription.workspace_id == workspace_id).with_for_update()
-        )
+        sub_result = await lock_rows(self.db, select(Subscription).where(Subscription.workspace_id == workspace_id))
         subscription = sub_result.scalar_one_or_none()
         if subscription is None:
             raise PermissionError("No subscription found for workspace")
@@ -645,7 +639,7 @@ class PhoneNumberService:
         # PHASE 3 — Finalize (atomic, local DB): persist provider ids and flip ACTIVE
         # in one commit so a crash never leaves a bought number without its resource id.
         now = utcnow()
-        phone_result = await self.db.execute(select(PhoneNumber).where(PhoneNumber.id == phone_id).with_for_update())
+        phone_result = await lock_and_refresh(self.db, select(PhoneNumber).where(PhoneNumber.id == phone_id))
         finalized_phone = phone_result.scalar_one_or_none()
         if finalized_phone is None or finalized_phone.status != PhoneNumberStatusEnum.PROVISIONING:
             await self._release_lost_reservation(attached, phone_id, workspace_id, expected_total, cost_source)
@@ -661,14 +655,14 @@ class PhoneNumberService:
             )
         finalized_phone.monthly_fee_minor = actual_monthly
         finalized_phone.last_charged_at = now
-        finalized_phone.next_charged_at = now + timedelta(days=30)
+        schedule_next_rental_charge(finalized_phone, now)
 
         # The provider's quoted price can drift from our cached catalog. Adjust.
         actual_total = actual_monthly + attached.setup_fee_minor
         fee_delta = actual_total - expected_total
         if fee_delta != 0:
-            sub_result = await self.db.execute(
-                select(Subscription).where(Subscription.workspace_id == workspace_id).with_for_update()
+            sub_result = await lock_and_refresh(
+                self.db, select(Subscription).where(Subscription.workspace_id == workspace_id)
             )
             subscription = sub_result.scalar_one_or_none()
             if subscription is not None:
@@ -708,10 +702,10 @@ class PhoneNumberService:
         number_code: str | None,
         cost_source: str,
     ) -> PhoneNumber | None:
-        query = self._pooled_eligible_query(country_code).with_for_update(skip_locked=True).limit(1)
+        query = self._pooled_eligible_query(country_code).limit(1)
         if number_code is not None:
             query = query.where(PhoneNumber.sip_provider_resource_id == number_code)
-        result = await self.db.execute(query)
+        result = await lock_rows_skipping_locked(self.db, query)
         phone = result.scalars().first()
         if phone is None or is_platform_number(phone.phone_number):
             await self.db.commit()
@@ -753,7 +747,7 @@ class PhoneNumberService:
         return await self._finalize_pool_claim(phone_id, workspace_id, fee, source, cost_source)
 
     async def _repool_claim(self, phone_id: UUID) -> None:
-        result = await self.db.execute(select(PhoneNumber).where(PhoneNumber.id == phone_id).with_for_update())
+        result = await lock_and_refresh(self.db, select(PhoneNumber).where(PhoneNumber.id == phone_id))
         phone = result.scalar_one_or_none()
         if phone is not None and phone.status == PhoneNumberStatusEnum.PROVISIONING:
             self.pool_rented_phone(phone)  # nothing was debited — plain undo
@@ -767,15 +761,13 @@ class PhoneNumberService:
         source: PhoneNumberSourceEnum,
         cost_source: str,
     ) -> PhoneNumber | None:
-        result = await self.db.execute(select(PhoneNumber).where(PhoneNumber.id == phone_id).with_for_update())
+        result = await lock_and_refresh(self.db, select(PhoneNumber).where(PhoneNumber.id == phone_id))
         phone = result.scalar_one_or_none()
         if phone is None or phone.status != PhoneNumberStatusEnum.PROVISIONING or phone.workspace_id != workspace_id:
             await self.db.commit()  # reconciler re-pooled it mid-claim; fall back to buy
             return None
 
-        sub_result = await self.db.execute(
-            select(Subscription).where(Subscription.workspace_id == workspace_id).with_for_update()
-        )
+        sub_result = await lock_rows(self.db, select(Subscription).where(Subscription.workspace_id == workspace_id))
         subscription = sub_result.scalar_one_or_none()
         if subscription is None or subscription.credit_balance < fee:
             self.pool_rented_phone(phone)  # balance dropped during the provider call — undo, nothing debited
@@ -804,7 +796,7 @@ class PhoneNumberService:
         phone.status = PhoneNumberStatusEnum.ACTIVE
         phone.released_at = None
         phone.last_charged_at = now
-        phone.next_charged_at = now + timedelta(days=30)
+        schedule_next_rental_charge(phone, now)
         await self.db.commit()
         await publish_phone_status_changed(workspace_id, phone_id, phone.status)
         logger.info(f"Claimed pooled phone {phone_id} for workspace {workspace_id} (no setup fee)")
@@ -832,14 +824,12 @@ class PhoneNumberService:
         refund_minor: int,
         cost_source: str,
     ) -> None:
-        phone_result = await self.db.execute(select(PhoneNumber).where(PhoneNumber.id == phone_id).with_for_update())
+        phone_result = await lock_and_refresh(self.db, select(PhoneNumber).where(PhoneNumber.id == phone_id))
         phone = phone_result.scalar_one_or_none()
         if phone is None or phone.status != PhoneNumberStatusEnum.PROVISIONING:
             return  # already compensated or finalized
 
-        sub_result = await self.db.execute(
-            select(Subscription).where(Subscription.workspace_id == workspace_id).with_for_update()
-        )
+        sub_result = await lock_rows(self.db, select(Subscription).where(Subscription.workspace_id == workspace_id))
         subscription = sub_result.scalar_one_or_none()
         if subscription is not None:
             await apply_balance_delta(
@@ -865,21 +855,18 @@ class PhoneNumberService:
         logger.info(f"Compensated provisional attach for phone {phone_id} (refunded {refund_minor} kopecks)")
 
     async def revive_suspended_phones(self, workspace_id: UUID) -> list[PhoneNumber]:
-        sub_result = await self.db.execute(
-            select(Subscription).where(Subscription.workspace_id == workspace_id).with_for_update()
-        )
+        sub_result = await lock_rows(self.db, select(Subscription).where(Subscription.workspace_id == workspace_id))
         subscription = sub_result.scalar_one_or_none()
         if subscription is None:
             return []
 
-        suspended_result = await self.db.execute(
-            select(PhoneNumber)
-            .where(
+        suspended_result = await lock_rows(
+            self.db,
+            select(PhoneNumber).where(
                 PhoneNumber.workspace_id == workspace_id,
                 PhoneNumber.source.in_([PhoneNumberSourceEnum.PROVIDER_RENTED, PhoneNumberSourceEnum.BYOC_FORWARDING]),
                 PhoneNumber.status == PhoneNumberStatusEnum.SUSPENDED,
-            )
-            .with_for_update()
+            ),
         )
         suspended = list(suspended_result.scalars().all())
         if not suspended:
@@ -907,7 +894,7 @@ class PhoneNumberService:
             phone.status = PhoneNumberStatusEnum.ACTIVE
             phone.suspended_until = None
             phone.last_charged_at = now
-            phone.next_charged_at = now + timedelta(days=30)
+            schedule_next_rental_charge(phone, now)
             revived.append(phone)
 
         if revived:
@@ -915,19 +902,13 @@ class PhoneNumberService:
         return revived
 
     async def release_workspace_rented_phones(self, workspace_id: UUID) -> list[PhoneNumber]:
-        result = await self.db.execute(
-            select(PhoneNumber)
-            .where(
+        result = await lock_rows(
+            self.db,
+            select(PhoneNumber).where(
                 PhoneNumber.workspace_id == workspace_id,
                 PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
-                PhoneNumber.status.in_(
-                    [
-                        PhoneNumberStatusEnum.ACTIVE,
-                        PhoneNumberStatusEnum.SUSPENDED,
-                    ]
-                ),
-            )
-            .with_for_update()
+                PhoneNumber.status.in_([PhoneNumberStatusEnum.ACTIVE, PhoneNumberStatusEnum.SUSPENDED]),
+            ),
         )
         phones = list(result.scalars().all())
         released_phones: list[PhoneNumber] = []
@@ -955,7 +936,7 @@ class PhoneNumberService:
         phone_ids = list(result.scalars().all())
         released = 0
         for pid in phone_ids:
-            locked = await self.db.execute(select(PhoneNumber).where(PhoneNumber.id == pid).with_for_update())
+            locked = await lock_and_refresh(self.db, select(PhoneNumber).where(PhoneNumber.id == pid))
             phone = locked.scalar_one_or_none()
             if (
                 phone is None

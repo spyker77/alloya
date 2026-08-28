@@ -80,7 +80,7 @@ async def cleanup_stale_call_sessions_task() -> dict[str, Any]:
             return {"status": "error", "message": str(e)}
 
 
-ENUM_COLUMN_FLOOR = 59
+ENUM_COLUMN_FLOOR = 61
 
 
 def enum_columns() -> list[tuple[str, Column]]:

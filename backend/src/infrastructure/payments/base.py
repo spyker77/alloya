@@ -49,6 +49,20 @@ class CheckoutResult:
     error: str | None = None
 
 
+class ChargeOutcome(StrEnum):
+    APPROVED = "approved"
+    DECLINED = "declined"
+    UNKNOWN = "unknown"
+    UNSUPPORTED = "unsupported"
+
+
+@dataclass(frozen=True)
+class ChargeResult:
+    outcome: ChargeOutcome
+    provider_transaction_id: str | None = None
+    error: str | None = None
+
+
 @dataclass(frozen=True)
 class WebhookEvent:
     event_type: str
@@ -128,8 +142,20 @@ class CardProvider(Protocol):
         success_url: str,
         fail_url: str,
         notification_url: str,
+        account_id: str,
         metadata: dict[str, Any] | None = None,
     ) -> CheckoutResult: ...
+
+    async def charge_saved(
+        self,
+        token: str,
+        amount: int,
+        currency: str,
+        order_id: str,
+        account_id: str,
+        description: str,
+        payer_phone: str | None,
+    ) -> ChargeResult: ...
 
     async def get_status(self, transaction_id: str) -> WebhookEvent | None: ...
 

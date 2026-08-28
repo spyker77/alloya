@@ -6,6 +6,7 @@ import pytest
 
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.common import WorkspaceRoleEnum
+from src.enums.telephony import CallStatusEnum
 from src.schemas.campaign import MAX_CALL_LIST_CONTACTS
 from src.utils.time_utils import utcnow
 
@@ -486,16 +487,20 @@ async def test_rerun_campaign_forbidden(test_client, auth_headers, create_campai
     assert response.status_code == 400
 
 
-async def test_get_campaign_stats(test_client, auth_headers, test_campaign):
+async def test_get_campaign_stats(test_client, auth_headers, test_campaign, create_call, db_session):
+    await create_call(campaign_id=test_campaign.id, status=CallStatusEnum.COMPLETED, duration=60, billed_cost=1_000)
+    await create_call(campaign_id=test_campaign.id, status=CallStatusEnum.COMPLETED, duration=40, billed_cost=2_000)
+    await create_call(campaign_id=test_campaign.id, status=CallStatusEnum.ERROR, duration=0, billed_cost=0)
+    await db_session.commit()
+
     response = await test_client.get(f"/campaigns/{test_campaign.id}/stats", headers=auth_headers)
 
     assert response.status_code == 200
     data = response.json()
-    assert "total_contacts" in data
-    assert "completed_calls" in data
-    assert "success_rate" in data
-    assert "average_duration" in data
-    assert "total_cost" in data
+    assert data["completed_calls"] == 2
+    assert data["failed_calls"] == 1
+    assert data["average_duration"] == 33.33  # averaged over ALL calls, including the 0-duration failure
+    assert data["total_cost"] == 3_000
 
 
 async def test_clone_campaign(test_client, auth_headers, create_campaign):

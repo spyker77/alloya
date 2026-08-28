@@ -10,6 +10,8 @@ import orjson
 
 from src.config import CONFIG
 from src.infrastructure.payments.base import (
+    ChargeOutcome,
+    ChargeResult,
     CheckoutResult,
     WebhookEvent,
     WebhookEventType,
@@ -71,6 +73,7 @@ class CloudPaymentsProvider:
         success_url: str,
         fail_url: str,
         notification_url: str,
+        account_id: str,
         metadata: dict | None = None,
     ) -> CheckoutResult:
         try:
@@ -83,6 +86,7 @@ class CloudPaymentsProvider:
                 "Description": description,
                 "Email": customer_email,
                 "InvoiceId": order_id,
+                "AccountId": account_id,
                 "SuccessRedirectUrl": success_url,
                 "FailRedirectUrl": fail_url,
             }
@@ -108,72 +112,58 @@ class CloudPaymentsProvider:
             logger.exception("CloudPayments API error during checkout")
             return CheckoutResult(success=False, error=str(e))
 
-    async def create_subscription_checkout(
+    async def charge_saved(
         self,
+        token: str,
         amount: int,
         currency: str,
         order_id: str,
-        description: str,
-        customer_email: str,
         account_id: str,
-        interval: str,
-        success_url: str,
-        fail_url: str,
-        metadata: dict | None = None,
-    ) -> CheckoutResult:
+        description: str,
+        payer_phone: str | None,
+    ) -> ChargeResult:
+        # TrInitiatorCode=0 requires PaymentScheduled; MCC 4814 merchants must send Payer.Phone.
+        payload: dict[str, Any] = {
+            "Amount": amount / 100,
+            "Currency": currency,
+            "InvoiceId": order_id,
+            "Description": description,
+            "AccountId": account_id,
+            "Token": token,
+            "TrInitiatorCode": 0,
+            "PaymentScheduled": 1,
+        }
+        if payer_phone:
+            payload["Payer"] = {"Phone": payer_phone}
         try:
-            payload: dict[str, Any] = {
-                "Amount": amount / 100,
-                "Currency": currency,
-                "Description": description,
-                "Email": customer_email,
-                "InvoiceId": order_id,
-                "AccountId": account_id,
-                "SubscriptionBehavior": interval,
-                "SuccessRedirectUrl": success_url,
-                "FailRedirectUrl": fail_url,
-            }
-            if metadata:
-                payload["JsonData"] = orjson.dumps(metadata).decode()
-
-            result = await self._post("/orders/create", payload)
-            if result.get("Success"):
-                model = result.get("Model", {})
-                return CheckoutResult(
-                    success=True,
-                    checkout_token=model.get("Id"),
-                    redirect_url=model.get("Url"),
-                    provider_payment_id=model.get("Id"),
+            async with httpx2.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
+                resp = await client.post(
+                    f"{BASE_URL}/payments/tokens/charge",
+                    json=payload,
+                    auth=self._auth(),
+                    headers={"X-Request-ID": order_id},
                 )
-            error_msg = result.get("Message") or "Unknown error"
-            logger.warning(f"CloudPayments subscription checkout failed: {error_msg}")
-            return CheckoutResult(success=False, error=error_msg)
-        except httpx2.HTTPError as e:
-            logger.exception("CloudPayments API error during subscription checkout")
-            return CheckoutResult(success=False, error=str(e))
+                resp.raise_for_status()
+                result = resp.json()
+        except (httpx2.HTTPError, ValueError) as e:
+            logger.exception(f"CloudPayments token charge outcome unknown for order {order_id}")
+            return ChargeResult(ChargeOutcome.UNKNOWN, error=str(e))
 
-    async def find_subscription_id(self, account_id: str) -> str | None:
-        try:
-            result = await self._post("/subscriptions/find", {"accountId": account_id})
-        except httpx2.HTTPError as e:
-            logger.warning(f"CloudPayments /subscriptions/find failed for account_id={account_id}: {e}")
-            return None
-        if not result.get("Success"):
-            return None
-        model = result.get("Model")
-        if isinstance(model, list) and model:
-            return model[0].get("Id")
-        if isinstance(model, dict):
-            return model.get("Id")
-        return None
+        model = result.get("Model") or {}
+        transaction_id = str(model["TransactionId"]) if model.get("TransactionId") else None
+        status = model.get("Status")
 
-    async def cancel_subscription(self, subscription_id: str) -> bool:
-        try:
-            result = await self._post("/subscriptions/cancel", {"Id": subscription_id})
-        except httpx2.HTTPError as e:
-            logger.warning(f"CloudPayments /subscriptions/cancel failed for id={subscription_id}: {e}")
-            return False
-        return bool(result.get("Success"))
+        if status == _CloudPaymentsStatus.COMPLETED:
+            return ChargeResult(ChargeOutcome.APPROVED, provider_transaction_id=transaction_id)
+
+        if status == _CloudPaymentsStatus.DECLINED:
+            reason = model.get("CardHolderMessage") or result.get("Message") or "declined"
+            logger.warning(f"CloudPayments token charge declined for order {order_id}: {reason}")
+            return ChargeResult(ChargeOutcome.DECLINED, provider_transaction_id=transaction_id, error=str(reason))
+
+        reason = result.get("Message") or f"Status={status}"
+        logger.error(f"CloudPayments token charge for order {order_id} is not a settled outcome: {reason}")
+        return ChargeResult(ChargeOutcome.UNKNOWN, provider_transaction_id=transaction_id, error=str(reason))
 
     async def get_status(self, transaction_id: str) -> WebhookEvent | None:
         try:

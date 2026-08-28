@@ -1,9 +1,11 @@
 import uuid
 from datetime import timedelta
 
+from tests.services.test_partner import _add_payment, _make_workspace
+
 from src.config import CONFIG
 from src.enums.common import CurrencyEnum, WorkspaceRoleEnum
-from src.enums.partner import PartnerStatementStatusEnum
+from src.enums.partner import PartnerStatementStatusEnum, PartnerTierEnum
 from src.models.partner import PartnerStatement
 from src.utils.time_utils import utcnow
 
@@ -13,6 +15,22 @@ async def test_partner_stats_ok_for_admin(test_client, auth_headers):
     assert response.status_code == 200
     body = response.json()
     assert "referral_code" in body and "accrued" in body and "statements" in body
+
+
+async def test_partner_stats_returns_the_referred_customers_money(test_client, auth_headers, db_session, test_user):
+    client = await _make_workspace(
+        db_session,
+        "RouteCo",
+        partner_id=test_user.workspace_id,
+        created_at=utcnow() - timedelta(days=200),
+    )
+    await _add_payment(db_session, client.id, 300_000_00, paid_at=utcnow())
+    await db_session.commit()
+
+    body = (await test_client.get("/partner/stats", headers=auth_headers)).json()
+
+    assert body["accrued"][0]["active_mrr"] > 0
+    assert body["accrued"][0]["customers"]
 
 
 async def test_partner_stats_forbidden_for_member(test_client, create_auth_headers):
@@ -33,7 +51,7 @@ async def test_pay_statement_internal(test_client, db_session, test_user):
         period_start=now - timedelta(days=40),
         period_end=now - timedelta(days=10),
         currency=CurrencyEnum.RUB,
-        tier="consultant",
+        tier=PartnerTierEnum.CONSULTANT,
         gross_commission=50_000,
         line_items=[],
         status=PartnerStatementStatusEnum.CONFIRMED,
@@ -59,7 +77,7 @@ async def test_pay_statement_twice_conflicts(test_client, db_session, test_user)
         period_start=now - timedelta(days=40),
         period_end=now - timedelta(days=10),
         currency=CurrencyEnum.RUB,
-        tier="consultant",
+        tier=PartnerTierEnum.CONSULTANT,
         gross_commission=50_000,
         line_items=[],
         status=PartnerStatementStatusEnum.CONFIRMED,
@@ -83,7 +101,7 @@ async def test_pay_statement_over_gross_rejected(test_client, db_session, test_u
         period_start=now - timedelta(days=40),
         period_end=now - timedelta(days=10),
         currency=CurrencyEnum.RUB,
-        tier="consultant",
+        tier=PartnerTierEnum.CONSULTANT,
         gross_commission=20_000,
         line_items=[],
         status=PartnerStatementStatusEnum.CONFIRMED,

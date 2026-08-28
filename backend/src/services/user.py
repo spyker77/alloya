@@ -31,6 +31,7 @@ from src.services.compliance import (
     purge_workspace_external_data,
 )
 from src.services.consent import CURRENT_CONSENT_VERSION
+from src.services.partner import start_starter_bonus_window
 from src.services.phone_number import PhoneNumberService
 from src.utils.db_utils import paginate
 from src.utils.time_utils import utcnow
@@ -97,6 +98,7 @@ class UserService:
             billing_anchor_day=now.day,
             billing_interval=BillingIntervalEnum.MONTHLY,
             current_period_start=now,
+            usage_cycle_start=now,
         )
         self.db.add(subscription)
         await self.db.flush()
@@ -142,6 +144,8 @@ class UserService:
             logger.info(f"User registering with invite {invite_code} for workspace {workspace_id}")
         else:
             partner_id = await self._resolve_referral(referral_code) if referral_code else None
+            if partner_id is not None:
+                await start_starter_bonus_window(self.db, partner_id)
             workspace = Workspace(
                 name=f"{email.split('@')[0]}'s Workspace",
                 slug=self._generate_workspace_slug(email),

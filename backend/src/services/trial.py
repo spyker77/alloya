@@ -7,7 +7,7 @@ from sqlalchemy.orm import selectinload
 from src.enums.billing import SubscriptionStatusEnum
 from src.infrastructure.db import db_context
 from src.models.billing import Subscription
-from src.services.billing import get_period_usage_seconds
+from src.services.billing import get_cycle_usage_seconds
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ async def get_trial_summary(workspace_id: UUID) -> dict | None:
             "at_cap": True,
         }
 
-    used_seconds = await get_period_usage_seconds(sub)
+    used_seconds = await get_cycle_usage_seconds(sub)
     included_seconds = plan.included_minutes * 60
     used_minutes = (used_seconds + 59) // 60
     remaining_minutes = max(0, plan.included_minutes - used_minutes)
