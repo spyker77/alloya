@@ -49,6 +49,7 @@ dependencies = [
     "livekit==1.1.14",
     "openpyxl==3.1.5",
     "python-docx==1.2.0",
+    "onnxruntime==1.29.0",
 ]
 
 [dependency-groups]
@@ -106,6 +107,8 @@ markers = [
     "acksilent: e2e subset where the provider ACKS the turn then dies, to prove an ack buys it no immunity — the ladder still recovers; run via `make e2e-acksilent`",
     "playback: e2e subset where the provider answers with a LONG clip, to prove the silence ladder measures what the caller HEARD rather than what we sent; run via `make e2e-playback`",
     "liveevents: e2e subset watching the DASHBOARD live socket during a real inbound call, to prove Мониторинг is fed the frames its store reads; run via `make e2e-live`",
+    "manualturn: e2e subset publishing REAL caller audio into the room so the bridge APM, our endpointer and the commit actually run — the only suite that exercises the shipped VAD engine end to end; run via `make e2e-manualturn`",
+    "manualhandoff: e2e subset driving a REAL-audio caller turn through the classifier into a team handoff, the only suite that proves routing survives on the shipped VAD engine; run via `make e2e-manualhandoff`",
 ]
 addopts = [
     "-n=auto",

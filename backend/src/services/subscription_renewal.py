@@ -33,7 +33,15 @@ from src.services.renewal_settlement import (
 )
 from src.services.subscription_cancel import cancel_subscription
 from src.services.subscription_period import renewal_window_opens_at
-from src.services.subscription_state import RETRY_DELAYS_DAYS, hold_until, schedule_dunning_retry, transition
+from src.services.subscription_state import (
+    RETRY_DELAYS_DAYS,
+    dunning_exhausted,
+    hold_until,
+    note_unpaid_invoice,
+    schedule_dunning_retry,
+    schedule_provider_retry,
+    transition,
+)
 from src.services.workspace import get_workspace_owner
 from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
@@ -77,11 +85,11 @@ async def _walk_retry_ladder(
     if schedule_dunning_retry(subscription):
         logger.warning(
             f"Renewal for subscription {subscription.id} failed "
-            f"(attempt {subscription.retry_count}/{len(RETRY_DELAYS_DAYS)}): {reason}"
+            f"(attempt {subscription.dunning_attempts}/{len(RETRY_DELAYS_DAYS)}): {reason}"
         )
         return SubscriptionStatusEnum.PAST_DUE, []
     released = await cancel_subscription(db, subscription, f"renewal exhausted retries: {reason}")
-    logger.warning(f"Subscription {subscription.id} auto-cancelled after {subscription.retry_count} attempts")
+    logger.warning(f"Subscription {subscription.id} auto-cancelled after {subscription.dunning_attempts} attempts")
     return SubscriptionStatusEnum.CANCELLED, released
 
 
@@ -94,6 +102,16 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
         if subscription is None:
             logger.warning(f"Subscription {sub_id} not found for wire renewal")
             return {"status": "not_found"}
+
+        if dunning_exhausted(subscription):
+            released = await cancel_subscription(db, subscription, "wire renewal: invoices went unpaid")
+            workspace_id = subscription.workspace_id
+            await db.commit()
+            await publish_phone_statuses(workspace_id, released)
+            logger.warning(
+                f"Wire renewal {sub_id} auto-cancelled after {subscription.dunning_attempts} unpaid invoices"
+            )
+            return {"status": "cancelled", "reason": "unpaid_invoices"}
 
         plan = subscription.plan
         base_price = renewal_price(subscription)
@@ -163,23 +181,23 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
             )
             pdf_url = (new_payment.provider_data or {}).get("pdf_url")
     except ValueError as e:
-        wire_auto_cancelled = False
         async with db_context() as db:
             subscription = (
                 await lock_and_refresh(db, select(Subscription).where(Subscription.id == sub_id))
             ).scalar_one()
-            released: list[PhoneNumber] = []
-            if schedule_dunning_retry(subscription):
+            if schedule_provider_retry(subscription):
                 logger.warning(
-                    f"Wire renewal {sub_id} failed (attempt {subscription.retry_count}/{len(RETRY_DELAYS_DAYS)}): {e}"
+                    f"Wire renewal {sub_id}: the bank API refused the invoice "
+                    f"(attempt {subscription.retry_count}/{len(RETRY_DELAYS_DAYS)}): {e}"
                 )
             else:
-                wire_auto_cancelled = True
-                released = await cancel_subscription(db, subscription, "wire renewal exhausted retries")
-                logger.warning(f"Wire renewal {sub_id} auto-cancelled after {subscription.retry_count} attempts")
+                transition(subscription, SubscriptionStatusEnum.PAST_DUE, "wire renewal: bank API kept failing")
+                hold_until(subscription, utcnow() + timedelta(days=WIRE_RENEWAL_GRACE_DAYS))
+                logger.error(
+                    f"Wire renewal {sub_id}: the bank API failed {subscription.retry_count} times in a row — "
+                    f"no invoice ever reached the customer, holding PAST_DUE for ops instead of cancelling"
+                )
             await db.commit()
-        if wire_auto_cancelled:
-            await publish_phone_statuses(workspace_id, released)
         return {"status": "failed", "reason": "t_api_error", "error": str(e)}
 
     if invoice_number is None:
@@ -188,8 +206,7 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
 
     async with db_context() as db:
         subscription = (await lock_and_refresh(db, select(Subscription).where(Subscription.id == sub_id))).scalar_one()
-        subscription.retry_count = 0
-        hold_until(subscription, utcnow() + timedelta(days=WIRE_RENEWAL_GRACE_DAYS))
+        note_unpaid_invoice(subscription, timedelta(days=WIRE_RENEWAL_GRACE_DAYS))
         grace_until = subscription.next_retry_at
         await db.commit()
 

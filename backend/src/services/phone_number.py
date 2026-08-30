@@ -524,6 +524,7 @@ class PhoneNumberService:
             friendly_name=data.friendly_name,
             capabilities={"voice": True, "sms": False},
             marketed_number=data.marketed_number,
+            number_code=data.number_code,
         )
 
     async def _attach_and_bill_rented_number(

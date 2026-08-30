@@ -1,8 +1,11 @@
+import math
+import struct
+
 import numpy as np
 
 from src.handlers.call_helpers import audio_denoise
 from src.handlers.call_helpers.audio_denoise import NoiseSuppressor, build_noise_suppressor
-from src.handlers.call_helpers.constants import NoiseSuppressionConstants
+from src.handlers.call_helpers.constants import AUDIO, NoiseSuppressionConstants
 
 RATE8 = 8000
 FRAME_SAMPLES = 160  # 20 ms @8k
@@ -113,3 +116,44 @@ def test_build_creates_suppressor(monkeypatch):
 def test_build_clamps_out_of_range_level_instead_of_crashing(monkeypatch):
     monkeypatch.setattr(audio_denoise, "NOISE_SUPPRESSION", NoiseSuppressionConstants(LEVEL=99, AUTO_GAIN_DBFS=-5))
     assert isinstance(build_noise_suppressor(), NoiseSuppressor)
+
+
+def test_the_suppressor_reports_one_speech_verdict_per_apm_chunk():
+    suppressor = build_noise_suppressor()
+
+    frame_20ms = b"\x00\x00" * int(AUDIO.SAMPLE_RATE * 20 / 1000)
+    out, voiced = suppressor.process_with_voice(frame_20ms)
+
+    assert len(out) == len(frame_20ms)  # length-preserving: call.py's frame timing depends on it
+    assert len(voiced) == 2
+    assert all(isinstance(v, bool) for v in voiced)
+
+
+def test_the_speech_verdict_carries_information_rather_than_a_constant():
+    suppressor = build_noise_suppressor()
+    speech = bytearray()
+    for i in range(int(AUDIO.SAMPLE_RATE * 0.6)):
+        t = i / AUDIO.SAMPLE_RATE
+        envelope = 0.5 * (1 + math.sin(2 * math.pi * 5 * t))
+        sample = 6000 * envelope * (math.sin(2 * math.pi * 120 * t) + 0.6 * math.sin(2 * math.pi * 700 * t)) / 2
+        speech += struct.pack("<h", max(-32768, min(32767, int(sample))))
+
+    frame_bytes = int(AUDIO.SAMPLE_RATE * 20 / 1000) * 2
+    voiced_on_speech = []
+    for start in range(0, len(speech) - frame_bytes + 1, frame_bytes):
+        voiced_on_speech += suppressor.process_with_voice(bytes(speech[start : start + frame_bytes]))[1]
+
+    silent = build_noise_suppressor()
+    voiced_on_silence = []
+    for _ in range(len(voiced_on_speech) // 2):
+        voiced_on_silence += silent.process_with_voice(b"\x00\x00" * (frame_bytes // 2))[1]
+
+    assert any(voiced_on_speech)
+    assert not any(voiced_on_silence)
+
+
+def test_process_is_unchanged_for_the_server_vad_path():
+    plain, with_voice = build_noise_suppressor(), build_noise_suppressor()
+    frame = b"\x11\x00" * int(AUDIO.SAMPLE_RATE * 20 / 1000)
+
+    assert plain.process(frame) == with_voice.process_with_voice(frame)[0]

@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 
 import httpx2
@@ -134,6 +134,17 @@ def calls_with_caller_speech():
 
 
 @pytest.fixture
+def provider_instructions():
+    async def _fetch() -> list[str]:
+        async with httpx2.AsyncClient(timeout=10.0) as client:
+            resp = await client.get("http://fake-yandex:9102/instructions")
+            resp.raise_for_status()
+            return resp.json()["instructions"]
+
+    return _fetch
+
+
+@pytest.fixture
 def workspace_messages():
     async def _fetch(workspace_id) -> list[str]:
         # ALL messages (incl. the SYSTEM handoff line), read through the real engine.
@@ -240,15 +251,30 @@ async def caller_rooms() -> set[str]:
 
 @pytest.fixture
 def dial_and_await_room(dial_loopback):
+    async def established(candidates: set[str]) -> str:
+        for name in sorted(candidates):
+            if "alloya-bridge" in await room_participants(name):
+                return name
+        return ""
+
     async def _dial(room: str = "e2e-caller", to: str = CALLED, timeout: float = 25.0) -> str:
         before = await caller_rooms()
-        await dial_loopback(room=room, to=to)
         deadline = asyncio.get_running_loop().time() + timeout
-        while asyncio.get_running_loop().time() < deadline:
-            opened = await caller_rooms() - before
-            if opened:
-                return sorted(opened)[0]
-            await asyncio.sleep(0.5)
+        for _ in range(2):
+            await dial_loopback(room=room, to=to)
+            while asyncio.get_running_loop().time() < deadline:
+                opened = await caller_rooms() - before
+                winner = await established(opened)
+                if winner:
+                    for stray in opened - {winner}:
+                        with suppress(Exception):
+                            lk = livekit_api()
+                            await lk.room.delete_room(api.DeleteRoomRequest(room=stray))
+                            await lk.aclose()
+                    return winner
+                await asyncio.sleep(0.5)
+            before = await caller_rooms()
+            deadline = asyncio.get_running_loop().time() + 10.0
         return ""
 
     return _dial

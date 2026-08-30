@@ -4,7 +4,7 @@
 	import { localizeHref } from '$lib/i18n/runtime';
 	import { page } from '$app/state';
 	import { cn } from '$lib/utils';
-	import { ArrowRight, CircleCheck, Shield, Server, Timer, Gift } from 'lucide-svelte';
+	import { ArrowRight, CircleCheck, Shield, Server, Sparkles, Gift } from 'lucide-svelte';
 	import { LEGAL } from '$lib/legal';
 	import { BRAND } from '$lib/identity';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
@@ -144,7 +144,7 @@
 	items={[
 		{ icon: Shield, label: m.website_trust_152fz() },
 		{ icon: Server, label: m.website_trust_ruhosted() },
-		{ icon: Timer, label: m.website_trust_latency() },
+		{ icon: Sparkles, label: m.website_trust_yandexai() },
 		{ icon: Gift, label: m.website_trust_zerosetup(), iconClass: 'text-accent/70' }
 	]}
 />

@@ -509,6 +509,7 @@ async def _bridge(
                 system_message=instructions,
                 tools=caller_tools,
                 turn_detection=turn_detection,
+                arm_turn_detection=True,
                 audio_format=BROWSER_AUDIO_FORMAT,
             )
         )
@@ -887,6 +888,7 @@ async def _smoke(eagerness: str) -> int:
                     system_message=DIRECTOR_PREAMBLE,
                     tools=[HANG_UP_TOOL],
                     turn_detection=td,
+                    arm_turn_detection=True,
                     audio_format=BROWSER_AUDIO_FORMAT,
                 )
             )

@@ -1,4 +1,5 @@
 import asyncio
+import contextvars
 import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -98,13 +99,17 @@ def _raw(event: tuple, chunk: str) -> dict | None:
     return None
 
 
+_DRIVE_RUN: contextvars.ContextVar[object | None] = contextvars.ContextVar("cp_drive_run", default=None)
+
+
 class _SwallowedErrors(logging.Handler):
-    def __init__(self) -> None:
+    def __init__(self, run: object) -> None:
         super().__init__(level=logging.ERROR)
         self.records: list[logging.LogRecord] = []
+        self._run = run
 
     def emit(self, record: logging.LogRecord) -> None:
-        if record.exc_info:
+        if record.exc_info and _DRIVE_RUN.get() is self._run:
             self.records.append(record)
 
 
@@ -135,7 +140,9 @@ async def _drive(leg: str, events: list[tuple]) -> None:
     tape = _Tape([raw for e in events if (raw := _raw(e, chunk)) is not None])
     h.provider_ws = tape
 
-    catcher = _SwallowedErrors()
+    run = object()
+    _DRIVE_RUN.set(run)
+    catcher = _SwallowedErrors(run)
     logging.getLogger().addHandler(catcher)
     try:
         iterator = tape.__aiter__()
@@ -272,3 +279,37 @@ async def test_a_failed_synthesis_is_never_metered(monkeypatch):
 
     assert spoken is False
     recorded.assert_not_awaited()
+
+
+async def test_a_leaked_task_from_another_test_cannot_fail_this_ones_swallowed_error_check():
+    stray = logging.getLogger("src.handlers.stray")
+    release = asyncio.Event()
+
+    async def leaked_before_this_run_started():
+        await release.wait()
+        try:
+            raise RuntimeError("left over from a previous test")
+        except RuntimeError:
+            stray.exception("swallowed elsewhere")
+
+    leaked = asyncio.create_task(leaked_before_this_run_started())
+
+    run = object()
+    _DRIVE_RUN.set(run)
+    catcher = _SwallowedErrors(run)
+    logging.getLogger().addHandler(catcher)
+    try:
+
+        async def raised_inside_this_run():
+            try:
+                raise RuntimeError("ours")
+            except RuntimeError:
+                stray.exception("swallowed here")
+
+        await asyncio.create_task(raised_inside_this_run())
+        release.set()
+        await leaked
+    finally:
+        logging.getLogger().removeHandler(catcher)
+
+    assert [r.getMessage() for r in catcher.records] == ["swallowed here"]

@@ -1,18 +1,36 @@
 import asyncio
 import socket
+from itertools import pairwise
 
 import orjson
 import pytest
 import websockets
 from tests.e2e.fake_yandex import (
     ANSWER,
+    ANSWER_CHUNKS,
     DEFAULT_CALLER_SCRIPT,
+    FOLLOWUP_ANSWER_CHUNKS,
     GREETING,
     WAITING_FOLLOWUP,
     FakeYandexRealtime,
     ScriptedToolCall,
     parse_tool_calls,
 )
+
+from src.handlers.call_helpers.messages import revises_transcript
+
+
+def test_no_two_consecutive_answers_look_like_a_revision_of_each_other():
+    answers = ["".join(chunks) for chunks in (ANSWER_CHUNKS, *FOLLOWUP_ANSWER_CHUNKS)]
+
+    revising = [
+        (before, after)
+        for before, after in pairwise(answers)
+        if revises_transcript(before, after) or revises_transcript(after, before)
+    ]
+
+    assert revising == []
+
 
 BOOK_CALL = ScriptedToolCall("mcp_deadbeef_create_booking", {"name": "Иван", "guests": 2})
 

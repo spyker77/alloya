@@ -65,6 +65,7 @@ async def _seed_workspace_with_billing(db: AsyncSession) -> Workspace:
             billing_anchor_day=1,
             billing_interval=BillingIntervalEnum.MONTHLY,
             current_period_start=utcnow(),
+            usage_cycle_start=utcnow(),
             credit_balance=0,
         )
     )

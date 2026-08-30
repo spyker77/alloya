@@ -30,6 +30,8 @@ class PartnerStatementOut(BaseModel):
     currency: str
     tier: PartnerTierEnum
     gross_commission: int  # minor units
+    carry_in_minor: int  # negative balance brought forward from earlier periods
+    payable_minor: int  # what we actually owe this period after the carry
     status: str
     paid_at: datetime | None
     paid_amount: int | None

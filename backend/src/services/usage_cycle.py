@@ -12,7 +12,7 @@ def cycle_start_for(subscription: Subscription, now: datetime) -> datetime:
     paid_until = subscription.current_period_end
     months = (now.year - anchor.year) * 12 + now.month - anchor.month
     while months > 0:
-        candidate = add_months(anchor.day, anchor, months)
+        candidate = add_months(subscription.billing_anchor_day, anchor, months)
         if candidate <= now and (paid_until is None or candidate < paid_until):
             return candidate
         months -= 1
@@ -21,7 +21,7 @@ def cycle_start_for(subscription: Subscription, now: datetime) -> datetime:
 
 def cycle_end_for(subscription: Subscription, now: datetime) -> datetime:
     start = cycle_start_for(subscription, now)
-    return add_months(subscription.usage_cycle_start.day, start, 1)
+    return add_months(subscription.billing_anchor_day, start, 1)
 
 
 def is_stale(subscription: Subscription, now: datetime) -> bool:
@@ -38,9 +38,13 @@ def debit_minor(subscription: Subscription, now: datetime) -> int:
     return 0 if is_stale(subscription, now) else subscription.cycle_debit_minor
 
 
-def start_usage_cycle(subscription: Subscription, at: datetime) -> None:
+def restart_bundle_cycle(subscription: Subscription, at: datetime) -> None:
     subscription.usage_cycle_start = at
     subscription.cycle_bundle_seconds_used = 0
+
+
+def start_usage_cycle(subscription: Subscription, at: datetime) -> None:
+    restart_bundle_cycle(subscription, at)
     subscription.cycle_debit_minor = 0
 
 

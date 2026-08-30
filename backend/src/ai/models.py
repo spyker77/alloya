@@ -154,23 +154,18 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
 
 DEFAULT_CHAT_MODEL = "gpt-5.6-sol"
 DEFAULT_AGENT_MODEL = "aliceai-llm-flash"
+DEFAULT_TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe"
 STREAMING_STT_MODEL = "speechkit-stt-streaming"
 SYNTHESIS_MODEL = "speechkit-tts-v3"
 # SpeechKit v3 bills per request and starts a new one every 250 characters, so a
 # one-word line costs the same as a 250-character one.
 SYNTHESIS_CHARS_PER_REQUEST = 250
-DEFAULT_REALTIME_MODEL = "speech-realtime-260528"
-DEFAULT_TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe"
 
 REALTIME_TO_CHAT_MODEL: dict[str, str] = {
     "gpt-realtime-2.1": "gpt-5.6-sol",
     "speech-realtime-260528": "aliceai-llm-flash",
     "speech-realtime-deepseek-v4-flash": "aliceai-llm-flash",
 }
-
-
-def get_chat_model(realtime_model: str) -> str:
-    return REALTIME_TO_CHAT_MODEL.get(realtime_model, realtime_model)
 
 
 def synthesis_requests(text: str) -> int:
@@ -186,3 +181,8 @@ def price_usage(model_id: str, units: dict[Unit, float]) -> float:
 
 def serialize_units(units: dict[Unit, float]) -> dict[str, float]:
     return {unit.value: qty for unit, qty in units.items() if qty}
+
+
+def voices_for(model: str) -> tuple[str, ...]:
+    spec = MODEL_REGISTRY.get(model)
+    return spec.voices if spec else ()

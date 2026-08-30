@@ -25,6 +25,7 @@ def retime_period(
     subscription.current_period_end = period_end
     subscription.billing_interval = interval
     subscription.retry_count = 0
+    subscription.dunning_attempts = 0
     hold_until(subscription, None)
     logger.info(f"Subscription {subscription.id} period {starts_at.isoformat()} -> {period_end.isoformat()}")
     return starts_at, period_end

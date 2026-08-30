@@ -58,8 +58,8 @@ class ExolveRentalManager:
                 RentalCategory(
                     name=f"{type_id}:{category_id}",  # encodes type+category for attach()
                     title=f"{raw.get('type_name') or ''} {raw.get('category_name') or ''}".strip(),
-                    monthly_fee_minor=0,
-                    setup_fee_minor=0,
+                    monthly_fee_minor=None,
+                    setup_fee_minor=None,
                 )
             )
         return RentalCatalog(country_code=country_code, categories=categories)
@@ -75,8 +75,8 @@ class ExolveRentalManager:
                 RentalRegion(
                     region_id=str(region_id),
                     name=raw.get("description") or raw.get("region_name") or "",
-                    monthly_fee_minor=0,
-                    setup_fee_minor=0,
+                    monthly_fee_minor=None,
+                    setup_fee_minor=None,
                 )
             )
         return regions

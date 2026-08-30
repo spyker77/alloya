@@ -21,6 +21,7 @@ class PartnerStatement(AbstractBase):
     currency: Mapped[CurrencyEnum] = mapped_column(Enum(CurrencyEnum, native_enum=False, length=64), nullable=False)
     tier: Mapped[PartnerTierEnum] = mapped_column(Enum(PartnerTierEnum, native_enum=False, length=32), nullable=False)
     gross_commission: Mapped[int] = mapped_column(Integer, nullable=False)  # minor units
+    carry_in_minor: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)
     line_items: Mapped[list[dict]] = mapped_column(JSONB(none_as_null=True), nullable=False, default=list)
     status: Mapped[PartnerStatementStatusEnum] = mapped_column(
         Enum(PartnerStatementStatusEnum, native_enum=False, length=32),
@@ -38,3 +39,11 @@ class PartnerStatement(AbstractBase):
         nullable=False,
         index=True,
     )
+
+
+def payable_minor(statement: PartnerStatement) -> int:
+    return max(0, statement.gross_commission + statement.carry_in_minor)
+
+
+def carry_out_minor(statement: PartnerStatement) -> int:
+    return min(0, statement.gross_commission + statement.carry_in_minor)

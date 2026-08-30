@@ -124,6 +124,12 @@ class ByocForwardingCreate(BaseModel):
         description="Категория приёмника из каталога (по умолчанию мобильный — самый дешёвый)",
     )
     region_id: str = Field(..., min_length=1, max_length=32, description="ID региона из каталога")
+    number_code: str | None = Field(
+        None,
+        min_length=1,
+        max_length=32,
+        description="Конкретный номер-приёмник из /rental/numbers — тогда счёт совпадает с показанной ценой",
+    )
     friendly_name: str | None = Field(None, max_length=255)
     assistant_id: UUID | None = Field(None, description="Ассистент для входящих звонков")
 
@@ -131,16 +137,16 @@ class ByocForwardingCreate(BaseModel):
 class RentalCategorySchema(BaseModel):
     name: str
     title: str
-    monthly_fee_minor: int
-    setup_fee_minor: int
+    monthly_fee_minor: int | None
+    setup_fee_minor: int | None
     requires_regulation: bool
 
 
 class RentalRegionSchema(BaseModel):
     region_id: str
     name: str
-    monthly_fee_minor: int
-    setup_fee_minor: int
+    monthly_fee_minor: int | None
+    setup_fee_minor: int | None
 
 
 class RentalCatalogResponse(BaseModel):

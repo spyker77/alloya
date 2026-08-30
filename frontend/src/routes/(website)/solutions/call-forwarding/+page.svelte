@@ -5,7 +5,7 @@
 	import { page } from '$app/state';
 	import { buildFaqJsonLd, buildHowToJsonLd } from '$lib/seo';
 	import { createCopyFeedback } from '$lib/utils/copy-feedback.svelte';
-	import { Check, Copy, Gift, Hash, PhoneCall, PhoneForwarded, Server, Shield, Timer } from 'lucide-svelte';
+	import { Check, Copy, Gift, Hash, PhoneCall, PhoneForwarded, Server, Shield, Sparkles } from 'lucide-svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
 	import Section from '$lib/components/website/Section.svelte';
@@ -82,7 +82,7 @@
 	items={[
 		{ icon: Shield, label: m.website_trust_152fz() },
 		{ icon: Server, label: m.website_trust_ruhosted() },
-		{ icon: Timer, label: m.website_trust_latency() },
+		{ icon: Sparkles, label: m.website_trust_yandexai() },
 		{ icon: Gift, label: m.website_trust_zerosetup(), iconClass: 'text-accent/70' }
 	]}
 />

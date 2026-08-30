@@ -10,7 +10,7 @@ import orjson
 import pytest
 from tests.handlers._factories import make_call_handler, make_web_handler
 
-from src.enums.assistant import OpenAIVoiceEnum
+from src.enums.assistant import YandexVoiceEnum
 from src.enums.telephony import CallDirectionEnum, MessageKindEnum
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.clock import ConversationClock
@@ -41,7 +41,7 @@ def _cfg(name: str, assistant_id, team_id, teammates=()) -> AssistantConfig:
         name=name,
         system_prompt=f"Ты — {name}.",
         raw_system_prompt=f"Ты — {name}.",
-        voice=OpenAIVoiceEnum.ALLOY,
+        voice=YandexVoiceEnum.MARINA,
         teammates=list(teammates),
     )
 

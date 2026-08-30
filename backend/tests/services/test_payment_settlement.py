@@ -13,7 +13,7 @@ from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.payments.base import WebhookEvent, WebhookEventType
 from src.infrastructure.payments.bepaid import BePaidProvider
 from src.infrastructure.payments.cloudpayments import CloudPaymentsProvider
-from src.models.billing import Subscription
+from src.models.billing import PaymentRefund, Subscription
 from src.services.payment import PaymentService
 from src.utils.time_utils import utcnow
 
@@ -107,6 +107,9 @@ async def test_webhook_wire_succeeded_but_bank_reports_failed_is_not_credited(
     )
 
     class _BankReportsFailed:
+        def polls_channel(self, channel):
+            return True
+
         async def get_sbp_status(self, qrc_id):
             return None
 
@@ -619,3 +622,28 @@ async def test_a_refund_finds_its_payment_though_the_transaction_ids_never_match
 
     await db_session.refresh(payment)
     assert payment.refunded_amount == 990_000
+
+
+async def test_a_refund_recorded_before_the_ledger_migration_is_not_applied_twice(
+    db_session,
+    create_payment,
+    create_subscription,
+):
+    sub = await create_subscription(credit_balance=100_000)
+    payment = await create_payment(
+        provider_transaction_id="txn-legacy-refund",
+        amount=100_000,
+        plan_id=None,
+        status=PaymentStatusEnum.SUCCEEDED,
+        refunded_amount=40_000,
+    )
+    db_session.add(PaymentRefund(payment_id=payment.id, amount_minor=40_000, provider_refund_id="refund-legacy-1"))
+    await db_session.commit()
+
+    service = PaymentService(db_session)
+    await service._apply_refund(payment, 40_000, "refund-legacy-1")
+
+    await db_session.refresh(payment)
+    await db_session.refresh(sub)
+    assert payment.refunded_amount == 40_000
+    assert sub.credit_balance == 100_000

@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
+from src.ai.models import voices_for
+from src.config import CONFIG
 from src.enums.assistant import (
     VOICE_AMPLUA_COMPATIBILITY,
     AgentRoleEnum,
@@ -39,6 +41,13 @@ def validate_forward_number(enabled_builtin_tools: list[BuiltinToolEnum], forwar
             "Укажите номер для перевода — без него нельзя включить перевод на человека. "
             "Иначе ассистент объявит перевод, который не сможет выполнить."
         )
+
+
+def validate_voice_serves_the_deployed_model(voice: VoiceEnum | str) -> None:
+    served = voices_for(CONFIG.REALTIME_MODEL)
+    if not served or str(voice) in served:
+        return
+    raise ValueError(f"Голос «{voice}» недоступен для текущей модели. Доступные голоса: {', '.join(sorted(served))}.")
 
 
 def validate_voice_amplua(voice: VoiceEnum | str, amplua: YandexAmpluaEnum | str) -> None:
@@ -131,6 +140,7 @@ class AssistantCreate(BaseModel):
 
     @model_validator(mode="after")
     def require_voice_amplua_compatible(self) -> Self:
+        validate_voice_serves_the_deployed_model(self.voice)
         validate_voice_amplua(self.voice, self.amplua)
         return self
 

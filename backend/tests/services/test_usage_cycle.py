@@ -11,8 +11,10 @@ from src.services.usage_cycle import (
     cycle_end_for,
     cycle_start_for,
     debit_minor,
+    restart_bundle_cycle,
     roll_usage_cycle,
 )
+from src.utils.billing_dates import add_months
 
 ANCHOR = 15
 START = datetime(2027, 3, 15, tzinfo=UTC)
@@ -128,14 +130,18 @@ def test_the_cycle_never_starts_before_its_own_anchor(anchor_day, cycle_day, off
 
 
 @pytest.mark.parametrize("new_anchor", [1, 15, 28])
-def test_rebilling_on_a_new_anchor_day_does_not_truncate_the_running_cycle(new_anchor):
+def test_a_moved_anchor_takes_effect_only_through_an_explicit_restart(new_anchor):
     subscription = _sub(BillingIntervalEnum.YEARLY)
     subscription.usage_cycle_start = datetime(2026, 1, 31, tzinfo=UTC)
     subscription.billing_anchor_day = new_anchor
+    subscription.cycle_debit_minor = 42_000
     now = datetime(2026, 2, 1, tzinfo=UTC)
 
-    assert cycle_start_for(subscription, now) == subscription.usage_cycle_start
-    assert cycle_end_for(subscription, now) == datetime(2026, 2, 28, tzinfo=UTC)
+    restart_bundle_cycle(subscription, now)
+
+    assert cycle_start_for(subscription, now) == now
+    assert cycle_end_for(subscription, now) == add_months(new_anchor, now, 1)
+    assert subscription.cycle_debit_minor == 42_000
 
 
 def test_a_trial_bundle_is_one_shot_and_never_refills():
@@ -163,3 +169,34 @@ def test_a_cycle_never_starts_at_or_after_the_paid_period_ends(offset_days):
     start = cycle_start_for(subscription, START + timedelta(days=offset_days))
 
     assert start < subscription.current_period_end
+
+
+def _month_end_sub(anchor_day=31):
+    start = datetime(2027, 1, anchor_day, tzinfo=UTC)
+    return Subscription(
+        billing_anchor_day=anchor_day,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        current_period_start=start,
+        current_period_end=datetime(2029, 1, 1, tzinfo=UTC),
+        usage_cycle_start=start,
+        cycle_bundle_seconds_used=0,
+        cycle_debit_minor=0,
+    )
+
+
+def test_a_month_end_anchor_survives_february_instead_of_drifting_earlier_forever():
+    sub = _month_end_sub()
+
+    for month, day in [(2, 28), (3, 31), (4, 30), (5, 31), (6, 30), (7, 31)]:
+        roll_usage_cycle(sub, datetime(2027, month, day, 12, tzinfo=UTC))
+
+    assert sub.usage_cycle_start.day == 31
+
+
+def test_the_usage_cycle_never_resets_before_the_payment_it_is_paid_by():
+    sub = _month_end_sub()
+    roll_usage_cycle(sub, datetime(2027, 2, 28, 12, tzinfo=UTC))
+
+    march = cycle_start_for(sub, datetime(2027, 3, 31, 12, tzinfo=UTC))
+
+    assert march.day == 31

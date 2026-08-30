@@ -7,12 +7,11 @@ import time
 
 import websockets
 
-from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt, build_opening_directive
 from src.config import CONFIG
 from src.utils.time_utils import utcnow
 
-REALTIME_URL = f"{CONFIG.YANDEX_REALTIME_BASE_URL.rstrip('/')}/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{DEFAULT_REALTIME_MODEL}/latest"
+REALTIME_URL = f"{CONFIG.YANDEX_REALTIME_BASE_URL.rstrip('/')}/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{CONFIG.REALTIME_MODEL}/latest"
 REALTIME_HEADERS = {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
 GREETING_DEADLINE = 20.0
 PROBE_VOICE = "marina"

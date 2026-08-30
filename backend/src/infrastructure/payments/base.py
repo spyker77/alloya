@@ -189,10 +189,17 @@ class WireProvider(Protocol):
 
     async def get_sbp_status(self, qrc_id: str) -> WebhookEvent | None: ...
 
+    def polls_channel(self, channel: PaymentChannelEnum) -> bool: ...
+
     async def verify_webhook(self, body: bytes, headers: dict[str, str]) -> WebhookEvent | None: ...
 
 
 PaymentProvider = CardProvider | WireProvider
+
+
+def wire_channel(provider_data: dict[str, Any] | None) -> PaymentChannelEnum:
+    channel = (provider_data or {}).get("channel")
+    return PaymentChannelEnum(channel) if channel else PaymentChannelEnum.INVOICE
 
 
 async def poll_wire_payment(
@@ -201,7 +208,7 @@ async def poll_wire_payment(
     provider_data: dict[str, Any] | None,
 ) -> WebhookEvent | None:
     data = provider_data or {}
-    if data.get("channel") == PaymentChannelEnum.SBP_B2B:
+    if wire_channel(data) is PaymentChannelEnum.SBP_B2B:
         return await provider.get_sbp_status(str(data.get("qr_id") or provider_transaction_id))
     return await provider.get_invoice_status(str(data.get("document_id") or provider_transaction_id))
 

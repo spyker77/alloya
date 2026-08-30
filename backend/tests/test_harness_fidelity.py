@@ -48,16 +48,21 @@ PRODUCTION_LOADERS = {
 
 
 def manual_sources() -> list[Path]:
-    return sorted(p for p in MANUAL_DIR.glob("*.py") if not p.name.startswith("test_"))
+    return sorted(p for p in MANUAL_DIR.rglob("*.py") if not p.name.startswith("test_") and p.name != "__init__.py")
+
+
+def manual_modules() -> list[str]:
+    files = (p for p in MANUAL_DIR.rglob("*.py") if not p.name.startswith("test_") and p.name != "__init__.py")
+    return sorted(".".join(p.relative_to(MANUAL_DIR).with_suffix("").parts) for p in files)
 
 
 def called_name(node: ast.Call) -> str:
     return node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", "")
 
 
-@pytest.mark.parametrize("path", manual_sources(), ids=lambda p: p.name)
-def test_every_manual_harness_still_imports(path):
-    importlib.import_module(f"tests.manual.{path.stem}")
+@pytest.mark.parametrize("module", manual_modules())
+def test_every_manual_harness_still_imports(module):
+    importlib.import_module(f"tests.manual.{module}")
 
 
 def test_realtime_probes_send_the_assembled_prompt():

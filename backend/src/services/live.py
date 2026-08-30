@@ -71,10 +71,12 @@ class LiveConnectionManager:
     WHISPER_CHANNEL_PREFIX = "alloya:whisper:"
     WHISPER_DELIVERY_TIMEOUT = 10.0
     DASHBOARD_SEND_TIMEOUT = 5.0
+    SUBSCRIBE_CONFIRM_TIMEOUT = 10.0
 
     def __init__(self):
         self._sub_redis: Redis | None = None
         self._subscriber_task: asyncio.Task | None = None
+        self._subscribed = asyncio.Event()
 
         # workspace_id (str) -> list of WebSocket connections in this process.
         self.active_connections: dict[str, list[WebSocket]] = {}
@@ -91,7 +93,25 @@ class LiveConnectionManager:
             logger.warning(f"Initial Valkey ping failed ({e}); subscriber will reconnect lazily")
 
         self._subscriber_task = asyncio.create_task(self._subscriber_loop())
-        logger.info("Started Valkey Pub/Sub subscriber for live updates")
+        if await self.wait_until_subscribed(self.SUBSCRIBE_CONFIRM_TIMEOUT):
+            logger.info("Started Valkey Pub/Sub subscriber for live updates")
+        else:
+            logger.warning(
+                f"Pub/Sub subscription unconfirmed after {self.SUBSCRIBE_CONFIRM_TIMEOUT}s — "
+                f"messages published before it lands are dropped, the subscriber keeps retrying"
+            )
+
+    async def wait_until_subscribed(self, timeout: float) -> bool:
+        try:
+            async with asyncio.timeout(timeout):
+                await self._subscribed.wait()
+        except TimeoutError:
+            return False
+        return True
+
+    @property
+    def subscribed(self) -> bool:
+        return self._subscribed.is_set()
 
     async def stop(self) -> None:
         if self._subscriber_task:
@@ -122,8 +142,10 @@ class LiveConnectionManager:
                 pubsub = self._sub_redis.pubsub()
                 try:
                     await pubsub.psubscribe(f"{self.CHANNEL_PREFIX}*", f"{self.WHISPER_CHANNEL_PREFIX}*")
+                    self._subscribed.set()
                     await self._listen(pubsub)
                 finally:
+                    self._subscribed.clear()
                     with suppress(Exception):
                         await pubsub.aclose()
             except asyncio.CancelledError:

@@ -15,12 +15,12 @@ from src.ai.agents.callback_extract_agent import CallbackDeps, ExtractedCallback
 from src.ai.agents.control_agent import ControlAction, SideActionEnum
 from src.ai.agents.tool_intent_agent import ToolIntentDeps, read_tools_json, tool_intent_agent
 from src.ai.control import ControlOutcome, decide_action
+from src.ai.eou.detector import eou_available
 from src.ai.models import (
     DEFAULT_AGENT_MODEL,
-    DEFAULT_REALTIME_MODEL,
+    REALTIME_TO_CHAT_MODEL,
     SYNTHESIS_MODEL,
     Unit,
-    get_chat_model,
     synthesis_requests,
 )
 from src.ai.prompt_assembler import (
@@ -33,11 +33,31 @@ from src.ai.prompt_assembler import (
 )
 from src.ai.tool_call_parsing import contains_spoken_json_object, contains_tool_result_tag
 from src.config import CONFIG
+from src.enums.assistant import VadEngineEnum
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import SpeakerEnum, TurnPlacementEnum
+from src.handlers.call_helpers.caller_turn_engine import (
+    CallerIntent,
+    CallerResumedAfterCommit,
+    CallerTurnEngine,
+    CommitCallerTurn,
+    ForwardCallerAudio,
+    MarkSpeechStopped,
+    NotifyCallerSpeaking,
+    ReplyKindEnum,
+    RequestReply,
+    ScoreEndpoint,
+    StopSelfSpeech,
+)
+from src.handlers.call_helpers.caller_vad import VadEvent
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.compensation import CompensationEnum, record_compensation
-from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS, build_vad_config
+from src.handlers.call_helpers.constants import (
+    LIMITS,
+    TIMEOUTS,
+    manual_turns_enabled,
+)
+from src.handlers.call_helpers.endpointer import score_caller_window
 from src.handlers.call_helpers.messages import (
     MessageInput,
     caller_turn_placement,
@@ -46,6 +66,7 @@ from src.handlers.call_helpers.messages import (
     is_self_echo,
     revises_transcript,
 )
+from src.handlers.call_helpers.metrics import record_caller_resumed, record_caller_turn, record_endpoint_score
 from src.handlers.call_helpers.provider import (
     connect_realtime_ws,
     is_recoverable_provider_error,
@@ -207,6 +228,13 @@ class ControlPlaneMixin(ABC):
     _last_control_caller_msg: str | None = None
     _routed_this_utterance: bool = False
     _idle_reengaged: bool = False
+    caller_turn: CallerTurnEngine | None = None
+    _caller_score_tasks: set[asyncio.Task] | None = None
+    _caller_turn_lock: asyncio.Lock | None = None
+    _cp_session_ws: Any = None
+    _cp_turn_detection_armed: bool = False
+    _cp_armed_turn_detection: dict | None = None
+    _cp_provider_vad_forced: bool = False
     _cp_self_speech: str | None = None
     _cp_speech_in_flight: int = 0
     _cp_self_speech_aborted: bool = False
@@ -331,7 +359,27 @@ class ControlPlaneMixin(ABC):
     async def _cp_end_for_silence(self, silence_timeout: int) -> None: ...
 
     @abstractmethod
-    async def _cp_push_session_update(self, ws: Any, turn_detection: dict | None, system_message: str) -> None: ...
+    async def _cp_push_session_update(
+        self,
+        ws: Any,
+        turn_detection: dict | None,
+        system_message: str,
+        arm_turn_detection: bool,
+    ) -> None: ...
+
+    async def _cp_push_session(self, ws: Any, turn_detection: dict | None, system_message: str) -> None:
+        arm = (
+            ws is not self._cp_session_ws
+            or not self._cp_turn_detection_armed
+            or turn_detection != self._cp_armed_turn_detection
+        )
+        self._cp_session_ws = ws
+        if arm:
+            self._cp_turn_detection_armed = True
+            self._cp_armed_turn_detection = turn_detection
+        else:
+            logger.info(f"{self._cp_label} - session update without turn_detection: this value is already armed")
+        await self._cp_push_session_update(ws, turn_detection, system_message, arm)
 
     @property
     @abstractmethod
@@ -465,6 +513,7 @@ class ControlPlaneMixin(ABC):
             self.state.last_response_heard = self.turn.audio_reaches_caller()
             self._cp_release_response_waiter()
             self.turn.on_response_done()
+            await self._cp_caller_turns_reply_finished()
             if self.state.waiting_for_initial_greeting:
                 await self._cp_arm_greeting_vad()
                 self.state.waiting_for_initial_greeting = False
@@ -477,12 +526,174 @@ class ControlPlaneMixin(ABC):
     @abstractmethod
     def _cp_opening_line(self) -> str | None: ...
 
+    @property
+    def _cp_effective_vad_engine(self) -> VadEngineEnum:
+        if not manual_turns_enabled():
+            return CONFIG.VAD_ENGINE
+        if self._cp_provider_vad_forced or not self.SUPPORTS_MANUAL_TURNS or not eou_available():
+            return VadEngineEnum.SERVER_VAD
+        return VadEngineEnum.MANUAL
+
+    @property
+    def _cp_owns_caller_turns(self) -> bool:
+        return self._cp_effective_vad_engine is VadEngineEnum.MANUAL
+
+    def _cp_init_caller_turns(self) -> None:
+        self.caller_turn = CallerTurnEngine(clock=self.clock.now)
+        if self._caller_score_tasks is None:
+            self._caller_score_tasks = set()
+        if self._caller_turn_lock is None:
+            self._caller_turn_lock = asyncio.Lock()
+
+    def _cp_cancel_caller_turn_tasks(self) -> None:
+        for task in self._caller_score_tasks or ():
+            if not task.done():
+                task.cancel()
+
+    async def _cp_caller_turns_reply_started(self) -> None:
+        if not self._cp_owns_caller_turns:
+            return
+        async with self._caller_turn_lock:
+            self.caller_turn.reply_started()
+
+    async def _cp_caller_vad_event(self, event: VadEvent) -> None:
+        if not self._cp_owns_caller_turns:
+            return
+        engine = self.caller_turn
+        handler = {
+            VadEvent.SPEECH_STARTED: engine.voice_started,
+            VadEvent.SILENCE_STARTED: engine.silence_began,
+            VadEvent.SPEECH_ENDED: engine.voice_ended,
+        }[event]
+        async with self._caller_turn_lock:
+            await self._cp_run_caller_intents(handler())
+
+    async def _cp_tick_caller_turns(self) -> None:
+        if not self._cp_owns_caller_turns:
+            return
+        async with self._caller_turn_lock:
+            await self._cp_run_caller_intents(self.caller_turn.tick())
+
+    async def _cp_caller_turns_frame(self, pcm: bytes, rate: int) -> None:
+        if not self._cp_owns_caller_turns:
+            return
+        async with self._caller_turn_lock:
+            await self._cp_run_caller_intents(self.caller_turn.caller_audio(pcm, rate))
+
+    async def _cp_caller_turns_reply_finished(self) -> None:
+        if not self._cp_owns_caller_turns:
+            return
+        async with self._caller_turn_lock:
+            await self._cp_run_caller_intents(self.caller_turn.reply_finished())
+
+    async def _cp_caller_turns_self_speech(self, speaking: bool) -> None:
+        if not self._cp_owns_caller_turns:
+            return
+        async with self._caller_turn_lock:
+            if speaking:
+                self.caller_turn.self_speech_started()
+                return
+            await self._cp_run_caller_intents(self.caller_turn.self_speech_finished())
+
+    async def _cp_run_caller_intents(self, intents: list[CallerIntent]) -> None:
+        for intent in intents:
+            await self._cp_run_caller_intent(intent)
+
+    async def _cp_run_caller_intent(self, intent: CallerIntent) -> None:
+        match intent:
+            case ForwardCallerAudio():
+                for frame in intent.frames:
+                    await self._cp_leg_forward_caller_pcm(frame, intent.rate)
+            case ScoreEndpoint():
+                task = asyncio.create_task(self._cp_score_endpoint(self.caller_turn, intent))
+                self._caller_score_tasks.add(task)
+                task.add_done_callback(self._caller_score_tasks.discard)
+            case MarkSpeechStopped():
+                self.state.turn_latency.vad_window_ms = intent.silence_window_ms
+                self.state.turn_latency.mark_speech_stopped(intent.at)
+            case CommitCallerTurn():
+                await self._cp_send_provider({"type": "input_audio_buffer.commit"})
+                self.state.caller_turn_reasons[intent.reason.value] += 1
+                record_caller_turn(intent)
+            case RequestReply():
+                await self._cp_send_provider({"type": "response.create"})
+                if intent.kind is ReplyKindEnum.REASK:
+                    logger.info(f"{self._cp_label} - manual turn stalled, re-asked once")
+            case NotifyCallerSpeaking():
+                if intent.speaking:
+                    await self._cp_leg_speech_started()
+                else:
+                    await self._cp_leg_speech_stopped()
+            case StopSelfSpeech():
+                self._cp_stop_self_speech()
+            case CallerResumedAfterCommit():
+                self.state.caller_resumed_after_commit[intent.reason.value] += 1
+                record_caller_resumed(intent)
+
+    async def _cp_score_endpoint(self, engine: CallerTurnEngine, intent: ScoreEndpoint) -> None:
+        try:
+            decision = await asyncio.to_thread(score_caller_window, intent.frames, intent.rate, intent.threshold)
+        except Exception:
+            logger.exception(f"{self._cp_label} - endpoint score failed; the rescore ladder carries the turn")
+            async with self._caller_turn_lock:
+                failed = engine.score_failed(intent.score_id)
+                if engine is self.caller_turn:
+                    await self._cp_run_caller_intents(failed)
+            return
+        record_endpoint_score(decision)
+        async with self._caller_turn_lock:
+            scored = engine.endpoint_scored(intent.score_id, decision.complete, decision.probability)
+            if engine is self.caller_turn:
+                await self._cp_run_caller_intents(scored)
+
+    async def _cp_send_provider(self, payload: dict) -> None:
+        ws = self.provider_ws
+        if ws is None or ws.state.name != "OPEN":
+            return
+        await ws.send(orjson.dumps(payload).decode())
+
+    async def _cp_negotiate_caller_voice_source(self, voice_events: bool) -> None:
+        if self._cp_owns_caller_turns and not voice_events:
+            await self._cp_degrade_to_provider_vad()
+
+    async def _cp_degrade_to_provider_vad(self) -> None:
+        if self._cp_provider_vad_forced:
+            return
+        self._cp_provider_vad_forced = True
+        logger.error(f"{self._cp_label} - media leg reports no caller-voice source; using provider endpointing")
+        if self.provider_ws is not None and not self.state.finalized:
+            await self._cp_push_session(
+                self.provider_ws,
+                self.realtime.turn_detection(VadEngineEnum.SERVER_VAD),
+                self.system_message,
+            )
+
+    @abstractmethod
+    async def _cp_leg_speech_started(self) -> None: ...
+
+    @abstractmethod
+    async def _cp_leg_speech_stopped(self) -> None: ...
+
+    @abstractmethod
+    async def _cp_leg_forward_caller_pcm(self, pcm: bytes, rate: int) -> None: ...
+
+    def _cp_turn_detection(self) -> dict | None:
+        engine = self._cp_effective_vad_engine
+        if manual_turns_enabled() and engine is not VadEngineEnum.MANUAL:
+            if not self.SUPPORTS_MANUAL_TURNS:
+                logger.warning(
+                    f"{self._cp_label} - manual turns have no caller-voice source on this leg — using {engine.value}"
+                )
+            elif not eou_available():
+                logger.error(f"{self._cp_label} - no EOU model, so manual turns cannot endpoint — using {engine.value}")
+        return self.realtime.turn_detection(engine)
+
     async def _cp_open_session(self, ws: Any) -> None:
         opening_line = self._cp_opening_line()
         prompt = self.system_message
         if opening_line:
             prompt = f"{prompt}\n\n{build_opening_directive(opening_line)}"
-        await self._cp_push_session_update(ws, None if opening_line else build_vad_config(), prompt)
+        await self._cp_push_session(ws, None if opening_line else self._cp_turn_detection(), prompt)
         await self._cp_inject_call_facts(ws)
         if opening_line:
             await self._cp_trigger_opening_line(ws, opening_line)
@@ -495,8 +706,11 @@ class ControlPlaneMixin(ABC):
         await ws.send(orjson.dumps(trigger_response()).decode())
 
     async def _cp_enable_caller_vad(self) -> None:
+        await self._cp_push_active_config()
+
+    async def _cp_push_active_config(self) -> None:
         if self.provider_ws is not None:
-            await self._cp_push_session_update(self.provider_ws, build_vad_config(), self.system_message)
+            await self._cp_push_session(self.provider_ws, self._cp_turn_detection(), self.system_message)
 
     @abstractmethod
     async def _cp_apply_escalate(self) -> None: ...
@@ -587,6 +801,8 @@ class ControlPlaneMixin(ABC):
                 await old.close()
 
         self.turn = TurnEngine(self.clock.now)
+        self._cp_cancel_caller_turn_tasks()
+        self._cp_init_caller_turns()
         self._cp_reset_pending_control()  # a decision computed against the dead session must not apply on the fresh one
         self.state.waiting_for_initial_greeting = False
         self._idle_reengaged = False
@@ -594,7 +810,7 @@ class ControlPlaneMixin(ABC):
         self._cp_owe_the_caller()
 
         try:
-            ws_url, ws_headers = self.realtime.connection_params(DEFAULT_REALTIME_MODEL)
+            ws_url, ws_headers = self.realtime.connection_params(CONFIG.REALTIME_MODEL)
             ws = await connect_realtime_ws(ws_url, ws_headers)
             await self._cp_send_reconnect_config(ws, augmented)  # VAD on; NO greeting; summary folded in
             await self._cp_inject_call_facts(ws)  # provider_ws is still None here — inject into the fresh socket
@@ -606,7 +822,7 @@ class ControlPlaneMixin(ABC):
             await self._cp_on_reopen_failure()
 
     async def _cp_send_reconnect_config(self, ws: Any, system_message: str) -> None:
-        await self._cp_push_session_update(ws, build_vad_config(), system_message)
+        await self._cp_push_session(ws, self._cp_turn_detection(), system_message)
 
     async def _cp_on_reopen_failure(self) -> None:
         self.state.finalized = True  # safe default end; telephony overrides to finalize_call_once()
@@ -759,6 +975,7 @@ class ControlPlaneMixin(ABC):
                     break
                 await self._cp_tick_response_debt()
                 await self._cp_tick_input_channels()
+                await self._cp_tick_caller_turns()
                 await self._maybe_idle_reengage(elapsed_silence, silence_timeout)
         except asyncio.CancelledError:
             pass
@@ -787,6 +1004,7 @@ class ControlPlaneMixin(ABC):
             if generation != self._cp_playback_generation:
                 return  # an even newer clip claimed the wire while we waited — this one is stale
             self._cp_self_speech = text
+            await self._cp_caller_turns_self_speech(True)
             clip_seconds = len(pcm) / (rate * PCM16_BYTES_PER_SAMPLE)
             logger.info(f"{self._cp_label} - injected clip start: {clip_seconds:.1f}s, {text[:40]!r}")
             self.clock.hold_audible_for(clip_seconds + TIMEOUTS.IDLE_ECHO_TAIL)
@@ -809,6 +1027,7 @@ class ControlPlaneMixin(ABC):
             finally:
                 if generation == self._cp_playback_generation:
                     self._cp_self_speech = None  # never clear a slot a newer clip already owns
+                    await self._cp_caller_turns_self_speech(False)
 
     @property
     def _cp_playback_stopped(self) -> bool:
@@ -992,7 +1211,7 @@ class ControlPlaneMixin(ABC):
                 self.assistant_config.workspace_id,
                 self._cp_cost_call_id,
                 CostCategoryEnum.KB_RETRIEVAL,
-                get_chat_model(DEFAULT_REALTIME_MODEL),
+                REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL],
                 0,
                 file_search_requests=1,
             )
@@ -1044,9 +1263,11 @@ class ControlPlaneMixin(ABC):
                 store_id,
                 query,
                 self._build_transcript_tail(),
-                DEFAULT_REALTIME_MODEL,
+                CONFIG.REALTIME_MODEL,
                 kb_synth_instructions(
-                    self.assistant_config.name, self.assistant_config.specialty, self.assistant_config.voice
+                    self.assistant_config.name,
+                    self.assistant_config.specialty,
+                    self.assistant_config.voice,
                 ),
             )
         except Exception:
@@ -1061,7 +1282,7 @@ class ControlPlaneMixin(ABC):
                     self.assistant_config.workspace_id,
                     self._cp_cost_call_id,
                     CostCategoryEnum.KB_RETRIEVAL,
-                    get_chat_model(DEFAULT_REALTIME_MODEL),
+                    REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL],
                     answer.input_tokens,
                     answer.output_tokens,
                     file_search_requests=1,

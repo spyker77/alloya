@@ -117,3 +117,15 @@ class AgentRoleEnum(StrEnum):
 class ModelProviderEnum(StrEnum):
     OPENAI = "openai"
     YANDEX = "yandex"
+
+
+class VadEngineEnum(StrEnum):
+    SERVER_VAD = "server_vad"
+    SEMANTIC = "semantic"
+    MANUAL = "manual"
+
+
+class EndpointReasonEnum(StrEnum):
+    MODEL = "model"
+    RESCORE = "rescore"
+    CAP = "cap"

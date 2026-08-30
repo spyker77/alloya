@@ -13,14 +13,21 @@ class NoiseSuppressor:
         self._apm = AudioProcessor(auto_gain_dbfs, ns_level)
 
     def process(self, pcm8k: bytes) -> bytes:
+        return self.process_with_voice(pcm8k)[0]
+
+    def process_with_voice(self, pcm8k: bytes) -> tuple[bytes, list[bool]]:
         up16 = resample_pcm16(pcm8k, AUDIO.SAMPLE_RATE, NOISE_SUPPRESSION.RATE)
         out16 = bytearray()
+        voiced: list[bool] = []
         for i in range(0, len(up16), NOISE_SUPPRESSION.CHUNK_BYTES):
             chunk = up16[i : i + NOISE_SUPPRESSION.CHUNK_BYTES]
-            # A well-formed 20 ms frame yields exactly two 10 ms chunks; a stray remainder bypasses the APM
-            # (it rejects non-10 ms input) so we never crash a live call over a malformed frame.
-            out16 += self._apm.Process10ms(bytes(chunk)).audio if len(chunk) == NOISE_SUPPRESSION.CHUNK_BYTES else chunk
-        return resample_pcm16(bytes(out16), NOISE_SUPPRESSION.RATE, AUDIO.SAMPLE_RATE)
+            if len(chunk) == NOISE_SUPPRESSION.CHUNK_BYTES:
+                processed = self._apm.Process10ms(bytes(chunk))
+                out16 += processed.audio
+                voiced.append(bool(processed.is_speech))
+            else:
+                out16 += chunk
+        return resample_pcm16(bytes(out16), NOISE_SUPPRESSION.RATE, AUDIO.SAMPLE_RATE), voiced
 
 
 def build_noise_suppressor() -> NoiseSuppressor:

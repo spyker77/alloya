@@ -3,8 +3,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
-from src.ai.models import DEFAULT_REALTIME_MODEL
+from src.config import CONFIG
 from src.handlers.call import CallWebSocketHandler
+from src.handlers.call_helpers.caller_vad import CallerVoiceProbe
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
@@ -92,6 +93,7 @@ def make_call_handler(**overrides) -> CallWebSocketHandler:
     )
     handler.lifecycle_manager = CallLifecycleManager(handler)
     handler.dtmf_handler = CallDTMFHandler(handler)
+    handler._cp_init_caller_turns()
     handler.call_session = None
     handler.pcm_mirror_warned = set()
     handler.handover_transcriber = None
@@ -124,9 +126,11 @@ def make_web_handler(**overrides) -> WebCallHandler:
     handler.user_id = uuid4()
     handler.system_message = handler.assistant_config.system_prompt
     handler.tools = NO_TOOLS
-    handler.realtime = get_realtime_provider(DEFAULT_REALTIME_MODEL)
+    handler.realtime = get_realtime_provider(CONFIG.REALTIME_MODEL)
     handler.clock = overrides.pop("clock", ConversationClock())
     handler.turn = TurnEngine(handler.clock.now)
+    handler._cp_init_caller_turns()
+    handler.voice_probe = CallerVoiceProbe()
     handler.turn_latency = TurnLatencyTracker()
     handler._latency_observer = CallLatencyObserver(handler.turn_latency, call_id=session_id)
     handler.tool_runner = ToolCallRunner(

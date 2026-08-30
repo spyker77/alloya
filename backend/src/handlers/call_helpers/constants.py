@@ -1,5 +1,8 @@
 from dataclasses import dataclass
 
+from src.config import CONFIG
+from src.enums.assistant import VadEngineEnum
+
 
 @dataclass(frozen=True)
 class CallTimeouts:
@@ -100,6 +103,49 @@ SHUTDOWN = ShutdownConstants()
 CALL_VAD_SILENCE_MS = 900
 
 
+# Manual turn-taking (VAD_ENGINE=manual). Measured 2026-08-28 against the real Yandex API
+# (`make manual M=probe_yandex_endpointing ARGS="--manual --retry-sweep"`), 5 sessions x 3 turns:
+# server_vad@900 mean first-audio 950ms -> manual + re-ask 492ms (median 416, 15/15 answered, 2/15 re-asked).
+# Three findings constrain the implementation and none of them is optional:
+#   1. Never CHANGE an existing turn_detection value mid-call — value→value wedges the VAD permanently at
+#      every lead tested (PROVIDER_FACTS `vad-rearm-value`). Arming null→server_vad is a DIFFERENT update
+#      and is measured safe (`vad-arm-midflight`) — the greeting relies on it. Under manual turns we set
+#      null once and never touch it again.
+#   2. Do NOT await input_audio_buffer.committed before response.create: the ack is lazy (~2.2s) and awaiting it
+#      costs +1469ms, worse than the window we are removing. Fire commit+create together; the create is what
+#      flushes the buffer (committed then acks in ~95ms).
+#   3. Any append while a reply we WANT is in flight wedges that reply permanently — hence the mic gate.
+# 400, not 700: measured over a 24-turn soak with barge-ins (`--soak --stall-retry-ms`), where the stall
+# rate is 42% — three times the 13% the 3-turn arms saw, so the re-ask threshold sets the MEAN, not a tail.
+# 1500ms => 961ms mean (baseline 950, i.e. the whole win eaten); 400ms => 524ms mean, max 907ms.
+MANUAL_REASK_AFTER_MS = 400
+# Trailing silence that ends a caller turn. Far below CALL_VAD_SILENCE_MS because a premature endpoint here
+# costs a DISCARDED generation, not a spoken interruption: the reply is held by the semantic patience gate
+# (turn_patience.unfinished_caller_turn) and discarded if the caller resumes.
+# 100, not 400: waiting longer costs accuracy AS WELL as latency, because trailing silence is itself
+# evidence of completion and swamps the prosody the EOU model reads. Measured via-8k, AUC 0.960 @100ms vs
+# 0.914 @400ms. Priced, with the caveat about real line noise, in tests/manual/smart_turn/README.md.
+MANUAL_ENDPOINT_SILENCE_MS = 100
+# Frames the mic gate may hold. A gate is held for the seconds a reply takes, so this is only reached when
+# one is stuck; unbounded it grows ~1 MB/min per telephony call and three times that on the browser leg.
+MANUAL_MIC_BUFFER_FRAMES = 500
+# Debounce so a single noisy frame cannot open or close a turn.
+MANUAL_SPEECH_ONSET_MS = 60
+# A missed endpoint re-scores as real silence accumulates: P(complete) converges upward with trailing
+# silence (measured 0.03 -> 0.92 by 700-1000ms on dictation pauses), so most misses resolve on a re-score.
+# The hard cap is CALL_VAD_SILENCE_MS — a miss is then exactly as slow as today's server_vad, never slower.
+MANUAL_MISSED_ENDPOINT_RESCORE_MS = 300
+# Trailing silence after which we SPECULATIVELY score the turn, before MANUAL_ENDPOINT_SILENCE_MS confirms it.
+# The score is the slowest step on the critical path (measured 86ms in-container, 98% of it session.run), so
+# running it inside the debounce window hides most of it from felt latency. A caller who resumes discards the
+# verdict. 60, not 40: the model is measurably worse the less trailing silence it sees (`make manual
+# M=smart_turn.tune ARGS="--ru-cache-dir ... --silence-sweep"`, n=392 via-8k: AUC 0.935 @40ms / 0.952 @60ms /
+# 0.960 @100ms; false-cutoff @0.90 threshold 2.0% / 1.0% / 0.7%). 60 is the knee — 20ms of felt latency buys
+# back most of the accuracy, and the patience gate plus the rescore ladder absorb what remains.
+MANUAL_SPECULATIVE_SILENCE_MS = 60
+MANUAL_RESUME_AFTER_COMMIT_MS = 500
+
+
 def build_vad_config() -> dict:
     return {
         "type": "server_vad",
@@ -107,3 +153,23 @@ def build_vad_config() -> dict:
         "prefix_padding_ms": 300,
         "silence_duration_ms": CALL_VAD_SILENCE_MS,
     }
+
+
+SEMANTIC_VAD_EAGERNESS = "medium"
+
+
+def build_semantic_vad_config() -> dict:
+    return {
+        "type": "semantic_vad",
+        "eagerness": SEMANTIC_VAD_EAGERNESS,
+        "create_response": True,
+        "interrupt_response": True,
+    }
+
+
+def eou_rung_thresholds() -> tuple[float, ...]:
+    return CONFIG.EOU_RUNG_THRESHOLDS
+
+
+def manual_turns_enabled() -> bool:
+    return CONFIG.VAD_ENGINE is VadEngineEnum.MANUAL

@@ -2,11 +2,12 @@
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
-	import { attachByocForwarding, rentalCatalog, rentalRegions } from '$lib/api/generated';
+	import { attachByocForwarding, rentalCatalog, rentalNumbers, rentalRegions } from '$lib/api/generated';
 	import type {
 		AssistantResponse as Assistant,
 		ByocForwardingCreate,
 		PhoneNumberResponse as PhoneNumber,
+		AvailableNumberResponse,
 		RentalCategorySchema,
 		RentalRegionSchema
 	} from '$lib/api/generated';
@@ -35,9 +36,13 @@
 	let { open, assistants, onAttached, onClose, embedded = false }: Props = $props();
 
 	const COUNTRY = 'RU';
+	const NUMBER_LIMIT = 50;
 
 	let categories = $state<RentalCategorySchema[]>([]);
 	let regions = $state<RentalRegionSchema[]>([]);
+	let numbers = $state<AvailableNumberResponse[]>([]);
+	let isLoadingNumbers = $state(false);
+	let numbersSeq = 0;
 	let isLoadingCatalog = $state(false);
 	let isLoadingRegions = $state(false);
 	let isSubmitting = $state(false);
@@ -52,9 +57,10 @@
 	const marketedError = $derived(touched.marketedNumber ? validateE164(marketedNumber) : null);
 
 	const selectedCategory = $derived(categories.find((c) => c.name === categoryName) ?? null);
-	const selectedRegion = $derived(regions.find((r) => r.region_id === regionId) ?? null);
-	const monthlyFee = $derived(selectedRegion?.monthly_fee_minor ?? selectedCategory?.monthly_fee_minor ?? 0);
-	const setupFee = $derived(selectedRegion?.setup_fee_minor ?? selectedCategory?.setup_fee_minor ?? 0);
+	const quotedNumber = $derived(numbers[0] ?? null);
+	const monthlyFee = $derived(quotedNumber?.monthly_fee_minor ?? 0);
+	const setupFee = $derived(quotedNumber?.setup_fee_minor ?? 0);
+	const isPriced = $derived(quotedNumber !== null);
 	const totalDue = $derived(monthlyFee + setupFee);
 	const canSubmit = $derived(validateE164(marketedNumber) === null && Boolean(categoryName) && Boolean(regionId));
 
@@ -73,6 +79,10 @@
 		}
 	});
 
+	$effect(() => {
+		if (open && categoryName && regionId) void loadNumbers(categoryName, regionId);
+	});
+
 	function reset() {
 		marketedNumber = '';
 		categoryName = '';
@@ -81,6 +91,7 @@
 		assistantId = '';
 		categories = [];
 		regions = [];
+		numbers = [];
 		touched = { marketedNumber: false };
 	}
 
@@ -92,13 +103,13 @@
 				throwOnError: true
 			});
 			categories = response.categories;
-			const cheapest = categories.length
-				? categories.reduce((a, b) =>
-						b.monthly_fee_minor + b.setup_fee_minor < a.monthly_fee_minor + a.setup_fee_minor ? b : a
-					)
-				: null;
-			if (cheapest && !categoryName) {
-				categoryName = cheapest.name;
+			const feeTotal = (c: RentalCategorySchema) => (c.monthly_fee_minor ?? 0) + (c.setup_fee_minor ?? 0);
+			const priced = categories.filter((c) => c.monthly_fee_minor !== null);
+			const preferred = priced.length
+				? priced.reduce((a, b) => (feeTotal(b) < feeTotal(a) ? b : a))
+				: (categories[0] ?? null);
+			if (preferred && !categoryName) {
+				categoryName = preferred.name;
 			}
 		} catch (err) {
 			toast.error(getErrorMessage(err, m.errors_loadingdata()));
@@ -127,6 +138,25 @@
 		}
 	}
 
+	async function loadNumbers(category: string, region: string) {
+		const seq = ++numbersSeq;
+		isLoadingNumbers = true;
+		try {
+			const response = await rentalNumbers({
+				query: { country_code: COUNTRY, category_name: category, region_id: region, limit: NUMBER_LIMIT },
+				throwOnError: true
+			});
+			if (seq !== numbersSeq) return;
+			numbers = response;
+		} catch (err) {
+			if (seq !== numbersSeq) return;
+			numbers = [];
+			toast.error(getErrorMessage(err, m.errors_loadingdata()));
+		} finally {
+			if (seq === numbersSeq) isLoadingNumbers = false;
+		}
+	}
+
 	function handleClose() {
 		if (isSubmitting) return;
 		reset();
@@ -145,6 +175,7 @@
 				country_code: COUNTRY,
 				category_name: categoryName,
 				region_id: regionId,
+				number_code: quotedNumber?.id ?? null,
 				friendly_name: friendlyName.trim() || undefined,
 				assistant_id: assistantId || undefined
 			};
@@ -268,7 +299,10 @@
 				</Button>
 			{/if}
 			{#if isLoadingCatalog || categories.length > 0}
-				<Button type="submit" disabled={!canSubmit || isSubmitting || isLoadingCatalog}>
+				<Button
+					type="submit"
+					disabled={!canSubmit || !isPriced || isSubmitting || isLoadingCatalog || isLoadingNumbers}
+				>
 					{#if isSubmitting}
 						<Spinner size="sm" class="mr-2" />
 						{m.settings_phonefwd_attaching()}

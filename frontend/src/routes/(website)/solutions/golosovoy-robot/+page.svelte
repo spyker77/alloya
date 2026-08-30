@@ -4,7 +4,7 @@
 	import { page } from '$app/state';
 	import { localizeHref } from '$lib/i18n/runtime';
 	import { buildFaqJsonLd } from '$lib/seo';
-	import { Bot, Gift, MessageCircleQuestionMark, RefreshCw, Server, Shield, Timer, Volume2 } from 'lucide-svelte';
+	import { Bot, Gift, MessageCircleQuestionMark, RefreshCw, Server, Shield, Sparkles, Volume2 } from 'lucide-svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
 	import Section from '$lib/components/website/Section.svelte';
@@ -72,7 +72,7 @@
 	items={[
 		{ icon: Shield, label: m.website_trust_152fz() },
 		{ icon: Server, label: m.website_trust_ruhosted() },
-		{ icon: Timer, label: m.website_trust_latency() },
+		{ icon: Sparkles, label: m.website_trust_yandexai() },
 		{ icon: Gift, label: m.website_trust_zerosetup(), iconClass: 'text-accent/70' }
 	]}
 />

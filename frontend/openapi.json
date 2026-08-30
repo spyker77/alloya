@@ -8943,6 +8943,20 @@
             "title": "Region Id",
             "description": "ID региона из каталога"
           },
+          "number_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number Code",
+            "description": "Конкретный номер-приёмник из /rental/numbers — тогда счёт совпадает с показанной ценой"
+          },
           "friendly_name": {
             "anyOf": [
               {
@@ -13240,6 +13254,14 @@
             "type": "integer",
             "title": "Gross Commission"
           },
+          "carry_in_minor": {
+            "type": "integer",
+            "title": "Carry In Minor"
+          },
+          "payable_minor": {
+            "type": "integer",
+            "title": "Payable Minor"
+          },
           "status": {
             "type": "string",
             "title": "Status"
@@ -13281,6 +13303,8 @@
           "currency",
           "tier",
           "gross_commission",
+          "carry_in_minor",
+          "payable_minor",
           "status",
           "paid_at",
           "paid_amount",
@@ -14166,11 +14190,25 @@
             "title": "Title"
           },
           "monthly_fee_minor": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Monthly Fee Minor"
           },
           "setup_fee_minor": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Setup Fee Minor"
           },
           "requires_regulation": {
@@ -14199,11 +14237,25 @@
             "title": "Name"
           },
           "monthly_fee_minor": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Monthly Fee Minor"
           },
           "setup_fee_minor": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Setup Fee Minor"
           }
         },

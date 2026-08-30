@@ -11,12 +11,12 @@ from src.handlers.call_helpers.control_plane import WHISPER_PREFIX
 from src.infrastructure.db import db_context
 from src.infrastructure.redis import REDIS_POOL_MAX_CONNECTIONS, redis_context
 from src.models.message import Message
-from src.services.live import publish_whisper
+from src.services.live import LiveConnectionManager, publish_whisper
 
 from ._factories import make_call_handler
 
 
-async def until(predicate, timeout: float = 5.0) -> bool:
+async def until(predicate, timeout: float = 20.0) -> bool:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while True:
@@ -211,3 +211,26 @@ async def test_whisper_listeners_do_not_consume_shared_pool_connections(live_man
     for call_id in call_ids:
         await live_manager.remove_whisper_listener(call_id, sinks[call_id])
     assert live_manager.whisper_listeners == {}
+
+
+async def test_start_does_not_return_before_the_subscription_can_receive():
+    manager = LiveConnectionManager()
+
+    await manager.start()
+    subscribed_the_instant_start_returned = manager.subscribed
+
+    try:
+        assert subscribed_the_instant_start_returned
+    finally:
+        await manager.stop()
+
+
+async def test_a_dropped_subscription_stops_claiming_to_be_subscribed():
+    manager = LiveConnectionManager()
+    await manager.start()
+    try:
+        assert manager.subscribed
+        manager._subscriber_task.cancel()
+        assert await until(lambda: not manager.subscribed)
+    finally:
+        await manager.stop()

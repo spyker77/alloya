@@ -269,8 +269,8 @@ async def run_stt_lane() -> list[dict]:
     )
     print(f"  caller {speech_seconds(caller):.1f}s, operator {speech_seconds(operator):.1f}s")
 
-    mono_wav = to_wav(caller, 1)
-    stereo_wav = to_wav(interleave(caller, operator), 2)
+    mono_wav = to_wav(caller, 1, SAMPLE_RATE)
+    stereo_wav = to_wav(interleave(caller, operator), 2, SAMPLE_RATE)
 
     attempts = [
         ("sync mono", stt_sync_mono(mono_wav)),

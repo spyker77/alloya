@@ -1,6 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
+from src.config import CONFIG
 from src.enums.assistant import (
     VOICE_AMPLUA_COMPATIBILITY,
     YandexAmpluaEnum,
@@ -55,8 +56,13 @@ def test_masha_lacks_neutral_requires_explicit_amplua():
     AssistantCreate(**_payload(voice="masha", amplua="good"))
 
 
-def test_openai_voice_skips_amplua_validation():
+def test_an_openai_voice_is_rejected_unless_an_openai_model_is_deployed(monkeypatch):
+    with pytest.raises(ValidationError):
+        AssistantCreate(**_payload(voice="alloy", amplua="whisper"))
+
+    monkeypatch.setattr(CONFIG, "REALTIME_MODEL", "gpt-realtime-2.1")
     a = AssistantCreate(**_payload(voice="alloy", amplua="whisper"))
+
     assert a.voice.value == "alloy"
 
 

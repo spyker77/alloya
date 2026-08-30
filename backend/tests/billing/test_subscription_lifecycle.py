@@ -7,6 +7,7 @@ from src.services.subscription_state import ALLOWED_TRANSITIONS, recovery_route_
 
 from ._spec import (
     dunning_anchor_write_sites,
+    dunning_progress_mutation_sites,
     period_write_sites,
     plan_row_write_sites,
     rental_clock_write_sites,
@@ -90,5 +91,11 @@ def test_only_the_chokepoint_stamps_the_dunning_anchor():
 
 def test_only_the_catalog_writes_plan_rows():
     outside = [site for site in plan_row_write_sites() if site.module != PLAN_CATALOG_CHOKEPOINT]
+
+    assert report(outside) == ""
+
+
+def test_only_the_dunning_chokepoints_advance_the_unpaid_ladder():
+    outside = [s for s in dunning_progress_mutation_sites() if s.module != "src/services/subscription_state.py"]
 
     assert report(outside) == ""

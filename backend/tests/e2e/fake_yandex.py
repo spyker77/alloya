@@ -4,7 +4,11 @@ import os
 from dataclasses import dataclass
 
 import orjson
+import uvicorn
 import websockets
+from starlette.applications import Starlette
+from starlette.responses import JSONResponse
+from starlette.routing import Route
 
 from src.handlers.call_helpers.constants import CALL_VAD_SILENCE_MS
 
@@ -12,6 +16,15 @@ GREETING_CHUNKS = ("Здравствуйте! ", "Чем могу ", "помоч
 GREETING = "".join(GREETING_CHUNKS)
 ANSWER_CHUNKS = ("Секундочку, ", "сейчас ", "помогу.")
 ANSWER = "".join(ANSWER_CHUNKS)
+FOLLOWUP_ANSWER_CHUNKS = (
+    ("Готово, ", "записал ", "заказ."),
+    ("Принял, ", "оформляю ", "сейчас."),
+    ("Хорошо, ", "добавил ", "в список."),
+    ("Уточню ", "детали ", "и вернусь."),
+    ("Записал, ", "спасибо ", "большое."),
+    ("Понял ", "вас, ", "выполняю."),
+    ("Отметил, ", "всё ", "верно."),
+)
 VALID_FAULTS = frozenset({"empty_text", "ws_drop", "silent", "ack_then_silent"})
 CALLER_MUTING_FAULTS = frozenset({"empty_text", "ws_drop"})
 BARGE_UTTERANCE = "подождите, я вас перебью"
@@ -84,6 +97,8 @@ class FakeYandexRealtime:
         self.barge = os.environ.get("FAKE_YANDEX_BARGE", "") == "1"
         self.audio_ms = int(os.environ.get("FAKE_YANDEX_AUDIO_MS", "") or 60)
         self._barged = False
+        self.manual_turns = False
+        self._voice_task = None
         if self.fault and self.fault not in VALID_FAULTS:
             raise ValueError(f"unknown FAKE_YANDEX_FAULT {self.fault!r}; valid: {sorted(VALID_FAULTS)}")
         raw_script = script or os.environ.get("FAKE_YANDEX_SCRIPT", "")
@@ -97,6 +112,8 @@ class FakeYandexRealtime:
         self._chain_armed = False
         self._awaiting_tool_result = False  # a real caller does not speak into an open tool call
         self.tool_results: list[dict] = []
+        self._answered = 0
+        self.session_instructions: list[str] = []
         self._resp_seq = 0  # unique ids per response so multi-turn turn-tracking doesn't collide
         self.saw_input_audio = False
         self.connections = 0
@@ -121,14 +138,26 @@ class FakeYandexRealtime:
                     continue
                 match msg.get("type"):
                     case "session.update":
-                        await _send(ws, {"type": "session.updated", "session": msg.get("session", {})})
+                        session = msg.get("session", {})
+                        audio_in = (session.get("audio") or {}).get("input") or {}
+                        instructions = session.get("instructions")
+                        if instructions:
+                            self.session_instructions.append(instructions)
+                        if "turn_detection" in audio_in:
+                            was_manual = self.manual_turns
+                            self.manual_turns = audio_in.get("turn_detection") is None
+                            if was_manual and not self.manual_turns:
+                                self._voice_task = asyncio.ensure_future(self._maybe_voice_caller(ws))
+                        await _send(ws, {"type": "session.updated", "session": session})
                     case "input_audio_buffer.append":
                         self.saw_input_audio = True
                         self._buffer_ms += len(base64.b64decode(msg.get("audio") or "")) / 2 / 24000 * 1000
+                    case "input_audio_buffer.commit" if self.manual_turns:
+                        await self._transcribe_committed_turn(ws)
                     case "conversation.item.create":
                         await self._accept_conversation_item(ws, msg.get("item") or {})
                     case "response.create":
-                        await self._respond(ws, False)
+                        await self._respond(ws, self.manual_turns and self._script_idx > 0)
                         await self._maybe_voice_caller(ws)
         except websockets.ConnectionClosed:
             pass
@@ -141,12 +170,22 @@ class FakeYandexRealtime:
             self._chain_armed = False
         await _send(ws, {"type": "conversation.item.created", "item": item})
 
-    async def _maybe_voice_caller(self, ws) -> None:
-        if self._awaiting_tool_result or self._script_idx >= len(self.scripts) or self.fault in CALLER_MUTING_FAULTS:
+    async def _transcribe_committed_turn(self, ws) -> None:
+        if self._script_idx >= len(self.scripts):
             return
         utterance = self.scripts[self._script_idx]
         self._script_idx += 1
+        self._buffer_ms = 0.0
+        await _send(ws, {"type": "conversation.item.input_audio_transcription.completed", "transcript": utterance})
+
+    async def _maybe_voice_caller(self, ws) -> None:
+        if self._awaiting_tool_result or self._script_idx >= len(self.scripts) or self.fault in CALLER_MUTING_FAULTS:
+            return
         await asyncio.sleep(0.2)  # let the app commit the greeting turn before the caller "speaks"
+        if self.manual_turns:
+            return  # the app owns the turns now: the caller "speaks" only through its commits
+        utterance = self.scripts[self._script_idx]
+        self._script_idx += 1
         await _send(ws, {"type": "input_audio_buffer.speech_started", "audio_start_ms": 0})
         await _send(
             ws,
@@ -195,7 +234,7 @@ class FakeYandexRealtime:
             self._awaiting_tool_result = True
             await self._respond_with_tool_call(ws, rid, scripted)
             return
-        chunks = ANSWER_CHUNKS if answering_caller else GREETING_CHUNKS
+        chunks = self._answer_chunks() if answering_caller else GREETING_CHUNKS
         for chunk in chunks:
             await _send(ws, {"type": "response.output_text.delta", "delta": chunk, "item_id": item, "response_id": rid})
         for i in range(max(1, self.audio_ms // 20)):  # 960 B of PCM16 @ 24 kHz == 20 ms
@@ -242,6 +281,13 @@ class FakeYandexRealtime:
             },
         )
 
+    def _answer_chunks(self) -> tuple[str, ...]:
+        answered = self._answered
+        self._answered += 1
+        if answered == 0:
+            return ANSWER_CHUNKS
+        return FOLLOWUP_ANSWER_CHUNKS[(answered - 1) % len(FOLLOWUP_ANSWER_CHUNKS)]
+
     async def _respond_with_tool_call(self, ws, rid: str, scripted: ScriptedToolCall) -> None:
         call_id = f"call_{self._resp_seq}"
         await _send(
@@ -270,6 +316,17 @@ async def _send(ws, obj: dict) -> None:
     await ws.send(orjson.dumps(obj).decode())
 
 
+INTROSPECTION_PORT = 9102  # plain HTTP: what a test reads to see what REALLY reached the provider
+INSTRUCTIONS_PATH = "/instructions"
+
+
+def build_introspection_app(fake: "FakeYandexRealtime") -> Starlette:
+    async def instructions(request):
+        return JSONResponse({"instructions": fake.session_instructions})
+
+    return Starlette(routes=[Route(INSTRUCTIONS_PATH, instructions, methods=["GET"])])
+
+
 if __name__ == "__main__":
     import sys
 
@@ -280,6 +337,9 @@ if __name__ == "__main__":
     async def _run() -> None:
         await fake.start()
         print(f"fake Yandex realtime on ws://{host}:{port}", flush=True)
-        await asyncio.Future()
+        introspection = uvicorn.Server(
+            uvicorn.Config(build_introspection_app(fake), host=host, port=INTROSPECTION_PORT, log_level="warning")
+        )
+        await introspection.serve()
 
     asyncio.run(_run())

@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 import orjson
 import websockets
 
-from src.ai.models import DEFAULT_REALTIME_MODEL
+from src.config import CONFIG
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
 from src.handlers.call_helpers.session import build_yandex_session_update
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
@@ -106,14 +106,14 @@ async def main() -> int:
         transcript=[],
     )
     tools = await dispatcher.build_tools()
-    url, headers = get_realtime_provider(DEFAULT_REALTIME_MODEL).connection_params(DEFAULT_REALTIME_MODEL)
+    url, headers = get_realtime_provider(CONFIG.REALTIME_MODEL).connection_params(CONFIG.REALTIME_MODEL)
 
     failures = 0
     for probe in PROBES:
         async with websockets.connect(url, additional_headers=headers, max_size=None) as ws:
             while orjson.loads(await ws.recv()).get("type") != "session.created":
                 pass
-            upd = build_yandex_session_update(cfg.voice, cfg.amplua, cfg.system_prompt, tools, None)
+            upd = build_yandex_session_update(cfg.voice, cfg.amplua, cfg.system_prompt, tools, None, True)
             await ws.send(orjson.dumps(upd).decode())
             answer = await one_turn(ws, probe.question)
         low = answer.lower()

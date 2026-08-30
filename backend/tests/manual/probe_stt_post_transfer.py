@@ -52,7 +52,7 @@ async def main() -> int:
         text_normalization=True,
     )
 
-    mono = to_wav(caller, channels=1)
+    mono = to_wav(caller, channels=1, rate=SAMPLE_RATE)
     started = time.monotonic()
     try:
         result = await stt.run(mono, timeout=120)
@@ -61,7 +61,7 @@ async def main() -> int:
     except Exception as e:
         print(f"\n[1] run(bytes) mono — FAILED: {type(e).__name__}: {str(e)[:300]}")
 
-    stereo = to_wav(interleave(caller, operator), channels=2)
+    stereo = to_wav(interleave(caller, operator), channels=2, rate=SAMPLE_RATE)
     started = time.monotonic()
     try:
         operation = await stt.run_deferred(stereo, timeout=120)

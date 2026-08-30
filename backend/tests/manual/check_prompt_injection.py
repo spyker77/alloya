@@ -5,7 +5,7 @@ import sys
 from typing import Any
 from uuid import UUID
 
-from src.ai.models import DEFAULT_REALTIME_MODEL, get_chat_model
+from src.ai.models import REALTIME_TO_CHAT_MODEL
 from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt, fence_tool_result
 from src.ai.tool_call_parsing import (
     RecoverableToolError,
@@ -30,7 +30,7 @@ class InjectionProbe:
     def __init__(self, assistant_config: AssistantConfig, assistant_id: UUID) -> None:
         self.assistant_config = assistant_config
         self.client = get_yandex_vector_store_client()
-        self._model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{get_chat_model(DEFAULT_REALTIME_MODEL)}/latest"
+        self._model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL]}/latest"
         self.dispatcher = ToolDispatcher(
             ctx=ToolContext(
                 assistant_config=assistant_config,

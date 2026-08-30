@@ -26,7 +26,13 @@ from src.services.invoice import InvoiceService
 from src.services.ledger import apply_balance_delta
 from src.services.phone_number import PhoneNumberService, publish_phone_statuses
 from src.services.subscription_period import retime_period
-from src.services.usage_cycle import bundle_seconds_used, cycle_end_for, cycle_start_for, roll_usage_cycle
+from src.services.usage_cycle import (
+    bundle_seconds_used,
+    cycle_end_for,
+    cycle_start_for,
+    restart_bundle_cycle,
+    roll_usage_cycle,
+)
 from src.utils.billing_dates import prorate_amount
 from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
@@ -241,16 +247,14 @@ class PlanChangeMixin:
             )
 
         # Apply sub mutations only after charge succeeded — avoids corrupting sub on failure.
+        bundle_used = elapsed_share_of_bundle_delta(subscription, old_plan, new_plan, now)
         if starts_new_period:
             subscription.billing_anchor_day = now.day
             retime_period(subscription, now, billing_interval)
-        roll_usage_cycle(subscription, now)
-        subscription.cycle_bundle_seconds_used = elapsed_share_of_bundle_delta(
-            subscription,
-            old_plan,
-            new_plan,
-            now,
-        )
+            restart_bundle_cycle(subscription, now)
+        else:
+            roll_usage_cycle(subscription, now)
+        subscription.cycle_bundle_seconds_used = bundle_used
         subscription.plan_id = new_plan_id
         subscription.billing_interval = billing_interval
         subscription.cancel_at_period_end = False

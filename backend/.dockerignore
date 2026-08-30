@@ -15,6 +15,9 @@ tests/
 output/
 htmlcov/
 
+# onnxruntime's telemetry drops a device-id file into the CWD; it must never ship in the image
+:memory:.ses
+
 # Linting
 .ruff_cache/
 .hypothesis/

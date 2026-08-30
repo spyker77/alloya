@@ -23,7 +23,6 @@ import argparse
 from pathlib import Path
 
 import numpy as np
-import pyarrow.parquet as pq
 
 from .audio import decode_to_16k, degrade_via_8k
 
@@ -62,6 +61,8 @@ def internal_pauses_ms(audio: np.ndarray, floor_ratio: float) -> list[int]:
 
 
 def load_real_human(shards: list[Path], lang: str, cap: int) -> list[np.ndarray]:
+    import pyarrow.parquet as pq  # noqa: PLC0415 — pyarrow is not a backend dep; only this optional path needs it
+
     clips: list[np.ndarray] = []
     for f in shards:
         try:

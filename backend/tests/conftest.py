@@ -29,7 +29,7 @@ import src.security.password as pw_module
 from src.ai.agents.control_agent import control_agent
 from src.ai.tool_definitions import ToolDefinition
 from src.config import CONFIG
-from src.enums.assistant import FirstMessageModeEnum, OpenAIVoiceEnum
+from src.enums.assistant import FirstMessageModeEnum, VadEngineEnum, YandexVoiceEnum
 from src.enums.billing import (
     BalanceReasonEnum,
     BillingIntervalEnum,
@@ -140,6 +140,12 @@ def _redis_per_worker_db():
         redis_mod._redis_pool = None
         yield
         redis_mod._redis_pool = None
+
+
+@pytest.fixture(autouse=True)
+def _pin_default_vad_engine(monkeypatch):
+    monkeypatch.setattr(CONFIG, "VAD_ENGINE", VadEngineEnum.MANUAL)
+    yield
 
 
 @pytest.fixture(autouse=True)
@@ -596,7 +602,7 @@ def _assistant_defaults(**overrides) -> dict:
     data = {
         "name": f"Assistant {uuid4()}",
         "system_prompt": "You are a helpful AI assistant with full context.",
-        "voice": OpenAIVoiceEnum.ALLOY.value,
+        "voice": YandexVoiceEnum.MARINA.value,
         "first_message_mode": FirstMessageModeEnum.USER_SPEAKS_FIRST.value,
         "recording_enabled": True,
         "recording_consent_message": "This call is being recorded for quality assurance.",
@@ -626,7 +632,7 @@ def assistant_config_factory(test_user):
             "name": "Test Assistant",
             "system_prompt": "You are a helpful assistant.",
             "raw_system_prompt": "You are a helpful assistant.",
-            "voice": OpenAIVoiceEnum.ALLOY,
+            "voice": YandexVoiceEnum.MARINA,
             "enabled_builtin_tools": [],
             "first_message_mode": FirstMessageModeEnum.USER_SPEAKS_FIRST,
         }
@@ -678,7 +684,7 @@ async def create_call(db_session, test_user):
             "assistant_config": {
                 "workspace_id": str(target_user.workspace_id),
                 "name": "Test Assistant",
-                "voice": OpenAIVoiceEnum.ALLOY.value,
+                "voice": YandexVoiceEnum.MARINA.value,
                 "system_prompt": "You are a helpful assistant.",
                 "raw_system_prompt": "You are a helpful assistant.",
             },
@@ -1286,15 +1292,8 @@ class FakeRentalManager:
         if self._regions is not None:
             return self._regions
         if isinstance(self._attach, AttachedRental):
-            return [
-                RentalRegion(
-                    region_id="1",
-                    name="Default",
-                    monthly_fee_minor=self._attach.monthly_fee_minor,
-                    setup_fee_minor=self._attach.setup_fee_minor,
-                )
-            ]
-        return [RentalRegion(region_id="1", name="Default", monthly_fee_minor=37000)]
+            return [RentalRegion(region_id="1", name="Default", monthly_fee_minor=None, setup_fee_minor=None)]
+        return [RentalRegion(region_id="1", name="Default", monthly_fee_minor=None, setup_fee_minor=None)]
 
     async def quote(self, spec):
         self.quote_calls.append(spec)
@@ -1302,12 +1301,14 @@ class FakeRentalManager:
             if isinstance(self._quote, Exception):
                 raise self._quote
             return self._quote
-        # Default: mirror list_regions pricing so existing tests keep their pre-flight expected_total.
         regions = await self.list_regions(spec.country_code, spec.category_name)
-        region = next((r for r in regions if r.region_id == spec.region_id), None)
-        if region is None:
+        if not any(r.region_id == spec.region_id for r in regions):
             raise RentalCategoryUnavailableError(f"no region {spec.region_id}")
-        return RentalQuote(monthly_fee_minor=region.monthly_fee_minor, setup_fee_minor=region.setup_fee_minor)
+        attached = self._attach if isinstance(self._attach, AttachedRental) else None
+        return RentalQuote(
+            monthly_fee_minor=attached.monthly_fee_minor if attached else 37000,
+            setup_fee_minor=attached.setup_fee_minor if attached else 0,
+        )
 
     async def list_available(self, spec, limit=20):
         self.available_calls.append((spec, limit))

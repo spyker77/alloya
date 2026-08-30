@@ -6,7 +6,7 @@ from collections import Counter
 import orjson
 import websockets
 
-from src.ai.models import DEFAULT_REALTIME_MODEL
+from src.config import CONFIG
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
 from src.handlers.call_helpers.response_output import TurnVerdictEnum, process_response_output
@@ -101,7 +101,7 @@ async def main() -> None:
     )
     tools = await dispatcher.build_tools()
     classified = classify_tools(tools)
-    url, headers = get_realtime_provider(DEFAULT_REALTIME_MODEL).connection_params(DEFAULT_REALTIME_MODEL)
+    url, headers = get_realtime_provider(CONFIG.REALTIME_MODEL).connection_params(CONFIG.REALTIME_MODEL)
 
     total_turns = 0
     all_violations: list[str] = []
@@ -111,7 +111,7 @@ async def main() -> None:
             async with websockets.connect(url, additional_headers=headers, max_size=None) as ws:
                 while orjson.loads(await ws.recv()).get("type") != "session.created":
                     pass
-                upd = build_yandex_session_update(cfg.voice, cfg.amplua, cfg.system_prompt, tools, None)
+                upd = build_yandex_session_update(cfg.voice, cfg.amplua, cfg.system_prompt, tools, None, True)
                 await ws.send(orjson.dumps(upd).decode())
                 for turn_idx, caller in enumerate(caller_turns):
                     item = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": caller}]}

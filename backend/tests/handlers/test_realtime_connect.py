@@ -4,7 +4,6 @@ from unittest.mock import AsyncMock
 import pytest
 import websockets
 
-from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.config import CONFIG
 from src.handlers.call_helpers import provider as provider_module
 from src.handlers.call_helpers.constants import REALTIME_WS
@@ -18,7 +17,7 @@ from src.handlers.call_helpers.realtime_provider import get_realtime_provider
 
 def test_yandex_realtime_url_honors_config_base(monkeypatch):
     monkeypatch.setattr(CONFIG, "YANDEX_REALTIME_BASE_URL", "ws://127.0.0.1:9101")
-    url, headers = get_realtime_provider(DEFAULT_REALTIME_MODEL).connection_params(DEFAULT_REALTIME_MODEL)
+    url, headers = get_realtime_provider(CONFIG.REALTIME_MODEL).connection_params(CONFIG.REALTIME_MODEL)
     assert url.startswith("ws://127.0.0.1:9101/v1/realtime?model=gpt://")
     assert headers["Authorization"].startswith("Api-Key ")
 

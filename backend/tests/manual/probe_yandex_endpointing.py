@@ -39,7 +39,7 @@
 #      `make manual M=probe_yandex_endpointing ARGS="--cancel"`        → D: why response.cancel must never be sent from prod
 #
 # Re-run BOTH after any Yandex realtime model roll: this file's findings are claims about a THIRD PARTY, and unlike
-# our-code findings they expire silently. It targets DEFAULT_REALTIME_MODEL on purpose — a pinned literal would
+# our-code findings they expire silently. It targets CONFIG.REALTIME_MODEL on purpose — a pinned literal would
 # "reconfirm" a stale verdict against a model we no longer run, which is worse than having no probe at all.
 
 import argparse
@@ -52,7 +52,6 @@ import time
 import orjson
 import websockets
 
-from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
 from src.config import CONFIG
 from src.handlers.call_helpers.constants import CALL_VAD_SILENCE_MS
@@ -137,7 +136,7 @@ def _production_prompt() -> str:
 async def _open(silence_ms: int | None, realistic: bool = False):
     """silence_ms=None opens the session with turn_detection: null for its WHOLE life —
     the state nobody measured before (B3/B4 only ever mutated it mid-call)."""
-    url, headers = YandexRealtimeProvider().connection_params(DEFAULT_REALTIME_MODEL)
+    url, headers = YandexRealtimeProvider().connection_params(CONFIG.REALTIME_MODEL)
     ws = await connect_realtime_ws(url, headers)
     await _send(
         ws,
@@ -147,6 +146,7 @@ async def _open(silence_ms: int | None, realistic: bool = False):
             system_message=_production_prompt() if realistic else "Ты дружелюбный ассистент. Отвечай кратко.",
             tools=[],
             turn_detection=None if silence_ms is None else _vad(silence_ms),
+            arm_turn_detection=True,
         ),
     )
     return ws
@@ -333,7 +333,7 @@ async def run_b4(leads: list[int], repeats: int) -> None:
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
     pcm = _trim_trailing_silence(raw)
-    print(f"model={DEFAULT_REALTIME_MODEL}  leads={leads}ms  repeats={repeats}")
+    print(f"model={CONFIG.REALTIME_MODEL}  leads={leads}ms  repeats={repeats}")
     print("\nB4: HOW CLOSE to the end of speech can we re-arm the window before the VAD wedges?")
     print("B3 proved that changing it INSIDE the trailing silence voids the turn and wedges the session. That kills a")
     print("PAUSE-triggered controller. A SPEECH-triggered one re-arms BEFORE the caller stops — this measures whether")
@@ -407,7 +407,7 @@ async def sweep_windows(windows: list[int], repeats: int) -> None:
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
     pcm = _trim_trailing_silence(raw)
-    print(f"model={DEFAULT_REALTIME_MODEL}  windows={windows}  repeats={repeats}")
+    print(f"model={CONFIG.REALTIME_MODEL}  windows={windows}  repeats={repeats}")
     print("\nFelt latency vs VAD window — the price of the CALL_VAD_SILENCE_MS constant (constants.py).")
     print("Fresh session per row (changing the window mid-turn corrupts the VAD — see B3 below).\n")
     print(f"  {'window':>8}{'endpoint':>12}{'1st AUDIO':>12}   <- what the caller actually waits")
@@ -419,7 +419,7 @@ async def sweep_windows(windows: list[int], repeats: int) -> None:
 
 
 async def main() -> None:
-    print(f"model={DEFAULT_REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
+    print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
         UTTERANCE,
         voice="marina",
@@ -559,7 +559,7 @@ async def _burst_gap(pcm: bytes, silence_ms: int, burst_ms: int) -> tuple[float 
 
 
 async def run_b56(repeats: int, window_ms: int = 900) -> None:
-    print(f"model={DEFAULT_REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
+    print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
         UTTERANCE,
         voice="marina",
@@ -846,9 +846,13 @@ async def run_manual(
     for its whole life is untested. Latency is in the verdict on purpose: B5 found Yandex endpointing is
     wall-clock, so the window may simply reappear AFTER the commit — in which case there is nothing to win.
     """
-    print(f"model={DEFAULT_REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
+    print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
-        UTTERANCE, voice="marina", role="neutral", sample_rate=RATE, timeout=TTS_INJECTED_TIMEOUT_SECONDS
+        UTTERANCE,
+        voice="marina",
+        role="neutral",
+        sample_rate=RATE,
+        timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
     pcm = _trim_trailing_silence(raw)
     print(
@@ -1018,9 +1022,13 @@ async def run_retry_sweep(repeats: int, turns: int, configs: list[tuple[str, int
     through. Too fast and the re-ask lands while the first response was merely slow, and the caller hears
     the answer twice — which is worse than the stall it was meant to fix, so a second completed reply is a hard veto.
     """
-    print(f"model={DEFAULT_REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
+    print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
-        UTTERANCE, voice="marina", role="neutral", sample_rate=RATE, timeout=TTS_INJECTED_TIMEOUT_SECONDS
+        UTTERANCE,
+        voice="marina",
+        role="neutral",
+        sample_rate=RATE,
+        timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
     pcm = _trim_trailing_silence(raw)
     prompt_chars = len(_production_prompt()) if realistic else 0
@@ -1085,9 +1093,13 @@ async def run_cancel(repeats: int) -> None:
     has never sent that event and it is untested on Yandex. If the model will not abandon a reply on
     request, manual turns cannot carry a real call however good the latency looks.
     """
-    print(f"model={DEFAULT_REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
+    print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
-        UTTERANCE, voice="marina", role="neutral", sample_rate=RATE, timeout=TTS_INJECTED_TIMEOUT_SECONDS
+        UTTERANCE,
+        voice="marina",
+        role="neutral",
+        sample_rate=RATE,
+        timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
     pcm = _trim_trailing_silence(raw)
     print(f"utterance ~{len(pcm) / (RATE * 2):.1f}s\n")
@@ -1204,11 +1216,126 @@ async def _bargein_session(pcm: bytes, truncate: bool) -> dict:
     return row
 
 
+async def _soak_session(pcm: bytes, turns: int, barge_every: int, retry_ms: int) -> dict:
+    """ONE long manual session: does it survive the way a real call is long?
+
+    Every arm before this ran 3 turns. The open question the 2026-08-28 write-up left is what a wedged
+    response costs over TIME: a reply abandoned by a barge-in never emits response.done, so the server
+    keeps it in progress forever. If those accumulate, a long call degrades — and a 3-turn probe can
+    never see it. Counts responses created vs completed per turn, so a divergence shows as a growing gap.
+    """
+    ws = await _open(None)
+    events: list[Event] = []
+    stop = asyncio.Event()
+    t0 = time.monotonic()
+    recv = asyncio.create_task(_recv_loop(ws, t0, events, stop))
+    await asyncio.sleep(0.6)
+
+    rows: list[dict] = []
+    died = ""
+    try:
+        for turn in range(1, turns + 1):
+            barge = barge_every > 0 and turn % barge_every == 0
+            since = await _stream(ws, pcm) - t0
+            await _send(ws, {"type": "input_audio_buffer.commit"})
+            await _send(ws, {"type": "response.create"})
+            audio = await _first_after(events, "audio.delta", since, timeout=retry_ms / 1000)
+            retried = audio is None
+            if retried:
+                await _send(ws, {"type": "response.create"})
+                audio = await _first_after(events, "audio.delta", since, timeout=15.0)
+
+            if barge and audio is not None:
+                await asyncio.sleep(0.35)
+                if item_id := _live_item_id(events, since):
+                    heard = int((time.monotonic() - t0 - audio) * 1000)
+                    await _send(ws, truncate_command(TruncateResponse(item_id=item_id, audio_end_ms=heard)))
+            elif audio is not None:
+                await _first_after(events, "response.done", audio, timeout=15.0)
+
+            created = sum(1 for dt, e, _ in events if e == "response.created")
+            done = sum(1 for dt, e, _ in events if e == "response.done")
+            rows.append(
+                {
+                    "turn": turn,
+                    "barged": barge,
+                    "first_audio": None if audio is None else audio - since,
+                    "retried": retried,
+                    "orphaned": created - done,
+                    "errors": sum(1 for _, e, _ in events if e == "error"),
+                }
+            )
+            await asyncio.sleep(0.4)
+    except websockets.ConnectionClosed as e:
+        died = f"code={e.code}"
+    finally:
+        stop.set()
+        await recv
+        with contextlib.suppress(Exception):
+            await ws.close()
+
+    answered = [r for r in rows if r["first_audio"] is not None]
+    return {
+        "rows": rows,
+        "died": died or ("closed mid-run" if any("CLOSED" in e for _, e, _ in events) else ""),
+        "answered": len(answered),
+        "attempted": len(rows),
+        "retries": sum(1 for r in rows if r["retried"]),
+        "orphans_final": rows[-1]["orphaned"] if rows else 0,
+        "errors": rows[-1]["errors"] if rows else 0,
+        "latencies": [r["first_audio"] for r in answered],
+    }
+
+
+async def run_soak(turns: int, barge_every: int, retry_ms: int) -> None:
+    """The long-call arm: 20+ manual turns with periodic barge-ins, watching for orphan accumulation."""
+    print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
+    raw = await synthesize_injected_line(
+        UTTERANCE,
+        voice="marina",
+        role="neutral",
+        sample_rate=RATE,
+        timeout=TTS_INJECTED_TIMEOUT_SECONDS,
+    )
+    pcm = _trim_trailing_silence(raw)
+    print(f"\n=== SOAK: {turns} manual turns, barge-in every {barge_every}, re-ask at {retry_ms}ms ===")
+    result = await _soak_session(pcm, turns, barge_every, retry_ms)
+
+    print(f"   {'turn':>5} {'barged':>7} {'first_audio':>12} {'re-ask':>7} {'orphans':>8} {'errors':>7}")
+    for r in result["rows"]:
+        audio = "STALLED" if r["first_audio"] is None else f"{r['first_audio'] * 1000:.0f}ms"
+        print(
+            f"   {r['turn']:>5} {'yes' if r['barged'] else '':>7} {audio:>12} "
+            f"{'yes' if r['retried'] else '':>7} {r['orphaned']:>8} {r['errors']:>7}"
+        )
+
+    lat = sorted(result["latencies"])
+    print("\n=== VERDICT ===")
+    print(f"   answered:            {result['answered']}/{result['attempted']}")
+    print(f"   needed a re-ask:     {result['retries']}/{result['attempted']}")
+    print(f"   orphaned responses:  {result['orphans_final']} at the end (created minus done)")
+    print(f"   protocol errors:     {result['errors']}")
+    print(f"   socket:              {result['died'] or 'alive to the end'}")
+    if lat:
+        mid = lat[len(lat) // 2] * 1000
+        print(f"   first audio:         median {mid:.0f}ms  min {lat[0] * 1000:.0f}ms  max {lat[-1] * 1000:.0f}ms")
+    third = max(1, len(result["latencies"]) // 3)
+    early = list(result["latencies"][:third])
+    late = list(result["latencies"][-third:])
+    if early and late:
+        drift = (sum(late) / len(late) - sum(early) / len(early)) * 1000
+        print(f"   drift first->last:   {drift:+.0f}ms  ({'DEGRADES over the call' if drift > 250 else 'stable'})")
+
+
 async def run_bargein(repeats: int) -> None:
     """Barge-in under manual turns, using truncate instead of the cancel that crashes the server."""
-    print(f"model={DEFAULT_REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
+    print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
-        UTTERANCE, voice="marina", role="neutral", sample_rate=RATE, timeout=TTS_INJECTED_TIMEOUT_SECONDS
+        UTTERANCE,
+        voice="marina",
+        role="neutral",
+        sample_rate=RATE,
+        timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
     pcm = _trim_trailing_silence(raw)
     print(f"utterance ~{len(pcm) / (RATE * 2):.1f}s\n")
@@ -1249,7 +1376,7 @@ async def run_bargein(repeats: int) -> None:
 
 
 async def run_inject(repeats: int) -> None:
-    print(f"model={DEFAULT_REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
+    print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
         "Повтори, пожалуйста, кодовое слово, которое тебе передали.",
         voice="marina",
@@ -1345,13 +1472,22 @@ if __name__ == "__main__":
         "then checks the conversation continues — including from a reply already wedged by appends.",
     )
     p.add_argument(
+        "--soak",
+        action="store_true",
+        help="ONE long manual session (--turns) with a barge-in every --barge-every turns. The only arm that "
+        "can see orphaned in-progress responses accumulate, because a wedged reply never emits response.done.",
+    )
+    p.add_argument("--barge-every", type=int, default=4, help="Barge in on every Nth turn during --soak.")
+    p.add_argument(
         "--b56",
         action="store_true",
         help="Stream-level levers: withhold the pause to hold a turn OPEN (B5), burst silence to close it EARLY "
         "(B6). Touches no session config, so the B3 wedge cannot apply.",
     )
     a = p.parse_args()
-    if a.retry_sweep:
+    if a.soak:
+        asyncio.run(run_soak(a.turns, a.barge_every, a.stall_retry_ms))
+    elif a.retry_sweep:
         asyncio.run(
             run_retry_sweep(
                 a.repeats,

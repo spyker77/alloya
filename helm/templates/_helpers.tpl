@@ -34,7 +34,7 @@ seccompProfile:
 
 {{- define "alloya.containerSecurityContext" -}}
 allowPrivilegeEscalation: false
-readOnlyRootFilesystem: false
+readOnlyRootFilesystem: true
 runAsNonRoot: true
 runAsUser: 1000
 capabilities:

@@ -2,12 +2,12 @@ from dataclasses import dataclass
 from itertools import pairwise
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from src.enums.billing import InvoiceStatusEnum, PaymentStatusEnum, SubscriptionStatusEnum
-from src.models.billing import Invoice, Payment, Subscription
+from src.models.billing import Invoice, Payment, PaymentRefund, Subscription
 from src.services.billing import RENEWAL_GRACE, is_paid_through, resolve_entitlement
 from src.services.usage_cycle import bundle_seconds_used, debit_minor
 from src.utils.time_utils import utcnow
@@ -120,6 +120,25 @@ async def billing_violations(db: AsyncSession, workspace_id: UUID) -> list[Viola
                     f"payment {payment.id} took {payment.amount} for a plan but no invoice records it",
                 )
             )
+
+    ledgered = dict(
+        (
+            await db.execute(
+                select(PaymentRefund.payment_id, func.coalesce(func.sum(PaymentRefund.amount_minor), 0))
+                .where(PaymentRefund.payment_id.in_([p.id for p in settled]))
+                .group_by(PaymentRefund.payment_id)
+            )
+        ).all()
+    )
+    found.extend(
+        Violation(
+            "refund_cache_matches_the_ledger",
+            f"payment {payment.id} caches {payment.refunded_amount} refunded but its ledger sums to "
+            f"{ledgered.get(payment.id, 0)}",
+        )
+        for payment in settled
+        if payment.refunded_amount != ledgered.get(payment.id, 0)
+    )
 
     by_id = {p.id: p for p in settled}
     for invoice in invoices:

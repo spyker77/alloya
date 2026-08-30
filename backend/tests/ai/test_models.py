@@ -1,8 +1,11 @@
 import pytest
 
-from src.ai.models import DEFAULT_REALTIME_MODEL, MODEL_REGISTRY, ModelKind, Unit, price_usage
+from src.ai.models import MODEL_REGISTRY, REALTIME_TO_CHAT_MODEL, ModelKind, Unit, price_usage
+from src.config import CONFIG
 from src.enums.assistant import ModelProviderEnum, YandexVoiceEnum
 from src.enums.common import CurrencyEnum
+from src.handlers.call_helpers.realtime_provider import get_realtime_provider
+from src.main import verify_realtime_model
 
 _PER_M = 1_000_000
 
@@ -108,8 +111,24 @@ def test_registry_yandex_rates_are_denominated_in_rubles():
         assert spec.currency is expected
 
 
+def test_an_unknown_realtime_model_refuses_a_provider_instead_of_defaulting_to_a_foreign_one():
+    with pytest.raises(KeyError):
+        get_realtime_provider("speech-realtime-does-not-exist")
+
+
+def test_the_boot_check_rejects_a_realtime_model_the_registry_does_not_know(monkeypatch):
+    monkeypatch.setattr(CONFIG, "REALTIME_MODEL", "speech-realtime-does-not-exist")
+
+    with pytest.raises(RuntimeError):
+        verify_realtime_model()
+
+
+def test_the_shipped_realtime_model_maps_to_a_chat_model():
+    assert REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL] != CONFIG.REALTIME_MODEL
+
+
 def test_shipped_realtime_model_covers_every_storable_voice():
-    spec = MODEL_REGISTRY[DEFAULT_REALTIME_MODEL]
+    spec = MODEL_REGISTRY[CONFIG.REALTIME_MODEL]
     orphaned = set(YandexVoiceEnum) - set(spec.voices)
 
     assert not orphaned

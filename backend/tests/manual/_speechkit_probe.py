@@ -7,12 +7,12 @@ CALLER_LINE = "Здравствуйте, я записывался на пятн
 OPERATOR_LINE = "Да, конечно, я вижу вашу запись. Понедельник в три часа дня вам подойдёт?"
 
 
-def to_wav(pcm: bytes, channels: int) -> bytes:
+def to_wav(pcm: bytes, channels: int, rate: int) -> bytes:
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as handle:
         handle.setnchannels(channels)
         handle.setsampwidth(2)
-        handle.setframerate(SAMPLE_RATE)
+        handle.setframerate(rate)
         handle.writeframes(pcm)
     return buffer.getvalue()
 

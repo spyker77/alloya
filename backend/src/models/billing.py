@@ -94,6 +94,7 @@ class Subscription(AbstractBase):
     cancel_at_period_end: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    dunning_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)
     next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     credit_balance: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     cycle_debit_minor: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -178,6 +179,28 @@ class Payment(AbstractBase):
 
     workspace: Mapped["Workspace"] = relationship("Workspace", back_populates="payments", lazy="raise")
     subscription: Mapped["Subscription | None"] = relationship("Subscription", back_populates="payments", lazy="raise")
+
+
+class PaymentRefund(AbstractBase):
+    __tablename__ = "payment_refunds"
+    __table_args__ = (
+        Index(
+            "ix_payment_refunds_provider_id_unique",
+            "payment_id",
+            "provider_refund_id",
+            unique=True,
+            postgresql_where="provider_refund_id IS NOT NULL",
+        ),
+    )
+
+    amount_minor: Mapped[int] = mapped_column(Integer, nullable=False)
+    provider_refund_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    payment_id: Mapped[UUID] = mapped_column(
+        ForeignKey("payments.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
 
 
 class Invoice(AbstractBase):

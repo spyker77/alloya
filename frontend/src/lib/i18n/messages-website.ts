@@ -12,7 +12,7 @@ export const website_about_founders_title = (): string => 'Люди за эти�
 export const website_about_hero_subtitle = (): string => 'Два основателя. Без венчурного финансирования.';
 export const website_about_hero_title = (): string => 'За этим — опыт и результаты.';
 export const website_about_location_description = (): string =>
-	'аллоя работает на российской инфраструктуре и нейросетях Яндекса.';
+	'Инфраструктура в России. Нейросети Яндекса — как в Алисе.';
 export const website_about_location_title = (): string => 'Россия';
 export const website_about_meta_description = (): string =>
 	'Познакомьтесь с командой, создавшей голосовых ИИ-ассистентов для бизнеса. Миссия: ИИ, который действительно работает по телефону.';
@@ -1196,7 +1196,7 @@ export const website_testcall_successsubtext = (): string => 'Возьмите �
 export const website_testcall_tryagain = (): string => 'Попробовать снова';
 export const website_trust_152fz = (): string => 'Соответствует 152-ФЗ';
 export const website_trust_zerosetup = (): string => '0 ₽ за внедрение';
-export const website_trust_latency = (): string => 'Отвечает без пауз';
+export const website_trust_yandexai = (): string => 'Нейросети Яндекса';
 export const website_trust_ruhosted = (): string => 'Хостинг в России';
 export const website_verticals_avtosalony_cta_subtitle = (): string =>
 	'Послушайте, как естественно ИИ-ассистент общается с вашими клиентами. Без контракта. 0 ₽ за внедрение.';

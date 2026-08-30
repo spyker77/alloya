@@ -19,8 +19,12 @@ def build_openai_session_update(
     system_message: str,
     tools: list[dict],
     turn_detection: dict | None,
+    arm_turn_detection: bool,
     audio_format: dict,
 ) -> dict:
+    audio_input: dict = {"format": audio_format, "transcription": {"model": DEFAULT_TRANSCRIPTION_MODEL}}
+    if arm_turn_detection:
+        audio_input["turn_detection"] = turn_detection
     return {
         "type": "session.update",
         "session": {
@@ -28,11 +32,7 @@ def build_openai_session_update(
             "model": model,
             "output_modalities": ["audio"],
             "audio": {
-                "input": {
-                    "format": audio_format,
-                    "turn_detection": turn_detection,
-                    "transcription": {"model": DEFAULT_TRANSCRIPTION_MODEL},
-                },
+                "input": audio_input,
                 "output": {"format": audio_format, "voice": voice},
             },
             "instructions": system_message,
@@ -47,16 +47,17 @@ def build_yandex_session_update(
     system_message: str,
     tools: list[dict],
     turn_detection: dict | None,
+    arm_turn_detection: bool,
 ) -> dict:
+    audio_input: dict = {"format": {"type": "audio/pcm", "rate": 24000}}
+    if arm_turn_detection:
+        audio_input["turn_detection"] = turn_detection
     return {
         "type": "session.update",
         "session": {
             "output_modalities": ["audio"],
             "audio": {
-                "input": {
-                    "format": {"type": "audio/pcm", "rate": 24000},
-                    "turn_detection": turn_detection,
-                },
+                "input": audio_input,
                 "output": {
                     "format": {"type": "audio/pcm", "rate": 24000},
                     "voice": voice,

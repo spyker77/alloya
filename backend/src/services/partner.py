@@ -14,8 +14,8 @@ from src.enums.common import CurrencyEnum
 from src.enums.notification import NotificationEventEnum
 from src.enums.partner import PartnerStatementStatusEnum, PartnerTierEnum
 from src.infrastructure.db import get_db, lock_and_refresh
-from src.models.billing import Payment
-from src.models.partner import PartnerStatement
+from src.models.billing import Payment, PaymentRefund
+from src.models.partner import PartnerStatement, carry_out_minor, payable_minor
 from src.models.workspace import Workspace
 from src.schemas.partner import PartnerAccrued, PartnerCustomer, PartnerStatementOut, PartnerStatsResponse
 from src.services.billing_notifications import notify_billing_event
@@ -81,16 +81,47 @@ class PartnerService:
             if bonus_window
             else false()
         )
+
+        def refunded_before(cutoff: datetime):
+            return func.coalesce(
+                func.sum(case((PaymentRefund.created_at < cutoff, PaymentRefund.amount_minor), else_=0)), 0
+            )
+
+        refunds = (
+            select(
+                PaymentRefund.payment_id.label("payment_id"),
+                refunded_before(period_end).label("through_period_end"),
+                refunded_before(qualified_at).label("through_qualified_at"),
+                refunded_before(as_of).label("through_as_of"),
+                func.coalesce(
+                    func.sum(
+                        case(
+                            (
+                                and_(
+                                    PaymentRefund.created_at >= period_start,
+                                    PaymentRefund.created_at < period_end,
+                                ),
+                                PaymentRefund.amount_minor,
+                            ),
+                            else_=0,
+                        )
+                    ),
+                    0,
+                ).label("inside_period"),
+            )
+            .group_by(PaymentRefund.payment_id)
+            .subquery()
+        )
         clawed_back = and_(
             Payment.status == PaymentStatusEnum.SUCCEEDED,
             Payment.currency == Workspace.billing_currency,
             Payment.paid_at < period_start,
-            Payment.refunded_at.isnot(None),
-            Payment.refunded_at >= period_start,
-            Payment.refunded_at < period_end,
         )
-        # Commission is on cash actually retained: subtract ops-recorded refunds (full or partial).
-        net = Payment.amount - Payment.refunded_amount
+        # Commission is on cash actually retained: subtract refunds that had landed by each window's own cutoff.
+        net = Payment.amount - func.coalesce(refunds.c.through_period_end, 0)
+        net_qualified = Payment.amount - func.coalesce(refunds.c.through_qualified_at, 0)
+        net_live = Payment.amount - func.coalesce(refunds.c.through_as_of, 0)
+        reversed_in_period = func.coalesce(refunds.c.inside_period, 0)
         rows = (
             await self.db.execute(
                 select(
@@ -99,13 +130,13 @@ class PartnerService:
                     Workspace.billing_currency,
                     func.coalesce(func.sum(case((in_period, net), else_=0)), 0).label("spend"),
                     func.coalesce(func.sum(case((in_bonus, net), else_=0)), 0).label("bonus_spend"),
-                    func.coalesce(func.sum(case((clawed_back, Payment.refunded_amount), else_=0)), 0).label(
+                    func.coalesce(func.sum(case((clawed_back, reversed_in_period), else_=0)), 0).label(
                         "reversed_spend"
                     ),
                     func.coalesce(
                         func.sum(
                             case(
-                                (and_(ok, Payment.paid_at >= since_90d, Payment.paid_at < qualified_at), net),
+                                (and_(ok, Payment.paid_at >= since_90d, Payment.paid_at < qualified_at), net_qualified),
                                 else_=0,
                             )
                         ),
@@ -117,7 +148,7 @@ class PartnerService:
                     func.coalesce(
                         func.sum(
                             case(
-                                (and_(ok, Payment.paid_at >= live_since_90d, Payment.paid_at < as_of), net),
+                                (and_(ok, Payment.paid_at >= live_since_90d, Payment.paid_at < as_of), net_live),
                                 else_=0,
                             )
                         ),
@@ -129,6 +160,7 @@ class PartnerService:
                 )
                 .select_from(Workspace)
                 .outerjoin(Payment, Payment.workspace_id == Workspace.id)
+                .outerjoin(refunds, refunds.c.payment_id == Payment.id)
                 .where(Workspace.partner_id == workspace.id)
                 .group_by(Workspace.id, Workspace.created_at, Workspace.billing_currency)
                 .execution_options(cross_workspace=True)
@@ -261,6 +293,21 @@ class PartnerService:
             link=CONFIG.PARTNER_URL,
         )
 
+    async def _outstanding_carry(self, partner_workspace_id: UUID, currency: CurrencyEnum, before: datetime) -> int:
+        previous = (
+            await self.db.execute(
+                select(PartnerStatement)
+                .where(
+                    PartnerStatement.partner_workspace_id == partner_workspace_id,
+                    PartnerStatement.currency == currency,
+                    PartnerStatement.period_start < before,
+                )
+                .order_by(PartnerStatement.period_start.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        return carry_out_minor(previous) if previous is not None else 0
+
     async def _close_one_month(
         self,
         workspace: Workspace,
@@ -295,19 +342,25 @@ class PartnerService:
             return 0
 
         for acc in new:
-            self.db.add(
-                PartnerStatement(
-                    partner_workspace_id=workspace.id,
-                    period_start=period_start,
-                    period_end=period_end,
-                    currency=CurrencyEnum(acc.currency),
-                    tier=acc.tier,
-                    gross_commission=acc.gross_commission,
-                    line_items=[c.model_dump(mode="json") for c in acc.customers],
-                    status=PartnerStatementStatusEnum.CONFIRMED,
-                    confirmed_at=now,
-                )
+            currency = CurrencyEnum(acc.currency)
+            carry_in = await self._outstanding_carry(workspace.id, currency, period_start)
+            statement = PartnerStatement(
+                partner_workspace_id=workspace.id,
+                period_start=period_start,
+                period_end=period_end,
+                currency=currency,
+                tier=acc.tier,
+                gross_commission=acc.gross_commission,
+                carry_in_minor=carry_in,
+                line_items=[c.model_dump(mode="json") for c in acc.customers],
+                status=PartnerStatementStatusEnum.CONFIRMED,
+                confirmed_at=now,
             )
+            if payable_minor(statement) == 0:
+                statement.status = PartnerStatementStatusEnum.PAID
+                statement.paid_at = now
+                statement.paid_amount = 0
+            self.db.add(statement)
         try:
             await self.db.commit()
         except IntegrityError:
@@ -392,6 +445,8 @@ class PartnerService:
                     currency=s.currency.value,
                     tier=s.tier,
                     gross_commission=s.gross_commission,
+                    carry_in_minor=s.carry_in_minor,
+                    payable_minor=payable_minor(s),
                     status=s.status.value,
                     paid_at=s.paid_at,
                     paid_amount=s.paid_amount,
@@ -415,7 +470,7 @@ class PartnerService:
 
         if statement.status == PartnerStatementStatusEnum.PAID:
             raise ValueError("statement_already_paid")  # never overwrite a recorded payout
-        if not 0 <= paid_amount <= statement.gross_commission:
+        if not 0 <= paid_amount <= payable_minor(statement):
             raise ValueError("paid_amount_out_of_range")
         statement.status = PartnerStatementStatusEnum.PAID
         statement.paid_at = utcnow()

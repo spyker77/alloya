@@ -10,7 +10,6 @@ from pathlib import Path
 
 import websockets
 
-from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.config import CONFIG
 from src.enums.assistant import VOICE_AMPLUA_COMPATIBILITY, YandexVoiceEnum
 from src.handlers.call_helpers.session import build_yandex_session_update
@@ -37,7 +36,7 @@ def _spectral_proxy(pcm: bytes, rate: int) -> dict:
 
 
 async def probe(voice: str, amplua: str) -> dict:
-    model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{DEFAULT_REALTIME_MODEL}/latest"
+    model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{CONFIG.REALTIME_MODEL}/latest"
     url = f"wss://ai.api.cloud.yandex.net/v1/realtime?model={model_uri}"
     headers = {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
 
@@ -53,6 +52,7 @@ async def probe(voice: str, amplua: str) -> dict:
         system_message="Отвечай одним коротким предложением, как просили.",
         tools=[],
         turn_detection=None,
+        arm_turn_detection=True,
     )
     # Bench uses 24kHz; builder defaults match.
     try:

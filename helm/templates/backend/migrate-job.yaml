@@ -80,3 +80,9 @@ spec:
               memory: "512Mi"
           securityContext:
             {{- include "alloya.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

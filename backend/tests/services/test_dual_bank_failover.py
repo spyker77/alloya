@@ -189,6 +189,9 @@ async def test_reconciler_polls_each_rail_with_its_own_client(
     called_with = []
 
     class _FakeTBankProvider:
+        def polls_channel(self, channel):
+            return True
+
         async def get_sbp_status(self, qrc_id):
             return None
 
@@ -197,6 +200,9 @@ async def test_reconciler_polls_each_rail_with_its_own_client(
             return None  # treated as "still pending"
 
     class _FakeTochkaProvider:
+        def polls_channel(self, channel):
+            return channel is not PaymentChannelEnum.SBP_B2B
+
         async def get_sbp_status(self, qrc_id):
             return None
 
@@ -243,6 +249,9 @@ async def test_reconciler_polls_tochka_by_document_id_from_provider_data(
     called_with = []
 
     class _FakeTochkaProvider:
+        def polls_channel(self, channel):
+            return channel is not PaymentChannelEnum.SBP_B2B
+
         async def get_sbp_status(self, qrc_id):
             return None
 

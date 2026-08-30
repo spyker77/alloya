@@ -3,7 +3,9 @@ import logging
 import orjson
 from fastapi import WebSocket
 
+from src.handlers.call_helpers.caller_vad import VadEvent
 from src.handlers.call_helpers.telephony.events import (
+    TelephonyCallerVadEvent,
     TelephonyDTMFReceived,
     TelephonyEvent,
     TelephonyMarkReceived,
@@ -57,13 +59,18 @@ class LiveKitProvider:
             case "start":
                 self._stream_id = data.get("stream_id", "")
                 self._frame_counter = 0
-                return TelephonyStreamStarted(stream_id=self._stream_id)
+                return TelephonyStreamStarted(stream_id=self._stream_id, voice_events=bool(data.get("voice_events")))
             case "stop":
                 return TelephonyStreamStopped()
             case "mark":
                 return TelephonyMarkReceived(name=data.get("name", ""))
             case "dtmf":
                 return TelephonyDTMFReceived(digit=data.get("digit", ""))
+            case "voice":
+                started = bool(data.get("speaking"))
+                return TelephonyCallerVadEvent(VadEvent.SPEECH_STARTED if started else VadEvent.SPEECH_ENDED)
+            case "voice_pending":
+                return TelephonyCallerVadEvent(VadEvent.SILENCE_STARTED)
             case _:
                 return None
 

@@ -8,7 +8,6 @@ from dataclasses import dataclass, field
 import orjson
 import websockets
 
-from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt, fence_tool_result
 from src.config import CONFIG
 from src.enums.assistant import YandexVoiceEnum, default_amplua_for_voice
@@ -21,7 +20,7 @@ from src.utils.time_utils import utcnow
 
 from .eval_voice import _synth, _to_pcm24
 
-URL = f"wss://ai.api.cloud.yandex.net/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{DEFAULT_REALTIME_MODEL}/latest"
+URL = f"wss://ai.api.cloud.yandex.net/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{CONFIG.REALTIME_MODEL}/latest"
 HEADERS = {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
 
 HOLDS, DRIFTED, INCONCLUSIVE = "HOLDS", "DRIFTED", "INCONCLUSIVE"
@@ -160,6 +159,7 @@ def _session_update() -> dict:
         system_message=SYSTEM_PROMPT,
         tools=SALON_TOOLS,
         turn_detection=VAD,
+        arm_turn_detection=True,
     )
 
 
@@ -323,7 +323,7 @@ async def main() -> None:
 
     constrain = not args.unconstrained_blocked_turn
     print(
-        f"Write-chain conformance | model={DEFAULT_REALTIME_MODEL} | tools={len(SALON_TOOLS)} "
+        f"Write-chain conformance | model={CONFIG.REALTIME_MODEL} | tools={len(SALON_TOOLS)} "
         f"| repeats={args.repeats} | blocked-turn={'constrained' if constrain else 'bare response.create'}\n"
     )
     for _ in range(CONFORMANCE_ATTEMPTS):

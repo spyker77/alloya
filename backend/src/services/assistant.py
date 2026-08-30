@@ -23,6 +23,7 @@ from src.schemas.assistant import (
     validate_forward_number,
     validate_recording_consent,
     validate_voice_amplua,
+    validate_voice_serves_the_deployed_model,
 )
 from src.services.knowledge import KnowledgeService
 from src.taskiq.tasks.knowledge import attach_documents_to_assistant_task
@@ -220,6 +221,7 @@ class AssistantService:
         if "voice" in update_data or "amplua" in update_data:
             effective_voice = update_data.get("voice", assistant.voice)
             effective_amplua = update_data.get("amplua", assistant.amplua)
+            validate_voice_serves_the_deployed_model(effective_voice)
             validate_voice_amplua(effective_voice, effective_amplua)
 
         if "recording_enabled" in update_data or "recording_consent_message" in update_data:

@@ -9,7 +9,6 @@ import numpy as np
 import orjson
 import websockets
 
-from src.ai.models import DEFAULT_REALTIME_MODEL
 from src.config import CONFIG
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, resample_pcm16, ulaw2lin
 from src.infrastructure.speechkit import TTS_PREVIEW_TIMEOUT_SECONDS, get_ai_studio
@@ -23,7 +22,7 @@ STT_URL = "https://stt.api.cloud.yandex.net/speech/v1/stt:recognize"
 RATE = 8000  # telephony G.711
 RT_RATE = 24000  # Yandex realtime input/output PCM
 FRAME_BYTES = int(RT_RATE * 2 * 0.04)  # 40 ms @24k
-URL = f"wss://ai.api.cloud.yandex.net/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{DEFAULT_REALTIME_MODEL}/latest"
+URL = f"wss://ai.api.cloud.yandex.net/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{CONFIG.REALTIME_MODEL}/latest"
 HEADERS = {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
 LISTEN = "Ты — ассистент. Внимательно слушай собеседника."
 

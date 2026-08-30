@@ -169,6 +169,7 @@ def test_yandex_session_includes_role():
         system_message="x",
         tools=[],
         turn_detection=None,
+        arm_turn_detection=True,
     )
     output = update["session"]["audio"]["output"]
     assert output["voice"] == "marina"
@@ -187,6 +188,7 @@ def test_openai_session_applies_audio_format(audio_format):
         system_message="x",
         tools=[],
         turn_detection=None,
+        arm_turn_detection=True,
         audio_format=audio_format,
     )
     audio = update["session"]["audio"]
@@ -227,7 +229,7 @@ async def test_initialize_session_user_speaks_first_no_greeting_no_trigger():
 
     pushed = [c.args[2] for c in handler._cp_push_session_update.await_args_list]
     sent = [orjson.loads(c.args[0]) for c in ws.send.await_args_list]
-    assert handler._cp_push_session_update.await_args_list[0].args[1] is not None
+    assert handler._cp_push_session_update.await_args_list[0].args[1] == handler._cp_turn_detection()
     # No opening line → no directive, no response.create trigger; the assistant waits for the caller.
     assert not any("Первая реплика" in p for p in pushed)
     assert not any(m.get("type") == "response.create" for m in sent)

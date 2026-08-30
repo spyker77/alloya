@@ -5,6 +5,11 @@ from functools import cache
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[2] / "src"
+TESTS = Path(__file__).resolve().parents[1]
+PAYMENTS_PACKAGE = "src/infrastructure/payments"
+WIRE_PROTOCOL = "WireProvider"
+WIRE_ACTION_METHODS = ("get_sbp_status", "get_invoice_status")
+WIRE_CAPABILITY_METHODS = ("polls_channel",)
 
 BALANCE_FIELD = "credit_balance"
 CYCLE_DEBIT_FIELD = "cycle_debit_minor"
@@ -13,6 +18,7 @@ STATUS_FIELD = "status"
 PERIOD_FIELDS = ("current_period_start", "current_period_end")
 RENTAL_CLOCK_FIELD = "next_charged_at"
 DUNNING_ANCHOR_FIELD = "next_retry_at"
+DUNNING_PROGRESS_FIELD = "dunning_attempts"
 PARTNER_TIER_FIELDS = ("partner_tier", "partner_tier_below_since")
 PLAN_MODEL = "BillingPlan"
 SUBSCRIPTION_STATUS_ENUM = "SubscriptionStatusEnum"
@@ -69,6 +75,13 @@ def _writes_to(field: str, skip: "Callable[[ast.AST], bool]") -> list[Site]:
             if hit:
                 found.append(Site(module, node.lineno, lines[node.lineno - 1].strip()))
     return found
+
+
+def dunning_progress_mutation_sites() -> list[Site]:
+    def is_zero_reset(node: ast.AST) -> bool:
+        return isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and node.value.value == 0
+
+    return _writes_to(DUNNING_PROGRESS_FIELD, skip=is_zero_reset)
 
 
 def balance_mutation_sites() -> list[Site]:
@@ -141,3 +154,35 @@ def plan_row_write_sites() -> list[Site]:
 
 def report(sites: list[Site]) -> str:
     return "\n".join(str(s) for s in sites)
+
+
+def _class_methods(node: ast.ClassDef) -> set[str]:
+    return {n.name for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+
+def _classes(root: Path, prefix: Path):
+    for path in sorted(root.rglob("*.py")):
+        source = path.read_text(encoding="utf-8")
+        lines = source.splitlines()
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.ClassDef):
+                yield str(path.relative_to(prefix)), node, lines
+
+
+def wire_provider_stand_ins() -> list[Site]:
+    found = []
+    for module, node, lines in _classes(TESTS, TESTS.parent):
+        defined = _class_methods(node)
+        if not defined & set(WIRE_ACTION_METHODS):
+            continue
+        if set(WIRE_CAPABILITY_METHODS) <= defined:
+            continue
+        found.append(Site(module, node.lineno, lines[node.lineno - 1].strip()))
+    return found
+
+
+def wire_protocol_methods() -> set[str]:
+    for _, node, _ in _classes(SRC / "infrastructure" / "payments", SRC.parent):
+        if node.name == WIRE_PROTOCOL:
+            return _class_methods(node)
+    raise AssertionError(WIRE_PROTOCOL)

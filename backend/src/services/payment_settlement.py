@@ -2,6 +2,7 @@ import logging
 from uuid import UUID
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from src.enums.billing import (
     BalanceReasonEnum,
@@ -18,10 +19,11 @@ from src.infrastructure.payments.base import (
     WebhookEvent,
     WebhookEventType,
     poll_wire_payment,
+    wire_channel,
 )
 from src.infrastructure.payments.factory import create_wire_provider
 from src.models.balance_entry import BalanceEntry
-from src.models.billing import BillingPlan, LegalEntityProfile, Payment, Subscription
+from src.models.billing import BillingPlan, LegalEntityProfile, Payment, PaymentRefund, Subscription
 from src.models.phone_number import PhoneNumber
 from src.services.billing import is_paid_through, is_renewal_due, on_payment_credited
 from src.services.invoice import InvoiceService
@@ -74,17 +76,31 @@ class SettlementMixin:
         return max(0, int(minted) + int(clawed))
 
     async def _apply_refund(self, payment: Payment, refunded_amount: int, refund_id: str | None) -> Payment:
-        if refund_id is not None:
-            processed = list((payment.provider_data or {}).get("processed_refund_ids", []))
-            if refund_id in processed:
-                return payment
-            payment.provider_data = {**(payment.provider_data or {}), "processed_refund_ids": [*processed, refund_id]}
         new_total = min(payment.amount, payment.refunded_amount + refunded_amount)
         newly_refunded = new_total - payment.refunded_amount  # 0 once the cap is hit → replay-safe
+        if newly_refunded > 0 and refund_id is not None:
+            recorded = await self.db.execute(
+                pg_insert(PaymentRefund)
+                .values(payment_id=payment.id, amount_minor=newly_refunded, provider_refund_id=refund_id)
+                .on_conflict_do_nothing(
+                    index_elements=["payment_id", "provider_refund_id"],
+                    index_where=PaymentRefund.provider_refund_id.isnot(None),
+                )
+            )
+            if recorded.rowcount == 0:
+                return payment
         payment.refunded_amount = new_total
         payment.refunded_at = utcnow()
         released: list[PhoneNumber] = []
         if newly_refunded > 0:
+            if refund_id is None:
+                self.db.add(
+                    PaymentRefund(
+                        payment_id=payment.id,
+                        amount_minor=newly_refunded,
+                        provider_refund_id=None,
+                    )
+                )
             subscription = (
                 await lock_rows(self.db, select(Subscription).where(Subscription.workspace_id == payment.workspace_id))
             ).scalar_one_or_none()
@@ -233,8 +249,12 @@ class SettlementMixin:
             )
             return
 
-        if payment_provider in WIRE_PROVIDERS and not skip_cross_check:
-            cross_check_provider = create_wire_provider(payment_provider)
+        cross_check_provider = create_wire_provider(payment_provider) if payment_provider in WIRE_PROVIDERS else None
+        if (
+            cross_check_provider is not None
+            and not skip_cross_check
+            and cross_check_provider.polls_channel(wire_channel(payment.provider_data))
+        ):
             try:
                 confirmation = await poll_wire_payment(
                     cross_check_provider,
@@ -266,9 +286,16 @@ class SettlementMixin:
                 )
                 return
 
-        if payment_provider not in WIRE_PROVIDERS and (
-            event.amount != payment.amount or event.currency.upper() != payment.currency.value
-        ):
+        if payment_provider in WIRE_PROVIDERS:
+            underpaid_for_a_period = payment.plan_id is not None and 0 < event.amount < payment.amount
+            wrong_currency = event.amount > 0 and event.currency.upper() != payment.currency.value
+            if underpaid_for_a_period or wrong_currency:
+                logger.error(
+                    f"Wire payment {payment.id} reports {event.amount} {event.currency} against an expected "
+                    f"{payment.amount} {payment.currency.value}; leaving PENDING for ops rather than granting a period"
+                )
+                return
+        elif event.amount != payment.amount or event.currency.upper() != payment.currency.value:
             payment.status = PaymentStatusEnum.FAILED
             payment.provider_data = {
                 **(payment.provider_data or {}),
@@ -299,7 +326,7 @@ class SettlementMixin:
                 logger.error(f"Plan {plan_uuid} not found — payment {payment.id} marked FAILED")
                 return
 
-            if payment_provider not in WIRE_PROVIDERS and payment.subscription_id is None:
+            if event.amount > 0 and payment.subscription_id is None:
                 expected_price = (
                     plan.yearly_price if billing_interval == BillingIntervalEnum.YEARLY else plan.monthly_price
                 )

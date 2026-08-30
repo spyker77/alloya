@@ -53,8 +53,26 @@ def hold_until(subscription: Subscription, when: datetime | None) -> None:
 
 
 def schedule_dunning_retry(subscription: Subscription) -> bool:
+    subscription.dunning_attempts += 1
+    if subscription.dunning_attempts > len(RETRY_DELAYS_DAYS):
+        return False
+    hold_until(subscription, utcnow() + timedelta(days=RETRY_DELAYS_DAYS[subscription.dunning_attempts - 1]))
+    return True
+
+
+def note_unpaid_invoice(subscription: Subscription, grace: timedelta) -> None:
+    subscription.dunning_attempts += 1
+    subscription.retry_count = 0
+    hold_until(subscription, utcnow() + grace)
+
+
+def schedule_provider_retry(subscription: Subscription) -> bool:
     subscription.retry_count += 1
     if subscription.retry_count > len(RETRY_DELAYS_DAYS):
         return False
     hold_until(subscription, utcnow() + timedelta(days=RETRY_DELAYS_DAYS[subscription.retry_count - 1]))
     return True
+
+
+def dunning_exhausted(subscription: Subscription) -> bool:
+    return subscription.dunning_attempts >= len(RETRY_DELAYS_DAYS)

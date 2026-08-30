@@ -91,6 +91,8 @@ services:
       FAKE_YANDEX_FAULT: ${FAKE_YANDEX_FAULT:-} # "silent" (make e2e-stall) never answers a response.create
       FAKE_YANDEX_BARGE: ${FAKE_YANDEX_BARGE:-} # "1" (make e2e-barge) cuts the caller in mid-response
       FAKE_YANDEX_AUDIO_MS: ${FAKE_YANDEX_AUDIO_MS:-} # ms of audio per response (make e2e-playback); default 60
+    expose:
+      - "9102"
     command: ["python", "-m", "tests.e2e.fake_yandex", "9101", "0.0.0.0"]
 
   fake-classifier:
@@ -165,6 +167,8 @@ services:
         condition: service_healthy
     env_file: .env.test
     environment:
+      VAD_ENGINE: ${E2E_VAD_ENGINE:-manual}
+      EOU_MODEL_PATH: ${E2E_EOU_MODEL_PATH:-/usr/local/share/alloya/smart-turn-v3.2.onnx}
       DOMAIN: app:8000
       SSL_CERT_FILE: /app/tests/e2e/stack/tls/trust.pem
       MEDIA_STREAM_SCHEME: ws
@@ -210,6 +214,12 @@ services:
         "--port",
         "9000",
       ]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:9000/health')"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 3s
 
   e2e-runner:
     <<: *backend
@@ -218,7 +228,7 @@ services:
       app:
         condition: service_healthy
       dispatcher:
-        condition: service_started
+        condition: service_healthy
       livekit-sip:
         condition: service_started
     env_file: .env.test

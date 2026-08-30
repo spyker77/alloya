@@ -7,7 +7,6 @@ from PIL import Image
 from src.enums.assistant import (
     AgentRoleEnum,
     FirstMessageModeEnum,
-    OpenAIVoiceEnum,
     YandexAmpluaEnum,
     YandexVoiceEnum,
 )
@@ -40,7 +39,7 @@ async def test_create_assistant_duplicate_name(test_client, auth_headers, create
     data = {
         "name": assistant.name,
         "system_prompt": "Different prompt",
-        "voice": OpenAIVoiceEnum.ALLOY.value,
+        "voice": YandexVoiceEnum.MARINA.value,
         "first_message_mode": FirstMessageModeEnum.USER_SPEAKS_FIRST.value,
         "recording_enabled": True,
         "recording_consent_message": "This call is recorded.",
@@ -64,7 +63,7 @@ async def test_create_assistant_same_name_different_users(
     data = {
         "name": "Shared Name",
         "system_prompt": "Different user prompt",
-        "voice": OpenAIVoiceEnum.ALLOY.value,
+        "voice": YandexVoiceEnum.MARINA.value,
         "first_message_mode": FirstMessageModeEnum.USER_SPEAKS_FIRST.value,
         "recording_enabled": True,
         "recording_consent_message": "This call is recorded.",
@@ -202,14 +201,14 @@ async def test_update_assistant(test_client, auth_headers, create_assistant):
 
 async def test_update_assistant_partial(test_client, auth_headers, create_assistant):
     assistant = await create_assistant(name="Original Name")
-    update_data = {"voice": OpenAIVoiceEnum.CORAL.value}
+    update_data = {"voice": YandexVoiceEnum.DASHA.value}
 
     response = await test_client.patch(f"/assistants/{assistant.id}", json=update_data, headers=auth_headers)
 
     assert response.status_code == 200
     data = response.json()
     assert data["name"] == "Original Name"
-    assert data["voice"] == OpenAIVoiceEnum.CORAL.value
+    assert data["voice"] == YandexVoiceEnum.DASHA.value
 
 
 @pytest.mark.parametrize("field", ["name", "recording_enabled"])  # VARCHAR, BOOLEAN — one per shape
@@ -237,12 +236,12 @@ async def test_update_amplua_only_incompatible_returns_422(test_client, auth_hea
 
 async def test_update_assistant_same_name(test_client, auth_headers, create_assistant):
     assistant = await create_assistant(name="My Assistant")
-    update_data = {"name": "My Assistant", "voice": OpenAIVoiceEnum.CORAL.value}
+    update_data = {"name": "My Assistant", "voice": YandexVoiceEnum.DASHA.value}
 
     response = await test_client.patch(f"/assistants/{assistant.id}", json=update_data, headers=auth_headers)
 
     assert response.status_code == 200
-    assert response.json()["voice"] == OpenAIVoiceEnum.CORAL.value
+    assert response.json()["voice"] == YandexVoiceEnum.DASHA.value
 
 
 async def test_update_assistant_duplicate_name(test_client, auth_headers, create_assistant):

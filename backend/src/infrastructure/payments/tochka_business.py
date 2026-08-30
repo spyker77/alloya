@@ -261,6 +261,9 @@ class TochkaBusinessProvider:
         logger.info(f"Tochka publishes no B2B QR status endpoint; qrc_id={qrc_id} settles by incomingSbpB2BPayment")
         return None
 
+    def polls_channel(self, channel: PaymentChannelEnum) -> bool:
+        return channel is not PaymentChannelEnum.SBP_B2B
+
     async def verify_webhook(self, body: bytes, headers: dict[str, str]) -> WebhookEvent | None:
         token = body.decode("utf-8", errors="ignore").strip()
         if not token:

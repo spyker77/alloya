@@ -6,7 +6,7 @@ from typing import ClassVar, Protocol
 
 from openai import BadRequestError
 
-from src.ai.models import get_chat_model
+from src.ai.models import REALTIME_TO_CHAT_MODEL
 from src.ai.prompt_assembler import KB_DENIAL_PATTERN, kb_synth_prompt
 from src.ai.tool_call_parsing import heal_excision_seam
 from src.config import CONFIG
@@ -149,7 +149,7 @@ class VectorStoreBackend:
     ) -> KbAnswer:
         if not query.strip() or not vector_store_id:
             return KbAnswer(None)
-        model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{get_chat_model(realtime_model)}/latest"
+        model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{REALTIME_TO_CHAT_MODEL[realtime_model]}/latest"
         prompt = kb_synth_prompt(history, query)
         text = ""
         input_tokens = output_tokens = 0

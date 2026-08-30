@@ -18,7 +18,7 @@ e2e_log      = $${TMPDIR:-/tmp}/alloya-e2e-$$$$.log
 # run `make e2e-matrix` by hand before a release.
 E2E_MATRIX_SUITES = e2e-telephony e2e-medialoss e2e-handoff e2e-transfer e2e-escalate e2e-reroute \
                     e2e-write e2e-stall e2e-barge e2e-webstall e2e-acksilent e2e-playback \
-                    e2e-chain e2e-live e2e-recording
+                    e2e-chain e2e-live e2e-recording e2e-manualturn e2e-manualhandoff
 # Suites held out of the matrix: they bill real vendor spend.
 E2E_SPEND_SUITES = e2e-kb-grounding e2e-concurrency
 
@@ -169,14 +169,25 @@ e2e-clean:  ## Remove any orphaned test/e2e stacks (a SIGKILL cannot run the tea
 		echo "removing $$p"; $(dc) -p $$p -f compose.test.yml $(E2E_LIVE_FILE) --profile e2e down -v --remove-orphans; done
 	@echo "no orphaned alloya test stacks remain"
 
+E2E_MANUAL_CAPABLE = e2e-telephony e2e-medialoss e2e-manualturn e2e-manualhandoff
+
 e2e-matrix:  ## Every fake-stack e2e suite, sequentially. The pre-release gate: red suites rotted unseen for weeks because nothing ran them.
 	@test -n "$(strip $(E2E_MATRIX_SUITES))" || { echo "E2E_MATRIX_SUITES is empty" >&2; exit 1; }
-	@set -e; for t in $(E2E_MATRIX_SUITES); do echo "=== $$t"; $(MAKE) $$t; done
+	@set -e; for t in $(E2E_MATRIX_SUITES); do echo "=== $$t"; E2E_VAD_ENGINE=server_vad $(MAKE) $$t; done
+	@set -e; for t in $(E2E_MANUAL_CAPABLE); do echo "=== $$t (manual)"; E2E_VAD_ENGINE=manual $(MAKE) $$t; done
 
 e2e-chain:  ## Tool-chain e2e: one caller turn, lookup -> our follow-up turn -> the write lands at the vendor.
 	FAKE_YANDEX_SCRIPT=orders FAKE_CLASSIFIER_ACTION=stay \
 	FAKE_YANDEX_TOOL_CALLS="$$(cat backend/tests/e2e/stack/chain_tape.json)" \
 	E2E_SELECT="e2e and chain" $(e2e-run)
+
+e2e-manualturn:  ## Manual-turn e2e: real caller audio into the room -> bridge APM -> our endpointer -> commit -> answer.
+	FAKE_YANDEX_SCRIPT=orders E2E_VAD_ENGINE=manual \
+	E2E_SELECT="e2e and manualturn" $(e2e-run)
+
+e2e-manualhandoff:  ## Manual-turn routing e2e: real caller audio -> our endpointer -> classifier ROUTE -> specialist.
+	FAKE_YANDEX_SCRIPT=1 FAKE_CLASSIFIER_ACTION=route E2E_VAD_ENGINE=manual \
+	E2E_SELECT="e2e and manualhandoff" $(e2e-run)
 
 # === Frontend ===
 

@@ -13,6 +13,13 @@ RUN uv export --frozen --all-groups --format requirements-txt | \
     uv pip install --system --no-cache --only-binary=:all: -r - && \
     rm -rf /root/.cache/uv
 
+ARG EOU_MODEL_SHA256=ab8dc64b88713f90b571c15b714bd1330e6c883cad8763dacf65c9376dc539be
+ADD --checksum=sha256:${EOU_MODEL_SHA256} \
+    https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/main/smart-turn-v3.2-gpu.onnx \
+    /usr/local/share/alloya/smart-turn-v3.2.onnx
+
+RUN chmod 0644 /usr/local/share/alloya/smart-turn-v3.2.onnx
+
 FROM mwader/static-ffmpeg:9.0 AS ffmpeg
 
 FROM python:3.14-slim AS runner
@@ -22,6 +29,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     TZ=UTC \
+    OMP_NUM_THREADS=1 \
     APP_VERSION=${APP_VERSION}
 
 WORKDIR /app

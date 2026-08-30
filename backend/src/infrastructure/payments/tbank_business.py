@@ -229,6 +229,9 @@ class TBankBusinessProvider:
             event_map=SBP_POLL_STATUS_EVENT_MAP,
         )
 
+    def polls_channel(self, channel: PaymentChannelEnum) -> bool:
+        return True
+
     async def verify_webhook(self, body: bytes, headers: dict[str, str]) -> WebhookEvent | None:
         if not self._verify_basic_auth(headers):
             logger.warning("T-Bank webhook: HTTP Basic auth failed")

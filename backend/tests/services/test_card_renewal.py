@@ -177,7 +177,7 @@ async def test_card_renewal_decline_walks_the_retry_ladder(db_session, test_user
     refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
     await db_session.refresh(refreshed)
     assert refreshed.status == SubscriptionStatusEnum.PAST_DUE
-    assert refreshed.retry_count == 1
+    assert refreshed.dunning_attempts == 1
     assert refreshed.next_retry_at is not None
 
     payment = (await db_session.execute(select(Payment).where(Payment.subscription_id == sub.id))).scalar_one()
@@ -190,7 +190,7 @@ async def test_card_renewal_decline_after_exhausted_ladder_cancels(db_session, t
         provider_token="tok-dead",
         current_period_end=utcnow() - timedelta(days=1),
         status=SubscriptionStatusEnum.PAST_DUE,
-        retry_count=4,
+        dunning_attempts=4,
     )
     await db_session.commit()
 
@@ -227,7 +227,7 @@ async def test_card_renewal_without_token_past_grace_starts_the_ladder(db_sessio
     refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
     await db_session.refresh(refreshed)
     assert refreshed.status == SubscriptionStatusEnum.PAST_DUE
-    assert refreshed.retry_count == 1
+    assert refreshed.dunning_attempts == 1
     assert refreshed.next_retry_at is not None
     provider.charge_saved.assert_not_awaited()
     assert mock_kiq.await_args.kwargs["event"] == NotificationEventEnum.BILLING_PAST_DUE.value
@@ -363,7 +363,7 @@ async def test_an_unknown_charge_outcome_never_duns_and_leaves_the_payment_for_t
     refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
     await db_session.refresh(refreshed)
     assert refreshed.status == SubscriptionStatusEnum.ACTIVE
-    assert refreshed.retry_count == 0
+    assert refreshed.dunning_attempts == 0
 
     payment = (await db_session.execute(select(Payment).where(Payment.subscription_id == sub.id))).scalar_one()
     assert payment.status == PaymentStatusEnum.PENDING
@@ -1130,7 +1130,7 @@ async def test_a_failed_renewal_webhook_leaves_the_subscription_reachable_by_the
 
     assert refreshed.status == SubscriptionStatusEnum.PAST_DUE
     assert refreshed.next_retry_at is not None
-    assert refreshed.retry_count == 1
+    assert refreshed.dunning_attempts == 1
 
 
 async def test_a_refunded_payment_can_never_settle(

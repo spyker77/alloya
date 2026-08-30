@@ -22,6 +22,16 @@ def tone_pcm(seconds: float, hz: int, amplitude: int = 12000) -> bytes:
     )
 
 
+def speech_like_pcm(ms: int, sample_rate: int = SAMPLE_RATE) -> bytes:
+    out = bytearray()
+    for i in range(int(sample_rate * ms / 1000)):
+        t = i / sample_rate
+        envelope = 0.5 * (1 + math.sin(2 * math.pi * 5 * t))
+        sample = 6000 * envelope * (math.sin(2 * math.pi * 120 * t) + 0.6 * math.sin(2 * math.pi * 700 * t)) / 2
+        out += struct.pack("<h", max(-32768, min(32767, int(sample))))
+    return bytes(out)
+
+
 def speech_pcm(text: str, sample_rate: int = SAMPLE_RATE) -> bytes:
     resp = httpx2.post(
         "https://tts.api.cloud.yandex.net/speech/v1/tts:synthesize",

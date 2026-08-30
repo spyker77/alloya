@@ -18,7 +18,8 @@ from tests.handlers._factories import make_call_handler
 from src.ai.agents.control_agent import ControlAction
 from src.ai.control import ControlOutcome
 from src.ai.models import Unit, price_usage
-from src.enums.assistant import ModelProviderEnum, OpenAIVoiceEnum, YandexAmpluaEnum, YandexVoiceEnum
+from src.config import CONFIG
+from src.enums.assistant import ModelProviderEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import AudioSourceEnum, CallStatusEnum, EndCallReasonEnum, SpeakerEnum, TurnPlacementEnum
 from src.handlers import call as call_module
@@ -33,7 +34,7 @@ from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.lifecycle import CallLifecycleManager
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.persistence import persist_call_record, terminal_guarded_value
-from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
+from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider, get_realtime_provider
 from src.handlers.call_helpers.response_output import TurnVerdictEnum
 from src.handlers.call_helpers.state import (
     CallState,
@@ -97,6 +98,20 @@ def _make_closing_handler() -> CallWebSocketHandler:
 
 def _function_call(name: str) -> dict:
     return {"response": {"output": [{"type": "function_call", "name": name, "call_id": "c1", "arguments": "{}"}]}}
+
+
+def _offline_provider():
+    provider = get_realtime_provider(CONFIG.REALTIME_MODEL)
+    return SimpleNamespace(
+        connection_params=lambda _m: ("ws://fake", {}),
+        turn_detection=provider.turn_detection,
+        build_session_update=provider.build_session_update,
+        audio_rate=provider.audio_rate,
+        speaks_pcm=provider.speaks_pcm,
+        meters_audio_seconds=provider.meters_audio_seconds,
+        cached_tokens_inclusive=provider.cached_tokens_inclusive,
+        vad_engines=provider.vad_engines,
+    )
 
 
 async def test_end_call_hangs_up_cleanly_without_farewell_turn():
@@ -2134,7 +2149,7 @@ async def test_telephony_reconnect_resumes_without_regreeting(monkeypatch):
     handler.assistant_config = SimpleNamespace(
         teammates=[],
     )
-    handler.realtime = SimpleNamespace(connection_params=lambda _m: ("ws://fake", {}))
+    handler.realtime = _offline_provider()
     handler._cp_play_reengagement = AsyncMock()
     handler.finalize_call_once = AsyncMock()
     old_ws = AsyncMock()
@@ -2170,7 +2185,7 @@ async def test_telephony_reconnect_ends_call_if_reopen_fails(monkeypatch):
     handler.hangup_state = HangupState()
     handler.system_message = "BASE"
     handler.assistant_config = SimpleNamespace(teammates=[])
-    handler.realtime = SimpleNamespace(connection_params=lambda _m: ("ws://fake", {}))
+    handler.realtime = _offline_provider()
     handler._cp_play_reengagement = AsyncMock()
     handler.finalize_call_once = AsyncMock()
     handler.provider_ws = AsyncMock()
@@ -2200,7 +2215,7 @@ async def test_telephony_reconnect_redrives_pending_despite_persisted_bridge_lin
         voice=YandexVoiceEnum.LERA,
         amplua=YandexAmpluaEnum.FRIENDLY,
     )
-    handler.realtime = SimpleNamespace(connection_params=lambda _m: ("ws://fake", {}))
+    handler.realtime = _offline_provider()
     handler.finalize_call_once = AsyncMock()
     handler._cp_play_pcm = AsyncMock()  # swallow audio egress
 
@@ -2235,7 +2250,7 @@ async def test_telephony_reconnect_ends_gracefully_if_config_send_fails(monkeypa
     handler.hangup_state = HangupState()
     handler.system_message = "BASE"
     handler.assistant_config = SimpleNamespace(teammates=[])
-    handler.realtime = SimpleNamespace(connection_params=lambda _m: ("ws://fake", {}))
+    handler.realtime = _offline_provider()
     handler._cp_play_reengagement = AsyncMock()
     handler.finalize_call_once = AsyncMock()
     handler.provider_ws = AsyncMock()
@@ -2427,7 +2442,7 @@ async def test_a_route_records_why_it_chose_that_specialist(monkeypatch):
         name="Техподдержка",
         system_prompt="p",
         raw_system_prompt="p",
-        voice=OpenAIVoiceEnum.ALLOY,
+        voice=YandexVoiceEnum.MARINA,
     )
     with patch("src.handlers.call.persist_call_record", new=AsyncMock()):
         await handler._record_config_segment(routed_to, "новый вопрос про настройку, зона специалиста номер 1", 0.92)
@@ -2585,3 +2600,44 @@ def test_finalize_persists_the_compensation_odometer_on_the_call_record():
     assert handler.call.cost_details["compensations"] == {"kb_dead_turn": 2}
     handler._update_call_record(EndCallReasonEnum.USER_HANGUP)
     assert handler.call.cost_details["compensations"] == {}  # drained means drained — no double counting
+
+
+async def test_a_media_leg_that_dies_before_attach_is_media_loss_not_a_hangup():
+    handler = make_call_handler()
+    handler.call_id = "test-preattach-death"
+    handler.state = CallState()
+    handler.websocket = SimpleNamespace(
+        receive_text=AsyncMock(side_effect=RuntimeError('WebSocket is not connected. Need to call "accept" first.'))
+    )
+    handler.finalize_call_once = AsyncMock()
+
+    await handler.receive_from_caller()
+
+    assert handler.hangup_state.media_lost is True
+    handler.finalize_call_once.assert_awaited_once()
+
+
+async def test_a_bug_inside_the_event_loop_is_logged_as_a_bug_not_as_media_loss(caplog):
+    handler = make_call_handler()
+    handler.finalize_call_once = AsyncMock()
+    handler.telephony.parse_event = MagicMock(side_effect=RuntimeError("a real bug on the hot path"))
+    handler.websocket.receive_text = AsyncMock(return_value="{}")
+
+    with caplog.at_level(logging.WARNING, logger="src.handlers.call"):
+        await handler.receive_from_caller()
+
+    assert handler.hangup_state.media_lost is False
+    assert "a real bug on the hot path" in caplog.text
+    assert "Media leg died" not in caplog.text
+
+
+async def test_a_receive_after_disconnect_is_still_treated_as_media_loss(caplog):
+    handler = make_call_handler()
+    handler.finalize_call_once = AsyncMock()
+    handler.websocket.receive_text = AsyncMock(side_effect=RuntimeError("Cannot call receive once a disconnect..."))
+
+    with caplog.at_level(logging.WARNING, logger="src.handlers.call"):
+        await handler.receive_from_caller()
+
+    assert handler.hangup_state.media_lost is True
+    assert "Media leg died before attach completed" in caplog.text

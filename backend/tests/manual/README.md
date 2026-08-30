@@ -27,6 +27,10 @@ which only resolves inside compose. One-liner: `export DATABASE_URL="$(grep -h '
 | `check_control_conformance` | Does the control-plane classifier still route / END / ESCALATE accurately, per category floor? | real model — same keys |
 | `check_write_chain` | Does the real in-call model finish a lookup→write chain, and refuse to write a slot it was just told is taken? | real model + **`ffmpeg`** |
 | `check_turn_taking` | Full-duplex turn-taking tapes: barge-in, latency, mid-sentence pauses, KB reply latency. Drives `/api/playground/web-call` only — never crosses the LiveKit bridge. | real model + **`ffmpeg`**, dev stack up |
+| `smart_turn.ru_corpus` | Build a self-labelled Russian EOU corpus (TTS → STT word timestamps → cut at word boundaries). | Yandex TTS+STT keys |
+| `smart_turn.tune` | Score the EOU detector over a corpus and tune the decision threshold offline. | none (local model file) |
+| `smart_turn.yandex_eou` | Measure Yandex's own `eou_classifier` against ours on the same clips. | real model — Yandex keys |
+| `smart_turn.el_variants` | Multiply a seed corpus through ElevenLabs voice-changer to add speaker variety. | `ELEVENLABS_API_KEY` |
 | `eval_voice` | Full behavioural voice eval over a real `/web-call`, scored by an LLM judge. | real model + judge, dev stack up |
 | `check_rag_ab` | KB-retrieval A/B decision harness. | real model, dev stack up |
 | `check_reflection` | Does self-improvement learn the RIGHT lesson? 10 scored cases incl. clean-call, blameless-caller, a planted KB injection, and `smooth_but_invented_price` — the documented blind spot: the grounded pass is gated on the blind pass ON PURPOSE (ungating it invented a lesson on 50/50 clean calls). `--with-kb` passes the KB. **n=8 is noise here — use `--repeats 50 --concurrency 6`.** | real model, no stack needed |
@@ -110,5 +114,6 @@ response is in flight wedges that response permanently (3/3 dead with appends, 3
 digital silence and for dither noise alike), and ~9% of manual turns (2/23) start a response that never
 produces audio. Barge-in itself is fine — `--bargein` recovers the interrupted turn 6/6 via
 `conversation.item.truncate`, the gesture prod already uses — but `--cancel` shows `response.cancel`
-crashes the Yandex session with a server-side NPE, so never send it. Re-run these arms before spending
-anything on an app-layer EOU model.
+crashes the Yandex session with a server-side NPE, so never send it. Those two constraints are now SOLVED and shipped (2026-08-30): the mic gate in `CallerTurnEngine` never
+appends while a wanted reply is in flight, and the 400ms re-ask covers the response that never produces audio.
+Prod runs `VAD_ENGINE=manual` on the fp32 Smart Turn export; `make e2e-manualturn` is the end-to-end gate.

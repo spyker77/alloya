@@ -1,5 +1,6 @@
 import asyncio
 import statistics
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -108,6 +109,9 @@ class ConversationState:
     finalized: bool = False
     last_response_heard: bool = False
     monitoring: bool = False  # a human took the caller over; the shared control plane must not act
+    turn_latency: TurnLatencyTracker = field(default_factory=TurnLatencyTracker)
+    caller_turn_reasons: Counter[str] = field(default_factory=Counter)
+    caller_resumed_after_commit: Counter[str] = field(default_factory=Counter)
 
 
 @dataclass(slots=True)
@@ -119,7 +123,6 @@ class CallState(ConversationState):
     call_start_time: datetime | None = None
     call_end_time: datetime | None = None
     speech: SpeechState = field(default_factory=SpeechState)
-    turn_latency: TurnLatencyTracker = field(default_factory=TurnLatencyTracker)
     pending_response_event: asyncio.Event = field(default_factory=_idle_response_event)
     last_running_cost_monotonic: float = 0.0
     handover: Handover | None = None  # set once when the operator leg opened; priced and marked from it

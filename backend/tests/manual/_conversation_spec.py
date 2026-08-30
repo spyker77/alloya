@@ -5,7 +5,7 @@ from pathlib import Path
 from pydantic_evals.evaluators import Evaluator, EvaluatorContext
 from tests._kb import require_attached_kb
 
-from src.ai.models import DEFAULT_REALTIME_MODEL, get_chat_model
+from src.ai.models import REALTIME_TO_CHAT_MODEL
 from src.config import CONFIG
 from src.infrastructure.yandex import build_default_agent_model, get_yandex_vector_store_client
 
@@ -403,7 +403,7 @@ SCENARIOS: list[Scenario] = [
 
 # ── persona (the synthetic caller): same Yandex client + chat model the assistant-under-test runs on ──
 _client = None
-_MODEL_URI = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{get_chat_model(DEFAULT_REALTIME_MODEL)}/latest"
+_MODEL_URI = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL]}/latest"
 # Judge: a pydantic-ai model on the same RF-resident Yandex chat model (no US round-trip).
 _JUDGE_MODEL = build_default_agent_model()
 

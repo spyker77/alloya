@@ -478,7 +478,8 @@ async def test_rent_holds_the_quote_when_the_provider_attaches_without_a_fee(
     sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
     manager = FakeRentalManager(
         attach=AttachedRental(provider_resource_id="rent-nofee", e164_number="+74951234567", monthly_fee_minor=0),
-        regions=[RentalRegion(region_id="1", name="Moscow", monthly_fee_minor=37_000)],
+        quote=RentalQuote(monthly_fee_minor=37_000),
+        regions=[RentalRegion(region_id="1", name="Moscow", monthly_fee_minor=None)],
     )
     service = _make_service(db_session, manager)
 
@@ -868,7 +869,8 @@ async def test_a_price_drift_refund_revives_suspended_phones_in_the_same_transac
             e164_number="+74951234599",
             monthly_fee_minor=30_000,
         ),
-        regions=[RentalRegion(region_id="1", name="Moscow", monthly_fee_minor=50_000)],
+        quote=RentalQuote(monthly_fee_minor=50_000),
+        regions=[RentalRegion(region_id="1", name="Moscow", monthly_fee_minor=None)],
     )
     await _make_service(db_session, manager).rent_phone_number(_make_request(), test_user.workspace_id)
 

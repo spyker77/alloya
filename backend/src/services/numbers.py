@@ -41,8 +41,8 @@ class SipTestResult:
 class RentalCategory:
     name: str
     title: str
-    monthly_fee_minor: int
-    setup_fee_minor: int = 0
+    monthly_fee_minor: int | None
+    setup_fee_minor: int | None = None
     requires_regulation: bool = False
 
 
@@ -50,8 +50,8 @@ class RentalCategory:
 class RentalRegion:
     region_id: str
     name: str
-    monthly_fee_minor: int
-    setup_fee_minor: int = 0
+    monthly_fee_minor: int | None
+    setup_fee_minor: int | None = None
 
 
 @dataclass(frozen=True)

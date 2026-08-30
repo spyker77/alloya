@@ -1,9 +1,15 @@
 # Smart Turn v3 — offline semantic-VAD tuning harness
 
-De-risks adding a semantic end-of-turn (EOU) model **before** touching the realtime hot path. It validates the
-detector on real data, tunes the decision threshold offline, and provides a streaming simulator for timing tuning.
-The output is a **validated threshold config** to wire into production later (the prod wiring is intentionally NOT
-done yet — see "Wiring into prod" below).
+De-risked adding a semantic end-of-turn (EOU) model **before** it touched the realtime hot path, and it stays the
+place the model is re-measured. It validates the detector on real data, tunes the decision threshold offline, and
+provides a streaming simulator for timing tuning.
+
+**This is SHIPPED, not a proposal.** Prod runs the fp32 `-gpu` export at `EOU_MODEL_PATH` with
+`VAD_ENGINE=manual` (`helm/values.yaml`); the realtime side is `CallerTurnEngine`, and `make e2e-manualturn`
+exercises the whole chain — real caller audio → bridge APM → our endpointer → commit → answer. Measured against
+its own server_vad control on that rig: felt ~150-230ms vs 922ms (speculative scoring at 60ms of trailing
+silence hides most of the model cost inside the endpoint debounce). Anything below describing the wiring as pending
+is history, kept for the measurements, not for the plan.
 
 ## Why (what was proven)
 
@@ -21,26 +27,163 @@ real pipecat eval set (`smart-turn-data-v3.2-test`), with 95% bootstrap CIs:
 vs a fixed-VAD baseline, which at matched (fast) latency cuts 100% of mid-turn pauses; and semantic VAD commits at
 a median ~40 ms of trailing pause vs the fixed 500–900 ms window (≈0.5–0.9 s faster/turn).
 
-**Honest gap:** no real-human **Russian** turn data exists publicly (Smart Turn's RU eval is 100% Chirp-3 TTS), so
-the RU number is TTS. The last mile is ~50 real-human RU mid-turn clips from prod recordings.
+**Honest gap (partly closed 2026-08-30, and the RU row above turned out to be optimistic — see
+"Measured on our own Russian" below).** The RU number here is Chirp-3 TTS with the dataset's native labels.
+`ru_corpus.py` now builds Russian clips whose labels nobody has to write, and on those the same detector
+scores materially worse than this table implies.
 
 ## Contents
 
-- `detector.py` — `SmartTurnDetector` (in-process, numpy+onnxruntime). **The verified preprocessing** (LAST 8 s,
-  FRONT-pad short clips, `do_normalize`). Lifts almost verbatim into the prod service.
-- `whisper_features.py` — pipecat's BSD-2 numpy-only Whisper log-mel extractor (vendored, no torch/librosa).
 - `audio.py` — ffmpeg decode / 8k-telephony / noise helpers.
+- `ru_corpus.py` — the **self-labelling Russian corpus**: TTS a full line, get word timestamps from STT, cut
+  at boundaries whose label is not in doubt. No human, no VAD and no judge touches a label.
+- `yandex_eou.py` — scores SpeechKit's OWN `eou_classifier` on the same clips.
+- `el_variants.py` — validates that an ElevenLabs voice change preserves what the EOU model reads: measured
+  AUC 1.000 on both sides, 0.5% duration drift, STT transcripts identical word-for-word INCLUDING fillers.
+  This is the multiplier for scarce real-human RU clips (N clips → N×M speakers), offline-only.
+- ~~`detector.py` / `whisper_features.py`~~ — **deleted 2026-08-30.** `onnxruntime` is a real backend dep now
+  and the model ships in the image, so the harness scores `src.ai.eou.detector` — the code prod runs. The
+  vendored copies had already drifted from it by a comment; a threshold tuned on a private copy is a
+  threshold for a detector nobody runs.
 - `tune.py` — the threshold-tuning harness: sweeps P(complete) threshold on real clips across telephony
   conditions, prints the false-cutoff↔missed-endpoint tradeoff, and recommends an operating point per
   false-cutoff budget.
 
-## Setup (opt-in — onnxruntime is NOT a backend dep yet)
+## Measured on our own Russian, self-labelled (2026-08-30)
+
+`ru_corpus.py` synthesizes each of 24 caller lines in 4 voices, asks SpeechKit for word timestamps, and cuts
+the audio at word boundaries: the whole line is COMPLETE, and a prefix ending on a preposition/conjunction
+(«…записаться на», «…потому что») is INCOMPLETE. Both classes are cut at a word boundary so neither class is
+marked by trailing silence. Ambiguous boundaries — a prefix that is itself a well-formed request — are
+thrown away rather than guessed at, which makes the false-cutoff numbers below a **floor**. 392 clips, no
+human in the loop; `--audio-dir` runs the identical rule over real caller-only recordings.
+
+| condition | AUC | @ thr 0.81 (shipped default) | thr @ ≤5% cutoff |
+| --- | --- | --- | --- |
+| clean-16k | 0.900 | — | 0.83 (35% missed) |
+| via-8k, int8 `-cpu` (SUPERSEDED, never reached prod) | 0.875 | 15% false-cutoff / 30% missed | 0.95 (47% missed) |
+| ★ **via-8k, fp32 `-gpu` @100ms lead — what prod runs** | **0.960** | 1.7% cutoff / 30% missed | **0.40 (19.8% missed)** |
+| 8k+10 dB noise | 0.831 | 32% false-cutoff / 20% missed | 0.97 (59% missed) |
+
+**Disfluency does not break it — it makes it SLOWER (measured 2026-08-30, `--disfluent`).** The obvious
+objection to a TTS corpus is that it has no hesitations, and hesitations are the whole point. A second
+corpus of the same 24 lines carrying «э-э», «ну», «как бы» and self-repairs scores via-8k **AUC 0.862** vs
+0.875 fluent — essentially unchanged. What moves is the operating point: mean P(complete) falls on BOTH
+classes (complete 0.78 → 0.70, incomplete 0.27 → 0.19), so the filled pauses are easy to call unfinished,
+but finished utterances also stop looking finished. Missed endpoints at the shipped threshold rise 30% →
+43%. On messy speech the detector therefore falls back to the fixed window MORE often: the failure mode is
+slowness, not wrongness. Expected latency lands at ~730ms either way, so **~950 → ~750ms is robust and not
+an artifact of clean synthetic speech.**
+
+Read the telephony row, because that is the only one prod ever sees. At the shipped 0.81 the detector would
+**cut off 15% of genuine mid-phrase pauses** — actively worse than today — while missing 30% of real
+endpoints. Buying the false-cutoff rate down to ~5% costs 47% missed endpoints, so the speed-up would land
+on about half of turns. Against the measured manual-turn numbers (~490ms vs 950ms), half the turns improving
+is roughly **950 → 750ms**. That is a real win and it is not the 900 → 350 the earlier notes implied.
+
+## ★★★ The model we shipped was the wrong file (measured 2026-08-30)
+
+Upstream publishes two exports of the same weights: `smart-turn-v3.2-cpu.onnx` (8.7MB, **int8-quantized**)
+and `smart-turn-v3.2-gpu.onnx` (32MB, fp32 — the suffix is deployment-intent naming, it runs on
+`CPUExecutionProvider` unchanged). We shipped the int8 one. On Russian telephony it is much worse:
+
+| condition | int8 (`-cpu`) | fp32 (`-gpu`) |
+| --- | --- | --- |
+| clean-16k | 0.900 | **0.947** |
+| via-8k | 0.875 | **0.922** |
+| 8k+10dB noise | 0.831 | **0.890** |
+| via-8k @100ms lead | 0.909 (6.8% false-cutoff) | **0.960 (0.7%)** |
+| via-8k @400ms lead | 0.800 (33.1%) | **0.914 (8.8%)** |
+| disfluent @100ms lead | 0.884 (5.4%) | **0.927 (0.3%)** |
+
+**AUC is threshold-independent, so this is lost DISCRIMINATION, not a calibration shift a re-tuned threshold
+could absorb.** Quantizing an 8M-param model to int8 is where it goes. Both exports have an identical IO
+signature (`input_features [s6,80,800] -> logits`) and share our preprocessing, so this is apples-to-apples.
+
+Two consequences worth stating plainly: "quantize the model to int8" is a **spent** lever, not an available
+one — it was already done to us, at a cost. And the shipped `EOU_THRESHOLD = 0.81` turns out to be right for
+fp32 at a ≤2% false-cutoff budget, so the threshold was never the problem; the model file and the decision
+lead were. ★Timing is UNRESOLVED: fp32 measured slower here, but only inside an emulated x86 container where
+int8 and fp32 kernels are not comparable. Measure on native amd64 before claiming either direction; at once
+per turn even ~11ms is irrelevant.
+
+## ★ Matched-channel retrain — measured 2026-08-30, verdict: DO NOT SWAP
+
+Retrained Smart Turn v3.2 from scratch-weights on the full 270k-sample public set with p=0.5 telephony
+augmentation (16k→8k→mu-law-256→16k), 4 epochs, 88min on an M4 Max (MPS). Head-to-head on the held-out
+PUBLIC test split through OUR ffmpeg chain, plus the RU corpus:
+
+| set | condition | shipped fp32 | telephony retrain |
+| --- | --- | --- | --- |
+| eng-HUMAN n=600 | via-8k | 0.991 | 0.993 |
+| eng-HUMAN n=600 | 8k+10dB | 0.983 | 0.983 |
+| rus-TTS n=600 | via-8k | 0.978 | 0.981 |
+| rus-TTS n=600 | 8k+10dB | 0.971 | 0.973 |
+| RU corpus @100ms | via-8k | 0.960 | 0.956 |
+
+Deltas of +0.002-0.003 at n=600 are noise. The finding is real and useful: **the channel-mismatch component
+this retrain targeted was already recovered by the int8→fp32 swap** — the original 0.875→0.89 projection was
+made against the int8 baseline. What remains between fp32 and 1.0 is not channel mismatch, so augmentation
+cannot buy it. The shipped model stays.
+
+What survives: the full local training pipeline (`train_telephony.py` in the scratch rig — torch 2.9 needs
+`dynamo=False` for ONNX export; torchcodec needs an ffmpeg@7 keg on macOS) is proven end-to-end for the
+intervention that CAN still pay: fine-tuning on REAL human Russian data once the seed set exists.
+
+## ★ Waiting longer makes it WORSE — the decision point is ~100ms (measured 2026-08-30, `--silence-sweep`)
+
+How much trailing silence the detector gets before it must decide is the whole ballgame, because manual
+turn-taking only pays if we commit EARLIER than an acoustic timer would. Measured via-8k on the RU corpus:
+
+| trailing silence | AUC | false-cutoff @0.90 | missed @0.90 | meanP on mid-phrase |
+| --- | --- | --- | --- | --- |
+| 0ms | 0.875 | 9.1% | 40.6% | 0.27 |
+| 50ms | 0.882 | 9.1% | 41.7% | 0.29 |
+| **100ms** | **0.909** | **6.8%** | **38.5%** | **0.23** |
+| 200ms | 0.892 | 12.2% | 29.2% | 0.33 |
+| 400ms (the old constant) | **0.800** | **33.1%** | 21.9% | **0.56** |
+
+The detector peaks at ~100ms and DEGRADES with more silence: mean P(complete) on genuinely mid-phrase
+clips climbs 0.23 → 0.56 by 400ms, because silence is itself evidence of completion and it swamps the
+prosodic signal. So the old 400ms setting was the worst operating point on this curve — the
+optimum is also the fastest, which is not the tradeoff anyone expected. **`MANUAL_ENDPOINT_SILENCE_MS` is
+100 as of 2026-08-30** — it buys accuracy AND latency at once.
+
+The shape REPLICATES on the disfluent corpus — peak AUC 0.884 at 100ms, its lowest false-cutoff (5.4%) also
+at 100ms, and the same collapse to 0.794 / 21.9% at 400ms — so this is a property of the detector, not of
+one corpus.
+
+★Caveat before trusting it on a live line: the appended silence here is digital zeros, band-limited by the
+8k degradation. A real telephony pause carries comfort noise and line hiss, which may read differently to
+the model. Re-run this sweep against real caller pauses before setting the constant.
+
+## The other engine: SpeechKit's own EOU classifier is a TIMER, not a classifier (2026-08-30)
+
+The design below is parked on "this revives if Yandex ships native semantic endpointing". The API now
+exposes one — `eou_classifier=EndOfUtteranceClassifier(sensitivity, max_pause_between_words_hint_ms)`, with
+`eou_update_ms` on the stream — so it was scored on the same clips (`yandex_eou.py`). It does not
+discriminate at any setting:
+
+| setting | fires on COMPLETE | fires on mid-phrase | when |
+| --- | --- | --- | --- |
+| default | 100% | 100% | ~2140ms after the last word |
+| HIGH | 100% (10/10) | 100% (10/10) | ~1550ms / ~1686ms |
+| HIGH + 800ms pause hint | 100% | 100% | ~1190ms / ~1086ms |
+
+A 100%/100% fire rate is a silence timer. It also fires *later on complete utterances than on mid-phrase
+ones* at the fastest setting, which is the wrong sign. `max_pause_between_words_hint_ms` below ~800ms is
+rejected with `INVALID_ARGUMENT`, so the floor is ~1.1s after the last word — **slower than the 900ms
+`server_vad` window already in production**, and it would cost a second STT stream per call. It cannot
+deliver the latency cut. Do not build on it; re-measure if Yandex documents a semantic mode.
+
+## Setup (the RU path needs neither — it runs in the backend image)
 
 ```bash
 uv venv /tmp/stvenv --python 3.12 && uv pip install --python /tmp/stvenv/bin/python numpy onnxruntime pyarrow
 # model (BSD-2 weights):
-curl -L -o /tmp/smart-turn-v3.2-cpu.onnx \
-  https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/main/smart-turn-v3.2-cpu.onnx
+# the fp32 export — the int8 "-cpu" one measured far worse on RU telephony (see above):
+curl -L -o /tmp/smart-turn-v3.2.onnx \
+  https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/main/smart-turn-v3.2-gpu.onnx
 # eval data (ungated; ~480MB/shard, a few shards is plenty — RU/human are spread across all):
 mkdir -p /tmp/stdata && for i in 0 1 2 3; do n=$(printf %05d $i); curl -L -o /tmp/stdata/train-$n-of-00010.parquet \
   https://huggingface.co/datasets/pipecat-ai/smart-turn-data-v3.2-test/resolve/main/data/train-$n-of-00010.parquet; done
@@ -49,10 +192,19 @@ mkdir -p /tmp/stdata && for i in 0 1 2 3; do n=$(printf %05d $i); curl -L -o /tm
 ## Run
 
 ```bash
+# The self-labelling RU corpus (real Yandex TTS+STT spend, ~2 min, cached after the first build):
+docker compose exec backend python -m tests.manual.smart_turn.ru_corpus --cache-dir /tmp/ru_eou
+docker compose exec backend python -m tests.manual.smart_turn.tune \
+  --model /usr/local/share/alloya/smart-turn-v3.2.onnx --ru-cache-dir /tmp/ru_eou
+docker compose exec backend python -m tests.manual.smart_turn.ru_corpus --cache-dir /tmp/ru_dis --disfluent
+docker compose exec backend python -m tests.manual.smart_turn.yandex_eou --cache-dir /tmp/ru_eou --high
+```
+
+```bash
 cd backend && PYTHONPATH=. /tmp/stvenv/bin/python -m tests.manual.smart_turn.tune \
-  --data-dir /tmp/stdata --model /tmp/smart-turn-v3.2-cpu.onnx --lang eng            # real-human English
+  --data-dir /tmp/stdata --model /tmp/smart-turn-v3.2.onnx --lang eng            # real-human English
 cd backend && PYTHONPATH=. /tmp/stvenv/bin/python -m tests.manual.smart_turn.tune \
-  --data-dir /tmp/stdata --model /tmp/smart-turn-v3.2-cpu.onnx --lang rus --synthetic  # Russian (TTS)
+  --data-dir /tmp/stdata --model /tmp/smart-turn-v3.2.onnx --lang rus --synthetic  # Russian (TTS)
 ```
 
 ## Tuning results (this harness, real eval data)
@@ -72,7 +224,7 @@ Read: on clean/8k a ~0.90–0.95 threshold buys a ~2–5% false-cutoff budget ch
 tradeoff** (more missed endpoints for the same safety). The final RU operating point must be set on real-human RU
 call audio — the RU rows here are TTS.
 
-## Wiring into prod — REOPENED 2026-08-28 (see the correction at the end before reading this section)
+## Wiring into prod — HISTORY (shipped 2026-08-30; kept for the measurements, not the plan)
 
 **The app-controlled `SMART_TURN` engine cannot work on Yandex.** It needed one thing: a way to commit an in-flight
 caller turn early. There isn't one. Measured against the real API by `tests/manual/probe_yandex_endpointing.py`:
@@ -225,7 +377,11 @@ threshold, over 5 sessions x 3 turns:
 | turns answered | 15/15 | 15/15 |
 | needed a re-ask | — | 2/15 |
 
-Quote the **mean**, not the median: the median hides the re-asked turns completely. Untested tuning
+Quote the **mean**, not the median: the median hides the re-asked turns completely.
+
+★**The shipped re-ask threshold is 400ms, not 700** — re-measured over a 24-turn soak WITH barge-ins,
+where the stall rate is 42%, three times the 13% the 3-turn arms saw. At that rate the threshold sets the
+MEAN, not a tail: 1500ms => 961ms mean (the whole win eaten), 400ms => 524ms mean, max 907ms. Untested tuning
 lever — re-ask on `input_audio_buffer.committed` (~95ms) rather than on a 700ms timer would make the
 mitigation nearly free. Stall position is run-specific (turn 2 in one run, turn 3 in the next); do not
 build anything on the clustering.

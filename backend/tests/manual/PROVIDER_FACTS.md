@@ -19,7 +19,14 @@ comment and cost a full day of misdirected debugging.
 | `pause-filler` | Does the committed transcript keep a trailing hesitation filler? | YES — «я хотел бы записаться ээ» | 2026-08-12 |
 | `pause-order` | After a silence commit, does the caller transcript arrive before the first response audio delta? | YES — transcript leads the first delta by 453ms | 2026-08-12 |
 | `truncate-zero` | Does truncate(audio_end_ms=0) before playback + a continued utterance yield a coherent full-context reply? | YES — reply: « Здравствуйте! Пожалуйста, сообщите, в какой день выходных вам удобно, и мы подберём для вас время.» | 2026-08-12 |
-| `vad-arm-midflight` | Does arming turn_detection (null→server_vad) MID-RESPONSE wedge the session? | NO — session survives and the caller is heard | 2026-08-07 |
+| `vad-arm-midflight` | Does arming turn_detection (null→server_vad) MID-RESPONSE wedge the session? | NO — session survives and the caller is heard; the greeting path relies on this | 2026-08-07 |
+| `vad-rearm-value` | Does CHANGING an existing turn_detection value mid-call (value→value) wedge the VAD? | ⚠ YES — permanent, at every lead tested incl. between turns on an idle line | 2026-07-18 |
+| `manual-commit` | Under turn_detection:null, is input_audio_buffer.commit honoured? | YES — median commit→first audio 341ms vs 1268ms for a server_vad control, no overlap | 2026-08-28 |
+| `manual-commit-ack` | Does awaiting input_audio_buffer.committed before response.create cost anything? | ⚠ YES — the ack is lazy (~2.2s); awaiting it costs +1469ms. The create is what flushes | 2026-08-28 |
+| `manual-append-wedge` | Does an append while OUR manual response is in flight wedge that response? | ⚠ YES — permanently, 3/3; no audio, no response.done, no error. Hence the mic gate | 2026-08-28 |
+| `manual-stall` | Do manual turns stall? | ⚠ YES — response.created then nothing; 9% over 3-turn arms, 42% over a 24-turn soak. One re-ask rescues | 2026-08-28 |
+| `response-cancel` | Is response.cancel safe to send? | ⚠ NO — server-side Java NPE, then the socket closes. 3/3. Never send it | 2026-08-28 |
+| `eou-classifier` | Is SpeechKit STT v3's eou_classifier a semantic endpointer? | ⚠ NO — a timer: fires on 100% of complete AND 100% of mid-phrase clips; floor ~1.1s, slower than our 900ms window | 2026-08-30 |
 | `vad-at-open` | With VAD live, is the caller heard DURING a driven opening line? | YES — speech_started fires and the turn transcribes | 2026-08-07 |
 | `vad-at-pickup-guarded` | Does Yandex honour `create_response: false`? | ⚠ NO — IGNORED, it answers anyway | 2026-08-07 |
 | `vad-at-pickup` | Does a pickup utterance BEFORE we drive the opening get auto-answered? | YES — 2 unprompted response(s), the opening is preempted | 2026-08-07 |

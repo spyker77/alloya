@@ -3,6 +3,7 @@ from pathlib import Path
 from pydantic import Field, computed_field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from src.enums.assistant import VadEngineEnum
 from src.enums.billing import PaymentProviderEnum
 from src.enums.common import CountryCodeEnum, CurrencyEnum, EnvironmentEnum
 from src.enums.knowledge import KnowledgeBackendEnum
@@ -102,6 +103,11 @@ class Config(BaseSettings):
     PRIMARY_WIRE_PROVIDER: PaymentProviderEnum = Field(default=PaymentProviderEnum.TOCHKA_BUSINESS)
     PRIMARY_CARD_PROVIDER: PaymentProviderEnum = Field(default=PaymentProviderEnum.CLOUDPAYMENTS)
 
+    VAD_ENGINE: VadEngineEnum = Field(default=VadEngineEnum.MANUAL)
+    REALTIME_MODEL: str = Field(default="speech-realtime-260528")
+    EOU_MODEL_PATH: str = Field(default="/usr/local/share/alloya/smart-turn-v3.2.onnx")
+    EOU_RUNG_THRESHOLDS: tuple[float, ...] = Field(default=(0.81, 0.99, 0.99))
+
     SENTRY_DSN: str = Field(default="")
     DADATA_API_KEY: str = Field(default="")
 
@@ -128,6 +134,13 @@ class Config(BaseSettings):
             if v.startswith(prefix):
                 return "postgresql+asyncpg://" + v[len(prefix) :]
         return v
+
+    @field_validator("EOU_RUNG_THRESHOLDS")
+    @classmethod
+    def eou_rungs_are_probabilities(cls, value: tuple[float, ...]) -> tuple[float, ...]:
+        if not value or not all(0.0 < t < 1.0 for t in value):
+            raise ValueError("EOU_RUNG_THRESHOLDS needs at least one threshold, each strictly between 0 and 1")
+        return value
 
     @computed_field
     @property

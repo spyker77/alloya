@@ -11,7 +11,7 @@ import numpy as np
 import orjson
 import websockets
 
-from src.ai.models import DEFAULT_REALTIME_MODEL, DEFAULT_TRANSCRIPTION_MODEL
+from src.ai.models import DEFAULT_TRANSCRIPTION_MODEL
 from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
 from src.config import CONFIG
 from src.handlers.call_helpers.audio_denoise import build_noise_suppressor
@@ -31,7 +31,7 @@ from src.services.knowledge_backends import get_knowledge_backend
 from .eval_voice import _synth, _to_pcm24
 from .provider_facts import flush_facts, record_fact
 
-URL = f"wss://ai.api.cloud.yandex.net/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{DEFAULT_REALTIME_MODEL}/latest"
+URL = f"wss://ai.api.cloud.yandex.net/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{CONFIG.REALTIME_MODEL}/latest"
 HEADERS = {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
 RATE = 24000
 FRAME_BYTES = int(RATE * 2 * 0.04)

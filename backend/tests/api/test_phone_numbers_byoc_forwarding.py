@@ -133,3 +133,29 @@ async def test_attach_422_invalid_marketed_number(
     )
 
     assert response.status_code == expected_status
+
+
+async def test_the_number_the_dialog_quoted_is_the_number_that_gets_billed(
+    db_session,
+    test_client,
+    auth_headers,
+    test_user,
+    create_subscription,
+    patch_rental_manager,
+):
+    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
+    manager = FakeRentalManager(
+        attach=AttachedRental(
+            provider_resource_id="vox-fwd-quoted",
+            e164_number="+74958887801",
+            monthly_fee_minor=37_000,
+        )
+    )
+    patch_rental_manager(manager)
+
+    payload = {**_payload(), "number_code": "79001112233"}
+    response = await test_client.post("/phone-numbers/byoc/forwarding", json=payload, headers=auth_headers)
+
+    assert response.status_code == 201, response.text
+    assert [spec.number_code for spec in manager.quote_calls] == ["79001112233"]
+    assert [spec.number_code for spec in manager.attach_calls] == ["79001112233"]

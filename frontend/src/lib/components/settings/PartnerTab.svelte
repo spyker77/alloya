@@ -139,6 +139,8 @@
 			m.partner_col_period(),
 			m.partner_col_currency(),
 			m.partner_col_amount(),
+			m.partner_col_carry(),
+			m.partner_col_payable(),
 			m.partner_col_status(),
 			m.partner_col_paiddate()
 		];
@@ -146,6 +148,8 @@
 			s.period_start.slice(0, 7),
 			s.currency,
 			moneyCsv(s.gross_commission),
+			moneyCsv(s.carry_in_minor),
+			moneyCsv(s.payable_minor),
 			s.status === 'paid' ? m.partner_status_paid() : m.partner_status_confirmed(),
 			s.paid_at ? s.paid_at.slice(0, 10) : ''
 		]);
@@ -357,7 +361,15 @@
 								<TableRow>
 									<TableCell class="capitalize">{periodLabel(s.period_start)}</TableCell>
 									<TableCell class="text-right font-medium">
-										{formatCostMinor(s.gross_commission, s.currency, 0)}
+										{formatCostMinor(s.payable_minor, s.currency, 0)}
+										{#if s.carry_in_minor !== 0}
+											<div class="text-muted-foreground text-xs font-normal whitespace-nowrap">
+												{m.partner_carry_breakdown({
+													gross: formatCostMinor(s.gross_commission, s.currency, 0),
+													carry: formatCostMinor(Math.abs(s.carry_in_minor), s.currency, 0)
+												})}
+											</div>
+										{/if}
 									</TableCell>
 									<TableCell class="text-right">
 										<Badge variant={s.status === 'paid' ? 'success' : 'secondary'}>

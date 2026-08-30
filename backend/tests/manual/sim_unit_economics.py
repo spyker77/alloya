@@ -5,7 +5,6 @@ from dataclasses import dataclass, replace
 
 from src.ai.models import (
     DEFAULT_AGENT_MODEL,
-    DEFAULT_REALTIME_MODEL,
     MODEL_REGISTRY,
     STREAMING_STT_MODEL,
     SYNTHESIS_CHARS_PER_REQUEST,
@@ -13,6 +12,7 @@ from src.ai.models import (
     Unit,
     price_usage,
 )
+from src.config import CONFIG
 from src.enums.common import CurrencyEnum
 from src.services.exolve_pricing import exolve_call_cost_rub
 from src.services.plan_catalog import PLAN_CATALOG, PlanSpec
@@ -20,7 +20,7 @@ from src.services.plan_catalog import PLAN_CATALOG, PlanSpec
 
 def assert_rub_only() -> None:
     # A USD-priced default model would silently break the "everything is RUB" invariant above.
-    for model in (DEFAULT_REALTIME_MODEL, DEFAULT_AGENT_MODEL):
+    for model in (CONFIG.REALTIME_MODEL, DEFAULT_AGENT_MODEL):
         if MODEL_REGISTRY[model].currency is not CurrencyEnum.RUB:
             raise RuntimeError(f"{model} is not RUB-priced; this simulator's no-FX invariant no longer holds")
 
@@ -71,31 +71,31 @@ VERIFIED_RATES: tuple[Rate, ...] = (
     ),
     Rate(
         "Realtime input audio",
-        registry_rate(DEFAULT_REALTIME_MODEL, Unit.INPUT_AUDIO_SECOND),
+        registry_rate(CONFIG.REALTIME_MODEL, Unit.INPUT_AUDIO_SECOND),
         "₽/sec",
         f"{YANDEX_PRICING_URL} — «Входящее аудио, за 1 секунду 0,0264 ₽»",
     ),
     Rate(
         "Realtime output audio",
-        registry_rate(DEFAULT_REALTIME_MODEL, Unit.OUTPUT_AUDIO_SECOND),
+        registry_rate(CONFIG.REALTIME_MODEL, Unit.OUTPUT_AUDIO_SECOND),
         "₽/sec",
         f"{YANDEX_PRICING_URL} — «Исходящее аудио, за 1 секунду 0,0203 ₽»",
     ),
     Rate(
         "Realtime input text",
-        registry_rate(DEFAULT_REALTIME_MODEL, Unit.INPUT_TEXT_TOKEN),
+        registry_rate(CONFIG.REALTIME_MODEL, Unit.INPUT_TEXT_TOKEN),
         "₽/token",
         f"{YANDEX_PRICING_URL} — Speech Realtime 260528, 0,1 ₽ / 1000 вх. токенов",
     ),
     Rate(
         "Realtime cached input text",
-        registry_rate(DEFAULT_REALTIME_MODEL, Unit.CACHED_INPUT_TEXT_TOKEN),
+        registry_rate(CONFIG.REALTIME_MODEL, Unit.CACHED_INPUT_TEXT_TOKEN),
         "₽/token",
         f"{YANDEX_PRICING_URL} — Speech Realtime 260528, 0,025 ₽ / 1000 кеш. токенов",
     ),
     Rate(
         "Realtime output text",
-        registry_rate(DEFAULT_REALTIME_MODEL, Unit.OUTPUT_TEXT_TOKEN),
+        registry_rate(CONFIG.REALTIME_MODEL, Unit.OUTPUT_TEXT_TOKEN),
         "₽/token",
         f"{YANDEX_PRICING_URL} — Speech Realtime 260528, 0,2 ₽ / 1000 исх. токенов",
     ),
@@ -337,7 +337,7 @@ def realtime_text_rub(shape: CallShape, assume: Assumptions) -> float:
     if not assume.prompt_cache_works:
         fresh, cached = fresh + cached, 0.0
     return price_usage(
-        DEFAULT_REALTIME_MODEL,
+        CONFIG.REALTIME_MODEL,
         {
             Unit.INPUT_TEXT_TOKEN: fresh,
             Unit.CACHED_INPUT_TEXT_TOKEN: cached,
@@ -390,9 +390,9 @@ class CallCost:
 
 def compute_call_cost(shape: CallShape, assume: Assumptions) -> CallCost:
     # add_input_audio (call.py:358) meters EVERY frame we forward — silence and assistant speech included.
-    audio_in = shape.ai_seconds * registry_rate(DEFAULT_REALTIME_MODEL, Unit.INPUT_AUDIO_SECOND)
+    audio_in = shape.ai_seconds * registry_rate(CONFIG.REALTIME_MODEL, Unit.INPUT_AUDIO_SECOND)
     spoken = shape.ai_seconds * shape.assistant_talk_fraction * (1 + assume.barge_in_waste_fraction)
-    audio_out = spoken * registry_rate(DEFAULT_REALTIME_MODEL, Unit.OUTPUT_AUDIO_SECOND)
+    audio_out = spoken * registry_rate(CONFIG.REALTIME_MODEL, Unit.OUTPUT_AUDIO_SECOND)
 
     control_runs = shape.caller_turns * assume.control_runs_per_caller_turn
     control = control_runs * agent_call_rub(CONTROL_AGENT, shape, assume)
@@ -455,7 +455,11 @@ def fixed_monthly_rub(assume: Assumptions, customers: int) -> float:
 
 
 def compute_plan_month(
-    plan: PlanSpec, shape: CallShape, assume: Assumptions, minutes: float, customers: int
+    plan: PlanSpec,
+    shape: CallShape,
+    assume: Assumptions,
+    minutes: float,
+    customers: int,
 ) -> PlanMonth:
     cost = compute_call_cost(shape, assume)
     duration_min = shape.duration_seconds / 60.0

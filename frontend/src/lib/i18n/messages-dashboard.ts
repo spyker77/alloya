@@ -1501,6 +1501,10 @@ export const partner_statements = (): string => 'Отчёты и выплаты'
 export const partner_statementshint = (): string => 'Подтверждённые комиссии по завершённым месяцам.';
 export const partner_col_period = (): string => 'Период';
 export const partner_col_amount = (): string => 'Сумма';
+export const partner_col_payable = (): string => 'К выплате';
+export const partner_col_carry = (): string => 'Перенос';
+export const partner_carry_breakdown = (p: { gross: string; carry: string }): string =>
+	`${p.gross} − перенос ${p.carry}`;
 export const partner_col_status = (): string => 'Статус';
 export const partner_status_confirmed = (): string => 'Подтверждён';
 export const partner_status_paid = (): string => 'Выплачено';

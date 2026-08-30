@@ -1,3 +1,6 @@
+import pytest
+from pydantic import ValidationError
+
 from src.config import Config
 
 
@@ -32,3 +35,13 @@ def test_defaults_are_ru_shaped():
     assert cfg.PUBLIC_LEGAL_ENTITY_NAME_LATIN == "Alloya"
     assert cfg.EMAIL_DOMAIN == "alloya.ru"
     assert cfg.EMAIL_HELLO == "hello@alloya.ru"
+
+
+def test_eou_rung_thresholds_must_be_probabilities():
+    with pytest.raises(ValidationError):
+        _config(EOU_RUNG_THRESHOLDS=())
+
+    with pytest.raises(ValidationError):
+        _config(EOU_RUNG_THRESHOLDS=(0.5, 1.5))
+
+    assert _config(EOU_RUNG_THRESHOLDS=(0.81, 0.81, 0.81)).EOU_RUNG_THRESHOLDS == (0.81, 0.81, 0.81)

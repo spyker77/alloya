@@ -712,7 +712,7 @@ async def test_parity_reconnect_resumes_with_real_config_on_wire(make_leg, monke
     assert "session.update" in types  # config REALLY reached the fresh socket (real build path, not a mocked delegate)
     cfg = next(m for m in sent if m["type"] == "session.update")["session"]
     assert cfg["instructions"].startswith("BASE PROMPT") and "НЕ здоровайся заново" in cfg["instructions"]
-    assert cfg["audio"]["input"]["turn_detection"] is not None  # VAD on immediately
+    assert cfg["audio"]["input"]["turn_detection"] == leg.h._cp_turn_detection()  # the engine's real strategy
     assert "conversation.item.create" in types and "response.create" in types  # pending caller turn re-driven
     items = [m["item"]["content"][0]["text"] for m in sent if m["type"] == "conversation.item.create"]
     assert any("расскажи о сервисе" in t for t in items)

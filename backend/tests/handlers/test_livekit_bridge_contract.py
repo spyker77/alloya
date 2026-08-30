@@ -1,7 +1,9 @@
 import orjson
 
+from src.handlers.call_helpers.caller_vad import VadEvent
 from src.handlers.call_helpers.telephony import livekit_bridge as lb
 from src.handlers.call_helpers.telephony.events import (
+    TelephonyCallerVadEvent,
     TelephonyDTMFReceived,
     TelephonyMarkReceived,
     TelephonyMediaReceived,
@@ -67,3 +69,13 @@ def test_bridge_dtmf_is_parsed_by_provider():
     parsed = _parse(LiveKitProvider(), {"event": "dtmf", "digit": "7"})
     assert isinstance(parsed, TelephonyDTMFReceived)
     assert parsed.digit == "7"
+
+
+def test_bridge_voice_transitions_are_parsed_by_provider():
+    started = _parse(LiveKitProvider(), lb.voice_event(True))
+    ended = _parse(LiveKitProvider(), lb.voice_event(False))
+    pending = _parse(LiveKitProvider(), lb.silence_began_event())
+
+    assert started == TelephonyCallerVadEvent(VadEvent.SPEECH_STARTED)
+    assert ended == TelephonyCallerVadEvent(VadEvent.SPEECH_ENDED)
+    assert pending == TelephonyCallerVadEvent(VadEvent.SILENCE_STARTED)

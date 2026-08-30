@@ -12,8 +12,8 @@ from src.enums.billing import BalanceReasonEnum, PaymentProviderEnum, PaymentSta
 from src.enums.common import CurrencyEnum, WorkspaceRoleEnum
 from src.enums.partner import PartnerStatementStatusEnum, PartnerTierEnum
 from src.models.balance_entry import BalanceEntry
-from src.models.billing import Payment, Subscription
-from src.models.partner import PartnerStatement
+from src.models.billing import Payment, PaymentRefund, Subscription
+from src.models.partner import PartnerStatement, carry_out_minor, payable_minor
 from src.models.user import User
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
@@ -410,6 +410,7 @@ async def test_refund_nets_out_of_commission(db_session):
     await _add_payment(db_session, co.id, 100_000)  # current month
     payment = (await db_session.execute(select(Payment).where(Payment.workspace_id == co.id))).scalar_one()
     payment.refunded_amount = 40_000  # partial refund
+    db_session.add(PaymentRefund(payment_id=payment.id, amount_minor=40_000, provider_refund_id=None))
     await db_session.flush()
     acc = (await PartnerService(db_session).get_stats(partner.id)).accrued[0]
     assert acc.gross_commission == 6_000  # 10% of net 60_000, not gross 100_000
@@ -529,6 +530,14 @@ async def test_a_refund_after_the_month_closes_is_clawed_back_from_the_next_stat
 
     paid.refunded_amount = paid.amount
     paid.refunded_at = datetime(2027, 4, 5, tzinfo=UTC)
+    db_session.add(
+        PaymentRefund(
+            payment_id=paid.id,
+            amount_minor=paid.amount,
+            provider_refund_id=None,
+            created_at=datetime(2027, 4, 5, tzinfo=UTC),
+        )
+    )
     await db_session.commit()
 
     april, _ = await service._compute_period(
@@ -751,3 +760,167 @@ async def test_the_first_close_at_the_entry_level_is_not_announced_as_a_promotio
         await PartnerService(db_session).close_prior_month(partner.id)
 
     assert all(c.kwargs["event"] != "partner_tier_promoted" for c in notify.await_args_list)
+
+
+async def test_a_second_partial_refund_claws_back_only_its_own_amount(
+    db_session,
+    test_user,
+    create_test_user,
+    create_payment,
+):
+    partner = test_user
+    referred = await create_test_user()
+    referred_ws = await db_session.get(Workspace, referred.workspace_id)
+    referred_ws.partner_id = partner.workspace_id
+    paid = await create_payment(
+        owner=referred,
+        amount=100_000,
+        status=PaymentStatusEnum.SUCCEEDED,
+        paid_at=datetime(2027, 2, 20, tzinfo=UTC),
+    )
+    db_session.add(
+        PaymentRefund(
+            payment_id=paid.id,
+            amount_minor=30_000,
+            provider_refund_id=None,
+            created_at=datetime(2027, 3, 5, tzinfo=UTC),
+        )
+    )
+    db_session.add(
+        PaymentRefund(
+            payment_id=paid.id,
+            amount_minor=20_000,
+            provider_refund_id=None,
+            created_at=datetime(2027, 4, 5, tzinfo=UTC),
+        )
+    )
+    paid.refunded_amount = 50_000
+    await db_session.commit()
+
+    service = PartnerService(db_session)
+    partner_ws = await db_session.get(Workspace, partner.workspace_id)
+    april, _ = await service._compute_period(
+        partner_ws,
+        datetime(2027, 4, 1, tzinfo=UTC),
+        datetime(2027, 5, 1, tzinfo=UTC),
+        as_of=datetime(2027, 5, 1, tzinfo=UTC),
+        qualified_at=datetime(2027, 5, 1, tzinfo=UTC),
+    )
+
+    assert april[0].gross_commission == -2_000
+
+
+async def test_recomputing_a_closed_period_ignores_refunds_that_landed_after_it(
+    db_session,
+    test_user,
+    create_test_user,
+    create_payment,
+):
+    partner = test_user
+    referred = await create_test_user()
+    referred_ws = await db_session.get(Workspace, referred.workspace_id)
+    referred_ws.partner_id = partner.workspace_id
+    paid = await create_payment(
+        owner=referred,
+        amount=100_000,
+        status=PaymentStatusEnum.SUCCEEDED,
+        paid_at=datetime(2027, 2, 20, tzinfo=UTC),
+    )
+    db_session.add(
+        PaymentRefund(
+            payment_id=paid.id,
+            amount_minor=40_000,
+            provider_refund_id=None,
+            created_at=datetime(2027, 3, 5, tzinfo=UTC),
+        )
+    )
+    paid.refunded_amount = 40_000
+    await db_session.commit()
+
+    service = PartnerService(db_session)
+    partner_ws = await db_session.get(Workspace, partner.workspace_id)
+    february, _ = await service._compute_period(
+        partner_ws,
+        datetime(2027, 2, 1, tzinfo=UTC),
+        datetime(2027, 3, 1, tzinfo=UTC),
+        as_of=datetime(2027, 3, 1, tzinfo=UTC),
+        qualified_at=datetime(2027, 3, 1, tzinfo=UTC),
+    )
+
+    assert february[0].gross_commission == 10_000
+
+
+def _statement(gross: int, carry_in: int) -> PartnerStatement:
+    return PartnerStatement(
+        partner_workspace_id=uuid4(),
+        period_start=utcnow(),
+        period_end=utcnow(),
+        currency=CurrencyEnum.RUB,
+        tier=PartnerTierEnum.CONSULTANT,
+        gross_commission=gross,
+        carry_in_minor=carry_in,
+        line_items=[],
+        status=PartnerStatementStatusEnum.CONFIRMED,
+        confirmed_at=utcnow(),
+    )
+
+
+def test_a_month_the_partner_owes_us_pays_zero_and_carries_the_debt_forward():
+    owed = _statement(gross=-7_000, carry_in=0)
+    assert payable_minor(owed) == 0
+    assert carry_out_minor(owed) == -7_000
+
+    partly_worked_off = _statement(gross=4_000, carry_in=-7_000)
+    assert payable_minor(partly_worked_off) == 0
+    assert carry_out_minor(partly_worked_off) == -3_000
+
+    cleared = _statement(gross=10_000, carry_in=-7_000)
+    assert payable_minor(cleared) == 3_000
+    assert carry_out_minor(cleared) == 0
+
+
+async def test_closing_a_month_carries_the_previous_months_debt_into_it(db_session):
+    partner = await _make_workspace(db_session, "PartnerCarry", enrolled_days_ago=400)
+    referred = await _make_workspace(
+        db_session,
+        "CarryCo",
+        partner_id=partner.id,
+        created_at=utcnow() - timedelta(days=400),
+    )
+    this_month = month_start(utcnow(), CONFIG.TIMEZONE)
+    last_month = _prev_month_start(this_month, CONFIG.TIMEZONE)
+    two_months_ago = _prev_month_start(last_month, CONFIG.TIMEZONE)
+
+    db_session.add(
+        PartnerStatement(
+            partner_workspace_id=partner.id,
+            period_start=two_months_ago,
+            period_end=last_month,
+            currency=CurrencyEnum.RUB,
+            tier=PartnerTierEnum.CONSULTANT,
+            gross_commission=-6_000,
+            carry_in_minor=0,
+            line_items=[],
+            status=PartnerStatementStatusEnum.PAID,
+            paid_amount=0,
+            paid_at=utcnow(),
+            confirmed_at=utcnow(),
+        )
+    )
+    await _add_payment(db_session, referred.id, 100_000, paid_at=last_month + timedelta(days=5))
+    await db_session.commit()
+
+    assert await PartnerService(db_session).close_prior_month(partner.id) == 1
+
+    closed = (
+        await db_session.execute(
+            select(PartnerStatement).where(
+                PartnerStatement.partner_workspace_id == partner.id,
+                PartnerStatement.period_start == last_month,
+            )
+        )
+    ).scalar_one()
+
+    assert closed.gross_commission == 10_000
+    assert closed.carry_in_minor == -6_000
+    assert payable_minor(closed) == 4_000

@@ -13,7 +13,7 @@ import websockets
 from pydantic import BaseModel
 from pydantic_ai import Agent
 
-from src.ai.models import DEFAULT_AGENT_MODEL, DEFAULT_REALTIME_MODEL
+from src.ai.models import DEFAULT_AGENT_MODEL
 from src.ai.prompt_assembler import (
     TOOL_RESULT_CLOSE,
     TOOL_RESULT_OPEN,
@@ -62,7 +62,7 @@ def realtime_system_prompt() -> str:
 
 
 # Mirror the prod realtime connect (realtime_provider.py:31-35) — native endpoint, not the compat shim.
-REALTIME_URL = f"{CONFIG.YANDEX_REALTIME_BASE_URL.rstrip('/')}/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{DEFAULT_REALTIME_MODEL}/latest"
+REALTIME_URL = f"{CONFIG.YANDEX_REALTIME_BASE_URL.rstrip('/')}/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{CONFIG.REALTIME_MODEL}/latest"
 REALTIME_HEADERS = {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
 REALTIME_DEADLINE = 30.0  # hard cap per realtime turn (the model answers in one message; guards hangs)
 SPOKEN_BUDGET_CHARS = 250  # ~18s of Russian speech — an injected answer is half-duplex for its whole length
@@ -723,10 +723,14 @@ def main() -> None:
     p.add_argument("--n", type=int, default=3, help="repeats per question per path")
     p.add_argument("--only", action="append", default=[], help="only these question labels")
     p.add_argument(
-        "--synth-model", default=DEFAULT_AGENT_MODEL, help=f"D's synthesizer (default {DEFAULT_AGENT_MODEL})"
+        "--synth-model",
+        default=DEFAULT_AGENT_MODEL,
+        help=f"D's synthesizer (default {DEFAULT_AGENT_MODEL})",
     )
     p.add_argument(
-        "--realtime-model", default=DEFAULT_REALTIME_MODEL, help="A's realtime model (future-proof: swap + re-run)"
+        "--realtime-model",
+        default=CONFIG.REALTIME_MODEL,
+        help="A's realtime model (future-proof: swap + re-run)",
     )
     p.add_argument("--kb-file", default=None, help="path to a real KB export (default: built-in RICH_KB)")
     p.add_argument(
@@ -751,7 +755,9 @@ def main() -> None:
         "--top-k", type=int, default=None, help=f"override D's max_num_results (prod: {FILE_SEARCH_MAX_RESULTS})"
     )
     p.add_argument(
-        "--judge", action="store_true", help="add the pinned semantic judge (faithfulness; costs OpenRouter)"
+        "--judge",
+        action="store_true",
+        help="add the pinned semantic judge (faithfulness; costs OpenRouter)",
     )
     p.add_argument(
         "--synth-prompt-file",

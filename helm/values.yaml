@@ -23,7 +23,7 @@ backend:
   resources:
     requests:
       cpu: "500m"
-      memory: "512Mi"
+      memory: "768Mi"
     limits:
       # No CPU limit on the realtime backend — CFS throttling causes audio
       # stutter. Limit stays above the request for call-load burst headroom.
@@ -136,6 +136,7 @@ config:
   # Bump when rotating Fernet keys in secrets.
   integrationEncryptionCurrentVersion: 1
   primaryWireProvider: "tochka_business"
+  vadEngine: "manual"
   region: "RU"
   publicBaseUrl: "https://alloya.ru"
   defaultCurrency: "RUB"

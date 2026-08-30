@@ -368,6 +368,9 @@ async def test_the_wire_poller_picks_the_resource_and_key_from_the_payment():
     calls: list[tuple[str, str]] = []
 
     class _Recorder:
+        def polls_channel(self, channel):
+            return True
+
         async def get_invoice_status(self, document_id):
             calls.append(("invoice", document_id))
             return None

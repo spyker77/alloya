@@ -3,7 +3,7 @@ from uuid import uuid4
 
 import pytest
 
-from src.enums.assistant import FirstMessageModeEnum, OpenAIVoiceEnum, YandexAmpluaEnum, YandexVoiceEnum
+from src.enums.assistant import FirstMessageModeEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.telephony import CallStatusEnum, SentimentEnum
 from src.schemas.assistant import AssistantCreate, AssistantUpdate
 from src.services.assistant import AssistantService
@@ -43,7 +43,7 @@ async def test_get_assistant_by_id_wrong_user(db_session, create_assistant, crea
 async def test_create_assistant(db_session, assistant_create_factory, test_user):
     assistant_service = AssistantService(db_session)
     data = assistant_create_factory(
-        voice=OpenAIVoiceEnum.CORAL,
+        voice=YandexVoiceEnum.DASHA,
         first_message="Hello!",
         first_message_mode="assistant-speaks-first",
     )
@@ -63,13 +63,13 @@ async def test_create_assistant(db_session, assistant_create_factory, test_user)
 async def test_update_assistant(db_session, create_assistant, test_user):
     assistant_service = AssistantService(db_session)
     assistant = await create_assistant(name="Original")
-    update_data = AssistantUpdate(name="Updated", voice=OpenAIVoiceEnum.CORAL)
+    update_data = AssistantUpdate(name="Updated", voice=YandexVoiceEnum.DASHA)
 
     updated = await assistant_service.update_assistant(assistant.id, update_data, test_user.workspace_id)
 
     assert updated is not None
     assert updated.name == "Updated"
-    assert updated.voice == OpenAIVoiceEnum.CORAL
+    assert updated.voice == YandexVoiceEnum.DASHA
 
 
 async def test_update_assistant_not_found(db_session, test_user):
@@ -188,26 +188,26 @@ async def test_list_assistants_filter_by_search(db_session, create_assistant, te
 
 async def test_list_assistants_filter_by_voice(db_session, create_assistant, test_user):
     assistant_service = AssistantService(db_session)
-    await create_assistant(voice="marin")
-    await create_assistant(voice="alloy")
-    await create_assistant(voice="marin")
+    await create_assistant(voice="marina")
+    await create_assistant(voice="dasha")
+    await create_assistant(voice="marina")
 
-    results, total = await assistant_service.list_assistants(test_user.workspace_id, voice="marin")
+    results, total = await assistant_service.list_assistants(test_user.workspace_id, voice="marina")
 
     assert total == 2
-    assert all(a.voice == "marin" for a in results)
+    assert all(a.voice == "marina" for a in results)
 
 
 async def test_list_assistants_filter_combined(db_session, create_assistant, test_user):
     assistant_service = AssistantService(db_session)
-    await create_assistant(name="Sales Bot", voice="marin")
-    await create_assistant(name="Support Bot", voice="alloy")
-    await create_assistant(name="Sales Agent", voice="marin")
+    await create_assistant(name="Sales Bot", voice="marina")
+    await create_assistant(name="Support Bot", voice="dasha")
+    await create_assistant(name="Sales Agent", voice="marina")
 
-    results, total = await assistant_service.list_assistants(test_user.workspace_id, search="Sales", voice="marin")
+    results, total = await assistant_service.list_assistants(test_user.workspace_id, search="Sales", voice="marina")
 
     assert total == 2
-    assert all("Sales" in a.name and a.voice == "marin" for a in results)
+    assert all("Sales" in a.name and a.voice == "marina" for a in results)
 
 
 async def test_check_name_exists(db_session, create_assistant, test_user):
@@ -254,7 +254,7 @@ async def test_create_assistant_coerces_integration_allowlist_uuids(test_user, d
     data = AssistantCreate(
         name="Integration Allowlist Bot",
         system_prompt="You are a test bot.",
-        voice=OpenAIVoiceEnum.CORAL,
+        voice=YandexVoiceEnum.DASHA,
         first_message_mode=FirstMessageModeEnum.USER_SPEAKS_FIRST,
         recording_enabled=True,
         recording_consent_message="This call is recorded.",
@@ -274,7 +274,7 @@ async def test_update_assistant_coerces_integration_allowlist_uuids(test_user, d
     data = AssistantCreate(
         name="Update Allowlist Bot",
         system_prompt="You are a test bot.",
-        voice=OpenAIVoiceEnum.CORAL,
+        voice=YandexVoiceEnum.DASHA,
         first_message_mode=FirstMessageModeEnum.USER_SPEAKS_FIRST,
         recording_enabled=True,
         recording_consent_message="This call is recorded.",
@@ -296,7 +296,7 @@ async def test_update_assistant_clears_integration_allowlist(test_user, db_sessi
     data = AssistantCreate(
         name="Clear Allowlist Bot",
         system_prompt="You are a test bot.",
-        voice=OpenAIVoiceEnum.CORAL,
+        voice=YandexVoiceEnum.DASHA,
         first_message_mode=FirstMessageModeEnum.USER_SPEAKS_FIRST,
         recording_enabled=True,
         recording_consent_message="This call is recorded.",
@@ -315,7 +315,7 @@ async def test_update_assistant_clears_integration_allowlist(test_user, db_sessi
 async def test_clone_assistant(db_session, create_assistant, test_user):
     assistant_service = AssistantService(db_session)
     source = await create_assistant(
-        voice=OpenAIVoiceEnum.CORAL,
+        voice=YandexVoiceEnum.DASHA,
         first_message="Hello!",
         first_message_mode="assistant-speaks-first",
     )
@@ -906,3 +906,22 @@ async def test_changing_only_the_voice_is_judged_against_the_stored_amplua(db_se
     )
     assert updated is not None
     assert updated.voice == YandexVoiceEnum.OMAZH
+
+
+async def test_an_update_cannot_smuggle_a_voice_the_deployed_model_does_not_serve(
+    db_session,
+    create_assistant,
+    test_user,
+):
+    assistant_service = AssistantService(db_session)
+    assistant = await create_assistant()
+
+    with pytest.raises(ValueError, match="недоступен"):
+        await assistant_service.update_assistant(
+            assistant.id,
+            AssistantUpdate(voice="alloy", amplua="neutral"),
+            test_user.workspace_id,
+        )
+
+    refreshed = await assistant_service.get_assistant_by_id(assistant.id, test_user.workspace_id)
+    assert refreshed.voice == "marina"

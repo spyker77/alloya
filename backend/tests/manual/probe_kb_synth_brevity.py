@@ -4,7 +4,7 @@ import sys
 import time
 from dataclasses import dataclass
 
-from src.ai.models import DEFAULT_REALTIME_MODEL, get_chat_model
+from src.ai.models import REALTIME_TO_CHAT_MODEL
 from src.ai.prompt_assembler import kb_synth_instructions, kb_synth_prompt
 from src.config import CONFIG
 from src.services.knowledge_backends import (
@@ -72,7 +72,7 @@ async def synth_answer(
     question: str,
     instructions: str,
 ) -> tuple[str, float]:
-    model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{get_chat_model(DEFAULT_REALTIME_MODEL)}/latest"
+    model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL]}/latest"
     started = time.monotonic()
     stream = await backend.client.responses.create(
         model=model_uri,

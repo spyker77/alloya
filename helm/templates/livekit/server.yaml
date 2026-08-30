@@ -70,10 +70,14 @@ spec:
             - name: config
               mountPath: /config
               readOnly: true
+            - name: tmp
+              mountPath: /tmp
       volumes:
         - name: config
           configMap:
             name: {{ .Release.Name }}-livekit-config
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

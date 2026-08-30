@@ -8,6 +8,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.routing import APIRoute
 
+from src.ai.models import MODEL_REGISTRY, REALTIME_TO_CHAT_MODEL
 from src.api.analytics import router as analytics_router
 from src.api.api_keys import router as api_keys_router
 from src.api.assistants import router as assistants_router
@@ -36,6 +37,8 @@ from src.api.voices import router as voices_router
 from src.api.webhook import router as webhook_router
 from src.api.workspaces import router as workspaces_router
 from src.config import CONFIG
+from src.handlers.call_helpers.constants import manual_turns_enabled
+from src.handlers.call_helpers.endpointer import require_manual_turns_servable, warm_endpointer
 from src.handlers.shutdown import ShutdownManager
 from src.infrastructure.db import async_session_maker
 from src.infrastructure.numbers.factory import close_exolve_http_client
@@ -67,8 +70,16 @@ logger = logging.getLogger(__name__)
 shutdown_event = asyncio.Event()
 
 
+def verify_realtime_model() -> None:
+    if CONFIG.REALTIME_MODEL not in MODEL_REGISTRY:
+        raise RuntimeError(f"REALTIME_MODEL '{CONFIG.REALTIME_MODEL}' is not in MODEL_REGISTRY")
+    if CONFIG.REALTIME_MODEL not in REALTIME_TO_CHAT_MODEL:
+        raise RuntimeError(f"REALTIME_MODEL '{CONFIG.REALTIME_MODEL}' has no off-band chat model mapping")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    verify_realtime_model()
     init_sentry()
 
     if not broker.is_worker_process:
@@ -84,6 +95,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.demo_assistant = await ensure_demo_assistant()
     else:
         app.state.demo_assistant = None
+
+    if not broker.is_worker_process and manual_turns_enabled():
+        await asyncio.to_thread(warm_endpointer)
+        require_manual_turns_servable()
 
     live_manager = LiveConnectionManager()
     await live_manager.start()

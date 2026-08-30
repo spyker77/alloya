@@ -8,7 +8,6 @@ from uuid import UUID
 from sqlalchemy import select, update
 
 from src.enums.billing import (
-    PaymentChannelEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
@@ -21,6 +20,7 @@ from src.infrastructure.payments.base import (
     WebhookEvent,
     WebhookEventType,
     poll_wire_payment,
+    wire_channel,
 )
 from src.infrastructure.payments.factory import create_payment_provider, create_wire_provider
 from src.models.billing import Payment, Subscription
@@ -250,13 +250,13 @@ class PaymentReconciler:
                     event = replace(event, provider_transaction_id=invoice_id)
 
                 if event is None:
-                    if (pdata or {}).get("channel") == PaymentChannelEnum.SBP_B2B:
+                    if not providers[provider_enum].polls_channel(wire_channel(pdata)):
                         stats["unverifiable"] += 1
                         if created_at <= max_age_cutoff:
                             logger.error(
-                                f"SBP B2B payment {payment_id} is past grace and Tochka publishes no B2B QR status "
-                                f"endpoint, so it cannot be polled. Leaving it PENDING rather than failing a payment "
-                                f"the customer may have made — check the bank statement."
+                                f"Payment {payment_id} is past grace but {provider_enum.value} publishes no status "
+                                f"endpoint for its channel, so it cannot be polled. Leaving it PENDING rather than "
+                                f"failing a payment the customer may have made — check the bank statement."
                             )
                     elif created_at <= max_age_cutoff:
                         await mark_payment_failed(payment_id, reason="reconcile_exhausted")

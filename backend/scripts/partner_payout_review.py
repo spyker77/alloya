@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.partner import PartnerStatementStatusEnum
 from src.infrastructure.db import db_context
-from src.models.billing import LegalEntityProfile, Payment
+from src.models.billing import LegalEntityProfile, Payment, PaymentRefund
 from src.models.partner import PartnerStatement
 from src.models.user import User
 from src.models.workspace import Workspace
@@ -103,16 +103,16 @@ async def _post_close_refunds(db, partner_id: UUID) -> list[tuple]:
     for s in stmts:
         refunded = (
             await db.execute(
-                select(func.coalesce(func.sum(Payment.refunded_amount), 0))
+                select(func.coalesce(func.sum(PaymentRefund.amount_minor), 0))
                 .select_from(Payment)
                 .join(Workspace, Payment.workspace_id == Workspace.id)
+                .join(PaymentRefund, PaymentRefund.payment_id == Payment.id)
                 .where(
                     Workspace.partner_id == partner_id,
                     Payment.currency == s.currency,
                     Payment.paid_at >= s.period_start,
                     Payment.paid_at < s.period_end,
-                    Payment.refunded_at.is_not(None),
-                    Payment.refunded_at > s.confirmed_at,
+                    PaymentRefund.created_at > s.confirmed_at,
                 )
             )
         ).scalar_one()

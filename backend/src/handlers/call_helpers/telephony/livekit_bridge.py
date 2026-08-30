@@ -14,6 +14,7 @@ from livekit import api, rtc
 
 from src.config import CONFIG
 from src.handlers.call_helpers.audio_denoise import build_noise_suppressor
+from src.handlers.call_helpers.caller_vad import APM_CHUNK_MS, CallerVad, VadEvent
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, ulaw2lin
 from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
 from src.handlers.call_helpers.telephony.livekit_signing import SIGNATURE_HEADER, TIMESTAMP_HEADER, compute_signature
@@ -68,7 +69,7 @@ def _is_sip_participant(p: rtc.RemoteParticipant) -> bool:
 
 
 def start_event(stream_id: str) -> dict:
-    return {"event": "start", "stream_id": stream_id}
+    return {"event": "start", "stream_id": stream_id, "voice_events": True}
 
 
 def mark_name(msg: dict) -> str:
@@ -77,6 +78,14 @@ def mark_name(msg: dict) -> str:
 
 def mark_echo_event(name: str) -> dict:
     return {"event": "mark", "name": name}
+
+
+def voice_event(speaking: bool) -> dict:
+    return {"event": "voice", "speaking": speaking}
+
+
+def silence_began_event() -> dict:
+    return {"event": "voice_pending"}
 
 
 def encode_media_for_ws(pcm_8k: bytes, track: str) -> dict:
@@ -285,6 +294,7 @@ async def run_bridge(
         stream = rtc.AudioStream(track, sample_rate=SAMPLE_RATE, num_channels=1, frame_size_ms=FRAME_MS)
         await stack.enter_async_context(contextlib.aclosing(stream))
         suppressor = build_noise_suppressor()
+        caller_vad = CallerVad()
         caller_frames = 0
         started_at = time.monotonic()
 
@@ -292,8 +302,14 @@ async def run_bridge(
             nonlocal caller_frames
             async for ev in stream:
                 caller_frames += 1
-                frame = suppressor.process(bytes(ev.frame.data))
+                frame, voiced = suppressor.process_with_voice(bytes(ev.frame.data))
                 await ws.send(orjson.dumps(encode_media_for_ws(frame, TRACK_CALLER)).decode())
+                for is_speech in voiced:
+                    event = caller_vad.observe(is_speech, APM_CHUNK_MS)
+                    if event is VadEvent.SILENCE_STARTED:
+                        await ws.send(orjson.dumps(silence_began_event()).decode())
+                    elif event is not None:
+                        await ws.send(orjson.dumps(voice_event(event is VadEvent.SPEECH_STARTED)).decode())
 
         async def operator_to_ws() -> None:
             track = await operator_track
