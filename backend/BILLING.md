@@ -32,6 +32,13 @@ invariants are enforced in `backend/tests/billing/` rather than by convention.
 
 ## Refunds only reclaim what the payment actually gave
 
+Every applied refund writes a `PaymentRefund` ledger row (the capped delta, deduped on
+`(payment_id, provider_refund_id)` with `ON CONFLICT DO NOTHING`, so a provider replaying the webhook is a
+no-op enforced by Postgres, not by application bookkeeping). `Payment.refunded_amount` is a DERIVED cache of
+that ledger — `refund_cache_matches_the_ledger` (`billing_invariants.py`) reports drift — and partner
+commission windows read the rows' own timestamps, which is what stopped a second partial refund from
+re-clawing the whole cumulative total every month.
+
 A **top-up** refund claws the wallet back by the refunded amount: that payment put the money there.
 A **plan** refund is different — buying a plan never credits the wallet, so a plan refund reclaims at
 most the `PLAN_CHANGE_CREDIT` a later downgrade minted out of that charge, computed from the ledger
@@ -66,11 +73,16 @@ States: `TRIALING → ACTIVE → PAST_DUE → CANCELLED` (`enums/billing.py`).
   (`subscription_renewal.py`); wire renewals get a 14-day grace (`subscription_renewal.py:WIRE_RENEWAL_GRACE_DAYS`). `is_paid_through` allows a 1-day grace
   past `current_period_end` (`billing.py`).
 - **PAST_DUE → ACTIVE** — a retry succeeds → period advances, odometer resets (`subscription_renewal.py`).
-- **PAST_DUE → CANCELLED** — the retry ladder is exhausted. Every path that enters dunning goes through
-  `subscription_state.py:schedule_dunning_retry`, which stamps `next_retry_at` — without it the row is selected by
-  no sweep at all (the daily one takes ACTIVE only, the retry one requires the anchor) and stops billing silently.
-  The renewal task, a `PAYMENT_FAILED` webhook and the reconciler's fail-out all walk the same ladder, so PAST_DUE
-  is bounded (~2 weeks) on **every** rail — including wire, where issuing an invoice used to reset the counter.
+- **PAST_DUE → CANCELLED** — the DUNNING ladder is exhausted: `dunning_attempts` reaches the schedule length.
+  It advances only when the CUSTOMER has not paid — a card decline / `PAYMENT_FAILED` webhook
+  (`subscription_state.py:schedule_dunning_retry`) or a wire invoice issued and aged through its grace
+  (`note_unpaid_invoice`). Our own failures walk a SEPARATE ladder: `schedule_provider_retry` advances
+  `retry_count` when the bank API refused to even issue the invoice, and its exhaustion parks the row PAST_DUE
+  for ops — it never cancels, because a T-API outage must not cost a customer their numbers. Both ladders stamp
+  `next_retry_at`; without the anchor the row is selected by no sweep at all (the daily one takes ACTIVE only,
+  the retry one requires the anchor) and stops billing silently. So PAST_DUE is bounded on **every** rail —
+  wire gives up after the invoices went unpaid, not because a counter happened to survive re-issuance.
+  Writers outside `subscription_state.py` fail `dunning_progress_mutation_sites` (`tests/billing/_spec.py`).
 - **CANCELLED** — blocked entirely (`billing.py`).
 
 ### Who charges the card
@@ -236,6 +248,12 @@ omitted them showed a 70% margin that was never real.
 - **Маркировка звонков — 0.30 ₽ per outbound DIAL**, charged on unanswered attempts too. At a 25% answer
   rate that is 1.20 ₽ per connected call. It scales with answer rate, not duration, so it punishes campaigns
   hardest. Not currently in the model.
+- **A negative partner month settles at zero and CARRIES FORWARD** — a clawback larger than the month's
+  accrual makes `payable = max(0, gross + carry_in)`; the unpaid remainder rides `carry_in_minor` into the
+  next statement (`partner.py:_outstanding_carry`) and reduces it until worked off. We never invoice a
+  partner for a negative month. A zero-payable statement is marked PAID with `paid_amount=0` at the close —
+  the pay endpoint rejects zero, so it could otherwise never settle. The UI shows payable, with the
+  gross − carry breakdown underneath.
 - **Partner commission — 10 / 20 / 30% of customer spend, LIFETIME** (`services/partner.py`), +10% for 90
   days. This is a cost of revenue and it dwarfs most line items: at a 29.5% gross margin, an integrator-tier
   customer is roughly break-even and a strategist-tier one is deeply negative. Any margin figure that does

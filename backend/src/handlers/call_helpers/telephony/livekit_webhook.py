@@ -10,13 +10,13 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 from src.config import CONFIG
 from src.enums.telephony import EndCallReasonEnum
 from src.handlers.call_helpers.telephony.base import InboundCallWebhook
-from src.handlers.call_helpers.telephony.livekit_signing import (
+from src.utils.phone import normalize_to_e164
+from src.utils.webhook_signing import (
     SIGNATURE_HEADER,
     SIGNATURE_TOLERANCE_SECONDS,
     TIMESTAMP_HEADER,
     compute_signature,
 )
-from src.utils.phone import normalize_to_e164
 
 logger = logging.getLogger(__name__)
 

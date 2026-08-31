@@ -42,6 +42,8 @@ class IntegrationConnection(AbstractBase):
         index=True,
     )
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
     last_health_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     workspace_id: Mapped[UUID] = mapped_column(

@@ -11,9 +11,9 @@ from src.enums.common import CurrencyEnum
 from src.enums.telephony import CallOutcomeEnum, CallStatusEnum, EndCallReasonEnum
 from src.handlers.call_helpers.telephony.livekit_bridge import run_bridge
 from src.handlers.call_helpers.telephony.livekit_dispatcher import BridgeDispatcher
-from src.handlers.call_helpers.telephony.livekit_signing import SIGNATURE_HEADER, TIMESTAMP_HEADER, compute_signature
 from src.handlers.call_helpers.telephony.livekit_webhook import disconnect_reason_to_end_reason
 from src.services.call import CallService
+from src.utils.webhook_signing import SIGNATURE_HEADER, TIMESTAMP_HEADER, compute_signature
 
 
 def _livekit_signed(secret: str, body: bytes) -> dict[str, str]:

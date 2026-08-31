@@ -38,6 +38,7 @@ from src.services.payment import PaymentService, get_payment_service
 from src.services.phone_number import PhoneNumberService, get_phone_number_service
 from src.services.team import TeamService, get_team_service
 from src.services.user import UserService, get_user_service
+from src.services.webhook import WebhookService, get_webhook_service
 from src.services.workspace import WorkspaceService, get_workspace_service
 
 Db = Annotated[AsyncSession, Depends(get_db)]
@@ -69,6 +70,7 @@ NotificationSvc = Annotated[NotificationService, Depends(get_notification_servic
 PartnerSvc = Annotated[PartnerService, Depends(get_partner_service)]
 PaymentSvc = Annotated[PaymentService, Depends(get_payment_service)]
 PhoneNumberSvc = Annotated[PhoneNumberService, Depends(get_phone_number_service)]
+WebhookSvc = Annotated[WebhookService, Depends(get_webhook_service)]
 TeamSvc = Annotated[TeamService, Depends(get_team_service)]
 UserSvc = Annotated[UserService, Depends(get_user_service)]
 WorkspaceSvc = Annotated[WorkspaceService, Depends(get_workspace_service)]

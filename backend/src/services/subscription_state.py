@@ -41,6 +41,8 @@ def transition(subscription: Subscription, to_status: SubscriptionStatusEnum, re
         raise IllegalTransition(f"{current.value} → {to_status.value} ({reason})")
 
     subscription.status = to_status
+    subscription.status_changed_at = utcnow()
+    subscription.status_reason = reason[:255]
     logger.info(f"Subscription {subscription.id} {current.value} → {to_status.value} ({reason})")
     return True
 

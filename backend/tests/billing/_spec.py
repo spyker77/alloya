@@ -23,6 +23,16 @@ PARTNER_TIER_FIELDS = ("partner_tier", "partner_tier_below_since")
 PLAN_MODEL = "BillingPlan"
 SUBSCRIPTION_STATUS_ENUM = "SubscriptionStatusEnum"
 SUBSCRIPTION_MODEL = "Subscription"
+PHONE_STATUS_CHOKEPOINT = "src/services/phone_number_state.py"
+INTEGRATION_STATUS_CHOKEPOINT = "src/services/integration_state.py"
+PHONE_STATUS_ENUM = "PhoneNumberStatusEnum"
+PHONE_MODEL = "PhoneNumber"
+INTEGRATION_MODEL = "IntegrationConnection"
+INTEGRATION_STATUS_CREATION_SITES = {
+    "src/services/integration.py:83": "первое подключение — строка рождается ACTIVE, это не переход",
+    "src/services/integration.py:197": "upsert из маркетплейса вставляет ACTIVE; переход стамповывается после перечитывания строки",
+}
+INTEGRATION_STATUS_ENUM = "IntegrationStatusEnum"
 
 
 @dataclass(frozen=True)
@@ -61,20 +71,41 @@ def _values_kwargs(node: ast.AST, field: str) -> bool:
     return any(kw.arg == field for kw in node.keywords)
 
 
+def _conflict_set_keys(node: ast.AST, field: str) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    for keyword in node.keywords:
+        if keyword.arg != "set_" or not isinstance(keyword.value, ast.Dict):
+            continue
+        if any(isinstance(k, ast.Constant) and k.value == field for k in keyword.value.keys):
+            return True
+    return False
+
+
 def skips_nothing(node: ast.AST) -> bool:
     return False
 
 
+def _sites_where(matches: "Callable[[ast.AST], bool]") -> list[Site]:
+    return [
+        Site(module, node.lineno, lines[node.lineno - 1].strip())
+        for module, tree, lines in _modules()
+        for node in ast.walk(tree)
+        if matches(node)
+    ]
+
+
 def _writes_to(field: str, skip: "Callable[[ast.AST], bool]") -> list[Site]:
-    found = []
-    for module, tree, lines in _modules():
-        for node in ast.walk(tree):
-            if skip(node):
-                continue
-            hit = any(t.attr == field for t in _attribute_targets(node)) or _values_kwargs(node, field)
-            if hit:
-                found.append(Site(module, node.lineno, lines[node.lineno - 1].strip()))
-    return found
+    def matches(node: ast.AST) -> bool:
+        if skip(node):
+            return False
+        return (
+            any(t.attr == field for t in _attribute_targets(node))
+            or _values_kwargs(node, field)
+            or _conflict_set_keys(node, field)
+        )
+
+    return _sites_where(matches)
 
 
 def dunning_progress_mutation_sites() -> list[Site]:
@@ -186,3 +217,40 @@ def wire_protocol_methods() -> set[str]:
         if node.name == WIRE_PROTOCOL:
             return _class_methods(node)
     raise AssertionError(WIRE_PROTOCOL)
+
+
+def _deduped(sites: list[Site]) -> list[Site]:
+    return sorted({(s.module, s.line): s for s in sites}.values(), key=lambda s: (s.module, s.line))
+
+
+def _scoped_to(node: ast.AST, hints: tuple[str, ...], enum_name: str, model: str) -> bool:
+    for target in _attribute_targets(node):
+        base = target.value
+        name = base.id if isinstance(base, ast.Name) else getattr(base, "attr", "")
+        if any(hint in name.lower() for hint in hints):
+            return True
+    if isinstance(node, ast.Assign | ast.AugAssign):
+        value = getattr(node, "value", None)
+        if isinstance(value, ast.Attribute) and isinstance(value.value, ast.Name):
+            return value.value.id == enum_name
+    if isinstance(node, ast.Call):
+        return any(isinstance(n, ast.Name) and n.id == model for n in ast.walk(node))
+    return False
+
+
+def conflict_status_update_sites() -> list[Site]:
+    return _deduped(_sites_where(lambda node: _conflict_set_keys(node, STATUS_FIELD)))
+
+
+def phone_status_mutation_sites() -> list[Site]:
+    def not_a_phone(node: ast.AST) -> bool:
+        return not _scoped_to(node, ("phone",), PHONE_STATUS_ENUM, PHONE_MODEL)
+
+    return _deduped(_writes_to(STATUS_FIELD, skip=not_a_phone))
+
+
+def integration_status_mutation_sites() -> list[Site]:
+    def not_a_connection(node: ast.AST) -> bool:
+        return not _scoped_to(node, ("connection", "conn"), INTEGRATION_STATUS_ENUM, INTEGRATION_MODEL)
+
+    return _deduped(_writes_to(STATUS_FIELD, skip=not_a_connection))

@@ -51,6 +51,7 @@ from src.services.numbers import (
     SipTestResult,
     UnsupportedCountryError,
 )
+from src.services.phone_number_state import set_phone_status
 from src.services.rental_period import schedule_next_rental_charge
 from src.utils.db_utils import paginate
 from src.utils.phone_geo import country_for_e164
@@ -251,14 +252,14 @@ class PhoneNumberService:
         locked.sip_provider_resource_id = outbound_id
         locked.sip_inbound_trunk_id = inbound_id
         locked.sip_dispatch_rule_id = dispatch_id
-        locked.status = PhoneNumberStatusEnum.ACTIVE
+        set_phone_status(locked, PhoneNumberStatusEnum.ACTIVE, "номер подключён")
         locked.last_test_result = None
         await self.db.commit()
         await publish_phone_status_changed(workspace_id, phone.id, locked.status)
         logger.info(f"BYOC SIP active: phone={phone.id} out={outbound_id} in={inbound_id} dispatch={dispatch_id}")
 
     async def _mark_failed(self, phone: PhoneNumber, reason: str) -> None:
-        phone.status = PhoneNumberStatusEnum.FAILED
+        set_phone_status(phone, PhoneNumberStatusEnum.FAILED, "подключение не удалось")
         phone.last_test_at = utcnow()
         phone.last_test_result = {"succeeded": False, "reason": reason}
         await self.db.commit()
@@ -310,7 +311,7 @@ class PhoneNumberService:
         phone.sip_provider_resource_id = None
         phone.sip_inbound_trunk_id = None
         phone.sip_dispatch_rule_id = None
-        phone.status = PhoneNumberStatusEnum.PROVISIONING
+        set_phone_status(phone, PhoneNumberStatusEnum.PROVISIONING, "переподключение номера")
         phone.last_test_result = None  # clear stale diagnostic
         await self.db.commit()
         await publish_phone_status_changed(workspace_id, phone.id, phone.status)
@@ -340,7 +341,7 @@ class PhoneNumberService:
         if is_platform_number(phone.phone_number):
             raise ValueError("platform_number_protected")
         phone.source = PhoneNumberSourceEnum.PROVIDER_RENTED  # pool inventory is uniform, whatever the row's past life
-        phone.status = PhoneNumberStatusEnum.POOLED
+        set_phone_status(phone, PhoneNumberStatusEnum.POOLED, "номер возвращён в пул")
         phone.pooled_at = utcnow()
         phone.workspace_id = None
         phone.assistant_id = None
@@ -369,7 +370,7 @@ class PhoneNumberService:
             return True
 
         if phone.source in BILLABLE_RENTED_SOURCES:
-            phone.status = PhoneNumberStatusEnum.RELEASED  # tombstone only — the number stays owned at Exolve
+            set_phone_status(phone, PhoneNumberStatusEnum.RELEASED, "номер отключён")
             phone.released_at = utcnow()
             await self.db.commit()
             await publish_phone_status_changed(workspace_id, phone.id, phone.status)
@@ -647,7 +648,7 @@ class PhoneNumberService:
 
         finalized_phone.phone_number = attached.e164_number
         finalized_phone.sip_provider_resource_id = attached.provider_resource_id
-        finalized_phone.status = PhoneNumberStatusEnum.ACTIVE
+        set_phone_status(finalized_phone, PhoneNumberStatusEnum.ACTIVE, "номер подключён")
         # A priced quote that attaches at 0 means the provider dropped the fee, not that the number is free.
         actual_monthly = attached.monthly_fee_minor if attached.monthly_fee_minor > 0 else expected_monthly
         if attached.monthly_fee_minor <= 0:
@@ -734,7 +735,7 @@ class PhoneNumberService:
         phone.capabilities = capabilities
         phone.marketed_number = marketed_number
         phone.source = source
-        phone.status = PhoneNumberStatusEnum.PROVISIONING
+        set_phone_status(phone, PhoneNumberStatusEnum.PROVISIONING, "перенос номера")
         phone.pooled_at = None
         await self.db.commit()  # release the row lock before the provider call; reconciler re-pools on crash
 
@@ -794,7 +795,7 @@ class PhoneNumberService:
             cost_source,
             {"source": source.value, "monthly_fee_minor": fee, "setup_fee_minor": 0},
         )
-        phone.status = PhoneNumberStatusEnum.ACTIVE
+        set_phone_status(phone, PhoneNumberStatusEnum.ACTIVE, "номер подключён")
         phone.released_at = None
         phone.last_charged_at = now
         schedule_next_rental_charge(phone, now)
@@ -892,7 +893,7 @@ class PhoneNumberService:
                 "revive_after_credit",
                 rental_cost_source_for(phone.country_code),
             )
-            phone.status = PhoneNumberStatusEnum.ACTIVE
+            set_phone_status(phone, PhoneNumberStatusEnum.ACTIVE, "номер подключён")
             phone.suspended_until = None
             phone.last_charged_at = now
             schedule_next_rental_charge(phone, now)
@@ -919,7 +920,7 @@ class PhoneNumberService:
             if phone.source == PhoneNumberSourceEnum.PROVIDER_RENTED and phone.sip_provider_resource_id:
                 self.pool_rented_phone(phone)
             else:
-                phone.status = PhoneNumberStatusEnum.RELEASED
+                set_phone_status(phone, PhoneNumberStatusEnum.RELEASED, "номер отключён")
                 phone.released_at = utcnow()
             released_phones.append(phone)
         return released_phones
@@ -955,7 +956,7 @@ class PhoneNumberService:
                 await publish_phone_status_changed(workspace_id, pid, PhoneNumberStatusEnum.POOLED)
                 released += 1
                 continue
-            phone.status = PhoneNumberStatusEnum.RELEASED  # tombstone only — the number stays owned at Exolve
+            set_phone_status(phone, PhoneNumberStatusEnum.RELEASED, "номер отключён")
             phone.released_at = utcnow()
             workspace_id = phone.workspace_id
             await self.db.commit()

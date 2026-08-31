@@ -28,3 +28,4 @@ from src.taskiq.tasks import knowledge as _knowledge  # noqa: F401
 from src.taskiq.tasks import maintenance as _maintenance  # noqa: F401
 from src.taskiq.tasks import notification as _notification  # noqa: F401
 from src.taskiq.tasks import reflection as _reflection  # noqa: F401
+from src.taskiq.tasks import webhook as _webhook  # noqa: F401

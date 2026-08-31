@@ -9,6 +9,7 @@ from src.config import CONFIG
 from src.dependencies import Db
 from src.enums.integration import IntegrationProviderEnum, IntegrationStatusEnum
 from src.models.integration import IntegrationConnection
+from src.services.integration_state import set_connection_status
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -59,7 +60,7 @@ async def yclients_webhook(request: Request, db: Db) -> None:
         logger.info(f"yclients_webhook uninstall salon={salon_int} removed={len(connections)}")
     elif event == "freeze":
         for c in connections:
-            c.status = IntegrationStatusEnum.NEEDS_REAUTH
+            set_connection_status(c, IntegrationStatusEnum.NEEDS_REAUTH, "провайдер отозвал доступ")
             c.last_error = "frozen by YCLIENTS"
             c.last_health_check_at = utcnow()
         await db.commit()

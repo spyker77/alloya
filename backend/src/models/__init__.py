@@ -19,6 +19,7 @@ from .phone_number import PhoneNumber
 from .team import Team
 from .user import User
 from .user_notification_channel import UserNotificationChannel
+from .webhook import WebhookDelivery, WebhookEndpoint, WebhookEvent
 from .workspace import Workspace, WorkspaceInvite
 from .workspace_membership import WorkspaceMembership
 
@@ -49,6 +50,9 @@ __all__ = [
     "Team",
     "User",
     "UserNotificationChannel",
+    "WebhookDelivery",
+    "WebhookEndpoint",
+    "WebhookEvent",
     "Workspace",
     "WorkspaceInvite",
     "WorkspaceMembership",

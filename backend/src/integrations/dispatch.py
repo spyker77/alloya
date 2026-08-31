@@ -20,6 +20,7 @@ from src.integrations.base import (
 )
 from src.integrations.credentials import load_integration_context
 from src.models.integration import IntegrationConnection
+from src.services.integration_state import set_connection_status
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -142,7 +143,7 @@ async def _flip_status(
     new_status: IntegrationStatusEnum,
     error: str,
 ) -> None:
-    connection.status = new_status
+    set_connection_status(connection, new_status, error)
     connection.last_error = error[:1000]
     connection.last_health_check_at = utcnow()
     try:

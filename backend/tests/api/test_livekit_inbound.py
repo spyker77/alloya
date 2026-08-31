@@ -5,7 +5,7 @@ import orjson
 
 from src.enums.telephony import CallStatusEnum, TelephonyProviderEnum
 from src.handlers.call_helpers.telephony import livekit_bridge as lb
-from src.handlers.call_helpers.telephony.livekit_signing import compute_signature
+from src.utils.webhook_signing import compute_signature
 
 _SECRET_PATH = "src.handlers.call_helpers.telephony.livekit_webhook.CONFIG.LIVEKIT_WEBHOOK_SECRET"
 

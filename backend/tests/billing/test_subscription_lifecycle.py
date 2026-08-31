@@ -6,9 +6,15 @@ from src.main import app
 from src.services.subscription_state import ALLOWED_TRANSITIONS, recovery_route_for
 
 from ._spec import (
+    INTEGRATION_STATUS_CHOKEPOINT,
+    INTEGRATION_STATUS_CREATION_SITES,
+    PHONE_STATUS_CHOKEPOINT,
+    conflict_status_update_sites,
     dunning_anchor_write_sites,
     dunning_progress_mutation_sites,
+    integration_status_mutation_sites,
     period_write_sites,
+    phone_status_mutation_sites,
     plan_row_write_sites,
     rental_clock_write_sites,
     report,
@@ -99,3 +105,33 @@ def test_only_the_dunning_chokepoints_advance_the_unpaid_ladder():
     outside = [s for s in dunning_progress_mutation_sites() if s.module != "src/services/subscription_state.py"]
 
     assert report(outside) == ""
+
+
+def test_only_the_phone_chokepoint_moves_a_number_between_states():
+    outside = [s for s in phone_status_mutation_sites() if s.module != PHONE_STATUS_CHOKEPOINT]
+
+    assert report(outside) == ""
+
+
+def test_only_the_integration_chokepoint_moves_a_connection_between_states():
+    outside = [
+        s
+        for s in integration_status_mutation_sites()
+        if s.module != INTEGRATION_STATUS_CHOKEPOINT and f"{s.module}:{s.line}" not in INTEGRATION_STATUS_CREATION_SITES
+    ]
+
+    assert report(outside) == ""
+
+
+def test_no_upsert_anywhere_flips_a_status_behind_its_chokepoint():
+    assert report(conflict_status_update_sites()) == ""
+
+
+def test_the_chokepoint_guards_can_see_the_writes_they_police():
+    assert [s.module for s in phone_status_mutation_sites()] == [PHONE_STATUS_CHOKEPOINT]
+    assert INTEGRATION_STATUS_CHOKEPOINT in [s.module for s in integration_status_mutation_sites()]
+    assert all(
+        f"{s.module}:{s.line}" in INTEGRATION_STATUS_CREATION_SITES
+        for s in integration_status_mutation_sites()
+        if s.module != INTEGRATION_STATUS_CHOKEPOINT
+    )

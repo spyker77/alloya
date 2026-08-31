@@ -16,6 +16,14 @@ class CampaignStatusEnum(StrEnum):
     STOPPED = "stopped"
 
 
+CAMPAIGN_TERMINAL_STATUSES = frozenset(
+    {
+        CampaignStatusEnum.COMPLETED,
+        CampaignStatusEnum.STOPPED,
+    }
+)
+
+
 class CallPurposeEnum(StrEnum):
     INFORMING = "informing"
     SERVICE = "service"

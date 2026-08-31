@@ -51,6 +51,8 @@ class PhoneNumber(AbstractBase):
     last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_test_result: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
     pooled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     monthly_fee_minor: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     next_charged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -17,6 +17,7 @@ from src.services.call import CallService
 from src.services.campaign import CampaignService
 from src.services.dial import enqueue_paced_call
 from src.services.phone_number import PhoneNumberService
+from src.services.webhook import kick_webhook_dispatch
 from src.taskiq import broker
 from src.utils.cron_utils import cron_matches_now
 from src.utils.time_utils import current_business_time, is_within_calling_hours, utcnow
@@ -275,7 +276,10 @@ async def process_campaign_calls_task(campaign_id: str) -> dict[str, Any]:
             if not phone_record:
                 logger.error(f"No available phone for campaign {camp_id}")
                 campaign.status = CampaignStatusEnum.PAUSED
+                campaign.paused_at = utcnow()
+                campaign.paused_reason = "Нет доступных номеров"
                 await db.commit()
+                await kick_webhook_dispatch()
                 return {"status": "error", "message": "Нет доступных номеров"}
 
             billing_currency = (await db.get_one(Workspace, campaign.workspace_id)).billing_currency

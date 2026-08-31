@@ -35,6 +35,7 @@ from src.api.teams import router as teams_router
 from src.api.users import router as users_router
 from src.api.voices import router as voices_router
 from src.api.webhook import router as webhook_router
+from src.api.webhooks import router as webhooks_router
 from src.api.workspaces import router as workspaces_router
 from src.config import CONFIG
 from src.handlers.call_helpers.constants import manual_turns_enabled
@@ -194,6 +195,7 @@ api_router.include_router(notifications_router)
 api_router.include_router(partner_router)
 api_router.include_router(compliance_router)
 api_router.include_router(contact_router)
+api_router.include_router(webhooks_router)
 api_router.include_router(notification_webhooks_router, include_in_schema=False)
 api_router.include_router(integration_webhooks_router, include_in_schema=False)
 api_router.include_router(playground_router, include_in_schema=False)

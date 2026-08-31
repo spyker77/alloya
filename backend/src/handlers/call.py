@@ -111,6 +111,7 @@ from src.services.conversion import emit_attributed_conversion
 from src.services.cost_tracking import CostService
 from src.services.live import LiveConnectionManager, publish_workspace_event
 from src.services.telephony_cost import TransferLeg
+from src.services.webhook import kick_webhook_dispatch
 from src.taskiq.tasks.email import send_transcript_email_task
 from src.taskiq.tasks.fraud import detect_fraud_task
 from src.taskiq.tasks.notification import notify_workspace_new_call_task
@@ -463,6 +464,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.call.status = CallStatusEnum.PROCESSING
         self.call.started_at = self.state.call_start_time
         await persist_call_record(self.call)
+        await kick_webhook_dispatch()
 
         # Slot was already acquired when call was created.
         if self.call.phone_number_id:
@@ -1211,6 +1213,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             )
 
         await self._run_post_call_analysis(end_call_reason)
+        await kick_webhook_dispatch()
         await self._end_call_session(end_call_reason)
         await self._broadcast_and_notify(end_call_reason)
         await self.lifecycle_manager.close_connections()

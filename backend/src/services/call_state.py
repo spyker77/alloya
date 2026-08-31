@@ -7,6 +7,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from src.enums.telephony import CallStatusEnum, EndCallReasonEnum
 from src.models.call import Call
+from src.services.webhook import kick_webhook_dispatch
 from src.utils.time_utils import utcnow
 
 
@@ -33,6 +34,8 @@ async def terminalize_call(
         )
     )
     await db.commit()
+    if result.rowcount == 1:
+        await kick_webhook_dispatch()
     return result.rowcount == 1
 
 

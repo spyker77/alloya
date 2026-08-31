@@ -5,7 +5,7 @@ import orjson
 
 from src.handlers.call_helpers.pcm_audio import pcm16_rms
 from src.handlers.call_helpers.telephony import livekit_bridge as lb
-from src.handlers.call_helpers.telephony.livekit_signing import SIGNATURE_HEADER, TIMESTAMP_HEADER, compute_signature
+from src.utils.webhook_signing import SIGNATURE_HEADER, TIMESTAMP_HEADER, compute_signature
 
 _SECRET_PATH = "src.handlers.call_helpers.telephony.livekit_bridge.CONFIG.LIVEKIT_WEBHOOK_SECRET"
 

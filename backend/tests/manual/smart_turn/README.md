@@ -101,9 +101,9 @@ could absorb.** Quantizing an 8M-param model to int8 is where it goes. Both expo
 signature (`input_features [s6,80,800] -> logits`) and share our preprocessing, so this is apples-to-apples.
 
 Two consequences worth stating plainly: "quantize the model to int8" is a **spent** lever, not an available
-one — it was already done to us, at a cost. And the shipped `EOU_THRESHOLD = 0.81` turns out to be right for
-fp32 at a ≤2% false-cutoff budget, so the threshold was never the problem; the model file and the decision
-lead were. ★Timing is UNRESOLVED: fp32 measured slower here, but only inside an emulated x86 container where
+one — it was already done to us, at a cost. And the then-shipped flat `0.81` looked right for fp32 at a
+≤2% false-cutoff budget **on the n=392 TTS corpus — superseded below**: on real RU audio that operating
+point costs 13.8% at the first rung alone, and the knob is now per-rung (`EOU_RUNG_THRESHOLDS`). ★Timing is UNRESOLVED: fp32 measured slower here, but only inside an emulated x86 container where
 int8 and fp32 kernels are not comparable. Measure on native amd64 before claiming either direction; at once
 per turn even ~11ms is irrelevant.
 
@@ -385,3 +385,24 @@ MEAN, not a tail: 1500ms => 961ms mean (the whole win eaten), 400ms => 524ms mea
 lever — re-ask on `input_audio_buffer.committed` (~95ms) rather than on a 700ms timer would make the
 mitigation nearly free. Stall position is run-specific (turn 2 in one run, turn 3 in the next); do not
 build anything on the clustering.
+
+## ★★★ The ladder compounds — per-rung thresholds shipped (measured 2026-08-31)
+
+Every published table above is a SINGLE-SHOT number; production scores at 60ms, rescores at 360/660ms, then
+the 900ms cap fires — so false cutoffs accumulate across rungs while missed endpoints decay. On the real
+corpus (2411 clips / 531 recordings, via-8k) flat `0.81` is 13.8% cumulative false-cutoff after rung one and
+53.0% after rung three, and the late rungs are net-harmful: marginal recovered:cut per rung is **1.38 /
+0.27 / 0.07** — the third rung cuts 13 callers off per endpoint it recovers. A 125k-policy sweep puts every
+frontier winner at the same shape `(low, 0.99, 0.99)`; recording-level holdout (3 splits × 3 budgets) shows
+no systematic overfit, and the same triple wins independently on clean-16k and via-8k with transfer cost
+0–1ms (one policy serves both legs). Shipped: `EOU_RUNG_THRESHOLDS = (0.81, 0.99, 0.99)` — rung 0 untouched,
+only the net-harmful rescue rungs stricter; the engine threads the threshold per `ScoreEndpoint` intent.
+
+**Caveats that stop this being a closed question.** The corpus appends the silence lead to EVERY partial
+whether a real caller would have paused that long, so rung-3 harm is inflated by an unmeasurable amount; and
+the caller-harness A/B came back null because both arms shared rung 0 and its pause tapes are decided at
+rung 0 or the cap (`think_pause_long`'s 1.3s gap is past the 900ms cap — never a threshold test). The
+decider is production: `voice.caller.resumed_after_commit` (caller speaks again ≤500ms after commit,
+bucketed by the rung that fired) turns 0.81-vs-schedule into a number instead of a corpus argument.
+Both sweeps ran out of `tune.py` against the cached corpus, so re-deciding the policy means re-running that
+scorer, not re-recording audio.

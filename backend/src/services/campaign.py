@@ -188,6 +188,8 @@ class CampaignService:
             return None
 
         campaign.status = CampaignStatusEnum.PAUSED
+        campaign.paused_at = utcnow()
+        campaign.paused_reason = None
         await self.db.commit()
 
         logger.info(f"Paused campaign {campaign_id}")

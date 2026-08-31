@@ -102,6 +102,8 @@ class Subscription(AbstractBase):
     spend_cap: Mapped[int | None] = mapped_column(Integer, nullable=True)
     provider_token: Mapped[str | None] = mapped_column(String(255), nullable=True)
     low_balance_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    status_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     workspace_id: Mapped[UUID] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"),

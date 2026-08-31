@@ -22,6 +22,7 @@ from src.integrations.base import (
 )
 from src.integrations.crypto import IntegrationCrypto, get_default_crypto
 from src.models.integration import IntegrationConnection
+from src.services.integration_state import set_connection_status
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -137,7 +138,7 @@ class IntegrationService:
             connection.encrypted_credentials = ciphertext
             connection.encryption_key_version = version
             connection.config = dict(connect_result.config)
-            connection.status = IntegrationStatusEnum.ACTIVE
+            set_connection_status(connection, IntegrationStatusEnum.ACTIVE, "подключение восстановлено")
             connection.last_error = None
             connection.last_health_check_at = utcnow()
             if connect_result.external_account_name is not None:
@@ -214,7 +215,6 @@ class IntegrationService:
                     "encrypted_credentials": ciphertext,
                     "encryption_key_version": version,
                     "config": dict(install.config),
-                    "status": IntegrationStatusEnum.ACTIVE,
                     "last_error": None,
                     "last_health_check_at": utcnow(),
                 },
@@ -232,6 +232,8 @@ class IntegrationService:
                 .execution_options(populate_existing=True)
             )
         ).scalar_one()
+        if set_connection_status(connection, IntegrationStatusEnum.ACTIVE, "переустановка из маркетплейса"):
+            await self.db.commit()
         return connection
 
     async def delete_connection(self, workspace_id: UUID, connection_id: UUID) -> None:

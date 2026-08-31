@@ -17,7 +17,7 @@ from src.handlers.call_helpers.audio_denoise import build_noise_suppressor
 from src.handlers.call_helpers.caller_vad import APM_CHUNK_MS, CallerVad, VadEvent
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, ulaw2lin
 from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
-from src.handlers.call_helpers.telephony.livekit_signing import SIGNATURE_HEADER, TIMESTAMP_HEADER, compute_signature
+from src.utils.webhook_signing import SIGNATURE_HEADER, TIMESTAMP_HEADER, compute_signature
 
 logger = logging.getLogger(__name__)
 

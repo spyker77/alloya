@@ -25,6 +25,7 @@ from src.services.ledger import apply_balance_delta
 from src.services.live import publish_phone_status_changed
 from src.services.partner import PartnerService
 from src.services.phone_number import PhoneNumberService, publish_phone_statuses
+from src.services.phone_number_state import set_phone_status
 from src.services.rental_period import schedule_next_rental_charge
 from src.services.workspace import get_workspace_owner
 from src.taskiq import broker
@@ -184,7 +185,7 @@ async def process_phone_renewal_task(phone_id: str) -> dict[str, Any]:
         subscription = sub_result.scalar_one_or_none()
 
         if subscription is None or subscription.credit_balance < fee:
-            phone.status = PhoneNumberStatusEnum.SUSPENDED
+            set_phone_status(phone, PhoneNumberStatusEnum.SUSPENDED, "недостаточно средств для продления")
             phone.suspended_until = utcnow() + timedelta(days=PHONE_SUSPEND_GRACE_DAYS)
             await db.commit()
             suspended_workspace_id = workspace_id
@@ -460,7 +461,7 @@ async def reconcile_provisioning_phones_task() -> dict[str, Any]:
                 )
             ).scalars()
             for phone in sip_stuck:
-                phone.status = PhoneNumberStatusEnum.FAILED
+                set_phone_status(phone, PhoneNumberStatusEnum.FAILED, "провайдер отклонил номер")
                 sip_failed += 1
             if sip_failed:
                 await db.commit()

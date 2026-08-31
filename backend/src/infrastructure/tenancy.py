@@ -22,6 +22,7 @@ from src.models.knowledge_document import KnowledgeDocument
 from src.models.mcp import McpConnection
 from src.models.phone_number import PhoneNumber
 from src.models.team import Team
+from src.models.webhook import WebhookDelivery, WebhookEndpoint, WebhookEvent
 from src.models.workspace import WorkspaceInvite
 from src.models.workspace_membership import WorkspaceMembership
 
@@ -47,6 +48,9 @@ WORKSPACE_SCOPED = (
     PhoneNumber,
     Subscription,
     Team,
+    WebhookDelivery,
+    WebhookEndpoint,
+    WebhookEvent,
     WorkspaceInvite,
     WorkspaceMembership,
 )
