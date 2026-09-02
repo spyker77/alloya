@@ -66,12 +66,12 @@ async def test_supervise_swallows_bridge_crash():
 async def test_route_starts_on_room_started_and_stops_on_finished():
     d = _dispatcher()
     started = api.WebhookEvent(event="room_started")
-    started.room.name = "call_+70000000002_abc"
+    started.room.name = f"{SIP_ROOM_PREFIX}_+70000000002_abc"
     await d._route(started)
     assert d.active == 1
 
     finished = api.WebhookEvent(event="room_finished")
-    finished.room.name = "call_+70000000002_abc"
+    finished.room.name = f"{SIP_ROOM_PREFIX}_+70000000002_abc"
     await d._route(finished)
     await asyncio.sleep(0)
     assert d.active == 0
@@ -96,6 +96,7 @@ def test_the_filter_matches_the_rooms_the_dispatch_rule_actually_creates():
 
 def test_the_filter_matches_the_room_an_outbound_call_actually_creates():
     assert is_call_room(outbound_room_name(uuid4()))
+    assert not is_call_room(str(uuid4()))  # UUID shape is not ownership on a shared LiveKit server
     assert not is_call_room("e2e-idle")
     assert not is_call_room("")
 
@@ -113,12 +114,12 @@ async def test_route_ignores_empty_room_and_other_events():
 async def test_handle_webhook_verifies_then_routes(monkeypatch):
     d = _dispatcher()
     event = api.WebhookEvent(event="room_started")
-    event.room.name = "call_+70000000002_abc"
+    event.room.name = f"{SIP_ROOM_PREFIX}_+70000000002_abc"
     monkeypatch.setattr(d, "_verifier", lambda: types.SimpleNamespace(receive=lambda body, auth: event))
 
     assert await d.handle_webhook(b"{}", "Bearer tok") == "room_started"
     assert d.active == 1
-    d.stop_bridge("call_+70000000002_abc")
+    d.stop_bridge(f"{SIP_ROOM_PREFIX}_+70000000002_abc")
 
 
 async def test_handle_webhook_propagates_bad_signature(monkeypatch):
@@ -288,7 +289,7 @@ async def test_force_stopping_a_wedged_bridge_lets_it_run_its_cleanup():
             cleaned.append("closed")
 
     d = _dispatcher(spawn=wedged)
-    d.start_bridge("call_+70000000002_wedged")
+    d.start_bridge(f"{SIP_ROOM_PREFIX}_+70000000002_wedged")
     await asyncio.sleep(0)
 
     forced = await d.stop_all_bridges()

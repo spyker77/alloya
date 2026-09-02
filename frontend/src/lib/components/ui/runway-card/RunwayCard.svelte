@@ -44,7 +44,12 @@
 		if (blocked) {
 			const caption = blockedKey ? translateKey(blockedKey) : m.dashboard_runway_blocked();
 			// Trial at cap: TrialBanner is non-dismissible there and carries the same action.
-			return { ...base, caption, tone: 'error', cta: runway.kind === 'plan' };
+			return {
+				...base,
+				caption,
+				tone: 'error',
+				cta: runway.kind === 'plan' && blockedKey !== 'billing_blocked_payment_pending'
+			};
 		}
 		if (runway.pastDue) {
 			return { ...base, caption: m.dashboard_runway_past_due_balance(), tone: 'warning', cta: true };

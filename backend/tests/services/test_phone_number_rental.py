@@ -20,6 +20,7 @@ from src.services.numbers import (
     RentalCategoryUnavailableError,
     RentalQuote,
     RentalRegion,
+    RentalRegionNotFoundError,
 )
 from src.services.phone_number import PhoneNumberService
 from src.utils.time_utils import utcnow
@@ -96,7 +97,7 @@ async def test_quote_rental_raises_for_unknown_region(db_session):
     manager = FakeRentalManager(regions=[RentalRegion(region_id="99", name="Other", monthly_fee_minor=0)])
     service = _make_service(db_session, manager)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(RentalRegionNotFoundError):
         await service.quote_rental("RU", "RU MOBILE", "1")
 
 

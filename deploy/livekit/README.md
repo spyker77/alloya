@@ -5,6 +5,10 @@ for **SIP (5060) + RTP** directly — so there is **no UDP LoadBalancer, no forw
 The rest of the stack (`livekit-dispatcher`, the bridge, the backend) stays in the k8s cluster and
 reaches this VM over the private **BGP VPC**.
 
+The VM sends only signed LiveKit lifecycle webhooks through `/livekit/webhook`. The dispatcher then opens
+each call's media WebSocket against the private backend Service injected by Helm; audio does not traverse
+the marketing-site ingress.
+
 **Why a VM and not in-cluster?** Timeweb's managed K8s LoadBalancer can't do UDP, and there's no public
 UDP path into the cluster. The helm `livekit/` chart (gated `livekit.enabled: false`) is the *in-cluster*
 profile for a UDP-LB-capable provider (e.g. Yandex); on Timeweb the media edge lives here. See the
@@ -38,13 +42,14 @@ scp .env.prod.example root@<MEDIA_VM_PUBLIC_IP>:/apps/livekit/.env.prod   # then
 ```
 
 `deploy.sh` ships `compose.yml` + the configs + `nftables.conf`, applies the firewall, and `docker compose
-pull && up -d`. No build step — livekit uses upstream images (pinned).
+pull && up -d`. It uses `~/.ssh/id_ed25519_alloya` when present; otherwise configure SSH normally or pass
+`SSH_IDENTITY_FILE=/path/to/key`. No build step — livekit uses upstream images (pinned).
 
 ## Rebuild a VM from scratch (bootstrap.sh)
 
-`deploy.sh` updates an *existing* VM; **`bootstrap.sh` prepares a bare one** — the OS packages + the
-hardening (key-only SSH, `fail2ban`, `unattended-upgrades`, the VPC interface) that `deploy.sh` does *not*
-manage. It writes **no media configs** — those stay in this directory and ship via `deploy.sh` (single
+`deploy.sh` updates an *existing* VM and re-applies/verifies the committed key-only SSH policy on every run;
+**`bootstrap.sh` prepares a bare one** — the OS packages, `fail2ban`, `unattended-upgrades`, and the VPC
+interface. It writes **no media configs** — those stay in this directory and ship via `deploy.sh` (single
 source, zero drift).
 
 Rebuild flow: create an Ubuntu 24.04 VM, select your SSH key (Timeweb injects it into root). Run
@@ -64,12 +69,11 @@ cluster's `livekit.apiUrl` (`ws://<vpc-ip>:7880`).
 rebuild restores everything from code with no manual steps. The backend resolves the **outbound trunk by
 name** (`exolve-outbound`), so its id may change freely on re-provision — nothing to pin in `values-prod`.
 
-`provision.sh` reconciles three static objects: a **catch-all inbound trunk** (`numbers: ["*"]`, Exolve
+`provision.sh` reconciles three static objects: a **catch-all inbound trunk** (`numbers: []`, Exolve
 `.101` only — the VM accepts any DID and the backend resolves the workspace by the called number), the
 **outbound trunk** (`exolve-outbound` → `80.75.130.99`), and an **individual dispatch rule** (one room per
-call). Run it standalone with `ssh root@78.40.219.7 'cd /apps/livekit && bash provision.sh'`. Changing an
-existing object's config (e.g. editing `trunks/inbound-trunk.json`) needs the old one deleted first — `lk
-sip` has no upsert.
+call under `alloya-call_…`). Run it standalone with `ssh root@78.40.219.7 'cd /apps/livekit && bash provision.sh'`.
+The script replaces a stale dispatch binding/prefix; trunk content changes still require deliberate replacement.
 
 ## Verify
 
@@ -85,4 +89,7 @@ Then the real-call go/no-go (latency < ~300 ms, DTMF, barge-in) per `backend/REA
   `sip.yaml` `rtp_port` range matched to capacity (`10000-10200` ≈ ~100 calls).
 - **HA / scale:** a single VM is a SPOF. For an SLA: a second VM + livekit distributed mode (add `redis:`
   to both configs pointing at a shared redis) + Exolve pointed at both public IPs. Not needed at launch.
-- **Security:** the VM is the only public surface — keep `nftables` Exolve-only, API/RTC to the VPC, and SSH **key-only** (`PasswordAuthentication no` in `sshd_config`) since port 22 is internet-reachable behind a rotating VPN IP.
+- **Security:** the VM is the only public surface — keep `nftables` Exolve-only and API/RTC on the VPC.
+  Port 22 remains public, so `deploy.sh` installs the committed `sshd-hardening.conf`, validates `sshd -t`,
+  reloads the daemon, and verifies password, keyboard-interactive and password-root login are disabled before
+  it applies the firewall.

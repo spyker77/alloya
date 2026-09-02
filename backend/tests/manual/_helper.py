@@ -3,6 +3,7 @@ import os
 import sys
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import httpx2
@@ -110,7 +111,14 @@ def ensure_email_verified(email: str, base_url: str, db_url: str = DEFAULT_DB_UR
             await engine.dispose()
 
     try:
-        if asyncio.run(_verify()):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            changed = asyncio.run(_verify())
+        else:
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                changed = executor.submit(lambda: asyncio.run(_verify())).result()
+        if changed:
             print(f"✅ Marked {email} verified — the spend gate refuses an unverified account")
     except Exception as e:
         print(f"⚠️  Could not verify {email} locally ({e}); dialling harnesses will 403")

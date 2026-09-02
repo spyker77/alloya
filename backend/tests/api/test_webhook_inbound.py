@@ -1,9 +1,13 @@
 import asyncio
-from unittest.mock import AsyncMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 from src.api.webhook import handle_media_stream
+from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum
+from src.enums.websocket import WebSocketCloseEnum
 from src.security.jwt import create_stream_token
+from src.services.call_session import HANDLER_ID, CallSessionService
 
 
 def _stream_ws(token: str | None, via: str = "header", draining: bool = False) -> AsyncMock:
@@ -72,3 +76,35 @@ async def test_media_stream_rejects_while_draining():
     await handle_media_stream(call_id, ws)
     ws.accept.assert_not_called()
     ws.close.assert_called_once_with()
+
+
+async def test_media_stream_is_claimed_once_before_the_handler_starts(
+    create_call,
+    test_user,
+    db_session,
+    monkeypatch,
+):
+    call = await create_call(status=CallStatusEnum.PROCESSING)
+    await CallSessionService(db_session).acquire_slot(call.id, None, test_user.workspace_id)
+    handler = AsyncMock()
+    handler.state = SimpleNamespace(concurrency=None)
+    handler_type = MagicMock(return_value=handler)
+    monkeypatch.setattr("src.api.webhook.CallWebSocketHandler", handler_type)
+
+    first = _stream_ws(create_stream_token(call.id))
+    await handle_media_stream(call.id, first)
+
+    claimed = handler_type.call_args.args[6]
+    assert claimed.status == CallSessionStatusEnum.ACTIVE
+    assert claimed.handler_id == HANDLER_ID
+    assert handler.state.concurrency == {"platform": 1, "workspace": 1}
+    handler.handle_call.assert_awaited_once()
+
+    duplicate = _stream_ws(create_stream_token(call.id))
+    await handle_media_stream(call.id, duplicate)
+
+    assert handler_type.call_count == 1
+    duplicate.close.assert_awaited_once_with(
+        code=WebSocketCloseEnum.CALL_NOT_ACTIVE,
+        reason=WebSocketCloseEnum.CALL_NOT_ACTIVE.reason,
+    )

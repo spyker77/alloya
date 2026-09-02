@@ -175,7 +175,7 @@ def _dedup_references(
 ) -> list[str]:
     base = f"mcp:{assistant_id}:{called_number}"
     if context:
-        base += f":{hashlib.sha1(context.encode()).hexdigest()[:8]}"
+        base += f":{hashlib.sha1(context.encode(), usedforsecurity=False).hexdigest()[:8]}"
     if scheduled_at is not None:
         return [f"{base}:{scheduled_at.isoformat()}"]
     bucket = int(utcnow().timestamp() // MCP_DEDUP_WINDOW_SECONDS)

@@ -10,6 +10,7 @@ from sqlalchemy.orm import selectinload
 from src.config import CONFIG
 from src.enums.billing import (
     BillingIntervalEnum,
+    EntitlementHoldReasonEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
@@ -24,6 +25,7 @@ from src.models.phone_number import PhoneNumber
 from src.services.billing import is_paid_through, is_renewal_due, renewal_credit_applied, renewal_price
 from src.services.billing_notifications import notify_billing_event
 from src.services.payment import PaymentService
+from src.services.payment_errors import PaymentRequestError
 from src.services.phone_number import publish_phone_statuses
 from src.services.renewal_settlement import (
     refund_reserved_credit,
@@ -35,7 +37,10 @@ from src.services.subscription_cancel import cancel_subscription
 from src.services.subscription_period import renewal_window_opens_at
 from src.services.subscription_state import (
     RETRY_DELAYS_DAYS,
+    UNRESOLVED_CHARGE_HOLD,
+    clear_entitlement_hold,
     dunning_exhausted,
+    hold_entitlement,
     hold_until,
     note_unpaid_invoice,
     schedule_dunning_retry,
@@ -80,6 +85,7 @@ async def _walk_retry_ladder(
     subscription: Subscription,
     reason: str,
 ) -> tuple[SubscriptionStatusEnum, list[PhoneNumber]]:
+    clear_entitlement_hold(subscription)
     if not is_paid_through(subscription):
         transition(subscription, SubscriptionStatusEnum.PAST_DUE, reason)
     if schedule_dunning_retry(subscription):
@@ -180,7 +186,7 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
                 "invoice_number", new_payment.provider_transaction_id
             )
             pdf_url = (new_payment.provider_data or {}).get("pdf_url")
-    except ValueError as e:
+    except PaymentRequestError as exc:
         async with db_context() as db:
             subscription = (
                 await lock_and_refresh(db, select(Subscription).where(Subscription.id == sub_id))
@@ -188,7 +194,7 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
             if schedule_provider_retry(subscription):
                 logger.warning(
                     f"Wire renewal {sub_id}: the bank API refused the invoice "
-                    f"(attempt {subscription.retry_count}/{len(RETRY_DELAYS_DAYS)}): {e}"
+                    f"(attempt {subscription.retry_count}/{len(RETRY_DELAYS_DAYS)}): {exc.detail}"
                 )
             else:
                 transition(subscription, SubscriptionStatusEnum.PAST_DUE, "wire renewal: bank API kept failing")
@@ -198,7 +204,7 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
                     f"no invoice ever reached the customer, holding PAST_DUE for ops instead of cancelling"
                 )
             await db.commit()
-        return {"status": "failed", "reason": "t_api_error", "error": str(e)}
+        return {"status": "failed", "reason": "t_api_error", "error": exc.detail}
 
     if invoice_number is None:
         logger.info(f"Wire renewal {sub_id}: concurrent invoice in flight, skipping")
@@ -451,6 +457,11 @@ async def _charge_card_renewal(ctx: CardChargeContext) -> dict:
 
         if result.outcome is ChargeOutcome.UNKNOWN:
             payment.provider_data = {**(payment.provider_data or {}), "unknown_outcome": result.error}
+            hold_entitlement(
+                subscription,
+                utcnow() + UNRESOLVED_CHARGE_HOLD,
+                EntitlementHoldReasonEnum.CHARGE_OUTCOME_UNKNOWN,
+            )
             await db.commit()
             logger.error(
                 f"Card renewal {ctx.sub_id}: charge outcome unknown for payment {ctx.payment_id}, "

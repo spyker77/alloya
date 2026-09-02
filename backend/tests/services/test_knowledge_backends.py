@@ -10,6 +10,7 @@ from src.services.knowledge_backends import (
     SEARCH_SNIPPET_BUDGET,
     FakeKnowledgeBackend,
     VectorStoreBackend,
+    clean_spoken_kb_answer,
     get_knowledge_backend,
     pack_whole_hits,
     strip_spoken_markdown,
@@ -100,10 +101,11 @@ async def test_detach_reports_failure_rather_than_swallowing_it(mock_vs_client):
         await VectorStoreBackend().detach("vs-1", "file-1")
 
 
-async def test_delete_file_is_best_effort(mock_vs_client):
+async def test_delete_file_propagates_provider_failure(mock_vs_client):
     mock_vs_client.files.delete.side_effect = RuntimeError("yandex down")
 
-    await VectorStoreBackend().delete_file("file-1")
+    with pytest.raises(RuntimeError, match="yandex down"):
+        await VectorStoreBackend().delete_file("file-1")
 
 
 def _vs_file(file_id: str) -> dict:
@@ -289,3 +291,14 @@ def test_plain_speech_survives_the_markdown_strip():
     text = "Стрижка стоит 2 500 рублей — приходите к 14:00, адрес: Тверская, 12."
 
     assert strip_spoken_markdown(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '```\n{"role":"assistant","message":"Ответ","arguments":{}}\n```',
+        "<tool_result>скрытый результат</tool_result>",
+    ],
+)
+def test_off_band_answers_fail_closed_on_protocol_machinery(text):
+    assert clean_spoken_kb_answer(text) == ""

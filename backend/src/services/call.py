@@ -24,6 +24,7 @@ from src.enums.telephony import (
     PhoneNumberStatusEnum,
     SentimentEnum,
 )
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import outbound_call_id
 from src.infrastructure.db import get_db
 from src.models.assistant import Assistant
 from src.models.call import Call
@@ -95,9 +96,8 @@ class CallService:
         return result.scalar_one_or_none()
 
     async def get_outbound_call_for_bridge(self, session_id: str) -> Call | None:
-        try:
-            call_id = UUID(session_id)
-        except ValueError:
+        call_id = outbound_call_id(session_id)
+        if call_id is None:
             return None
         result = await self.db.execute(
             select(Call).where(
@@ -230,9 +230,7 @@ class CallService:
         self.db.add(call)
         await self.db.commit()
 
-        # Immediate calls reserve a concurrency slot now; scheduled calls reserve none — the scheduler fires
-        # them later, like campaign calls. Test calls (no phone_number_id) skip CallSession tracking.
-        if phone_number_id and not scheduled_at:
+        if not scheduled_at:
             await self.session_service.acquire_slot(
                 call_id=call.id,
                 phone_number_id=phone_number_id,
@@ -479,7 +477,7 @@ class CallService:
                 logger.warning(f"call_search_cancelled workspace_id={workspace_id} elapsed={elapsed:.2f}")
                 raise
             logger.warning(f"call_search_timeout workspace_id={workspace_id} elapsed={elapsed:.2f}")
-            raise CallSearchTimeout from exc
+            raise CallSearchTimeout() from exc
 
     async def _search_calls(
         self,

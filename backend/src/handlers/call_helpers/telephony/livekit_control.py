@@ -49,7 +49,7 @@ class LiveKitControlClient:
 
     async def _list_outbound_trunks(self) -> list:
         async with self._client() as lk:
-            resp = await lk.sip.list_sip_outbound_trunk(api.ListSIPOutboundTrunkRequest())
+            resp = await lk.sip.list_outbound_trunk(api.ListSIPOutboundTrunkRequest())
         return list(resp.items)
 
     async def resolve_outbound_trunk_id(self) -> str:

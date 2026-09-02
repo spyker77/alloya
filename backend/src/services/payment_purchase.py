@@ -24,6 +24,28 @@ from src.models.billing import LegalEntityProfile, Payment
 from src.models.workspace import Workspace
 from src.schemas.billing import CheckoutResponse
 from src.schemas.workspace import LegalEntityProfileResponse
+from src.services.payment_errors import (
+    ActiveSubscriptionExists,
+    BillingPlanNotFound,
+    BillingPlanUnavailable,
+    CardPaymentUnsupported,
+    CardTopupUnsupported,
+    CheckoutProviderError,
+    FreePlanPayment,
+    InvoiceProviderError,
+    LegalEntityProfileIncomplete,
+    LegalEntityProfileRequired,
+    RubSbpPlanRequired,
+    RubWirePlanRequired,
+    RubWireTopupRequired,
+    SbpProviderError,
+    TooManyPendingWirePayments,
+    TopupAmountTooHigh,
+    TopupAmountTooLow,
+    TopupProviderError,
+    TopupSubscriptionRequired,
+    TrialTopupUnavailable,
+)
 from src.utils.billing_dates import generate_order_ref
 from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
@@ -57,7 +79,7 @@ class PurchaseMixin:
         await lock_rows(self.db, select(Workspace).where(Workspace.id == workspace_id))
         existing = await self.get_subscription(workspace_id)
         if existing is not None and existing.status == SubscriptionStatusEnum.ACTIVE:
-            raise ValueError("У рабочего пространства уже есть активная подписка. Используйте смену плана.")
+            raise ActiveSubscriptionExists()
 
     async def create_checkout(
         self,
@@ -71,18 +93,18 @@ class PurchaseMixin:
     ) -> CheckoutResponse:
         # TRIALING → ACTIVE converts in place.
         if payment_provider not in CARD_PROVIDERS:
-            raise ValueError("Этот способ оплаты не поддерживает оплату картой")
+            raise CardPaymentUnsupported()
 
         plan = await self.get_plan_by_id(plan_id)
         if not plan:
-            raise ValueError("План не найден")
+            raise BillingPlanNotFound()
 
         if not plan.is_active:
-            raise ValueError("План недоступен")
+            raise BillingPlanUnavailable()
 
         price = plan.yearly_price if billing_interval == BillingIntervalEnum.YEARLY else plan.monthly_price
         if price <= 0:
-            raise ValueError("Нельзя оформить оплату бесплатного плана")
+            raise FreePlanPayment()
 
         now = utcnow()
 
@@ -153,7 +175,8 @@ class PurchaseMixin:
             payment.status = PaymentStatusEnum.FAILED
             payment.provider_data = {**(payment.provider_data or {}), "error": result.error}
             await self.db.commit()
-            raise ValueError(f"Не удалось создать платёж: {result.error}")
+            logger.warning(f"Checkout provider refused payment {payment_id}: {result.error}")
+            raise CheckoutProviderError()
 
         payment.provider_transaction_id = result.provider_payment_id
         payment.provider_data = {
@@ -210,10 +233,7 @@ class PurchaseMixin:
             )
         ).scalar_one()
         if pending >= MAX_PENDING_WIRE_PAYMENTS:
-            raise ValueError(
-                "Слишком много неоплаченных счетов и QR-кодов. Оплатите один из выставленных "
-                "или дождитесь истечения их срока, чтобы создать новый."
-            )
+            raise TooManyPendingWirePayments()
 
     async def _find_pending_wire_payment(
         self,
@@ -244,7 +264,7 @@ class PurchaseMixin:
     async def _issue_wire_invoice(self, order: WireOrder) -> Payment:
         wire_provider = CONFIG.PRIMARY_WIRE_PROVIDER
         if wire_provider not in WIRE_PROVIDERS:
-            raise ValueError(f"PRIMARY_WIRE_PROVIDER must be a wire rail, got {wire_provider}")
+            raise RuntimeError(f"PRIMARY_WIRE_PROVIDER must be a wire rail, got {wire_provider}")
 
         now = utcnow()
 
@@ -255,11 +275,9 @@ class PurchaseMixin:
         )
         profile = profile_result.scalar_one_or_none()
         if profile is None:
-            raise ValueError("Перед запросом счёта заполните реквизиты юридического лица")
+            raise LegalEntityProfileRequired()
         if not profile.entity_name or not profile.tax_id or not profile.contact_email:
-            raise ValueError(
-                "В профиле юр. лица не хватает обязательных полей (название, налоговый ID, email для счёта)"
-            )
+            raise LegalEntityProfileIncomplete()
 
         existing_payment = await self._find_pending_wire_payment(
             order.workspace_id,
@@ -324,7 +342,8 @@ class PurchaseMixin:
             payment.status = PaymentStatusEnum.FAILED
             payment.provider_data = {**(payment.provider_data or {}), "error": invoice_result.error}
             await self.db.commit()
-            raise ValueError(f"Не удалось выставить счёт: {invoice_result.error}")
+            logger.warning(f"Wire provider refused invoice {payment_id}: {invoice_result.error}")
+            raise InvoiceProviderError()
 
         payment.provider_transaction_id = invoice_result.invoice_id
         payment.provider_data = {
@@ -359,7 +378,7 @@ class PurchaseMixin:
     async def _issue_sbp_payment(self, order: WireOrder) -> tuple[Payment, str]:
         wire_provider = CONFIG.PRIMARY_WIRE_PROVIDER
         if wire_provider not in WIRE_PROVIDERS:
-            raise ValueError(f"PRIMARY_WIRE_PROVIDER must be a wire rail, got {wire_provider}")
+            raise RuntimeError(f"PRIMARY_WIRE_PROVIDER must be a wire rail, got {wire_provider}")
 
         now = utcnow()
 
@@ -415,7 +434,8 @@ class PurchaseMixin:
             payment.status = PaymentStatusEnum.FAILED
             payment.provider_data = {**(payment.provider_data or {}), "error": result.error}
             await self.db.commit()
-            raise ValueError(f"Не удалось создать платёж СБП: {result.error}")
+            logger.warning(f"Wire provider refused SBP payment {payment_id}: {result.error}")
+            raise SbpProviderError()
 
         if result.qr_id is None or result.deeplink is None:
             payment.status = PaymentStatusEnum.FAILED
@@ -424,7 +444,8 @@ class PurchaseMixin:
                 "error": "provider returned success but missing qr_id/deeplink",
             }
             await self.db.commit()
-            raise ValueError(f"SBP provider returned success but missing fields: {result}")
+            logger.error(f"Wire provider returned an incomplete SBP payment {payment_id}: {result}")
+            raise SbpProviderError()
 
         payment.provider_transaction_id = result.qr_id
         payment.provider_data = {
@@ -451,13 +472,13 @@ class PurchaseMixin:
     ) -> Payment:
         plan = await self.get_plan_by_id(plan_id)
         if not plan or not plan.is_active:
-            raise ValueError("План не найден или недоступен")
+            raise BillingPlanUnavailable()
         if plan.currency != CurrencyEnum.RUB:
-            raise ValueError("Безналичная оплата доступна только для тарифов в рублях")
+            raise RubWirePlanRequired()
 
         price = plan.yearly_price if billing_interval == BillingIntervalEnum.YEARLY else plan.monthly_price
         if price <= 0:
-            raise ValueError("Нельзя выставить счёт на бесплатный план")
+            raise FreePlanPayment()
 
         if not is_renewal:
             await self._refuse_if_already_subscribed(workspace_id)
@@ -485,13 +506,13 @@ class PurchaseMixin:
     ) -> tuple[Payment, str]:
         plan = await self.get_plan_by_id(plan_id)
         if not plan or not plan.is_active:
-            raise ValueError("План не найден или недоступен")
+            raise BillingPlanUnavailable()
         if plan.currency != CurrencyEnum.RUB:
-            raise ValueError("Оплата через СБП доступна только для тарифов в рублях")
+            raise RubSbpPlanRequired()
 
         price = plan.yearly_price if billing_interval == BillingIntervalEnum.YEARLY else plan.monthly_price
         if price <= 0:
-            raise ValueError("Нельзя выставить счёт на бесплатный план")
+            raise FreePlanPayment()
 
         await self._refuse_if_already_subscribed(workspace_id)
 
@@ -510,22 +531,23 @@ class PurchaseMixin:
             )
         )
 
-    async def _ensure_topup_allowed(self, workspace_id: UUID, amount: int) -> None:
+    async def _ensure_topup_allowed(self, workspace_id: UUID, amount: int) -> CurrencyEnum:
+        currency = await self.get_workspace_currency(workspace_id)
         if amount < TOPUP_MIN_KOPECKS:
-            raise ValueError(f"Минимальная сумма пополнения — {TOPUP_MIN_KOPECKS} копеек")
+            raise TopupAmountTooLow(TOPUP_MIN_KOPECKS, currency)
         if amount > TOPUP_MAX_KOPECKS:
-            raise ValueError(f"Максимальная сумма пополнения — {TOPUP_MAX_KOPECKS} копеек")
+            raise TopupAmountTooHigh(TOPUP_MAX_KOPECKS, currency)
         subscription = await self.get_subscription(workspace_id)
         if subscription is None:
-            raise ValueError("Пополнение доступно после оформления подписки")
+            raise TopupSubscriptionRequired()
         if subscription.status == SubscriptionStatusEnum.TRIALING:
-            raise ValueError("Пополнение доступно после выбора тарифа — на пробном периоде баланс не расходуется")
+            raise TrialTopupUnavailable()
+        return currency
 
     async def _ensure_wire_topup_allowed(self, workspace_id: UUID, amount: int) -> CurrencyEnum:
-        await self._ensure_topup_allowed(workspace_id, amount)
-        currency = await self.get_workspace_currency(workspace_id)
+        currency = await self._ensure_topup_allowed(workspace_id, amount)
         if currency != CurrencyEnum.RUB:
-            raise ValueError("Пополнение по безналу доступно только в рублях")
+            raise RubWireTopupRequired()
         return currency
 
     async def create_invoice_for_topup(self, workspace_id: UUID, amount: int) -> Payment:
@@ -571,10 +593,10 @@ class PurchaseMixin:
         success_url: str,
         fail_url: str,
     ) -> CheckoutResponse:
-        await self._ensure_topup_allowed(workspace_id, amount)
+        currency = await self._ensure_topup_allowed(workspace_id, amount)
 
         if payment_provider not in CARD_PROVIDERS:
-            raise ValueError("Этот способ оплаты не поддерживает пополнение картой")
+            raise CardTopupUnsupported()
 
         return await self._create_card_topup(
             workspace_id,
@@ -583,6 +605,7 @@ class PurchaseMixin:
             customer_email,
             success_url,
             fail_url,
+            currency,
         )
 
     async def _create_card_topup(
@@ -593,8 +616,8 @@ class PurchaseMixin:
         customer_email: str,
         success_url: str,
         fail_url: str,
+        currency: CurrencyEnum,
     ) -> CheckoutResponse:
-        currency = await self.get_workspace_currency(workspace_id)
         amount_label = format_amount(amount, currency)
         payment = Payment(
             workspace_id=workspace_id,
@@ -630,7 +653,8 @@ class PurchaseMixin:
         if not result.success:
             payment.status = PaymentStatusEnum.FAILED
             await self.db.commit()
-            raise ValueError(f"Не удалось оформить пополнение: {result.error}")
+            logger.warning(f"Top-up provider refused payment {payment.id}: {result.error}")
+            raise TopupProviderError()
 
         payment.provider_transaction_id = result.provider_payment_id
         await self.db.commit()

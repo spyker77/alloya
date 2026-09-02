@@ -5,6 +5,7 @@ from yandex_ai_studio_sdk import AsyncAIStudio
 from yandex_ai_studio_sdk.retry import RetryPolicy
 
 from src.config import CONFIG
+from src.infrastructure.yandex_sdk_compat import install_yandex_stream_callback_compatibility
 
 TTS_SERVICE_NAME = "ai-tts-v3"
 STT_SERVICE_NAME = "ai-stt-v3"
@@ -25,6 +26,7 @@ SPEECHKIT_RETRY_POLICY = RetryPolicy(
 
 @cache
 def get_ai_studio() -> AsyncAIStudio:
+    install_yandex_stream_callback_compatibility()
     return AsyncAIStudio(
         folder_id=CONFIG.YANDEX_FOLDER_ID,
         auth=CONFIG.YANDEX_API_KEY,

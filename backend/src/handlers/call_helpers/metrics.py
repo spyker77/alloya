@@ -31,15 +31,19 @@ def record_turn(turn: TurnLatency) -> None:
 
 
 def record_caller_turn(commit: CommitCallerTurn) -> None:
-    _caller_turn.add(1, {"reason": commit.reason.value})
-    _caller_rescores.record(commit.rescores)
+    rung = "cap" if commit.reason.value == "cap" else str(commit.rescores)
+    attributes = {"reason": commit.reason.value, "rung": rung}
+    _caller_turn.add(1, attributes)
+    _caller_rescores.record(commit.rescores, attributes)
 
 
 def record_caller_resumed(resumed: CallerResumedAfterCommit) -> None:
-    _caller_resumed.add(1, {"reason": resumed.reason.value})
-    _caller_resumed_after.record(resumed.after_ms)
+    rung = "cap" if resumed.rung is None else str(resumed.rung)
+    attributes = {"reason": resumed.reason.value, "rung": rung}
+    _caller_resumed.add(1, attributes)
+    _caller_resumed_after.record(resumed.after_ms, attributes)
 
 
-def record_endpoint_score(decision: EndOfUtterance) -> None:
+def record_endpoint_score(decision: EndOfUtterance, rung: int, threshold: float) -> None:
     if decision.inferred:
-        _eou_probability.record(decision.probability)
+        _eou_probability.record(decision.probability, {"rung": str(rung), "threshold": threshold})

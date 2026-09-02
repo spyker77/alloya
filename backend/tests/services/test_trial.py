@@ -12,6 +12,7 @@ from src.models.billing import BillingPlan, Subscription
 from src.models.workspace import WorkspaceInvite
 from src.services.billing import calculate_call_billing, can_workspace_make_calls
 from src.services.payment import PaymentService
+from src.services.payment_errors import ActiveSubscriptionExists
 from src.services.trial import get_trial_summary
 from src.services.user import UserService
 from src.utils.time_utils import utcnow
@@ -196,7 +197,7 @@ async def test_checkout_rejects_already_active_subscription(
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE)
     service = PaymentService(db_session)
 
-    with pytest.raises(ValueError, match="уже есть активная подписка"):
+    with pytest.raises(ActiveSubscriptionExists):
         await service.create_checkout(
             workspace_id=test_user.workspace_id,
             plan_id=test_billing_plan.id,

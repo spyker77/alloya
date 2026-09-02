@@ -19,6 +19,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.enums.billing import (
     BillingIntervalEnum,
+    EntitlementHoldReasonEnum,
     InvoiceStatusEnum,
     LegalEntityProfileStatusEnum,
     LegalFormEnum,
@@ -70,6 +71,10 @@ class Subscription(AbstractBase):
     __table_args__ = (
         CheckConstraint("credit_balance >= 0", name="ck_subscriptions_credit_balance_nonneg"),
         CheckConstraint("cycle_bundle_seconds_used >= 0", name="ck_subscriptions_cycle_bundle_seconds_nonneg"),
+        CheckConstraint(
+            "(entitlement_hold_until IS NULL) = (entitlement_hold_reason IS NULL)",
+            name="ck_subscriptions_entitlement_hold_complete",
+        ),
     )
 
     status: Mapped[SubscriptionStatusEnum] = mapped_column(
@@ -96,6 +101,11 @@ class Subscription(AbstractBase):
     retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     dunning_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)
     next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    entitlement_hold_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    entitlement_hold_reason: Mapped[EntitlementHoldReasonEnum | None] = mapped_column(
+        Enum(EntitlementHoldReasonEnum, native_enum=False, length=64),
+        nullable=True,
+    )
     credit_balance: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     cycle_debit_minor: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     cycle_bundle_seconds_used: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)

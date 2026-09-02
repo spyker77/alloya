@@ -162,6 +162,18 @@ def test_a_period_nobody_renewed_never_refills_the_bundle():
     assert used == [30_000] * 4
 
 
+def test_a_promised_dunning_window_can_open_the_next_monthly_usage_cycle():
+    subscription = _sub(BillingIntervalEnum.MONTHLY, used=30_000, debited=5_000)
+    subscription.current_period_end = datetime(2027, 4, 15, tzinfo=UTC)
+    subscription.next_retry_at = datetime(2027, 4, 30, tzinfo=UTC)
+
+    rolled = roll_usage_cycle(subscription, datetime(2027, 4, 16, tzinfo=UTC))
+
+    assert rolled is True
+    assert subscription.usage_cycle_start == datetime(2027, 4, 15, tzinfo=UTC)
+    assert (subscription.cycle_bundle_seconds_used, subscription.cycle_debit_minor) == (0, 0)
+
+
 @given(offset_days=st.integers(min_value=0, max_value=800))
 def test_a_cycle_never_starts_at_or_after_the_paid_period_ends(offset_days):
     subscription = _sub(BillingIntervalEnum.YEARLY, used=1_000)

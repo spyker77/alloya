@@ -175,6 +175,7 @@
 				{#if child.href}
 					<a
 						href={child.href}
+						aria-current={page.url.pathname === child.href ? 'page' : undefined}
 						role="menuitem"
 						class="hover:bg-muted active:bg-muted flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors"
 						onclick={() => (openChildrenIndex = -1)}
@@ -262,6 +263,7 @@
 							isActive || openChildrenIndex === i ? 'text-foreground' : 'text-muted-foreground active:text-foreground'
 						)}
 						aria-label={item.label()}
+						aria-current={isActive ? 'page' : undefined}
 						aria-expanded={openChildrenIndex === i}
 						aria-haspopup="menu"
 					>
@@ -303,6 +305,7 @@
 							isActive ? 'text-foreground' : 'text-muted-foreground active:text-foreground'
 						)}
 						aria-label={item.label()}
+						aria-current={isActive ? 'page' : undefined}
 					>
 						<item.icon class="h-5 w-5 shrink-0" aria-hidden="true" />
 						<span class="leading-tight whitespace-nowrap">

@@ -102,6 +102,9 @@ class WebCallHandler(ControlPlaneMixin):
             transcript=self.state.messages,
         )
 
+    async def _cp_reset_caller_voice_source(self) -> None:
+        self.voice_probe.reset()
+
     async def handle_session(self) -> None:
         logger.info(f"Starting web call session {self.session_id}")
         self.state.start_time = utcnow()

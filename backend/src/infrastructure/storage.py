@@ -12,6 +12,8 @@ from src.config import CONFIG
 
 logger = logging.getLogger(__name__)
 
+RECORDING_PREFIX = "recordings/"
+
 _clients: dict[str, S3Client] = {}
 _client_stack = AsyncExitStack()
 _client_lock = asyncio.Lock()
@@ -72,7 +74,7 @@ async def _set_lifecycle_policy(storage: S3Client, bucket: str):
         "Rules": [
             {
                 "ID": "DeleteOldRecordings",
-                "Filter": {},
+                "Filter": {"Prefix": RECORDING_PREFIX},
                 "Status": "Enabled",
                 "Expiration": {"Days": CONFIG.RETENTION_CALL_DAYS},
             }
@@ -80,6 +82,10 @@ async def _set_lifecycle_policy(storage: S3Client, bucket: str):
     }
     await storage.put_bucket_lifecycle_configuration(Bucket=bucket, LifecycleConfiguration=lifecycle_policy)
     logger.info(f"Lifecycle policy set for bucket '{bucket}': {CONFIG.RETENTION_CALL_DAYS} days")
+
+
+def recording_storage_key(call_id: object) -> str:
+    return f"{RECORDING_PREFIX}{call_id}.mp3"
 
 
 async def save_file(key: str, data: bytes, content_type: str) -> str:

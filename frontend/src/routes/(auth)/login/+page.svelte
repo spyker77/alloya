@@ -3,7 +3,6 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { auth } from '$lib/stores/auth.svelte';
-	import { getMyProfile, joinWorkspace } from '$lib/api/generated';
 	import { Button } from '$lib/components/ui/button';
 	import { EmailInput } from '$lib/components/ui/email-input';
 	import { PasswordInput } from '$lib/components/ui/password-input';
@@ -27,19 +26,16 @@
 		async () => {
 			await auth.login(email, password);
 
-			// If we have an invite code, try to join the workspace.
 			if (inviteCode) {
 				try {
-					await joinWorkspace({ body: { code: inviteCode }, throwOnError: true });
-					// Refresh user data to get updated workspace info.
-					const user = await getMyProfile({ throwOnError: true });
-					auth.setUser(user);
+					await auth.joinWorkspace(inviteCode);
 				} catch {
-					// Non-blocking — user logged in, workspace join can be retried.
+					await goto(`/join?invite=${encodeURIComponent(inviteCode)}`);
+					return;
 				}
 			}
 
-			goto('/dashboard');
+			await goto(auth.state.hasWorkspace ? '/dashboard' : '/onboarding');
 		},
 		{ onError: (err) => getErrorMessage(err, m.errors_generic()) }
 	);

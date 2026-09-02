@@ -1,11 +1,11 @@
 import asyncio
+from pathlib import Path
 
 import pytest
 from tests.e2e.fake_yandex import ANSWER, ORDER_TURNS
-from tests.e2e.speaking_participant import speaking_participant, speech_like_pcm
+from tests.e2e.speaking_participant import SAMPLE_RATE, decode_to_pcm, speaking_participant, speech_like_pcm
 
 from src.config import CONFIG
-from src.enums.assistant import EndpointReasonEnum
 
 pytestmark = [pytest.mark.e2e, pytest.mark.manualturn]
 
@@ -13,6 +13,13 @@ CALLER_SPEECH_MS = 1200
 TRAILING_SILENCE_S = 0.5
 SOAK_TURNS = 6
 TURN_TIMEOUT_S = 20
+REAL_COMPLETE_SPEECH_S = 3.5
+
+
+def real_complete_speech_pcm() -> bytes:
+    """A real spoken phrase; Smart Turn is semantic, so a synthetic harmonic is not an endpoint oracle."""
+    fixture = Path(__file__).parents[1] / "test-audio.mp3"
+    return decode_to_pcm(fixture.read_bytes())[: int(SAMPLE_RATE * REAL_COMPLETE_SPEECH_S) * 2]
 
 
 async def test_our_own_endpointing_hears_a_real_caller_and_answers(
@@ -34,7 +41,7 @@ async def test_our_own_endpointing_hears_a_real_caller_and_answers(
         "manual-turn-caller",
     ) as say:
         await asyncio.sleep(5)
-        await say.pcm(speech_like_pcm(CALLER_SPEECH_MS), trailing_silence_s=TRAILING_SILENCE_S)
+        await say.pcm(real_complete_speech_pcm(), trailing_silence_s=TRAILING_SILENCE_S)
 
         seen: list[str] = []
         for _ in range(20):
@@ -50,8 +57,9 @@ async def test_our_own_endpointing_hears_a_real_caller_and_answers(
     assert call.cost_details["caller_audio"]["speech"] >= 1
 
     reasons = call.cost_details["caller_turns"]
-    assert reasons.get(EndpointReasonEnum.CAP.value, 0) == 0
-    assert reasons.get(EndpointReasonEnum.MODEL.value, 0) + reasons.get(EndpointReasonEnum.RESCORE.value, 0) >= 1
+    assert sum(reasons.values()) == 1
+    assert sum(call.cost_details["caller_eou_scores"].values()) >= 1
+    assert call.cost_details["eou_rung_thresholds"] == list(CONFIG.EOU_RUNG_THRESHOLDS)
 
 
 async def test_a_long_conversation_records_every_caller_turn_exactly_once(

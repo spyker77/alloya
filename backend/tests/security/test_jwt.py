@@ -8,7 +8,10 @@ from fastapi.security import HTTPAuthorizationCredentials
 
 from src.config import CONFIG
 from src.enums.common import TokenTypeEnum
+from src.handlers.call_helpers.constants import LIMITS
 from src.security.jwt import (
+    DEMO_TOKEN_TTL,
+    SessionScope,
     create_access_token,
     create_demo_token,
     create_refresh_token,
@@ -149,13 +152,47 @@ def test_decode_token_returns_none(make_token):
 
 def test_decode_refresh_token_valid():
     user_id = uuid4()
-    token = create_refresh_token(user_id, token_version=3)
+    workspace_id = uuid4()
+    token = create_refresh_token(user_id, 3, workspace_id)
 
     result = decode_refresh_token(token)
 
     assert result is not None
     assert result.user_id == user_id
     assert result.token_version == 3
+    assert result.active_workspace_id == workspace_id
+    assert result.scope is SessionScope.WORKSPACE
+
+
+def test_identity_session_tokens_have_no_workspace_affinity():
+    user_id = uuid4()
+
+    access = decode_token(create_access_token(user_id, None))
+    refresh = decode_refresh_token(create_refresh_token(user_id, 4, None))
+
+    assert access is not None
+    assert refresh is not None
+    assert access.scope is SessionScope.IDENTITY
+    assert access.active_workspace_id is None
+    assert refresh.scope is SessionScope.IDENTITY
+    assert refresh.active_workspace_id is None
+
+
+def test_refresh_token_rejects_malformed_workspace_affinity():
+    token = jwt.encode(
+        {
+            "sub": str(uuid4()),
+            "type": "refresh",
+            "version": 1,
+            "scope": "workspace",
+            "active_workspace_id": "not-a-uuid",
+            "exp": 9999999999,
+        },
+        CONFIG.SECRET_KEY,
+        algorithm="HS256",
+    )
+
+    assert decode_refresh_token(token) is None
 
 
 @pytest.mark.parametrize(
@@ -197,6 +234,10 @@ def test_create_demo_token():
     assert "iat" in payload
 
 
+def test_demo_token_outlives_the_longest_call_and_post_call_delivery():
+    assert DEMO_TOKEN_TTL.total_seconds() >= LIMITS.MAX_CALL_LENGTH + 5 * 60
+
+
 def test_decode_demo_token_valid():
     call_id = uuid4()
     token = create_demo_token(call_id)
@@ -236,7 +277,7 @@ def test_decode_demo_token_returns_none(make_token):
 @pytest.mark.parametrize(
     "make_token",
     [
-        pytest.param(lambda: create_refresh_token(uuid4(), token_version=1), id="refresh"),
+        pytest.param(lambda: create_refresh_token(uuid4(), 1, None), id="refresh"),
         pytest.param(lambda: create_demo_token(uuid4()), id="demo"),
         pytest.param(
             lambda: jwt.encode(
@@ -314,7 +355,7 @@ MATRIX_EMAIL = "matrix@example.com"
 
 TOKEN_MINTERS = {
     TokenTypeEnum.ACCESS: lambda: create_access_token(MATRIX_USER_ID, MATRIX_WORKSPACE_ID),
-    TokenTypeEnum.REFRESH: lambda: create_refresh_token(MATRIX_USER_ID, 3),
+    TokenTypeEnum.REFRESH: lambda: create_refresh_token(MATRIX_USER_ID, 3, MATRIX_WORKSPACE_ID),
     TokenTypeEnum.RESET: lambda: create_reset_token(MATRIX_USER_ID, 3),
     TokenTypeEnum.VERIFY: lambda: create_verify_token(MATRIX_USER_ID, MATRIX_EMAIL),
     TokenTypeEnum.DEMO: lambda: create_demo_token(MATRIX_CALL_ID),

@@ -11,10 +11,12 @@ from src.handlers.call_helpers.constants import (
     MANUAL_MISSED_ENDPOINT_RESCORE_MS,
     MANUAL_REASK_AFTER_MS,
     MANUAL_RESUME_AFTER_COMMIT_MS,
+    MANUAL_SPECULATIVE_SILENCE_MS,
     eou_rung_thresholds,
 )
 
 EOU_WINDOW_SECONDS = 8.0
+CLOCK_EPSILON_SECONDS = 1e-6  # Remains representable over long monotonic uptimes.
 
 
 class CallerTurnState(StrEnum):
@@ -39,6 +41,7 @@ class ForwardCallerAudio:
 @dataclass(frozen=True)
 class ScoreEndpoint:
     score_id: int
+    rung: int
     frames: tuple[bytes, ...]
     rate: int
     threshold: float
@@ -69,14 +72,10 @@ class NotifyCallerSpeaking:
 
 
 @dataclass(frozen=True)
-class StopSelfSpeech:
-    pass
-
-
-@dataclass(frozen=True)
 class CallerResumedAfterCommit:
     reason: EndpointReasonEnum
     after_ms: float
+    rung: int | None
 
 
 CallerIntent = (
@@ -86,7 +85,6 @@ CallerIntent = (
     | RequestReply
     | MarkSpeechStopped
     | NotifyCallerSpeaking
-    | StopSelfSpeech
     | CallerResumedAfterCommit
 )
 
@@ -98,7 +96,6 @@ class CallerTurnEngine:
     clock: Callable[[], float]
     state: CallerTurnState = CallerTurnState.LISTENING
     rate: int = 0
-    barged_over_self_speech: bool = False
     rescores: int = 0
     vad_closed_at: float = 0.0
     speculative_verdict: tuple[bool, float] | None = None
@@ -106,7 +103,8 @@ class CallerTurnEngine:
     committed_reason: EndpointReasonEnum | None = None
     _score_id: int = 0
     score_in_flight: int | None = None
-    _next_score_at: float = 0.0
+    _next_score_at: float | None = None
+    _silence_started_at: float | None = None
     _cap_at: float = 0.0
     _reask_at: float = 0.0
     _reasked: bool = False
@@ -131,22 +129,29 @@ class CallerTurnEngine:
         return []
 
     def _advance_endpointing(self, now: float) -> list[CallerIntent]:
-        if now >= self._cap_at:
+        if now + CLOCK_EPSILON_SECONDS >= self._cap_at:
             return self._commit(EndpointReasonEnum.CAP, 0.0)
-        if self.score_in_flight is not None or now < self._next_score_at:
+        if (
+            self.score_in_flight is not None
+            or self._next_score_at is None
+            or now + CLOCK_EPSILON_SECONDS < self._next_score_at
+        ):
             return []
-        self._next_score_at = now + MANUAL_MISSED_ENDPOINT_RESCORE_MS / 1000
+        if self.rescores >= len(eou_rung_thresholds()):
+            return []
         return [self._request_score()]
 
     def _request_score(self) -> ScoreEndpoint:
         self._score_id += 1
         self.score_in_flight = self._score_id
+        self._next_score_at = self.clock() + MANUAL_MISSED_ENDPOINT_RESCORE_MS / 1000
         schedule = eou_rung_thresholds()
         return ScoreEndpoint(
             self._score_id,
+            self.rescores,
             tuple(self._window),
             self.rate,
-            schedule[min(self.rescores, len(schedule) - 1)],
+            schedule[self.rescores],
         )
 
     def _advance_awaiting_reply(self, now: float) -> list[CallerIntent]:
@@ -155,15 +160,26 @@ class CallerTurnEngine:
         self._reasked = True
         return [RequestReply(ReplyKindEnum.REASK)]
 
-    def voice_started(self) -> list[CallerIntent]:
-        resumed = self._note_resume()
-        if self.state is CallerTurnState.SELF_SPEAKING:
-            self.barged_over_self_speech = True
-            return [StopSelfSpeech(), *resumed]
-        self.state = CallerTurnState.SPEAKING
+    def _reset_endpointing(self) -> None:
         self.score_in_flight = None
         self.speculative_verdict = None
         self.rescores = 0
+        self._next_score_at = None
+        self._silence_started_at = None
+
+    def _invalidate_endpointing(self) -> None:
+        self._score_id += 1
+        self._reset_endpointing()
+
+    def voice_started(self) -> list[CallerIntent]:
+        if self.state is CallerTurnState.SPEAKING:
+            self._invalidate_endpointing()
+            return []
+        if self.state is CallerTurnState.SELF_SPEAKING:
+            return []
+        resumed = self._note_resume()
+        self.state = CallerTurnState.SPEAKING
+        self._reset_endpointing()
         return [NotifyCallerSpeaking(True), *resumed]
 
     def _note_resume(self) -> list[CallerIntent]:
@@ -173,7 +189,8 @@ class CallerTurnEngine:
         reason, self.committed_reason, self.committed_at = self.committed_reason, None, None
         if after_ms > MANUAL_RESUME_AFTER_COMMIT_MS:
             return []
-        return [CallerResumedAfterCommit(reason, after_ms)]
+        rung = self.rescores if reason is not EndpointReasonEnum.CAP else None
+        return [CallerResumedAfterCommit(reason, after_ms, rung)]
 
     def voice_ended(self) -> list[CallerIntent]:
         if self.state is not CallerTurnState.SPEAKING:
@@ -182,14 +199,19 @@ class CallerTurnEngine:
         self.state = CallerTurnState.ENDPOINTING
         self.vad_closed_at = now
         self.rescores = 0
-        self._next_score_at = now
-        self._cap_at = now + CALL_VAD_SILENCE_MS / 1000
+        if self._next_score_at is None:  # a leg may report SPEECH_ENDED without the speculative-silence event
+            self._next_score_at = now
+        silence_started_at = self._silence_started_at
+        if silence_started_at is None:
+            silence_started_at = now - MANUAL_ENDPOINT_SILENCE_MS / 1000
+        self._cap_at = silence_started_at + CALL_VAD_SILENCE_MS / 1000
         settled = self._settle_speculative()
         return [NotifyCallerSpeaking(False), *(settled if settled else self._advance_endpointing(now))]
 
     def silence_began(self) -> list[CallerIntent]:
         if self.state is not CallerTurnState.SPEAKING:
             return []
+        self._silence_started_at = self.clock() - MANUAL_SPECULATIVE_SILENCE_MS / 1000
         self.speculative_verdict = None
         if self.score_in_flight is not None:
             return []
@@ -231,6 +253,8 @@ class CallerTurnEngine:
         now = self.clock()
         self.state = CallerTurnState.AWAITING_REPLY
         self.score_in_flight = None
+        self._next_score_at = None
+        self._silence_started_at = None
         self.committed_at = now
         self.committed_reason = reason
         self._reask_at = now + MANUAL_REASK_AFTER_MS / 1000
@@ -256,21 +280,17 @@ class CallerTurnEngine:
 
     def self_speech_started(self) -> None:
         self.state = CallerTurnState.SELF_SPEAKING
-        self.barged_over_self_speech = False
         self._window.clear()
         self._held.clear()
+        self._silence_started_at = None
 
     def self_speech_finished(self) -> list[CallerIntent]:
         if self.state is not CallerTurnState.SELF_SPEAKING:
             return []
-        if not self.barged_over_self_speech:
-            self.state = CallerTurnState.LISTENING
-            self._held.clear()
-            return []
-        self.barged_over_self_speech = False
-        self.state = CallerTurnState.SPEAKING
-        self.score_in_flight = None
-        return [NotifyCallerSpeaking(True)]
+        self.state = CallerTurnState.LISTENING
+        self._held.clear()
+        self._invalidate_endpointing()
+        return []
 
     def _take_held(self) -> tuple[bytes, ...]:
         frames = tuple(self._held)

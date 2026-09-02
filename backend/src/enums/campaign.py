@@ -30,4 +30,9 @@ class CallPurposeEnum(StrEnum):
     SALES = "sales"
 
 
+class CampaignAttestationReasonEnum(StrEnum):
+    USER_ATTESTED = "user_attested"
+    SUBJECT_ERASURE = "subject_erasure"
+
+
 SELF_SERVE_CALL_PURPOSES = (CallPurposeEnum.INFORMING, CallPurposeEnum.SERVICE)

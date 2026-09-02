@@ -23,6 +23,15 @@ from src.services.billing import (
     renewal_price,
 )
 from src.services.payment import PaymentService
+from src.services.payment_errors import (
+    CardPaymentUnsupported,
+    CardTopupUnsupported,
+    LegalEntityProfileRequired,
+    TooManyPendingWirePayments,
+    TopupAmountTooLow,
+    TopupSubscriptionRequired,
+    TrialTopupUnavailable,
+)
 from src.utils.time_utils import utcnow
 
 
@@ -63,7 +72,7 @@ async def test_create_card_topup_opens_checkout(db_session, test_user, create_su
 
 async def test_topup_below_minimum_rejected(db_session, test_user):
     service = PaymentService(db_session)
-    with pytest.raises(ValueError, match="Минимальная сумма пополнения"):
+    with pytest.raises(TopupAmountTooLow):
         await service.create_topup(
             workspace_id=test_user.workspace_id,
             amount=5_000,  # 50 ₽ — below 100 ₽ minimum
@@ -105,7 +114,7 @@ async def test_topup_is_refused_on_a_trial(db_session, test_user, create_subscri
     await create_subscription(plan=plan, status=SubscriptionStatusEnum.TRIALING)
     service = PaymentService(db_session)
 
-    with pytest.raises(ValueError, match="после выбора тарифа"):
+    with pytest.raises(TrialTopupUnavailable):
         await service.create_topup(
             workspace_id=test_user.workspace_id,
             amount=500_000,
@@ -120,7 +129,7 @@ async def test_wire_topup_requires_legal_entity_profile(db_session, test_user, c
     tochka_config()
     await create_subscription()
     service = PaymentService(db_session)
-    with pytest.raises(ValueError, match="реквизиты юридического лица"):
+    with pytest.raises(LegalEntityProfileRequired):
         await service.create_invoice_for_topup(test_user.workspace_id, 500_000)
 
 
@@ -180,7 +189,7 @@ async def test_wire_topup_is_blocked_during_trial(db_session, test_user, create_
     tochka_config()
     await create_subscription(status=SubscriptionStatusEnum.TRIALING)
     service = PaymentService(db_session)
-    with pytest.raises(ValueError, match="после выбора тарифа"):
+    with pytest.raises(TrialTopupUnavailable):
         await service.create_sbp_payment_for_topup(test_user.workspace_id, 500_000)
 
 
@@ -254,7 +263,7 @@ async def test_wire_topup_webhook_credits_the_wallet(
 async def test_card_topup_requires_a_subscription_row(db_session, test_user):
     await db_session.execute(delete(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
     service = PaymentService(db_session)
-    with pytest.raises(ValueError, match="после оформления подписки"):
+    with pytest.raises(TopupSubscriptionRequired):
         await service.create_topup(
             workspace_id=test_user.workspace_id,
             amount=500_000,
@@ -269,7 +278,7 @@ async def test_wire_topup_requires_a_subscription_row(db_session, test_user, toc
     tochka_config()
     await db_session.execute(delete(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
     service = PaymentService(db_session)
-    with pytest.raises(ValueError, match="после оформления подписки"):
+    with pytest.raises(TopupSubscriptionRequired):
         await service.create_sbp_payment_for_topup(test_user.workspace_id, 500_000)
 
 
@@ -513,7 +522,7 @@ async def test_a_wire_provider_cannot_open_a_card_topup(db_session, test_user, c
     await create_subscription()
     service = PaymentService(db_session)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(CardTopupUnsupported):
         await service.create_topup(
             workspace_id=test_user.workspace_id,
             amount=500_000,
@@ -535,7 +544,7 @@ async def test_a_wire_provider_cannot_open_a_card_subscription(db_session, test_
     plan = await create_billing_plan()
     service = PaymentService(db_session)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(CardPaymentUnsupported):
         await service.create_checkout(
             workspace_id=test_user.workspace_id,
             plan_id=plan.id,
@@ -571,9 +580,9 @@ async def test_wire_payment_pileup_is_refused(
     await db_session.commit()
 
     service = PaymentService(db_session)
-    with pytest.raises(ValueError, match="Слишком много неоплаченных"):
+    with pytest.raises(TooManyPendingWirePayments):
         await service.create_sbp_payment_for_topup(test_user.workspace_id, 500_000)
-    with pytest.raises(ValueError, match="Слишком много неоплаченных"):
+    with pytest.raises(TooManyPendingWirePayments):
         await service.create_invoice_for_topup(test_user.workspace_id, 500_000)
 
 

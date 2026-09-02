@@ -4,7 +4,7 @@ import pytest
 from fastapi.routing import APIRoute
 
 from src.main import app
-from src.security.auth import get_current_jwt_user, get_current_user, reject_api_key
+from src.security.auth import get_current_identity_user, get_current_jwt_user, get_current_user, reject_api_key
 
 SERVICE_REACHABLE_IDENTITY_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/workspace/invites"): "admin invites a colleague; the principal is recorded as the inviter",
@@ -44,7 +44,7 @@ def person_scoped_routes() -> set[tuple[str, str]]:
     found = set()
     for route in api_routes():
         deps = route_dependencies(route)
-        if get_current_user in deps or get_current_jwt_user in deps:
+        if get_current_user in deps or get_current_jwt_user in deps or get_current_identity_user in deps:
             found.update((method, route.path) for method in route.methods if method != "HEAD")
     return found
 

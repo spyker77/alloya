@@ -10,21 +10,27 @@ from src.infrastructure.livekit import livekit_api
 
 logger = logging.getLogger(__name__)
 
-SIP_ROOM_PREFIX = "call"
+SIP_ROOM_PREFIX = "alloya-call"
+OUTBOUND_ROOM_PREFIX = "alloya-outbound"
 
 
 def outbound_room_name(job_id: UUID) -> str:
-    return str(job_id)
+    return f"{OUTBOUND_ROOM_PREFIX}_{job_id}"
+
+
+def outbound_call_id(room_name: str) -> UUID | None:
+    prefix = f"{OUTBOUND_ROOM_PREFIX}_"
+    candidate = room_name.removeprefix(prefix) if room_name.startswith(prefix) else room_name
+    try:
+        return UUID(candidate)
+    except ValueError:
+        return None
 
 
 def is_call_room(room_name: str) -> bool:
     if room_name.startswith(f"{SIP_ROOM_PREFIX}_"):
-        return True
-    try:
-        UUID(room_name)
-    except ValueError:
-        return False
-    return True
+        return len(room_name) > len(SIP_ROOM_PREFIX) + 1
+    return room_name.startswith(f"{OUTBOUND_ROOM_PREFIX}_") and outbound_call_id(room_name) is not None
 
 
 TRANSPORT_MAP: dict[SipTransportEnum, int] = {
@@ -73,7 +79,7 @@ class LiveKitSipTrunkManager:
         if password is not None:
             trunk.auth_password = password
         async with self._client() as lk:
-            info = await lk.sip.create_sip_outbound_trunk(api.CreateSIPOutboundTrunkRequest(trunk=trunk))
+            info = await lk.sip.create_outbound_trunk(api.CreateSIPOutboundTrunkRequest(trunk=trunk))
         logger.info(f"Created LiveKit outbound SIP trunk {info.sip_trunk_id} ({name})")
         return info.sip_trunk_id
 
@@ -90,14 +96,14 @@ class LiveKitSipTrunkManager:
         if auth_password is not None:
             trunk.auth_password = auth_password
         async with self._client() as lk:
-            info = await lk.sip.create_sip_inbound_trunk(api.CreateSIPInboundTrunkRequest(trunk=trunk))
+            info = await lk.sip.create_inbound_trunk(api.CreateSIPInboundTrunkRequest(trunk=trunk))
         logger.info(f"Created LiveKit inbound SIP trunk {info.sip_trunk_id} ({name})")
         return info.sip_trunk_id
 
     async def delete_trunk(self, trunk_id: str) -> bool:
         try:
             async with self._client() as lk:
-                await lk.sip.delete_sip_trunk(api.DeleteSIPTrunkRequest(sip_trunk_id=trunk_id))
+                await lk.sip.delete_trunk(api.DeleteSIPTrunkRequest(sip_trunk_id=trunk_id))
             return True
         except Exception:
             logger.exception(f"Error deleting LiveKit SIP trunk {trunk_id}")
@@ -106,33 +112,51 @@ class LiveKitSipTrunkManager:
     async def inbound_trunk_exists(self, trunk_id: str) -> bool:
         try:
             async with self._client() as lk:
-                resp = await lk.sip.list_sip_inbound_trunk(api.ListSIPInboundTrunkRequest(trunk_ids=[trunk_id]))
+                resp = await lk.sip.list_inbound_trunk(api.ListSIPInboundTrunkRequest(trunk_ids=[trunk_id]))
         except Exception:
             logger.exception(f"Error listing LiveKit inbound SIP trunk {trunk_id}")
             return False
         return any(t.sip_trunk_id == trunk_id for t in resp.items)
 
-    async def dispatch_rule_exists(self, rule_id: str) -> bool:
-        try:
-            async with self._client() as lk:
-                resp = await lk.sip.list_sip_dispatch_rule(api.ListSIPDispatchRuleRequest(dispatch_rule_ids=[rule_id]))
-        except Exception:
-            logger.exception(f"Error listing LiveKit SIP dispatch rule {rule_id}")
-            return False
-        return any(r.sip_dispatch_rule_id == rule_id for r in resp.items)
+    async def dispatch_rule_matches(self, rule_id: str, inbound_trunk_id: str) -> bool:
+        async with self._client() as lk:
+            resp = await lk.sip.list_dispatch_rule(api.ListSIPDispatchRuleRequest(dispatch_rule_ids=[rule_id]))
+        return any(
+            item.sip_dispatch_rule_id == rule_id
+            and inbound_trunk_id in item.trunk_ids
+            and item.rule.dispatch_rule_individual.room_prefix == SIP_ROOM_PREFIX
+            for item in resp.items
+        )
 
     async def create_dispatch_rule(self, name: str, inbound_trunk_id: str) -> str:
         rule = api.SIPDispatchRule(dispatch_rule_individual=api.SIPDispatchRuleIndividual(room_prefix=SIP_ROOM_PREFIX))
         req = api.CreateSIPDispatchRuleRequest(rule=rule, trunk_ids=[inbound_trunk_id], name=name)
         async with self._client() as lk:
-            info = await lk.sip.create_sip_dispatch_rule(req)
+            info = await lk.sip.create_dispatch_rule(req)
         logger.info(f"Created LiveKit SIP dispatch rule {info.sip_dispatch_rule_id} ({name})")
         return info.sip_dispatch_rule_id
+
+    async def update_dispatch_rule(self, rule_id: str, name: str, inbound_trunk_id: str) -> bool:
+        async with self._client() as lk:
+            response = await lk.sip.list_dispatch_rule(api.ListSIPDispatchRuleRequest(dispatch_rule_ids=[rule_id]))
+            if not any(item.sip_dispatch_rule_id == rule_id for item in response.items):
+                return False
+            replacement = api.SIPDispatchRuleInfo(
+                sip_dispatch_rule_id=rule_id,
+                name=name,
+                trunk_ids=[inbound_trunk_id],
+                rule=api.SIPDispatchRule(
+                    dispatch_rule_individual=api.SIPDispatchRuleIndividual(room_prefix=SIP_ROOM_PREFIX)
+                ),
+            )
+            await lk.sip.update_dispatch_rule(rule_id, replacement)
+        logger.info(f"Updated LiveKit SIP dispatch rule {rule_id} ({name})")
+        return True
 
     async def delete_dispatch_rule(self, rule_id: str) -> bool:
         try:
             async with self._client() as lk:
-                await lk.sip.delete_sip_dispatch_rule(api.DeleteSIPDispatchRuleRequest(sip_dispatch_rule_id=rule_id))
+                await lk.sip.delete_dispatch_rule(api.DeleteSIPDispatchRuleRequest(sip_dispatch_rule_id=rule_id))
             return True
         except Exception:
             logger.exception(f"Error deleting LiveKit SIP dispatch rule {rule_id}")

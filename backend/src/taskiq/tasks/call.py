@@ -10,6 +10,7 @@ from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.telephony import (
     DEFAULT_TELEPHONY_PROVIDER,
     CallStatusEnum,
+    EndCallReasonEnum,
     PhoneNumberSourceEnum,
     TelephonyProviderEnum,
 )
@@ -19,9 +20,11 @@ from src.infrastructure.db import db_context
 from src.infrastructure.rate_limiter import RateLimitConfig, RateLimiter
 from src.models.call import Call
 from src.models.campaign import Campaign
+from src.models.phone_number import PhoneNumber
 from src.services.billing import can_workspace_make_calls
 from src.services.call_session import CallSessionService
 from src.services.call_state import claim_call_for_dialing
+from src.services.phone_number import is_platform_number
 from src.taskiq import broker
 
 logger = logging.getLogger(__name__)
@@ -62,6 +65,25 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
             logger.info(f"Call {job_id} not dialled — no longer claimable (status={call.status})")
             return {"status": CallStatusEnum.CANCELLED, "message": "Звонок отменён"}
 
+        # Backfill number ownership for legacy queued calls before dialing.
+        if call.phone_number_id is None and not is_platform_number(call.outgoing_number):
+            phone = (
+                await db.execute(
+                    select(PhoneNumber).where(
+                        PhoneNumber.workspace_id == call.workspace_id,
+                        PhoneNumber.phone_number == call.outgoing_number,
+                    )
+                )
+            ).scalar_one_or_none()
+            if phone is None:
+                call.status = CallStatusEnum.ERROR
+                call.error = "Исходящий номер больше не принадлежит рабочему пространству"
+                await db.commit()
+                return {"status": CallStatusEnum.ERROR, "message": call.error}
+            call.phone_number_id = phone.id
+            call.phone_number = phone
+            await db.commit()
+
         called_number = call.called_number
         outgoing_number = call.outgoing_number
         provider = call.phone_number.provider if call.phone_number else DEFAULT_TELEPHONY_PROVIDER
@@ -89,6 +111,14 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
             await RateLimiter.wait_for_token(key=rl_key, rate=rl_rate, capacity=rl_capacity, timeout=TOKEN_WAIT_SECONDS)
         except TimeoutError:
             return await _requeue_rate_limited(job_id)  # no origination slot before deadline → retry, don't drop
+
+        async with db_context() as db:
+            active_call = (await db.execute(select(Call).where(Call.id == job_id))).scalar_one()
+            await CallSessionService(db).acquire_slot(
+                call_id=job_id,
+                phone_number_id=active_call.phone_number_id,
+                workspace_id=active_call.workspace_id,
+            )
 
         trunk_id: str | None = None
         if phone_source == PhoneNumberSourceEnum.BYOC_SIP:
@@ -124,6 +154,7 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
                     call.status = CallStatusEnum.ERROR
                     call.error = str(e)
                     await db.commit()
+                    await CallSessionService(db).end_session(job_id, EndCallReasonEnum.ERROR, failed=True)
         except Exception:
             logger.exception("Failed to update call status")
 

@@ -21,13 +21,19 @@ from src.security.auth import (
     resolve_workspace_from_api_key,
     still_authorized,
 )
-from src.security.jwt import AccessTokenClaims, create_access_token, create_demo_token, create_refresh_token
+from src.security.jwt import (
+    AccessTokenClaims,
+    SessionScope,
+    create_access_token,
+    create_demo_token,
+    create_refresh_token,
+)
 from src.services.api_key import APIKeyService
 from src.services.user import UserService
 
 
 def _make_claims(user_id, workspace_id) -> AccessTokenClaims:
-    return AccessTokenClaims(user_id=user_id, active_workspace_id=workspace_id)
+    return AccessTokenClaims(user_id=user_id, active_workspace_id=workspace_id, scope=SessionScope.WORKSPACE)
 
 
 async def test_get_current_user_valid(db_session, test_user, redis_client):
@@ -226,7 +232,7 @@ async def test_get_current_user_from_token_propagates_db_error(test_user, monkey
 
 
 async def test_get_current_user_from_token_rejects_refresh(test_user):
-    token = create_refresh_token(test_user.user.id, test_user.user.token_version)
+    token = create_refresh_token(test_user.user.id, test_user.user.token_version, test_user.workspace_id)
 
     user = await get_current_user_from_token(token)
 

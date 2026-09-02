@@ -32,7 +32,12 @@ from src.services.phone_number import PhoneNumberService, publish_phone_statuses
 from src.services.renewal_settlement import refund_reserved_credit, settle_renewal_payment
 from src.services.subscription_cancel import cancel_subscription
 from src.services.subscription_period import grant_period
-from src.services.subscription_state import schedule_dunning_retry, transition
+from src.services.subscription_state import (
+    clear_entitlement_hold,
+    schedule_dunning_retry,
+    schedule_wire_invoice_retry,
+    transition,
+)
 from src.utils.billing_dates import next_billing_date
 from src.utils.time_utils import utcnow
 
@@ -469,7 +474,7 @@ class SettlementMixin:
                 self.db,
                 select(Subscription).where(
                     Subscription.workspace_id == payment.workspace_id,
-                    Subscription.status == SubscriptionStatusEnum.ACTIVE,
+                    Subscription.status.in_([SubscriptionStatusEnum.ACTIVE, SubscriptionStatusEnum.PAST_DUE]),
                 ),
             )
             subscription = result.scalar_one_or_none()
@@ -480,9 +485,15 @@ class SettlementMixin:
                 and is_renewal_due(subscription, utcnow())
             )
             if renews_this_subscription:
+                clear_entitlement_hold(subscription)
                 if not is_paid_through(subscription):
                     transition(subscription, SubscriptionStatusEnum.PAST_DUE, "renewal payment failed")
-                if schedule_dunning_retry(subscription):
+                schedule_retry = (
+                    schedule_wire_invoice_retry
+                    if payment.payment_provider in WIRE_PROVIDERS
+                    else schedule_dunning_retry
+                )
+                if schedule_retry(subscription):
                     logger.warning(f"Subscription {subscription.id} marked as past_due")
                 else:
                     await cancel_subscription(self.db, subscription, "renewal exhausted retries: payment failed")

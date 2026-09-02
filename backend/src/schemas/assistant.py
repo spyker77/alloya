@@ -9,6 +9,7 @@ from src.config import CONFIG
 from src.enums.assistant import (
     VOICE_AMPLUA_COMPATIBILITY,
     AgentRoleEnum,
+    AssistantGuidelineStatusEnum,
     BuiltinToolEnum,
     FirstMessageModeEnum,
     VoiceEnum,
@@ -19,27 +20,33 @@ from src.schemas.knowledge import KnowledgeDocumentResponse
 from src.security.phone import E164_PATTERN
 
 
+class AssistantConfigurationError(ValueError):
+    def __init__(self, detail: str) -> None:
+        self.detail = detail
+        super().__init__(detail)
+
+
 def validate_recording_consent(recording_enabled: bool, recording_consent_message: str | None) -> None:
     if recording_enabled and not recording_consent_message:
-        raise ValueError(
+        raise AssistantConfigurationError(
             "Укажите текст предупреждения о записи — без него нельзя включить запись разговора. "
-            "Собеседника обязательно предупреждают, что разговор записывается."
+            "Собеседника обязательно предупреждают, что разговор записывается"
         )
 
 
 def validate_first_message(first_message_mode: FirstMessageModeEnum, first_message: str | None) -> None:
     if first_message_mode == FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST and not first_message:
-        raise ValueError(
+        raise AssistantConfigurationError(
             "Укажите первую реплику — без неё ассистент не сможет заговорить первым. "
-            "Выберите другой режим начала разговора или задайте приветствие."
+            "Выберите другой режим начала разговора или задайте приветствие"
         )
 
 
 def validate_forward_number(enabled_builtin_tools: list[BuiltinToolEnum], forward_phone_number: str | None) -> None:
     if BuiltinToolEnum.TRANSFER in enabled_builtin_tools and not forward_phone_number:
-        raise ValueError(
+        raise AssistantConfigurationError(
             "Укажите номер для перевода — без него нельзя включить перевод на человека. "
-            "Иначе ассистент объявит перевод, который не сможет выполнить."
+            "Иначе ассистент объявит перевод, который не сможет выполнить"
         )
 
 
@@ -47,7 +54,9 @@ def validate_voice_serves_the_deployed_model(voice: VoiceEnum | str) -> None:
     served = voices_for(CONFIG.REALTIME_MODEL)
     if not served or str(voice) in served:
         return
-    raise ValueError(f"Голос «{voice}» недоступен для текущей модели. Доступные голоса: {', '.join(sorted(served))}.")
+    raise AssistantConfigurationError(
+        f"Голос «{voice}» недоступен для текущей модели. Доступные голоса: {', '.join(sorted(served))}"
+    )
 
 
 def validate_voice_amplua(voice: VoiceEnum | str, amplua: YandexAmpluaEnum | str) -> None:
@@ -58,11 +67,7 @@ def validate_voice_amplua(voice: VoiceEnum | str, amplua: YandexAmpluaEnum | str
     allowed = VOICE_AMPLUA_COMPATIBILITY[voice_enum]
     amplua_enum = YandexAmpluaEnum(amplua)
     if amplua_enum not in allowed:
-        allowed_list = ", ".join(sorted(a.value for a in allowed))
-        raise ValueError(
-            f"Амплуа «{amplua_enum.value}» не поддерживается голосом «{voice_enum.value}». "
-            f"Доступные амплуа: {allowed_list}."
-        )
+        raise AssistantConfigurationError("Выбранное амплуа не поддерживается этим голосом. Выберите другое амплуа")
 
 
 def _drop_retired_builtin_tools(value: Any) -> Any:
@@ -201,6 +206,26 @@ class AssistantListResponse(BaseModel):
     page_size: int
 
 
+class AssistantGuidelineResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    guideline: str
+    reason: str
+    transcript_excerpt: str
+    status: AssistantGuidelineStatusEnum
+    source_call_id: UUID | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class AssistantGuidelineListResponse(BaseModel):
+    items: list[AssistantGuidelineResponse]
+    total: int
+    page: int
+    page_size: int
+
+
 class AssistantLeaderboardEntry(BaseModel):
     assistant_id: UUID
     assistant_name: str
@@ -211,14 +236,17 @@ class AssistantLeaderboardEntry(BaseModel):
 class AssistantLeaderboardResponse(BaseModel):
     top_performer: AssistantLeaderboardEntry | None = Field(None, description="Assistant with highest success rate")
     fastest_resolver: AssistantLeaderboardEntry | None = Field(
-        None, description="Assistant with shortest average call duration"
+        None,
+        description="Assistant with shortest average call duration",
     )
     most_cost_effective: AssistantLeaderboardEntry | None = Field(
-        None, description="Assistant with lowest cost per call"
+        None,
+        description="Assistant with lowest cost per call",
     )
     busiest: AssistantLeaderboardEntry | None = Field(None, description="Assistant with most calls in the period")
     needs_attention: AssistantLeaderboardEntry | None = Field(
-        None, description="Assistant with lowest success rate or high negative sentiment"
+        None,
+        description="Assistant with lowest success rate or high negative sentiment",
     )
 
     total_assistants: int

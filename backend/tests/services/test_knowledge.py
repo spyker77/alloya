@@ -10,7 +10,7 @@ from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSyncReason
 from src.infrastructure.storage import get_file, save_file
 from src.models.assistant import Assistant, assistant_knowledge_documents
 from src.models.knowledge_document import KnowledgeDocument
-from src.services.knowledge import MAX_CONCURRENT_STORE_CALLS, KnowledgeService
+from src.services.knowledge import MAX_CONCURRENT_STORE_CALLS, KnowledgeDeletionError, KnowledgeService
 
 
 async def test_ensure_store_reuses_winner_when_instance_is_stale(db_session, create_assistant, monkeypatch):
@@ -139,6 +139,59 @@ async def test_delete_document_detaches_from_assistant_store(
     await service.delete_document(doc.id, test_user.workspace_id)
 
     assert await service.backend.attached_file_ids(store_id) == set()
+
+
+async def test_delete_document_never_reports_success_when_a_store_still_has_the_file(
+    db_session,
+    create_knowledge_document,
+    create_assistant,
+    test_user,
+    monkeypatch,
+):
+    service = KnowledgeService(db_session)
+    doc = await create_knowledge_document(filename="must-go.txt", content_type="text/plain")
+    await save_file(doc.storage_key, b"private fact", content_type="text/plain")
+    await service.process_document(doc, b"private fact")
+    assistant = await create_assistant()
+    await db_session.execute(
+        assistant_knowledge_documents.insert().values(
+            assistant_id=assistant.id,
+            knowledge_document_id=doc.id,
+        )
+    )
+    await service.link_document_to_assistant(assistant, doc)
+    await db_session.commit()
+    doc_id = doc.id
+    storage_key = doc.storage_key
+
+    monkeypatch.setattr(service.backend, "detach", AsyncMock(side_effect=RuntimeError("provider unavailable")))
+    delete_provider_file = AsyncMock()
+    monkeypatch.setattr(service.backend, "delete_file", delete_provider_file)
+
+    with pytest.raises(KnowledgeDeletionError):
+        await service.delete_document(doc_id, test_user.workspace_id)
+
+    assert await service.get_document_by_id(doc_id, test_user.workspace_id) is not None
+    assert await get_file(storage_key) == b"private fact"
+    delete_provider_file.assert_not_awaited()
+
+
+async def test_delete_document_keeps_a_retry_handle_when_source_storage_delete_fails(
+    db_session,
+    create_knowledge_document,
+    test_user,
+    monkeypatch,
+):
+    service = KnowledgeService(db_session)
+    doc = await create_knowledge_document(filename="retry.txt", content_type="text/plain")
+    await service.process_document(doc, b"private fact")
+    doc_id = doc.id
+    monkeypatch.setattr("src.services.knowledge.delete_file", AsyncMock(side_effect=RuntimeError("S3 down")))
+
+    with pytest.raises(KnowledgeDeletionError):
+        await service.delete_document(doc_id, test_user.workspace_id)
+
+    assert await service.get_document_by_id(doc_id, test_user.workspace_id) is not None
 
 
 async def test_delete_document_not_found(db_session, test_user):
@@ -424,7 +477,7 @@ async def _empty_set() -> set[str]:
     return set()
 
 
-async def test_delete_document_survives_a_failed_detach_and_says_so(
+async def test_delete_document_keeps_the_retry_handle_after_a_failed_detach(
     db_session,
     create_knowledge_document,
     create_assistant,
@@ -451,9 +504,9 @@ async def test_delete_document_survives_a_failed_detach_and_says_so(
 
     monkeypatch.setattr(service.backend, "detach", refuse)
 
-    with caplog.at_level(logging.ERROR):
-        assert await service.delete_document(doc_id, test_user.workspace_id) is True
+    with caplog.at_level(logging.ERROR), pytest.raises(KnowledgeDeletionError):
+        await service.delete_document(doc_id, test_user.workspace_id)
 
     remaining = await db_session.execute(select(KnowledgeDocument).where(KnowledgeDocument.id == doc_id))
-    assert remaining.scalar_one_or_none() is None
-    assert any("Detach failed" in r.message for r in caplog.records)
+    assert remaining.scalar_one_or_none() is not None
+    assert any("Knowledge deletion incomplete" in r.message for r in caplog.records)

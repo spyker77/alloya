@@ -6,10 +6,11 @@
 		href?: string;
 		showText?: boolean;
 		variant?: 'default' | 'hero';
+		current?: boolean;
 		class?: string;
 	}
 
-	let { href, showText = true, variant = 'default', class: className }: Props = $props();
+	let { href, showText = true, variant = 'default', current = false, class: className }: Props = $props();
 </script>
 
 {#if variant === 'hero'}
@@ -32,7 +33,11 @@
 	{/snippet}
 
 	{#if href}
-		<a {href} class={cn('flex flex-col items-center text-center', className)}>
+		<a
+			{href}
+			aria-current={current ? 'page' : undefined}
+			class={cn('flex flex-col items-center text-center', className)}
+		>
 			{@render heroContent()}
 		</a>
 	{:else}
@@ -52,7 +57,7 @@
 	{/snippet}
 
 	{#if href}
-		<a {href} class={cn('flex items-center gap-2.5', className)}>
+		<a {href} aria-current={current ? 'page' : undefined} class={cn('flex items-center gap-2.5', className)}>
 			{@render content()}
 		</a>
 	{:else}

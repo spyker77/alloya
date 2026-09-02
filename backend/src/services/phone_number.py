@@ -42,12 +42,15 @@ from src.services.numbers import (
     AvailableNumber,
     InsufficientBalanceError,
     NumberManagementError,
+    PhoneNumberProvisioningError,
+    PlatformNumberProtectedError,
     RentablePhoneNumberManager,
     RentalAttachSpec,
     RentalCatalog,
     RentalCategory,
     RentalQuote,
     RentalRegion,
+    RentalRegionNotFoundError,
     SipTestResult,
     UnsupportedCountryError,
 )
@@ -281,12 +284,16 @@ class PhoneNumberService:
 
         inbound_id = phone.sip_inbound_trunk_id
         dispatch_id = phone.sip_dispatch_rule_id
-        exists = (
-            bool(inbound_id)
-            and bool(dispatch_id)
-            and await self._sip_trunk_manager.inbound_trunk_exists(inbound_id)
-            and await self._sip_trunk_manager.dispatch_rule_exists(dispatch_id)
-        )
+        try:
+            exists = (
+                bool(inbound_id)
+                and bool(dispatch_id)
+                and await self._sip_trunk_manager.inbound_trunk_exists(inbound_id)
+                and await self._sip_trunk_manager.dispatch_rule_matches(dispatch_id, inbound_id)
+            )
+        except Exception:
+            logger.exception(f"Failed to inspect BYOC SIP configuration for phone {phone.id}")
+            exists = False
         result = SipTestResult(
             succeeded=exists,
             reason=(
@@ -320,6 +327,58 @@ class PhoneNumberService:
         logger.info(f"BYOC SIP re-provisioned: phone={phone.id} status={phone.status}")
         return phone
 
+    async def reconcile_byoc_dispatch_rule(self, phone_number_id: UUID) -> bool:
+        phone = (
+            await self.db.execute(
+                select(PhoneNumber).where(
+                    PhoneNumber.id == phone_number_id,
+                    PhoneNumber.source == PhoneNumberSourceEnum.BYOC_SIP,
+                    PhoneNumber.status == PhoneNumberStatusEnum.ACTIVE,
+                )
+            )
+        ).scalar_one_or_none()
+        if phone is None or not phone.sip_inbound_trunk_id:
+            return False
+
+        inbound_trunk_id = phone.sip_inbound_trunk_id
+        old_rule_id = phone.sip_dispatch_rule_id
+        await self.db.commit()
+        if old_rule_id and await self._sip_trunk_manager.dispatch_rule_matches(old_rule_id, inbound_trunk_id):
+            return False
+
+        phone = (
+            await lock_and_refresh(
+                self.db,
+                select(PhoneNumber).where(
+                    PhoneNumber.id == phone_number_id,
+                    PhoneNumber.source == PhoneNumberSourceEnum.BYOC_SIP,
+                    PhoneNumber.status == PhoneNumberStatusEnum.ACTIVE,
+                ),
+            )
+        ).scalar_one_or_none()
+        if phone is None or phone.sip_inbound_trunk_id != inbound_trunk_id or phone.sip_dispatch_rule_id != old_rule_id:
+            await self.db.commit()
+            return False
+
+        rule_name = f"byoc-dispatch-{phone.id}"
+        if old_rule_id and await self._sip_trunk_manager.update_dispatch_rule(
+            old_rule_id,
+            rule_name,
+            inbound_trunk_id,
+        ):
+            await self.db.commit()
+            logger.info(f"Reconciled BYOC dispatch rule for phone {phone.id} in place: {old_rule_id}")
+            return True
+
+        new_rule_id = await self._sip_trunk_manager.create_dispatch_rule(
+            name=rule_name,
+            inbound_trunk_id=inbound_trunk_id,
+        )
+        phone.sip_dispatch_rule_id = new_rule_id
+        await self.db.commit()
+        logger.info(f"Reconciled BYOC dispatch rule for phone {phone.id}: {old_rule_id} -> {new_rule_id}")
+        return True
+
     async def rotate_sip_password(
         self,
         phone_number_id: UUID,
@@ -339,7 +398,7 @@ class PhoneNumberService:
 
     def pool_rented_phone(self, phone: PhoneNumber) -> None:
         if is_platform_number(phone.phone_number):
-            raise ValueError("platform_number_protected")
+            raise PlatformNumberProtectedError()
         phone.source = PhoneNumberSourceEnum.PROVIDER_RENTED  # pool inventory is uniform, whatever the row's past life
         set_phone_status(phone, PhoneNumberStatusEnum.POOLED, "номер возвращён в пул")
         phone.pooled_at = utcnow()
@@ -357,10 +416,10 @@ class PhoneNumberService:
             return False
 
         if is_platform_number(phone.phone_number):
-            raise ValueError("platform_number_protected")
+            raise PlatformNumberProtectedError()
 
         if phone.status == PhoneNumberStatusEnum.PROVISIONING and phone.source in BILLABLE_RENTED_SOURCES:
-            raise ValueError("provisioning_in_progress")
+            raise PhoneNumberProvisioningError()
 
         if phone.source == PhoneNumberSourceEnum.PROVIDER_RENTED and phone.sip_provider_resource_id:
             self.pool_rented_phone(phone)
@@ -444,7 +503,7 @@ class PhoneNumberService:
     ) -> RentalQuote:
         regions = await self.list_rental_regions(country_code, category_name)
         if not any(r.region_id == region_id for r in regions):
-            raise ValueError(f"Region {region_id!r} not found in catalog for category {category_name!r}")
+            raise RentalRegionNotFoundError()
         manager = self._resolve_rental_manager(country_code)
         spec = RentalAttachSpec(
             country_code=country_code,
@@ -463,7 +522,7 @@ class PhoneNumberService:
     ) -> list[AvailableNumber]:
         regions = await self.list_rental_regions(country_code, category_name)
         if not any(r.region_id == region_id for r in regions):
-            raise ValueError(f"Region {region_id!r} not found in catalog for category {category_name!r}")
+            raise RentalRegionNotFoundError()
         manager = self._resolve_rental_manager(country_code)
         spec = RentalAttachSpec(country_code=country_code, category_name=category_name, region_id=region_id)
         provider_numbers = await manager.list_available(spec, limit=limit)
@@ -923,6 +982,7 @@ class PhoneNumberService:
                 set_phone_status(phone, PhoneNumberStatusEnum.RELEASED, "номер отключён")
                 phone.released_at = utcnow()
             released_phones.append(phone)
+        await self.db.flush()
         return released_phones
 
     async def release_expired_suspended_phones(self) -> int:

@@ -7,7 +7,6 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from jinja2 import Environment, FileSystemLoader
-from markupsafe import Markup
 
 from src.config import CONFIG
 from src.enums.telephony import CallDirectionEnum, SentimentEnum, SpeakerEnum
@@ -149,9 +148,7 @@ async def send_transcript_email(
             )
 
     for message in formatted_messages:
-        escaped = html_escape(message["raw_content"])
-        message["content"] = Markup(escaped.replace("\n", "<br>"))
-        del message["raw_content"]
+        message["content_lines"] = message.pop("raw_content").split("\n")
 
     formatted_direction = DIRECTION_RU.get(direction, direction)
     formatted_call_date = _format_ru_datetime(call_date, CONFIG.TIMEZONE)

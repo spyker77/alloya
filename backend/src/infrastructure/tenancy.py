@@ -15,6 +15,7 @@ from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.campaign import Campaign
 from src.models.campaign_attestation import CampaignAttestation
+from src.models.compliance_audit_event import ComplianceAuditEvent
 from src.models.conversion_event import ConversionEvent
 from src.models.cost_event import CostEvent
 from src.models.integration import IntegrationConnection
@@ -25,6 +26,7 @@ from src.models.team import Team
 from src.models.webhook import WebhookDelivery, WebhookEndpoint, WebhookEvent
 from src.models.workspace import WorkspaceInvite
 from src.models.workspace_membership import WorkspaceMembership
+from src.models.workspace_membership_event import WorkspaceMembershipEvent
 
 # Every model carrying workspace_id. Declared in full on purpose: a completeness test asserts
 # this equals the set the ORM actually has, so a new tenant table fails until it is placed.
@@ -37,6 +39,7 @@ WORKSPACE_SCOPED = (
     CallSession,
     Campaign,
     CampaignAttestation,
+    ComplianceAuditEvent,
     ConversionEvent,
     CostEvent,
     IntegrationConnection,
@@ -53,6 +56,7 @@ WORKSPACE_SCOPED = (
     WebhookEvent,
     WorkspaceInvite,
     WorkspaceMembership,
+    WorkspaceMembershipEvent,
 )
 
 CROSS_WORKSPACE = "cross_workspace"

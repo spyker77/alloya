@@ -1,21 +1,30 @@
 import { browser } from '$app/environment';
-import { getToken, setToken, SessionExpiredError } from '$lib/api/client';
-import { getMyProfile, login as apiLogin, logout as apiLogout, register as apiRegister } from '$lib/api/generated';
+import { getActiveWorkspaceId, getToken, setToken, SessionExpiredError } from '$lib/api/client';
+import {
+	createWorkspace as apiCreateWorkspace,
+	getMyProfile,
+	joinWorkspace as apiJoinWorkspace,
+	login as apiLogin,
+	logout as apiLogout,
+	register as apiRegister
+} from '$lib/api/generated';
 import type { UserResponse } from '$lib/api/generated';
 import { clearAttribution, getRegistrationAttribution } from '$lib/utils/attribution';
 import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
 
-export type AuthStatus = 'loading' | 'authenticated' | 'anonymous' | 'expired' | 'unreachable';
+export type AuthStatus = 'loading' | 'authenticated' | 'onboarding' | 'anonymous' | 'expired' | 'unreachable';
 
 interface AuthState {
 	user: UserResponse | null;
 	status: AuthStatus;
+	activeWorkspaceId: string | null;
 }
 
 // Module-level state is shared across SSR requests — keep mutators client-only or `browser`-guarded.
 const state = $state<AuthState>({
 	user: null,
-	status: 'loading'
+	status: 'loading',
+	activeWorkspaceId: null
 });
 
 const stateView = {
@@ -26,7 +35,13 @@ const stateView = {
 		return state.status;
 	},
 	get isAuthenticated() {
+		return state.status === 'authenticated' || state.status === 'onboarding';
+	},
+	get hasWorkspace() {
 		return state.status === 'authenticated';
+	},
+	get needsWorkspace() {
+		return state.status === 'onboarding';
 	},
 	get isLoading() {
 		return state.status === 'loading';
@@ -39,14 +54,25 @@ const stateView = {
 	}
 };
 
-function setAuthenticated(user: UserResponse) {
+function setAuthenticated(user: UserResponse, activeWorkspaceId: string | null = getActiveWorkspaceId()) {
 	state.user = user;
-	state.status = 'authenticated';
+	state.activeWorkspaceId = activeWorkspaceId;
+	if (activeWorkspaceId === null) {
+		state.status = 'onboarding';
+		return;
+	}
+	if (user.memberships.some((membership) => membership.workspace.id === activeWorkspaceId)) {
+		state.status = 'authenticated';
+		return;
+	}
+	setToken(null);
+	clearUser('expired');
 }
 
 function clearUser(status: AuthStatus) {
 	state.user = null;
 	state.status = status;
+	state.activeWorkspaceId = null;
 }
 
 async function init() {
@@ -59,7 +85,7 @@ async function init() {
 	}
 
 	try {
-		setAuthenticated(await getMyProfile({ throwOnError: true }));
+		setAuthenticated(await getMyProfile({ throwOnError: true }), getActiveWorkspaceId(token));
 	} catch (err) {
 		if (err instanceof SessionExpiredError) {
 			expire();
@@ -71,7 +97,7 @@ async function init() {
 
 async function refreshUser() {
 	if (!browser || !state.user) return;
-	state.user = await getMyProfile({ throwOnError: true });
+	setAuthenticated(await getMyProfile({ throwOnError: true }));
 }
 
 async function retryInit() {
@@ -87,7 +113,7 @@ function expire() {
 async function login(email: string, password: string) {
 	const response = await apiLogin({ body: { email, password }, throwOnError: true });
 	setToken(response.access_token);
-	setAuthenticated(response.user);
+	setAuthenticated(response.user, response.active_workspace_id);
 }
 
 type RegisterInput = {
@@ -122,7 +148,19 @@ async function register(input: RegisterInput) {
 	clearAttribution(); // consumed — a future second workspace shouldn't inherit this ad click
 	reachGoal(MetrikaGoal.Registration);
 	setToken(response.access_token);
-	setAuthenticated(response.user);
+	setAuthenticated(response.user, response.active_workspace_id);
+}
+
+async function joinWorkspace(code: string) {
+	const response = await apiJoinWorkspace({ body: { code }, throwOnError: true });
+	setToken(response.access_token);
+	setAuthenticated(response.user, response.active_workspace_id);
+}
+
+async function createWorkspace(name: string) {
+	const response = await apiCreateWorkspace({ body: { name }, throwOnError: true });
+	setToken(response.access_token);
+	setAuthenticated(response.user, response.active_workspace_id);
 }
 
 async function logout() {
@@ -137,7 +175,7 @@ async function logout() {
 }
 
 function setUser(user: UserResponse) {
-	state.user = user;
+	setAuthenticated(user);
 }
 
 function getUser(): UserResponse | null {
@@ -145,7 +183,7 @@ function getUser(): UserResponse | null {
 }
 
 function activeMembership() {
-	return state.user?.memberships?.[0] ?? null;
+	return state.user?.memberships.find((membership) => membership.workspace.id === state.activeWorkspaceId) ?? null;
 }
 
 export const auth = {
@@ -153,7 +191,7 @@ export const auth = {
 		return stateView;
 	},
 	get activeWorkspaceId() {
-		return activeMembership()?.workspace.id ?? null;
+		return state.activeWorkspaceId;
 	},
 	get activeRole() {
 		return activeMembership()?.role ?? null;
@@ -163,6 +201,8 @@ export const auth = {
 	expire,
 	login,
 	register,
+	joinWorkspace,
+	createWorkspace,
 	logout,
 	setUser,
 	getUser,

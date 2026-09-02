@@ -16,6 +16,7 @@ from src.config import CONFIG
 from src.handlers.call_helpers.audio_denoise import build_noise_suppressor
 from src.handlers.call_helpers.caller_vad import APM_CHUNK_MS, CallerVad, VadEvent
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, ulaw2lin
+from src.handlers.call_helpers.telephony.livekit_backend import livekit_backend_url
 from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
 from src.utils.webhook_signing import SIGNATURE_HEADER, TIMESTAMP_HEADER, compute_signature
 
@@ -113,7 +114,7 @@ async def fetch_media_stream(caller: str, called: str, session_id: str) -> tuple
     body, headers = build_inbound_request(caller, called, session_id)
     async with httpx2.AsyncClient(timeout=10.0) as client:
         resp = await client.post(
-            f"{CONFIG.PUBLIC_BASE_URL.rstrip('/')}/api/webhook/call/attach",
+            livekit_backend_url(CONFIG.LIVEKIT_BACKEND_BASE_URL, "/api/webhook/call/attach"),
             content=body,
             headers=headers,
         )
@@ -133,7 +134,7 @@ async def report_disposition(call_id: str, disconnect_reason: int) -> None:
         async with httpx2.AsyncClient(timeout=10.0) as client:
             (
                 await client.post(
-                    f"{CONFIG.PUBLIC_BASE_URL.rstrip('/')}/api/webhook/call/disposition",
+                    livekit_backend_url(CONFIG.LIVEKIT_BACKEND_BASE_URL, "/api/webhook/call/disposition"),
                     content=body,
                     headers=headers,
                 )
@@ -291,6 +292,7 @@ async def run_bridge(
         await ws.send(orjson.dumps(start_event(room_name)).decode())
         marks: asyncio.Queue[str] = asyncio.Queue()
         playout: asyncio.Queue[bytes | str] = asyncio.Queue()
+        outbound_dtmf: asyncio.Queue[str] = asyncio.Queue(maxsize=64)
         stream = rtc.AudioStream(track, sample_rate=SAMPLE_RATE, num_channels=1, frame_size_ms=FRAME_MS)
         await stack.enter_async_context(contextlib.aclosing(stream))
         suppressor = build_noise_suppressor()
@@ -332,15 +334,18 @@ async def run_bridge(
                         source.clear_queue()
                         while not marks.empty():
                             marks.get_nowait()
+                    case "reset_vad":
+                        caller_vad.reset()
                     case "mark":
                         playout.put_nowait(mark_name(msg))
                     case "send_dtmf":
                         for digit in msg.get("digits", ""):
-                            code = DTMF_CODES.get(digit)
-                            if code is None:
-                                continue
-                            await room.local_participant.publish_dtmf(code=code, digit=digit)
-                            await asyncio.sleep(DTMF_INTERTONE_GAP_S)
+                            if digit in DTMF_CODES:
+                                try:
+                                    outbound_dtmf.put_nowait(digit)
+                                except asyncio.QueueFull:
+                                    logger.warning(f"dropping excess outbound DTMF in '{room_name}'")
+                                    break
 
         async def room_playout() -> None:
             while True:
@@ -361,6 +366,12 @@ async def run_bridge(
                 digit = await dtmf.get()
                 await ws.send(orjson.dumps({"event": "dtmf", "digit": digit}).decode())
 
+        async def publish_dtmf() -> None:
+            while True:
+                digit = await outbound_dtmf.get()
+                await room.local_participant.publish_dtmf(code=DTMF_CODES[digit], digit=digit)
+                await asyncio.sleep(DTMF_INTERTONE_GAP_S)
+
         workers = [
             asyncio.create_task(c)
             for c in (
@@ -370,6 +381,7 @@ async def run_bridge(
                 room_playout(),
                 echo_marks(),
                 forward_dtmf(),
+                publish_dtmf(),
             )
         ]
         hangup = asyncio.create_task(conversation_over.wait())

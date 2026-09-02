@@ -34,12 +34,14 @@ class LoginRequest(BaseModel):
 class LoginResponse(BaseModel):
     access_token: str
     token_type: Literal["bearer"] = "bearer"
+    active_workspace_id: UUID | None
     user: UserResponse
 
 
 class RefreshResponse(BaseModel):
     access_token: str
     token_type: Literal["bearer"] = "bearer"
+    active_workspace_id: UUID | None
 
 
 class VerifyEmailRequest(BaseModel):

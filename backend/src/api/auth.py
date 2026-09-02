@@ -2,7 +2,7 @@ import logging
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 
-from src.dependencies import JwtUser, UserSvc, WorkspaceSvc
+from src.dependencies import IdentityUser, JwtUser, UserSvc, WorkspaceSvc
 from src.infrastructure.rate_limiter import RateLimiter
 from src.schemas.auth import (
     ChangePasswordRequest,
@@ -25,12 +25,11 @@ from src.security.disposable_email import is_disposable_email
 from src.security.jwt import (
     REFRESH_COOKIE_NAME,
     clear_refresh_cookie,
-    create_access_token,
-    create_refresh_token,
     decode_refresh_token,
-    set_refresh_cookie,
 )
-from src.security.login import start_login
+from src.security.login import resume_login, start_login
+from src.security.session import rotate_user_session
+from src.services.user import InvalidWorkspaceInvite
 from src.taskiq.tasks.email import send_password_reset_email_task, send_verification_email_task
 
 logger = logging.getLogger(__name__)
@@ -71,15 +70,21 @@ async def register(
         # Generic message to prevent user enumeration (don't reveal that the email is taken).
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Регистрацию не удалось завершить")
 
-    user = await user_service.create_user(
-        email=data.email,
-        password=data.password,
-        name=data.name,
-        invite_code=data.invite_code,
-        marketing_consent=data.marketing_consent,
-        referral_code=data.referral_code,
-        attribution=data.attribution,
-    )
+    try:
+        user = await user_service.create_user(
+            email=data.email,
+            password=data.password,
+            name=data.name,
+            invite_code=data.invite_code,
+            marketing_consent=data.marketing_consent,
+            referral_code=data.referral_code,
+            attribution=data.attribution,
+        )
+    except InvalidWorkspaceInvite as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Приглашение недействительно, просрочено или уже использовано",
+        ) from exc
     logger.info(f"Registered new user {user.id}")
 
     try:
@@ -91,11 +96,13 @@ async def register(
         logger.warning(f"Could not enqueue verification email for user {user.id}", exc_info=True)
 
     login_result = await start_login(user, workspace_service)
-    access_token = create_access_token(login_result.user.id, login_result.active_workspace_id)
-    refresh_token = create_refresh_token(login_result.user.id, login_result.user.token_version)
-    set_refresh_cookie(response, refresh_token)
+    access_token = rotate_user_session(response, login_result.user, login_result.active_workspace_id)
 
-    return LoginResponse(access_token=access_token, user=login_result.user)
+    return LoginResponse(
+        access_token=access_token,
+        active_workspace_id=login_result.active_workspace_id,
+        user=login_result.user,
+    )
 
 
 @router.post("/login")
@@ -106,21 +113,23 @@ async def login(
     workspace_service: WorkspaceSvc,
 ) -> LoginResponse:
     """
-    Аутентифицирует пользователя по email и паролю. Возвращает короткоживущий
+    Аутентифицирует пользователя по адресу почты и паролю. Возвращает короткоживущий
     `access_token` и устанавливает HttpOnly-cookie с refresh-токеном.
     """
     user = await user_service.authenticate_user(data.email, data.password)
 
     if not user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Неверный email или пароль")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Неверная почта или пароль")
 
     login_result = await start_login(user, workspace_service)
-    access_token = create_access_token(login_result.user.id, login_result.active_workspace_id)
-    refresh_token = create_refresh_token(login_result.user.id, login_result.user.token_version)
-    set_refresh_cookie(response, refresh_token)
+    access_token = rotate_user_session(response, login_result.user, login_result.active_workspace_id)
     logger.info(f"User {user.id} logged in")
 
-    return LoginResponse(access_token=access_token, user=login_result.user)
+    return LoginResponse(
+        access_token=access_token,
+        active_workspace_id=login_result.active_workspace_id,
+        user=login_result.user,
+    )
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -162,12 +171,11 @@ async def refresh(
         clear_refresh_cookie(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Токен был отозван")
 
-    login_result = await start_login(user, workspace_service)
-    new_access_token = create_access_token(login_result.user.id, login_result.active_workspace_id)
-    new_refresh_token = create_refresh_token(login_result.user.id, login_result.user.token_version)
-    set_refresh_cookie(response, new_refresh_token)
+    preferred_workspace_id = result.active_workspace_id if result.scope is not None else None
+    login_result = await resume_login(user, workspace_service, preferred_workspace_id)
+    new_access_token = rotate_user_session(response, login_result.user, login_result.active_workspace_id)
 
-    return RefreshResponse(access_token=new_access_token)
+    return RefreshResponse(access_token=new_access_token, active_workspace_id=login_result.active_workspace_id)
 
 
 @router.post("/switch-workspace")
@@ -182,16 +190,18 @@ async def switch_workspace(
     Доступно только пространствам, участником которых является пользователь.
     """
     login_result = await start_login(user, workspace_service, workspace_id=data.workspace_id)
-    access_token = create_access_token(login_result.user.id, login_result.active_workspace_id)
-    refresh_token = create_refresh_token(login_result.user.id, login_result.user.token_version)
-    set_refresh_cookie(response, refresh_token)
+    access_token = rotate_user_session(response, login_result.user, login_result.active_workspace_id)
     logger.info(f"User {user.id} switched to workspace {login_result.active_workspace_id}")
 
-    return LoginResponse(access_token=access_token, user=login_result.user)
+    return LoginResponse(
+        access_token=access_token,
+        active_workspace_id=login_result.active_workspace_id,
+        user=login_result.user,
+    )
 
 
 @router.post("/password/change", status_code=status.HTTP_204_NO_CONTENT)
-async def change_password(data: ChangePasswordRequest, current_user: JwtUser, user_service: UserSvc) -> None:
+async def change_password(data: ChangePasswordRequest, current_user: IdentityUser, user_service: UserSvc) -> None:
     """
     Меняет пароль текущего пользователя. Требует ввода текущего пароля и
     инвалидирует все ранее выданные refresh-токены.
@@ -217,7 +227,7 @@ async def preview_verification(data: VerifyEmailRequest, user_service: UserSvc) 
     if email is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Ссылка недействительна или устарела. Запросите новую.",
+            detail="Ссылка недействительна или устарела. Запросите новую",
         )
     return VerifyEmailPreviewResponse(email=email)
 
@@ -232,7 +242,7 @@ async def verify_email(data: VerifyEmailRequest, user_service: UserSvc) -> Resen
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Ссылка недействительна или устарела. Запросите новую.",
+            detail="Ссылка недействительна или устарела. Запросите новую",
         )
     return ResendVerificationResponse(message="Почта подтверждена.")
 
@@ -264,8 +274,8 @@ async def resend_verification(data: ResendVerificationRequest, user_service: Use
 @router.post("/password/forgot")
 async def forgot_password(data: ForgotPasswordRequest, user_service: UserSvc) -> ForgotPasswordResponse:
     """
-    Отправляет письмо со ссылкой для сброса пароля. Ответ одинаковый для
-    существующих и несуществующих email — защита от перебора пользователей.
+    Отправляет письмо для сброса пароля. Ответ не раскрывает, существует ли
+    учётная запись с такой почтой.
     """
     try:
         allowed, _ = await RateLimiter.acquire(
@@ -286,7 +296,7 @@ async def forgot_password(data: ForgotPasswordRequest, user_service: UserSvc) ->
                 logger.warning("Could not enqueue password reset email", exc_info=True)
 
     return ForgotPasswordResponse(
-        message="Если аккаунт с таким email существует, мы отправили ссылку для сброса пароля."
+        message="Если аккаунт с такой почтой существует, мы отправили ссылку для сброса пароля"
     )
 
 
@@ -300,7 +310,7 @@ async def reset_password(data: ResetPasswordRequest, user_service: UserSvc) -> R
     if not success:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Недействительная или просроченная ссылка. Запросите новую.",
+            detail="Недействительная или просроченная ссылка. Запросите новую",
         )
 
     return ResetPasswordResponse(message="Пароль успешно сброшен.")

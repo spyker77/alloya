@@ -1,7 +1,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 
-from src.enums.telephony import CallStatusEnum
+from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum
 from src.handlers.shutdown import ShutdownManager
 from src.services.call_session import HANDLER_ID
 
@@ -16,11 +16,25 @@ async def test_a_draining_pod_only_counts_the_calls_it_is_actually_serving(
     number = await create_phone_number()
     mine = await create_call(status=CallStatusEnum.PROCESSING)
     theirs = await create_call(status=CallStatusEnum.PROCESSING)
+    handed_off = await create_call(status=CallStatusEnum.PROCESSING)
     await create_call_session(
         call_id=mine.id, phone_number_id=number.id, workspace_id=test_user.workspace_id, handler_id=HANDLER_ID
     )
     await create_call_session(
         call_id=theirs.id,
+        phone_number_id=number.id,
+        workspace_id=test_user.workspace_id,
+        handler_id="999@some-other-pod",
+    )
+    await create_call_session(
+        call_id=handed_off.id,
+        phone_number_id=number.id,
+        workspace_id=test_user.workspace_id,
+        handler_id=HANDLER_ID,
+        status=CallSessionStatusEnum.ENDED,
+    )
+    await create_call_session(
+        call_id=handed_off.id,
         phone_number_id=number.id,
         workspace_id=test_user.workspace_id,
         handler_id="999@some-other-pod",
@@ -36,7 +50,7 @@ async def test_a_draining_pod_only_counts_the_calls_it_is_actually_serving(
 
     manager = ShutdownManager(asyncio.Event(), _maker)
 
-    assert await manager._count_active_calls() == 2
+    assert await manager._count_active_calls() == 1
     assert untracked.id is not None
 
 

@@ -12,6 +12,7 @@ from sqlalchemy.orm import joinedload, selectinload
 from src.enums.billing import (
     BalanceReasonEnum,
     BillingIntervalEnum,
+    EntitlementHoldReasonEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
@@ -32,10 +33,12 @@ from src.models.balance_entry import BalanceEntry
 from src.models.billing import Invoice, Payment, Subscription
 from src.services.billing import resolve_entitlement
 from src.services.payment import PaymentService
+from src.services.payment_errors import RenewalPaymentPending
 from src.services.payment_reconciler import PaymentReconciler, mark_payment_failed
 from src.services.renewal_settlement import settle_renewal_payment
 from src.services.subscription_cancel import cancel_subscription
 from src.services.subscription_renewal import process_subscription_renewal
+from src.services.subscription_state import RETRY_DELAYS_DAYS
 from src.taskiq.tasks.notification import dispatch_notification_task
 from src.utils.time_utils import utcnow
 
@@ -140,8 +143,11 @@ async def test_card_renewal_charges_the_token_and_advances_the_period(
     assert charge_call["amount"] == test_billing_plan.monthly_price - 500_000
     assert charge_call["account_id"] == str(test_user.workspace_id)
 
-    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
-    await db_session.refresh(refreshed)
+    refreshed = (
+        await db_session.execute(
+            select(Subscription).options(selectinload(Subscription.plan)).where(Subscription.id == sub.id)
+        )
+    ).scalar_one()
     assert refreshed.status == SubscriptionStatusEnum.ACTIVE
     assert refreshed.current_period_start == period_end
     assert refreshed.cycle_debit_minor == 0
@@ -360,10 +366,19 @@ async def test_an_unknown_charge_outcome_never_duns_and_leaves_the_payment_for_t
     assert result["reason"] == "charge_outcome_unknown"
     mock_kiq.assert_not_awaited()
 
-    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
-    await db_session.refresh(refreshed)
+    refreshed = (
+        await db_session.execute(
+            select(Subscription).options(selectinload(Subscription.plan)).where(Subscription.id == sub.id)
+        )
+    ).scalar_one()
     assert refreshed.status == SubscriptionStatusEnum.ACTIVE
     assert refreshed.dunning_attempts == 0
+    assert refreshed.entitlement_hold_reason == EntitlementHoldReasonEnum.CHARGE_OUTCOME_UNKNOWN
+    assert refreshed.entitlement_hold_until is not None
+
+    entitlement = await resolve_entitlement(refreshed)
+    assert entitlement.admits is True
+    assert entitlement.included_seconds_remaining > 0
 
     payment = (await db_session.execute(select(Payment).where(Payment.subscription_id == sub.id))).scalar_one()
     assert payment.status == PaymentStatusEnum.PENDING
@@ -738,7 +753,7 @@ async def test_a_plan_change_is_refused_while_a_renewal_payment_is_in_flight(
     )
     await db_session.commit()
 
-    with pytest.raises(ValueError, match="продление"):
+    with pytest.raises(RenewalPaymentPending):
         await PaymentService(db_session).change_plan(test_user.workspace_id, other.id, BillingIntervalEnum.MONTHLY)
 
 
@@ -1324,7 +1339,9 @@ async def test_suspension_never_lands_within_three_days_of_the_debt_notice(db_se
 
     declined = _charging_provider(ChargeResult(outcome=ChargeOutcome.DECLINED, error="nope"))
     first_notice_at, blocked_at = None, None
-    for day in range(16):
+    # Include the exhaustion pass after every scheduled retry; deriving the
+    # horizon keeps this legal-floor test aligned when the ladder is tuned.
+    for day in range(sum(RETRY_DELAYS_DAYS) + 2):
         at = period_end - timedelta(days=1) + timedelta(days=day)
         with time_machine.travel(at, tick=False):
             fresh, _ = await _entitlement_for(db_session, sub.id)

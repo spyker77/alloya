@@ -1,7 +1,7 @@
 import logging
 from datetime import datetime, timedelta
 
-from src.enums.billing import SubscriptionStatusEnum
+from src.enums.billing import EntitlementHoldReasonEnum, SubscriptionStatusEnum
 from src.models.billing import Subscription
 from src.utils.time_utils import utcnow
 
@@ -48,10 +48,21 @@ def transition(subscription: Subscription, to_status: SubscriptionStatusEnum, re
 
 
 RETRY_DELAYS_DAYS = [1, 3, 5, 7]
+UNRESOLVED_CHARGE_HOLD = timedelta(days=7)
 
 
 def hold_until(subscription: Subscription, when: datetime | None) -> None:
     subscription.next_retry_at = when
+
+
+def hold_entitlement(subscription: Subscription, until: datetime, reason: EntitlementHoldReasonEnum) -> None:
+    subscription.entitlement_hold_until = until
+    subscription.entitlement_hold_reason = reason
+
+
+def clear_entitlement_hold(subscription: Subscription) -> None:
+    subscription.entitlement_hold_until = None
+    subscription.entitlement_hold_reason = None
 
 
 def schedule_dunning_retry(subscription: Subscription) -> bool:
@@ -66,6 +77,15 @@ def note_unpaid_invoice(subscription: Subscription, grace: timedelta) -> None:
     subscription.dunning_attempts += 1
     subscription.retry_count = 0
     hold_until(subscription, utcnow() + grace)
+
+
+def schedule_wire_invoice_retry(subscription: Subscription) -> bool:
+    # Legacy invoices may not have incremented dunning_attempts.
+    attempt = max(1, subscription.dunning_attempts)
+    if attempt >= len(RETRY_DELAYS_DAYS):
+        return False
+    hold_until(subscription, utcnow() + timedelta(days=RETRY_DELAYS_DAYS[attempt - 1]))
+    return True
 
 
 def schedule_provider_retry(subscription: Subscription) -> bool:

@@ -6,6 +6,7 @@ from sqlalchemy import select
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum, PhoneUnavailableReasonEnum
 from src.models.phone_number import PhoneNumber
 from src.schemas.phone_number import PhoneCapabilities, PhoneNumberUpdate
+from src.services.numbers import PlatformNumberProtectedError
 from src.services.phone_number import PhoneNumberService, is_platform_number
 
 
@@ -204,7 +205,7 @@ async def test_delete_phone_number_refuses_platform_number(db_session, create_ph
         country_code="RU",
     )
 
-    with pytest.raises(ValueError, match="platform_number_protected"):
+    with pytest.raises(PlatformNumberProtectedError):
         await phone_number_service.delete_phone_number(phone.id, test_user.workspace_id)
 
     await db_session.refresh(phone)

@@ -269,7 +269,7 @@ async def test_rent_404_when_region_not_in_catalog(
     response = await test_client.post("/phone-numbers/rental", json=_rental_payload(), headers=auth_headers)
 
     assert response.status_code == 404
-    assert "not found" in response.json()["error"]["message"].lower()
+    assert response.json()["error"]["message"] == "Выбранный регион не найден в каталоге"
 
 
 @pytest.mark.parametrize(

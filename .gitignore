@@ -51,6 +51,7 @@ compose.observability.yml
 *.db
 
 # Backend output
+/output/
 backend/output/
 
 # A native dependency drops this session marker into the CWD during the EOU detector tests.

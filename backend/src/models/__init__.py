@@ -7,6 +7,7 @@ from .call import Call
 from .call_session import CallSession
 from .campaign import Campaign
 from .campaign_attestation import CampaignAttestation
+from .compliance_audit_event import ComplianceAuditEvent
 from .consent import Consent
 from .conversion_event import ConversionEvent
 from .cost_event import CostEvent
@@ -22,6 +23,7 @@ from .user_notification_channel import UserNotificationChannel
 from .webhook import WebhookDelivery, WebhookEndpoint, WebhookEvent
 from .workspace import Workspace, WorkspaceInvite
 from .workspace_membership import WorkspaceMembership
+from .workspace_membership_event import WorkspaceMembershipEvent
 
 __all__ = [
     "APIKey",
@@ -33,6 +35,7 @@ __all__ = [
     "CallSession",
     "Campaign",
     "CampaignAttestation",
+    "ComplianceAuditEvent",
     "Consent",
     "ConversionEvent",
     "CostEvent",
@@ -56,4 +59,5 @@ __all__ = [
     "Workspace",
     "WorkspaceInvite",
     "WorkspaceMembership",
+    "WorkspaceMembershipEvent",
 ]

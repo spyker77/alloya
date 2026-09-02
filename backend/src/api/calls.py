@@ -138,9 +138,9 @@ async def queue_dial_request(dial_request: DialRequest, ws: VerifiedMember, db: 
     except DestinationBlocked as e:
         logger.warning(f"dial_destination_blocked reason={e.reason}")
         detail = (
-            f"Звонки доступны только на номера с {allowed_country_codes_phrase()}."
+            f"Звонки доступны только на номера с {allowed_country_codes_phrase()}"
             if e.reason == "country"
-            else "Звонки на этот номер не поддерживаются."
+            else "Звонки на этот номер не поддерживаются"
         )
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail) from e
     except AssistantNotFound as e:
@@ -157,13 +157,13 @@ async def queue_dial_request(dial_request: DialRequest, ws: VerifiedMember, db: 
     except NoPhoneNumber as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="В рабочем пространстве нет подключённых номеров. Добавьте номер телефона.",
+            detail="В рабочем пространстве нет подключённых номеров. Добавьте номер телефона",
         ) from e
     except Exception as e:
         logger.exception("Error queuing dial request")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Не удалось поставить звонок в очередь. Попробуйте снова.",
+            detail="Не удалось поставить звонок в очередь. Попробуйте снова",
         ) from e
 
     return DialResponse(
@@ -186,8 +186,8 @@ async def queue_test_call(request: DialRequest, ws: VerifiedJwtMember, call_serv
 
     _reject_blocked_destination(
         request.called_number,
-        country_detail=f"Звонки доступны только на номера с {allowed_country_codes_phrase()}.",
-        premium_detail="Звонки на этот номер не поддерживаются.",
+        country_detail=f"Звонки доступны только на номера с {allowed_country_codes_phrase()}",
+        premium_detail="Звонки на этот номер не поддерживаются",
         log_event="test_call_destination_blocked",
     )
 
@@ -225,7 +225,7 @@ async def queue_test_call(request: DialRequest, ws: VerifiedJwtMember, call_serv
         logger.exception("Error queuing test call")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Не удалось поставить тестовый звонок в очередь. Попробуйте снова.",
+            detail="Не удалось поставить тестовый звонок в очередь. Попробуйте снова",
         ) from e
 
 
@@ -243,8 +243,8 @@ async def queue_demo_call(
 
     _reject_blocked_destination(
         request_body.phone_number,
-        country_detail=f"Демо доступно только для номеров с {allowed_country_codes_phrase()}.",
-        premium_detail="Этот номер не поддерживается для демо.",
+        country_detail=f"Демо доступно только для номеров с {allowed_country_codes_phrase()}",
+        premium_detail="Этот номер не поддерживается для демо",
         log_event="demo_call_destination_blocked",
     )
 
@@ -259,7 +259,7 @@ async def queue_demo_call(
         logger.warning(f"Demo call refused: {quota} for this number")
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="На сегодня лимит демо-звонков на этот номер исчерпан. Зарегистрируйтесь — или попробуйте завтра.",
+            detail="На сегодня лимит демо-звонков на этот номер исчерпан. Зарегистрируйтесь — или попробуйте завтра",
         )
 
     assistant_config = await call_service.load_assistant_config(demo_info.assistant_id, demo_info.workspace_id)
@@ -302,7 +302,7 @@ async def queue_demo_call(
         logger.exception("Error queuing demo call")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Не удалось инициировать демо-звонок. Попробуйте снова.",
+            detail="Не удалось инициировать демо-звонок. Попробуйте снова",
         ) from e
 
 
@@ -367,7 +367,9 @@ async def hangup_call(call_id: UUID, ws: WorkspaceMember, call_service: CallSvc)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Звонок не в процессе")
 
     if not call.call_sid:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Call SID недоступен для завершения")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Идентификатор звонка недоступен для завершения"
+        )
 
     return await call_service.hangup_call(call)
 
@@ -384,7 +386,8 @@ async def cancel_call(call_id: UUID, ws: WorkspaceMember, call_service: CallSvc)
     if call.status not in cancellable_statuses:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Нельзя отменить звонок в статусе «{call.status}». Отменить можно только запланированные или ожидающие звонки.",
+            detail="Звонок в текущем статусе нельзя отменить. Отменить можно только запланированный или ожидающий "
+            "звонок",
         )
 
     return await call_service.cancel_call(call)
@@ -410,7 +413,7 @@ async def send_whisper(
     if call.status != CallStatusEnum.PROCESSING:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Whisper доступен только для активных звонков",
+            detail="Подсказка доступна только для активных звонков",
         )
 
     await publish_whisper(call_id, body.text)

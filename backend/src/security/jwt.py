@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import timedelta
+from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
@@ -16,7 +17,7 @@ ACCESS_TOKEN_TTL = timedelta(minutes=15)
 REFRESH_TOKEN_TTL = timedelta(days=7)
 RESET_TOKEN_TTL = timedelta(minutes=30)
 VERIFY_TOKEN_TTL = timedelta(hours=48)
-DEMO_TOKEN_TTL = timedelta(minutes=5)
+DEMO_TOKEN_TTL = timedelta(minutes=20)
 STREAM_TOKEN_TTL = timedelta(minutes=10)
 
 REFRESH_COOKIE_NAME = "refresh_token"
@@ -28,6 +29,11 @@ security = HTTPBearer(auto_error=False)
 
 class WrongTokenType(jwt.InvalidTokenError):
     pass
+
+
+class SessionScope(StrEnum):
+    WORKSPACE = "workspace"
+    IDENTITY = "identity"
 
 
 def issue(token_type: TokenTypeEnum, subject: UUID, ttl: timedelta, claims: dict[str, Any]) -> str:
@@ -66,13 +72,26 @@ def subject_of(claims: dict[str, Any]) -> UUID | None:
 @dataclass(frozen=True)
 class AccessTokenClaims:
     user_id: UUID
-    active_workspace_id: UUID
+    active_workspace_id: UUID | None
+    scope: SessionScope
+
+    @property
+    def is_identity_only(self) -> bool:
+        return self.scope is SessionScope.IDENTITY
 
 
 @dataclass(frozen=True)
 class VersionedTokenClaims:
     user_id: UUID
     token_version: int
+
+
+@dataclass(frozen=True)
+class RefreshTokenClaims:
+    user_id: UUID
+    token_version: int
+    active_workspace_id: UUID | None
+    scope: SessionScope | None
 
 
 @dataclass(frozen=True)
@@ -83,10 +102,25 @@ class VerifyTokenClaims:
 
 def access_claims(claims: dict[str, Any]) -> AccessTokenClaims | None:
     user_id = subject_of(claims)
-    active_workspace_id = as_uuid(claims.get("active_workspace_id"))
-    if user_id is None or active_workspace_id is None:
+    raw_active_workspace_id = claims.get("active_workspace_id")
+    active_workspace_id = as_uuid(raw_active_workspace_id)
+    if raw_active_workspace_id is not None and active_workspace_id is None:
         return None
-    return AccessTokenClaims(user_id=user_id, active_workspace_id=active_workspace_id)
+    raw_scope = claims.get("scope")
+    if raw_scope is None and active_workspace_id is not None:
+        scope = SessionScope.WORKSPACE  # access tokens issued before scoped sessions
+    else:
+        try:
+            scope = SessionScope(raw_scope)
+        except TypeError, ValueError:
+            return None
+    if user_id is None:
+        return None
+    if scope is SessionScope.WORKSPACE and active_workspace_id is None:
+        return None
+    if scope is SessionScope.IDENTITY and active_workspace_id is not None:
+        return None
+    return AccessTokenClaims(user_id=user_id, active_workspace_id=active_workspace_id, scope=scope)
 
 
 def versioned_claims(claims: dict[str, Any]) -> VersionedTokenClaims | None:
@@ -97,9 +131,43 @@ def versioned_claims(claims: dict[str, Any]) -> VersionedTokenClaims | None:
     return VersionedTokenClaims(user_id=user_id, token_version=version)
 
 
-def create_access_token(user_id: UUID, active_workspace_id: UUID, expires_delta: timedelta | None = None) -> str:
+def refresh_claims(claims: dict[str, Any]) -> RefreshTokenClaims | None:
+    versioned = versioned_claims(claims)
+    if versioned is None:
+        return None
+
+    raw_active_workspace_id = claims.get("active_workspace_id")
+    active_workspace_id = as_uuid(raw_active_workspace_id)
+    if raw_active_workspace_id is not None and active_workspace_id is None:
+        return None
+    raw_scope = claims.get("scope")
+    if raw_scope is None:
+        scope = None  # legacy refresh token: choose an available workspace at refresh time
+    else:
+        try:
+            scope = SessionScope(raw_scope)
+        except TypeError, ValueError:
+            return None
+        if scope is SessionScope.WORKSPACE and active_workspace_id is None:
+            return None
+        if scope is SessionScope.IDENTITY and active_workspace_id is not None:
+            return None
+
+    return RefreshTokenClaims(
+        user_id=versioned.user_id,
+        token_version=versioned.token_version,
+        active_workspace_id=active_workspace_id,
+        scope=scope,
+    )
+
+
+def create_access_token(user_id: UUID, active_workspace_id: UUID | None, expires_delta: timedelta | None = None) -> str:
     ttl = expires_delta if expires_delta is not None else ACCESS_TOKEN_TTL
-    return issue(TokenTypeEnum.ACCESS, user_id, ttl, {"active_workspace_id": str(active_workspace_id)})
+    scope = SessionScope.WORKSPACE if active_workspace_id is not None else SessionScope.IDENTITY
+    claims: dict[str, Any] = {"scope": scope}
+    if active_workspace_id is not None:
+        claims["active_workspace_id"] = str(active_workspace_id)
+    return issue(TokenTypeEnum.ACCESS, user_id, ttl, claims)
 
 
 def decode_token(token: str) -> AccessTokenClaims | None:
@@ -107,13 +175,17 @@ def decode_token(token: str) -> AccessTokenClaims | None:
     return access_claims(claims) if claims is not None else None
 
 
-def create_refresh_token(user_id: UUID, token_version: int) -> str:
-    return issue(TokenTypeEnum.REFRESH, user_id, REFRESH_TOKEN_TTL, {"version": token_version})
+def create_refresh_token(user_id: UUID, token_version: int, active_workspace_id: UUID | None) -> str:
+    scope = SessionScope.WORKSPACE if active_workspace_id is not None else SessionScope.IDENTITY
+    claims: dict[str, Any] = {"version": token_version, "scope": scope}
+    if active_workspace_id is not None:
+        claims["active_workspace_id"] = str(active_workspace_id)
+    return issue(TokenTypeEnum.REFRESH, user_id, REFRESH_TOKEN_TTL, claims)
 
 
-def decode_refresh_token(token: str) -> VersionedTokenClaims | None:
+def decode_refresh_token(token: str) -> RefreshTokenClaims | None:
     claims = read(token, TokenTypeEnum.REFRESH)
-    return versioned_claims(claims) if claims is not None else None
+    return refresh_claims(claims) if claims is not None else None
 
 
 def create_reset_token(user_id: UUID, token_version: int) -> str:

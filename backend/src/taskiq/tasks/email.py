@@ -88,7 +88,7 @@ async def send_transcript_email_task(call_id: str, recipients: list[str]) -> dic
             return {"status": "sent", "recipients": recipients}
         else:
             logger.warning(f"Failed to send transcript email for call {job_id}")
-            return {"status": "failed", "message": "Не удалось отправить email"}
+            return {"status": "failed", "message": "Не удалось отправить письмо"}
 
     except Exception as e:
         logger.exception(f"Error sending transcript email for call {job_id}")
@@ -149,7 +149,7 @@ async def send_invoice_request_notification_task(
             logger.info(f"Invoice request notification sent for workspace {workspace_id}")
             return {"status": "sent"}
         logger.warning(f"Failed to send invoice request notification for workspace {workspace_id}")
-        return {"status": "failed", "message": "Не удалось отправить email"}
+        return {"status": "failed", "message": "Не удалось отправить письмо"}
     except Exception as e:
         logger.exception(f"Error sending invoice request notification for workspace {workspace_id}")
         return {"status": "error", "message": str(e)}
@@ -168,7 +168,7 @@ async def send_contact_form_notification_task(sender_name: str, sender_email: st
             logger.info("Contact form submission relayed")
             return {"status": "sent"}
         logger.warning("Failed to relay contact form submission")
-        return {"status": "failed", "message": "Не удалось отправить email"}
+        return {"status": "failed", "message": "Не удалось отправить письмо"}
     except Exception as e:
         logger.exception("Error relaying contact form submission")
         return {"status": "error", "message": str(e)}
@@ -303,7 +303,7 @@ async def send_daily_digest_task(workspace_id: str, to_emails: list[str]) -> dic
             return {"status": "sent", "recipients": to_emails, "call_count": total_calls}
         else:
             logger.warning(f"Failed to send daily digest for workspace {ws_id}")
-            return {"status": "failed", "message": "Не удалось отправить email"}
+            return {"status": "failed", "message": "Не удалось отправить письмо"}
 
     except Exception as e:
         logger.exception(f"Error sending daily digest for workspace {ws_id}")

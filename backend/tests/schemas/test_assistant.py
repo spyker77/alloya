@@ -38,10 +38,8 @@ def test_explicit_compatible_voice_amplua_passes():
 def test_incompatible_voice_amplua_raises():
     with pytest.raises(ValidationError) as exc_info:
         AssistantCreate(**_payload(voice="zahar", amplua="whisper"))
-    msg = str(exc_info.value)
-    assert "whisper" in msg
-    assert "zahar" in msg
-    assert "не поддерживается" in msg
+
+    assert "Выбранное амплуа не поддерживается этим голосом. Выберите другое амплуа" in str(exc_info.value)
 
 
 def test_whisper_only_on_marina():

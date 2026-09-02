@@ -2,6 +2,9 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from src.enums.common import WorkspaceRoleEnum
+from src.enums.telephony import CallStatusEnum
+from src.models.call import Call
+from src.models.user import User
 from src.services.user import UserService
 
 
@@ -132,6 +135,42 @@ async def test_delete_my_account_purges_external_stores(
     mock_yandex_client.vector_stores.delete.assert_any_await("vs-stub")
 
 
+async def test_delete_my_account_keeps_retry_handles_when_storage_fails(
+    test_client,
+    auth_headers,
+    create_call,
+    db_session,
+    test_user,
+    monkeypatch,
+):
+    call = await create_call(with_recording=True)
+    call_id = call.id
+    user_id = test_user.user.id
+    monkeypatch.setattr(
+        "src.services.compliance.delete_file",
+        AsyncMock(side_effect=RuntimeError("provider secret")),
+    )
+
+    response = await test_client.delete("/users/me", headers=auth_headers)
+
+    assert response.status_code == 503
+    assert "provider secret" not in response.text
+    assert await db_session.get(User, user_id) is not None
+    assert await db_session.get(Call, call_id) is not None
+
+
+async def test_delete_my_account_refuses_active_calls(test_client, auth_headers, create_call, db_session, test_user):
+    call = await create_call(status=CallStatusEnum.PROCESSING)
+    call_id = call.id
+    user_id = test_user.user.id
+
+    response = await test_client.delete("/users/me", headers=auth_headers)
+
+    assert response.status_code == 409
+    assert await db_session.get(User, user_id) is not None
+    assert await db_session.get(Call, call_id) is not None
+
+
 async def test_delete_my_account_co_owner(test_client, test_user, member_in_workspace, auth_headers_for):
     await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.OWNER)
 
@@ -155,7 +194,10 @@ async def test_delete_my_account_last_owner_with_members_blocked(
     response = await test_client.delete("/users/me", headers=headers)
 
     assert response.status_code == 409
-    assert "transfer ownership" in response.json()["error"]["message"].lower()
+    assert response.json()["error"]["message"] == (
+        "Нельзя удалить аккаунт, пока вы единственный владелец рабочего пространства с другими участниками. "
+        "Сначала назначьте другого владельца"
+    )
 
 
 async def test_delete_my_account_non_owner(test_client, test_user, member_in_workspace, auth_headers_for):

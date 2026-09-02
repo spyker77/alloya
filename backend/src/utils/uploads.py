@@ -48,7 +48,7 @@ async def read_validated_upload(
     if not verify_signature(content_type, data):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Содержимое файла не соответствует заявленному типу.",
+            detail="Содержимое файла не соответствует заявленному типу",
         )
 
     return data, content_type

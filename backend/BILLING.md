@@ -7,8 +7,9 @@ source of truth — when they drift, fix the code or this doc, not your memory.
 
 Two independent things, often confused:
 
-- **Subscription** — a recurring *fee* (`plan.monthly_price` / `yearly_price`) that unlocks a **bundle of included
-  minutes** for the current period. The fee is **not** money you hold; it buys a minutes entitlement.
+- **Subscription** — a recurring *fee* (`plan.monthly_price` / `yearly_price`) that unlocks a **monthly bundle of
+  included minutes** for the current usage cycle, including on a yearly tariff. The fee is **not** money you hold;
+  it buys a minutes entitlement.
 - **`credit_balance`** — a separate **prepaid wallet** (kopecks) you top up. It pays for **overage** (calls past the
   bundle), **phone-number rentals**, *and* **paid-upgrade proration**, from one shared pool.
 
@@ -52,7 +53,7 @@ A **full** plan refund additionally cancels the subscription and releases its re
 
 | Field | What it is | Source | Watch out |
 |---|---|---|---|
-| `plan.included_minutes` | Free-minute bundle per period. Usage is read from the `cycle_bundle_seconds_used` counter below. | `models/billing.py`, `billing.py` | Lives on the **plan**, not the subscription → a plan swap changes the allowance for the current period. A catalog *price* edit cannot: plan terms are immutable and versioned, so the subscription keeps the row it bought (`plan_catalog.py`). |
+| `plan.included_minutes` | Free-minute bundle per monthly usage cycle. Usage is read from the `cycle_bundle_seconds_used` counter below. | `models/billing.py`, `billing.py` | Lives on the **plan**, not the subscription → a plan swap changes the allowance for the current cycle. A catalog *price* edit cannot: plan terms are immutable and versioned, so the subscription keeps the row it bought (`plan_catalog.py`). |
 | `credit_balance` | Prepaid wallet (kopecks), one shared pool per workspace, DB-guarded `>= 0`. Written **only** via `apply_balance_delta`. | `models/billing.py`, `services/ledger.py` | **Calls, number rentals, and paid upgrades compete for the same money.** No per-purpose split. |
 | `cycle_debit_minor` | Spend **odometer** for the USAGE CYCLE (kopecks spent). Only consumer: the spend cap. Moved by `apply_balance_delta` for `CAPPED_SPEND_REASONS` only. | `models/billing.py`, `services/ledger.py` | Resets when the usage cycle rolls, i.e. **monthly on every interval** — so `spend_cap` is a monthly ceiling whether the customer is billed monthly or yearly. Top-ups, subscription fees and refund clawbacks move the wallet but not the odometer — only usage and rentals count toward the cap. |
 | `cycle_bundle_seconds_used` | Bundle **odometer** for the USAGE CYCLE (seconds of included time consumed). Incremented at settlement by the seconds a call actually drew from the bundle. | `models/billing.py`, `usage_cycle.py` | Belongs to the usage cycle, NOT the billing period — a yearly subscriber refills monthly like everyone else. A plan change REBASES it by the elapsed share of the bundle delta (see Limitations #2). DB-guarded `>= 0`. |
@@ -69,14 +70,16 @@ States: `TRIALING → ACTIVE → PAST_DUE → CANCELLED` (`enums/billing.py`).
 - **TRIALING → ACTIVE** — paying for a tariff. The payment carries a `plan_id`, so the webhook takes the *plan branch*
   (`payment_settlement.py`), which flips the sub in place: `status = ACTIVE`, fresh period, `cycle_debit_minor = 0`. **It does not touch `credit_balance`.** A fresh grant re-anchors `billing_anchor_day` to the day
   paid, so re-subscribing on the 31st bills a full month from the 31st rather than a stub period at full price.
-- **ACTIVE → PAST_DUE** — a renewal charge fails. Card renewals retry on the `[1, 3, 5, 7]`-day ladder
-  (`subscription_renewal.py`); wire renewals get a 14-day grace (`subscription_renewal.py:WIRE_RENEWAL_GRACE_DAYS`). `is_paid_through` allows a 1-day grace
-  past `current_period_end` (`billing.py`).
+- **ACTIVE → PAST_DUE** — a renewal charge fails. Card renewals retry on the `[1, 3, 5, 7]`-day ladder;
+  wire invoices get a 14-day payment window. Each `next_retry_at` is also an explicit promise to keep the
+  bundle available through that point, and a promised window may roll the monthly usage cycle normally.
 - **PAST_DUE → ACTIVE** — a retry succeeds → period advances, odometer resets (`subscription_renewal.py`).
 - **PAST_DUE → CANCELLED** — the DUNNING ladder is exhausted: `dunning_attempts` reaches the schedule length.
   It advances only when the CUSTOMER has not paid — a card decline / `PAYMENT_FAILED` webhook
-  (`subscription_state.py:schedule_dunning_retry`) or a wire invoice issued and aged through its grace
-  (`note_unpaid_invoice`). Our own failures walk a SEPARATE ladder: `schedule_provider_retry` advances
+  (`subscription_state.py:schedule_dunning_retry`) or a wire invoice being issued (`note_unpaid_invoice`).
+  Failing that same wire invoice only schedules the next issuance; it does **not** increment again, so the
+  four-step ladder means four invoices rather than two. Our own failures walk a SEPARATE ladder:
+  `schedule_provider_retry` advances
   `retry_count` when the bank API refused to even issue the invoice, and its exhaustion parks the row PAST_DUE
   for ops — it never cancels, because a T-API outage must not cost a customer their numbers. Both ladders stamp
   `next_retry_at`; without the anchor the row is selected by no sweep at all (the daily one takes ACTIVE only,
@@ -109,13 +112,15 @@ early by the daily due-sweep.
 |---|---|
 | `APPROVED` | settle: advance the period and write the renewal invoice (credit already debited) |
 | `DECLINED` | mark the payment FAILED, refund the reserved credit, walk the `[1,3,5,7]`-day ladder |
-| `UNKNOWN` | leave the payment PENDING and say nothing — the reconciler resolves it |
+| `UNKNOWN` | leave the payment PENDING; preserve the paid bundle under an explicit seven-day entitlement hold while the reconciler resolves it |
 | `UNSUPPORTED` | dun without claiming the card was declined (bePaid has no token charges yet) |
 
 **A timeout is never a decline.** Every attempt mints a fresh `Payment` id, which is also the
 `X-Request-ID` CloudPayments deduplicates on, so treating an unknown outcome as a decline would let the
 next ladder retry charge the card a second time under a new key. UNKNOWN therefore never duns, never
-advances the ladder, and never marks the payment FAILED.
+advances the ladder, and never marks the payment FAILED. `entitlement_hold_until/reason` prevents the
+unresolved customer from falling into wallet-only overage pricing: while the hold is live they retain the
+bundle; if it ever expires unresolved, new calls stop with `billing_blocked_payment_pending` and charge nothing.
 
 **Settlement lives in one primitive.** `services/renewal_settlement.py:settle_renewal_payment` advances the
 period and writes the invoice (the credit was already collected at reservation). Both the renewal task and
@@ -299,18 +304,17 @@ omitted them showed a 70% margin that was never real.
    `can_workspace_rent_phones` (`billing.py`) checks `_spend_cap_exceeded` before a purchase
    (`phone_number.py:542`). Rental *renewals* stay exempt on purpose: blocking one suspends a number the
    customer already owns. An earlier revision of this file said the purchase path ignored the cap; it does not.
-4. **Odometer doesn't reset on PAST_DUE.** `cycle_debit_minor` resets when the usage cycle rolls, which is
-   monthly and independent of subscription status, so a PAST_DUE sub keeps its monthly ceiling and gets a fresh
-   one at the next month boundary — the dunning window (~2 weeks) can straddle a roll. Minor either way, because
-   PAST_DUE auto-cancels.
+4. **PAST_DUE does not freeze the usage cycle.** A retry or unresolved-charge hold is a service promise.
+   While that promise is live, `cycle_debit_minor` and `cycle_bundle_seconds_used` roll on the normal monthly
+   anchor, so a dunning window that crosses the boundary receives the next cycle's bundle and spend ceiling.
+   Without a paid period or explicit promise, an old period never manufactures a refill.
 5. **Oferta §6.7 (3-day suspension floor) — MET, on every path.** The clause: suspend for non-payment
    "не ранее чем через 3 календарных дня" after a debt notice. The floor is measured from the NOTICE, and
    `_walk_retry_ladder` sends `BILLING_PAST_DUE` on the **first** decline while `is_paid_through` is still
    true — so the notice lands days before the status flips. Simulated over the real `[1,3,5,7]` ladder with
-   a declining card and a **zero** wallet (`tests/billing/test_oferta_suspension_floor.py`): notice on day 0,
-   still ACTIVE and calling on days 1-3, suspended on day 4. A funded workspace keeps calling through the
-   whole ladder (~16 days). An earlier revision of this file claimed the zero-balance case was cut at day 0;
-   that measured from the PAST_DUE flip rather than from the notice, and was wrong.
+   a declining card and a **zero** wallet: notice on day 0, then each scheduled retry keeps the bundle live;
+   suspension/cancellation lands only after the complete ladder (about 16 days). The regression derives its
+   horizon from `RETRY_DELAYS_DAYS`, so tuning the ladder cannot silently invalidate the legal-floor check.
 6. **Oferta §1.5 (pro-rata cash refund on terms-change termination) is unimplemented — and so is its
    trigger.** §1.5 promises the unused paid period back *pro rata* to a user who rejects an Oferta change
    and terminates within 30 days of being notified. Nothing in the codebase tracks an Oferta version or an

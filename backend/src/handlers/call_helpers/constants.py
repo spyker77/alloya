@@ -77,7 +77,7 @@ class CallLimits:
 
 @dataclass(frozen=True)
 class ShutdownConstants:
-    DRAIN_TIMEOUT: int = 300  # max wait for calls to drain (5 minutes)
+    DRAIN_TIMEOUT: int = 930  # Maximum call plus 30s finalization grace.
     DRAIN_CHECK_INTERVAL: int = 5  # check active calls every N seconds
 
 
@@ -133,7 +133,7 @@ MANUAL_MIC_BUFFER_FRAMES = 500
 MANUAL_SPEECH_ONSET_MS = 60
 # A missed endpoint re-scores as real silence accumulates: P(complete) converges upward with trailing
 # silence (measured 0.03 -> 0.92 by 700-1000ms on dictation pauses), so most misses resolve on a re-score.
-# The hard cap is CALL_VAD_SILENCE_MS — a miss is then exactly as slow as today's server_vad, never slower.
+# The cap starts at trailing-silence onset, matching server_vad's nominal budget.
 MANUAL_MISSED_ENDPOINT_RESCORE_MS = 300
 # Trailing silence after which we SPECULATIVELY score the turn, before MANUAL_ENDPOINT_SILENCE_MS confirms it.
 # The score is the slowest step on the critical path (measured 86ms in-container, 98% of it session.run), so

@@ -119,6 +119,33 @@ async def test_dead_turn_recovers_at_most_once_per_caller_turn():
     handler.provider_ws.send.assert_not_awaited()
 
 
+async def test_structural_kb_recovery_supersedes_a_generic_quiet_remedy_once():
+    handler = _make_handler()
+    handler._cp_remedy_attempted = True  # the quiet-response clock raced response.done and blind-reprompted
+    handler._cp_caller_turns = 3
+    handler._cp_recover_narrated_search = AsyncMock()
+
+    await handler._maybe_recover_dead_turn(
+        False,
+        False,
+        False,
+        "сколько стоит",
+        TurnVerdictEnum.NARRATED_SEARCH,
+        "",
+    )
+    await handler._maybe_recover_dead_turn(
+        False,
+        False,
+        False,
+        "сколько стоит",
+        TurnVerdictEnum.NARRATED_SEARCH,
+        "",
+    )
+
+    handler._cp_recover_narrated_search.assert_awaited_once_with(handler.provider_ws, "сколько стоит")
+    assert handler._cp_kb_recovery_key == (handler._cp_tool_generation(), 3)
+
+
 TRUNCATED_OUTPUT = [{"content": [{"type": "output_audio", "transcript": "У нас три тарифа. Первый — «Росток» за"}]}]
 
 
@@ -1493,6 +1520,28 @@ async def test_cp_kb_recovery_query_is_empty_not_none_when_the_pending_question_
     handler = _make_handler()
     handler.dispatcher = SimpleNamespace(vector_store_id="vs-1", generation=0)
     handler.state.messages = [MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Секунду, уточню.")]
+    assert handler._cp_kb_recovery_query(attempted_file_search=True) == ""
+
+
+async def test_cp_kb_recovery_query_uses_this_turns_prefetch_after_provider_text_was_committed():
+    handler = _make_handler()
+    handler.dispatcher = SimpleNamespace(vector_store_id="vs-1", generation=0)
+    handler.state.messages = [MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Секунду, уточню.")]
+    handler._cp_response_turn = 4
+    handler._cp_kb_prefetch_turn = 4
+    handler._cp_kb_prefetch_query = "можно использовать свой номер"
+
+    assert handler._cp_kb_recovery_query(attempted_file_search=True) == "можно использовать свой номер"
+
+
+async def test_cp_kb_recovery_query_never_uses_another_turns_prefetch():
+    handler = _make_handler()
+    handler.dispatcher = SimpleNamespace(vector_store_id="vs-1", generation=0)
+    handler.state.messages = [MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Секунду, уточню.")]
+    handler._cp_response_turn = 5
+    handler._cp_kb_prefetch_turn = 4
+    handler._cp_kb_prefetch_query = "старый вопрос"
+
     assert handler._cp_kb_recovery_query(attempted_file_search=True) == ""
 
 

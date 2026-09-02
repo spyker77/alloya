@@ -42,11 +42,8 @@ CUT_OFF_CEILING = 0.15
 BARGE_IN_AFTER_S = 1.2
 GREETING_TIMEOUT = 35.0
 RESPONSE_TIMEOUT = 35.0
-TURN_GRACE = 2.5
-PROBE_GRACE = 7.0
 REPLY_GAP_S = 0.4
 BRIDGE_LINES = frozenset({CALLBACK_FILLER_LINE, *TOOL_FILLER_LINES})
-REPLY_BYTES_PER_SECOND = 48000
 PLAYBACK_SETTLE_S = 0.7
 PLAYBACK_WAIT_CAP_S = 40.0
 SANE_REPLY_MS = 700
@@ -267,6 +264,7 @@ class DepthResult:
     components: list[tuple[str, bool, bool]] = field(default_factory=list)
     hallucinations: list[tuple[int, str, list[str]]] = field(default_factory=list)
     latencies: list[tuple[int, bool, int]] = field(default_factory=list)
+    substantive_latencies: list[tuple[int, bool, int]] = field(default_factory=list)
     delivery: list[tuple[int, str, int, bool]] = field(default_factory=list)
     compensations: dict | None = None
     has_store: bool = False
@@ -281,25 +279,34 @@ async def _wait_for_reply_start(state: dict, timeout: float) -> bool:
     return state["reply_start"] is not None
 
 
-async def _wait_out_playback(state: dict, bytes_before: int) -> None:
+async def _wait_out_playback(state: dict, transcript: list[dict], before: int) -> None:
     cap = time.monotonic() + PLAYBACK_WAIT_CAP_S
-    while True:
-        reply_start = state["reply_start"]
-        if reply_start is None:
-            return
-        heard_s = (state["audio_bytes"] - bytes_before) / REPLY_BYTES_PER_SECOND
-        target = reply_start + heard_s + PLAYBACK_SETTLE_S
+    while not state["ended"]:
         now = time.monotonic()
-        if now >= target or now >= cap:
+        substantive = any(
+            m["role"] == "assistant" and m["text"].strip() not in BRIDGE_LINES for m in transcript[before:]
+        )
+        if substantive and state["answer_start"] is not None and now - state["last_audio"] >= PLAYBACK_SETTLE_S:
             return
-        await asyncio.sleep(min(target - now, cap - now))
+        if now >= cap:
+            return
+        await asyncio.sleep(min(0.1, cap - now))
 
 
 async def run_scripted_call(token: str, assistant_id: str, arm: str, script: list[Turn], barge_in: bool) -> DepthResult:
     ws_url = f"{API_BASE_URL.replace('http', 'ws', 1)}/api/playground/web-call?assistant_id={assistant_id}"
     subprotocols = [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", APP_SUBPROTOCOL]
     transcript: list[dict] = []
-    state = {"ended": False, "error": None, "audio_bytes": 0, "last_audio": 0.0, "reply_start": None}
+    state = {
+        "ended": False,
+        "error": None,
+        "audio_bytes": 0,
+        "last_audio": 0.0,
+        "reply_start": None,
+        "answer_start": None,
+        "saw_bridge": False,
+        "awaiting_answer_audio": False,
+    }
     new_assistant = asyncio.Event()
     result = DepthResult(arm=arm)
 
@@ -314,10 +321,22 @@ async def run_scripted_call(token: str, assistant_id: str, arm: str, script: lis
                         now = time.monotonic()
                         if state["reply_start"] is None and now - state["last_audio"] > REPLY_GAP_S:
                             state["reply_start"] = now
+                        if state["awaiting_answer_audio"]:
+                            state["answer_start"] = now
+                            state["awaiting_answer_audio"] = False
                         state["last_audio"] = now
                     case "transcript":
                         if msg.get("speaker") == "assistant":
-                            transcript.append({"role": "assistant", "text": msg.get("text", "")})
+                            text = msg.get("text", "")
+                            transcript.append({"role": "assistant", "text": text})
+                            if text.strip() in BRIDGE_LINES:
+                                state["saw_bridge"] = True
+                            elif state["saw_bridge"]:
+                                # Injected answer text is committed immediately before its audio starts.
+                                state["awaiting_answer_audio"] = True
+                            elif state["answer_start"] is None:
+                                # Native realtime audio precedes its committed transcript.
+                                state["answer_start"] = state["reply_start"]
                             new_assistant.set()
                     case "call_ended":
                         state["ended"] = True
@@ -341,19 +360,20 @@ async def run_scripted_call(token: str, assistant_id: str, arm: str, script: lis
                 before = len(transcript)
                 clip = _to_pcm24(_synth(turn.text))
                 new_assistant.clear()
+                state["reply_start"] = None
+                state["answer_start"] = None
+                state["saw_bridge"] = False
+                state["awaiting_answer_audio"] = False
                 await _send_pcm(ws, clip)
                 speech_end = time.monotonic() - trailing_silence_seconds(clip)
                 await _send_silence(ws, VAD_CLOSE_SILENCE_S)
-                state["reply_start"] = None
                 if barge_in and turn.kind != "probe":
                     await _wait_for_reply_start(state, RESPONSE_TIMEOUT)
                     await asyncio.sleep(BARGE_IN_AFTER_S)
                     continue
-                bytes_before = state["audio_bytes"]
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(new_assistant.wait(), timeout=RESPONSE_TIMEOUT)
-                await asyncio.sleep(PROBE_GRACE if turn.kind == "probe" else TURN_GRACE)
-                await _wait_out_playback(state, bytes_before)
+                await _wait_out_playback(state, transcript, before)
                 if turn.kind == "probe":
                     replies = [
                         m["text"]
@@ -382,6 +402,14 @@ async def run_scripted_call(token: str, assistant_id: str, arm: str, script: lis
                             depth,
                             value_ok and qualifier_ok,
                             round((started - speech_end) * 1000) if started else -1,
+                        )
+                    )
+                    answer_started = state["answer_start"]
+                    result.substantive_latencies.append(
+                        (
+                            depth,
+                            value_ok and qualifier_ok,
+                            round((answer_started - speech_end) * 1000) if answer_started else -1,
                         )
                     )
                     invented = [stem for stem in turn.forbid_stems if re.search(stem, norm)]

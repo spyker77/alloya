@@ -10,7 +10,7 @@ from uuid import uuid4
 import orjson
 import pytest
 import websockets
-from tests.handlers._factories import DrivenClock, make_call_handler, make_web_handler
+from tests.handlers._factories import DrivenClock, make_call_handler, make_telephony_provider, make_web_handler
 
 from src.ai.agents.control_agent import ControlAction
 from src.ai.control import ControlOutcome
@@ -191,13 +191,7 @@ def _telephony_handler() -> CallWebSocketHandler:
     h._last_control_caller_msg = None
     h._routed_this_utterance = False
     h.websocket = AsyncMock()
-    h.telephony = SimpleNamespace(
-        stream_id="MZ_test",
-        send_audio=AsyncMock(return_value=True),
-        send_clear=AsyncMock(),
-        send_mark=AsyncMock(return_value=True),
-        send_dtmf=AsyncMock(return_value=True),
-    )
+    h.telephony = make_telephony_provider()
     h.update_call_messages = AsyncMock()
     h.finalize_call_once = AsyncMock()
     h.openai_dispatcher = OpenAIEventDispatcher()
@@ -757,7 +751,7 @@ async def test_an_assistant_without_a_knowledge_base_never_suppresses_a_denial(l
 
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])
-async def test_a_denial_is_only_suppressed_when_the_store_actually_holds_an_answer(leg: str):
+async def test_an_empty_prefetch_is_reconciled_after_the_denial_is_safely_suppressed(leg: str):
     h, _chunk, _texts = _delivery_leg(leg)
     _attach_store(h, "vs-1")
     h._cp_kb_prefetch = asyncio.create_task(_resolved(""))
@@ -765,7 +759,8 @@ async def test_a_denial_is_only_suppressed_when_the_store_actually_holds_an_answ
     for delta in ["Точно ", "не подскажу."]:
         h._cp_on_text_delta(delta, frozenset({"end_call"}))
 
-    assert h.turn.denial_suppressed is False
+    assert h.turn.denial_suppressed is True
+    assert h.turn.is_audio_dropped("A") is True
 
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])
@@ -781,7 +776,7 @@ async def test_a_denial_over_a_store_that_answers_is_suppressed(leg: str):
 
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])
-async def test_a_prefetch_still_in_flight_never_suppresses(leg: str):
+async def test_an_in_flight_prefetch_cannot_let_a_possible_wrong_denial_escape(leg: str):
     h, _chunk, _texts = _delivery_leg(leg)
     _attach_store(h, "vs-1")
     h._cp_kb_prefetch = asyncio.create_task(asyncio.sleep(5, result="Стрижка — 2 500 ₽"))
@@ -789,7 +784,8 @@ async def test_a_prefetch_still_in_flight_never_suppresses(leg: str):
         h._cp_on_text_delta(delta, frozenset({"end_call"}))
     h._cp_kb_prefetch.cancel()
 
-    assert h.turn.denial_suppressed is False
+    assert h.turn.denial_suppressed is True
+    assert h.turn.is_audio_dropped("A") is True
 
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])
@@ -1254,10 +1250,15 @@ async def test_a_stalled_then_truncated_response_gets_exactly_one_continuation(l
 async def test_a_suppressed_denial_settles_the_turn_without_a_second_remedy(leg: str):
     h, chunk, _texts = _delivery_leg(leg)
     h._cp_play_reengagement = AsyncMock(return_value=True)
+    h._cp_synthesize_reengagement = AsyncMock(return_value=b"\x00\x00")
+    h._cp_play_prepared_reengagement = AsyncMock(return_value=True)
     clock = _drive_clock(h)
     _attach_store(h, "vs-1")
     h._cp_kb_has_an_answer = lambda: True
-    with patch("src.handlers.call_helpers.control_plane.get_knowledge_backend") as backend:
+    with (
+        patch("src.handlers.call_helpers.control_plane.get_knowledge_backend") as backend,
+        patch("src.handlers.call_helpers.control_plane.CostService.record_chat_completion", new_callable=AsyncMock),
+    ):
         backend.return_value.answer = AsyncMock(return_value=KbAnswer("Парковка бесплатная, на 20 мест.", 10, 5))
         backend.return_value.search = AsyncMock(return_value="Парковка бесплатная, на 20 мест.")
         tape = _Tape(
@@ -1286,7 +1287,9 @@ async def test_a_suppressed_denial_settles_the_turn_without_a_second_remedy(leg:
     assert compensations.get("kb_denial_suppressed") == 1
     assert "dead_turn_reprompt" not in compensations
     assert [m for m in tape.sent if m.get("type") == "response.create"] == []
-    assert "Парковка бесплатная, на 20 мест." in [c.args[0] for c in h._cp_play_reengagement.await_args_list]
+    assert "Парковка бесплатная, на 20 мест." in [
+        call.args[0] for call in h._cp_play_prepared_reengagement.await_args_list
+    ]
 
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])

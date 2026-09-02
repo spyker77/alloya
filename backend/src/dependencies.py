@@ -7,8 +7,10 @@ from src.infrastructure.db import get_db
 from src.models.user import User
 from src.security.auth import (
     ActiveWorkspace,
+    get_current_identity_user,
     get_current_jwt_user,
     get_current_user,
+    get_onboarding_user,
     require_internal,
     require_jwt_workspace_member,
     require_verified_admin,
@@ -44,6 +46,8 @@ from src.services.workspace import WorkspaceService, get_workspace_service
 Db = Annotated[AsyncSession, Depends(get_db)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
 JwtUser = Annotated[User, Depends(get_current_jwt_user)]
+IdentityUser = Annotated[User, Depends(get_current_identity_user)]
+OnboardingUser = Annotated[User, Depends(get_onboarding_user)]
 WorkspaceMember = Annotated[ActiveWorkspace, Depends(require_workspace_member)]
 WorkspaceAdmin = Annotated[ActiveWorkspace, Depends(require_workspace_admin)]
 WorkspaceOwner = Annotated[ActiveWorkspace, Depends(require_workspace_owner)]

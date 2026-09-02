@@ -111,6 +111,8 @@ class ConversationState:
     monitoring: bool = False  # a human took the caller over; the shared control plane must not act
     turn_latency: TurnLatencyTracker = field(default_factory=TurnLatencyTracker)
     caller_turn_reasons: Counter[str] = field(default_factory=Counter)
+    caller_turn_rungs: Counter[str] = field(default_factory=Counter)
+    caller_eou_score_rungs: Counter[str] = field(default_factory=Counter)
     caller_resumed_after_commit: Counter[str] = field(default_factory=Counter)
 
 

@@ -17,14 +17,15 @@ from src.handlers.call_helpers.caller_turn_engine import (
     ReplyKindEnum,
     RequestReply,
     ScoreEndpoint,
-    StopSelfSpeech,
 )
 from src.handlers.call_helpers.constants import (
     CALL_VAD_SILENCE_MS,
+    MANUAL_ENDPOINT_SILENCE_MS,
     MANUAL_MIC_BUFFER_FRAMES,
     MANUAL_MISSED_ENDPOINT_RESCORE_MS,
     MANUAL_REASK_AFTER_MS,
     MANUAL_RESUME_AFTER_COMMIT_MS,
+    MANUAL_SPECULATIVE_SILENCE_MS,
 )
 
 RATE = 8000
@@ -72,7 +73,8 @@ def test_a_finished_utterance_commits_once_and_asks_for_the_reply():
     assert e.state is CallerTurnState.AWAITING_REPLY
 
 
-def test_an_unfinished_utterance_is_left_open_and_rescored_rather_than_cut_off():
+def test_an_unfinished_utterance_is_left_open_and_rescored_rather_than_cut_off(monkeypatch):
+    monkeypatch.setattr(CONFIG, "EOU_RUNG_THRESHOLDS", (0.5, 0.7, 0.9))
     clock = FakeClock()
     e = engine(clock)
     reach_endpointing(e)
@@ -100,6 +102,46 @@ def test_a_missed_endpoint_is_never_slower_than_the_provider_window():
     assert take(capped, CommitCallerTurn)[0].reason is EndpointReasonEnum.CAP
 
 
+def test_the_cap_is_measured_from_the_start_of_trailing_silence():
+    clock = FakeClock()
+    e = engine(clock)
+    e.caller_audio(FRAME, RATE)
+    e.voice_started()
+
+    clock.advance_ms(MANUAL_SPECULATIVE_SILENCE_MS)
+    score = take(e.silence_began(), ScoreEndpoint)[0]
+    e.endpoint_scored(score.score_id, False, 0.01)
+    clock.advance_ms(MANUAL_ENDPOINT_SILENCE_MS - MANUAL_SPECULATIVE_SILENCE_MS)
+    e.voice_ended()
+
+    clock.advance_ms(CALL_VAD_SILENCE_MS - MANUAL_ENDPOINT_SILENCE_MS - 1)
+    assert take(e.tick(), CommitCallerTurn) == []
+    clock.advance_ms(1)
+    capped = take(e.tick(), CommitCallerTurn)
+
+    assert capped[0].reason is EndpointReasonEnum.CAP
+
+
+def test_the_three_rung_policy_never_repeats_its_last_threshold_at_the_cap(monkeypatch):
+    monkeypatch.setattr(CONFIG, "EOU_RUNG_THRESHOLDS", (0.5, 0.7, 0.9))
+    clock = FakeClock()
+    e = engine(clock)
+    scores = [take(reach_endpointing(e), ScoreEndpoint)[0]]
+
+    for expected_rung in range(3):
+        score = scores[-1]
+        assert score.rung == expected_rung
+        e.endpoint_scored(score.score_id, False, 0.01)
+        clock.advance_ms(MANUAL_MISSED_ENDPOINT_RESCORE_MS)
+        emitted = e.tick()
+        if expected_rung < 2:
+            scores.append(take(emitted, ScoreEndpoint)[0])
+
+    assert len(scores) == 3
+    assert take(emitted, ScoreEndpoint) == []
+    assert take(emitted, CommitCallerTurn)[0].reason is EndpointReasonEnum.CAP
+
+
 def test_our_own_clip_can_never_commit_a_caller_turn():
     e = engine()
     e.self_speech_started()
@@ -110,19 +152,65 @@ def test_our_own_clip_can_never_commit_a_caller_turn():
     assert e.state is CallerTurnState.SELF_SPEAKING
 
 
-def test_a_caller_talking_over_our_clip_stops_it_and_takes_the_floor_once_it_ends():
+def test_speech_onset_during_our_clip_cannot_abort_it_or_survive_the_echo_tail():
     e = engine()
     e.self_speech_started()
 
     started = e.voice_started()
     resumed = e.self_speech_finished()
 
-    assert take(started, StopSelfSpeech)
-    assert take(resumed, NotifyCallerSpeaking)[0].speaking is True
-    assert e.state is CallerTurnState.SPEAKING
+    assert started == []
+    assert resumed == []
+    assert e.state is CallerTurnState.LISTENING
 
 
-def test_the_answer_to_our_nudge_reaches_the_provider_instead_of_being_dropped():
+def test_a_barge_after_a_capped_turn_restarts_the_score_ladder_at_rung_zero(monkeypatch):
+    monkeypatch.setattr(CONFIG, "EOU_RUNG_THRESHOLDS", (0.5, 0.7, 0.9))
+    clock = FakeClock()
+    e = engine(clock)
+    score = take(reach_endpointing(e), ScoreEndpoint)[0]
+
+    for rung in range(3):
+        assert score.rung == rung
+        e.endpoint_scored(score.score_id, False, 0.01)
+        clock.advance_ms(MANUAL_MISSED_ENDPOINT_RESCORE_MS)
+        emitted = e.tick()
+        if rung < 2:
+            score = take(emitted, ScoreEndpoint)[0]
+
+    assert take(emitted, CommitCallerTurn)[0].reason is EndpointReasonEnum.CAP
+    assert e.rescores == 3
+
+    e.self_speech_started()
+    assert e.voice_started() == []  # carrier echo is not a barge-in signal
+    e.self_speech_finished()
+    e.voice_started()  # genuine speech continuing after the echo tail gets a fresh onset
+    speculative = take(e.silence_began(), ScoreEndpoint)[0]
+
+    assert speculative.rung == 0
+    assert speculative.threshold == 0.5
+
+
+def test_a_barge_over_our_clip_discards_a_verdict_measured_before_the_clip():
+    e = engine()
+    e.caller_audio(FRAME, RATE)
+    e.voice_started()
+    stale = take(e.silence_began(), ScoreEndpoint)[0]
+    e.endpoint_scored(stale.score_id, True, 0.99)
+    assert e.speculative_verdict == (True, 0.99)
+
+    e.self_speech_started()
+    assert e.voice_started() == []
+    e.self_speech_finished()
+    e.voice_started()
+    closed = e.voice_ended()
+
+    assert e.speculative_verdict is None
+    assert take(closed, CommitCallerTurn) == []
+    assert take(closed, ScoreEndpoint)[0].rung == 0
+
+
+def test_audio_during_our_clip_is_discarded_but_continuing_speech_starts_cleanly_after_it():
     e = engine()
     e.self_speech_started()
     e.caller_audio(FRAME, RATE)
@@ -131,7 +219,7 @@ def test_the_answer_to_our_nudge_reaches_the_provider_instead_of_being_dropped()
 
     resumed = e.caller_audio(FRAME, RATE)
 
-    assert take(resumed, ForwardCallerAudio)[0].frames == (FRAME, FRAME)
+    assert take(resumed, ForwardCallerAudio)[0].frames == (FRAME,)
 
 
 def test_a_caller_who_stays_silent_through_our_clip_never_replays_the_echo():
@@ -263,18 +351,27 @@ def test_a_caller_who_resumes_discards_the_speculative_verdict():
     assert take(closed, ScoreEndpoint)
 
 
-def test_an_early_verdict_of_incomplete_leaves_the_turn_open_and_rescores():
-    e = engine()
+def test_an_early_verdict_of_incomplete_leaves_the_turn_open_and_rescores(monkeypatch):
+    monkeypatch.setattr(CONFIG, "EOU_RUNG_THRESHOLDS", (0.5, 0.7, 0.9))
+    clock = FakeClock()
+    e = engine(clock)
     e.caller_audio(FRAME, RATE)
     e.voice_started()
     e.silence_began()
     e.endpoint_scored(e.score_in_flight, False, 0.04)
 
+    clock.advance_ms(40)  # speculative score at 60ms; acoustic close at 100ms
     closed = e.voice_ended()
 
     assert take(closed, CommitCallerTurn) == []
+    assert take(closed, ScoreEndpoint) == []
     assert e.state is CallerTurnState.ENDPOINTING
     assert e.rescores == 1
+
+    clock.advance_ms(MANUAL_MISSED_ENDPOINT_RESCORE_MS - 41)
+    assert e.tick() == []
+    clock.advance_ms(1)
+    assert take(e.tick(), ScoreEndpoint)
 
 
 def test_only_one_speculative_score_is_ever_in_flight():
@@ -304,6 +401,22 @@ def test_a_verdict_from_a_mid_sentence_pause_is_never_reused_after_the_caller_ke
     assert take(closed, CommitCallerTurn) == []
 
 
+def test_a_delayed_verdict_from_before_resumed_speech_cannot_settle_the_next_pause():
+    e = engine()
+    e.caller_audio(FRAME, RATE)
+    e.voice_started()
+    stale = take(e.silence_began(), ScoreEndpoint)[0]
+
+    assert e.voice_started() == []  # internal resume edge, not a second speaking notification
+    assert e.endpoint_scored(stale.score_id, True, 0.99) == []
+    fresh = take(e.silence_began(), ScoreEndpoint)[0]
+    closed = e.voice_ended()
+
+    assert fresh.score_id != stale.score_id
+    assert take(closed, CommitCallerTurn) == []
+    assert e.score_in_flight == fresh.score_id
+
+
 def commit_a_turn(e, clock):
     e.caller_audio(FRAME, RATE)
     e.voice_started()
@@ -322,7 +435,25 @@ def test_a_caller_still_talking_right_after_we_closed_their_turn_is_recorded():
 
     assert len(resumed) == 1
     assert resumed[0].reason is EndpointReasonEnum.MODEL
+    assert resumed[0].rung == 0
     assert resumed[0].after_ms == pytest.approx(MANUAL_RESUME_AFTER_COMMIT_MS - 100)
+
+
+def test_a_resume_after_a_rescored_commit_preserves_the_exact_rung(monkeypatch):
+    monkeypatch.setattr(CONFIG, "EOU_RUNG_THRESHOLDS", (0.5, 0.7, 0.9))
+    clock = FakeClock()
+    e = engine(clock)
+    first = take(reach_endpointing(e), ScoreEndpoint)[0]
+    e.endpoint_scored(first.score_id, False, 0.1)
+    clock.advance_ms(MANUAL_MISSED_ENDPOINT_RESCORE_MS)
+    second = take(e.tick(), ScoreEndpoint)[0]
+    e.endpoint_scored(second.score_id, True, 0.99)
+
+    clock.advance_ms(100)
+    resumed = take(e.voice_started(), CallerResumedAfterCommit)
+
+    assert resumed[0].reason is EndpointReasonEnum.RESCORE
+    assert resumed[0].rung == 1
 
 
 def test_a_caller_who_answers_after_a_normal_pause_is_not_counted_as_cut_off():

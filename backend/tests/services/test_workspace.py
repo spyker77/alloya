@@ -5,10 +5,12 @@ import pytest
 from sqlalchemy import delete, select
 
 from src.enums.common import WorkspaceRoleEnum
-from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
+from src.enums.telephony import CallStatusEnum, PhoneNumberSourceEnum, PhoneNumberStatusEnum
+from src.models.call import Call
 from src.models.phone_number import PhoneNumber
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
+from src.services.compliance import ActiveCallsPreventDeletion
 from src.services.workspace import (
     CannotModifySelf,
     LastOwnerError,
@@ -347,8 +349,7 @@ async def test_accept_invite_max_uses_reached(db_session, create_test_user):
 
 
 async def test_accept_invite_user_already_in_target_workspace(db_session, create_test_user):
-    # User accepts invite into a workspace they're already a member of → None.
-    # (Joining the SAME workspace twice is forbidden; joining a DIFFERENT one is allowed.)
+    # A retry is idempotent and selects the same workspace without consuming a use.
     workspace_service = WorkspaceService(db_session)
     owner = await create_test_user()
 
@@ -359,7 +360,9 @@ async def test_accept_invite_user_already_in_target_workspace(db_session, create
 
     result = await workspace_service.accept_invite(invite.code, owner.user)
 
-    assert result is None
+    assert result is not None
+    assert result.id == owner.workspace_id
+    assert invite.uses == 0
 
 
 async def test_accept_invite_to_additional_workspace(db_session, create_test_user):
@@ -518,6 +521,22 @@ async def test_delete_workspace(create_test_user, db_session):
     assert ws.scalar_one_or_none() is None
 
 
+async def test_delete_workspace_refuses_active_calls(create_test_user, create_call, db_session):
+    workspace_service = WorkspaceService(db_session)
+    owner = await create_test_user()
+    workspace_id = owner.workspace_id
+    call = await create_call(owner=owner, status=CallStatusEnum.PROCESSING)
+    call_id = call.id
+    await db_session.execute(delete(WorkspaceMembership).where(WorkspaceMembership.user_id == owner.user.id))
+    await db_session.commit()
+
+    with pytest.raises(ActiveCallsPreventDeletion):
+        await workspace_service.delete_workspace(workspace_id)
+
+    assert await db_session.get(Workspace, workspace_id) is not None
+    assert await db_session.get(Call, call_id) is not None
+
+
 async def test_delete_workspace_pools_rented_phones_before_cascade(
     db_session,
     create_test_user,
@@ -541,6 +560,8 @@ async def test_delete_workspace_pools_rented_phones_before_cascade(
         country_code="RU",
         marketed_number="+74951234701",
     )
+    rented_id = rented.id
+    forwarding_id = forwarding.id
     await db_session.execute(delete(WorkspaceMembership).where(WorkspaceMembership.user_id == owner.user.id))
     await db_session.commit()
 
@@ -548,11 +569,11 @@ async def test_delete_workspace_pools_rented_phones_before_cascade(
 
     assert success is True
     # The rented DID is pooled; the forwarding receiver tombstones — neither touches the provider.
-    pooled_row = (await db_session.execute(select(PhoneNumber).where(PhoneNumber.id == rented.id))).scalar_one_or_none()
+    pooled_row = (await db_session.execute(select(PhoneNumber).where(PhoneNumber.id == rented_id))).scalar_one_or_none()
     assert pooled_row is not None  # survived the workspace cascade
     assert pooled_row.status == PhoneNumberStatusEnum.POOLED
     assert pooled_row.workspace_id is None
     fwd_row = (
-        await db_session.execute(select(PhoneNumber).where(PhoneNumber.id == forwarding.id))
+        await db_session.execute(select(PhoneNumber).where(PhoneNumber.id == forwarding_id))
     ).scalar_one_or_none()
     assert fwd_row is None  # RELEASED tombstone was cascaded away with the workspace

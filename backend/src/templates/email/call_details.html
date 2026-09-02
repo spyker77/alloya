@@ -145,7 +145,7 @@
                 {% for message in messages %}
                 <div class="message">
                     <div class="message-role {{ message.role }}">{{ message.role_display }}</div>
-                    <div class="message-content">{{ message.content }}</div>
+                    <div class="message-content">{% for line in message.content_lines %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
                 </div>
                 {% endfor %}
                 {% if not messages %}

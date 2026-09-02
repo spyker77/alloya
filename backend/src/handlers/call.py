@@ -88,7 +88,7 @@ from src.handlers.call_helpers.turn_engine import (
     send_truncate,
 )
 from src.infrastructure.db import db_context
-from src.infrastructure.storage import save_file
+from src.infrastructure.storage import recording_storage_key, save_file
 from src.infrastructure.transcription import TranscriptUpdate
 from src.models.call import Call
 from src.models.call_session import CallSession
@@ -154,6 +154,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         assistant_config: AssistantConfig,
         telephony: TelephonyProvider,
         telephony_control: TelephonyControlClient,
+        call_session: CallSession,
         live_manager: LiveConnectionManager | None = None,
     ) -> None:
         self.call_id = call_id
@@ -162,6 +163,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.assistant_config = assistant_config
         self.telephony = telephony
         self.telephony_control = telephony_control
+        self.call_session = call_session
         self.live_manager = live_manager
 
         self.system_message = call_system_message(assistant_config, call)
@@ -186,8 +188,6 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.lifecycle_manager = CallLifecycleManager(self)
         self.dtmf_handler = CallDTMFHandler(self)
         self._cp_init_caller_turns()
-
-        self.call_session: CallSession | None = None
 
         self.openai_dispatcher = OpenAIEventDispatcher()
         self._setup_event_handlers()
@@ -231,6 +231,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
     async def handle_call(self) -> None:
         logger.info(f"Starting WebSocket handler for call {self.call_id}")
+        self.tasks.session_heartbeat = asyncio.create_task(self._session_heartbeat_loop())
 
         try:
             ws_url, ws_headers = self.realtime.connection_params(CONFIG.REALTIME_MODEL)
@@ -466,24 +467,6 @@ class CallWebSocketHandler(ControlPlaneMixin):
         await persist_call_record(self.call)
         await kick_webhook_dispatch()
 
-        # Slot was already acquired when call was created.
-        if self.call.phone_number_id:
-            try:
-                async with db_context() as db:
-                    session_service = CallSessionService(db)
-                    self.call_session = await session_service.activate_session(self.call.id)
-                    concurrency = {
-                        "platform": await session_service.count_active(),
-                        "workspace": await session_service.count_active(self.call.workspace_id),
-                    }
-                if self.call_session:
-                    self.state.concurrency = concurrency
-                    self.tasks.session_heartbeat = asyncio.create_task(self._session_heartbeat_loop())
-                else:
-                    logger.warning(f"No CONNECTING session found for call {self.call_id}")
-            except Exception:
-                logger.warning("Failed to activate call session")
-
         try:
             if self.call.workspace_id:
                 await publish_workspace_event(
@@ -522,7 +505,14 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 try:
                     async with db_context() as db:
                         session_service = CallSessionService(db)
-                        await session_service.heartbeat(self.call.id)
+                        owned = await session_service.heartbeat(self.call.id)
+                    if not owned:
+                        logger.error(f"Call {self.call_id} lost its media-session lease")
+                        self.hangup_state.media_lost = True
+                        with contextlib.suppress(Exception):
+                            await self.lifecycle_manager.terminate_call()
+                        await self.lifecycle_manager.close_connections()
+                        return
                 except Exception:
                     logger.info(f"Failed to send session heartbeat for call {self.call_id}")
         except asyncio.CancelledError:
@@ -572,6 +562,9 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
     async def _cp_leg_speech_stopped(self) -> None:
         await self.handle_speech_stopped_event()
+
+    async def _cp_reset_caller_voice_source(self) -> None:
+        await self.telephony.send_reset_vad(self.websocket)
 
     async def _cp_leg_forward_caller_pcm(self, pcm: bytes, rate: int) -> None:
         ws = self.provider_ws
@@ -1251,6 +1244,10 @@ class CallWebSocketHandler(ControlPlaneMixin):
             "turn_latency": self.state.turn_latency.to_summary(),
             "concurrency": self.state.concurrency,
             "caller_turns": dict(self.state.caller_turn_reasons),
+            "caller_turn_rungs": dict(self.state.caller_turn_rungs),
+            "caller_eou_scores": dict(self.state.caller_eou_score_rungs),
+            "caller_resumed_after_commit": dict(self.state.caller_resumed_after_commit),
+            "eou_rung_thresholds": list(CONFIG.EOU_RUNG_THRESHOLDS),
             "caller_audio": {
                 "frames": self.telephony.frames_received,
                 "speech": self.state.speech.started_count,
@@ -1277,7 +1274,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 self.recorder.stop_and_get_mp3
             )
             if recording_data:
-                recording_key = f"{self.call_id}.mp3"
+                recording_key = recording_storage_key(self.call_id)
                 await save_file(recording_key, recording_data, content_type="audio/mpeg")
                 self.call.recording_key = recording_key
                 self.call.recording_peaks = recording_peaks

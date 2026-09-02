@@ -1051,6 +1051,17 @@ def test_concurrency_at_join_is_recorded_for_a_peak_query():
     assert handler.call.cost_details["concurrency"] == {"platform": 7, "workspace": 2}
 
 
+def test_eou_policy_arm_is_recorded_with_the_call(monkeypatch):
+    monkeypatch.setattr(CONFIG, "EOU_RUNG_THRESHOLDS", (0.97, 0.99, 0.99))
+    handler = _make_lifecycle_handler()
+    handler.state.call_start_time = utcnow() - timedelta(seconds=30)
+    handler.state.call_end_time = utcnow()
+
+    handler._update_call_record(EndCallReasonEnum.USER_HANGUP)
+
+    assert handler.call.cost_details["eou_rung_thresholds"] == [0.97, 0.99, 0.99]
+
+
 def test_caller_audio_counters_land_in_cost_details():
     block = _finalized_caller_audio(caller_turns=2)
     assert block == {"frames": 1500, "speech": 3, "transcripts": 2}
@@ -1966,6 +1977,7 @@ async def test_the_bridge_close_code_is_what_marks_the_media_lost(monkeypatch):
 async def test_a_db_failure_rewriting_an_open_turn_also_leaves_the_call_running(monkeypatch):
     handler = make_call_handler()
     session = AsyncMock()
+    session.add = MagicMock()
     session.execute = AsyncMock(side_effect=OSError("statement timeout"))
 
     @contextlib.asynccontextmanager
@@ -1992,6 +2004,7 @@ async def test_a_db_failure_rewriting_an_open_turn_also_leaves_the_call_running(
 async def test_a_commit_failure_inside_the_write_also_leaves_the_call_running(monkeypatch):
     handler = make_call_handler()
     session = AsyncMock()
+    session.add = MagicMock()
     session.commit = AsyncMock(side_effect=OSError("commit failed"))
 
     @contextlib.asynccontextmanager

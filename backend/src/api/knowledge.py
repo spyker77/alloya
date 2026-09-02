@@ -12,7 +12,7 @@ from src.schemas.knowledge import (
     KnowledgeSyncRequest,
     KnowledgeSyncResponse,
 )
-from src.services.knowledge import MAX_FILE_SIZE, SUPPORTED_MIMES
+from src.services.knowledge import MAX_FILE_SIZE, SUPPORTED_MIMES, KnowledgeDeletionError
 from src.taskiq.tasks.knowledge import process_knowledge_document_task, sync_knowledge_assistant_task
 from src.utils.uploads import read_validated_upload
 
@@ -79,7 +79,13 @@ async def get_document(document_id: UUID, ws: WorkspaceMember, service: Knowledg
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_document(document_id: UUID, ws: WorkspaceAdmin, service: KnowledgeSvc) -> None:
     """Удаляет документ и все его индексные записи. Ассистенты перестают использовать его в ответах сразу."""
-    deleted = await service.delete_document(document_id, ws.workspace_id)
+    try:
+        deleted = await service.delete_document(document_id, ws.workspace_id)
+    except KnowledgeDeletionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Не удалось полностью удалить документ. Повторите попытку",
+        ) from exc
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Документ не найден")
 

@@ -92,11 +92,8 @@ async def test_register_with_invalid_invite_code(test_client, db_session):
 
     response = await test_client.post("/auth/register", json=user_data)
 
-    # Registration should succeed but user gets their own workspace (fallback).
-    assert response.status_code == 201
-    data = response.json()
-    assert data["user"]["email"] == user_data["email"]
-    assert data["user"]["memberships"][0]["role"] == WorkspaceRoleEnum.OWNER.value
+    assert response.status_code == 400
+    assert "приглашение недействительно" in response.json()["error"]["message"].lower()
 
 
 async def test_register_with_expired_invite_code(test_client, create_test_user, db_session):
@@ -121,11 +118,8 @@ async def test_register_with_expired_invite_code(test_client, create_test_user, 
 
     response = await test_client.post("/auth/register", json=user_data)
 
-    # Registration should succeed but user gets their own workspace (fallback).
-    assert response.status_code == 201
-    data = response.json()
-    assert data["user"]["email"] == user_data["email"]
-    assert data["user"]["memberships"][0]["role"] == WorkspaceRoleEnum.OWNER.value
+    assert response.status_code == 400
+    assert "приглашение недействительно" in response.json()["error"]["message"].lower()
 
 
 async def test_register_with_max_uses_reached_invite(test_client, create_test_user, db_session):
@@ -152,11 +146,8 @@ async def test_register_with_max_uses_reached_invite(test_client, create_test_us
 
     response = await test_client.post("/auth/register", json=user_data)
 
-    # Registration should succeed but user gets their own workspace (fallback).
-    assert response.status_code == 201
-    data = response.json()
-    assert data["user"]["email"] == user_data["email"]
-    assert data["user"]["memberships"][0]["role"] == WorkspaceRoleEnum.OWNER.value
+    assert response.status_code == 400
+    assert "приглашение недействительно" in response.json()["error"]["message"].lower()
 
 
 @pytest.mark.parametrize(

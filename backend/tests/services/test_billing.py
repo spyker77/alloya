@@ -375,7 +375,7 @@ async def test_plan_billing_different_rate(create_billing_plan, create_subscript
     assert cost == 800
 
 
-async def test_plan_billing_past_due_gets_no_bundle(create_subscription, test_user, test_billing_plan):
+async def test_plan_billing_past_due_keeps_its_bundle_during_promised_service(create_subscription, test_user):
     now = utcnow()
     await create_subscription(
         status=SubscriptionStatusEnum.PAST_DUE,
@@ -386,8 +386,7 @@ async def test_plan_billing_past_due_gets_no_bundle(create_subscription, test_us
 
     cost = await calculate_call_billing(test_user.workspace_id, 300)
 
-    assert cost == 300 * test_billing_plan.price_per_extra_minute // 60
-    assert cost > 0
+    assert cost == 0
 
 
 async def test_the_running_total_prices_a_cancelled_subscription_the_way_settlement_will(

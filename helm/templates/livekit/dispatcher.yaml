@@ -63,7 +63,7 @@ spec:
                 secretKeyRef:
                   name: {{ .Release.Name }}-livekit
                   key: LIVEKIT_WEBHOOK_SECRET
-            - name: PUBLIC_BASE_URL
+            - name: LIVEKIT_BACKEND_BASE_URL
               value: {{ $mediaUrl | quote }}
           readinessProbe:
             httpGet:

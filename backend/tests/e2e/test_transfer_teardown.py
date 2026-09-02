@@ -59,6 +59,7 @@ async def test_remove_participant_is_scoped_to_one_leg(dial_loopback, loopback_t
     finally:
         await lk.room.delete_room(api.DeleteRoomRequest(room=room))
         await lk.aclose()
+        await asyncio.sleep(2.0)
 
 
 async def test_monitor_mode_keeps_caller_operator_and_bridge_together(dial_loopback, loopback_trunk):

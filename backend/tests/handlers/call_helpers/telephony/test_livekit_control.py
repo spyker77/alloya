@@ -36,7 +36,7 @@ def _with_server_creds(monkeypatch):
 
 def _resolvable(monkeypatch, lk, trunk_id: str = "ST_outbound"):
     monkeypatch.setattr(_TRUNK_NAME, "exolve-outbound")
-    lk.sip.list_sip_outbound_trunk = AsyncMock(return_value=MagicMock(items=[_trunk("exolve-outbound", trunk_id)]))
+    lk.sip.list_outbound_trunk = AsyncMock(return_value=MagicMock(items=[_trunk("exolve-outbound", trunk_id)]))
 
 
 async def test_terminate_returns_false_without_credentials(monkeypatch):
@@ -175,7 +175,7 @@ async def test_dial_returns_false_on_error(monkeypatch, dial):
 async def test_initiate_livekit_call_returns_room_named_by_call_id(monkeypatch):
     job_id = uuid4()
     monkeypatch.setattr(LiveKitControlClient, "dial_outbound", AsyncMock(return_value=True))
-    assert await _initiate_livekit_call(job_id, "+74951234567", "+74950000000", None) == str(job_id)
+    assert await _initiate_livekit_call(job_id, "+74951234567", "+74950000000", None) == f"alloya-outbound_{job_id}"
 
 
 async def test_initiate_livekit_call_raises_when_origination_fails(monkeypatch):
@@ -187,7 +187,7 @@ async def test_initiate_livekit_call_raises_when_origination_fails(monkeypatch):
 async def test_dial_outbound_resolves_trunk_by_name(monkeypatch):
     monkeypatch.setattr(_TRUNK_NAME, "exolve-outbound")
     lk = _fake_lk()
-    lk.sip.list_sip_outbound_trunk = AsyncMock(
+    lk.sip.list_outbound_trunk = AsyncMock(
         return_value=MagicMock(items=[_trunk("other", "ST_x"), _trunk("exolve-outbound", "ST_resolved")])
     )
     client = LiveKitControlClient()
@@ -200,19 +200,19 @@ async def test_dial_outbound_resolves_trunk_by_name(monkeypatch):
 async def test_dial_outbound_resolves_per_dial(monkeypatch):
     monkeypatch.setattr(_TRUNK_NAME, "exolve-outbound")
     lk = _fake_lk()
-    lk.sip.list_sip_outbound_trunk = AsyncMock(return_value=MagicMock(items=[_trunk("exolve-outbound", "ST_resolved")]))
+    lk.sip.list_outbound_trunk = AsyncMock(return_value=MagicMock(items=[_trunk("exolve-outbound", "ST_resolved")]))
     client = LiveKitControlClient()
     monkeypatch.setattr(client, "_api", lambda: lk)
 
     await client.dial_outbound("room-1", "+74951234567", "+74950001100", trunk_id=None)
     await client.dial_outbound("room-2", "+74951234567", "+74950001100", trunk_id=None)
-    assert lk.sip.list_sip_outbound_trunk.await_count == 2  # resolved by name each dial — no cache to go stale
+    assert lk.sip.list_outbound_trunk.await_count == 2  # resolved by name each dial — no cache to go stale
 
 
 async def test_dial_outbound_no_trunk_matching_name(monkeypatch):
     monkeypatch.setattr(_TRUNK_NAME, "exolve-outbound")
     lk = _fake_lk()
-    lk.sip.list_sip_outbound_trunk = AsyncMock(return_value=MagicMock(items=[_trunk("other", "ST_x")]))
+    lk.sip.list_outbound_trunk = AsyncMock(return_value=MagicMock(items=[_trunk("other", "ST_x")]))
     client = LiveKitControlClient()
     monkeypatch.setattr(client, "_api", lambda: lk)
 
@@ -227,7 +227,7 @@ async def test_dial_outbound_with_explicit_trunk_skips_resolution(monkeypatch):
     monkeypatch.setattr(client, "_api", lambda: lk)
 
     assert await client.dial_outbound("room-9", "+74951234567", "+74950001100", trunk_id="OT_byoc") is True
-    lk.sip.list_sip_outbound_trunk.assert_not_called()
+    lk.sip.list_outbound_trunk.assert_not_called()
     req = lk.sip.create_sip_participant.await_args.args[0]
     assert req.sip_trunk_id == "OT_byoc"
     assert req.sip_number == "+74950001100"
@@ -240,5 +240,5 @@ async def test_transfer_always_uses_shared_trunk(monkeypatch):
     monkeypatch.setattr(client, "_api", lambda: lk)
 
     assert await client.transfer_call("room-10", "+74951234567") is True
-    lk.sip.list_sip_outbound_trunk.assert_awaited_once()  # resolved by name, never per-phone
+    lk.sip.list_outbound_trunk.assert_awaited_once()  # resolved by name, never per-phone
     assert lk.sip.create_sip_participant.await_args.args[0].sip_trunk_id == "ST_outbound"

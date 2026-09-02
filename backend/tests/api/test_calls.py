@@ -600,7 +600,7 @@ async def test_hangup_call_no_call_sid(test_client, auth_headers, create_call, d
     response = await test_client.post(f"/calls/{call.id}/hangup", headers=auth_headers)
 
     assert response.status_code == 400
-    assert "call sid" in response.json()["error"]["message"].lower()
+    assert response.json()["error"]["message"] == "Идентификатор звонка недоступен для завершения"
 
 
 async def test_hangup_call_wrong_workspace(test_client, create_test_user, create_call, db_session, auth_headers_for):
@@ -639,7 +639,9 @@ async def test_cancel_call_not_cancellable(test_client, auth_headers, create_cal
     response = await test_client.post(f"/calls/{call.id}/cancel", headers=auth_headers)
 
     assert response.status_code == 400
-    assert "нельзя отменить звонок" in response.json()["error"]["message"].lower()
+    assert response.json()["error"]["message"] == (
+        "Звонок в текущем статусе нельзя отменить. Отменить можно только запланированный или ожидающий звонок"
+    )
 
 
 async def test_test_call_success(test_client, auth_headers, create_assistant, db_session):
@@ -769,7 +771,7 @@ async def test_test_call_no_phone_number_id_on_call(test_client, auth_headers, c
     assert call.outgoing_number == "+15551234567"
 
 
-async def test_test_call_no_slot_acquired(test_client, auth_headers, create_assistant, db_session):
+async def test_test_call_gets_an_owner_trackable_slot(test_client, auth_headers, create_assistant, db_session):
     assistant = await create_assistant()
     await db_session.commit()
 
@@ -791,7 +793,8 @@ async def test_test_call_no_slot_acquired(test_client, auth_headers, create_assi
     call_id = UUID(response.json()["call_id"])
     result = await db_session.execute(select(CallSession).where(CallSession.call_id == call_id))
     sessions = list(result.scalars().all())
-    assert len(sessions) == 0
+    assert len(sessions) == 1
+    assert sessions[0].phone_number_id is None
 
 
 async def test_regular_dial_unchanged_requires_phone(test_client, auth_headers, create_assistant, db_session):

@@ -477,6 +477,36 @@ async def reconcile_provisioning_phones_task() -> dict[str, Any]:
         return {"status": "error", "message": str(e)}
 
 
+@broker.task(schedule=[{"cron": "20 * * * *"}])  # hourly; idempotent external-infrastructure drift repair
+async def reconcile_byoc_dispatch_rules_task() -> dict[str, Any]:
+    repaired = failed = 0
+    async with db_context() as db:
+        phone_ids = list(
+            (
+                await db.execute(
+                    select(PhoneNumber.id).where(
+                        PhoneNumber.source == PhoneNumberSourceEnum.BYOC_SIP,
+                        PhoneNumber.status == PhoneNumberStatusEnum.ACTIVE,
+                    )
+                )
+            ).scalars()
+        )
+    for phone_id in phone_ids:
+        try:
+            async with db_context() as db:
+                service = PhoneNumberService(db)
+                repaired += int(await service.reconcile_byoc_dispatch_rule(phone_id))
+        except Exception:
+            failed += 1
+            logger.exception(f"Failed to reconcile BYOC dispatch rule for phone {phone_id}")
+    return {
+        "status": "success" if failed == 0 else "partial",
+        "checked": len(phone_ids),
+        "repaired": repaired,
+        "failed": failed,
+    }
+
+
 @broker.task(schedule=[{"cron": "*/30 * * * *"}])  # every 30 minutes
 async def revive_funded_suspended_phones_task() -> dict[str, Any]:
     try:

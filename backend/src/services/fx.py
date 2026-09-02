@@ -16,16 +16,33 @@ ERAPI_URL = "https://open.er-api.com/v6/latest/USD"
 USD_VALUTE_ID = "R01235"
 FX_REDIS_KEY = "fx:usd_rub"
 FX_STALE_AFTER = timedelta(hours=48)
+FX_RESPONSE_MAX_BYTES = 64 * 1024
 
 # Refuse to store obviously broken parses — a wrong FX rate silently corrupts all COGS records.
 RATE_SANITY_RANGE = (20.0, 1000.0)
 
 
-async def _fetch_cbr() -> float:
-    async with httpx2.AsyncClient(timeout=15) as client:
-        response = await client.get(CBR_DAILY_URL)
+async def _fetch_body(url: str) -> bytes:
+    chunks = []
+    size = 0
+    async with httpx2.AsyncClient(timeout=15) as client, client.stream("GET", url) as response:
         response.raise_for_status()
-    root = ET.fromstring(response.content)
+        async for chunk in response.aiter_bytes(chunk_size=FX_RESPONSE_MAX_BYTES):
+            size += len(chunk)
+            if size > FX_RESPONSE_MAX_BYTES:
+                raise ValueError(f"FX response exceeds {FX_RESPONSE_MAX_BYTES} bytes")
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
+async def _fetch_cbr() -> float:
+    content = await _fetch_body(CBR_DAILY_URL)
+    normalized = content.upper()
+    if b"\x00" in content or b"<!DOCTYPE" in normalized or b"<!ENTITY" in normalized:
+        raise ValueError("DTD and entities are not allowed in CBR response")
+    root = ET.fromstring(content)
+    if root.tag != "ValCurs":
+        raise ValueError("Unexpected CBR document root")
     valute = root.find(f"./Valute[@ID='{USD_VALUTE_ID}']")
     if valute is None:
         raise ValueError("USD valute not found in CBR response")
@@ -35,18 +52,12 @@ async def _fetch_cbr() -> float:
 
 
 async def _fetch_cbr_mirror() -> float:
-    async with httpx2.AsyncClient(timeout=15) as client:
-        response = await client.get(CBR_MIRROR_URL)
-        response.raise_for_status()
-    usd = orjson.loads(response.content)["Valute"]["USD"]
+    usd = orjson.loads(await _fetch_body(CBR_MIRROR_URL))["Valute"]["USD"]
     return float(usd["Value"]) / int(usd.get("Nominal", 1))
 
 
 async def _fetch_erapi() -> float:
-    async with httpx2.AsyncClient(timeout=15) as client:
-        response = await client.get(ERAPI_URL)
-        response.raise_for_status()
-    return float(orjson.loads(response.content)["rates"]["RUB"])
+    return float(orjson.loads(await _fetch_body(ERAPI_URL))["rates"]["RUB"])
 
 
 async def fetch_usd_rate() -> tuple[float, str]:

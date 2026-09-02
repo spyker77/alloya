@@ -65,6 +65,12 @@ async def test_provider_clear_shape_matches_bridge_handler():
     assert ws.sent[0].get("event") == "clear"  # bridge ws_to_room matches case "clear"
 
 
+async def test_provider_vad_reset_shape_matches_bridge_handler():
+    ws = _CaptureWS()
+    await LiveKitProvider().send_reset_vad(ws)
+    assert ws.sent == [{"event": "reset_vad"}]
+
+
 def test_bridge_dtmf_is_parsed_by_provider():
     parsed = _parse(LiveKitProvider(), {"event": "dtmf", "digit": "7"})
     assert isinstance(parsed, TelephonyDTMFReceived)

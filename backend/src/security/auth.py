@@ -107,12 +107,18 @@ async def _authenticate(
         select(User)
         .options(selectinload(User.memberships).selectinload(WorkspaceMembership.workspace))
         .where(User.id == claims.user_id)
+        .execution_options(populate_existing=True)
     )
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Требуется авторизация")
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь неактивен")
+    if claims.active_workspace_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Сначала присоединитесь к рабочему пространству или создайте новое",
+        )
     role = _resolve_role(user, claims.active_workspace_id)
     return AuthContext(user=user, workspace=ActiveWorkspace(claims.active_workspace_id, role))
 
@@ -128,6 +134,32 @@ async def _get_auth_context(
 
 async def get_current_user(auth: AuthContext = Depends(_get_auth_context)) -> User:
     return auth.user
+
+
+async def reject_api_key(api_key: str | None = Depends(API_KEY_HEADER)) -> None:
+    if api_key:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Этот эндпоинт недоступен через API-ключ")
+
+
+async def _get_jwt_identity_user(
+    _human: None = Depends(reject_api_key),
+    claims: AccessTokenClaims | None = Depends(verify_token),
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    if claims is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Требуется авторизация")
+    result = await db.execute(
+        select(User)
+        .options(*_principal_loaders())
+        .where(User.id == claims.user_id)
+        .execution_options(populate_existing=True)
+    )
+    user = result.scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Требуется авторизация")
+    if not user.is_active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Пользователь неактивен")
+    return user
 
 
 async def get_active_workspace(auth: AuthContext = Depends(_get_auth_context)) -> AsyncGenerator[ActiveWorkspace]:
@@ -153,6 +185,8 @@ async def get_current_user_from_token(token: str) -> AuthContext | None:
         result = await db.execute(select(User).options(*_principal_loaders()).where(User.id == claims.user_id))
         user = result.scalar_one_or_none()
         if not user or not user.is_active:
+            return None
+        if claims.active_workspace_id is None:
             return None
         try:
             role = _resolve_role(user, claims.active_workspace_id)
@@ -248,7 +282,7 @@ def require_workspace_role(*allowed_roles: WorkspaceRoleEnum) -> Callable[..., A
         if ws.role not in allowed_roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Требуется одна из ролей: {', '.join(r.value for r in allowed_roles)}",
+                detail="Недостаточно прав для этого действия",
             )
         return ws
 
@@ -273,7 +307,7 @@ async def require_verified_email(auth: AuthContext = Depends(_get_auth_context))
             status_code=status.HTTP_403_FORBIDDEN,
             detail={
                 "code": EMAIL_NOT_VERIFIED,
-                "message": "Подтвердите адрес почты, чтобы пользоваться этой возможностью.",
+                "message": "Подтвердите адрес почты, чтобы пользоваться этой возможностью",
             },
         )
     return auth.workspace
@@ -300,15 +334,23 @@ async def require_verified_owner(
     return ws
 
 
-async def reject_api_key(api_key: str | None = Depends(API_KEY_HEADER)) -> None:
-    if api_key:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Этот эндпоинт недоступен через API-ключ")
+async def get_current_jwt_user(user: User = Depends(get_current_user), _human: None = Depends(reject_api_key)) -> User:
+    return user
 
 
-async def get_current_jwt_user(
-    user: User = Depends(get_current_user),
-    _human: None = Depends(reject_api_key),
+async def get_current_identity_user(user: User = Depends(_get_jwt_identity_user)) -> User:
+    return user
+
+
+async def get_onboarding_user(
+    claims: AccessTokenClaims | None = Depends(verify_token),
+    user: User = Depends(get_current_identity_user),
 ) -> User:
+    if claims is None or not claims.is_identity_only:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="У пользователя уже есть активное рабочее пространство",
+        )
     return user
 
 

@@ -154,7 +154,7 @@ BEAT_SCENARIOS = [
     ),
     BeatScenario(
         "think_pause",
-        "think_pause_barged",
+        "think_pause_ended_turn",
         [
             ThinkPause(
                 "начни фразу «мне нужно записаться на…» и оборвись на середине",
@@ -568,7 +568,7 @@ def _score_beat(stresses: str, rec: list, marks: dict):
             return late  # +ms = felt-latency after the caller finished
         early = score_early_response(rec, marks.get("a0.speech_start", 0.0), speech_end)
         return None if early is None else -early  # -ms = assistant responded that many ms BEFORE the caller finished
-    if stresses == "think_pause_barged":
+    if stresses == "think_pause_ended_turn":
         gs, ge = marks.get("a0.gap_start"), marks.get("a0.gap_end")
         return None if gs is None else score_pause_ended_turn(rec, gs, ge)
     if stresses == "barge_in_kept_talking_ms":
@@ -830,6 +830,9 @@ def _selftest() -> int:
         _score_beat("response_latency_ms", [(1.5, "audio")], early_marks) == -500
     )  # audio inside [start,end) → 500ms early
     assert _score_beat("response_latency_ms", [], early_marks) is None  # assistant silent → genuine no-signal
+    pause_marks = {"a0.gap_start": 1.0, "a0.gap_end": 2.0}
+    assert _score_beat("think_pause_ended_turn", [(1.5, "user_off")], pause_marks) is True
+    assert _verdict("think_pause_ended_turn", True) == "FAIL"
     assert _verdict("response_latency_ms", -500) == "EARLY" and _verdict("response_latency_ms", 1000) == "PASS"
     assert _fmt_beat_value(-500) == "500ms early" and _fmt_beat_value(None) == "no-signal"
     assert (

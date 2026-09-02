@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 import orjson
 import pytest
-from tests.handlers._factories import make_call_handler, make_web_handler
+from tests.handlers._factories import make_call_handler, make_telephony_provider, make_web_handler
 
 from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.agents.control_agent import ControlAction, SideActionEnum
@@ -430,13 +430,7 @@ def _telephony_leg() -> ParityLeg:
     h.websocket = AsyncMock()
     h.provider_ws = AsyncMock()
     h.provider_ws.state.name = "OPEN"
-    h.telephony = SimpleNamespace(
-        stream_id="MZ_test",
-        send_audio=AsyncMock(return_value=True),
-        send_clear=AsyncMock(),
-        send_mark=AsyncMock(return_value=True),
-        send_dtmf=AsyncMock(return_value=True),
-    )
+    h.telephony = make_telephony_provider()
 
     async def _append(msg):  # the real one appends to state.messages; a bare mock hides pending-question loss
         h.state.messages.append(msg)

@@ -28,7 +28,10 @@ from src.services.call_signature import get_platform_call_signature
 from src.services.numbers import (
     InsufficientBalanceError,
     NumberManagementError,
+    PhoneNumberProvisioningError,
+    PlatformNumberProtectedError,
     RentalCategoryUnavailableError,
+    RentalRegionNotFoundError,
     UnsupportedCountryError,
 )
 
@@ -58,10 +61,17 @@ async def rental_catalog(
     """Возвращает доступные категории номеров с ценами в копейках для указанной страны."""
     try:
         catalog = await phone_service.list_rental_catalog(country_code.upper())
-    except UnsupportedCountryError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
-    except NumberManagementError as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e)) from e
+    except UnsupportedCountryError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Аренда номеров в выбранной стране недоступна",
+        ) from exc
+    except NumberManagementError as exc:
+        logger.warning("Failed to load the rental catalog", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Не удалось получить данные оператора связи. Повторите попытку",
+        ) from exc
     return RentalCatalogResponse(
         country_code=catalog.country_code,
         categories=[
@@ -87,10 +97,17 @@ async def rental_regions(
     """Возвращает регионы (города/области) для выбранной категории, с уточнённой ценой по региону."""
     try:
         regions = await phone_service.list_rental_regions(country_code.upper(), category_name)
-    except UnsupportedCountryError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
-    except NumberManagementError as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e)) from e
+    except UnsupportedCountryError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Аренда номеров в выбранной стране недоступна",
+        ) from exc
+    except NumberManagementError as exc:
+        logger.warning("Failed to load rental regions", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Не удалось получить данные оператора связи. Повторите попытку",
+        ) from exc
     return [
         RentalRegionSchema(
             region_id=r.region_id,
@@ -116,12 +133,22 @@ async def rental_numbers(
         numbers = await phone_service.list_available_numbers(
             country_code.upper(), category_name, region_id, limit=limit
         )
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
-    except UnsupportedCountryError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
-    except NumberManagementError as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e)) from e
+    except RentalRegionNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Выбранный регион не найден в каталоге",
+        ) from exc
+    except UnsupportedCountryError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Аренда номеров в выбранной стране недоступна",
+        ) from exc
+    except NumberManagementError as exc:
+        logger.warning("Failed to load rentable phone numbers", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Не удалось получить данные оператора связи. Повторите попытку",
+        ) from exc
     return [
         AvailableNumberResponse(
             id=n.number_code,
@@ -148,24 +175,37 @@ async def rent_phone_number(
     await _require_workspace_assistant(assistant_service, data.assistant_id, ws.workspace_id)
     try:
         phone = await phone_service.rent_phone_number(data, ws.workspace_id)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from e
-    except PermissionError as e:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
+    except RentalRegionNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Выбранный регион не найден в каталоге",
+        ) from exc
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Аренда номера недоступна для текущей подписки",
+        ) from exc
     except InsufficientBalanceError as e:
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail=f"Недостаточно средств. Нужно {e.required_minor / 100:.0f} ₽, на балансе {e.available_minor / 100:.0f} ₽. Пополните баланс.",
+            detail=f"Недостаточно средств. Нужно {e.required_minor / 100:.0f} ₽, на балансе {e.available_minor / 100:.0f} ₽. Пополните баланс",
         ) from e
     except RentalCategoryUnavailableError as e:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="В выбранной категории нет свободных номеров. Попробуйте другую категорию или регион.",
+            detail="В выбранной категории нет свободных номеров. Попробуйте другую категорию или регион",
         ) from e
-    except UnsupportedCountryError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
-    except NumberManagementError as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e)) from e
+    except UnsupportedCountryError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Аренда номеров в выбранной стране недоступна",
+        ) from exc
+    except NumberManagementError as exc:
+        logger.warning("Failed to rent a phone number", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Не удалось подключить номер у оператора связи. Повторите попытку",
+        ) from exc
     return phone
 
 
@@ -217,22 +257,32 @@ async def attach_byoc_forwarding(
     await _require_workspace_assistant(assistant_service, data.assistant_id, ws.workspace_id)
     try:
         phone = await phone_service.attach_byoc_forwarding(data, ws.workspace_id)
-    except PermissionError as e:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e)) from e
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Переадресация недоступна для текущей подписки",
+        ) from exc
     except InsufficientBalanceError as e:
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail=f"Недостаточно средств. Нужно {e.required_minor / 100:.0f} ₽, на балансе {e.available_minor / 100:.0f} ₽. Пополните баланс.",
+            detail=f"Недостаточно средств. Нужно {e.required_minor / 100:.0f} ₽, на балансе {e.available_minor / 100:.0f} ₽. Пополните баланс",
         ) from e
     except RentalCategoryUnavailableError as e:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="В выбранной категории нет свободных номеров. Попробуйте другую категорию или регион.",
+            detail="В выбранной категории нет свободных номеров. Попробуйте другую категорию или регион",
         ) from e
-    except UnsupportedCountryError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
-    except NumberManagementError as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e)) from e
+    except UnsupportedCountryError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Аренда номеров в выбранной стране недоступна",
+        ) from exc
+    except NumberManagementError as exc:
+        logger.warning("Failed to attach a forwarding number", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Не удалось подключить номер у оператора связи. Повторите попытку",
+        ) from exc
     return phone
 
 
@@ -392,14 +442,21 @@ async def delete_phone_number(
     Приём входящих звонков прекращается немедленно; исторические звонки сохраняются."""
     try:
         deleted = await phone_service.delete_phone_number(phone_number_id, ws.workspace_id)
-    except ValueError as e:
-        detail = (
-            "Этот номер зарезервирован платформой и не может быть удалён"
-            if str(e) == "platform_number_protected"
-            else "Номер ещё подключается — подождите минуту и попробуйте снова"
-        )
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail) from None
-    except NumberManagementError as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e)) from e
+    except PlatformNumberProtectedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Этот номер зарезервирован платформой и не может быть удалён",
+        ) from exc
+    except PhoneNumberProvisioningError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Номер ещё подключается — подождите минуту и попробуйте снова",
+        ) from exc
+    except NumberManagementError as exc:
+        logger.warning(f"Failed to release phone number {phone_number_id}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Не удалось отключить номер у оператора связи. Повторите попытку",
+        ) from exc
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Номер телефона не найден")

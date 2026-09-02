@@ -5,11 +5,13 @@ import httpx2
 
 from src.config import CONFIG
 from src.infrastructure.storage import (
+    RECORDING_PREFIX,
     delete_file,
     get_file,
     get_file_url,
     get_storage,
     init_storage,
+    recording_storage_key,
     save_file,
 )
 
@@ -24,6 +26,12 @@ async def test_init_storage_applies_recording_lifecycle():
     assert "DeleteOldRecordings" in rules
     assert rules["DeleteOldRecordings"]["Status"] == "Enabled"
     assert rules["DeleteOldRecordings"]["Expiration"]["Days"] == CONFIG.RETENTION_CALL_DAYS
+    assert rules["DeleteOldRecordings"]["Filter"] == {"Prefix": RECORDING_PREFIX}
+
+
+def test_recording_keys_live_under_the_lifecycle_prefix():
+    call_id = uuid4()
+    assert recording_storage_key(call_id) == f"recordings/{call_id}.mp3"
 
 
 async def test_save_and_get_file():

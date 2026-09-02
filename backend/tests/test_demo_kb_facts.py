@@ -113,5 +113,13 @@ def test_the_demo_kb_yearly_discount_matches_the_catalog_math():
 
 def test_the_demo_kb_never_overclaims_latency():
     flat = DEMO_KB.read_text(encoding="utf-8").lower()
-    for overclaim in ("меньше чем за секунду", "долю секунды", "доли секунды", "миллисекунд"):
+    for overclaim in (
+        "меньше чем за секунду",
+        "долю секунды",
+        "доли секунды",
+        "миллисекунд",
+        "мгновенно",
+        "без задержек",
+    ):
         assert overclaim not in flat, f"the demo KB overclaims latency: {overclaim!r}"
+    assert "может занять несколько секунд" in flat

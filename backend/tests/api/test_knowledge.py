@@ -5,7 +5,7 @@ from src.enums.common import WorkspaceRoleEnum
 from src.enums.knowledge import KnowledgeDocumentStatusEnum
 from src.infrastructure.storage import save_file
 from src.models.knowledge_document import KnowledgeDocument
-from src.services.knowledge import MAX_FILE_SIZE
+from src.services.knowledge import MAX_FILE_SIZE, KnowledgeDeletionError
 
 
 async def test_list_documents_empty(test_client, auth_headers):
@@ -138,6 +138,29 @@ async def test_delete_document_member_forbidden(test_client, create_auth_headers
     response = await test_client.delete(f"/knowledge/{fake_id}", headers=member_headers)
 
     assert response.status_code == 403
+
+
+async def test_delete_document_returns_retryable_error_instead_of_claiming_partial_deletion(
+    test_client,
+    auth_headers,
+    create_knowledge_document,
+    monkeypatch,
+):
+    doc = await create_knowledge_document()
+    monkeypatch.setattr(
+        "src.services.knowledge.KnowledgeService.delete_document",
+        AsyncMock(side_effect=KnowledgeDeletionError("provider secret must not cross the API boundary")),
+    )
+
+    response = await test_client.delete(f"/knowledge/{doc.id}", headers=auth_headers)
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "error": {
+            "code": "service_unavailable",
+            "message": "Не удалось полностью удалить документ. Повторите попытку",
+        }
+    }
 
 
 async def test_get_document_success(test_client, auth_headers, db_session, test_user):

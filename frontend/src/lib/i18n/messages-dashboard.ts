@@ -41,6 +41,18 @@ export const assistants_createassistantsubtitle = (): string => 'Подключ�
 export const assistants_deleteassistant = (): string => 'Удалить ассистента';
 export const assistants_deleteassistanttitle = (): string => 'Удалить ассистента';
 export const assistants_detail_hired = (p: { date: string | number }): string => `На работе с ${p.date}`;
+export const assistants_learning_call = (): string => 'Открыть исходный звонок';
+export const assistants_learning_emptydesc = (): string =>
+	'Когда самообучение найдёт новое полезное правило, оно появится здесь.';
+export const assistants_learning_emptytitle = (): string => 'Пока без изменений';
+export const assistants_learning_evidence = (): string => 'Фрагмент разговора';
+export const assistants_learning_reason = (): string => 'Почему изменено';
+export const assistants_learning_status_active = (): string => 'Применено';
+export const assistants_learning_status_pending = (): string => 'Проверяется';
+export const assistants_learning_status_reverted = (): string => 'Отменено';
+export const assistants_learning_titledesc = (): string =>
+	'Правила, которые ассистент применил после звонков. Ничего подтверждать не нужно.';
+export const assistants_learning_title = (): string => 'История обучения';
 export const assistants_editassistant = (): string => 'Настроить ассистента';
 export const assistants_editassistantdesc = (): string => 'Настройте голос, знания и поведение.';
 export const assistants_features_callanalytics = (): string => 'Аналитика звонков';
@@ -214,6 +226,7 @@ export const assistants_table_name = (): string => 'Имя';
 export const assistants_table_voice = (): string => 'Голос';
 export const assistants_tabs_analytics = (): string => 'Аттестация';
 export const assistants_tabs_configuration = (): string => 'Профиль';
+export const assistants_tabs_learning = (): string => 'Обучение';
 export const assistants_test = (): string => 'Тестировать';
 export const assistants_testcallstarted = (): string => 'Тестовый звонок запущен! Ваш телефон скоро зазвонит.';
 export const assistants_testpanel_description = (): string => 'Позвоните или поговорите голосом.';
@@ -255,11 +268,15 @@ export const billing_blocked_bundle_exhausted = (): string => 'Пакет мин
 export const billing_blocked_cancelled = (): string => 'Подписка отменена';
 export const billing_blocked_no_plan = (): string => 'Тариф недоступен — обратитесь в поддержку';
 export const billing_blocked_no_subscription = (): string => 'Нет активной подписки';
+export const billing_blocked_payment_pending = (): string => 'Проверяем статус оплаты — списаний за звонки нет';
 export const billing_blocked_spend_cap = (): string => 'Достигнут лимит расходов за месяц';
 export const billing_blocked_trial_exhausted = (): string => 'Пробные минуты закончились';
 export const billing_blocked_trial_unavailable = (): string => 'Пробный период недоступен';
 export const billing_blocked_unpaid = (): string => 'Подписка не продлена — звонки остановлены';
 export const billing_banner_blocked_body = (): string => 'Звонки недоступны. Обратитесь в поддержку, если это ошибка.';
+export const billing_banner_payment_pending_heading = (): string => 'Проверяем статус оплаты';
+export const billing_banner_payment_pending_body = (): string =>
+	'Звонки временно приостановлены без списаний. Мы сверяем платёж с банком.';
 export const billing_banner_cancelled_body = (): string =>
 	'Звонки и аренда номеров недоступны. Оформите тариф, чтобы продолжить.';
 export const billing_banner_cancelled_heading = (): string => 'Подписка отменена';

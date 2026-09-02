@@ -6,6 +6,7 @@ import pytest
 from tests.e2e.fake_speechkit import EXPECTED_AUDIO, FakeSynthesizer, build_server
 from yandex.cloud.ai.tts.v3 import tts_pb2, tts_service_pb2_grpc
 from yandex.cloud.ai.tts.v3.tts_service_pb2_grpc import SynthesizerStub
+from yandex_ai_studio_sdk._utils.grpc import StreamResponseIteratorMixin
 from yandex_ai_studio_sdk._utils.proto import service_for_ctor
 
 from src.config import CONFIG
@@ -19,6 +20,7 @@ from src.infrastructure.speechkit import (
     synthesize_injected_line,
     synthesize_preview_clip,
 )
+from src.infrastructure.yandex_sdk_compat import install_yandex_stream_callback_compatibility
 
 
 def point_config_at(monkeypatch, port: int) -> None:
@@ -179,3 +181,31 @@ def test_retries_are_sized_for_a_caller_waiting_in_silence():
         assert policy.max_attempts == 2
         assert policy.max_backoff <= 0.5
         assert [code.name for code in policy.retriable_codes] == ["UNAVAILABLE"]
+
+
+def test_the_pinned_sdk_stream_callback_bug_is_silenced_at_the_provider_boundary(monkeypatch):
+    def broken(_stream, _callback):
+        raise NotImplementedError
+
+    monkeypatch.setattr(
+        "src.infrastructure.yandex_sdk_compat.package_version",
+        lambda _package: "0.22.1",
+    )
+    monkeypatch.setattr(StreamResponseIteratorMixin, "add_done_callback", broken)
+
+    assert install_yandex_stream_callback_compatibility() is True
+    StreamResponseIteratorMixin.add_done_callback(object(), lambda _call: None)
+
+
+def test_the_stream_callback_workaround_does_not_mask_a_future_sdk_implementation(monkeypatch):
+    def future_implementation(_stream, _callback):
+        return None
+
+    monkeypatch.setattr(
+        "src.infrastructure.yandex_sdk_compat.package_version",
+        lambda _package: "0.23.0",
+    )
+    monkeypatch.setattr(StreamResponseIteratorMixin, "add_done_callback", future_implementation)
+
+    assert install_yandex_stream_callback_compatibility() is False
+    assert StreamResponseIteratorMixin.add_done_callback is future_implementation

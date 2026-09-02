@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest';
 const SRC = resolve(__dirname, '../../src');
 const CLIPBOARD_OWNER = 'browser.ts';
 const FEEDBACK_OWNER = 'copy-feedback.svelte.ts';
+const WEBSITE_MESSAGES = readFileSync(resolve(__dirname, '../../src/lib/i18n/messages-website.ts'), 'utf8');
+const KNOWLEDGE_API = readFileSync(resolve(__dirname, '../../../backend/src/api/knowledge.py'), 'utf8');
 
 function sourceFiles(dir: string): string[] {
 	return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -55,5 +57,15 @@ describe('copy coherence', () => {
 		});
 
 		expect(offenders).toEqual([]);
+	});
+
+	it('does not promise website-link ingestion while knowledge onboarding only accepts file uploads', () => {
+		expect(KNOWLEDGE_API).toContain('file: UploadFile');
+		expect(WEBSITE_MESSAGES).not.toMatch(/да[её]те ИИ ссылку на ваш сайт/i);
+	});
+
+	it('keeps the offer aligned with per-second billing', () => {
+		expect(WEBSITE_MESSAGES).toContain('Фактическая длительность учитывается посекундно');
+		expect(WEBSITE_MESSAGES).not.toContain('округляется в большую сторону до целой минуты');
 	});
 });

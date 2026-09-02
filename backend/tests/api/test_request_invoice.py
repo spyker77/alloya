@@ -147,7 +147,8 @@ async def test_request_invoice_marks_payment_failed_on_t_api_failure(
 
     assert response.status_code == 400
     detail = response.json()["error"]["message"]
-    assert "Т-Банк" in detail or "T-API" in detail
+    assert detail == "Банк не смог выставить счёт. Проверьте реквизиты и повторите попытку"
+    assert "invalid payer.inn" not in detail
 
     payments = await db_session.execute(
         sqlalchemy.select(Payment).where(

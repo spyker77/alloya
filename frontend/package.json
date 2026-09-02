@@ -27,6 +27,7 @@
 		"audit-site": "node scripts/audit-site.mjs",
 		"capture-marketing": "node scripts/capture-marketing.mjs",
 		"verify-sync": "node scripts/verify-transcript-sync.mjs",
+		"e2e:identity": "node scripts/check-identity-transitions.mjs",
 		"detect-duplicates": "jscpd src --min-lines 10 --min-tokens 50 --reporters console"
 	},
 	"devDependencies": {

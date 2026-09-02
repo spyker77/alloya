@@ -168,26 +168,30 @@ class IntegrationService:
 
         try:
             install: MarketplaceInstall = await spec.marketplace_installer(query_params)
-        except IntegrationConfigError as e:
+        except IntegrationConfigError as exc:
+            logger.info(f"Marketplace installation configuration rejected: {exc}")
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"integration_config_invalid:{e}",
-            ) from e
-        except IntegrationAuthError as e:
+                detail="integration_config_invalid",
+            ) from exc
+        except IntegrationAuthError as exc:
+            logger.info(f"Marketplace installation authentication failed: {exc}")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=f"integration_auth_failed:{e}",
-            ) from e
-        except IntegrationTransientError as e:
+                detail="integration_auth_failed",
+            ) from exc
+        except IntegrationTransientError as exc:
+            logger.warning(f"Marketplace installation failed transiently: {exc}")
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=f"integration_transient:{e}",
-            ) from e
-        except IntegrationError as e:
+                detail="integration_transient",
+            ) from exc
+        except IntegrationError as exc:
+            logger.warning(f"Marketplace installation failed: {exc}")
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"integration_error:{e}",
-            ) from e
+                detail="integration_error",
+            ) from exc
 
         ciphertext, version = self.crypto.encrypt(install.credentials)
         display_name = install.external_account_name or f"{provider.value}:{install.external_account_id}"
@@ -284,26 +288,30 @@ class IntegrationService:
     async def _probe(self, spec: ProviderSpec, credentials: dict[str, Any]) -> ConnectResult:
         try:
             return await spec.validator(credentials)
-        except IntegrationAuthError as e:
+        except IntegrationAuthError as exc:
+            logger.info(f"Integration authentication probe failed: {exc}")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=f"integration_auth_failed:{e}",
-            ) from e
-        except IntegrationConfigError as e:
+                detail="integration_auth_failed",
+            ) from exc
+        except IntegrationConfigError as exc:
+            logger.info(f"Integration configuration probe failed: {exc}")
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"integration_config_invalid:{e}",
-            ) from e
-        except IntegrationTransientError as e:
+                detail="integration_config_invalid",
+            ) from exc
+        except IntegrationTransientError as exc:
+            logger.warning(f"Integration probe failed transiently: {exc}")
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=f"integration_transient:{e}",
-            ) from e
-        except IntegrationError as e:
+                detail="integration_transient",
+            ) from exc
+        except IntegrationError as exc:
+            logger.warning(f"Integration probe failed: {exc}")
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"integration_error:{e}",
-            ) from e
+                detail="integration_error",
+            ) from exc
 
 
 async def get_integration_service(db: AsyncSession = Depends(get_db)) -> IntegrationService:

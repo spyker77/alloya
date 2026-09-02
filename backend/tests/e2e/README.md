@@ -8,8 +8,17 @@ Everything lives in `backend/tests/e2e/` and is excluded from the default `make 
 profile in the root `compose.test.yml`: real `app` (`uvicorn src.main:app`) + real `dispatcher` (the helm
 command `uvicorn ...livekit_dispatcher:create_app`) + `livekit-server` + `livekit-sip` + `e2e-migrate` +
 `e2e-runner`, on a Docker **bridge** net (stack configs in `stack/`, `use_external_ip: false`). `fake-yandex`
-is the only mock, wired in via the `YANDEX_REALTIME_BASE_URL` seam; the media leg uses `ws` via the
-`MEDIA_STREAM_SCHEME` seam (default `wss` in prod).
+is the only mock, wired in via the `YANDEX_REALTIME_BASE_URL` seam. Backend and dispatcher share the explicit
+`LIVEKIT_BACKEND_BASE_URL`: Docker and Kubernetes derive it from the private backend service, while
+`PUBLIC_BASE_URL` remains the public origin used in customer-facing links.
+
+These suites are deliberately a **risk-triggered local gate**, not part of `make all` or CI. Run the narrow
+target after changing the path it owns (telephony signalling, media teardown/playback, VAD, control-plane
+recovery, provider protocol, recording or deployment wiring). Run `make e2e-matrix` when a cross-cutting
+change spans several of those seams. This keeps the fast gate fast without pretending the expensive stack
+has no value. The matrix runs `e2e-telephony` and `e2e-medialoss` under both VAD engines; the dedicated
+Standalone fake-stack targets default to `server_vad`, because their scripted caller turns are provider events.
+`e2e-manualturn` and `e2e-manualhandoff` pin manual VAD and publish real caller audio, so they run only once.
 
 ## Every suite, and what it is for
 
@@ -46,10 +55,10 @@ Regenerate this table from the Makefile's `##` help text when targets change.
 
 ## Layer 1 — signalling (`test_inbound_signalling.py`)
 
-Provisions the inbound trunk + trunk-bound `--individual call` dispatch + a loopback outbound trunk (all via the
+Provisions the inbound trunk + trunk-bound `--individual alloya-call` dispatch + a loopback outbound trunk (all via the
 prod `LiveKitSipTrunkManager` SDK, no `lk` CLI), dials a real INVITE that re-enters as inbound, and asserts a
-`call_<number>_*` dispatch room was created. Teeth: a stale/wrong trunk binding (the exact prod drift, see
-`project_inbound_dispatch_trunk_drift`) creates zero `call_*` rooms → fail.
+`alloya-call_<number>_*` dispatch room was created. Teeth: a stale/wrong trunk binding or room prefix (the exact
+prod drift, see `project_inbound_dispatch_trunk_drift`) creates zero owned rooms → fail.
 
 ## Layer 2 — transcript (`test_inbound_transcript.py`)
 
@@ -97,8 +106,15 @@ are invisible to Мониторинг; this layer therefore runs on telephony, w
 ## Complementary: 2-DID prod canary (not in this dir)
 
 Local e2e proves *our wiring*, not that Exolve routes the DID. `check_telephony_qa.py` codes the AI-to-AI form —
-point `CALLER_ID`/`DEST_NUMBER` at **two** owned DIDs (sidesteps the Exolve 400 on a single-DID self-call), run
-`--scenarios happy_path` on demand against prod after a telephony change, alert on failure — never on a schedule (it dials a real DID and drives a real model).
+pass **two** owned DIDs (sidesteps the Exolve 400 on a single-DID self-call) and a deployed HTTPS API explicitly:
+
+```shell
+make manual M=check_telephony_qa ARGS="--base-url https://alloya.ru --caller-number +7... --destination-number +7... --scenarios happy_path"
+```
+
+Run it on demand against prod after a telephony change and alert on a non-zero exit — never on a schedule
+(it dials a real DID and drives real models). The harness refuses localhost, identical DIDs, invalid scenario
+verdicts and a failed restoration of the destination number's previous assistant.
 
 ## The live arm (`compose.e2e-live.yml`)
 

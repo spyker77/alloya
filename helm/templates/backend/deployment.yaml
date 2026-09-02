@@ -28,7 +28,7 @@ spec:
         checksum/secret: {{ include (print $.Template.BasePath "/backend/secret.yaml") . | sha256sum }}
         checksum/configmap: {{ include (print $.Template.BasePath "/backend/configmap.yaml") . | sha256sum }}
     spec:
-      terminationGracePeriodSeconds: {{ .Values.backend.terminationGracePeriodSeconds | default 600 }}
+      terminationGracePeriodSeconds: {{ .Values.backend.terminationGracePeriodSeconds | default 960 }}
       securityContext:
         {{- include "alloya.podSecurityContext" . | nindent 8 }}
       serviceAccountName: {{ include "alloya.serviceAccountName" (dict "Release" .Release "Component" "backend") }}
@@ -69,7 +69,17 @@ spec:
         - name: backend
           image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}"
           imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
-          command: ["opentelemetry-instrument", "uvicorn", "src.main:app", "--proxy-headers", "--host", "0.0.0.0", "--port", "{{ .Values.backend.appPort }}"]
+          command:
+            - opentelemetry-instrument
+            - uvicorn
+            - src.main:app
+            - --proxy-headers
+            - --forwarded-allow-ips
+            - {{ required "backend.forwardedAllowIPs is required behind Traefik" .Values.backend.forwardedAllowIPs | quote }}
+            - --host
+            - 0.0.0.0
+            - --port
+            - {{ .Values.backend.appPort | quote }}
           ports:
             - name: http
               containerPort: {{ .Values.backend.appPort }}
@@ -101,7 +111,7 @@ spec:
           lifecycle:
             preStop:
               exec:
-                command: ["sh", "-c", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:{{ .Values.backend.appPort }}/health/drain', timeout=580)\" || true"]
+                command: ["sh", "-c", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:{{ .Values.backend.appPort }}/health/drain', timeout=940)\" || true"]
           resources:
             {{- toYaml .Values.backend.resources | nindent 12 }}
           securityContext:

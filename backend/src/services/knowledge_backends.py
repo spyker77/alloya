@@ -8,7 +8,7 @@ from openai import BadRequestError
 
 from src.ai.models import REALTIME_TO_CHAT_MODEL
 from src.ai.prompt_assembler import KB_DENIAL_PATTERN, kb_synth_prompt
-from src.ai.tool_call_parsing import heal_excision_seam
+from src.ai.tool_call_parsing import contains_spoken_json_object, contains_tool_result_tag, heal_excision_seam
 from src.config import CONFIG
 from src.enums.knowledge import KnowledgeBackendEnum
 from src.infrastructure.yandex import get_yandex_vector_store_client
@@ -28,6 +28,12 @@ def strip_spoken_markdown(text: str) -> str:
     cleaned = MARKDOWN_NOISE_RE.sub("", text)
     cleaned = re.sub(r"\s*\n+\s*", " ", cleaned)
     return heal_excision_seam(cleaned).strip()
+
+
+def clean_spoken_kb_answer(text: str) -> str:
+    if contains_spoken_json_object(text) or contains_tool_result_tag(text):
+        return ""
+    return strip_spoken_markdown(text)
 
 
 FILE_SEARCH_MAX_RESULTS = 8
@@ -94,7 +100,9 @@ class VectorStoreBackend:
         try:
             await self.client.files.delete(file_id)
         except Exception as e:
-            logger.warning(f"files.delete failed for {file_id}: {e}")
+            if getattr(e, "status_code", None) == 404:
+                return
+            raise
 
     async def create_store(self, label: str) -> str:
         store = await self.client.vector_stores.create(name=label)
@@ -104,7 +112,9 @@ class VectorStoreBackend:
         try:
             await self.client.vector_stores.delete(vector_store_id)
         except Exception as e:
-            logger.warning(f"vector_stores.delete failed for {vector_store_id}: {e}")
+            if getattr(e, "status_code", None) == 404:
+                return
+            raise
 
     async def attach(self, vector_store_id: str, file_id: str) -> None:
         try:
@@ -123,7 +133,12 @@ class VectorStoreBackend:
             raise ValueError(f"Vector Store attach did not complete: status={getattr(vsf, 'status', None)}")
 
     async def detach(self, vector_store_id: str, file_id: str) -> None:
-        await self.client.vector_stores.files.delete(vector_store_id=vector_store_id, file_id=file_id)
+        try:
+            await self.client.vector_stores.files.delete(vector_store_id=vector_store_id, file_id=file_id)
+        except Exception as e:
+            if getattr(e, "status_code", None) == 404:
+                return
+            raise
 
     async def attached_file_ids(self, vector_store_id: str) -> set[str]:
         ids: set[str] = set()
@@ -184,7 +199,9 @@ class VectorStoreBackend:
         except Exception:
             logger.exception(f"KB answer failed for {query!r}")
             return KbAnswer(None)
-        found = strip_spoken_markdown(text)
+        found = clean_spoken_kb_answer(text)
+        if text.strip() and not found:
+            logger.warning("KB answer rejected non-speech output")
         if not found or KB_DENIAL_PATTERN.search(found):
             return KbAnswer(None, input_tokens, output_tokens)
         return KbAnswer(found, input_tokens, output_tokens)

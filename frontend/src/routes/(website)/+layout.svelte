@@ -22,6 +22,7 @@
 	import CookieNotice from '$lib/components/website/CookieNotice.svelte';
 	import YandexMetrika from '$lib/components/website/YandexMetrika.svelte';
 	import { captureFirstTouch } from '$lib/utils/attribution';
+	import { transitionNavigation } from '$lib/utils/view-transition';
 
 	let { children } = $props();
 
@@ -104,21 +105,20 @@
 			action: () => theme.toggle()
 		},
 		{
-			href: auth.state.isAuthenticated ? localizeHref('/dashboard') : localizeHref('/login'),
-			label: () => (auth.state.isAuthenticated ? m.website_nav_dashboard() : m.website_nav_login()),
+			href: auth.state.isAuthenticated
+				? localizeHref(auth.state.hasWorkspace ? '/dashboard' : '/onboarding')
+				: localizeHref('/login'),
+			label: () =>
+				auth.state.isAuthenticated
+					? auth.state.hasWorkspace
+						? m.website_nav_dashboard()
+						: m.website_nav_continue()
+					: m.website_nav_login(),
 			icon: auth.state.isAuthenticated ? LayoutDashboard : LogIn
 		}
 	]);
 
-	onNavigate((navigation) => {
-		if (!document.startViewTransition) return;
-		return new Promise((resolve) => {
-			document.startViewTransition(async () => {
-				resolve();
-				await navigation.complete;
-			});
-		});
-	});
+	onNavigate(transitionNavigation);
 
 	onMount(() => {
 		const saved = sessionStorage.getItem('__locale_scroll');
@@ -141,12 +141,6 @@
 </svelte:head>
 
 <div class="bg-background flex min-h-dvh flex-col">
-	<a
-		href="#main-content"
-		class="bg-primary text-primary-foreground shadow-soft-lg fixed top-2 left-1/2 z-[100] -translate-x-1/2 -translate-y-[calc(100%+1rem)] rounded-lg px-4 py-2 text-sm font-medium transition-transform focus:translate-y-0"
-	>
-		{m.nav_skiptocontent()}
-	</a>
 	<WebsiteHeader />
 	<main id="main-content" class="flex-1 pb-[calc(4.5rem+env(safe-area-inset-bottom))] lg:pb-0">
 		{@render children()}

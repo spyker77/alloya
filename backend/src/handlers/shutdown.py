@@ -2,10 +2,10 @@ import asyncio
 import logging
 import time
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from src.enums.telephony import CallStatusEnum
+from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum
 from src.handlers.call_helpers.constants import SHUTDOWN
 from src.models.call import Call
 from src.models.call_session import CallSession
@@ -23,13 +23,11 @@ class ShutdownManager:
     def _calls_this_pod_may_own(self):
         return (
             select(Call)
-            .outerjoin(CallSession, CallSession.call_id == Call.id)
+            .join(CallSession, CallSession.call_id == Call.id)
             .where(
                 Call.status == CallStatusEnum.PROCESSING,
-                or_(
-                    CallSession.handler_id == HANDLER_ID,
-                    CallSession.id.is_(None),
-                ),
+                CallSession.status == CallSessionStatusEnum.ACTIVE,
+                CallSession.handler_id == HANDLER_ID,
             )
         )
 

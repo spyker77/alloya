@@ -31,7 +31,12 @@ from src.services.payment import PaymentService
 from src.services.phone_number import publish_phone_statuses
 from src.services.renewal_settlement import refund_reserved_credit
 from src.services.subscription_cancel import cancel_subscription
-from src.services.subscription_state import schedule_dunning_retry, transition
+from src.services.subscription_state import (
+    clear_entitlement_hold,
+    schedule_dunning_retry,
+    schedule_wire_invoice_retry,
+    transition,
+)
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -322,8 +327,12 @@ async def _advance_dunning_for(db, payment: Payment, reason: str) -> list[PhoneN
         SubscriptionStatusEnum.PAST_DUE,
     ):
         return []
+    clear_entitlement_hold(subscription)
     if not is_paid_through(subscription):
         transition(subscription, SubscriptionStatusEnum.PAST_DUE, f"plan payment failed: {reason}")
-    if schedule_dunning_retry(subscription):
+    schedule_retry = (
+        schedule_wire_invoice_retry if payment.payment_provider in WIRE_PROVIDERS else schedule_dunning_retry
+    )
+    if schedule_retry(subscription):
         return []
     return await cancel_subscription(db, subscription, f"renewal exhausted retries: {reason}")

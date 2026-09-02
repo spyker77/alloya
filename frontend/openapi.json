@@ -54,7 +54,7 @@
           "auth"
         ],
         "summary": "Login",
-        "description": "Аутентифицирует пользователя по email и паролю. Возвращает короткоживущий\n`access_token` и устанавливает HttpOnly-cookie с refresh-токеном.",
+        "description": "Аутентифицирует пользователя по адресу почты и паролю. Возвращает короткоживущий\n`access_token` и устанавливает HttpOnly-cookie с refresh-токеном.",
         "operationId": "login",
         "requestBody": {
           "content": {
@@ -352,7 +352,7 @@
           "auth"
         ],
         "summary": "Forgot Password",
-        "description": "Отправляет письмо со ссылкой для сброса пароля. Ответ одинаковый для\nсуществующих и несуществующих email — защита от перебора пользователей.",
+        "description": "Отправляет письмо для сброса пароля. Ответ не раскрывает, существует ли\nучётная запись с такой почтой.",
         "operationId": "forgot_password",
         "requestBody": {
           "content": {
@@ -696,7 +696,7 @@
           "users"
         ],
         "summary": "Get My Profile",
-        "description": "Возвращает профиль текущего пользователя (email, имя, роль в рабочем пространстве).",
+        "description": "Возвращает профиль текущего пользователя (почта, имя, роль в рабочем пространстве).",
         "operationId": "get_my_profile",
         "responses": {
           "200": {
@@ -926,6 +926,54 @@
           }
         ]
       },
+      "post": {
+        "tags": [
+          "workspace"
+        ],
+        "summary": "Create Workspace",
+        "description": "Создаёт новое рабочее пространство, если у пользователя нет других, и переключает на него сессию.",
+        "operationId": "create_workspace",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          },
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      },
       "patch": {
         "tags": [
           "workspace"
@@ -1060,7 +1108,7 @@
           "workspace"
         ],
         "summary": "Update Member Role",
-        "description": "Меняет роль участника. Владелец назначается только через transfer; собственную роль менять нельзя.",
+        "description": "Меняет роль участника. Владелец назначается только через передачу прав; собственную роль менять нельзя.",
         "operationId": "update_member_role",
         "security": [
           {
@@ -1154,7 +1202,7 @@
           "workspace"
         ],
         "summary": "Create Invite",
-        "description": "Создаёт код приглашения в рабочее пространство с указанной ролью и лимитами\n(срок и число использований). Если передан `email`, получателю уходит\nписьмо со ссылкой.",
+        "description": "Создаёт код приглашения в рабочее пространство с указанной ролью и лимитами\n(срок и число использований). Если указан адрес почты, получателю уходит\nписьмо со ссылкой.",
         "operationId": "create_invite",
         "requestBody": {
           "content": {
@@ -1249,7 +1297,7 @@
           "workspace"
         ],
         "summary": "Join Workspace",
-        "description": "Присоединяет текущего пользователя к рабочему пространству по коду\nприглашения. Если пользователь уже состоит в этом рабочем пространстве,\nлибо код недействителен/просрочен/исчерпан — возвращается 400.",
+        "description": "Присоединяет текущего пользователя к рабочему пространству по коду\nприглашения и сразу переключает сессию на него. Повторное принятие\nуже использованного этим пользователем кода идемпотентно переключает сессию.",
         "operationId": "join_workspace",
         "requestBody": {
           "content": {
@@ -1267,7 +1315,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/WorkspaceResponse"
+                  "$ref": "#/components/schemas/LoginResponse"
                 }
               }
             }
@@ -1299,7 +1347,7 @@
           "workspace"
         ],
         "summary": "Leave Workspace",
-        "description": "Выход из рабочего пространства. Единственный владелец не может выйти — сначала передайте права.",
+        "description": "Удаляет участие текущего пользователя в рабочем пространстве, если после этого останется владелец.",
         "operationId": "leave_workspace",
         "responses": {
           "204": {
@@ -1408,7 +1456,7 @@
           "workspace"
         ],
         "summary": "Upsert Legal Entity Profile",
-        "description": "Создаёт или обновляет реквизиты юр. лица (форма, налоговый ID, адрес, контакты) для безналичной оплаты.",
+        "description": "Создаёт или обновляет реквизиты юр. лица (форма, налоговый номер, адрес, контакты) для безналичной оплаты.",
         "operationId": "upsert_legal_entity_profile",
         "requestBody": {
           "content": {
@@ -2771,6 +2819,81 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CallListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assistants/{assistant_id}/guidelines": {
+      "get": {
+        "tags": [
+          "assistants"
+        ],
+        "summary": "List Assistant Guidelines",
+        "description": "Возвращает журнал правил, которые самообучение добавило к поведению ассистента.",
+        "operationId": "list_assistant_guidelines",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "assistant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Assistant Id"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Page Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantGuidelineListResponse"
                 }
               }
             }
@@ -6858,7 +6981,7 @@
           "notifications"
         ],
         "summary": "List Channel Catalog",
-        "description": "Возвращает каталог поддерживаемых каналов уведомлений (email, Telegram, MAX) с ключами локализации и флагом необходимости подключения.",
+        "description": "Возвращает каталог каналов уведомлений (почта, Telegram, MAX) и параметры подключения.",
         "operationId": "list_channel_catalog",
         "responses": {
           "200": {
@@ -6910,7 +7033,7 @@
           "notifications"
         ],
         "summary": "Disable Channel",
-        "description": "Отключает канал уведомлений текущего пользователя. Email отключить нельзя — он привязан к аккаунту автоматически.",
+        "description": "Отключает канал уведомлений. Почту отключить нельзя: она привязана к аккаунту автоматически.",
         "operationId": "disable_channel",
         "security": [
           {
@@ -8521,6 +8644,104 @@
           "recording_enabled"
         ],
         "title": "AssistantCreate"
+      },
+      "AssistantGuidelineListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssistantGuidelineResponse"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "AssistantGuidelineListResponse"
+      },
+      "AssistantGuidelineResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "guideline": {
+            "type": "string",
+            "title": "Guideline"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "transcript_excerpt": {
+            "type": "string",
+            "title": "Transcript Excerpt"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AssistantGuidelineStatusEnum"
+          },
+          "source_call_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Call Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "guideline",
+          "reason",
+          "transcript_excerpt",
+          "status",
+          "source_call_id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AssistantGuidelineResponse"
+      },
+      "AssistantGuidelineStatusEnum": {
+        "type": "string",
+        "enum": [
+          "active",
+          "pending",
+          "reverted"
+        ],
+        "title": "AssistantGuidelineStatusEnum"
       },
       "AssistantLeaderboardEntry": {
         "properties": {
@@ -12980,6 +13201,18 @@
             "title": "Token Type",
             "default": "bearer"
           },
+          "active_workspace_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Workspace Id"
+          },
           "user": {
             "$ref": "#/components/schemas/UserResponse"
           }
@@ -12987,6 +13220,7 @@
         "type": "object",
         "required": [
           "access_token",
+          "active_workspace_id",
           "user"
         ],
         "title": "LoginResponse"
@@ -14430,11 +14664,24 @@
             "const": "bearer",
             "title": "Token Type",
             "default": "bearer"
+          },
+          "active_workspace_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Workspace Id"
           }
         },
         "type": "object",
         "required": [
-          "access_token"
+          "access_token",
+          "active_workspace_id"
         ],
         "title": "RefreshResponse"
       },
@@ -16605,6 +16852,21 @@
         },
         "type": "object",
         "title": "WorkspaceAttribution"
+      },
+      "WorkspaceCreateRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "WorkspaceCreateRequest"
       },
       "WorkspaceMemberResponse": {
         "properties": {

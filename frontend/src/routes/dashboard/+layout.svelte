@@ -10,6 +10,7 @@
 	import { liveCalls } from '$lib/stores/live-calls.svelte';
 	import { unsavedChanges } from '$lib/stores/unsaved-changes.svelte';
 	import { storage } from '$lib/utils/storage';
+	import { transitionNavigation } from '$lib/utils/view-transition';
 	import { cn, isMac } from '$lib/utils';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
@@ -41,15 +42,7 @@
 		}
 	});
 
-	onNavigate((navigation) => {
-		if (!document.startViewTransition) return;
-		return new Promise((resolve) => {
-			document.startViewTransition(async () => {
-				resolve();
-				await navigation.complete;
-			});
-		});
-	});
+	onNavigate(transitionNavigation);
 
 	$effect(() => {
 		if (!unsavedChanges.hasAny) return;
@@ -113,11 +106,12 @@
 	$effect(() => {
 		if (auth.state.status === 'expired') goto('/login?expired=1');
 		else if (auth.state.status === 'anonymous') goto('/login');
+		else if (auth.state.needsWorkspace) goto('/onboarding');
 	});
 
 	async function reconnect() {
 		await auth.retryInit();
-		if (auth.state.isAuthenticated) await invalidateAll();
+		if (auth.state.hasWorkspace) await invalidateAll();
 	}
 
 	function toggleTheme() {
@@ -135,7 +129,7 @@
 	const activeGroupIndexes = $derived(navGroups.map(activeIndexIn));
 
 	$effect(() => {
-		if (!auth.state.isAuthenticated) return;
+		if (!auth.state.hasWorkspace) return;
 		untrack(() => {
 			liveWebSocket.connect();
 			liveCalls.start();
@@ -143,21 +137,21 @@
 	});
 
 	$effect(() => {
-		if (getToken() && (auth.state.isLoading || auth.state.isAuthenticated)) {
+		if (getToken() && (auth.state.isLoading || auth.state.hasWorkspace)) {
 			trial.start();
 		}
 	});
 
 	$effect(() => {
-		if (!auth.state.isAuthenticated) return;
+		if (!auth.state.hasWorkspace) return;
 		return () => trial.stop();
 	});
 
-	const bootstrapping = $derived(auth.state.isLoading || (auth.state.isAuthenticated && !trial.state.hasSettled));
+	const bootstrapping = $derived(auth.state.isLoading || (auth.state.hasWorkspace && !trial.state.hasSettled));
 
 	// Restore scroll position after locale switch (full-page reload).
 	$effect(() => {
-		if (!auth.state.isAuthenticated) return;
+		if (!auth.state.hasWorkspace) return;
 		const saved = sessionStorage.getItem('__locale_scroll');
 		if (!saved) return;
 		sessionStorage.removeItem('__locale_scroll');
@@ -205,6 +199,7 @@
 				page.url.pathname === item.href || (item.href !== '/dashboard' && page.url.pathname.startsWith(item.href))}
 			<a
 				href={item.href}
+				aria-current={isActive ? 'page' : undefined}
 				data-pressable
 				class={cn(
 					'relative flex touch-manipulation items-center rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
@@ -240,7 +235,7 @@
 	<div class="bg-background lg:bg-dashboard-bg flex min-h-dvh items-center justify-center">
 		<LoadError icon={WifiOff} message={m.errors_serviceunavailable()} onRetry={reconnect} />
 	</div>
-{:else if auth.state.isAuthenticated}
+{:else if auth.state.hasWorkspace}
 	<NavigationProgress />
 	<CommandPalette />
 	<div class="bg-background lg:bg-dashboard-bg flex min-h-dvh">
@@ -258,7 +253,7 @@
 				<!-- Logo -->
 				<div class="flex h-16 shrink-0 items-center justify-between px-4">
 					{#if !isSidebarCollapsed}
-						<Logo href="/dashboard" />
+						<Logo href="/dashboard" current={page.url.pathname === '/dashboard'} />
 					{/if}
 					<button
 						type="button"
@@ -374,6 +369,7 @@
 
 					<a
 						href={accountItem.href}
+						aria-current={page.url.pathname.startsWith(accountItem.href) ? 'page' : undefined}
 						data-sveltekit-preload-data="hover"
 						class="text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent flex w-full cursor-pointer touch-manipulation items-center rounded-lg px-3 py-2.5 text-sm font-medium transition-colors"
 						data-pressable

@@ -8,7 +8,9 @@ from src.dependencies import AssistantSvc, CallSvc, WorkspaceAdmin, WorkspaceMem
 from src.infrastructure.storage import get_file_url
 from src.models.assistant import Assistant
 from src.schemas.assistant import (
+    AssistantConfigurationError,
     AssistantCreate,
+    AssistantGuidelineListResponse,
     AssistantLeaderboardResponse,
     AssistantListResponse,
     AssistantResponse,
@@ -114,6 +116,26 @@ async def list_assistant_calls(
     return CallListResponse(items=calls, total=total, page=page, page_size=page_size)
 
 
+@router.get("/{assistant_id}/guidelines")
+async def list_assistant_guidelines(
+    assistant_id: UUID,
+    ws: WorkspaceMember,
+    assistant_service: AssistantSvc,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+) -> AssistantGuidelineListResponse:
+    """Возвращает журнал правил, которые самообучение добавило к поведению ассистента."""
+    if not await assistant_service.exists_in_workspace(assistant_id, ws.workspace_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ассистент не найден")
+    guidelines, total = await assistant_service.list_guidelines(
+        assistant_id,
+        ws.workspace_id,
+        page,
+        page_size,
+    )
+    return AssistantGuidelineListResponse(items=guidelines, total=total, page=page, page_size=page_size)
+
+
 @router.patch("/{assistant_id}")
 async def update_assistant(
     assistant_id: UUID,
@@ -138,8 +160,11 @@ async def update_assistant(
 
     try:
         assistant = await assistant_service.update_assistant(assistant_id, data, ws.workspace_id)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e)) from e
+    except AssistantConfigurationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=exc.detail,
+        ) from exc
     if not assistant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ассистент не найден")
     return await _build_response(assistant)
@@ -185,7 +210,7 @@ async def upload_avatar(
     if not verify_signature(content_type, data):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Недействительное изображение: содержимое файла не соответствует заявленному типу.",
+            detail="Недействительное изображение: содержимое файла не соответствует заявленному типу",
         )
 
     try:

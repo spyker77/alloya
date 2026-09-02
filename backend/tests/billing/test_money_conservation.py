@@ -16,6 +16,7 @@ from src.infrastructure import db as db_module
 from src.models.billing import Subscription
 from src.services.ledger import apply_balance_delta, ledger_balance
 from src.services.payment import PaymentService
+from src.services.payment_errors import TopupAmountTooHigh
 from src.services.payment_purchase import TOPUP_MAX_KOPECKS
 from src.taskiq.tasks.billing import reconcile_wallet_ledger_task
 
@@ -313,5 +314,5 @@ async def test_a_topup_can_never_overflow_the_balance_column(db_session, create_
     subscription = await create_subscription(credit_balance=0)
     service = PaymentService(db_session)
 
-    with pytest.raises(ValueError, match="Максимальная"):
+    with pytest.raises(TopupAmountTooHigh):
         await service._ensure_topup_allowed(subscription.workspace_id, TOPUP_MAX_KOPECKS + 1)

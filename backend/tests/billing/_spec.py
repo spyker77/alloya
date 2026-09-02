@@ -30,7 +30,7 @@ PHONE_MODEL = "PhoneNumber"
 INTEGRATION_MODEL = "IntegrationConnection"
 INTEGRATION_STATUS_CREATION_SITES = {
     "src/services/integration.py:83": "первое подключение — строка рождается ACTIVE, это не переход",
-    "src/services/integration.py:197": "upsert из маркетплейса вставляет ACTIVE; переход стамповывается после перечитывания строки",
+    "src/services/integration.py:201": "upsert из маркетплейса вставляет ACTIVE; переход стамповывается после перечитывания строки",
 }
 INTEGRATION_STATUS_ENUM = "IntegrationStatusEnum"
 

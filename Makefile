@@ -4,6 +4,8 @@ lang_cmd = uv run --project backend python backend/scripts/detect_english_model_
 stale_cmd = uv run --project backend python backend/scripts/detect_stale_harness_calls.py
 tail_cmd = uv run --project backend python backend/scripts/detect_unreachable_module_tail.py
 voice_cmd = uv run --project backend python backend/scripts/detect_caller_facing_jargon.py
+error_copy_cmd = uv run --project backend python backend/scripts/detect_http_error_copy.py
+shell_cmd = bash -n deploy/livekit/*.sh
 dc       = docker compose
 
 # $$$$ is the recipe shell's PID: one compose project per invocation, so concurrent runs share nothing.
@@ -14,8 +16,9 @@ e2e_log      = $${TMPDIR:-/tmp}/alloya-e2e-$$$$.log
 
 .DEFAULT_GOAL := help
 
-# The one list of fake-stack e2e suites. e2e stays OUT of CI by decision (velocity + credits):
-# run `make e2e-matrix` by hand before a release.
+# The one list of fake-stack e2e suites. E2E stays OUT of `make all` and CI by product decision
+# (developer velocity + credits). Run the affected target locally when a change touches its risk surface;
+# use `make e2e-matrix` for cross-cutting telephony/media changes or a release whose delta warrants it.
 E2E_MATRIX_SUITES = e2e-telephony e2e-medialoss e2e-handoff e2e-transfer e2e-escalate e2e-reroute \
                     e2e-write e2e-stall e2e-barge e2e-webstall e2e-acksilent e2e-playback \
                     e2e-chain e2e-live e2e-recording e2e-manualturn e2e-manualhandoff
@@ -25,7 +28,7 @@ E2E_SPEND_SUITES = e2e-kb-grounding e2e-concurrency
 
 .PHONY: help all lint fix test build \
         backend-lint backend-fix backend-test backend-purge-test manual \
-        $(E2E_MATRIX_SUITES) $(E2E_SPEND_SUITES) e2e-matrix e2e-clean \
+        $(E2E_MATRIX_SUITES) $(E2E_SPEND_SUITES) e2e-matrix e2e-clean e2e-identity \
         frontend-install frontend-ci frontend-generate frontend-relock \
         frontend-dev frontend-build frontend-check frontend-lint \
         frontend-format frontend-test frontend-tech-debt generate-api check-api \
@@ -63,6 +66,8 @@ backend-lint:  ## Ruff format check + lint check + model-facing language check
 	$(stale_cmd)
 	$(tail_cmd)
 	$(voice_cmd)
+	$(error_copy_cmd)
+	$(shell_cmd)
 
 backend-fix:  ## Ruff format + lint --fix
 	$(fmt_cmd) --no-cache
@@ -77,6 +82,14 @@ backend-test:  ## Full backend test suite (compose stack)
 
 backend-purge-test:  ## Tear down test stack + remove its images
 	$(dc) -f compose.test.yml down -v --rmi all
+
+e2e-identity:  ## Browser E2E for invite/session/offboarding recovery. Local stack + seed; excluded from CI.
+	@set -e; \
+	export DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/alloya"; \
+	export REDIS_URL="redis://localhost:6379/0"; \
+	fixture=$$(uv run --directory backend python -m tests.manual.identity_e2e_fixture setup | tail -n 1); \
+	trap 'uv run --directory backend python -m tests.manual.identity_e2e_fixture cleanup' EXIT INT TERM; \
+	IDENTITY_E2E_FIXTURE="$$fixture" npm --prefix frontend run e2e:identity
 
 manual:  ## Run a manual harness: make manual M=check_web_call [ARGS="..."] — see backend/tests/manual/README.md
 	@test -n "$(M)" || { echo 'Set M=<harness>. Harnesses, costs and prerequisites: backend/tests/manual/README.md'; exit 2; }
@@ -169,7 +182,9 @@ e2e-clean:  ## Remove any orphaned test/e2e stacks (a SIGKILL cannot run the tea
 		echo "removing $$p"; $(dc) -p $$p -f compose.test.yml $(E2E_LIVE_FILE) --profile e2e down -v --remove-orphans; done
 	@echo "no orphaned alloya test stacks remain"
 
-E2E_MANUAL_CAPABLE = e2e-telephony e2e-medialoss e2e-manualturn e2e-manualhandoff
+# These baseline suites genuinely have two VAD arms. e2e-manualturn and e2e-manualhandoff pin
+# E2E_VAD_ENGINE=manual in their targets and already run once in E2E_MATRIX_SUITES.
+E2E_MANUAL_CAPABLE = e2e-telephony e2e-medialoss
 
 e2e-matrix:  ## Every fake-stack e2e suite, sequentially. The pre-release gate: red suites rotted unseen for weeks because nothing ran them.
 	@test -n "$(strip $(E2E_MATRIX_SUITES))" || { echo "E2E_MATRIX_SUITES is empty" >&2; exit 1; }

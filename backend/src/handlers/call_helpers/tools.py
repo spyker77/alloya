@@ -27,6 +27,7 @@ class CallToolsExecutor:
             assistant_id=self.handler.active_assistant_id,
             session_id=str(self.handler.call_id),
             caller_phone=self.handler._cp_caller_number,
+            test_mode=False,
         )
 
     def _ensure_dispatcher(self) -> ToolDispatcher:

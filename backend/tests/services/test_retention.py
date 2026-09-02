@@ -36,7 +36,11 @@ async def test_purge_expired_calls_deletes_old_keeps_recent(db_session, create_c
     assert (await db_session.execute(select(Call).where(Call.id == recent.id))).scalar_one_or_none() is not None
 
 
-async def test_purge_expired_calls_recording_failure_is_best_effort(db_session, create_call, monkeypatch):
+async def test_purge_expired_calls_keeps_retry_handle_when_recording_delete_fails(
+    db_session,
+    create_call,
+    monkeypatch,
+):
     mock_delete_file = AsyncMock(side_effect=Exception("storage unavailable"))
     monkeypatch.setattr("src.services.retention.delete_file", mock_delete_file)
     old = await create_call(with_recording=True)
@@ -45,8 +49,8 @@ async def test_purge_expired_calls_recording_failure_is_best_effort(db_session, 
 
     purged = await RetentionService(db_session).purge_expired_calls(retention_days=365)
 
-    assert purged == 1
-    assert (await db_session.execute(select(Call).where(Call.id == old.id))).scalar_one_or_none() is None
+    assert purged == 0
+    assert (await db_session.execute(select(Call).where(Call.id == old.id))).scalar_one_or_none() is not None
 
 
 async def test_purge_expired_calls_noop_when_none_expired(db_session, create_call, monkeypatch):

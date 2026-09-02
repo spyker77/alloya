@@ -1,3 +1,4 @@
+from datetime import timedelta
 from uuid import uuid4
 
 import pytest
@@ -92,7 +93,40 @@ async def test_reconcile_skips_when_price_none(create_call, create_phone_number)
         result = await db.execute(
             select(func.count()).select_from(CostEvent).where(CostEvent.category == CostCategoryEnum.TELEPHONY_VOICE)
         )
-        assert result.scalar_one() == 0
+        assert result.scalar_one() == 1
+        event = (
+            await db.execute(select(CostEvent).where(CostEvent.category == CostCategoryEnum.TELEPHONY_VOICE))
+        ).scalar_one()
+        assert event.amount_minor == 0
+        assert event.detail["reconciled_zero"] is True
+
+
+async def test_zero_price_rows_are_terminal_markers_not_a_starving_front_page(create_call, create_phone_number):
+    phone = await create_phone_number(provider=TelephonyProviderEnum.LIVEKIT)
+    now = utcnow()
+    for index in range(2):
+        await create_call(
+            call_sid=f"LK_zero_{index}",
+            ended_at=now - timedelta(minutes=3 - index),
+            phone_number_id=phone.id,
+            called_number="+78005553535",
+            duration=0,
+        )
+    await create_call(
+        call_sid="LK_priced_after_zeroes",
+        ended_at=now,
+        phone_number_id=phone.id,
+        called_number="+79991234567",
+        duration=60,
+    )
+    reconciler = TelephonyCostReconciler()
+    reconciler.BATCH_SIZE = 2
+
+    first = await reconciler.reconcile()
+    second = await reconciler.reconcile()
+
+    assert first["voice_skipped"] == 2
+    assert second["voice_recorded"] == 1
 
 
 async def test_reconcile_livekit_uses_exolve_pricing(create_call, create_phone_number):
@@ -193,7 +227,12 @@ async def test_reconcile_byoc_sip_call_has_zero_carrier_cost(create_call, create
         result = await db.execute(
             select(func.count()).select_from(CostEvent).where(CostEvent.category == CostCategoryEnum.TELEPHONY_VOICE)
         )
-        assert result.scalar_one() == 0
+        assert result.scalar_one() == 1
+        event = (
+            await db.execute(select(CostEvent).where(CostEvent.category == CostCategoryEnum.TELEPHONY_VOICE))
+        ).scalar_one()
+        assert event.amount_minor == 0
+        assert event.detail["reason"] == "customer_carrier"
 
 
 async def test_reconcile_prices_the_operator_leg_of_a_transferred_call(create_call, create_phone_number):

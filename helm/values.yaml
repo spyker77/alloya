@@ -28,9 +28,11 @@ backend:
       # No CPU limit on the realtime backend — CFS throttling causes audio
       # stutter. Limit stays above the request for call-load burst headroom.
       memory: "2Gi"
-  # Long grace period — voice calls take 2-10 min; preStop drains the pod
-  # before the SIGTERM countdown begins.
-  terminationGracePeriodSeconds: 600
+  # MAX_CALL_LENGTH (900s) + 30s app drain buffer + 30s process teardown.
+  terminationGracePeriodSeconds: 960
+  # The Service is ClusterIP-only; Traefik is the public trust boundary and overwrites X-Forwarded-For.
+  # Uvicorn must trust that hop or legal consent/access evidence records the Traefik pod address.
+  forwardedAllowIPs: "*"
 
 frontend:
   replicaCount: 1

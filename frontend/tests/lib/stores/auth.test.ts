@@ -2,25 +2,45 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockUser } from '../../setup';
 import { SessionExpiredError } from '$lib/api/client';
 
-const { mockGetToken, mockSetToken, mockLogin, mockRegister, mockLogout, mockGetMyProfile } = vi.hoisted(() => ({
+const {
+	mockGetToken,
+	mockSetToken,
+	mockGetActiveWorkspaceId,
+	mockLogin,
+	mockRegister,
+	mockLogout,
+	mockGetMyProfile,
+	mockJoinWorkspace,
+	mockCreateWorkspace
+} = vi.hoisted(() => ({
 	mockGetToken: vi.fn(),
 	mockSetToken: vi.fn(),
+	mockGetActiveWorkspaceId: vi.fn(),
 	mockLogin: vi.fn(),
 	mockRegister: vi.fn(),
 	mockLogout: vi.fn(),
-	mockGetMyProfile: vi.fn()
+	mockGetMyProfile: vi.fn(),
+	mockJoinWorkspace: vi.fn(),
+	mockCreateWorkspace: vi.fn()
 }));
 
 vi.mock('$lib/api/client', async () => {
 	const actual = await vi.importActual<typeof import('$lib/api/client')>('$lib/api/client');
-	return { ...actual, getToken: mockGetToken, setToken: mockSetToken };
+	return {
+		...actual,
+		getToken: mockGetToken,
+		setToken: mockSetToken,
+		getActiveWorkspaceId: mockGetActiveWorkspaceId
+	};
 });
 
 vi.mock('$lib/api/generated', () => ({
 	login: mockLogin,
 	register: mockRegister,
 	logout: mockLogout,
-	getMyProfile: mockGetMyProfile
+	getMyProfile: mockGetMyProfile,
+	joinWorkspace: mockJoinWorkspace,
+	createWorkspace: mockCreateWorkspace
 }));
 
 const mockUser = createMockUser({
@@ -29,6 +49,7 @@ const mockUser = createMockUser({
 	name: 'Test User',
 	last_login_at: null
 });
+const workspaceId = mockUser.memberships[0].workspace.id;
 
 beforeAll(async () => {
 	await import('$lib/stores/auth.svelte');
@@ -40,9 +61,20 @@ describe('auth store', () => {
 	beforeEach(async () => {
 		vi.resetModules();
 		mockGetToken.mockReturnValue(null);
+		mockGetActiveWorkspaceId.mockReturnValue(workspaceId);
 		mockGetMyProfile.mockResolvedValue(mockUser);
-		mockLogin.mockResolvedValue({ access_token: 'new-token', user: mockUser });
-		mockRegister.mockResolvedValue({ access_token: 'new-token', user: mockUser });
+		mockLogin.mockResolvedValue({ access_token: 'new-token', active_workspace_id: workspaceId, user: mockUser });
+		mockRegister.mockResolvedValue({ access_token: 'new-token', active_workspace_id: workspaceId, user: mockUser });
+		mockJoinWorkspace.mockResolvedValue({
+			access_token: 'joined-token',
+			active_workspace_id: workspaceId,
+			user: mockUser
+		});
+		mockCreateWorkspace.mockResolvedValue({
+			access_token: 'created-token',
+			active_workspace_id: workspaceId,
+			user: mockUser
+		});
 		mockLogout.mockResolvedValue(undefined);
 
 		const module = await import('$lib/stores/auth.svelte');
@@ -75,6 +107,8 @@ describe('auth store', () => {
 
 			expect(auth.state.user).toEqual(mockUser);
 			expect(auth.state.isAuthenticated).toBe(true);
+			expect(auth.state.hasWorkspace).toBe(true);
+			expect(auth.activeWorkspaceId).toBe(workspaceId);
 			expect(auth.state.isLoading).toBe(false);
 			expect(auth.state.sessionExpired).toBe(false);
 			expect(mockGetMyProfile).toHaveBeenCalled();
@@ -154,6 +188,32 @@ describe('auth store', () => {
 
 			await expect(auth.login('test@example.com', 'wrong')).rejects.toThrow('Invalid credentials');
 			expect(auth.state.isAuthenticated).toBe(false);
+		});
+
+		it('keeps a zero-membership identity signed in but restricted to onboarding', async () => {
+			const identityUser = createMockUser({ memberships: [] });
+			mockLogin.mockResolvedValue({ access_token: 'identity-token', active_workspace_id: null, user: identityUser });
+
+			await auth.login(identityUser.email, 'password123');
+
+			expect(auth.state.isAuthenticated).toBe(true);
+			expect(auth.state.hasWorkspace).toBe(false);
+			expect(auth.state.needsWorkspace).toBe(true);
+			expect(auth.activeWorkspaceId).toBe(null);
+		});
+
+		it('rejects a workspace claim absent from the returned memberships', async () => {
+			mockLogin.mockResolvedValue({
+				access_token: 'bad-token',
+				active_workspace_id: 'missing-workspace',
+				user: mockUser
+			});
+
+			await auth.login(mockUser.email, 'password123');
+
+			expect(auth.state.isAuthenticated).toBe(false);
+			expect(auth.state.sessionExpired).toBe(true);
+			expect(mockSetToken).toHaveBeenLastCalledWith(null);
 		});
 	});
 
@@ -293,6 +353,28 @@ describe('auth store', () => {
 			await expect(auth.logout()).resolves.toBeUndefined();
 			expect(auth.state.isAuthenticated).toBe(false);
 			expect(mockSetToken).toHaveBeenCalledWith(null);
+		});
+	});
+
+	describe('workspace recovery', () => {
+		it('accepts an invite and activates the returned workspace', async () => {
+			await auth.joinWorkspace('INVITE123');
+
+			expect(mockJoinWorkspace).toHaveBeenCalledWith({ body: { code: 'INVITE123' }, throwOnError: true });
+			expect(mockSetToken).toHaveBeenCalledWith('joined-token');
+			expect(auth.state.hasWorkspace).toBe(true);
+			expect(auth.activeWorkspaceId).toBe(workspaceId);
+		});
+
+		it('creates a workspace only from the explicit onboarding action', async () => {
+			await auth.createWorkspace('Новая компания');
+
+			expect(mockCreateWorkspace).toHaveBeenCalledWith({
+				body: { name: 'Новая компания' },
+				throwOnError: true
+			});
+			expect(mockSetToken).toHaveBeenCalledWith('created-token');
+			expect(auth.state.hasWorkspace).toBe(true);
 		});
 	});
 

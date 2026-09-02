@@ -99,7 +99,7 @@ class LiveKitWebhookAdapter:
         except ValueError as e:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"LiveKit webhook body is not valid JSON: {e}",
+                detail="invalid_livekit_webhook_body",
             ) from e
         try:
             parsed = LiveKitInboundRequest.model_validate(payload)
@@ -108,7 +108,7 @@ class LiveKitWebhookAdapter:
 
         return InboundCallWebhook(called=parsed.called, caller=parsed.caller, session_id=parsed.session_id)
 
-    def build_success_response(self, call_id: str, ws_url: str, stream_token: str, host: str) -> Response:
+    def build_success_response(self, call_id: str, ws_url: str, stream_token: str) -> Response:
         body = LiveKitInboundResponse(call_id=call_id, ws_url=ws_url, stream_token=stream_token)
         return JSONResponse(content=body.model_dump(), status_code=status.HTTP_200_OK)
 

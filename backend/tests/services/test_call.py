@@ -13,6 +13,7 @@ from src.enums.telephony import (
     PhoneNumberStatusEnum,
     SentimentEnum,
 )
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import outbound_room_name
 from src.models.call import Call
 from src.services.call import CallService
 
@@ -403,7 +404,7 @@ async def test_process_inbound_call_billing_inactive(create_assistant, create_ph
 
 async def test_get_outbound_call_for_bridge_attaches_processing_outbound(create_call, db_session):
     call = await create_call(status=CallStatusEnum.PROCESSING)  # OUTGOING by default
-    found = await CallService(db_session).get_outbound_call_for_bridge(str(call.id))
+    found = await CallService(db_session).get_outbound_call_for_bridge(outbound_room_name(call.id))
     assert found is not None and found.id == call.id
 
 

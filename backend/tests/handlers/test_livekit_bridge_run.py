@@ -332,6 +332,32 @@ async def test_ws_send_dtmf_publishes_tones_with_rfc_codes(monkeypatch):
     ]  # the junk «x» is dropped, never guessed
 
 
+async def test_slow_dtmf_publication_never_makes_the_reader_deaf_to_clear(monkeypatch):
+    room = _FakeRoom({"sip": _sip_participant()})
+    source = _fake_source()
+    publishing = asyncio.Event()
+
+    async def blocked_publish(**_kwargs):
+        publishing.set()
+        await asyncio.Event().wait()
+
+    room.local_participant.publish_dtmf.side_effect = blocked_publish
+    ws = _FakeWS(
+        incoming=[
+            orjson.dumps({"event": "send_dtmf", "digits": "12345"}).decode(),
+            orjson.dumps({"event": "clear"}).decode(),
+        ]
+    )
+    _patch_sdk(monkeypatch, room, source, _FakeStream([], block=True), ws)
+
+    task = await _start(room)
+    await asyncio.wait_for(publishing.wait(), timeout=0.5)
+    await asyncio.sleep(0)
+
+    source.clear_queue.assert_called_once()
+    await _hangup(room, task)
+
+
 async def test_ws_clear_flushes_playout_on_bargein(monkeypatch):
     room = _FakeRoom({"sip": _sip_participant()})
     source = _fake_source()

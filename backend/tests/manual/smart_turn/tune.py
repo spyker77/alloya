@@ -5,12 +5,26 @@ from pathlib import Path
 import numpy as np
 
 from src.ai.eou.detector import EndOfUtteranceDetector
+from src.handlers.call_helpers.constants import (
+    CALL_VAD_SILENCE_MS,
+    MANUAL_ENDPOINT_SILENCE_MS,
+    MANUAL_MISSED_ENDPOINT_RESCORE_MS,
+    MANUAL_SPECULATIVE_SILENCE_MS,
+)
 
 from . import ru_corpus
 from .audio import add_noise, decode_to_16k, degrade_via_8k
 
 SILENCE_LEADS_MS = [0, 20, 40, 60, 100, 200, 400]
 FALSE_CUTOFF_BUDGETS = [0.01, 0.02, 0.05]
+POLICY_RUNG_LEADS_MS = tuple(
+    MANUAL_SPECULATIVE_SILENCE_MS + rung * MANUAL_MISSED_ENDPOINT_RESCORE_MS for rung in range(3)
+)
+POLICY_INFERENCE_MS = 86
+POLICY_COMMIT_MS = tuple(max(MANUAL_ENDPOINT_SILENCE_MS, lead + POLICY_INFERENCE_MS) for lead in POLICY_RUNG_LEADS_MS)
+POLICY_CAP_MS = CALL_VAD_SILENCE_MS
+POLICY_GRID = np.round(np.linspace(0.50, 0.99, 50), 2)
+POLICY_CHUNK = 5000
 CONDITIONS = {
     "clean-16k": lambda a: a,
     "via-8k": degrade_via_8k,
@@ -114,6 +128,165 @@ def with_trailing_silence(audio, lead_ms):
     return np.concatenate([audio, np.zeros(int(16000 * lead_ms / 1000), dtype=np.float32)])
 
 
+def _false_cutoff_rate(labels, hits, partial_survival):
+    partial_hits = hits[~labels]
+    if not len(partial_hits):
+        return float("nan")
+    survival = np.asarray(partial_survival)
+    first_hit = np.full(len(partial_hits), -1, dtype=int)
+    for rung in range(partial_hits.shape[1]):
+        first_hit[(first_hit < 0) & partial_hits[:, rung]] = rung
+    cost = np.where(first_hit < 0, 0.0, survival[np.maximum(first_hit, 0)])
+    return float(cost.mean())
+
+
+def policy_rates(y, probabilities, policy, mask, partial_survival):
+    selected = np.ones(len(y), dtype=bool) if mask is None else mask
+    labels = y[selected]
+    hits = probabilities[selected, : len(policy)] > np.asarray(policy)
+    false_cutoff = _false_cutoff_rate(labels, hits, partial_survival)
+    model_closed, _, delays = _endpoint_outcomes(labels, hits)
+    return float(false_cutoff), float((~model_closed).mean()), float(delays.mean())
+
+
+def _endpoint_outcomes(labels, hits):
+    endpoint_hits = hits[labels]
+    model_closed = endpoint_hits.any(axis=1)
+    first = endpoint_hits.argmax(axis=1)
+    commit_ms = np.asarray(POLICY_COMMIT_MS[: hits.shape[1]])
+    delays = np.where(model_closed, commit_ms[first], POLICY_CAP_MS)
+    return model_closed, first, delays
+
+
+def policy_latency_shape(y, probabilities, policy, mask):
+    selected = np.ones(len(y), dtype=bool) if mask is None else mask
+    labels = y[selected]
+    hits = probabilities[selected, : len(policy)] > np.asarray(policy)
+    model_closed, first, delays = _endpoint_outcomes(labels, hits)
+    rung_rates = tuple(float((model_closed & (first == rung)).mean()) for rung in range(len(policy)))
+    return (
+        float(np.percentile(delays, 50, method="higher")),
+        float(np.percentile(delays, 90, method="higher")),
+        rung_rates,
+    )
+
+
+def all_policies():
+    grid = np.meshgrid(POLICY_GRID, POLICY_GRID, POLICY_GRID, indexing="ij")
+    return np.stack(grid, axis=-1).reshape(-1, len(POLICY_RUNG_LEADS_MS))
+
+
+def best_policies(y, probabilities, fit, partial_survival):
+    policies = all_policies()
+    labels = y[fit]
+    scores = probabilities[fit]
+    best = dict.fromkeys(FALSE_CUTOFF_BUDGETS)
+    commit_ms = np.asarray(POLICY_COMMIT_MS)
+    for start in range(0, len(policies), POLICY_CHUNK):
+        chunk = policies[start : start + POLICY_CHUNK]
+        hits = scores[None, :, :] > chunk[:, None, :]
+        partial = hits[:, ~labels, :]
+        survival = np.asarray(partial_survival)
+        false_cost = (
+            partial[:, :, 0]
+            + (~partial[:, :, 0] & partial[:, :, 1]) * survival[1]
+            + (~partial[:, :, 0] & ~partial[:, :, 1] & partial[:, :, 2]) * survival[2]
+        )
+        false_cutoff = false_cost.mean(axis=1)
+        endpoint_hits = hits[:, labels, :]
+        model_closed = endpoint_hits.any(axis=2)
+        first = endpoint_hits.argmax(axis=2)
+        delays = np.where(model_closed, commit_ms[first], POLICY_CAP_MS).mean(axis=1)
+        for budget in FALSE_CUTOFF_BUDGETS:
+            eligible = np.flatnonzero(false_cutoff <= budget)
+            if not len(eligible):
+                continue
+            # Latency is the objective. For an exact latency tie, retain the safer policy rather than spending
+            # false-cutoff budget that bought nothing.
+            index = min(eligible, key=lambda i: (delays[i], false_cutoff[i], -chunk[i].sum()))
+            candidate = (
+                float(delays[index]),
+                float(false_cutoff[index]),
+                tuple(float(value) for value in chunk[index]),
+            )
+            incumbent = best[budget]
+            objective = (candidate[0], candidate[1], -sum(candidate[2]))
+            incumbent_objective = (incumbent[0], incumbent[1], -sum(incumbent[2])) if incumbent is not None else None
+            if incumbent_objective is None or objective < incumbent_objective:
+                best[budget] = candidate
+    return best
+
+
+def policy_report(det, clips, y, degrade, sources, fit_fraction, partial_survival):
+    print(
+        f"    scoring candidate rungs at {POLICY_RUNG_LEADS_MS}ms; modeled commits={POLICY_COMMIT_MS}ms; "
+        f"cap={POLICY_CAP_MS}ms; "
+        f"grid={len(POLICY_GRID)}^3={len(POLICY_GRID) ** 3:,} policies; "
+        f"partial survival={tuple(round(v, 3) for v in partial_survival)}"
+    )
+    probabilities = np.column_stack(
+        [
+            [det.decide(degrade(with_trailing_silence(wave, lead)), 0.5).probability for wave, _ in clips]
+            for lead in POLICY_RUNG_LEADS_MS
+        ]
+    )
+    fit = np.ones(len(y), dtype=bool)
+    if sources is not None and fit_fraction:
+        unique = sorted(set(sources))
+        cut = max(1, int(len(unique) * fit_fraction))
+        fit_ids = set(unique[:cut])
+        fit = np.array([source in fit_ids for source in sources])
+        print(
+            f"    fit={fit.sum()} clips/{len(fit_ids)} recordings; "
+            f"holdout={(~fit).sum()} clips/{len(unique) - len(fit_ids)} recordings"
+        )
+
+    print(f"    {'policy':>20} {'split':>8} {'cum FPR':>9} {'cap rate':>9} {'mean':>7} {'p50':>7} {'p90':>7}  closes")
+    controls = {
+        "flat-0.81": (0.81, 0.81, 0.81),
+        "old-default": (0.81, 0.99, 0.99),
+        "one-rung-0.94": (0.94,),
+        "previous-flat-97": (0.97, 0.97),
+        "strict-fast-98": (0.99, 0.98),
+        "strict-fast": (0.99, 0.97),
+        "superseded-first-99": (0.99, 0.96),
+        "strict-fast-95": (0.99, 0.95),
+        "strict-fast-94": (0.99, 0.94),
+        "shipping": (0.995, 0.96),
+        "rejected-0.97": (0.97, 0.99, 0.99),
+        "strict": (0.99, 0.99, 0.99),
+        "patient-first": (0.99, 0.99, 0.81),
+    }
+    for name, policy in controls.items():
+        for split, mask in (("fit", fit), ("holdout", ~fit)):
+            if not mask.any():
+                continue
+            fpr, cap_rate, mean_eou = policy_rates(y, probabilities, policy, mask, partial_survival)
+            p50, p90, rung_rates = policy_latency_shape(y, probabilities, policy, mask)
+            closes = "/".join(f"r{rung}:{rate:.0%}" for rung, rate in enumerate(rung_rates))
+            print(
+                f"    {name + '=' + str(policy):>20} {split:>8} {fpr:>8.1%} {cap_rate:>8.1%} "
+                f"{mean_eou:>6.0f}ms {p50:>6.0f}ms {p90:>6.0f}ms  {closes}"
+            )
+
+    print("    optimized on fit:")
+    for budget, row in best_policies(y, probabilities, fit, partial_survival).items():
+        if row is None:
+            print(f"      FPR <= {budget:.0%}: unreachable")
+            continue
+        _, _, policy = row
+        fit_rates = policy_rates(y, probabilities, policy, fit, partial_survival)
+        holdout_rates = policy_rates(y, probabilities, policy, ~fit, partial_survival) if (~fit).any() else None
+        print(
+            f"      FPR <= {budget:.0%}: {policy}  fit={fit_rates[0]:.1%}/{fit_rates[1]:.1%}/{fit_rates[2]:.0f}ms"
+            + (
+                f"  holdout={holdout_rates[0]:.1%}/{holdout_rates[1]:.1%}/{holdout_rates[2]:.0f}ms"
+                if holdout_rates
+                else ""
+            )
+        )
+
+
 def silence_sweep(det, clips, y, degrade):
     print("\n[how early can it decide?]  trailing silence before the decision, via-8k")
     print(f"    {'lead':>6} {'AUC':>7} {'meanP done':>11} {'meanP mid':>10} {'FPR@0.90':>9} {'FNR@0.90':>9}")
@@ -140,6 +313,24 @@ def main() -> None:
     ap.add_argument("--cap", type=int, default=1200)
     ap.add_argument("--silence-sweep", action="store_true", help="how early can the detector decide?")
     ap.add_argument(
+        "--policy-sweep",
+        action="store_true",
+        help="score the real three-rung ladder and sweep 125k per-rung threshold schedules",
+    )
+    ap.add_argument(
+        "--condition",
+        choices=tuple(CONDITIONS),
+        help="score only one channel condition (useful when iterating on policy candidates)",
+    )
+    ap.add_argument(
+        "--partial-rung-survival",
+        nargs=3,
+        type=float,
+        metavar=("R0", "R1", "R2"),
+        default=(1.0, 1.0, 1.0),
+        help="probability an acoustic pause that reached the first commit survives to each rung",
+    )
+    ap.add_argument(
         "--holdout",
         type=float,
         default=0.0,
@@ -165,6 +356,21 @@ def main() -> None:
 
     if args.silence_sweep:
         silence_sweep(det, clips, y, CONDITIONS["via-8k"])
+        return
+    if args.policy_sweep:
+        if args.lead_ms:
+            raise SystemExit("--policy-sweep owns its rung leads; do not combine it with --lead-ms")
+        survival = tuple(args.partial_rung_survival)
+        if (
+            survival[0] != 1.0
+            or any(not 0 <= value <= 1 for value in survival)
+            or list(survival) != sorted(survival, reverse=True)
+        ):
+            raise SystemExit("--partial-rung-survival must be non-increasing probabilities beginning with 1")
+        conditions = {args.condition: CONDITIONS[args.condition]} if args.condition else CONDITIONS
+        for condition, transform in conditions.items():
+            print(f"\n[{condition} policy ladder]")
+            policy_report(det, clips, y, transform, sources, args.holdout, survival)
         return
 
     if args.lead_ms:

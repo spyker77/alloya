@@ -4,9 +4,11 @@ import base64
 import contextlib
 import itertools
 import json
+import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import websockets
 
@@ -42,6 +44,13 @@ class ThinkPause:  # utterance split by a mid-sentence gap → does the agent wr
     first: str
     gap_s: float
     rest: str
+
+
+@dataclass
+class PcmThinkPause:  # exact corpus waveform split; unlike two TTS calls, this preserves the original prosody
+    first_pcm: bytes
+    gap_s: float
+    rest_pcm: bytes
 
 
 @dataclass
@@ -101,6 +110,14 @@ TAPES: list[Tape] = [
         [ThinkPause("Мне нужно записаться на", 1.3, "маникюр, где-то на выходных")],
         "a 1.3s hesitation is past p99 and DOES end the turn today. Tolerating it needs a ~1400ms window, "
         "measured at +470ms felt latency on every turn (make manual M=probe_yandex_endpointing --sweep) — tracked, not gated.",
+    ),
+    Tape(
+        "think_pause_rung",
+        "pause_audible_interruption",
+        [ThinkPause("Мне нужно записаться на", 0.45, "маникюр, где-то на выходных")],
+        "a controlled pause that resumes within the 500ms post-commit observation window, so server-side "
+        "caller_resumed_after_commit telemetry can distinguish threshold arms without mistaking acoustic user_off "
+        "for a semantic commit; no generated audio may reach the caller during the gap",
     ),
     Tape(
         "think_pause_audible",
@@ -302,6 +319,58 @@ def _pcm(text: str) -> bytes:
     return _synth_cache[text]
 
 
+def _pcm16k_f32_to_pcm24(wave) -> bytes:
+    import numpy as np  # noqa: PLC0415 — only the optional corpus replay needs the manual-eval dependency
+
+    pcm16 = (np.clip(wave, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
+    cmd = [
+        "ffmpeg",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-f",
+        "s16le",
+        "-ar",
+        "16000",
+        "-ac",
+        "1",
+        "-i",
+        "-",
+        "-f",
+        "s16le",
+        "-ar",
+        str(24000),
+        "-ac",
+        "1",
+        "-",
+    ]
+    proc = subprocess.run(cmd, input=pcm16, capture_output=True, check=False)
+    if proc.returncode:
+        raise RuntimeError(f"ffmpeg corpus conversion: {proc.stderr.decode(errors='ignore')[:200]}")
+    return proc.stdout
+
+
+def _corpus_pause_tape(partial_path: Path, gap_s: float) -> Tape:
+    import numpy as np  # noqa: PLC0415 — normal turn-taking tapes do not need numpy
+
+    if "-partial-" not in partial_path.name:
+        raise ValueError("--corpus-pause must point at a *-partial-*.npy clip")
+    source = partial_path.name.split("-partial-", 1)[0]
+    complete = list(partial_path.parent.glob(f"{source}-complete-*.npy"))
+    if len(complete) != 1:
+        raise ValueError(f"expected exactly one complete clip for {source}, found {len(complete)}")
+    first, whole = np.load(partial_path), np.load(complete[0])
+    if len(first) >= len(whole) or not np.array_equal(first, whole[: len(first)]):
+        raise ValueError("partial clip is not an exact prefix of its complete source waveform")
+    act = PcmThinkPause(_pcm16k_f32_to_pcm24(first), gap_s, _pcm16k_f32_to_pcm24(whole[len(first) :]))
+    return Tape(
+        "corpus_pause",
+        "pause_audible_interruption",
+        [act],
+        f"exact prosody-preserving replay of {partial_path.name}; inspect server-side commit/resume rung telemetry",
+    )
+
+
 def leading_silence_seconds(pcm: bytes) -> float:
     for i in range(0, len(pcm), FRAME_BYTES):
         block = pcm[i : i + FRAME_BYTES]
@@ -383,14 +452,16 @@ async def _run_act(ws, act, idx: int, rec: list, marks: dict, speaking: asyncio.
         marks[f"a{idx}.speech_end"] = time.monotonic() - trailing_silence_seconds(prerendered["text"])
         await _send_silence(ws, TRAILING_SILENCE_S)
         await _wait_reply_done(rec, play, marks[f"a{idx}.speech_end"], 1.5, RESPONSE_TIMEOUT)
-    elif isinstance(act, ThinkPause):
-        await _send_pcm(ws, prerendered["first"])
-        pad = trailing_silence_seconds(prerendered["first"]) + leading_silence_seconds(prerendered["rest"])
-        marks[f"a{idx}.gap_start"] = time.monotonic() - trailing_silence_seconds(prerendered["first"])
+    elif isinstance(act, (ThinkPause, PcmThinkPause)):
+        first = act.first_pcm if isinstance(act, PcmThinkPause) else prerendered["first"]
+        rest = act.rest_pcm if isinstance(act, PcmThinkPause) else prerendered["rest"]
+        await _send_pcm(ws, first)
+        pad = trailing_silence_seconds(first) + leading_silence_seconds(rest)
+        marks[f"a{idx}.gap_start"] = time.monotonic() - trailing_silence_seconds(first)
         await _send_silence(ws, max(0.0, act.gap_s - pad))
         marks[f"a{idx}.gap_end"] = marks[f"a{idx}.gap_start"] + act.gap_s
-        await _send_pcm(ws, prerendered["rest"])
-        marks[f"a{idx}.speech_end"] = time.monotonic() - trailing_silence_seconds(prerendered["rest"])
+        await _send_pcm(ws, rest)
+        marks[f"a{idx}.speech_end"] = time.monotonic() - trailing_silence_seconds(rest)
         await _send_silence(ws, TRAILING_SILENCE_S)
         await _wait_reply_done(rec, play, marks[f"a{idx}.speech_end"], 1.5, RESPONSE_TIMEOUT)
     elif isinstance(act, NudgeBarge):
@@ -434,8 +505,14 @@ async def _run_act(ws, act, idx: int, rec: list, marks: dict, speaking: asyncio.
         await asyncio.sleep(BARGE_OBSERVE_S)
 
 
-async def _drive(token: str, assistant_id: str, tape: Tape, echo_gain: float) -> tuple[list, dict, list, dict]:
-    ws_url = f"{API_BASE_URL.replace('http', 'ws', 1)}/api/playground/web-call?assistant_id={assistant_id}"
+async def _drive(
+    token: str,
+    assistant_id: str,
+    tape: Tape,
+    echo_gain: float,
+    api_base_url: str,
+) -> tuple[list, dict, list, dict]:
+    ws_url = f"{api_base_url.replace('http', 'ws', 1)}/api/playground/web-call?assistant_id={assistant_id}"
     subprotocols = [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", APP_SUBPROTOCOL]
     rec: list[tuple[float, str]] = []
     texts: list[tuple[float, str, str]] = []
@@ -540,18 +617,31 @@ def _score(tape: Tape, rec: list, marks: dict, texts: list) -> tuple[str, object
     return metric, None
 
 
-async def _run(only: list[str], assistant_id: str | None, dump: bool, echo_gain: float, repeat: int) -> int:
-    check_server(API_BASE_URL)
-    auth = get_auth_headers(API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD)
+async def _run(
+    only: list[str],
+    assistant_id: str | None,
+    dump: bool,
+    echo_gain: float,
+    repeat: int,
+    api_base_url: str,
+    corpus_pause: Path | None,
+    corpus_gap: float,
+) -> int:
+    check_server(api_base_url)
+    auth = get_auth_headers(api_base_url, DEFAULT_EMAIL, DEFAULT_PASSWORD)
     token = auth["Authorization"].split(" ", 1)[1]
     if not assistant_id:
         setup = Scenario(
             name="turn-taking", persona="", expect=Expect(), config=_kb_config(), knowledge_md=PRICE_LIST_MD
         )
         print("• setting up KB-backed assistant (file_search-capable)…", file=sys.stderr)
-        assistant_id = await _setup_assistant(API_BASE_URL, auth, setup)
+        assistant_id = await _setup_assistant(api_base_url, auth, setup)
 
-    tapes = [t for t in TAPES if not only or t.label in only]
+    tapes = (
+        [_corpus_pause_tape(corpus_pause, corpus_gap)]
+        if corpus_pause
+        else [t for t in TAPES if not only or t.label in only]
+    )
     rows, worst = [], 0
     series: list[int] = []
     rescued = 0
@@ -559,7 +649,7 @@ async def _run(only: list[str], assistant_id: str | None, dump: bool, echo_gain:
     for tape in [t for _ in range(repeat) for t in tapes]:
         print(f"\n▶ {tape.label}  ({tape.stresses})", file=sys.stderr)
         try:
-            rec, marks, texts, st = await _drive(token, assistant_id, tape, echo_gain)
+            rec, marks, texts, st = await _drive(token, assistant_id, tape, echo_gain, api_base_url)
         except Exception as e:
             rows.append((tape.label, tape.stresses, "ERROR", str(e)[:60]))
             worst = max(worst, 2)
@@ -675,11 +765,29 @@ def main() -> None:
         help="mirror the assistant's own audio back at this gain — what a leg with no echo cancellation does",
     )
     parser.add_argument("--repeat", type=int, default=1, help="run the selected tapes N times and pool the readings")
+    parser.add_argument("--base-url", default=API_BASE_URL, help="backend arm to exercise (supports side-by-side A/B)")
+    parser.add_argument(
+        "--corpus-pause",
+        type=Path,
+        help="replay an exact smart_turn *-partial-*.npy prefix, pause, then its complete waveform remainder",
+    )
+    parser.add_argument("--corpus-gap", type=float, default=0.45, help="mid-utterance gap for --corpus-pause")
     args = parser.parse_args()
     sys.exit(
         _selftest()
         if args.selftest
-        else asyncio.run(_run(args.tape, args.assistant_id, args.dump, args.echo, args.repeat))
+        else asyncio.run(
+            _run(
+                args.tape,
+                args.assistant_id,
+                args.dump,
+                args.echo,
+                args.repeat,
+                args.base_url,
+                args.corpus_pause,
+                args.corpus_gap,
+            )
+        )
     )
 
 

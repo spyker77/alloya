@@ -138,6 +138,7 @@ class TelephonyCostReconciler:
                     )
                     .exists(),
                 )
+                .order_by(Call.ended_at, Call.id)
                 .limit(self.BATCH_SIZE)
             )
             result = await db.execute(query)
@@ -166,12 +167,31 @@ class TelephonyCostReconciler:
             try:
                 if route.source == PhoneNumberSourceEnum.BYOC_SIP:
                     # The customer's own trunk carried the call — we owe Exolve nothing.
+                    await CostService.record_reconciled_zero(
+                        workspace_id=workspace_id,
+                        call_id=call_id,
+                        category=CostCategoryEnum.TELEPHONY_VOICE,
+                        source="customer_sip_trunk",
+                        detail={"call_sid": call_sid, "reason": "customer_carrier"},
+                    )
                     stats["voice_skipped"] += 1
                     continue
 
                 amount_usd, source, detail = await _voice_cost(route.provider, called_number, duration)
 
                 if amount_usd is None:
+                    await CostService.record_reconciled_zero(
+                        workspace_id=workspace_id,
+                        call_id=call_id,
+                        category=CostCategoryEnum.TELEPHONY_VOICE,
+                        source=source,
+                        detail={
+                            "call_sid": call_sid,
+                            "called_number": called_number,
+                            "duration_s": duration,
+                            "reason": "provider_zero_price",
+                        },
+                    )
                     stats["voice_skipped"] += 1
                     continue
 

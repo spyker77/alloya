@@ -210,7 +210,7 @@ async def test_auth_with_invalid_api_key(test_client):
     headers = {"X-API-Key": "invalid_key_that_does_not_exist"}
     response = await test_client.get("/users/me", headers=headers)
 
-    assert response.status_code == 401
+    assert response.status_code == 403
 
 
 @pytest.mark.parametrize("name_length", [1, 100])

@@ -1,3 +1,4 @@
+{{- $livekitBackendUrl := .Values.livekit.dispatcher.mediaStreamBaseUrl | default (printf "http://%s-backend:%v" .Release.Name (.Values.backend.servicePort | int)) }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -40,5 +41,6 @@ data:
   LIVEKIT_API_KEY: {{ .Values.livekit.apiKeyId | quote }}
   LIVEKIT_SIP_OUTBOUND_TRUNK_NAME: {{ .Values.livekit.sipOutboundTrunkName | quote }}
   LIVEKIT_SIP_STATIC_IP: {{ .Values.livekit.sipStaticIp | quote }}
+  LIVEKIT_BACKEND_BASE_URL: {{ $livekitBackendUrl | quote }}
   EXOLVE_ALLOW_NUMBER_PURCHASE: {{ .Values.exolve.allowNumberPurchase | quote }}
   CALL_SIGNATURE_ENABLED: {{ .Values.callSignature.enabled | quote }}

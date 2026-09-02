@@ -5,6 +5,7 @@ import orjson
 
 from src.enums.telephony import CallStatusEnum, TelephonyProviderEnum
 from src.handlers.call_helpers.telephony import livekit_bridge as lb
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import outbound_room_name
 from src.utils.webhook_signing import compute_signature
 
 _SECRET_PATH = "src.handlers.call_helpers.telephony.livekit_webhook.CONFIG.LIVEKIT_WEBHOOK_SECRET"
@@ -79,6 +80,7 @@ async def test_livekit_inbound_success_returns_call_id_and_ws_url(
 ):
     secret = "lk-secret"
     monkeypatch.setattr(_SECRET_PATH, secret)
+    monkeypatch.setattr("src.api.webhook.CONFIG.LIVEKIT_BACKEND_BASE_URL", "http://alloya-backend:8000")
     phone = await create_phone_number(assistant_id=test_assistant.id, provider=TelephonyProviderEnum.LIVEKIT)
     body = _body(caller="+79991234567", called=phone.phone_number, session_id="lk-room-success")
 
@@ -87,8 +89,7 @@ async def test_livekit_inbound_success_returns_call_id_and_ws_url(
     assert response.status_code == 200
     data = response.json()
     UUID(data["call_id"])
-    assert data["ws_url"].startswith("wss://")
-    assert f"/api/webhook/call/{data['call_id']}/media-stream" in data["ws_url"]
+    assert data["ws_url"] == f"ws://alloya-backend:8000/api/webhook/call/{data['call_id']}/media-stream"
     assert "?token=" not in data["ws_url"]
     assert data["stream_token"]
 
@@ -133,7 +134,7 @@ async def test_livekit_inbound_attaches_to_existing_outbound_call(test_client, m
     secret = "lk-secret"
     monkeypatch.setattr(_SECRET_PATH, secret)
     call = await create_call(status=CallStatusEnum.PROCESSING)  # OUTGOING by default
-    body = _body(caller="+79991234567", called="+74951234567", session_id=str(call.id))
+    body = _body(caller="+79991234567", called="+74951234567", session_id=outbound_room_name(call.id))
 
     response = await test_client.post("/webhook/call/attach", content=body, headers=_signed(secret, body))
 
@@ -149,7 +150,7 @@ async def test_livekit_inbound_attaches_outbound_with_empty_sip_attrs(test_clien
     secret = "lk-secret"
     monkeypatch.setattr(_SECRET_PATH, secret)
     call = await create_call(status=CallStatusEnum.PROCESSING)  # OUTGOING by default
-    body = _body(caller="", called="", session_id=str(call.id))
+    body = _body(caller="", called="", session_id=outbound_room_name(call.id))
 
     response = await test_client.post("/webhook/call/attach", content=body, headers=_signed(secret, body))
 

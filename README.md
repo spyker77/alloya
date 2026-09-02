@@ -216,10 +216,10 @@ number isn't reliable across RU carriers). Forwarding rows are inbound-only.
 Every workspace has one `Subscription` row with two independent buckets:
 
 ```bash
-  Plan bundle (included_minutes)        Wallet (credit_balance, kopecks)
-  Resets each period                    Doesn't reset
+  Usage-cycle bundle (included_minutes) Wallet (credit_balance, minor units)
+  Resets monthly on the billing anchor  Doesn't reset
   Pays for: call minutes only           Pays for: rentals, overflow minutes,
-  Source: subscription renewal                    anything variable
+  Source: period grant/renewal                    anything variable
                                         Source: card top-up, wire transfer,
                                                 SBP B2B QR
 ```
@@ -233,15 +233,18 @@ promise of "X minutes included" stays honest under BYOC SIP (no extra fee)
 and accurate under rental / BYOC FWD (where the wallet covers the recurring
 receiver fee on top).
 
-**One function** does all wallet debits — `services/billing.debit_balance`:
+**One function** moves the wallet in either direction —
+`services/ledger.apply_balance_delta`:
 
-- `strict=False` clamps at 0, never raises (used mid-call so a race that
-  drained the wallet doesn't cut off a live conversation)
-- `strict=True` raises `InsufficientBalanceError` (used for rentals)
-- `cost_category=...` adds a `CostEvent` ledger row when set
-- Every debit increments `Subscription.period_debit_kopecks` so spend-cap
-  enforcement is automatic for any new debit reason — no separate plumbing
-  needed when a new cost category is added
+- Every move writes a signed `BalanceEntry`, so the wallet is independently
+  re-derivable and the nightly reconciler can detect drift.
+- A debit clamps at the available balance and records any shortfall; a live call
+  is therefore settled without a balance race cutting it off mid-conversation.
+- Reasons in `CAPPED_SPEND_REASONS` advance `Subscription.cycle_debit_minor`,
+  the spend-cap odometer for the current monthly usage cycle. The same service
+  rolls a stale cycle before reading or moving either value.
+- The function flushes and locks the subscription row itself before computing
+  the move, so stale ORM state or concurrent debits cannot lose an update.
 
 **A credit and its consequences commit together.** Every site that raises
 `credit_balance` — card top-up, wire-transfer reconciliation, plan-downgrade

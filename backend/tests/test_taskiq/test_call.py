@@ -130,9 +130,11 @@ async def test_both_legitimate_arrivals_still_dial(
     db_session,
     test_user,
     create_call,
+    create_phone_number,
     clean_global_rate_limit,
 ):
-    call = await create_call(status=arriving_status)
+    phone = await create_phone_number()
+    call = await create_call(status=arriving_status, phone_number_id=phone.id)
     await db_session.commit()
 
     with (
@@ -144,19 +146,27 @@ async def test_both_legitimate_arrivals_still_dial(
     mock_initiate.assert_called_once()
 
 
-async def test_process_call_task_gates_test_calls_too(
+async def test_process_call_task_gates_platform_calls_too(
     db_session,
     test_user,
     create_call,
     clean_global_rate_limit,
 ):
-    call = await create_call(status=CallStatusEnum.QUEUED, phone_number_id=None)
+    platform_number = "+74950004002"
+    call = await create_call(
+        status=CallStatusEnum.QUEUED,
+        outgoing_number=platform_number,
+        phone_number_id=None,
+    )
     await db_session.commit()
 
-    with patch(
-        "src.taskiq.tasks.call.can_workspace_make_calls",
-        AsyncMock(return_value=(False, "Trial limit reached")),
-    ) as mock_gate:
+    with (
+        patch("src.services.phone_number.CONFIG.PLATFORM_CALLER_ID", platform_number),
+        patch(
+            "src.taskiq.tasks.call.can_workspace_make_calls",
+            AsyncMock(return_value=(False, "Trial limit reached")),
+        ) as mock_gate,
+    ):
         await process_call_task(str(call.id))
 
     mock_gate.assert_awaited_once()

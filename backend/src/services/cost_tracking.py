@@ -152,6 +152,32 @@ class CostService:
             return False
 
     @staticmethod
+    async def record_reconciled_zero(
+        workspace_id: UUID,
+        call_id: UUID,
+        category: CostCategoryEnum,
+        source: str,
+        detail: dict,
+    ) -> bool:
+        stmt = (
+            pg_insert(CostEvent)
+            .values(
+                workspace_id=workspace_id,
+                call_id=call_id,
+                category=category,
+                amount_minor=0,
+                currency=CONFIG.DEFAULT_CURRENCY,
+                source=source,
+                detail={**detail, "reconciled_zero": True},
+            )
+            .on_conflict_do_nothing()
+        )
+        async with db_context() as db:
+            result = await db.execute(stmt)
+            await db.commit()
+        return bool(result.rowcount)
+
+    @staticmethod
     async def vendor_spend_by_category(
         workspace_id: UUID,
         period_start: datetime | None = None,

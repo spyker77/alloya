@@ -28,11 +28,12 @@ fi
 # .sipTrunkId / .trunkIds are protojson camelCase (verified against the CLI's --json).
 IN=$($LK sip inbound list --json </dev/null 2>/dev/null | jq -r '.items[] | select(.name == "exolve-inbound") | .sipTrunkId')
 BOUND=$($LK sip dispatch list --json </dev/null 2>/dev/null | jq -r '.items[] | select(.name == "exolve-inbound-dispatch") | .trunkIds[0] // empty')
-if [ "$BOUND" != "$IN" ]; then
-  echo "Reconciling dispatch rule (bound='$BOUND' current trunk='$IN')..."
+PREFIX=$($LK sip dispatch list --json </dev/null 2>/dev/null | jq -r '.items[] | select(.name == "exolve-inbound-dispatch") | .rule.dispatchRuleIndividual.roomPrefix // empty')
+if [ "$BOUND" != "$IN" ] || [ "$PREFIX" != "alloya-call" ]; then
+  echo "Reconciling dispatch rule (bound='$BOUND' current trunk='$IN' prefix='$PREFIX')..."
   OLD=$($LK sip dispatch list --json </dev/null 2>/dev/null | jq -r '.items[] | select(.name == "exolve-inbound-dispatch") | .sipDispatchRuleId // empty')
   [ -n "$OLD" ] && $LK sip dispatch delete "$OLD" </dev/null
-  $LK sip dispatch create --name exolve-inbound-dispatch --trunks "$IN" --individual call </dev/null
+  $LK sip dispatch create --name exolve-inbound-dispatch --trunks "$IN" --individual alloya-call </dev/null
 fi
 
 echo "Provisioning reconciled."

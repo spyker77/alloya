@@ -2,10 +2,19 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
 
 from src.enums.common import WorkspaceRoleEnum
-from src.enums.telephony import CallDirectionEnum
-from src.services.compliance import WorkspaceStorageKeys, collect_workspace_storage_keys, purge_workspace_external_data
+from src.enums.compliance import ComplianceAuditActionEnum
+from src.enums.telephony import CallDirectionEnum, CallStatusEnum
+from src.models.call import Call
+from src.models.compliance_audit_event import ComplianceAuditEvent
+from src.services.compliance import (
+    ExternalDataDeletionError,
+    WorkspaceStorageKeys,
+    collect_workspace_storage_keys,
+    purge_workspace_external_data,
+)
 
 
 @pytest.mark.parametrize(
@@ -76,6 +85,34 @@ async def test_export_no_matching_calls(test_client, auth_headers):
     assert data["phone_number"] == "+9999999999"
     assert data["total_calls"] == 0
     assert data["calls"] == []
+
+
+async def test_export_rejects_workspace_api_keys(test_client, admin_api_key_headers):
+    response = await test_client.get(
+        "/compliance/export",
+        params={"phone_number": "+79990000001"},
+        headers=admin_api_key_headers,
+    )
+    assert response.status_code == 403
+
+
+async def test_export_writes_person_scoped_access_evidence(test_client, auth_headers, db_session, test_user):
+    response = await test_client.get(
+        "/compliance/export",
+        params={"phone_number": "+79990000001"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+
+    event = (
+        await db_session.execute(
+            select(ComplianceAuditEvent).where(ComplianceAuditEvent.action == ComplianceAuditActionEnum.EXPORT)
+        )
+    ).scalar_one()
+    assert event.workspace_id == test_user.workspace_id
+    assert event.requested_by_id == test_user.user.id
+    assert event.subject_last4 == "0001"
+    assert event.subject_digest != "+79990000001"
 
 
 @pytest.mark.parametrize(
@@ -248,19 +285,34 @@ async def test_erase_handles_recording_deletion_failure(
         AsyncMock(side_effect=Exception("Storage unavailable")),
     )
 
-    await create_call(
+    call = await create_call(
+        with_recording=True,
         direction=CallDirectionEnum.OUTGOING,
         called_number="+7917012345",
         outgoing_number="+79301234567",
     )
     await db_session.commit()
+    call_id = call.id
 
     response = await test_client.post("/compliance/erase", json={"phone_number": "+7917012345"}, headers=auth_headers)
 
-    assert response.status_code == 200
-    data = response.json()
-    assert data["calls_deleted"] == 1
-    assert data["recordings_deleted"] == 0
+    assert response.status_code == 503
+    assert (await db_session.execute(select(Call).where(Call.id == call_id))).scalar_one_or_none() is not None
+
+
+async def test_erase_refuses_active_call(test_client, auth_headers, create_call, db_session):
+    call = await create_call(
+        direction=CallDirectionEnum.OUTGOING,
+        called_number="+7917012345",
+        outgoing_number="+79301234567",
+        status=CallStatusEnum.PROCESSING,
+    )
+    call_id = call.id
+
+    response = await test_client.post("/compliance/erase", json={"phone_number": "+7917012345"}, headers=auth_headers)
+
+    assert response.status_code == 409
+    assert await db_session.get(Call, call_id) is not None
 
 
 async def test_erase_cross_workspace_isolation(
@@ -337,7 +389,7 @@ async def test_purge_workspace_external_data_counts():
         assert mock_yandex.return_value.vector_stores.delete.await_count == 2
 
 
-async def test_purge_workspace_external_data_is_best_effort(monkeypatch):
+async def test_purge_workspace_external_data_fails_closed(monkeypatch):
     monkeypatch.setattr(
         "src.services.compliance.delete_file",
         AsyncMock(side_effect=Exception("storage unavailable")),
@@ -346,12 +398,12 @@ async def test_purge_workspace_external_data_is_best_effort(monkeypatch):
         mock_yandex.return_value.vector_stores.delete = AsyncMock(side_effect=Exception("not found"))
         mock_yandex.return_value.files.delete = AsyncMock(side_effect=Exception("not found"))
 
-        counts = await purge_workspace_external_data(
-            uuid4(), WorkspaceStorageKeys(["a.mp3"], [], []), vector_store_ids=["vs-xyz"]
-        )
-
-        assert counts.recordings_deleted == 0
-        assert counts.vectors_dropped is False
+        with pytest.raises(ExternalDataDeletionError):
+            await purge_workspace_external_data(
+                uuid4(),
+                WorkspaceStorageKeys(["a.mp3"], [], []),
+                vector_store_ids=["vs-xyz"],
+            )
 
 
 async def test_purge_workspace_external_data_skips_vector_store_when_unset():

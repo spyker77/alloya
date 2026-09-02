@@ -124,7 +124,11 @@ def test_the_boot_check_rejects_a_realtime_model_the_registry_does_not_know(monk
 
 
 def test_the_shipped_realtime_model_maps_to_a_chat_model():
-    assert REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL] != CONFIG.REALTIME_MODEL
+    rescue_model = REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL]
+
+    assert rescue_model == "aliceai-llm-flash"
+    assert rescue_model != CONFIG.REALTIME_MODEL
+    assert MODEL_REGISTRY[rescue_model].kind is ModelKind.CHAT
 
 
 def test_shipped_realtime_model_covers_every_storable_voice():

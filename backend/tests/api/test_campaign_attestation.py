@@ -52,6 +52,24 @@ async def test_advertising_campaigns_cannot_be_attested_self_serve(test_client, 
     assert response.status_code == 400
 
 
+async def test_unverified_member_cannot_make_the_legal_attestation(
+    test_client,
+    create_test_user,
+    create_campaign,
+    auth_headers_for,
+):
+    member = await create_test_user(email_verified=False)
+    campaign = await create_campaign(owner=member)
+
+    response = await test_client.post(
+        f"/campaigns/{campaign.id}/attest",
+        params={"call_purpose": "informing"},
+        headers=auth_headers_for(member),
+    )
+
+    assert response.status_code == 403
+
+
 async def test_attesting_twice_keeps_one_record(test_client, auth_headers, create_campaign):
     campaign = await create_campaign()
 
@@ -223,6 +241,7 @@ async def test_changing_the_declared_purpose_is_recorded_not_ignored(test_client
 
     assert first.json()["call_purpose"] == "informing"
     assert second.json()["call_purpose"] == "service"
+    assert first.json()["id"] != second.json()["id"]
 
 
 async def test_the_record_outlives_the_person_who_signed_it(db_session, test_user, create_campaign):
@@ -242,5 +261,45 @@ async def test_the_record_outlives_the_person_who_signed_it(db_session, test_use
 
     after = (await db_session.execute(signed)).one_or_none()
     assert after is not None
-    assert after.attested_by_id is None
+    assert after.attested_by_id == signer_id  # immutable UUID evidence; no FK cascade/set-null
     assert (after.contact_digest, after.text_version) == (before.contact_digest, before.text_version)
+
+
+async def test_re_attestation_appends_and_preserves_the_statement_that_covered_old_calls(
+    test_client,
+    auth_headers,
+    create_campaign,
+    db_session,
+):
+    campaign = await create_campaign(call_list=[{"phone": "+79990000001"}])
+    first = await test_client.post(
+        f"/campaigns/{campaign.id}/attest",
+        params={"call_purpose": "informing"},
+        headers=auth_headers,
+    )
+    first_id = first.json()["id"]
+    first_record = await db_session.get(CampaignAttestation, first_id)
+    assert first_record is not None
+    first_digest = first_record.contact_digest
+    campaign.call_list = [{"phone": "+79990000002"}]
+    await db_session.commit()
+
+    second = await test_client.post(
+        f"/campaigns/{campaign.id}/attest",
+        params={"call_purpose": "informing"},
+        headers=auth_headers,
+    )
+
+    rows = list(
+        (
+            await db_session.execute(
+                select(CampaignAttestation)
+                .where(CampaignAttestation.campaign_id == campaign.id)
+                .order_by(CampaignAttestation.attested_at)
+            )
+        ).scalars()
+    )
+    assert second.json()["id"] != first.json()["id"]
+    assert len(rows) == 2
+    assert rows[0].contact_digest == first_digest
+    assert rows[1].contact_digest != first_digest

@@ -54,8 +54,11 @@ async def create_webhook_endpoint(
             payload.description,
             payload.event_types,
         )
-    except UnsafeUrlError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    except UnsafeUrlError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Укажите публичный HTTPS-адрес вебхука",
+        ) from exc
     if created is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Такой вебхук уже подключён")
     endpoint, secret = created

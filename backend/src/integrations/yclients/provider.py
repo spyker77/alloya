@@ -217,7 +217,7 @@ async def _run_find_slots(client: YclientsClient, args: dict[str, Any]) -> Integ
 def _translate_book_error(message: str) -> str | None:
     text = message.lower()
     if "email" in text or "почт" in text or "e-mail" in text:
-        return "Этот салон требует электронную почту для записи. Спросите у клиента email и попробуйте снова."
+        return "Этот салон требует электронную почту для записи. Спросите у клиента почту и попробуйте снова."
     if "phone_conformation" in text or "phone_confirmation" in text or "код" in text or "smscode" in text:
         return (
             "Этот салон требует SMS-подтверждение для записи через систему. "

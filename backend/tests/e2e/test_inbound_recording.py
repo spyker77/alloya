@@ -21,7 +21,7 @@ async def test_recording_enabled_call_records_the_whole_call_and_bills_it(
         lambda row: row.call_sid == room and row.recording_key is not None,
     )
 
-    assert call.recording_key == f"{call.id}.mp3"
+    assert call.recording_key == f"recordings/{call.id}.mp3"
     assert call.recording_peaks
     stored = await get_file(call.recording_key)
     assert stored and stored[:2] in (b"\xff\xfb", b"\xff\xf3", b"ID")  # a real mp3 reached the bucket, not 0 bytes

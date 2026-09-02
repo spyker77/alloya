@@ -12,6 +12,7 @@ from src.enums.telephony import CallStatusEnum, SentimentEnum
 from src.infrastructure.db import get_db
 from src.infrastructure.storage import delete_file, save_file
 from src.models.assistant import Assistant
+from src.models.assistant_guideline import AssistantGuideline
 from src.models.call import Call
 from src.models.knowledge_document import KnowledgeDocument
 from src.schemas.assistant import (
@@ -387,6 +388,23 @@ class AssistantService:
         # Cheap id-only fetch for fan-out paths (sync, broadcast, etc.); avoids loading full ORM rows.
         result = await self.db.execute(select(Assistant.id).where(Assistant.workspace_id == workspace_id))
         return [row[0] for row in result.all()]
+
+    async def list_guidelines(
+        self,
+        assistant_id: UUID,
+        workspace_id: UUID,
+        page: int,
+        page_size: int,
+    ) -> tuple[list[AssistantGuideline], int]:
+        query = (
+            select(AssistantGuideline)
+            .where(
+                AssistantGuideline.assistant_id == assistant_id,
+                AssistantGuideline.workspace_id == workspace_id,
+            )
+            .order_by(AssistantGuideline.created_at.desc(), AssistantGuideline.id.desc())
+        )
+        return await paginate(self.db, query, page=page, page_size=page_size)
 
     async def check_name_exists(self, name: str, workspace_id: UUID, exclude_assistant_id: UUID | None) -> bool:
         clause = exists().where(Assistant.workspace_id == workspace_id, Assistant.name == name)

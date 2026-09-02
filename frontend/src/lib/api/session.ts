@@ -16,13 +16,26 @@ export function setToken(token: string | null): void {
 	else storage.remove(TOKEN_KEY);
 }
 
-function isExpired(token: string): boolean {
+function decodeClaims(token: string): Record<string, unknown> | null {
 	try {
-		const claims = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-		return typeof claims.exp !== 'number' || claims.exp - EXPIRY_LEEWAY_S <= Date.now() / 1000;
+		const encoded = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+		const padded = encoded.padEnd(Math.ceil(encoded.length / 4) * 4, '=');
+		const claims: unknown = JSON.parse(atob(padded));
+		return claims && typeof claims === 'object' ? (claims as Record<string, unknown>) : null;
 	} catch {
-		return true;
+		return null;
 	}
+}
+
+export function getActiveWorkspaceId(token: string | null = getToken()): string | null {
+	if (!token) return null;
+	const value = decodeClaims(token)?.active_workspace_id;
+	return typeof value === 'string' ? value : null;
+}
+
+function isExpired(token: string): boolean {
+	const exp = decodeClaims(token)?.exp;
+	return typeof exp !== 'number' || exp - EXPIRY_LEEWAY_S <= Date.now() / 1000;
 }
 
 let refreshInFlight: Promise<boolean> | null = null;

@@ -16,6 +16,7 @@ from src.taskiq.tasks.billing import (
     PHONE_SUSPEND_GRACE_DAYS,
     charge_phone_renewals_task,
     process_phone_renewal_task,
+    reconcile_byoc_dispatch_rules_task,
     reconcile_provisioning_phones_task,
     release_expired_suspended_phones_task,
     release_unreleased_cancelled_phones_task,
@@ -639,6 +640,36 @@ async def test_reconcile_provisioning_leaves_fresh_byoc_sip_alone(db_session, te
     assert result["sip_failed"] == 0
     await db_session.refresh(fresh_sip)
     assert fresh_sip.status == PhoneNumberStatusEnum.PROVISIONING
+
+
+async def test_byoc_dispatch_reconciliation_isolates_each_phone_session(
+    db_session,
+    create_phone_number,
+    fresh_session_db,
+):
+    await create_phone_number(
+        phone_number="+74951230101",
+        source=PhoneNumberSourceEnum.BYOC_SIP,
+        status=PhoneNumberStatusEnum.ACTIVE,
+    )
+    await create_phone_number(
+        phone_number="+74951230102",
+        source=PhoneNumberSourceEnum.BYOC_SIP,
+        status=PhoneNumberStatusEnum.ACTIVE,
+    )
+    sessions = []
+
+    async def reconcile(service, phone_id):
+        sessions.append(service.db)
+        if len(sessions) == 1:
+            raise RuntimeError("livekit unavailable")
+        return True
+
+    with patch.object(PhoneNumberService, "reconcile_byoc_dispatch_rule", reconcile):
+        result = await reconcile_byoc_dispatch_rules_task()
+
+    assert result == {"status": "partial", "checked": 2, "repaired": 1, "failed": 1}
+    assert sessions[0] is not sessions[1]
 
 
 async def test_a_funded_workspace_has_its_suspended_phones_revived(

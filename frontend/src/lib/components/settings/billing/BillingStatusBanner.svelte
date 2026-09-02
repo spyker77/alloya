@@ -18,7 +18,8 @@
 
 	let { overview, runway, onTopupClick, onResubscribeClick }: Props = $props();
 
-	type Kind = 'past_due' | 'cancelled' | 'spend_cap' | 'bundle_exhausted' | 'blocked' | 'balance_low';
+	type Kind =
+		'past_due' | 'cancelled' | 'spend_cap' | 'bundle_exhausted' | 'payment_pending' | 'blocked' | 'balance_low';
 
 	const hasBalance = $derived((overview?.subscription?.credit_balance ?? 0) > 0);
 
@@ -36,6 +37,8 @@
 					return 'bundle_exhausted';
 				case 'billing_blocked_unpaid':
 					return 'past_due';
+				case 'billing_blocked_payment_pending':
+					return 'payment_pending';
 				case 'billing_blocked_trial_exhausted':
 					return null; // TrialBanner is non-dismissible there and carries the same action
 				default:
@@ -93,6 +96,14 @@
 					heading: m.billing_banner_balance_low_heading(),
 					body: m.billing_banner_balance_low_body(),
 					action: 'topup'
+				} as const;
+			case 'payment_pending':
+				return {
+					variant: 'warning',
+					icon: TriangleAlert,
+					heading: m.billing_banner_payment_pending_heading(),
+					body: m.billing_banner_payment_pending_body(),
+					action: 'none'
 				} as const;
 			case 'blocked':
 				return {

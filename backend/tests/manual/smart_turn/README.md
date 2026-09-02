@@ -58,7 +58,7 @@ marked by trailing silence. Ambiguous boundaries — a prefix that is itself a w
 thrown away rather than guessed at, which makes the false-cutoff numbers below a **floor**. 392 clips, no
 human in the loop; `--audio-dir` runs the identical rule over real caller-only recordings.
 
-| condition | AUC | @ thr 0.81 (shipped default) | thr @ ≤5% cutoff |
+| condition | AUC | @ historical thr 0.81 | thr @ ≤5% cutoff |
 | --- | --- | --- | --- |
 | clean-16k | 0.900 | — | 0.83 (35% missed) |
 | via-8k, int8 `-cpu` (SUPERSEDED, never reached prod) | 0.875 | 15% false-cutoff / 30% missed | 0.95 (47% missed) |
@@ -70,12 +70,12 @@ objection to a TTS corpus is that it has no hesitations, and hesitations are the
 corpus of the same 24 lines carrying «э-э», «ну», «как бы» and self-repairs scores via-8k **AUC 0.862** vs
 0.875 fluent — essentially unchanged. What moves is the operating point: mean P(complete) falls on BOTH
 classes (complete 0.78 → 0.70, incomplete 0.27 → 0.19), so the filled pauses are easy to call unfinished,
-but finished utterances also stop looking finished. Missed endpoints at the shipped threshold rise 30% →
+but finished utterances also stop looking finished. Missed endpoints at the historical threshold rise 30% →
 43%. On messy speech the detector therefore falls back to the fixed window MORE often: the failure mode is
 slowness, not wrongness. Expected latency lands at ~730ms either way, so **~950 → ~750ms is robust and not
 an artifact of clean synthetic speech.**
 
-Read the telephony row, because that is the only one prod ever sees. At the shipped 0.81 the detector would
+Read the telephony row, because that is the only one prod ever sees. At the historical 0.81 the detector would
 **cut off 15% of genuine mid-phrase pauses** — actively worse than today — while missing 30% of real
 endpoints. Buying the false-cutoff rate down to ~5% costs 47% missed endpoints, so the speed-up would land
 on about half of turns. Against the measured manual-turn numbers (~490ms vs 950ms), half the turns improving
@@ -386,23 +386,67 @@ lever — re-ask on `input_audio_buffer.committed` (~95ms) rather than on a 700m
 mitigation nearly free. Stall position is run-specific (turn 2 in one run, turn 3 in the next); do not
 build anything on the clustering.
 
-## ★★★ The ladder compounds — per-rung thresholds shipped (measured 2026-08-31)
+## ★★★ Ladder audit and the two-rung operating point (measured 2026-09-01)
 
-Every published table above is a SINGLE-SHOT number; production scores at 60ms, rescores at 360/660ms, then
-the 900ms cap fires — so false cutoffs accumulate across rungs while missed endpoints decay. On the real
-corpus (2411 clips / 531 recordings, via-8k) flat `0.81` is 13.8% cumulative false-cutoff after rung one and
-53.0% after rung three, and the late rungs are net-harmful: marginal recovered:cut per rung is **1.38 /
-0.27 / 0.07** — the third rung cuts 13 callers off per endpoint it recovers. A 125k-policy sweep puts every
-frontier winner at the same shape `(low, 0.99, 0.99)`; recording-level holdout (3 splits × 3 budgets) shows
-no systematic overfit, and the same triple wins independently on clean-16k and via-8k with transfer cost
-0–1ms (one policy serves both legs). Shipped: `EOU_RUNG_THRESHOLDS = (0.81, 0.99, 0.99)` — rung 0 untouched,
-only the net-harmful rescue rungs stricter; the engine threads the threshold per `ScoreEndpoint` intent.
+The first policy report understated both ends of the latency distribution. It priced a score at its start
+rather than when inference returned, and treated the cap as 900ms after the 100ms acoustic close even though
+production did exactly that and therefore closed near 1000ms from silence onset. The corrected model starts
+scores at **60/360/660ms**, models their commits at **146/446/746ms** using the measured 86ms inference cost,
+and anchors the hard cap at **900ms from silence onset**. Event-loop quantization still exists: 16 synthetic
+cap turns in the real LiveKit path landed at 919–951ms, so 900ms is the policy deadline, not a wall-clock SLA.
+The policy tuple may contain one to three thresholds and is exhaustive: omitted rungs do not run and the last
+threshold is never repeated. A resumed-speech edge now needs the same 60ms onset debounce as initial speech,
+so one noisy 10ms frame cannot invalidate a useful speculative score.
 
-**Caveats that stop this being a closed question.** The corpus appends the silence lead to EVERY partial
-whether a real caller would have paused that long, so rung-3 harm is inflated by an unmeasurable amount; and
-the caller-harness A/B came back null because both arms shared rung 0 and its pause tapes are decided at
-rung 0 or the cap (`think_pause_long`'s 1.3s gap is past the 900ms cap — never a threshold test). The
-decider is production: `voice.caller.resumed_after_commit` (caller speaks again ≤500ms after commit,
-bucketed by the rung that fired) turns 0.81-vs-schedule into a number instead of a corpus argument.
-Both sweeps ran out of `tune.py` against the cached corpus, so re-deciding the policy means re-running that
-scorer, not re-recording audio.
+Fresh paid RU corpora contain 392 fluent clips (96 complete / 296 partial) and 393 disfluent clips (96 / 297),
+four voices each. A 400-clip English-human sample from the official Smart Turn corpus measured 12,353 internal
+pauses over 65.4 minutes: among pauses that reach the 100ms acoustic close, 20.6% remain silent at rung 1 and
+5.0% at rung 2. `tune.py --policy-sweep --partial-rung-survival 1 .206 .05` uses that survival curve when
+pricing false splits. These are expected rates under an English-human timing prior, not observed Russian
+production rates. Percentiles use a conservative observed bucket, never a fabricated interpolation between
+the 146/446/746/900ms modes; p90 is 900ms for every row below.
+
+| via-8k corpus | policy | expected false split | closes by rung | cap | mean EOU | p50 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| fluent | old `(0.81, .99, .99)` | 2.42% | 64.6% / 0% / 0% | 35.4% | 413ms | 146ms |
+| fluent | one rung `(0.94,)` | 0.68% | 55.2% | 44.8% | 484ms | 146ms |
+| fluent | rejected `(0.97, .99, .99)` | 0.39% | 50.0% / 0% / 0% | 50.0% | 523ms | 900ms |
+| fluent | superseded `(0.97, .97)` | 0.83% | 50.0% / 9.4% | 40.6% | 480ms | 446ms |
+| fluent | superseded `(0.99, .96)` | 0.8% | 15.6% / 44.8% | 39.6% | 579ms | 446ms |
+| fluent | **shipping `(0.995, .96)`** | **0.8%** | **0% / 60.4%** | **39.6%** | **626ms** | **446ms** |
+| disfluent | old `(0.81, .99, .99)` | 1.70% | 59.4% / 0% / 0% | 40.6% | 452ms | 146ms |
+| disfluent | one rung `(0.94,)` | 0.00% | 45.8% | 54.2% | 554ms | 900ms |
+| disfluent | rejected `(0.97, .99, .99)` | 0.09% | 41.7% / 0% / 0% | 58.3% | 586ms | 900ms |
+| disfluent | superseded `(0.97, .97)` | 0.56% | 41.7% / 10.4% | 47.9% | 539ms | 446ms |
+| disfluent | superseded `(0.99, .96)` | 0.7% | 9.4% / 42.7% | 47.9% | 635ms | 446ms |
+| disfluent | **shipping `(0.995, .96)`** | **0.7%** | **0% / 52.1%** | **47.9%** | **664ms** | **446ms** |
+
+The offline corpus initially favored `(0.97, .97)`, but the production-mode truthfulness harness supplied the
+counterexample the corpus lacked: «у меня YCLIENTS, вы с ним интегрируетесь?» committed at rung 0 with
+`p=.989`, then the caller resumed 275ms after the commit. The provider therefore heard two questions and answered
+the first fragment with a clarification. This was an ordinary phrase-boundary pause, not a KB failure. At 0.99
+that snapshot cannot commit; resumed speech invalidates the rung-1 inference before its ~446ms result arrives.
+
+Rung 1 is 0.96 rather than 0.97 because the stricter late value moves disfluent p50 back to the 900ms cap.
+The first 0.99 revision blocked the observed `p=.989` cut, but a later local 8k-bandlimited full-handler A/B found
+the next boundary: the same transfer question committed at rung 0 with `p=.991` and resumed after 80–85ms in 2/2
+runs. At 0.995 it committed once at rung 1 with `p=.991` and produced zero resumes in 5/5 runs. This is controlled
+carrier degradation, not a claim about real PSTN traffic.
+
+`(0.995, .96)` keeps p50, expected false-split rate and cap rate unchanged versus `(0.99, .96)`. Moving the
+high-confidence synthetic closes from rung 0 to rung 1 costs 47ms fluent / 29ms disfluent mean EOU. The combined
+Flash-rescue + `(0.995, .96)` arm then passed the complete eight-fact full-handler sweep with exactly eight commits
+and zero resumes. A third rung still buys too little before the cap for its extra split exposure and inference work.
+
+Five earlier `e2e-manualturn` runs produced 35 commits, but 30 were repeated synthetic harmonic soak turns;
+the five human-speech observations were repeated transports of one checked-in clip, not five independent
+Russian speakers. They still proved a real weakness: four rung-0 scores were only 0.972–0.982 and one run
+capped. On the revised arm, a full SIP/WebRTC run closed the checked-in real clip at rung 1 with `p=.986` / 468ms
+and its six-turn soak preserved every caller turn exactly once. Five consecutive production-mode YCLIENTS probes
+then stayed one caller turn and passed at 2.41–5.59s; one native-search miss produced exactly one off-band answer,
+with no overlapping injection. The complete eight-fact full-handler sweep passed 8/8 at 1.25–6.00s.
+
+The default is therefore `EOU_RUNG_THRESHOLDS = (0.995, 0.96)`. Every call persists the arm, score counts,
+commit rung and ≤500ms resumes; OpenTelemetry score histograms carry `rung` and `threshold`. The patience gate
+still prevents a hidden false commit from becoming audible, but it does not erase wasted generation or
+fragmented provider context. Production RU-human resume and commit rates by recorded arm remain the decider.

@@ -1055,6 +1055,8 @@ async def create_subscription(db_session, test_user, test_billing_plan):
             "current_period_end": next_billing_date(anchor_day, now, interval),
         }
         data.update(overrides)
+        if "current_period_start" in overrides and "billing_anchor_day" not in overrides:
+            data["billing_anchor_day"] = data["current_period_start"].day
         if (
             "current_period_end" in overrides
             and "current_period_start" not in overrides
@@ -1358,8 +1360,10 @@ class FakeSipTrunkManager:
         self.outbound_calls: list[dict] = []
         self.inbound_calls: list[dict] = []
         self.dispatch_calls: list[dict] = []
+        self.dispatch_update_calls: list[dict] = []
         self.deleted_ids: list[str] = []
         self.existing_ids: set[str] = set()
+        self.mismatched_dispatch_ids: set[str] = set()
 
     async def create_outbound_trunk(self, name, address, transport, numbers, username, password) -> str:
         self.outbound_calls.append(
@@ -1406,6 +1410,15 @@ class FakeSipTrunkManager:
         self.existing_ids.discard(rule_id)
         return True
 
+    async def update_dispatch_rule(self, rule_id, name, inbound_trunk_id) -> bool:
+        self.dispatch_update_calls.append({"rule_id": rule_id, "name": name, "inbound_trunk_id": inbound_trunk_id})
+        if rule_id not in self.existing_ids:
+            return False
+        if self._dispatch_error is not None:
+            raise self._dispatch_error
+        self.mismatched_dispatch_ids.discard(rule_id)
+        return True
+
     async def delete_trunk(self, trunk_id) -> bool:
         self.deleted_ids.append(trunk_id)
         self.existing_ids.discard(trunk_id)
@@ -1416,6 +1429,13 @@ class FakeSipTrunkManager:
 
     async def dispatch_rule_exists(self, rule_id) -> bool:
         return rule_id in self.existing_ids
+
+    async def dispatch_rule_matches(self, rule_id, inbound_trunk_id) -> bool:
+        return (
+            rule_id in self.existing_ids
+            and inbound_trunk_id in self.existing_ids
+            and rule_id not in self.mismatched_dispatch_ids
+        )
 
 
 @pytest.fixture

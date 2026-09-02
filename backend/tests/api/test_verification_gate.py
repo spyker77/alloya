@@ -38,6 +38,7 @@ GATED_ROUTES = [
     ("POST", "/api/billing/topup/sbp"),
     ("POST", "/api/campaigns/{campaign_id}/start"),
     ("POST", "/api/campaigns/{campaign_id}/rerun"),
+    ("POST", "/api/campaigns/{campaign_id}/attest"),
     ("POST", "/api/workspace/request-invoice"),
 ]
 

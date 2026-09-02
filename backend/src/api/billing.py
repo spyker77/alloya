@@ -40,6 +40,7 @@ from src.services.billing import (
     renewal_price,
     resolve_entitlement,
 )
+from src.services.payment_errors import PaymentRequestError
 from src.services.trial import get_trial_summary
 
 logger = logging.getLogger(__name__)
@@ -128,8 +129,11 @@ async def subscribe(
             fail_url=data.fail_url,
             billing_interval=data.billing_interval,
         )
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    except PaymentRequestError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=exc.detail,
+        ) from exc
 
 
 @router.post("/topup", status_code=status.HTTP_201_CREATED)
@@ -154,8 +158,11 @@ async def topup_balance(
             success_url=data.success_url,
             fail_url=data.fail_url,
         )
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    except PaymentRequestError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=exc.detail,
+        ) from exc
 
 
 @router.post("/topup/invoice", status_code=status.HTTP_201_CREATED)
@@ -172,12 +179,15 @@ async def topup_by_invoice(
     if not wire_provider_configured(CONFIG.PRIMARY_WIRE_PROVIDER):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Выставление счетов временно недоступно. Используйте оплату картой.",
+            detail="Выставление счетов временно недоступно. Используйте оплату картой",
         )
     try:
         payment = await payment_service.create_invoice_for_topup(ws.workspace_id, data.amount)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    except PaymentRequestError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=exc.detail,
+        ) from exc
 
     metadata = payment.provider_data or {}
     return TopupInvoiceResponse(
@@ -202,17 +212,20 @@ async def topup_by_sbp(
     if not wire_provider_configured(CONFIG.PRIMARY_WIRE_PROVIDER):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Оплата через СБП временно недоступна. Используйте оплату картой.",
+            detail="Оплата через СБП временно недоступна. Используйте оплату картой",
         )
     try:
         payment, deeplink = await payment_service.create_sbp_payment_for_topup(ws.workspace_id, data.amount)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    except PaymentRequestError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=exc.detail,
+        ) from exc
 
     if payment.provider_transaction_id is None:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="SBP payment created without provider transaction id",
+            detail="Не удалось подтвердить создание платежа через СБП. Повторите попытку",
         )
 
     return SbpPaymentResponse(
@@ -254,8 +267,11 @@ async def resume_subscription(ws: WorkspaceOwner, payment_service: PaymentSvc) -
     """Отменяет запланированное завершение подписки — она продолжит продлеваться в конце периода."""
     try:
         subscription = await payment_service.resume_subscription(ws.workspace_id)
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    except PaymentRequestError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=exc.detail,
+        ) from exc
     if not subscription:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Активная подписка не найдена")
     return subscription
@@ -285,8 +301,11 @@ async def change_plan(
             new_plan_id=data.new_plan_id,
             billing_interval=data.billing_interval,
         )
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    except PaymentRequestError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=exc.detail,
+        ) from exc
 
 
 @router.post("/change-plan/preview")
@@ -306,8 +325,11 @@ async def preview_change_plan(
             new_plan_id=data.new_plan_id,
             billing_interval=data.billing_interval,
         )
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    except PaymentRequestError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=exc.detail,
+        ) from exc
 
 
 @router.get("/invoices")

@@ -1,4 +1,5 @@
 import io
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -6,12 +7,14 @@ from PIL import Image
 
 from src.enums.assistant import (
     AgentRoleEnum,
+    AssistantGuidelineStatusEnum,
     FirstMessageModeEnum,
     YandexAmpluaEnum,
     YandexVoiceEnum,
 )
 from src.infrastructure.storage import get_file
 from src.models.assistant import Assistant as AssistantModel
+from src.models.assistant_guideline import AssistantGuideline
 from src.services.assistant import MAX_AVATAR_SIZE, AssistantService
 
 
@@ -107,10 +110,63 @@ async def test_list_assistant_calls_pagination(test_client, auth_headers, create
     assert data["page_size"] == 2
 
 
-async def test_get_assistant(test_client, auth_headers, create_assistant):
-    assistant = await create_assistant(
-        first_message="Test greeting",
+async def test_list_assistant_guidelines_is_a_newest_first_audit_trail(
+    test_client,
+    auth_headers,
+    create_assistant,
+    create_call,
+    test_user,
+    db_session,
+):
+    assistant = await create_assistant()
+    source_call = await create_call(assistant_id=assistant.id)
+    older = AssistantGuideline(
+        workspace_id=test_user.workspace_id,
+        assistant_id=assistant.id,
+        source_call_id=source_call.id,
+        guideline="Сначала уточни удобное время разговора.",
+        reason="Собеседник несколько раз сказал, что торопится.",
+        transcript_excerpt="Собеседник: Я сейчас очень спешу.",
+        status=AssistantGuidelineStatusEnum.REVERTED,
+        created_at=datetime(2026, 8, 1, tzinfo=UTC),
     )
+    newer = AssistantGuideline(
+        workspace_id=test_user.workspace_id,
+        assistant_id=assistant.id,
+        source_call_id=source_call.id,
+        guideline="Повтори исправленную дату перед подтверждением.",
+        reason="После исправления ассистент подтвердил старую дату.",
+        transcript_excerpt="Собеседник: Нет, всё-таки в понедельник.",
+        status=AssistantGuidelineStatusEnum.ACTIVE,
+        created_at=datetime(2026, 8, 2, tzinfo=UTC),
+    )
+    db_session.add_all([older, newer])
+    await db_session.commit()
+
+    response = await test_client.get(
+        f"/assistants/{assistant.id}/guidelines?page=1&page_size=1",
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 2
+    assert body["page"] == 1
+    assert body["page_size"] == 1
+    assert len(body["items"]) == 1
+    item = body["items"][0]
+    assert item["id"] == str(newer.id)
+    assert item["guideline"] == newer.guideline
+    assert item["reason"] == newer.reason
+    assert item["transcript_excerpt"] == newer.transcript_excerpt
+    assert item["status"] == "active"
+    assert item["source_call_id"] == str(source_call.id)
+    assert datetime.fromisoformat(item["created_at"].replace("Z", "+00:00")) == newer.created_at
+    assert item["updated_at"]
+
+
+async def test_get_assistant(test_client, auth_headers, create_assistant):
+    assistant = await create_assistant(first_message="Test greeting")
 
     response = await test_client.get(f"/assistants/{assistant.id}", headers=auth_headers)
 
@@ -131,9 +187,10 @@ async def test_get_assistant(test_client, auth_headers, create_assistant):
         ("PATCH", "/assistants/{id}"),
         ("DELETE", "/assistants/{id}"),
         ("GET", "/assistants/{id}/calls"),
+        ("GET", "/assistants/{id}/guidelines"),
         ("POST", "/assistants/{id}/clone"),
     ],
-    ids=["get", "update", "delete", "list-calls", "clone"],
+    ids=["get", "update", "delete", "list-calls", "list-guidelines", "clone"],
 )
 async def test_not_found(test_client, auth_headers, method, path):
     url = path.format(id=uuid4())
@@ -152,8 +209,9 @@ async def test_not_found(test_client, auth_headers, method, path):
         ("GET", "/assistants/{id}"),
         ("PATCH", "/assistants/{id}"),
         ("GET", "/assistants/{id}/calls"),
+        ("GET", "/assistants/{id}/guidelines"),
     ],
-    ids=["get", "update", "list-calls"],
+    ids=["get", "update", "list-calls", "list-guidelines"],
 )
 async def test_wrong_workspace(test_client, auth_headers, create_test_user, create_assistant, method, path):
     other_user = await create_test_user()

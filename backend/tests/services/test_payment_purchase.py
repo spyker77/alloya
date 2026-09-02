@@ -6,6 +6,12 @@ import pytest
 from src.enums.billing import BillingIntervalEnum, PaymentProviderEnum
 from src.infrastructure.payments.base import CardProvider, CheckoutResult
 from src.services.payment import PaymentService
+from src.services.payment_errors import (
+    BillingPlanNotFound,
+    BillingPlanUnavailable,
+    CheckoutProviderError,
+    FreePlanPayment,
+)
 
 
 async def test_checkout_success(db_session, test_user, test_billing_plan):
@@ -49,7 +55,7 @@ async def test_checkout_success(db_session, test_user, test_billing_plan):
 
 async def test_checkout_plan_not_found(db_session, test_user):
     service = PaymentService(db_session)
-    with pytest.raises(ValueError, match="План не найден"):
+    with pytest.raises(BillingPlanNotFound):
         await service.create_checkout(
             workspace_id=test_user.workspace_id,
             plan_id=uuid4(),
@@ -65,7 +71,7 @@ async def test_checkout_inactive_plan(db_session, test_user, create_billing_plan
     service = PaymentService(db_session)
     inactive_plan = await create_billing_plan(slug="inactive-checkout", is_active=False)
 
-    with pytest.raises(ValueError, match="недоступен"):
+    with pytest.raises(BillingPlanUnavailable):
         await service.create_checkout(
             workspace_id=test_user.workspace_id,
             plan_id=inactive_plan.id,
@@ -81,7 +87,7 @@ async def test_checkout_free_plan(db_session, test_user, create_billing_plan):
     service = PaymentService(db_session)
     free_plan = await create_billing_plan(slug="free-checkout", monthly_price=0)
 
-    with pytest.raises(ValueError, match="Нельзя оформить оплату бесплатного плана"):
+    with pytest.raises(FreePlanPayment):
         await service.create_checkout(
             workspace_id=test_user.workspace_id,
             plan_id=free_plan.id,
@@ -104,7 +110,7 @@ async def test_checkout_provider_failure(db_session, test_user, test_billing_pla
         patch("src.services.payment_purchase.CONFIG") as mock_config,
     ):
         mock_config.DOMAIN = "api.alloya.ru"
-        with pytest.raises(ValueError, match="Provider unavailable"):
+        with pytest.raises(CheckoutProviderError):
             await service.create_checkout(
                 workspace_id=test_user.workspace_id,
                 plan_id=test_billing_plan.id,

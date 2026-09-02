@@ -42,7 +42,7 @@ def _reject_blocked_destinations(call_list: list[CampaignContact]) -> None:
         status_code=status.HTTP_400_BAD_REQUEST,
         detail=(
             f"Номера недоступны для обзвона: {shown}. "
-            f"Разрешены номера с {allowed_country_codes_phrase()}; премиум-номера исключены."
+            f"Разрешены номера с {allowed_country_codes_phrase()}; премиум-номера исключены"
         ),
     )
 
@@ -103,7 +103,7 @@ async def update_campaign(
     if campaign.status not in [CampaignStatusEnum.DRAFT, CampaignStatusEnum.PAUSED, CampaignStatusEnum.SCHEDULED]:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Нельзя изменить кампанию в статусе {campaign.status}",
+            detail="Кампанию в текущем статусе нельзя изменить",
         )
 
     if data.call_list is not None:
@@ -142,7 +142,7 @@ async def delete_campaign(campaign_id: UUID, ws: WorkspaceAdmin, campaign_servic
     ]:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Нельзя удалить кампанию в статусе {campaign.status}",
+            detail="Кампанию в текущем статусе нельзя удалить",
         )
 
     deleted = await campaign_service.delete_campaign(campaign_id, ws.workspace_id)
@@ -169,7 +169,7 @@ async def attest_campaign(
     call_purpose: CallPurposeEnum,
     request: Request,
     user: JwtUser,
-    ws: WorkspaceMember,
+    ws: VerifiedMember,
     campaign_service: CampaignSvc,
 ) -> CampaignAttestationResponse:
     """
@@ -211,7 +211,7 @@ async def start_campaign(campaign_id: UUID, ws: VerifiedMember, campaign_service
     if campaign.status not in [CampaignStatusEnum.DRAFT, CampaignStatusEnum.PAUSED]:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Нельзя запустить кампанию в статусе {campaign.status}",
+            detail="Кампанию в текущем статусе нельзя запустить",
         )
 
     if not campaign.call_list or len(campaign.call_list) == 0:
@@ -260,7 +260,7 @@ async def stop_campaign(campaign_id: UUID, ws: WorkspaceMember, campaign_service
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Кампания не найдена")
 
     if campaign.status in [CampaignStatusEnum.COMPLETED, CampaignStatusEnum.STOPPED]:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Кампания уже в статусе {campaign.status}")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Кампания уже завершена или остановлена")
 
     stopped = await campaign_service.stop_campaign(campaign_id, ws.workspace_id)
     if not stopped:
@@ -281,7 +281,7 @@ async def rerun_campaign(campaign_id: UUID, ws: VerifiedMember, campaign_service
     if campaign.status not in [CampaignStatusEnum.COMPLETED, CampaignStatusEnum.STOPPED]:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Нельзя перезапустить кампанию в статусе {campaign.status}",
+            detail="Кампанию в текущем статусе нельзя перезапустить",
         )
 
     await require_attestation(campaign, campaign_service)

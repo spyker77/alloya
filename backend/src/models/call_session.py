@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import DateTime, Enum, ForeignKey, String, func
+from sqlalchemy import DateTime, Enum, ForeignKey, Index, String, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, backref, mapped_column, relationship
 
@@ -12,6 +12,14 @@ from src.utils.time_utils import utcnow
 
 class CallSession(AbstractBase):
     __tablename__ = "call_sessions"
+    __table_args__ = (
+        Index(
+            "uq_call_sessions_active_call",
+            "call_id",
+            unique=True,
+            postgresql_where=text("status IN ('CONNECTING', 'ACTIVE')"),
+        ),
+    )
 
     status: Mapped[CallSessionStatusEnum] = mapped_column(
         Enum(CallSessionStatusEnum, native_enum=False, length=64),
@@ -48,9 +56,9 @@ class CallSession(AbstractBase):
         nullable=False,
         index=True,
     )
-    phone_number_id: Mapped[UUID] = mapped_column(
+    phone_number_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("phone_numbers.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
     workspace_id: Mapped[UUID] = mapped_column(
@@ -64,7 +72,7 @@ class CallSession(AbstractBase):
         backref=backref("session", passive_deletes=True, lazy="raise"),
         lazy="raise",
     )
-    phone_number: Mapped["PhoneNumber"] = relationship(
+    phone_number: Mapped["PhoneNumber | None"] = relationship(
         "PhoneNumber",
         backref=backref("sessions", passive_deletes=True, lazy="raise"),
         lazy="raise",

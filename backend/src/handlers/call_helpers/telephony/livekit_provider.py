@@ -95,6 +95,13 @@ class LiveKitProvider:
         except Exception:
             return False
 
+    async def send_reset_vad(self, ws: WebSocket) -> bool:
+        try:
+            await ws.send_json({"event": "reset_vad"})
+            return True
+        except Exception:
+            return False
+
     async def send_dtmf(self, ws: WebSocket, digits: str) -> bool:
         try:
             await ws.send_json({"event": "send_dtmf", "digits": digits})

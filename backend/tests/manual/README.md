@@ -1,5 +1,10 @@
 # Manual harnesses
 
+`make e2e-identity` exercises logged-out, existing-account, already-member,
+expired-invite, and zero-membership onboarding in a real browser against the
+local stack. It uses deterministic temporary users, cleans them on exit, spends
+no provider credits, and intentionally stays outside `make all`/CI.
+
 Run-on-demand checks against **real** services — the real model, the real telephony leg, the
 real dev stack. None of them run in CI: they cost money or need a stack that CI does not have.
 
@@ -63,7 +68,7 @@ which only resolves inside compose. One-liner: `export DATABASE_URL="$(grep -h '
 | `gen_rejection_asset` | Regenerates the committed inbound-rejection clip (assets/rejection_line_8k.pcm) after changing REJECTION_LINE or the platform voice. Commit the .pcm it writes. | real SpeechKit — kopecks |
 | `probe_dtmf_livekit` | Do DTMF tones actually cross a REAL LiveKit server (exact RFC codes, order), and does room deletion fire `disconnected`? Run INSIDE the cluster (`kubectl exec -i <dispatcher> -- python - < …`) — the prod VM is VPC-only. Free, isolated qa-dtmf-* room. | prod/dev LiveKit creds |
 | `probe_callback_extract` | Does the callback extractor pull the DICTATED number (words→digits) and map «сейчас/в ближайшее время» to now+5min, on the real agent model? Includes the verbatim prod call-1 transcript and distractor-digits cases. | real model — kopecks |
-| `check_demo_truthfulness` | Does the demo assistant answer the questions prospects actually ask (SMS? интеграции? перевод при занятом менеджере? свой номер? скорость?) truthfully — required facts present, known fabrications absent? 8-probe bank against the live demo config + KB; retries narrated turns; ≥7/8 floor (one Yandex flake allowed). Run after ANY edit to about-alloya.md or the demo prompt. | real Yandex — kopecks |
+| `check_demo_truthfulness` | Does the demo assistant answer the questions prospects actually ask (SMS? интеграции? перевод при занятом менеджере? свой номер? скорость?) truthfully — required facts present, known fabrications absent? 8-probe bank against the live demo config + KB; retries narrated turns; ≥7/8 floor (one Yandex flake allowed). `--full-handler` sends the same bank through real browser audio, VAD, shared KB compensation and SpeechKit, and reports caller-heard reply latency; use that arm after KB/control-plane changes. | real Yandex — kopecks |
 | `probe_kb_synth_brevity` | Does the off-band KB voice compress dense facts (rate tables, tariff grids) to a spoken headline + follow-up offer instead of reading them aloud — grounded, ≤4 sentences, no «Я узнала» narration? Also reports how many answers fit the 6s off-band deadline (informational: dense KBs ride the grounded redrive). | real Yandex (store + synthesis) — kopecks |
 | `probe_stt_post_transfer` | Can SpeechKit transcribe the caller↔operator legs from BYTES (no bucket), with per-channel attribution and word timings? | real SpeechKit — kopecks |
 | `probe_knowledge_contract` | Does `FakeKnowledgeBackend` still behave like the real Yandex vector store? Runs the CI contract against the real service. | real Yandex — kopecks |

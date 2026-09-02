@@ -6,15 +6,18 @@ from sqlalchemy import delete, select
 
 import src.security.jwt as jwt_module
 from src.enums.common import WorkspaceRoleEnum
+from src.enums.identity import WorkspaceMembershipEventTypeEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.models.phone_number import PhoneNumber
 from src.models.user import User
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
+from src.models.workspace_membership_event import WorkspaceMembershipEvent
 from src.schemas.user import UserUpdate
 from src.security.jwt import RESET_TOKEN_TTL, create_access_token, create_refresh_token, decode_reset_token
 from src.services.email import send_password_reset_email
 from src.services.user import UserService
+from src.services.workspace import LastOwnerError, WorkspaceService
 
 
 async def test_get_user_by_id(db_session, test_user):
@@ -60,6 +63,7 @@ async def test_create_user(db_session):
     assert user.password_hash != "password123"
     assert user.memberships[0].role == WorkspaceRoleEnum.OWNER  # new users are workspace owners
     assert user.memberships[0].workspace_id is not None  # a workspace is created for new users
+    assert user.memberships[0].workspace.name == f"Рабочее пространство {email.split('@')[0]}"
     assert user.is_active is True
 
 
@@ -139,7 +143,7 @@ async def test_delete_user(db_session, test_user):
     user_service = UserService(db_session)
     result = await user_service.delete_user(test_user.user.id)
 
-    assert result.success is True
+    assert result is not None
 
     user = await user_service.get_user_by_id(test_user.user.id)
     assert user is None
@@ -149,8 +153,7 @@ async def test_delete_user_not_found(db_session):
     user_service = UserService(db_session)
     result = await user_service.delete_user(uuid4())
 
-    assert result.success is False
-    assert result.error == "user_not_found"
+    assert result is None
 
 
 async def test_deactivate_user(db_session, test_user):
@@ -263,9 +266,8 @@ async def test_delete_solo_owner_no_members_deletes_workspace(db_session, create
 
     result = await user_service.delete_user(user.user.id)
 
-    assert result.success is True
+    assert result is not None
     assert result.workspace_deleted is True
-    assert result.error is None
 
     # Verify user is gone.
     assert await user_service.get_user_by_id(user.user.id) is None
@@ -293,7 +295,7 @@ async def test_delete_solo_owner_pools_rented_phones_before_cascade(
 
     result = await user_service.delete_user(user.user.id)
 
-    assert result.success is True
+    assert result is not None
     assert result.workspace_deleted is True
     rows = (
         (await db_session.execute(select(PhoneNumber).where(PhoneNumber.workspace_id == workspace_id))).scalars().all()
@@ -314,7 +316,7 @@ async def test_delete_co_owner_retains_workspace(db_session, create_test_user, m
 
     result = await user_service.delete_user(owner1.user.id)
 
-    assert result.success is True
+    assert result is not None
     assert result.workspace_deleted is False
 
     # Verify owner1 is gone.
@@ -325,16 +327,45 @@ async def test_delete_co_owner_retains_workspace(db_session, create_test_user, m
     assert ws.scalar_one_or_none() is not None
 
 
+async def test_delete_multi_workspace_user_deletes_owned_workspace_and_keeps_joined_workspace(
+    db_session,
+    create_test_user,
+):
+    user_service = UserService(db_session)
+    workspace_service = WorkspaceService(db_session)
+    user = await create_test_user()
+    joined_owner = await create_test_user()
+    owned_workspace_id = user.workspace_id
+    joined_workspace_id = joined_owner.workspace_id
+    await workspace_service.add_member(joined_workspace_id, user.user.id, WorkspaceRoleEnum.MEMBER)
+    await db_session.commit()
+
+    result = await user_service.delete_user(user.user.id)
+
+    assert result is not None
+    assert result.workspace_deleted is True
+    assert await user_service.get_user_by_id(user.user.id) is None
+    assert await workspace_service.get_workspace_by_id(owned_workspace_id) is None
+    assert await workspace_service.get_workspace_by_id(joined_workspace_id) is not None
+    events = (
+        await db_session.execute(
+            select(WorkspaceMembershipEvent).where(
+                WorkspaceMembershipEvent.event_type == WorkspaceMembershipEventTypeEnum.ACCOUNT_DELETED,
+                WorkspaceMembershipEvent.subject_user_id == user.user.id,
+            )
+        )
+    ).scalars()
+    assert {event.workspace_id for event in events} == {owned_workspace_id, joined_workspace_id}
+
+
 async def test_delete_last_owner_with_members_blocked(db_session, create_test_user, member_in_workspace):
     user_service = UserService(db_session)
     owner = await create_test_user()
     # A member so the workspace is non-empty.
     await member_in_workspace(owner.workspace_id, WorkspaceRoleEnum.MEMBER)
 
-    result = await user_service.delete_user(owner.user.id)
-
-    assert result.success is False
-    assert result.error == "last_owner_with_members"
+    with pytest.raises(LastOwnerError):
+        await user_service.delete_user(owner.user.id)
 
     # Verify owner is NOT deleted.
     assert await user_service.get_user_by_id(owner.user.id) is not None
@@ -350,7 +381,7 @@ async def test_delete_non_owner_retains_workspace(db_session, create_test_user, 
 
     result = await user_service.delete_user(member.user.id)
 
-    assert result.success is True
+    assert result is not None
     assert result.workspace_deleted is False
 
     # Verify member is gone.
@@ -372,7 +403,7 @@ async def test_delete_user_without_workspace(db_session, create_test_user):
 
     result = await user_service.delete_user(user.user.id)
 
-    assert result.success is True
+    assert result is not None
     assert result.workspace_deleted is False
     assert await user_service.get_user_by_id(user.user.id) is None
 
@@ -384,7 +415,7 @@ async def test_delete_admin_retains_workspace(db_session, create_test_user, memb
 
     result = await user_service.delete_user(admin.user.id)
 
-    assert result.success is True
+    assert result is not None
     assert result.workspace_deleted is False
     assert await user_service.get_user_by_id(admin.user.id) is None
     assert await user_service.get_user_by_id(owner.user.id) is not None
@@ -397,7 +428,7 @@ async def test_delete_viewer_retains_workspace(db_session, create_test_user, mem
 
     result = await user_service.delete_user(viewer.user.id)
 
-    assert result.success is True
+    assert result is not None
     assert result.workspace_deleted is False
 
 
@@ -407,10 +438,8 @@ async def test_delete_last_owner_with_multiple_roles_blocked(db_session, create_
     await member_in_workspace(owner.workspace_id, WorkspaceRoleEnum.ADMIN)
     await member_in_workspace(owner.workspace_id, WorkspaceRoleEnum.MEMBER)
 
-    result = await user_service.delete_user(owner.user.id)
-
-    assert result.success is False
-    assert result.error == "last_owner_with_members"
+    with pytest.raises(LastOwnerError):
+        await user_service.delete_user(owner.user.id)
 
 
 async def test_create_reset_token_for_existing_user(db_session, create_test_user):
@@ -474,7 +503,7 @@ async def test_an_access_token_is_not_a_reset_token(db_session, create_test_user
 async def test_a_refresh_token_is_not_a_reset_token(db_session, create_test_user):
     user_service = UserService(db_session)
     user = await create_test_user()
-    disguised = create_refresh_token(user.user.id, user.user.token_version)
+    disguised = create_refresh_token(user.user.id, user.user.token_version, user.workspace_id)
 
     assert decode_reset_token(disguised) is None
     assert await user_service.reset_password_with_token(disguised, "newpassword123") is False

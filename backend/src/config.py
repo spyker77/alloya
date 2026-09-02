@@ -33,6 +33,7 @@ class Config(BaseSettings):
     LIVEKIT_API_SECRET: str = Field(default="")
     LIVEKIT_SIP_STATIC_IP: str = Field(default="")
     LIVEKIT_SIP_OUTBOUND_TRUNK_NAME: str = Field(default="exolve-outbound")
+    LIVEKIT_BACKEND_BASE_URL: str = Field(default="http://localhost:8000")
 
     EXOLVE_API_TOKEN: str = Field(default="")
     EXOLVE_ALLOW_NUMBER_PURCHASE: bool = Field(default=False)
@@ -42,7 +43,6 @@ class Config(BaseSettings):
 
     ALLOWED_ORIGINS: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
     DOMAIN: str = Field(default="")
-    MEDIA_STREAM_SCHEME: str = Field(default="wss")
     PUBLIC_BASE_URL: str = Field(default="http://localhost:3000")
 
     TIMEZONE: str = Field(default="Europe/Moscow")
@@ -106,7 +106,7 @@ class Config(BaseSettings):
     VAD_ENGINE: VadEngineEnum = Field(default=VadEngineEnum.MANUAL)
     REALTIME_MODEL: str = Field(default="speech-realtime-260528")
     EOU_MODEL_PATH: str = Field(default="/usr/local/share/alloya/smart-turn-v3.2.onnx")
-    EOU_RUNG_THRESHOLDS: tuple[float, ...] = Field(default=(0.81, 0.99, 0.99))
+    EOU_RUNG_THRESHOLDS: tuple[float, ...] = Field(default=(0.995, 0.96))
 
     SENTRY_DSN: str = Field(default="")
     DADATA_API_KEY: str = Field(default="")
@@ -138,8 +138,8 @@ class Config(BaseSettings):
     @field_validator("EOU_RUNG_THRESHOLDS")
     @classmethod
     def eou_rungs_are_probabilities(cls, value: tuple[float, ...]) -> tuple[float, ...]:
-        if not value or not all(0.0 < t < 1.0 for t in value):
-            raise ValueError("EOU_RUNG_THRESHOLDS needs at least one threshold, each strictly between 0 and 1")
+        if not 1 <= len(value) <= 3 or not all(0.0 < t < 1.0 for t in value):
+            raise ValueError("EOU_RUNG_THRESHOLDS needs one to three thresholds, each strictly between 0 and 1")
         return value
 
     @computed_field

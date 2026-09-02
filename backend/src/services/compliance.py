@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import logging
 from dataclasses import dataclass, field
 from uuid import UUID
@@ -8,19 +10,30 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.config import CONFIG
-from src.enums.telephony import CallDirectionEnum
-from src.infrastructure.db import get_db
+from src.enums.compliance import ComplianceAuditActionEnum
+from src.enums.telephony import CALL_TERMINAL_STATUSES, CallDirectionEnum, CallStatusEnum
+from src.infrastructure.db import get_db, lock_rows
 from src.infrastructure.storage import delete_file
 from src.infrastructure.yandex import get_yandex_vector_store_client
 from src.models.assistant import Assistant
 from src.models.call import Call
 from src.models.campaign import Campaign
+from src.models.compliance_audit_event import ComplianceAuditEvent
 from src.models.knowledge_document import KnowledgeDocument
+from src.models.workspace import Workspace
 from src.schemas.user import ProcessingInfo
-from src.services.campaign import CampaignService, contact_digest
+from src.services.campaign import CampaignService
 from src.utils.phone import normalize_to_e164
 
 logger = logging.getLogger(__name__)
+
+
+class ExternalDataDeletionError(RuntimeError):
+    pass
+
+
+class ActiveCallsPreventDeletion(RuntimeError):
+    pass
 
 
 @dataclass
@@ -68,16 +81,20 @@ class ComplianceService:
             and_(Call.direction == CallDirectionEnum.INCOMING, Call.outgoing_number == phone),
         )
 
-    async def find_calls_by_phone(self, phone: str, workspace_id: UUID) -> list[Call]:
-        result = await self.db.execute(
+    def _calls_by_phone_query(self, phone: str, workspace_id: UUID):
+        return (
             select(Call)
             .options(selectinload(Call.messages))
-            .where(
-                Call.workspace_id == workspace_id,
-                self._phone_number_filter(phone),
-            )
+            .where(Call.workspace_id == workspace_id, self._phone_number_filter(phone))
             .order_by(Call.created_at.desc())
         )
+
+    async def find_calls_by_phone(self, phone: str, workspace_id: UUID) -> list[Call]:
+        result = await self.db.execute(self._calls_by_phone_query(phone, workspace_id))
+        return list(result.scalars().all())
+
+    async def lock_calls_by_phone(self, phone: str, workspace_id: UUID) -> list[Call]:
+        result = await lock_rows(self.db, self._calls_by_phone_query(phone, workspace_id), Call)
         return list(result.scalars().all())
 
     async def export_by_phone(self, phone: str, workspace_id: UUID) -> ExportResult:
@@ -116,10 +133,41 @@ class ComplianceService:
 
         return export
 
+    async def record_audit_event(
+        self,
+        action: ComplianceAuditActionEnum,
+        phone: str,
+        workspace_id: UUID,
+        requested_by_id: UUID,
+        result_count: int,
+        request_ip: str | None,
+        details: dict | None,
+    ) -> ComplianceAuditEvent:
+        normalized = normalize_to_e164(phone)
+        audit_key = hashlib.sha256(f"alloya:compliance-audit:{CONFIG.SECRET_KEY}".encode()).digest()
+        digest = hmac.new(audit_key, f"{workspace_id}:{normalized}".encode(), hashlib.sha256).hexdigest()
+        event = ComplianceAuditEvent(
+            action=action,
+            workspace_id=workspace_id,
+            requested_by_id=requested_by_id,
+            subject_digest=digest,
+            subject_last4=normalized[-4:],
+            result_count=result_count,
+            request_ip=request_ip,
+            details=details,
+        )
+        self.db.add(event)
+        await self.db.commit()
+        return event
+
     async def erase_by_phone(self, phone: str, workspace_id: UUID) -> ErasureResult:
         result = ErasureResult(phone_number=phone)
 
-        calls = await self.find_calls_by_phone(phone, workspace_id)
+        await lock_rows(self.db, select(Workspace).where(Workspace.id == workspace_id), Workspace)
+        calls = await self.lock_calls_by_phone(phone, workspace_id)
+        if any(call.status == CallStatusEnum.PROCESSING for call in calls):
+            await self.db.rollback()
+            raise ActiveCallsPreventDeletion()
         call_ids = [call.id for call in calls]
 
         if not call_ids:
@@ -129,20 +177,21 @@ class ComplianceService:
 
         recording_keys = [call.recording_key for call in calls if call.recording_key]
 
+        try:
+            for key in recording_keys:
+                await delete_file(key)
+                result.recordings_deleted += 1
+        except Exception as exc:
+            await self.db.rollback()
+            logger.exception(f"Recording deletion incomplete for workspace {workspace_id}; keeping call records")
+            raise ExternalDataDeletionError() from exc
+
         await self.db.execute(delete(Call).where(Call.id.in_(call_ids)))
         result.calls_deleted = len(call_ids)
 
         result.campaigns_scrubbed = await self._scrub_campaigns(phone, workspace_id)
 
         await self.db.commit()
-
-        # Delete recordings after DB commit — otherwise orphaned rows could point at deleted files.
-        for key in recording_keys:
-            try:
-                await delete_file(key)
-                result.recordings_deleted += 1
-            except Exception as e:
-                logger.warning(f"Failed to delete recording {key}: {e}")
 
         masked_phone = phone[:4] + "***" + phone[-4:] if len(phone) > 8 else "***"
         logger.info(
@@ -170,17 +219,10 @@ class ComplianceService:
 
             if len(filtered) < original_len:
                 campaign.call_list = filtered
-                await self._recover_attestation(campaign)
+                await CampaignService(self.db).carry_attestation_through_subject_erasure(campaign)
                 scrubbed_count += 1
 
         return scrubbed_count
-
-    async def _recover_attestation(self, campaign: Campaign) -> None:
-        attestation = await CampaignService(self.db).current_attestation(campaign.id)
-        if attestation is None:
-            return
-        attestation.contact_digest = contact_digest(campaign.call_list)
-        attestation.contact_count = len(campaign.call_list or [])
 
 
 async def get_compliance_service(db: AsyncSession = Depends(get_db)) -> ComplianceService:
@@ -200,6 +242,29 @@ class WorkspaceStorageKeys:
     recording_keys: list[str]
     document_keys: list[str]
     avatar_keys: list[str]
+
+
+async def lock_workspaces_for_deletion(db: AsyncSession, workspace_ids: list[UUID]) -> list[Workspace]:
+    ordered_ids = sorted(set(workspace_ids), key=str)
+    if not ordered_ids:
+        return []
+
+    workspace_result = await lock_rows(
+        db,
+        select(Workspace).where(Workspace.id.in_(ordered_ids)).order_by(Workspace.id),
+        Workspace,
+    )
+    workspaces = list(workspace_result.scalars().all())
+    call_result = await lock_rows(
+        db,
+        select(Call)
+        .where(Call.workspace_id.in_(ordered_ids), Call.status.not_in(CALL_TERMINAL_STATUSES))
+        .order_by(Call.id),
+        Call,
+    )
+    if any(call.status == CallStatusEnum.PROCESSING for call in call_result.scalars()):
+        raise ActiveCallsPreventDeletion()
+    return workspaces
 
 
 async def collect_workspace_vector_store_ids(db: AsyncSession, workspace_id: UUID) -> list[str]:
@@ -270,22 +335,28 @@ async def purge_workspace_external_data(
 ) -> WorkspaceErasureCounts:
     counts = WorkspaceErasureCounts()
 
-    # 152-FZ: best-effort purge of VSs + files; DB delete already committed.
     if vector_store_ids:
         client = get_yandex_vector_store_client()
         for vsid in vector_store_ids:
             try:
                 await client.vector_stores.delete(vsid)
                 counts.vectors_dropped = True
-            except Exception as e:
-                logger.warning(f"Failed to delete Yandex Vector Store {vsid} for workspace {workspace_id}: {e}")
+            except Exception as exc:
+                if getattr(exc, "status_code", None) == 404:
+                    counts.vectors_dropped = True
+                    continue
+                logger.exception(f"Failed to delete Yandex Vector Store {vsid} for workspace {workspace_id}")
+                raise ExternalDataDeletionError() from exc
     if yandex_file_ids:
         client = get_yandex_vector_store_client()
         for fid in yandex_file_ids:
             try:
                 await client.files.delete(fid)
-            except Exception as e:
-                logger.warning(f"Failed to delete Yandex file {fid} for workspace {workspace_id}: {e}")
+            except Exception as exc:
+                if getattr(exc, "status_code", None) == 404:
+                    continue
+                logger.exception(f"Failed to delete Yandex file {fid} for workspace {workspace_id}")
+                raise ExternalDataDeletionError() from exc
 
     for label, key_list in (
         ("recording", keys.recording_keys),
@@ -301,8 +372,9 @@ async def purge_workspace_external_data(
                     counts.documents_deleted += 1
                 else:
                     counts.avatars_deleted += 1
-            except Exception as e:
-                logger.warning(f"Failed to delete {label} {key}: {e}")
+            except Exception as exc:
+                logger.exception(f"Failed to delete {label} {key} for workspace {workspace_id}")
+                raise ExternalDataDeletionError() from exc
 
     logger.info(
         f"Workspace external data purge for {workspace_id}: vectors_dropped={counts.vectors_dropped}, "

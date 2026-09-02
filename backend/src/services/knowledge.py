@@ -42,6 +42,10 @@ SUPPORTED_MIMES = {
 }
 
 
+class KnowledgeDeletionError(RuntimeError):
+    """The document was not fully removed from every durable copy; retry is safe."""
+
+
 class KnowledgeService:
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -276,38 +280,39 @@ class KnowledgeService:
         return None
 
     async def delete_document(self, doc_id: UUID, workspace_id: UUID) -> bool:
-        result = await self.db.execute(
+        result = await lock_rows(
+            self.db,
             select(KnowledgeDocument).where(
                 KnowledgeDocument.id == doc_id,
                 KnowledgeDocument.workspace_id == workspace_id,
-            )
+            ),
         )
         doc = result.scalar_one_or_none()
         if not doc:
             return False
 
-        if doc.vector_store_file_id:
-            stores = [store for _, store in await self._linked_assistant_stores(doc) if store]
-            limit = asyncio.Semaphore(MAX_CONCURRENT_STORE_CALLS)
-
-            async def detach_one(store_id: str) -> None:
-                async with limit:
-                    await self.backend.detach(store_id, doc.vector_store_file_id)
-
-            outcomes = await asyncio.gather(*(detach_one(s) for s in stores), return_exceptions=True)
-            for store_id, outcome in zip(stores, outcomes, strict=True):
-                if isinstance(outcome, Exception):
-                    logger.error(
-                        f"Detach failed for doc {doc.id} from store {store_id}; deleted content may "
-                        f"remain retrievable until the orphan sweep runs",
-                        exc_info=outcome,
-                    )
-            await self.backend.delete_file(doc.vector_store_file_id)
-
         try:
+            if doc.vector_store_file_id:
+                stores = sorted({store for _, store in await self._linked_assistant_stores(doc) if store})
+                limit = asyncio.Semaphore(MAX_CONCURRENT_STORE_CALLS)
+
+                async def detach_one(store_id: str) -> None:
+                    async with limit:
+                        await self.backend.detach(store_id, doc.vector_store_file_id)
+
+                outcomes = await asyncio.gather(*(detach_one(s) for s in stores), return_exceptions=True)
+                failures = [outcome for outcome in outcomes if isinstance(outcome, BaseException)]
+                if failures:
+                    raise failures[0]
+
+                # Delete the provider file to cover stale attachments.
+                await self.backend.delete_file(doc.vector_store_file_id)
+
             await delete_file(doc.storage_key)
-        except Exception:
-            logger.warning("Failed to delete file from storage")
+        except Exception as exc:
+            await self.db.rollback()  # release the row lock; partial external cleanup is retry-safe
+            logger.exception(f"Knowledge deletion incomplete for document {doc_id}; keeping its DB record")
+            raise KnowledgeDeletionError() from exc
 
         await self.db.delete(doc)
         await self.db.commit()

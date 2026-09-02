@@ -99,7 +99,7 @@
 		class="website-container flex h-14 items-center justify-center pt-[env(safe-area-inset-top)] lg:h-20 lg:justify-between"
 	>
 		<!-- Logo -->
-		<Logo href={localizeHref('/')} />
+		<Logo href={localizeHref('/')} current={isActive('/')} />
 
 		<!-- Desktop Nav -->
 		<div bind:this={navContainerEl} class="relative hidden items-center gap-1 lg:flex">
@@ -116,6 +116,7 @@
 			<a
 				bind:this={navItemEls[0]}
 				href={localizeHref('/platform')}
+				aria-current={isActive('/platform') ? 'page' : undefined}
 				data-pressable
 				class={cn(
 					'relative rounded-lg px-4 py-2 text-sm font-medium transition-colors',
@@ -130,6 +131,7 @@
 				<Popover.Trigger
 					bind:ref={navItemEls[1]}
 					data-pressable
+					aria-current={isActivePrefix('/solutions') ? 'page' : undefined}
 					class={cn(
 						'relative flex cursor-pointer items-center gap-1 rounded-lg px-4 py-2 text-sm font-medium transition-colors',
 						isActivePrefix('/solutions')
@@ -162,6 +164,7 @@
 								{#each group.entries as entry (entry.href)}
 									<a
 										href={localizeHref(entry.href)}
+										aria-current={isActive(entry.href) ? 'page' : undefined}
 										onclick={() => (isSolutionsOpen = false)}
 										data-pressable
 										class="hover:bg-muted flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors"
@@ -191,6 +194,7 @@
 				<Popover.Trigger
 					bind:ref={navItemEls[2]}
 					data-pressable
+					aria-current={isActivePrefix('/assistants') ? 'page' : undefined}
 					class={cn(
 						'relative flex cursor-pointer items-center gap-1 rounded-lg px-4 py-2 text-sm font-medium transition-colors',
 						isActivePrefix('/assistants')
@@ -215,6 +219,7 @@
 								{@const roleMsgs = websiteRoleMessages(role.i18nKey)}
 								<a
 									href={localizeHref(`/assistants/${role.slug}`)}
+									aria-current={isActive(`/assistants/${role.slug}`) ? 'page' : undefined}
 									onclick={() => (isAssistantsOpen = false)}
 									data-pressable
 									class="hover:bg-muted flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors"
@@ -242,6 +247,7 @@
 			<a
 				bind:this={navItemEls[3]}
 				href={localizeHref('/pricing')}
+				aria-current={isActive('/pricing') ? 'page' : undefined}
 				data-pressable
 				class={cn(
 					'relative rounded-lg px-4 py-2 text-sm font-medium transition-colors',
@@ -267,8 +273,8 @@
 
 			<!-- Auth CTA -->
 			{#if auth.state.isAuthenticated}
-				<Button href="/dashboard" variant="default" size="sm">
-					{m.website_nav_dashboard()}
+				<Button href={auth.state.hasWorkspace ? '/dashboard' : '/onboarding'} variant="default" size="sm">
+					{auth.state.hasWorkspace ? m.website_nav_dashboard() : m.website_nav_continue()}
 				</Button>
 			{:else}
 				<Button href="/login" variant="outline" size="sm">

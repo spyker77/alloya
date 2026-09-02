@@ -24,6 +24,7 @@
 </script>
 
 <th
+	aria-sort={isActive ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
 	class={cn(
 		'text-muted-foreground h-12 px-4 text-left align-middle font-medium [&:has([role=checkbox])]:pr-0',
 		className

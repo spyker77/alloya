@@ -51,6 +51,17 @@ export const auth_invalidresetlink_desc = (): string =>
 export const auth_invitedetected = (): string => 'Вас пригласили в рабочее пространство';
 export const auth_loginsubtitle = (): string => 'Войдите в свой профиль.';
 export const auth_loginwithinvite = (): string => 'Войдите, чтобы присоединиться к рабочему пространству';
+export const auth_onboarding_title = (): string => 'Выберите, как продолжить';
+export const auth_onboarding_desc = (): string =>
+	'Ваш профиль сохранён. Присоединитесь по приглашению или создайте новое рабочее пространство.';
+export const auth_onboarding_create_title = (): string => 'Создать рабочее пространство';
+export const auth_onboarding_workspace_name = (): string => 'Название рабочего пространства';
+export const auth_onboarding_workspace_placeholder = (): string => 'Моя компания';
+export const auth_onboarding_create = (): string => 'Создать и продолжить';
+export const auth_onboarding_or_join = (): string => 'или присоединитесь к команде';
+export const auth_onboarding_invite_code = (): string => 'Код приглашения';
+export const auth_onboarding_invite_placeholder = (): string => 'Вставьте код из приглашения';
+export const auth_onboarding_join = (): string => 'Присоединиться';
 export const auth_name = (): string => 'Имя';
 export const auth_nameplaceholder = (): string => 'Иван Иванов';
 export const auth_newpassword = (): string => 'Новый пароль';
@@ -188,7 +199,6 @@ export const nav_search = (): string => 'Поиск';
 export const nav_account = (): string => 'Аккаунт';
 export const nav_numbers = (): string => 'Номера';
 export const nav_sidebar = (): string => 'Боковое меню';
-export const nav_skiptocontent = (): string => 'Перейти к содержимому';
 export const nav_teams = (): string => 'Команды';
 export const pagination_firstpage = (): string => 'Первая страница';
 export const pagination_lastpage = (): string => 'Последняя страница';

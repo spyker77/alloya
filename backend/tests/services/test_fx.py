@@ -5,7 +5,14 @@ import pytest
 
 from src.infrastructure.redis import redis_context
 from src.services import fx
-from src.services.fx import FX_REDIS_KEY, _fetch_cbr, fetch_usd_rate, get_usd_to_rub, refresh_usd_rate
+from src.services.fx import (
+    FX_REDIS_KEY,
+    FX_RESPONSE_MAX_BYTES,
+    _fetch_cbr,
+    fetch_usd_rate,
+    get_usd_to_rub,
+    refresh_usd_rate,
+)
 from src.utils.time_utils import utcnow
 
 SAMPLE_XML = (
@@ -19,10 +26,20 @@ SAMPLE_XML = (
 
 class _FakeResponse:
     def __init__(self, content: bytes):
-        self.content = content
+        self._content = content
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
 
     def raise_for_status(self) -> None:
         pass
+
+    async def aiter_bytes(self, chunk_size: int):
+        for start in range(0, len(self._content), chunk_size):
+            yield self._content[start : start + chunk_size]
 
 
 class _FakeClient:
@@ -35,7 +52,7 @@ class _FakeClient:
     async def __aexit__(self, *args):
         return False
 
-    async def get(self, url: str) -> _FakeResponse:
+    def stream(self, method: str, url: str) -> _FakeResponse:
         return _FakeResponse(self._content)
 
 
@@ -65,6 +82,21 @@ async def test_cbr_divides_by_nominal(monkeypatch):
     xml = SAMPLE_XML.replace(b"<Nominal>1</Nominal>", b"<Nominal>10</Nominal>").replace(b"92,3456", b"923,456")
     _mock_http(monkeypatch, xml)
     assert await _fetch_cbr() == pytest.approx(92.3456)
+
+
+async def test_cbr_rejects_xml_entities(monkeypatch):
+    xml = b'<!DOCTYPE ValCurs [<!ENTITY value "92,3456">]><ValCurs><Valute ID="R01235"><Value>&value;</Value></Valute></ValCurs>'
+    _mock_http(monkeypatch, xml)
+
+    with pytest.raises(ValueError, match="DTD and entities"):
+        await _fetch_cbr()
+
+
+async def test_fx_source_rejects_oversized_response(monkeypatch):
+    _mock_http(monkeypatch, b"x" * (FX_RESPONSE_MAX_BYTES + 1))
+
+    with pytest.raises(ValueError, match="exceeds"):
+        await _fetch_cbr()
 
 
 async def test_cbr_mirror_parse(monkeypatch):

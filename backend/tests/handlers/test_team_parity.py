@@ -153,7 +153,7 @@ class TeamLeg:
         if self.name == "telephony":
             self.h.state.response_start_timestamp = 0
             self.h.state.latest_media_timestamp = 1200
-            self.h.telephony = SimpleNamespace(send_clear=AsyncMock())
+            self.h.telephony.send_clear = AsyncMock(return_value=True)
             await self.h.handle_speech_started_event()
         else:
             for _ in self.h.turn.on_speech_started():

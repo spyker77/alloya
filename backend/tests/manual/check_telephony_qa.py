@@ -1,14 +1,16 @@
 import argparse
 import asyncio
+import re
 import time
 from datetime import UTC, datetime
+from urllib.parse import urlsplit
 
 import httpx2
 from pydantic import BaseModel
 from pydantic_ai import Agent
 
-from src.config import CONFIG
 from src.infrastructure.yandex import build_default_agent_model
+from src.security.phone import E164_PATTERN
 
 from ._helper import (
     check_server,
@@ -18,8 +20,6 @@ from ._helper import (
 )
 
 PREFIX = "QA"
-DEST_NUMBER = "+79011297161"  # under-test / INCOMING number; single-DID self-call: caller dials our own DID
-CALLER_ID = CONFIG.PLATFORM_CALLER_ID  # caller-ID the caller presents (may equal DEST in self-call mode)
 MONITOR_TIMEOUT = 240  # AI-to-AI calls run longer than the old 180s
 
 # The assistant under test: a realistic RU clinic front-desk that books appointments and answers FAQ.
@@ -31,7 +31,7 @@ UNDER_TEST = {
         "зубов стоит 3500 рублей, консультация бесплатна. Отвечай кратко и естественно, по-русски. Если "
         "ответ собеседника неразборчив или не по теме твоего вопроса — переспроси, ничего не придумывай."
     ),
-    "voice": "marin",
+    "voice": "marina",
     "first_message": "Клиника «Улыбка», здравствуйте! Чем могу помочь?",
     "first_message_mode": "assistant-speaks-first",
     "enabled_builtin_tools": [],
@@ -46,7 +46,7 @@ def _caller(prompt: str) -> dict:
             f"Ты — ЗВОНЯЩИЙ в клинику (не администратор). Веди себя как настоящий клиент по-русски. {prompt} "
             "Говори короткими репликами. Когда твоя задача выполнена — вежливо попрощайся и заверши разговор."
         ),
-        "voice": "cedar",
+        "voice": "alexander",
         "first_message_mode": "user-speaks-first",  # wait for the clinic to greet, then react
         "enabled_builtin_tools": [],
         "recording_enabled": False,
@@ -154,15 +154,24 @@ def _parse_ts(s: str) -> datetime | None:
         return None
 
 
-def _find_inbound_leg(base_url: str, auth_headers: dict, dest_number: str, dial_ts: datetime) -> dict | None:
-    # The inbound leg = the INCOMING call to dest_number created after we dialled. Reliable because dest is a
-    # dedicated QA number with no other traffic (unlike bench's "most recent incoming in the whole workspace").
+def _find_inbound_leg(
+    base_url: str,
+    auth_headers: dict,
+    dest_number: str,
+    caller_number: str,
+    dial_ts: datetime,
+) -> dict | None:
+    # Match both owned DIDs so unrelated inbound traffic cannot be judged as this paid run.
     for _ in range(15):
         resp = httpx2.get(
             f"{base_url}/api/calls?page_size=25&sort_by=created_at&sort_order=desc", headers=auth_headers, timeout=10
         )
         for call in resp.json().get("items", []):
-            if call.get("direction") == "incoming" and call.get("called_number") == dest_number:
+            if (
+                call.get("direction") == "incoming"
+                and call.get("called_number") == dest_number
+                and call.get("outgoing_number") == caller_number
+            ):
                 ct = _parse_ts(call.get("created_at") or "")
                 if ct and ct >= dial_ts:
                     return call
@@ -170,7 +179,44 @@ def _find_inbound_leg(base_url: str, auth_headers: dict, dest_number: str, dial_
     return None
 
 
-def run_scenario(base_url: str, auth_headers: dict, name: str, spec: dict, caller_id: str) -> dict:
+def _deployed_base_url(value: str) -> str:
+    normalized = value.strip().rstrip("/")
+    parsed = urlsplit(normalized)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not host:
+        raise argparse.ArgumentTypeError("paid PSTN QA requires a deployed https:// API URL")
+    if host in {"localhost", "127.0.0.1", "0.0.0.0", "::1", "::"} or host.endswith(".localhost"):
+        raise argparse.ArgumentTypeError("paid PSTN QA cannot run against localhost; use the deployed LiveKit edge")
+    return normalized
+
+
+def _e164(value: str) -> str:
+    normalized = value.strip()
+    if re.fullmatch(E164_PATTERN, normalized) is None:
+        raise argparse.ArgumentTypeError("phone numbers must use E.164 format, for example +79991234567")
+    return normalized
+
+
+def _positive_rounds(value: str) -> int:
+    rounds = int(value)
+    if rounds < 1:
+        raise argparse.ArgumentTypeError("rounds must be at least 1")
+    return rounds
+
+
+def _run_failed(results: list[dict], restore_failed: bool) -> bool:
+    return restore_failed or any(result.get("passed") is not True for result in results)
+
+
+def run_scenario(
+    base_url: str,
+    auth_headers: dict,
+    name: str,
+    spec: dict,
+    caller_id: str,
+    destination_number: str,
+    caller_number: str,
+) -> dict:
     print(f"\n{'=' * 66}\n  SCENARIO: {name}\n{'=' * 66}")
     result: dict = {"scenario": name, "passed": None, "reason": "", "turns": 0, "outcome": None}
 
@@ -179,7 +225,7 @@ def run_scenario(base_url: str, auth_headers: dict, name: str, spec: dict, calle
         resp = httpx2.post(
             f"{base_url}/api/calls/dial",
             headers=auth_headers,
-            json={"called_number": DEST_NUMBER, "assistant_id": caller_id},
+            json={"called_number": destination_number, "assistant_id": caller_id},
             timeout=15,
         )
     except Exception as e:
@@ -190,14 +236,15 @@ def run_scenario(base_url: str, auth_headers: dict, name: str, spec: dict, calle
         return result
 
     outbound_id = resp.json().get("call_id")
-    print(f"  caller dialled {DEST_NUMBER} (caller-ID {CALLER_ID}); outbound call {outbound_id}")
+    print(f"  caller dialled {destination_number} (expected caller-ID {caller_number}); outbound call {outbound_id}")
     success, _ = monitor_call(base_url, auth_headers, outbound_id, timeout=MONITOR_TIMEOUT)
     time.sleep(12)  # post-call processing (transcript + reflection)
 
-    inbound = _find_inbound_leg(base_url, auth_headers, DEST_NUMBER, dial_ts)
+    inbound = _find_inbound_leg(base_url, auth_headers, destination_number, caller_number, dial_ts)
     if not inbound:
         result["reason"] = (
-            f"no inbound leg to {DEST_NUMBER} — outbound may be stuck; verify Exolve routes {DEST_NUMBER} to "
+            f"no inbound leg to {destination_number} — outbound may be stuck; verify Exolve routes "
+            f"{destination_number} to "
             f"the SIP trunk (monitor success={success})"
         )
         return result
@@ -222,12 +269,17 @@ def run_scenario(base_url: str, auth_headers: dict, name: str, spec: dict, calle
     return result
 
 
-def main() -> None:
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base-url", default="http://localhost:8000")
-    parser.add_argument("--rounds", type=int, default=1, help="rounds per scenario")
+    parser.add_argument("--base-url", required=True, type=_deployed_base_url)
+    parser.add_argument("--caller-number", required=True, type=_e164, help="outbound DID configured by the deployment")
+    parser.add_argument("--destination-number", required=True, type=_e164, help="separate owned DID routed inbound")
+    parser.add_argument("--rounds", type=_positive_rounds, default=1, help="rounds per scenario")
     parser.add_argument("--scenarios", default="", help="comma-separated subset (default: all)")
     args = parser.parse_args()
+
+    if args.caller_number == args.destination_number:
+        parser.error("caller and destination must be two different owned DIDs; Exolve rejects a self-call")
 
     check_server(args.base_url)
     auth = get_auth_headers(args.base_url)
@@ -240,9 +292,10 @@ def main() -> None:
     under_test_id = get_or_create_assistant_by_name(
         args.base_url, auth, f"{PREFIX} — Clinic (under test)", dict(UNDER_TEST)
     )
-    dest_phone_id, owner_before_run = _phone_id_and_owner(args.base_url, auth, DEST_NUMBER)
+    dest_phone_id, owner_before_run = _phone_id_and_owner(args.base_url, auth, args.destination_number)
 
     results: list[dict] = []
+    restore_failed = False
     try:
         _assign_number(args.base_url, auth, dest_phone_id, under_test_id)
         for name in chosen:
@@ -252,15 +305,26 @@ def main() -> None:
             )
             for _ in range(args.rounds):
                 auth.refresh_if_needed()
-                results.append(run_scenario(args.base_url, auth, name, spec, caller_id))
+                results.append(
+                    run_scenario(
+                        args.base_url,
+                        auth,
+                        name,
+                        spec,
+                        caller_id,
+                        args.destination_number,
+                        args.caller_number,
+                    )
+                )
     finally:
         owner_label = owner_before_run or "UNASSIGNED"
-        print(f"\n  restoring {DEST_NUMBER} to its pre-run owner: {owner_label}")
+        print(f"\n  restoring {args.destination_number} to its pre-run owner: {owner_label}")
         try:
             auth.refresh_if_needed()
             _assign_number(args.base_url, auth, dest_phone_id, owner_before_run)
         except (Exception, SystemExit) as e:
-            print(f"  ❌ RESTORE FAILED — reassign {DEST_NUMBER} to {owner_label} by hand: {e}")
+            restore_failed = True
+            print(f"  ❌ RESTORE FAILED — reassign {args.destination_number} to {owner_label} by hand: {e}")
 
     print(f"\n{'=' * 66}\n  QA REPORT\n{'=' * 66}")
     print(f"  {'scenario':<14} {'result':<6} {'turns':>5} {'outcome':<16}  reason")
@@ -270,7 +334,12 @@ def main() -> None:
         passed += 1 if r["passed"] else 0
         print(f"  {r['scenario']:<14} {verdict:<6} {r['turns']:>5} {r['outcome'] or '-'!s:<16}  {r['reason'][:90]}")
     print(f"\n  {passed}/{len(results)} passed")
+    if _run_failed(results, restore_failed):
+        print("  QA gate: FAIL")
+        return 1
+    print("  QA gate: PASS")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

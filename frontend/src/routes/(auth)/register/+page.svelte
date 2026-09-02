@@ -53,7 +53,7 @@
 				faxNumber,
 				renderedAtMs
 			});
-			goto('/dashboard');
+			goto(auth.state.hasWorkspace ? '/dashboard' : '/onboarding');
 		},
 		{ onError: (err) => getErrorMessage(err, m.errors_generic()) }
 	);

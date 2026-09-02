@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -25,14 +25,23 @@ from src.models.workspace import Workspace
 from src.services.billing import can_workspace_make_calls, resolve_entitlement
 from src.services.invoice import InvoiceService
 from src.services.payment import PaymentService
+from src.services.payment_errors import (
+    ActiveSubscriptionExists,
+    ActiveSubscriptionNotFound,
+    InsufficientPlanChangeBalance,
+    PlanChangeTargetUnavailable,
+    SamePlanSelected,
+)
 from src.services.payment_plan_change import compute_plan_change_quote
 from src.services.subscription_renewal import process_subscription_renewal
+from src.services.usage_cycle import bundle_seconds_used
 from src.taskiq.tasks.billing import (
     check_subscription_renewals_task,
     process_subscription_renewal_task,
     retry_past_due_subscriptions_task,
 )
 from src.taskiq.tasks.notification import dispatch_notification_task
+from src.utils.billing_dates import add_months
 from src.utils.time_utils import utcnow
 
 
@@ -423,7 +432,14 @@ async def test_paid_subscription_allows_calls(test_user, create_subscription):
 
 
 async def test_past_due_without_balance_cannot_call(test_user, create_subscription):
-    await create_subscription(status=SubscriptionStatusEnum.PAST_DUE, credit_balance=0)
+    expired_at = utcnow() - timedelta(days=2)
+    await create_subscription(
+        status=SubscriptionStatusEnum.PAST_DUE,
+        credit_balance=0,
+        current_period_start=expired_at - timedelta(days=30),
+        current_period_end=expired_at,
+        next_retry_at=None,
+    )
 
     allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
 
@@ -462,7 +478,7 @@ async def test_checkout_with_existing_subscription_rejected(
     await create_subscription(plan=plan)
     service = PaymentService(db_session)
 
-    with pytest.raises(ValueError, match="уже есть активная подписка"):
+    with pytest.raises(ActiveSubscriptionExists):
         await service.create_checkout(
             workspace_id=test_user.workspace_id,
             plan_id=plan.id,
@@ -550,12 +566,16 @@ async def test_interval_change_upgrade_debits_full_price_and_resets_period(
     original_end = now + timedelta(days=15)
     # A billing anchor day DIFFERENT from today, so a full year is only granted if the upgrade re-anchors.
     other_anchor = 1 if now.day != 1 else 15
+    usage_cycle_start = now.replace(day=other_anchor)
+    if usage_cycle_start > now:
+        usage_cycle_start = add_months(other_anchor, usage_cycle_start, -1)
     sub = await create_subscription(
         plan=plan,
         billing_interval=BillingIntervalEnum.MONTHLY,
         billing_anchor_day=other_anchor,
         current_period_start=original_start,
         current_period_end=original_end,
+        usage_cycle_start=usage_cycle_start,
     )
     sub.credit_balance = 10_000_000
     sub.cycle_debit_minor = 42_000
@@ -641,7 +661,7 @@ async def test_interval_change_upgrade_insufficient_balance_rejected(
     await db_session.flush()
 
     service = PaymentService(db_session)
-    with pytest.raises(ValueError, match="Недостаточно средств"):
+    with pytest.raises(InsufficientPlanChangeBalance):
         await service.change_plan(
             workspace_id=test_user.workspace_id,
             new_plan_id=plan.id,
@@ -668,7 +688,7 @@ async def test_change_plan_same_plan_same_interval_rejected(
     await create_subscription(plan=plan, billing_interval=BillingIntervalEnum.MONTHLY)
 
     service = PaymentService(db_session)
-    with pytest.raises(ValueError, match="Вы уже на этом плане"):
+    with pytest.raises(SamePlanSelected):
         await service.change_plan(
             workspace_id=test_user.workspace_id,
             new_plan_id=plan.id,
@@ -686,7 +706,7 @@ async def test_change_plan_no_subscription_rejected(
     plan = await create_billing_plan(slug="no-sub-plan")
     service = PaymentService(db_session)
 
-    with pytest.raises(ValueError, match="Активная подписка не найдена"):
+    with pytest.raises(ActiveSubscriptionNotFound):
         await service.change_plan(
             workspace_id=test_user.workspace_id,
             new_plan_id=plan.id,
@@ -790,7 +810,7 @@ async def test_change_plan_to_inactive_plan_rejected(
     await create_subscription(plan=active_plan)
 
     service = PaymentService(db_session)
-    with pytest.raises(ValueError, match="План не найден или недоступен"):
+    with pytest.raises(PlanChangeTargetUnavailable):
         await service.change_plan(
             workspace_id=test_user.workspace_id,
             new_plan_id=inactive_plan.id,
@@ -809,7 +829,7 @@ async def test_change_plan_rejects_trialing_subscription(
     await create_subscription(plan=old_plan, status=SubscriptionStatusEnum.TRIALING)
 
     service = PaymentService(db_session)
-    with pytest.raises(ValueError, match="Активная подписка не найдена"):
+    with pytest.raises(ActiveSubscriptionNotFound):
         await service.change_plan(
             workspace_id=test_user.workspace_id,
             new_plan_id=new_plan.id,
@@ -944,7 +964,7 @@ async def test_paid_upgrade_one_kopeck_short_rejected(
     await db_session.flush()
 
     service = PaymentService(db_session)
-    with pytest.raises(ValueError, match="Недостаточно средств"):
+    with pytest.raises(InsufficientPlanChangeBalance):
         await service.change_plan(
             workspace_id=test_user.workspace_id,
             new_plan_id=new_plan.id,
@@ -968,7 +988,7 @@ async def test_paid_upgrade_zero_balance_rejected(
     await create_subscription(plan=old_plan)
 
     service = PaymentService(db_session)
-    with pytest.raises(ValueError, match="Недостаточно средств"):
+    with pytest.raises(InsufficientPlanChangeBalance):
         await service.change_plan(
             workspace_id=test_user.workspace_id,
             new_plan_id=new_plan.id,
@@ -1460,6 +1480,23 @@ async def test_a_yearly_subscriber_gets_the_bundle_again_every_month(
 
     assert exhausted.included_seconds_remaining == 0
     assert next_month.included_seconds_remaining == plan.included_minutes * 60
+
+
+async def test_subscription_fixture_keeps_a_previous_month_cycle_live_on_the_first_day(
+    create_subscription,
+):
+    september_first = datetime(2026, 9, 1, 12, tzinfo=UTC)
+    period_start = datetime(2026, 8, 15, 12, tzinfo=UTC)
+    with time_machine.travel(september_first, tick=False):
+        sub = await create_subscription(
+            current_period_start=period_start,
+            current_period_end=datetime(2026, 9, 15, 12, tzinfo=UTC),
+        )
+        sub.cycle_bundle_seconds_used = 123
+
+    assert sub.billing_anchor_day == period_start.day
+    assert sub.usage_cycle_start == period_start
+    assert bundle_seconds_used(sub, september_first) == 123
 
 
 async def test_flipping_the_billing_interval_does_not_hand_out_a_fresh_bundle(

@@ -38,7 +38,9 @@ class CallerVad:
         if not self.speaking:
             return None
         if is_speech:
-            self.speculated = False
+            if self.speculated and self._run_ms >= self.onset_ms:
+                self.speculated = False
+                return VadEvent.SPEECH_STARTED
             return None
         if self._run_ms >= self.endpoint_silence_ms:
             self.speaking = False
@@ -76,3 +78,7 @@ class CallerVoiceProbe:
             if event := self.vad.observe(bool(self._apm.Process10ms(chunk).is_speech), APM_CHUNK_MS):
                 events.append(event)
         return events
+
+    def reset(self) -> None:
+        self.vad.reset()
+        self._pending = b""

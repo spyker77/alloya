@@ -19,12 +19,30 @@ from src.handlers.call_helpers.state import (
     TokenUsage,
     TurnLatencyTracker,
 )
+from src.handlers.call_helpers.telephony.base import TelephonyProvider
 from src.handlers.call_helpers.tool_classification import NO_TOOLS
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tool_runner import ToolCallRunner
 from src.handlers.call_helpers.tools import CallToolsExecutor
 from src.handlers.call_helpers.turn_engine import TurnEngine
 from src.handlers.web_call import WebCallHandler, WebCallState
+
+
+def make_telephony_provider() -> MagicMock:
+    """Build one contract-complete transport fake for handler tests.
+
+    Keeping this aligned with ``TelephonyProvider`` prevents a new carrier control
+    message from turning every handler fixture into a subtly different transport.
+    """
+    provider = MagicMock(spec=TelephonyProvider)
+    provider.stream_id = "MZ_test"
+    provider.frames_received = 0
+    provider.send_audio = AsyncMock(return_value=True)
+    provider.send_mark = AsyncMock(return_value=True)
+    provider.send_clear = AsyncMock(return_value=True)
+    provider.send_reset_vad = AsyncMock(return_value=True)
+    provider.send_dtmf = AsyncMock(return_value=True)
+    return provider
 
 
 class DrivenClock(ConversationClock):
@@ -72,8 +90,7 @@ def make_call_handler(**overrides) -> CallWebSocketHandler:
         voice="marina",
         workspace_id=None,
     )
-    handler.telephony = AsyncMock()
-    handler.telephony.frames_received = 0
+    handler.telephony = make_telephony_provider()
     handler.telephony_control = AsyncMock()
     handler.live_manager = AsyncMock()
     handler.system_message = ""

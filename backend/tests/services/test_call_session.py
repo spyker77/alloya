@@ -8,7 +8,7 @@ from src.enums.campaign import CampaignStatusEnum
 from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, EndCallReasonEnum
 from src.models.call_session import CallSession
 from src.models.workspace import Workspace
-from src.services.call_session import STALE_THRESHOLD_SECONDS, CallSessionService
+from src.services.call_session import HANDLER_ID, STALE_THRESHOLD_SECONDS, CallSessionService
 from src.services.campaign import CampaignService
 from src.utils.time_utils import utcnow
 
@@ -30,7 +30,32 @@ async def test_acquire_slot_creates_connecting_session(create_call, create_phone
     assert session.phone_number_id == phone.id
     assert session.workspace_id == test_user.workspace_id
     assert session.status == CallSessionStatusEnum.CONNECTING
-    assert session.handler_id is not None
+    assert session.handler_id is None  # no backend owns it until the media stream is accepted
+
+
+async def test_acquire_slot_is_idempotent_and_allows_the_owned_platform_caller_id(
+    create_call,
+    test_user,
+    db_session,
+):
+    call = await create_call(phone_number_id=None)
+    service = CallSessionService(db_session)
+
+    first = await service.acquire_slot(call.id, None, test_user.workspace_id)
+    second = await service.acquire_slot(call.id, None, test_user.workspace_id)
+
+    assert second.id == first.id
+    sessions = list(
+        (
+            await db_session.execute(
+                select(CallSession).where(
+                    CallSession.call_id == call.id,
+                    CallSession.status.in_([CallSessionStatusEnum.CONNECTING, CallSessionStatusEnum.ACTIVE]),
+                )
+            )
+        ).scalars()
+    )
+    assert sessions == [first]
 
 
 async def test_activate_session_changes_status_to_active(create_call, create_phone_number, test_user, db_session):
@@ -51,6 +76,7 @@ async def test_activate_session_changes_status_to_active(create_call, create_pho
 
     assert session is not None
     assert session.status == CallSessionStatusEnum.ACTIVE
+    assert session.handler_id is not None
 
 
 async def test_activate_session_returns_none_if_no_connecting_session(db_session):
@@ -58,6 +84,19 @@ async def test_activate_session_returns_none_if_no_connecting_session(db_session
     result = await session_service.activate_session(uuid4())
 
     assert result is None
+
+
+async def test_activate_session_has_one_owner(create_call, test_user, db_session):
+    call = await create_call(status=CallStatusEnum.PROCESSING)
+    service = CallSessionService(db_session)
+    await service.acquire_slot(call.id, None, test_user.workspace_id)
+
+    first = await service.activate_session(call.id)
+    second = await service.activate_session(call.id)
+
+    assert first is not None
+    assert first.handler_id == HANDLER_ID
+    assert second is None
 
 
 async def test_heartbeat_updates_timestamp(create_call, create_phone_number, test_user, db_session):
@@ -71,6 +110,7 @@ async def test_heartbeat_updates_timestamp(create_call, create_phone_number, tes
         phone_number_id=phone.id,
         workspace_id=test_user.workspace_id,
     )
+    await session_service.activate_session(call.id)
 
     # Send heartbeat (returns True if session was found and updated).
     result = await session_service.heartbeat(call.id)
@@ -81,6 +121,19 @@ async def test_heartbeat_updates_timestamp(create_call, create_phone_number, tes
     updated_session = await active_session_for(db_session, call.id)
     assert updated_session is not None
     assert updated_session.last_heartbeat_at is not None
+
+
+async def test_heartbeat_rejects_unowned_session(create_call, test_user, db_session):
+    call = await create_call(status=CallStatusEnum.PROCESSING)
+    service = CallSessionService(db_session)
+    session = await service.acquire_slot(call.id, None, test_user.workspace_id)
+
+    assert await service.heartbeat(call.id) is False
+
+    session.status = CallSessionStatusEnum.ACTIVE
+    session.handler_id = "another-handler"
+    await db_session.commit()
+    assert await service.heartbeat(call.id) is False
 
 
 async def test_heartbeat_returns_false_for_unknown_call(db_session):
@@ -137,6 +190,25 @@ async def test_end_session_returns_none_for_unknown_call(db_session):
     result = await session_service.end_session(uuid4())
 
     assert result is None
+
+
+async def test_end_session_does_not_close_another_handler_call(create_call, test_user, db_session):
+    call = await create_call(status=CallStatusEnum.PROCESSING)
+    session = CallSession(
+        call_id=call.id,
+        phone_number_id=None,
+        workspace_id=test_user.workspace_id,
+        status=CallSessionStatusEnum.ACTIVE,
+        handler_id="another-handler",
+    )
+    db_session.add(session)
+    await db_session.commit()
+
+    ended = await CallSessionService(db_session).end_session(call.id, EndCallReasonEnum.ERROR, failed=True)
+
+    assert ended is None
+    await db_session.refresh(session)
+    assert session.status == CallSessionStatusEnum.ACTIVE
 
 
 async def test_cleanup_stale_sessions(create_call, create_phone_number, create_call_session, test_user, db_session):

@@ -12,6 +12,7 @@ from src.services.knowledge_backends import (
     KB_ANSWER_DEADLINE,
     KB_ANSWER_MAX_TOKENS,
     VectorStoreBackend,
+    clean_spoken_kb_answer,
 )
 
 WARMUP_QUESTION = "Сколько бесплатных минут даётся после регистрации?"
@@ -87,14 +88,14 @@ async def synth_answer(
     async for event in stream:
         if (getattr(event, "type", "") or "") == "response.output_text.delta":
             text += getattr(event, "delta", "") or ""
-    return text.strip(), time.monotonic() - started
+    return clean_spoken_kb_answer(text), time.monotonic() - started
 
 
 async def main() -> int:
     backend = VectorStoreBackend()
     store_id = await backend.create_store("probe-kb-synth-brevity")
     file_id = await backend.upload_file("dense.md", DENSE_KB.encode(), "text/markdown")
-    instructions = kb_synth_instructions("Алиса", "приём звонков", "marina")
+    instructions = kb_synth_instructions("Алиса", "приём звонков", "marina", "")
     failures = 0
     total = 0
     fit_deadline = 0

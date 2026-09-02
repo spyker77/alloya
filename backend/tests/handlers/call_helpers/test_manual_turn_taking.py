@@ -21,6 +21,7 @@ from src.handlers.call_helpers.constants import (
     MANUAL_MISSED_ENDPOINT_RESCORE_MS,
     MANUAL_REASK_AFTER_MS,
     MANUAL_SPECULATIVE_SILENCE_MS,
+    MANUAL_SPEECH_ONSET_MS,
 )
 from src.handlers.call_helpers.pcm_audio import lin2ulaw
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
@@ -117,9 +118,21 @@ def test_every_pause_long_enough_to_end_a_turn_is_speculated_on_first():
     ended = feed(vad, False, MANUAL_ENDPOINT_SILENCE_MS - MANUAL_SPECULATIVE_SILENCE_MS)
 
     assert first == [VadEvent.SILENCE_STARTED]
-    assert resumed == []
+    assert resumed == [VadEvent.SPEECH_STARTED]
     assert second == [VadEvent.SILENCE_STARTED]
     assert ended == [VadEvent.SPEECH_ENDED]
+
+
+def test_a_single_noisy_resume_frame_does_not_invalidate_the_speculative_pause():
+    vad = CallerVad()
+    feed(vad, True, 300)
+    assert feed(vad, False, MANUAL_SPECULATIVE_SILENCE_MS) == [VadEvent.SILENCE_STARTED]
+
+    noisy = feed(vad, True, FRAME_MS)
+    confirmed = feed(vad, True, MANUAL_SPEECH_ONSET_MS - FRAME_MS)
+
+    assert noisy == []
+    assert confirmed == [VadEvent.SPEECH_STARTED]
 
 
 def test_the_apm_speech_flag_we_already_compute_drives_the_endpoint():
@@ -522,7 +535,7 @@ async def test_each_rung_of_the_ladder_is_scored_against_its_own_threshold(monke
         await handler._cp_run_caller_intents(handler.caller_turn.tick())
         await settle(handler)
 
-    assert thresholds[:4] == [0.5, 0.7, 0.9, 0.9]
+    assert thresholds == [0.5, 0.7, 0.9]
 
 
 def _payloads(handler):

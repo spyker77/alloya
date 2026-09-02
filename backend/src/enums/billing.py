@@ -23,6 +23,10 @@ class SubscriptionStatusEnum(StrEnum):
     CANCELLED = "cancelled"
 
 
+class EntitlementHoldReasonEnum(StrEnum):
+    CHARGE_OUTCOME_UNKNOWN = "charge_outcome_unknown"
+
+
 class PaymentStatusEnum(StrEnum):
     PENDING = "pending"
     SUCCEEDED = "succeeded"

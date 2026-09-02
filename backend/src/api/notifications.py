@@ -2,7 +2,7 @@ import logging
 
 from fastapi import APIRouter, HTTPException, status
 
-from src.dependencies import JwtUser, NotificationSvc
+from src.dependencies import IdentityUser, NotificationSvc
 from src.enums.notification import NotificationChannelKindEnum
 from src.notifications.registry import CHANNELS
 from src.schemas.notification import (
@@ -18,7 +18,7 @@ router = APIRouter(prefix="/notifications", tags=["notifications"])
 
 @router.get("/channels")
 async def list_channel_catalog() -> NotificationChannelCatalogResponse:
-    """Возвращает каталог поддерживаемых каналов уведомлений (email, Telegram, MAX) с ключами локализации и флагом необходимости подключения."""
+    """Возвращает каталог каналов уведомлений (почта, Telegram, MAX) и параметры подключения."""
     return NotificationChannelCatalogResponse(
         items=[
             NotificationChannelCatalogEntry(
@@ -34,7 +34,7 @@ async def list_channel_catalog() -> NotificationChannelCatalogResponse:
 
 @router.get("/channels/bindings")
 async def list_my_bindings(
-    user: JwtUser,
+    user: IdentityUser,
     notification_service: NotificationSvc,
 ) -> NotificationBindingListResponse:
     """Возвращает активные привязки каналов уведомлений для текущего пользователя (куда уходят уведомления)."""
@@ -45,10 +45,10 @@ async def list_my_bindings(
 @router.delete("/channels/{kind}", status_code=status.HTTP_204_NO_CONTENT)
 async def disable_channel(
     kind: NotificationChannelKindEnum,
-    user: JwtUser,
+    user: IdentityUser,
     notification_service: NotificationSvc,
 ) -> None:
-    """Отключает канал уведомлений текущего пользователя. Email отключить нельзя — он привязан к аккаунту автоматически."""
+    """Отключает канал уведомлений. Почту отключить нельзя: она привязана к аккаунту автоматически."""
     deleted = await notification_service.disable_channel(user.id, kind)
     if not deleted:
         raise HTTPException(
@@ -60,7 +60,7 @@ async def disable_channel(
 @router.post("/channels/{kind}/enroll", status_code=status.HTTP_201_CREATED)
 async def start_enrollment(
     kind: NotificationChannelKindEnum,
-    user: JwtUser,
+    user: IdentityUser,
     notification_service: NotificationSvc,
 ) -> EnrollmentStartResponse:
     """

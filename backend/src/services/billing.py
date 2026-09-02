@@ -76,7 +76,7 @@ async def resolve_entitlement(subscription: Subscription | None) -> Entitlement:
     ):
         return Entitlement(
             False,
-            "Достигнут лимит расходов за месяц.",
+            "Достигнут лимит расходов за месяц",
             0,
             subscription.credit_balance,
             blocked_i18n_key="billing_blocked_spend_cap",
@@ -88,7 +88,7 @@ async def _resolve_entitlement_uncapped(subscription: Subscription | None) -> En
     if subscription is None:
         return Entitlement(
             False,
-            "Нет активной подписки. Оформите подписку, чтобы совершать звонки.",
+            "Нет активной подписки. Оформите подписку, чтобы совершать звонки",
             0,
             0,
             blocked_i18n_key="billing_blocked_no_subscription",
@@ -99,7 +99,7 @@ async def _resolve_entitlement_uncapped(subscription: Subscription | None) -> En
     if plan is None:
         return Entitlement(
             False,
-            "Тариф недоступен. Обратитесь в поддержку.",
+            "Тариф недоступен. Обратитесь в поддержку",
             0,
             balance,
             blocked_i18n_key="billing_blocked_no_plan",
@@ -109,7 +109,7 @@ async def _resolve_entitlement_uncapped(subscription: Subscription | None) -> En
         if plan.included_minutes <= 0:
             return Entitlement(
                 False,
-                "Пробный период недоступен. Оформите тариф, чтобы совершать звонки.",
+                "Пробный период недоступен. Оформите тариф, чтобы совершать звонки",
                 0,
                 balance,
                 blocked_i18n_key="billing_blocked_trial_unavailable",
@@ -118,20 +118,22 @@ async def _resolve_entitlement_uncapped(subscription: Subscription | None) -> En
         if remaining <= 0:
             return Entitlement(
                 False,
-                "Пробные минуты закончились. Оформите тариф, чтобы продолжить.",
+                "Пробные минуты закончились. Оформите тариф, чтобы продолжить",
                 0,
                 balance,
                 blocked_i18n_key="billing_blocked_trial_exhausted",
             )
         return Entitlement(True, "", remaining, balance, blocked_i18n_key=None)
 
-    if subscription.status == SubscriptionStatusEnum.ACTIVE and is_paid_through(subscription):
+    if subscription.status in (SubscriptionStatusEnum.ACTIVE, SubscriptionStatusEnum.PAST_DUE) and is_paid_through(
+        subscription
+    ):
         remaining = max(0, plan.included_minutes * 60 - await get_cycle_usage_seconds(subscription))
         if remaining > 0 or balance > 0:
             return Entitlement(True, "", remaining, balance, blocked_i18n_key=None)
         return Entitlement(
             False,
-            "Пакет минут исчерпан. Пополните баланс, чтобы продолжить.",
+            "Пакет минут исчерпан. Пополните баланс, чтобы продолжить",
             0,
             balance,
             blocked_i18n_key="billing_blocked_bundle_exhausted",
@@ -140,17 +142,26 @@ async def _resolve_entitlement_uncapped(subscription: Subscription | None) -> En
     if subscription.status == SubscriptionStatusEnum.CANCELLED:
         return Entitlement(
             False,
-            "Подписка отменена. Возобновите подписку, чтобы продолжить.",
+            "Подписка отменена. Возобновите подписку, чтобы продолжить",
             0,
             balance,
             blocked_i18n_key="billing_blocked_cancelled",
+        )
+
+    if subscription.entitlement_hold_until is not None:
+        return Entitlement(
+            False,
+            "Статус оплаты уточняется. Новые звонки временно приостановлены без списаний",
+            0,
+            balance,
+            blocked_i18n_key="billing_blocked_payment_pending",
         )
 
     if balance > 0:
         return Entitlement(True, "", 0, balance, blocked_i18n_key=None)
     return Entitlement(
         False,
-        "Оплата за период не поступила. Оплатите счёт, чтобы продолжить.",
+        "Оплата за период не поступила. Оплатите счёт, чтобы продолжить",
         0,
         balance,
         blocked_i18n_key="billing_blocked_unpaid",
@@ -163,6 +174,8 @@ def is_paid_through(subscription: Subscription) -> bool:
     grace_until = subscription.current_period_end + RENEWAL_GRACE
     if subscription.next_retry_at is not None and subscription.next_retry_at > grace_until:
         grace_until = subscription.next_retry_at
+    if subscription.entitlement_hold_until is not None and subscription.entitlement_hold_until > grace_until:
+        grace_until = subscription.entitlement_hold_until
     return utcnow() < grace_until
 
 

@@ -6,8 +6,11 @@ import pytest
 from sqlalchemy import delete, select
 
 from src.enums.billing import LegalEntityProfileStatusEnum
-from src.enums.common import WorkspaceRoleEnum
+from src.enums.common import CountryCodeEnum, CurrencyEnum, WorkspaceRoleEnum
+from src.enums.identity import WorkspaceMembershipEventTypeEnum
 from src.models.workspace_membership import WorkspaceMembership
+from src.models.workspace_membership_event import WorkspaceMembershipEvent
+from src.security.jwt import SessionScope, decode_refresh_token, decode_token
 from src.services.workspace import WorkspaceService
 
 
@@ -289,8 +292,7 @@ async def test_delete_invite(test_client, auth_headers, db_session, test_user):
 
 
 async def test_join_workspace_already_in_target_workspace(test_client, auth_headers, db_session, test_user):
-    # Joining a workspace the user is already a member of must be rejected
-    # (multi-membership is allowed, but only once per workspace).
+    # A retried acceptance selects the target without consuming the invite again.
     workspace_service = WorkspaceService(db_session)
     invite = await workspace_service.create_invite(
         workspace_id=test_user.workspace_id,
@@ -299,8 +301,137 @@ async def test_join_workspace_already_in_target_workspace(test_client, auth_head
 
     response = await test_client.post("/workspace/join", json={"code": invite.code}, headers=auth_headers)
 
-    assert response.status_code == 400
-    assert "уже состоите в этом рабочем пространстве" in response.json()["error"]["message"].lower()
+    assert response.status_code == 200
+    assert response.json()["active_workspace_id"] == str(test_user.workspace_id)
+    assert invite.uses == 0
+
+
+async def test_join_workspace_requires_a_signed_in_identity(test_client):
+    response = await test_client.post("/workspace/join", json={"code": "invite-code"})
+
+    assert response.status_code == 401
+
+
+async def test_existing_account_invite_acceptance_rotates_both_tokens_once(
+    test_client,
+    test_user,
+    create_test_user,
+    auth_headers_for,
+    db_session,
+):
+    joiner = await create_test_user()
+    workspace_service = WorkspaceService(db_session)
+    invite = await workspace_service.create_invite(
+        workspace_id=test_user.workspace_id,
+        created_by_id=test_user.user.id,
+        max_uses=1,
+    )
+
+    response = await test_client.post(
+        "/workspace/join",
+        json={"code": invite.code},
+        headers=auth_headers_for(joiner),
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["active_workspace_id"] == str(test_user.workspace_id)
+    assert {membership["workspace"]["id"] for membership in data["user"]["memberships"]} == {
+        str(joiner.workspace_id),
+        str(test_user.workspace_id),
+    }
+    access_claims = decode_token(data["access_token"])
+    refresh_claims = decode_refresh_token(response.cookies["refresh_token"])
+    assert access_claims is not None
+    assert refresh_claims is not None
+    assert access_claims.active_workspace_id == test_user.workspace_id
+    assert refresh_claims.active_workspace_id == test_user.workspace_id
+
+    replay = await test_client.post(
+        "/workspace/join",
+        json={"code": invite.code},
+        headers={"Authorization": f"Bearer {data['access_token']}"},
+    )
+    assert replay.status_code == 200
+    assert replay.json()["active_workspace_id"] == str(test_user.workspace_id)
+
+    refreshed_invite = await workspace_service.get_invite_by_code(invite.code)
+    events = (
+        await db_session.execute(
+            select(WorkspaceMembershipEvent).where(
+                WorkspaceMembershipEvent.event_type == WorkspaceMembershipEventTypeEnum.INVITE_ACCEPTED,
+                WorkspaceMembershipEvent.invite_id == invite.id,
+                WorkspaceMembershipEvent.subject_user_id == joiner.user.id,
+            )
+        )
+    ).scalars()
+    assert refreshed_invite is not None
+    assert refreshed_invite.uses == 1
+    assert len(list(events)) == 1
+
+
+async def test_removed_last_member_gets_restricted_onboarding_and_can_recover(
+    test_client,
+    test_user,
+    member_in_workspace,
+    auth_headers,
+    db_session,
+    monkeypatch,
+):
+    monkeypatch.setattr("src.api.workspaces.CONFIG.REGION", CountryCodeEnum.BY)
+    member = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
+    removed = await test_client.delete(f"/workspace/members/{member.user.id}", headers=auth_headers)
+    assert removed.status_code == 204
+
+    login = await test_client.post(
+        "/auth/login",
+        json={"email": member.user.email, "password": member.password},
+    )
+    assert login.status_code == 200
+    login_data = login.json()
+    assert login_data["active_workspace_id"] is None
+    assert login_data["user"]["memberships"] == []
+    identity_claims = decode_token(login_data["access_token"])
+    refresh_claims = decode_refresh_token(login.cookies["refresh_token"])
+    assert identity_claims is not None and identity_claims.scope is SessionScope.IDENTITY
+    assert refresh_claims is not None and refresh_claims.scope is SessionScope.IDENTITY
+
+    refreshed = await test_client.post(
+        "/auth/refresh",
+        headers={"Cookie": f"refresh_token={login.cookies['refresh_token']}"},
+    )
+    assert refreshed.status_code == 200
+    assert refreshed.json()["active_workspace_id"] is None
+    refreshed_claims = decode_token(refreshed.json()["access_token"])
+    assert refreshed_claims is not None and refreshed_claims.scope is SessionScope.IDENTITY
+
+    identity_headers = {"Authorization": f"Bearer {login_data['access_token']}"}
+    assert (await test_client.get("/users/me", headers=identity_headers)).status_code == 200
+    assert (await test_client.get("/workspace", headers=identity_headers)).status_code == 403
+
+    recovered = await test_client.post(
+        "/workspace",
+        json={"name": "Новая компания"},
+        headers=identity_headers,
+    )
+    assert recovered.status_code == 201
+    recovered_data = recovered.json()
+    recovered_claims = decode_token(recovered_data["access_token"])
+    assert recovered_claims is not None
+    assert recovered_claims.scope is SessionScope.WORKSPACE
+    assert recovered_claims.active_workspace_id is not None
+    assert len(recovered_data["user"]["memberships"]) == 1
+    workspace = await WorkspaceService(db_session).get_workspace_by_id(recovered_claims.active_workspace_id)
+    assert workspace is not None
+    assert workspace.country_code == CountryCodeEnum.BY
+    assert workspace.billing_currency == CurrencyEnum.BYN
+
+    duplicate = await test_client.post(
+        "/workspace",
+        json={"name": "Лишняя компания"},
+        headers={"Authorization": f"Bearer {recovered_data['access_token']}"},
+    )
+    assert duplicate.status_code == 409
 
 
 async def test_leave_workspace(test_client, test_user, member_in_workspace, auth_headers_for):

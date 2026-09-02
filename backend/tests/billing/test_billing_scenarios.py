@@ -20,6 +20,7 @@ from src.services import subscription_cancel
 from src.services.billing import CallUsage, settle_call_usage
 from src.services.ledger import apply_balance_delta
 from src.services.payment import PaymentService
+from src.services.payment_errors import ActiveSubscriptionExists, PaymentRequestError
 from src.services.subscription_cancel import cancel_subscription
 from src.services.subscription_renewal import process_subscription_renewal
 from src.services.subscription_state import ALLOWED_TRANSITIONS, IllegalTransition, transition
@@ -100,7 +101,7 @@ def _failed_event(transaction_id: str):
 async def test_a_lapsed_customer_can_still_start_a_checkout(db_session, create_subscription, test_user, lapsed):
     sub = await create_subscription(status=lapsed)
 
-    with pytest.raises(ValueError) as refused:
+    with pytest.raises(PaymentRequestError) as refused:
         await PaymentService(db_session).create_checkout(
             workspace_id=sub.workspace_id,
             plan_id=sub.plan_id,
@@ -117,7 +118,7 @@ async def test_a_lapsed_customer_can_still_start_a_checkout(db_session, create_s
 async def test_an_active_subscription_is_sent_to_change_plan_instead(db_session, create_subscription, test_user):
     sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE)
 
-    with pytest.raises(ValueError, match="активная подписка"):
+    with pytest.raises(ActiveSubscriptionExists):
         await PaymentService(db_session).create_checkout(
             workspace_id=sub.workspace_id,
             plan_id=sub.plan_id,

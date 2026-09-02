@@ -145,6 +145,29 @@ const MIRRORS = [
 			one(ts('src/lib/components/ui/avatar/helpers.ts'), /AVATAR_MAX_BYTES = ([\d *]+?);/, 'AVATAR_MAX_BYTES').trim()
 	},
 	{
+		name: 'public tariff prices and minute terms',
+		backend: () =>
+			all(seq(py('src/services/plan_catalog.py'), 'PLAN_CATALOG:', 'PLAN_CATALOG'), /PlanSpec\(([\s\S]*?)\n\s*\),/g)
+				.filter((block) => /is_active=True/.test(block))
+				.map((block) => ({
+					key: one(block, /slug="([^"]+)"/, 'plan slug'),
+					monthly: Number(one(block, /monthly_price=([\d_]+)/, 'monthly price').replaceAll('_', '')) / 100,
+					yearly: Number(one(block, /yearly_price=([\d_]+)/, 'yearly price').replaceAll('_', '')) / 100,
+					minutes: Number(one(block, /included_minutes=([\d_]+)/, 'included minutes').replaceAll('_', '')),
+					overage: Number(one(block, /price_per_extra_minute=([\d_]+)/, 'overage price').replaceAll('_', '')) / 100
+				})),
+		frontend: () =>
+			all(seq(ts('src/lib/data/pricing.ts'), 'export const PRICING_TIERS', 'PRICING_TIERS'), /\{([\s\S]*?)\}/g).map(
+				(block) => ({
+					key: one(block, /key:\s*'([^']+)'/, 'tier key'),
+					monthly: Number(one(block, /monthlyPrice:\s*([\d_]+)/, 'monthly price').replaceAll('_', '')),
+					yearly: Number(one(block, /yearlyPrice:\s*([\d_]+)/, 'yearly price').replaceAll('_', '')),
+					minutes: Number(one(block, /includedMinutes:\s*([\d_]+)/, 'included minutes').replaceAll('_', '')),
+					overage: Number(one(block, /overageRate:\s*([\d_]+)/, 'overage price').replaceAll('_', ''))
+				})
+			)
+	},
+	{
 		// The dispatcher's drain must force-stop BEFORE the preStop hook times out, which must fit inside the
 		// pod's grace period — and all three hang off MAX_CALL_LENGTH. Bumping the limit without re-deriving
 		// the helm numbers re-creates SIGKILLed mid-call drains with every gate green.

@@ -14,6 +14,7 @@ from src.utils.time_utils import utcnow
 logger = logging.getLogger(__name__)
 
 PURGE_BATCH_SIZE = 500
+MAX_DELETE_FAILURES = 10
 DEMO_CALL_RETENTION_DAYS = 30
 
 
@@ -42,27 +43,37 @@ class RetentionService:
 
     async def purge_calls_before(self, cutoff: datetime, workspace_id: UUID | None = None) -> int:
         total = 0
+        failed_ids: set[UUID] = set()
 
         while True:
             query = select(Call.id, Call.recording_key).where(Call.created_at < cutoff).limit(PURGE_BATCH_SIZE)
             if workspace_id is not None:
                 query = query.where(Call.workspace_id == workspace_id)
+            if failed_ids:
+                query = query.where(Call.id.notin_(failed_ids))
             rows = (await self.db.execute(query)).all()
             if not rows:
                 break
 
-            ids = [r.id for r in rows]
-            recording_keys = [r.recording_key for r in rows if r.recording_key]
+            ids = []
+            for row in rows:
+                if row.recording_key:
+                    try:
+                        await delete_file(row.recording_key)
+                    except Exception:
+                        failed_ids.add(row.id)
+                        logger.exception(f"Retention: keeping call {row.id}; recording deletion failed")
+                        if len(failed_ids) >= MAX_DELETE_FAILURES:
+                            break
+                        continue
+                ids.append(row.id)
 
-            await self.db.execute(delete(Call).where(Call.id.in_(ids)))
-            await self.db.commit()
+            if ids:
+                await self.db.execute(delete(Call).where(Call.id.in_(ids)))
+                await self.db.commit()
+                total += len(ids)
 
-            for key in recording_keys:
-                try:
-                    await delete_file(key)
-                except Exception as e:
-                    logger.warning(f"Retention: failed to delete recording {key}: {e}")
-
-            total += len(ids)
+            if len(failed_ids) >= MAX_DELETE_FAILURES:
+                break
 
         return total

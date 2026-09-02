@@ -192,8 +192,9 @@ class McpService:
         if payload.auth_type == McpAuthTypeEnum.CUSTOM_HEADERS:
             try:
                 return validate_custom_headers(payload.headers or {})
-            except ValueError as e:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"mcp_invalid_header:{e}") from e
+            except ValueError as exc:
+                logger.info(f"Rejected MCP custom headers: {exc}")
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="mcp_invalid_header") from exc
         if payload.auth_type == McpAuthTypeEnum.NONE:
             return {}
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="mcp_auth_type_unsupported")
@@ -201,10 +202,12 @@ class McpService:
     async def _validate(self, transport: McpTransportEnum, server_url: str, headers: dict[str, str]) -> None:
         try:
             await self.client.discover_tools(server_url, transport, headers)
-        except McpUrlNotAllowedError as e:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"mcp_url_not_allowed:{e}") from e
-        except McpClientError as e:
-            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"mcp_connect_failed:{e}") from e
+        except McpUrlNotAllowedError as exc:
+            logger.info(f"Rejected MCP server URL: {exc}")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="mcp_url_not_allowed") from exc
+        except McpClientError as exc:
+            logger.warning(f"MCP connection probe failed: {exc}")
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="mcp_connect_failed") from exc
 
 
 async def get_mcp_service(db: AsyncSession = Depends(get_db)) -> McpService:

@@ -6,7 +6,7 @@
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { removedAssistantIds } from '$lib/stores/optimistic.svelte';
 	import {
 		cloneAssistant,
@@ -14,6 +14,7 @@
 		getAnalyticsSummary,
 		getCallsAnalytics,
 		listAssistantCalls,
+		listAssistantGuidelines,
 		updateAssistant
 	} from '$lib/api/generated';
 	import type {
@@ -22,6 +23,8 @@
 		CallSummaryResponse as Call,
 		AnalyticsSummary,
 		AnalyticsCallsResponse,
+		AssistantGuidelineResponse,
+		AssistantGuidelineStatusEnum,
 		BuiltinToolEnum
 	} from '$lib/api/generated';
 
@@ -30,6 +33,8 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { StatusBadge } from '$lib/components/ui/status-badge';
+	import { Badge } from '$lib/components/ui/badge';
+	import { EmptyState } from '$lib/components/ui/empty-state';
 	import { Table, TableBody, TableCell, TableHeader, TableRow, SortableTableHead } from '$lib/components/ui/table';
 	import { CallChart } from '$lib/components/ui/chart';
 	import { SentimentBreakdown } from '$lib/components/ui/sentiment-breakdown';
@@ -38,10 +43,11 @@
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { Alert } from '$lib/components/ui/alert';
 	import { PageHeader } from '$lib/components/ui/page-header';
+	import { Pagination } from '$lib/components/ui/pagination';
 	import { TabNavigation } from '$lib/components/ui/tab-navigation';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { AvatarUpload } from '$lib/components/ui/avatar';
-	import { FlaskConical, Copy, Send, Inbox, Eye, User, ChartColumn } from 'lucide-svelte';
+	import { FlaskConical, Copy, Send, Inbox, Eye, User, ChartColumn, History, PhoneCall, Quote } from 'lucide-svelte';
 	import {
 		STATUS_PRIORITY,
 		CallDirection,
@@ -75,7 +81,7 @@
 
 	let { data } = $props();
 
-	type Tab = 'config' | 'analytics';
+	type Tab = 'config' | 'learning' | 'analytics';
 	type CallSortColumn = 'direction' | 'number' | 'duration' | 'cost' | 'status' | 'date';
 	let activeTab: Tab = $state('config');
 	let assistant: Assistant | null = $derived(data.assistant);
@@ -92,6 +98,14 @@
 	let chartPeriod: DashboardPeriod = $state('week');
 	let chartGranularity = $derived(PERIOD_GRANULARITY[chartPeriod]);
 	const assistantCallsPageSize = 10;
+	let learningGuidelines: AssistantGuidelineResponse[] = $state([]);
+	let learningTotal = $state(0);
+	let learningLoaded = $state(false);
+	let learningPage = $state(1);
+	let pendingLearningPage = $state(1);
+	let learningSection = $state<HTMLDivElement>();
+	const learningPageSize = 20;
+	const learningTotalPages = $derived(Math.max(1, Math.ceil(learningTotal / learningPageSize)));
 
 	const analyticsFetch = createResource(
 		async () => {
@@ -129,6 +143,54 @@
 	$effect(() => {
 		if (analyticsFetch.error) toast.error(analyticsFetch.error);
 	});
+
+	const learningFetch = createResource(
+		async () => {
+			const id = page.params.id;
+			if (!id) return;
+			const requestedPage = pendingLearningPage;
+			const result = await listAssistantGuidelines({
+				path: { assistant_id: id },
+				query: { page: requestedPage, page_size: learningPageSize },
+				throwOnError: true
+			});
+			learningGuidelines = result.items;
+			learningTotal = result.total;
+			learningPage = requestedPage;
+			learningLoaded = true;
+		},
+		{ onError: () => m.errors_loadingdata() }
+	);
+
+	$effect(() => {
+		if (learningFetch.error) toast.error(learningFetch.error);
+	});
+
+	async function fetchLearningPage(targetPage: number) {
+		if (targetPage === learningPage) return;
+		pendingLearningPage = targetPage;
+		await learningFetch.run();
+		if (learningPage !== targetPage) return;
+		await tick();
+		learningSection?.scrollIntoView({ block: 'start' });
+	}
+
+	function learningStatusLabel(status: AssistantGuidelineStatusEnum): string {
+		switch (status) {
+			case 'active':
+				return m.assistants_learning_status_active();
+			case 'pending':
+				return m.assistants_learning_status_pending();
+			case 'reverted':
+				return m.assistants_learning_status_reverted();
+		}
+	}
+
+	function learningStatusVariant(status: AssistantGuidelineStatusEnum): 'success' | 'warning' | 'secondary' {
+		if (status === 'active') return 'success';
+		if (status === 'pending') return 'warning';
+		return 'secondary';
+	}
 
 	async function updateChartPeriod(period: DashboardPeriod) {
 		if (period === chartPeriod) return;
@@ -414,6 +476,9 @@
 		if (tab === 'analytics' && !analyticsSummary) {
 			void analyticsFetch.run();
 		}
+		if (tab === 'learning' && !learningLoaded && !learningFetch.isLoading) {
+			void learningFetch.run();
+		}
 	}
 
 	// Re-sync the form only when the loaded record changes (navigation/clone) — not on a same-record
@@ -473,6 +538,7 @@
 	<TabNavigation
 		tabs={[
 			{ id: 'config', label: m.assistants_tabs_configuration(), icon: User },
+			{ id: 'learning', label: m.assistants_tabs_learning(), icon: History },
 			{ id: 'analytics', label: m.assistants_tabs_analytics(), icon: ChartColumn }
 		]}
 		{activeTab}
@@ -578,6 +644,86 @@
 					</Button>
 				</div>
 			</form>
+		{/if}
+	{/if}
+
+	{#if activeTab === 'learning'}
+		{#if learningFetch.isLoading && !learningLoaded}
+			<div class="space-y-4">
+				{#each Array.from({ length: 3 }) as _, i (i)}
+					<Card>
+						<CardContent class="space-y-3 p-6">
+							<div class="skeleton-shimmer h-4 w-28 rounded-sm"></div>
+							<div class="skeleton-shimmer h-5 w-3/4 rounded-sm"></div>
+							<div class="skeleton-shimmer h-14 w-full rounded-sm"></div>
+						</CardContent>
+					</Card>
+				{/each}
+			</div>
+		{:else if learningGuidelines.length === 0}
+			<EmptyState
+				icon={History}
+				title={m.assistants_learning_emptytitle()}
+				description={m.assistants_learning_emptydesc()}
+			/>
+		{:else}
+			<div class="scroll-mt-4 space-y-4" bind:this={learningSection}>
+				<div class="flex items-start justify-between gap-4">
+					<div>
+						<h2 class="text-2xl font-semibold tracking-tight">{m.assistants_learning_title()}</h2>
+						<p class="text-muted-foreground mt-1 text-sm">{m.assistants_learning_titledesc()}</p>
+					</div>
+					<Badge variant="secondary">{learningTotal}</Badge>
+				</div>
+
+				{#each learningGuidelines as guideline (guideline.id)}
+					<Card>
+						<CardHeader>
+							<div class="flex flex-wrap items-center justify-between gap-3">
+								<Badge variant={learningStatusVariant(guideline.status)}>
+									{learningStatusLabel(guideline.status)}
+								</Badge>
+								<span class="text-muted-foreground text-xs">{formatDate(guideline.created_at)}</span>
+							</div>
+							<CardTitle class="text-base leading-relaxed">{guideline.guideline}</CardTitle>
+						</CardHeader>
+						<CardContent class="space-y-4">
+							<div>
+								<p class="text-muted-foreground mb-1 text-xs font-medium tracking-wide uppercase">
+									{m.assistants_learning_reason()}
+								</p>
+								<p class="text-sm leading-relaxed">{guideline.reason}</p>
+							</div>
+							<div class="bg-muted/50 rounded-lg p-4">
+								<div
+									class="text-muted-foreground mb-2 flex items-center gap-2 text-xs font-medium tracking-wide uppercase"
+								>
+									<Quote class="h-3.5 w-3.5" />
+									{m.assistants_learning_evidence()}
+								</div>
+								<blockquote class="text-sm leading-relaxed whitespace-pre-line">
+									{guideline.transcript_excerpt}
+								</blockquote>
+							</div>
+							{#if guideline.source_call_id}
+								<Button variant="outline" size="sm" href={`/dashboard/calls/${guideline.source_call_id}`}>
+									<PhoneCall class="mr-2 h-4 w-4" />
+									{m.assistants_learning_call()}
+								</Button>
+							{/if}
+						</CardContent>
+					</Card>
+				{/each}
+
+				<Pagination
+					currentPage={learningPage}
+					totalPages={learningTotalPages}
+					totalItems={learningTotal}
+					pageSize={learningPageSize}
+					isLoading={learningFetch.isLoading}
+					onchange={fetchLearningPage}
+				/>
+			</div>
 		{/if}
 	{/if}
 

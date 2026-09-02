@@ -24,6 +24,15 @@ from src.schemas.billing import (
 from src.services.billing import is_paid_through
 from src.services.invoice import InvoiceService
 from src.services.ledger import apply_balance_delta
+from src.services.payment_errors import (
+    ActiveSubscriptionNotFound,
+    InsufficientPlanChangeBalance,
+    PaidPeriodEnded,
+    PlanChangeTargetUnavailable,
+    RenewalPaymentPending,
+    SamePlanSelected,
+    SubscriptionNotCancelling,
+)
 from src.services.phone_number import PhoneNumberService, publish_phone_statuses
 from src.services.subscription_period import retime_period
 from src.services.usage_cycle import (
@@ -34,7 +43,6 @@ from src.services.usage_cycle import (
     roll_usage_cycle,
 )
 from src.utils.billing_dates import prorate_amount
-from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -157,9 +165,9 @@ class PlanChangeMixin:
         if not subscription:
             return None
         if not subscription.cancel_at_period_end or subscription.status != SubscriptionStatusEnum.ACTIVE:
-            raise ValueError("Подписка не запланирована к отмене")
+            raise SubscriptionNotCancelling()
         if not is_paid_through(subscription):
-            raise ValueError("Оплаченный период уже закончился — оформите подписку заново")
+            raise PaidPeriodEnded()
 
         subscription.cancel_at_period_end = False
         subscription.cancelled_at = None
@@ -179,9 +187,7 @@ class PlanChangeMixin:
             )
         ).first()
         if pending is not None:
-            raise ValueError(
-                "По подписке уже выставлен счёт на продление. Дождитесь его оплаты или отмены, прежде чем менять тариф."
-            )
+            raise RenewalPaymentPending()
 
     async def change_plan(
         self,
@@ -199,18 +205,18 @@ class PlanChangeMixin:
         )
         subscription = result.scalar_one_or_none()
         if not subscription:
-            raise ValueError("Активная подписка не найдена")
+            raise ActiveSubscriptionNotFound()
 
         await self._refuse_plan_change_with_renewal_in_flight(subscription)
 
         old_plan = subscription.plan
         if old_plan.id == new_plan_id and subscription.billing_interval == billing_interval:
-            raise ValueError("Вы уже на этом плане и периоде оплаты")
+            raise SamePlanSelected()
 
         new_plan_result = await self.db.execute(select(BillingPlan).where(BillingPlan.id == new_plan_id))
         new_plan = new_plan_result.scalar_one_or_none()
         if not new_plan or not new_plan.is_active:
-            raise ValueError("План не найден или недоступен")
+            raise PlanChangeTargetUnavailable()
 
         quote = compute_plan_change_quote(subscription, old_plan, new_plan, billing_interval, now)
         starts_new_period = quote.starts_new_period
@@ -224,10 +230,7 @@ class PlanChangeMixin:
         balance_applied = 0
         if net_charge > 0:
             if quote.requires_topup:
-                raise ValueError(
-                    f"Недостаточно средств на балансе для смены тарифа — не хватает "
-                    f"{format_amount(quote.shortfall, new_plan.currency)}. Пополните баланс и повторите."
-                )
+                raise InsufficientPlanChangeBalance(quote.shortfall, new_plan.currency)
             await apply_balance_delta(
                 self.db,
                 subscription,
@@ -306,12 +309,12 @@ class PlanChangeMixin:
         )
         subscription = result.scalar_one_or_none()
         if not subscription:
-            raise ValueError("Активная подписка не найдена")
+            raise ActiveSubscriptionNotFound()
 
         new_plan_result = await self.db.execute(select(BillingPlan).where(BillingPlan.id == new_plan_id))
         new_plan = new_plan_result.scalar_one_or_none()
         if not new_plan or not new_plan.is_active:
-            raise ValueError("План не найден или недоступен")
+            raise PlanChangeTargetUnavailable()
 
         quote = compute_plan_change_quote(subscription, subscription.plan, new_plan, billing_interval, utcnow())
         if quote.net_charge > 0:

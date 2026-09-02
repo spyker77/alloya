@@ -18,9 +18,16 @@ from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.models.billing import Invoice, LegalEntityProfile, Payment, Subscription
 from src.services.billing import resolve_entitlement
 from src.services.payment import PaymentService
+from src.services.payment_errors import TooManyPendingWirePayments
 from src.services.payment_purchase import MAX_PENDING_WIRE_PAYMENTS
 from src.services.payment_reconciler import PaymentReconciler, mark_payment_failed
-from src.services.subscription_renewal import RETRY_DELAYS_DAYS, process_subscription_renewal, process_wire_renewal
+from src.services.subscription_renewal import (
+    RETRY_DELAYS_DAYS,
+    WIRE_RENEWAL_GRACE_DAYS,
+    process_subscription_renewal,
+    process_wire_renewal,
+)
+from src.services.subscription_state import note_unpaid_invoice
 from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
 
@@ -622,7 +629,7 @@ async def test_the_pending_pileup_cap_never_blocks_a_system_renewal_invoice(
         )
     await db_session.commit()
 
-    with pytest.raises(ValueError):
+    with pytest.raises(TooManyPendingWirePayments):
         await PaymentService(db_session).create_sbp_payment_for_topup(test_user.workspace_id, 200_000)
 
     result = await process_wire_renewal(sub.id)
@@ -645,7 +652,10 @@ async def test_a_wire_customer_who_never_pays_is_eventually_cancelled(
     plan_id = test_billing_plan.id
     sub_id = subscription.id
 
-    for attempt in range(len(RETRY_DELAYS_DAYS) + 1):
+    for attempt in range(len(RETRY_DELAYS_DAYS)):
+        subscription = (await db_session.execute(select(Subscription).where(Subscription.id == sub_id))).scalar_one()
+        note_unpaid_invoice(subscription, timedelta(days=WIRE_RENEWAL_GRACE_DAYS))
+        await db_session.commit()
         payment = await create_payment(
             amount=price,
             plan_id=plan_id,
@@ -662,6 +672,38 @@ async def test_a_wire_customer_who_never_pays_is_eventually_cancelled(
     await db_session.refresh(final)
 
     assert final.status == SubscriptionStatusEnum.CANCELLED
+    assert final.dunning_attempts == len(RETRY_DELAYS_DAYS)
+
+
+async def test_failing_an_issued_wire_invoice_does_not_count_the_same_attempt_twice(
+    db_session,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    subscription = await create_subscription(
+        payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
+        current_period_end=utcnow() - timedelta(days=1),
+    )
+    note_unpaid_invoice(subscription, timedelta(days=WIRE_RENEWAL_GRACE_DAYS))
+    payment = await create_payment(
+        amount=test_billing_plan.monthly_price,
+        plan_id=test_billing_plan.id,
+        subscription_id=subscription.id,
+        payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        provider_transaction_id="inv-counted-once",
+    )
+    await db_session.commit()
+    subscription_id = subscription.id
+
+    await mark_payment_failed(payment.id, reason="grace_exceeded")
+
+    db_session.expire_all()
+    refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == subscription_id))).scalar_one()
+    assert refreshed.dunning_attempts == 1
+    assert refreshed.status != SubscriptionStatusEnum.CANCELLED
+    assert refreshed.next_retry_at is not None
 
 
 async def test_a_wire_payment_that_never_reached_the_bank_is_failed_out(

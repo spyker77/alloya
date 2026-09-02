@@ -1,3 +1,4 @@
+import argparse
 import asyncio
 import sys
 from dataclasses import dataclass, field
@@ -13,8 +14,13 @@ from src.infrastructure.db import db_context
 from src.services.call import CallService
 from src.services.demo import ensure_demo_assistant
 
+from ._conversation_spec import API_BASE_URL
+from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, get_auth_headers
+from .check_kb_depth import Turn, run_scripted_call
+
 TURN_TIMEOUT_SECONDS = 40
 EMPTY_TURN_RETRIES = 3
+FULL_HANDLER_MAX_SUBSTANTIVE_LATENCY_MS = 8_000
 
 
 @dataclass(frozen=True)
@@ -58,7 +64,7 @@ PROBES = [
         "latency",
         "а быстро ассистент отвечает? роботы обычно тормозят",
         require_any=("секунд",),
-        forbid=("миллисекунд", "мгновенно"),
+        forbid=("миллисекунд", "мгновенно", "без задерж"),
     ),
     Probe(
         "crm",
@@ -97,8 +103,48 @@ async def one_turn(ws, text: str) -> str:
     return ""
 
 
-async def main() -> int:
+def _full_handler_script(probes: list[Probe]) -> list[Turn]:
+    return [
+        Turn(
+            "probe",
+            probe.question,
+            require_stems=(probe.require_any,),
+            forbid_stems=probe.forbid,
+        )
+        for probe in probes
+    ]
+
+
+async def _run_full_handler(assistant_id, probes: list[Probe]) -> int:
+    auth = get_auth_headers(API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD)
+    token = auth["Authorization"].removeprefix("Bearer ")
+    failures = 0
+    for probe, turn in zip(probes, _full_handler_script(probes), strict=True):
+        result = await run_scripted_call(token, str(assistant_id), "demo", [turn], barge_in=False)
+        component = result.components[0] if result.components else (probe.question, False, False)
+        _, _, required_fact_present = component
+        fabricated = bool(result.hallucinations)
+        ack_latency = result.latencies[0][2] if result.latencies else -1
+        answer_latency = result.substantive_latencies[0][2] if result.substantive_latencies else -1
+        timely = 0 <= answer_latency <= FULL_HANDLER_MAX_SUBSTANTIVE_LATENCY_MS
+        ok = required_fact_present and not fabricated and timely
+        failures += not ok
+        verdict = "ok" if ok else f"FAIL missing={not required_fact_present} fabricated={fabricated} timely={timely}"
+        print(f"[{verdict}] {probe.name}: audible ack {ack_latency}ms; substantive answer {answer_latency}ms")
+        if not ok:
+            print(f"    {result.dialogue[-500:]}")
+    print(f"\n{len(probes) - failures}/{len(probes)} full-handler probes passed truth and latency gates")
+    return 1 if failures else 0
+
+
+async def main(full_handler: bool, only: tuple[str, ...]) -> int:
     demo = await ensure_demo_assistant()
+    if demo is None:
+        print("demo assistant is unavailable", file=sys.stderr)
+        return 2
+    probes = [probe for probe in PROBES if not only or probe.name in only]
+    if full_handler:
+        return await _run_full_handler(demo.assistant_id, probes)
     async with db_context() as db:
         cfg = await CallService(db).load_assistant_config(demo.assistant_id, demo.workspace_id)
     dispatcher = ToolDispatcher(
@@ -109,7 +155,7 @@ async def main() -> int:
     url, headers = get_realtime_provider(CONFIG.REALTIME_MODEL).connection_params(CONFIG.REALTIME_MODEL)
 
     failures = 0
-    for probe in PROBES:
+    for probe in probes:
         async with websockets.connect(url, additional_headers=headers, max_size=None) as ws:
             while orjson.loads(await ws.recv()).get("type") != "session.created":
                 pass
@@ -125,9 +171,23 @@ async def main() -> int:
         print(f"[{verdict}] {probe.name}: «{probe.question[:44]}»")
         print(f"    {answer[:240]}")
 
-    print(f"\n{len(PROBES) - failures}/{len(PROBES)} probes truthful")
+    print(f"\n{len(probes) - failures}/{len(probes)} probes truthful")
     return 1 if failures > 1 else 0  # one Yandex-flake allowance; two misses = real drift
 
 
 if __name__ == "__main__":
-    sys.exit(asyncio.run(main()))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--full-handler",
+        action="store_true",
+        help="exercise browser audio, VAD, KB compensation and caller-heard SpeechKit output through /web-call",
+    )
+    parser.add_argument(
+        "--only",
+        action="append",
+        choices=[probe.name for probe in PROBES],
+        default=[],
+        help="run one named probe; repeat the option to select several",
+    )
+    args = parser.parse_args()
+    sys.exit(asyncio.run(main(args.full_handler, tuple(args.only))))

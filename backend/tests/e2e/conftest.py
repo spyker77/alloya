@@ -23,7 +23,7 @@ from tests.e2e.seed import (
 )
 
 from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, SipTransportEnum, SpeakerEnum
-from src.handlers.call_helpers.telephony.livekit_sip_trunks import LiveKitSipTrunkManager
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import SIP_ROOM_PREFIX, LiveKitSipTrunkManager
 from src.infrastructure.db import engine
 from src.infrastructure.livekit import livekit_api
 from src.models.call import Call
@@ -36,7 +36,7 @@ ESCALATE_OPERATOR = "+70000000001"
 CALLED = "+70000000001"
 CALLER = "+70000000002"
 SIP_ADDRESS = "livekit-sip:5060"  # loopback trunk aims back at our own SIP edge → INVITE re-enters as inbound
-CALLER_ROOM_PREFIX = f"call_{CALLER}_"
+CALLER_ROOM_PREFIX = f"{SIP_ROOM_PREFIX}_{CALLER}_"
 APP_BASE_URL = "http://app:8000"
 TOKEN_SUBPROTOCOL_PREFIX = "access_token."  # mirrors src/security/auth.py
 APP_SUBPROTOCOL = "alloya.v1"
@@ -205,7 +205,7 @@ async def livekit_ready():
     for _ in range(30):
         lk = livekit_api()
         try:
-            await lk.sip.list_sip_inbound_trunk(api.ListSIPInboundTrunkRequest())
+            await lk.sip.list_inbound_trunk(api.ListSIPInboundTrunkRequest())
             return
         except Exception:
             await asyncio.sleep(2)

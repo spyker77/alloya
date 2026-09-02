@@ -6,7 +6,12 @@ from fastapi import Depends
 from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.enums.campaign import CallPurposeEnum, CampaignStatusEnum, ScheduleTypeEnum
+from src.enums.campaign import (
+    CallPurposeEnum,
+    CampaignAttestationReasonEnum,
+    CampaignStatusEnum,
+    ScheduleTypeEnum,
+)
 from src.enums.telephony import CallStatusEnum
 from src.infrastructure.db import get_db, lock_rows
 from src.models.call import Call
@@ -111,12 +116,14 @@ class CampaignService:
 
     async def current_attestation(self, campaign_id: UUID) -> CampaignAttestation | None:
         result = await self.db.execute(
-            select(CampaignAttestation).where(
+            select(CampaignAttestation)
+            .where(
                 CampaignAttestation.campaign_id == campaign_id,
                 CampaignAttestation.text_version == CONSENT_ATTESTATION_VERSION,
             )
+            .order_by(CampaignAttestation.attested_at.desc(), CampaignAttestation.id.desc())
         )
-        return result.scalar_one_or_none()
+        return result.scalars().first()
 
     async def attestation_covers(self, campaign: Campaign) -> bool:
         attestation = await self.current_attestation(campaign.id)
@@ -133,17 +140,7 @@ class CampaignService:
     ) -> CampaignAttestation:
         digest = contact_digest(campaign.call_list)
         existing = await self.current_attestation(campaign.id)
-        if existing:
-            if existing.contact_digest == digest and existing.call_purpose == call_purpose:
-                return existing
-            existing.contact_digest = digest
-            existing.contact_count = len(campaign.call_list or [])
-            existing.call_purpose = call_purpose
-            existing.attested_by_id = user_id
-            existing.attested_at = utcnow()
-            existing.attested_ip = client_ip
-            await self.db.commit()
-            logger.info(f"Campaign {campaign.id} re-attested ({call_purpose.value}, {existing.contact_count})")
+        if existing and existing.contact_digest == digest and existing.call_purpose == call_purpose:
             return existing
         attestation = CampaignAttestation(
             campaign_id=campaign.id,
@@ -154,11 +151,34 @@ class CampaignService:
             contact_count=len(campaign.call_list or []),
             contact_digest=digest,
             attested_ip=client_ip,
+            reason=CampaignAttestationReasonEnum.USER_ATTESTED,
         )
         self.db.add(attestation)
         await self.db.commit()
         logger.info(f"Campaign {campaign.id} attested by user {user_id} (v{CONSENT_ATTESTATION_VERSION})")
         return attestation
+
+    async def carry_attestation_through_subject_erasure(self, campaign: Campaign) -> CampaignAttestation | None:
+        prior = await self.current_attestation(campaign.id)
+        if prior is None:
+            return None
+        digest = contact_digest(campaign.call_list)
+        if prior.contact_digest == digest:
+            return prior
+        derived = CampaignAttestation(
+            campaign_id=campaign.id,
+            workspace_id=campaign.workspace_id,
+            attested_by_id=prior.attested_by_id,
+            text_version=prior.text_version,
+            call_purpose=prior.call_purpose,
+            contact_count=len(campaign.call_list or []),
+            contact_digest=digest,
+            attested_ip=prior.attested_ip,
+            reason=CampaignAttestationReasonEnum.SUBJECT_ERASURE,
+            derived_from_id=prior.id,
+        )
+        self.db.add(derived)
+        return derived
 
     async def start_campaign(self, campaign_id: UUID, workspace_id: UUID) -> Campaign | None:
         campaign = await self.get_campaign_by_id(campaign_id, workspace_id, for_update=True)

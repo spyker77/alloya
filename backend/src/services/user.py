@@ -1,5 +1,4 @@
 import logging
-import re
 import secrets
 from dataclasses import dataclass
 from uuid import UUID
@@ -9,30 +8,32 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from src.enums.billing import TRIAL_PLAN_SLUG, BillingIntervalEnum, SubscriptionStatusEnum
-from src.enums.common import WorkspaceRoleEnum
+from src.enums.common import CountryCodeEnum, WorkspaceRoleEnum
 from src.enums.consent import ConsentSourceEnum, ConsentTypeEnum
 from src.enums.notification import NotificationChannelKindEnum, NotificationChannelStatusEnum
 from src.infrastructure.db import get_db
-from src.models.billing import BillingPlan, Subscription
 from src.models.consent import Consent
 from src.models.user import User
 from src.models.user_notification_channel import UserNotificationChannel
-from src.models.workspace import Workspace, WorkspaceInvite
+from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
 from src.schemas.attribution import WorkspaceAttribution
 from src.schemas.user import UserUpdate
 from src.security.jwt import create_reset_token, create_verify_token, decode_reset_token, decode_verify_token
 from src.security.password import get_password_hash, verify_password
 from src.services.compliance import (
+    ActiveCallsPreventDeletion,
+    WorkspaceStorageKeys,
     collect_workspace_file_ids,
     collect_workspace_storage_keys,
     collect_workspace_vector_store_ids,
+    lock_workspaces_for_deletion,
     purge_workspace_external_data,
 )
 from src.services.consent import CURRENT_CONSENT_VERSION
 from src.services.partner import start_starter_bonus_window
 from src.services.phone_number import PhoneNumberService
+from src.services.workspace import LastOwnerError, WorkspaceService
 from src.utils.db_utils import paginate
 from src.utils.time_utils import utcnow
 
@@ -43,21 +44,16 @@ DUMMY_PASSWORD_HASH = get_password_hash(secrets.token_urlsafe(32))
 
 @dataclass(frozen=True)
 class AccountDeletionResult:
-    success: bool
-    workspace_deleted: bool = False
-    error: str | None = None
+    workspace_deleted: bool
+
+
+class InvalidWorkspaceInvite(Exception):
+    pass
 
 
 class UserService:
     def __init__(self, db: AsyncSession):
         self.db = db
-
-    @staticmethod
-    def _generate_workspace_slug(email: str) -> str:
-        base = email.split("@")[0]
-        slug = re.sub(r"[^a-z0-9]+", "-", base.lower()).strip("-")
-        suffix = secrets.token_hex(4)
-        return f"{slug}-{suffix}"
 
     async def get_user_by_id(self, user_id: UUID) -> User | None:
         result = await self.db.execute(select(User).where(User.id == user_id))
@@ -68,6 +64,7 @@ class UserService:
             select(User)
             .options(selectinload(User.memberships).selectinload(WorkspaceMembership.workspace))
             .where(User.id == user_id)
+            .execution_options(populate_existing=True)
         )
         return result.scalar_one_or_none()
 
@@ -82,42 +79,6 @@ class UserService:
     async def get_user_by_email(self, email: str) -> User | None:
         result = await self.db.execute(select(User).where(User.email == email))
         return result.scalar_one_or_none()
-
-    async def _provision_trial_subscription(self, workspace_id: UUID) -> Subscription:
-        # TRIALING has no wall-clock expiry; bounded by included_minutes.
-        plan_result = await self.db.execute(select(BillingPlan).where(BillingPlan.slug == TRIAL_PLAN_SLUG))
-        trial_plan = plan_result.scalar_one_or_none()
-        if not trial_plan:
-            raise RuntimeError(f"Trial plan with slug {TRIAL_PLAN_SLUG!r} not found.")
-
-        now = utcnow()
-        subscription = Subscription(
-            workspace_id=workspace_id,
-            plan_id=trial_plan.id,
-            status=SubscriptionStatusEnum.TRIALING,
-            billing_anchor_day=now.day,
-            billing_interval=BillingIntervalEnum.MONTHLY,
-            current_period_start=now,
-            usage_cycle_start=now,
-        )
-        self.db.add(subscription)
-        await self.db.flush()
-        return subscription
-
-    async def _validate_invite(self, invite_code: str) -> WorkspaceInvite | None:
-        result = await self.db.execute(select(WorkspaceInvite).where(WorkspaceInvite.code == invite_code))
-        invite = result.scalar_one_or_none()
-
-        if not invite:
-            return None
-
-        if invite.expires_at and invite.expires_at < utcnow():
-            return None
-
-        if invite.max_uses and invite.uses >= invite.max_uses:
-            return None
-
-        return invite
 
     async def _resolve_referral(self, code: str) -> UUID | None:
         result = await self.db.execute(select(Workspace.id).where(Workspace.referral_code == code))
@@ -135,31 +96,6 @@ class UserService:
     ) -> User:
         password_hash = get_password_hash(password)
 
-        invite = await self._validate_invite(invite_code) if invite_code else None
-
-        if invite:
-            workspace_id = invite.workspace_id
-            workspace_role = invite.role
-            invite.uses += 1
-            logger.info(f"User registering with invite {invite_code} for workspace {workspace_id}")
-        else:
-            partner_id = await self._resolve_referral(referral_code) if referral_code else None
-            if partner_id is not None:
-                await start_starter_bonus_window(self.db, partner_id)
-            workspace = Workspace(
-                name=f"{email.split('@')[0]}'s Workspace",
-                slug=self._generate_workspace_slug(email),
-                partner_id=partner_id,
-                attribution=attribution.model_dump(mode="json", exclude_none=True) if attribution else None,
-            )
-            self.db.add(workspace)
-            await self.db.flush()
-
-            workspace_id = workspace.id
-            workspace_role = WorkspaceRoleEnum.OWNER
-
-            await self._provision_trial_subscription(workspace_id)
-
         user = User(
             email=email,
             password_hash=password_hash,
@@ -168,14 +104,23 @@ class UserService:
         self.db.add(user)
         await self.db.flush()
 
-        self.db.add(
-            WorkspaceMembership(
-                user_id=user.id,
-                workspace_id=workspace_id,
-                role=workspace_role,
-                joined_at=utcnow(),
+        workspace_service = WorkspaceService(self.db)
+        if invite_code:
+            workspace = await workspace_service.stage_invite_acceptance(invite_code, user)
+            if workspace is None:
+                raise InvalidWorkspaceInvite()
+            logger.info(f"User registering through invite for workspace {workspace.id}")
+        else:
+            partner_id = await self._resolve_referral(referral_code) if referral_code else None
+            if partner_id is not None:
+                await start_starter_bonus_window(self.db, partner_id)
+            await workspace_service.stage_owned_workspace(
+                user,
+                f"Рабочее пространство {email.split('@')[0]}",
+                CountryCodeEnum.RU,
+                partner_id,
+                attribution.model_dump(mode="json", exclude_none=True) if attribution else None,
             )
-        )
 
         # Auto-bind EMAIL channel; TELEGRAM/MAX bindings are opt-in via enrollment.
         self.db.add(
@@ -215,6 +160,7 @@ class UserService:
             select(User)
             .options(selectinload(User.memberships).selectinload(WorkspaceMembership.workspace))
             .where(User.email == email)
+            .execution_options(populate_existing=True)
         )
         user = result.scalar_one_or_none()
         if not user:
@@ -264,59 +210,79 @@ class UserService:
         await self.db.commit()
         return user
 
-    async def delete_user(self, user_id: UUID) -> AccountDeletionResult:
-        # 152-ФЗ ст. 21. Sole owner with other members → block (transfer ownership first).
-        # Sole owner alone → CASCADE delete workspace. Co-owner / non-owner → delete user only.
+    async def delete_user(self, user_id: UUID) -> AccountDeletionResult | None:
         user = await self.get_user_by_id(user_id)
         if not user:
-            return AccountDeletionResult(success=False, error="user_not_found")
+            return None
 
-        membership_result = await self.db.execute(
-            select(WorkspaceMembership).where(WorkspaceMembership.user_id == user_id).limit(1)
+        memberships = list(
+            (
+                await self.db.execute(
+                    select(WorkspaceMembership)
+                    .where(WorkspaceMembership.user_id == user_id)
+                    .order_by(WorkspaceMembership.joined_at, WorkspaceMembership.id)
+                )
+            )
+            .scalars()
+            .all()
         )
-        membership = membership_result.scalar_one_or_none()
 
-        if not membership:
+        if not memberships:
             await self.db.delete(user)
             await self.db.commit()
             logger.info(f"User {user_id} deleted (no workspace)")
-            return AccountDeletionResult(success=True, workspace_deleted=False)
+            return AccountDeletionResult(workspace_deleted=False)
 
-        workspace_id = membership.workspace_id
-        is_owner = membership.role == WorkspaceRoleEnum.OWNER
-
-        if is_owner:
-            owner_count = await self._count_owners(workspace_id)
-            member_count = await self._count_workspace_members(workspace_id)
-
+        workspaces_to_delete: list[UUID] = []
+        for membership in memberships:
+            if membership.role != WorkspaceRoleEnum.OWNER:
+                continue
+            owner_count = await self._count_owners(membership.workspace_id)
+            member_count = await self._count_workspace_members(membership.workspace_id)
             if owner_count <= 1 and member_count > 1:
-                return AccountDeletionResult(success=False, error="last_owner_with_members")
+                raise LastOwnerError()
+            if owner_count <= 1:
+                workspaces_to_delete.append(membership.workspace_id)
 
-            if owner_count <= 1 and member_count <= 1:
-                await PhoneNumberService(self.db).release_workspace_rented_phones(workspace_id)
-                await self.db.commit()
-                workspace = await self.db.get(Workspace, workspace_id)
-                external_keys = await collect_workspace_storage_keys(self.db, workspace_id)
-                vector_store_ids = await collect_workspace_vector_store_ids(self.db, workspace_id)
-                yandex_file_ids = await collect_workspace_file_ids(self.db, workspace_id)
-                await self.db.delete(user)
-                if workspace is not None:
-                    await self.db.delete(workspace)
-                await self.db.commit()
-                if workspace is not None:
-                    await purge_workspace_external_data(workspace_id, external_keys, vector_store_ids, yandex_file_ids)
-                logger.info(f"User {user_id} and workspace {workspace_id} deleted (solo owner)")
-                return AccountDeletionResult(success=True, workspace_deleted=True)
+        try:
+            workspaces = await lock_workspaces_for_deletion(self.db, workspaces_to_delete)
+        except ActiveCallsPreventDeletion:
+            await self.db.rollback()
+            raise
 
-            await self.db.delete(user)
-            await self.db.commit()
-            logger.info(f"User {user_id} deleted (co-owner, workspace {workspace_id} retained)")
-            return AccountDeletionResult(success=True, workspace_deleted=False)
+        external_cleanup: list[tuple[UUID, WorkspaceStorageKeys, list[str], list[str]]] = []
+        phone_service = PhoneNumberService(self.db)
+        for workspace in workspaces:
+            workspace_id = workspace.id
+            external_cleanup.append(
+                (
+                    workspace_id,
+                    await collect_workspace_storage_keys(self.db, workspace_id),
+                    await collect_workspace_vector_store_ids(self.db, workspace_id),
+                    await collect_workspace_file_ids(self.db, workspace_id),
+                )
+            )
 
+        try:
+            for workspace_id, external_keys, vector_store_ids, yandex_file_ids in external_cleanup:
+                await purge_workspace_external_data(workspace_id, external_keys, vector_store_ids, yandex_file_ids)
+        except Exception:
+            await self.db.rollback()
+            raise
+
+        for workspace_id in workspaces_to_delete:
+            await phone_service.release_workspace_rented_phones(workspace_id)
+        WorkspaceService(self.db).stage_account_departure(memberships, user_id)
         await self.db.delete(user)
+        for workspace in workspaces:
+            await self.db.delete(workspace)
         await self.db.commit()
-        logger.info(f"User {user_id} deleted (non-owner, workspace {workspace_id} retained)")
-        return AccountDeletionResult(success=True, workspace_deleted=False)
+
+        logger.info(
+            f"User {user_id} deleted across {len(memberships)} memberships; "
+            f"deleted {len(workspaces)} solo-owned workspaces"
+        )
+        return AccountDeletionResult(workspace_deleted=bool(workspaces))
 
     async def _count_owners(self, workspace_id: UUID) -> int:
         result = await self.db.execute(

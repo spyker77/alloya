@@ -5,6 +5,7 @@ import pytest
 
 from src.enums.billing import SubscriptionStatusEnum
 from src.services.payment import PaymentService
+from src.services.payment_errors import PaidPeriodEnded, SubscriptionNotCancelling
 from src.utils.time_utils import utcnow
 
 
@@ -42,7 +43,7 @@ async def test_subscription_resume_rejects_a_subscription_that_is_not_cancelling
     service = PaymentService(db_session)
     sub = await create_subscription()
 
-    with pytest.raises(ValueError, match="не запланирована"):
+    with pytest.raises(SubscriptionNotCancelling):
         await service.resume_subscription(sub.workspace_id)
 
 
@@ -50,7 +51,7 @@ async def test_subscription_resume_rejects_once_the_paid_period_has_lapsed(db_se
     service = PaymentService(db_session)
     sub = await create_subscription(cancel_at_period_end=True, current_period_end=utcnow() - timedelta(days=2))
 
-    with pytest.raises(ValueError, match="закончился"):
+    with pytest.raises(PaidPeriodEnded):
         await service.resume_subscription(sub.workspace_id)
 
 

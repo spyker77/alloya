@@ -3,7 +3,7 @@ from datetime import datetime
 
 from src.enums.billing import BillingIntervalEnum
 from src.models.billing import RENEWAL_DUE_LEAD, Subscription
-from src.services.subscription_state import hold_until
+from src.services.subscription_state import clear_entitlement_hold, hold_until
 from src.services.usage_cycle import start_usage_cycle
 from src.utils.billing_dates import next_billing_date
 from src.utils.time_utils import utcnow
@@ -27,6 +27,7 @@ def retime_period(
     subscription.retry_count = 0
     subscription.dunning_attempts = 0
     hold_until(subscription, None)
+    clear_entitlement_hold(subscription)
     logger.info(f"Subscription {subscription.id} period {starts_at.isoformat()} -> {period_end.isoformat()}")
     return starts_at, period_end
 

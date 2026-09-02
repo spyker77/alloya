@@ -1,13 +1,16 @@
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Response, status
 
 from src.config import CONFIG
 from src.dependencies import (
     CurrentUser,
+    IdentityUser,
     JwtUser,
+    OnboardingUser,
     PaymentSvc,
+    UserSvc,
     VerifiedOwner,
     WorkspaceAdmin,
     WorkspaceMember,
@@ -17,6 +20,7 @@ from src.dependencies import (
 from src.enums.common import CountryCodeEnum
 from src.infrastructure.dadata import lookup_by_inn
 from src.infrastructure.payments.base import wire_provider_configured
+from src.schemas.auth import LoginResponse
 from src.schemas.workspace import (
     AcceptInviteRequest,
     InviteCreateRequest,
@@ -30,16 +34,22 @@ from src.schemas.workspace import (
     SbpPaymentResponse,
     TransferOwnershipRequest,
     UpdateMemberRoleRequest,
+    WorkspaceCreateRequest,
     WorkspaceMemberResponse,
     WorkspaceResponse,
     WorkspaceUpdateRequest,
 )
+from src.security.session import rotate_user_session
+from src.services.payment_errors import PaymentRequestError
 from src.services.workspace import (
+    AlreadyHasWorkspace,
     CannotModifySelf,
     LastOwnerError,
+    LegalFormCountryMismatch,
     MembershipNotFound,
     RoleAssignmentForbidden,
     WorkspaceMemberView,
+    WorkspaceNotFound,
 )
 from src.taskiq.tasks.email import send_invitation_email_task, send_invoice_request_notification_task
 
@@ -63,6 +73,30 @@ async def get_current_workspace(ws: WorkspaceMember, workspace_service: Workspac
     if not workspace:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Рабочее пространство не найдено")
     return workspace
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_workspace(
+    data: WorkspaceCreateRequest,
+    response: Response,
+    user: OnboardingUser,
+    workspace_service: WorkspaceSvc,
+    user_service: UserSvc,
+) -> LoginResponse:
+    """Создаёт новое рабочее пространство, если у пользователя нет других, и переключает на него сессию."""
+    try:
+        workspace = await workspace_service.create_owned_workspace(user, data.name, CONFIG.REGION)
+    except AlreadyHasWorkspace as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="У пользователя уже есть рабочее пространство",
+        ) from exc
+
+    refreshed_user = await user_service.get_user_by_id_with_memberships(user.id)
+    if refreshed_user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден")
+    access_token = rotate_user_session(response, refreshed_user, workspace.id)
+    return LoginResponse(access_token=access_token, active_workspace_id=workspace.id, user=refreshed_user)
 
 
 @router.patch("")
@@ -107,7 +141,7 @@ async def update_member_role(
     ws: WorkspaceOwner,
     workspace_service: WorkspaceSvc,
 ) -> WorkspaceMemberResponse:
-    """Меняет роль участника. Владелец назначается только через transfer; собственную роль менять нельзя."""
+    """Меняет роль участника. Владелец назначается только через передачу прав; собственную роль менять нельзя."""
     try:
         member = await workspace_service.change_member_role(ws.workspace_id, user.id, ws.role, user_id, data.role)
     except CannotModifySelf as e:
@@ -135,7 +169,7 @@ async def create_invite(
 ) -> InviteResponse:
     """
     Создаёт код приглашения в рабочее пространство с указанной ролью и лимитами
-    (срок и число использований). Если передан `email`, получателю уходит
+    (срок и число использований). Если указан адрес почты, получателю уходит
     письмо со ссылкой.
     """
     if not ws.role.can_assign(data.role):
@@ -189,33 +223,40 @@ async def delete_invite(invite_id: UUID, ws: WorkspaceAdmin, workspace_service: 
 @router.post("/join")
 async def join_workspace(
     data: AcceptInviteRequest,
-    user: JwtUser,
+    response: Response,
+    user: IdentityUser,
     workspace_service: WorkspaceSvc,
-) -> WorkspaceResponse:
+    user_service: UserSvc,
+) -> LoginResponse:
     """
     Присоединяет текущего пользователя к рабочему пространству по коду
-    приглашения. Если пользователь уже состоит в этом рабочем пространстве,
-    либо код недействителен/просрочен/исчерпан — возвращается 400.
+    приглашения и сразу переключает сессию на него. Повторное принятие
+    уже использованного этим пользователем кода идемпотентно переключает сессию.
     """
     workspace = await workspace_service.accept_invite(data.code, user)
     if not workspace:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Недействительный, просроченный или израсходованный код приглашения, либо вы уже состоите в этом рабочем пространстве",
+            detail="Недействительный, просроченный или израсходованный код приглашения",
         )
 
-    return workspace
+    refreshed_user = await user_service.get_user_by_id_with_memberships(user.id)
+    if refreshed_user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден")
+    access_token = rotate_user_session(response, refreshed_user, workspace.id)
+    return LoginResponse(access_token=access_token, active_workspace_id=workspace.id, user=refreshed_user)
 
 
 @router.post("/leave", status_code=status.HTTP_204_NO_CONTENT)
 async def leave_workspace(user: JwtUser, ws: WorkspaceMember, workspace_service: WorkspaceSvc) -> None:
-    """Выход из рабочего пространства. Единственный владелец не может выйти — сначала передайте права."""
+    """Удаляет участие текущего пользователя в рабочем пространстве, если после этого останется владелец."""
     try:
         await workspace_service.leave_workspace(ws.workspace_id, user.id)
     except LastOwnerError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Нельзя покинуть как единственный владелец. Передайте права владения или удалите рабочее пространство.",
+            detail="Нельзя покинуть рабочее пространство, пока вы его единственный владелец. Назначьте другого "
+            "владельца или удалите рабочее пространство",
         ) from e
     except MembershipNotFound as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Вы не являетесь участником") from e
@@ -266,14 +307,19 @@ async def upsert_legal_entity_profile(
     workspace_service: WorkspaceSvc,
     payment_service: PaymentSvc,
 ) -> LegalEntityProfileResponse:
-    """Создаёт или обновляет реквизиты юр. лица (форма, налоговый ID, адрес, контакты) для безналичной оплаты."""
+    """Создаёт или обновляет реквизиты юр. лица (форма, налоговый номер, адрес, контакты) для безналичной оплаты."""
     try:
         profile = await workspace_service.upsert_legal_entity_profile(
             workspace_id=ws.workspace_id,
             data=data.model_dump(),
         )
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    except WorkspaceNotFound as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Рабочее пространство не найдено") from exc
+    except LegalFormCountryMismatch as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Организационно-правовая форма не соответствует стране рабочего пространства",
+        ) from exc
     return await payment_service.build_legal_entity_profile_response(profile)
 
 
@@ -309,8 +355,11 @@ async def request_invoice(
                 is_renewal=False,
                 subscription_id=None,
             )
-        except ValueError as e:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+        except PaymentRequestError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=exc.detail,
+            ) from exc
 
         profile = await workspace_service.get_legal_entity_profile(ws.workspace_id)
         if profile is None:
@@ -324,7 +373,7 @@ async def request_invoice(
     if profile is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Перед запросом счёта заполните реквизиты юридического лица.",
+            detail="Перед запросом счёта заполните реквизиты юридического лица",
         )
 
     workspace = await workspace_service.get_workspace_by_id(ws.workspace_id)
@@ -351,7 +400,7 @@ async def request_sbp_payment(
     if not wire_provider_configured(CONFIG.PRIMARY_WIRE_PROVIDER):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Оплата через СБП временно недоступна. Используйте онлайн-оплату или классический безналичный расчёт.",
+            detail="Оплата через СБП временно недоступна. Используйте онлайн-оплату или классический безналичный расчёт",
         )
 
     try:
@@ -360,13 +409,16 @@ async def request_sbp_payment(
             plan_id=data.plan_id,
             billing_interval=data.billing_interval,
         )
-    except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+    except PaymentRequestError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=exc.detail,
+        ) from exc
 
     if payment.provider_transaction_id is None:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="SBP payment created without provider transaction id",
+            detail="Не удалось подтвердить создание платежа через СБП. Повторите попытку",
         )
 
     return SbpPaymentResponse(

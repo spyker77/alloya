@@ -3,7 +3,6 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { auth } from '$lib/stores/auth.svelte';
-	import { getMyProfile, joinWorkspace as apiJoinWorkspace } from '$lib/api/generated';
 	import { Button } from '$lib/components/ui/button';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Alert } from '$lib/components/ui/alert';
@@ -25,10 +24,7 @@
 	const joinWorkspace = createResource(
 		async () => {
 			if (!inviteCode) throw new Error(m.settings_invitecoderequired());
-			await apiJoinWorkspace({ body: { code: inviteCode }, throwOnError: true });
-			// Refresh user data to get updated workspace info.
-			const user = await getMyProfile({ throwOnError: true });
-			auth.setUser(user);
+			await auth.joinWorkspace(inviteCode);
 
 			success = m.settings_joinedworkspace();
 			setTimeout(() => {
@@ -94,7 +90,10 @@
 	{/if}
 
 	<p class="text-muted-foreground text-center text-sm">
-		<a href="/dashboard" class="text-primary font-medium transition-colors hover:brightness-125">
+		<a
+			href={auth.state.isAuthenticated ? (auth.state.hasWorkspace ? '/dashboard' : '/onboarding') : '/'}
+			class="text-primary font-medium transition-colors hover:brightness-125"
+		>
 			{m.settings_backtodashboard()}
 		</a>
 	</p>

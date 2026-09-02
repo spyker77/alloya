@@ -98,7 +98,7 @@ async def test_send_transcript_email_task_send_failure(db_session, test_user, cr
         result = await send_transcript_email_task(str(call.id), ["user@example.com"])
 
     assert result["status"] == "failed"
-    assert "Не удалось отправить email" in result["message"]
+    assert result["message"] == "Не удалось отправить письмо"
 
 
 async def test_send_transcript_email_task_with_recording(db_session, test_user, create_call):

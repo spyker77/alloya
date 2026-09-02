@@ -11,7 +11,7 @@ import {
 	DEFAULT_RETRY_BASE_MS
 } from './retry';
 
-export { getToken, setToken, tryRefresh, getValidToken } from './session';
+export { getActiveWorkspaceId, getToken, setToken, tryRefresh, getValidToken } from './session';
 export { backoffMs } from './retry';
 
 // Default is same-origin — Caddy proxies /api/* to the backend.

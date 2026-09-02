@@ -4,6 +4,7 @@
 	const m = { ...mShared, ...mDashboard };
 	import { Command, Dialog } from 'bits-ui';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { tick } from 'svelte';
 	import { listAssistants, listCalls } from '$lib/api/generated';
 	import { collectPaged } from '$lib/utils/paginate';
@@ -123,6 +124,11 @@
 			goto(item.href);
 		}
 	}
+
+	function isCurrentDestination(href?: string): boolean {
+		if (!href) return false;
+		return page.url.pathname === href || (href !== '/dashboard' && page.url.pathname.startsWith(href));
+	}
 </script>
 
 <svelte:document onkeydown={handleKeydown} />
@@ -185,6 +191,7 @@
 									value={resolveLabel(item)}
 									keywords={item.keywords}
 									onSelect={() => handleSelect(item)}
+									aria-current={isCurrentDestination(item.href) ? 'page' : undefined}
 									class="data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-3 rounded-lg px-2 py-3 text-sm transition-colors sm:py-2.5"
 								>
 									{#if item.icon}

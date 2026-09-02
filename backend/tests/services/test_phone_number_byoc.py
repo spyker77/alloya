@@ -1,12 +1,16 @@
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import update
 from tests.conftest import FakeCrypto, FakeSipTrunkManager
 
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum, SipTransportEnum
 from src.infrastructure.tenancy import bind_workspace, release_workspace
+from src.models.phone_number import PhoneNumber
 from src.schemas.phone_number import ByocSipCreate
+from src.services.numbers import PhoneNumberProvisioningError
 from src.services.phone_number import PhoneNumberService, _country_code_for
 
 
@@ -208,6 +212,131 @@ async def test_test_reports_failure_when_dispatch_rule_missing(db_session, creat
     assert result.succeeded is False
 
 
+async def test_test_reports_failure_when_livekit_inspection_fails(db_session, create_phone_number, test_user):
+    phone = await create_phone_number(
+        source=PhoneNumberSourceEnum.BYOC_SIP,
+        status=PhoneNumberStatusEnum.ACTIVE,
+        sip_inbound_trunk_id="IT_live",
+        sip_dispatch_rule_id="DR_live",
+    )
+    trunks = FakeSipTrunkManager()
+    trunks.existing_ids.add("IT_live")
+    trunks.dispatch_rule_matches = AsyncMock(side_effect=RuntimeError("livekit unavailable"))
+
+    result = await _make_service(db_session, trunks).test_byoc_sip(phone.id, test_user.workspace_id)
+
+    assert result is not None
+    assert result.succeeded is False
+
+
+async def test_reconcile_dispatch_rule_replaces_a_stale_room_namespace(db_session, create_phone_number, test_user):
+    phone = await create_phone_number(
+        source=PhoneNumberSourceEnum.BYOC_SIP,
+        status=PhoneNumberStatusEnum.ACTIVE,
+        sip_inbound_trunk_id="IT_live",
+        sip_dispatch_rule_id="DR_legacy",
+    )
+    trunks = FakeSipTrunkManager()
+    trunks.existing_ids.update({"IT_live", "DR_legacy"})
+    trunks.mismatched_dispatch_ids.add("DR_legacy")
+
+    changed = await _make_service(db_session, trunks).reconcile_byoc_dispatch_rule(phone.id)
+
+    assert changed is True
+    await db_session.refresh(phone)
+    assert phone.sip_dispatch_rule_id == "DR_legacy"
+    assert trunks.deleted_ids == []
+    assert trunks.dispatch_calls == []
+    assert trunks.dispatch_update_calls == [
+        {
+            "rule_id": "DR_legacy",
+            "name": f"byoc-dispatch-{phone.id}",
+            "inbound_trunk_id": "IT_live",
+        }
+    ]
+
+
+async def test_reconcile_dispatch_rule_is_a_noop_when_current(db_session, create_phone_number):
+    phone = await create_phone_number(
+        source=PhoneNumberSourceEnum.BYOC_SIP,
+        status=PhoneNumberStatusEnum.ACTIVE,
+        sip_inbound_trunk_id="IT_live",
+        sip_dispatch_rule_id="DR_live",
+    )
+    trunks = FakeSipTrunkManager()
+    trunks.existing_ids.update({"IT_live", "DR_live"})
+
+    changed = await _make_service(db_session, trunks).reconcile_byoc_dispatch_rule(phone.id)
+
+    assert changed is False
+    assert trunks.dispatch_calls == []
+    assert trunks.dispatch_update_calls == []
+    assert trunks.deleted_ids == []
+
+
+async def test_reconcile_dispatch_rule_recreates_a_missing_external_rule(db_session, create_phone_number):
+    phone = await create_phone_number(
+        source=PhoneNumberSourceEnum.BYOC_SIP,
+        status=PhoneNumberStatusEnum.ACTIVE,
+        sip_inbound_trunk_id="IT_live",
+        sip_dispatch_rule_id="DR_gone",
+    )
+    trunks = FakeSipTrunkManager()
+    trunks.existing_ids.add("IT_live")
+
+    changed = await _make_service(db_session, trunks).reconcile_byoc_dispatch_rule(phone.id)
+
+    assert changed is True
+    await db_session.refresh(phone)
+    assert phone.sip_dispatch_rule_id == "DR_1"
+    assert trunks.dispatch_update_calls[0]["rule_id"] == "DR_gone"
+    assert trunks.dispatch_calls == [{"name": f"byoc-dispatch-{phone.id}", "inbound_trunk_id": "IT_live"}]
+
+
+async def test_reconcile_aborts_when_livekit_state_cannot_be_read(db_session, create_phone_number):
+    phone = await create_phone_number(
+        source=PhoneNumberSourceEnum.BYOC_SIP,
+        status=PhoneNumberStatusEnum.ACTIVE,
+        sip_inbound_trunk_id="IT_live",
+        sip_dispatch_rule_id="DR_live",
+    )
+    trunks = FakeSipTrunkManager()
+    trunks.dispatch_rule_matches = AsyncMock(side_effect=RuntimeError("livekit unavailable"))
+
+    with pytest.raises(RuntimeError, match="livekit unavailable"):
+        await _make_service(db_session, trunks).reconcile_byoc_dispatch_rule(phone.id)
+
+    assert trunks.dispatch_update_calls == []
+    assert trunks.dispatch_calls == []
+
+
+async def test_reconcile_aborts_when_the_phone_changes_during_the_livekit_probe(db_session, create_phone_number):
+    phone = await create_phone_number(
+        source=PhoneNumberSourceEnum.BYOC_SIP,
+        status=PhoneNumberStatusEnum.ACTIVE,
+        sip_inbound_trunk_id="IT_live",
+        sip_dispatch_rule_id="DR_old",
+    )
+    trunks = FakeSipTrunkManager()
+
+    async def replace_rule(_rule_id, _inbound_trunk_id):
+        await db_session.execute(
+            update(PhoneNumber).where(PhoneNumber.id == phone.id).values(sip_dispatch_rule_id="DR_replaced")
+        )
+        await db_session.commit()
+        return False
+
+    trunks.dispatch_rule_matches = replace_rule
+
+    changed = await _make_service(db_session, trunks).reconcile_byoc_dispatch_rule(phone.id)
+
+    assert changed is False
+    assert trunks.dispatch_update_calls == []
+    assert trunks.dispatch_calls == []
+    await db_session.refresh(phone)
+    assert phone.sip_dispatch_rule_id == "DR_replaced"
+
+
 @pytest.mark.parametrize(
     "fixture_setup",
     [
@@ -257,7 +386,7 @@ async def test_delete_blocked_while_rented_provisioning(db_session, create_phone
     )
     service = _make_service(db_session)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(PhoneNumberProvisioningError):
         await service.delete_phone_number(phone.id, test_user.workspace_id)
 
 

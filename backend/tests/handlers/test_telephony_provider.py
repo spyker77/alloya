@@ -137,8 +137,13 @@ def test_livekit_parse_event_returns_none(raw):
             (),
             {"event": "clear"},
         ),
+        (
+            "send_reset_vad",
+            (),
+            {"event": "reset_vad"},
+        ),
     ],
-    ids=["audio", "mark", "clear"],
+    ids=["audio", "mark", "clear", "reset-vad"],
 )
 async def test_livekit_send_command(method, args, expected_json):
     provider = _livekit_provider_with_stream()
@@ -150,7 +155,10 @@ async def test_livekit_send_command(method, args, expected_json):
     ws.send_json.assert_called_once_with(expected_json)
 
 
-@pytest.mark.parametrize("method,args", [("send_audio", ("x",)), ("send_mark", ("m",)), ("send_clear", ())])
+@pytest.mark.parametrize(
+    "method,args",
+    [("send_audio", ("x",)), ("send_mark", ("m",)), ("send_clear", ()), ("send_reset_vad", ())],
+)
 async def test_livekit_send_returns_false_on_ws_error(method, args):
     provider = _livekit_provider_with_stream()
     ws = AsyncMock()
