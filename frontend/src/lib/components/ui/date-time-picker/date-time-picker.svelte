@@ -32,14 +32,11 @@
 	const currentLocale = $derived(getLocale());
 	const tz = getLocalTimeZone();
 
-	// Minimum date: today (can't schedule in the past)
 	const minValue = $derived.by(() => {
 		const t = today(tz);
 		return new CalendarDateTime(t.year, t.month, t.day, 0, 0);
 	});
 
-	// Stored UTC instant → the viewer's LOCAL wall-clock for display (local getters, not UTC).
-	// Handles "2026-02-15T09:00", "2026-02-15T09:00:00Z", "2026-02-15T09:00:00+00:00".
 	function parseValue(iso: string): CalendarDateTime | undefined {
 		if (!iso) return undefined;
 		try {
@@ -51,8 +48,6 @@
 		}
 	}
 
-	// The viewer's LOCAL wall-clock pick → a real UTC instant (offset applied via Date), so the backend gets an
-	// aware instant — never a bare local time mislabelled 'Z'. new Date(y,m,d,…) interprets the parts as local.
 	function toISOString(date: DateValue): string {
 		if (!date) return '';
 		const d = date as CalendarDateTime;
@@ -72,7 +67,6 @@
 		onchange?.(iso);
 	}
 
-	// Format the display value using Intl for locale-aware rendering
 	const displayValue = $derived.by(() => {
 		if (!dateValue) return '';
 		try {
@@ -197,7 +191,6 @@
 				{/snippet}
 			</DatePicker.Calendar>
 
-			<!-- Time picker -->
 			<div class="border-border mt-3 flex items-center gap-2 border-t pt-3">
 				<DatePicker.Input
 					class="border-input bg-background flex flex-1 items-center rounded-md border px-2 py-1.5 text-sm"

@@ -5,8 +5,7 @@
 	import { page } from '$app/state';
 	import { getPartnerStats } from '$lib/api/generated';
 	import type { PartnerAccrued, PartnerStatementOut } from '$lib/api/generated';
-	import { toast } from 'svelte-sonner';
-	import { toggleSort, type SortDirection } from '$lib/utils';
+	import { applySortDirection, toggleSort, type SortDirection } from '$lib/utils';
 	import { CopyButton } from '$lib/components/ui/copy-button';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { StatCard, StatCardSkeleton } from '$lib/components/ui/stat-card';
@@ -34,7 +33,8 @@
 
 	const load = createResource(() => getPartnerStats({ throwOnError: true }), {
 		immediate: true,
-		onError: () => m.errors_loadingdata()
+		onError: () => m.errors_loadingdata(),
+		toast: true
 	});
 	const stats = $derived(load.data);
 
@@ -68,7 +68,7 @@
 					comparison = a.commission - b.commission;
 					break;
 			}
-			return customerSortDirection === 'asc' ? comparison : -comparison;
+			return applySortDirection(comparison, customerSortDirection);
 		});
 	}
 
@@ -98,12 +98,8 @@
 					comparison = (a.paid_at ?? '').localeCompare(b.paid_at ?? '');
 					break;
 			}
-			return statementSortDirection === 'asc' ? comparison : -comparison;
+			return applySortDirection(comparison, statementSortDirection);
 		});
-	});
-
-	$effect(() => {
-		if (load.error) toast.error(load.error);
 	});
 
 	const tierLabel = (key: string): string =>
@@ -292,7 +288,6 @@
 									</TableRow>
 								</TableHeader>
 								<TableBody>
-									<!-- label is uuid-derived, so unlike workspace names it's collision-safe as a key. -->
 									{#each sortedCustomers(acc.customers) as c (c.label)}
 										<TableRow>
 											<TableCell>{c.label}</TableCell>

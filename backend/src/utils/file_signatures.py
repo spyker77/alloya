@@ -17,7 +17,6 @@ def verify_signature(content_type: str, data: bytes) -> bool:
     if content_type in TEXT_MIMES:
         return True
 
-    # WebP (``RIFF…WEBP``) has a 4-byte length between the bookends.
     if content_type == "image/webp":
         return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
 

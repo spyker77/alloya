@@ -1,6 +1,3 @@
-#!/usr/bin/env node
-// One-time setup: `npx playwright install chromium`.
-// Run via `npm run capture-marketing` with the app on PLATFORM_BASE.
 import { chromium } from 'playwright';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';

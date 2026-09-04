@@ -398,6 +398,7 @@ async def test_send_erasure_confirmation_email_success(mock_send_email):
         requested_by="admin@example.com",
         calls_deleted=5,
         recordings_deleted=3,
+        recordings_deferred=0,
         campaigns_scrubbed=1,
     )
 
@@ -458,6 +459,7 @@ async def test_send_erasure_confirmation_email_minimal(mock_send_email):
         requested_by="admin@example.com",
         calls_deleted=0,
         recordings_deleted=0,
+        recordings_deferred=0,
     )
 
     assert result is True

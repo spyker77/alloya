@@ -11,7 +11,9 @@ const ALLOWED: Record<string, string> = {
 	'empty-state.svelte':
 		'a deliberately title-less dashed panel; its h3 is the empty-state headline, sized by this primitive itself',
 	'+page.svelte':
-		'dashboard/teams renders a GRID of list-item cards; a 24px CardTitle per team would dwarf the grid, so the team name is a compact hand-set h3 by design'
+		'dashboard/teams renders a GRID of list-item cards; a 24px CardTitle per team would dwarf the grid, so the team name is a compact hand-set h3 by design',
+	'LearningJournal.svelte':
+		'the h3s are the day dividers of the learning timeline, outside every Card; the rule cards carry no title because the rule text is the body'
 };
 
 function sourceFiles(dir: string): string[] {

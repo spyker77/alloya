@@ -2,13 +2,13 @@ from enum import IntEnum
 
 
 class WebSocketCloseEnum(IntEnum):
-    AUTH_FAILED = 4001  # token missing, invalid, or no longer resolves to a user
-    BILLING_BLOCKED = 4003  # workspace has no active subscription / balance
-    NOT_FOUND = 4004  # call or assistant does not exist in this workspace
-    NO_ASSISTANT_CONFIG = 4005  # call exists but carries no assistant configuration
-    CALL_NOT_ACTIVE = 4010  # call exists but is no longer in progress
-    INTERNAL_ERROR = 4500  # our fault, not the client's — retrying the same token may work
-    STREAM_UNAVAILABLE = 4503  # Valkey pub/sub could not be subscribed
+    AUTH_FAILED = 4001
+    BILLING_BLOCKED = 4003
+    NOT_FOUND = 4004
+    NO_ASSISTANT_CONFIG = 4005
+    CALL_NOT_ACTIVE = 4010
+    INTERNAL_ERROR = 4500
+    STREAM_UNAVAILABLE = 4503
 
     @property
     def reason(self) -> str:

@@ -37,7 +37,7 @@
 <CardHeader class="space-y-1 pb-4 text-center">
 	<Logo variant="hero" href="/" />
 
-	<CardTitle class="text-foreground/90 text-xl font-semibold">{m.auth_forgotpassword_title()}</CardTitle>
+	<CardTitle level={1} class="text-foreground/90 text-xl font-semibold">{m.auth_forgotpassword_title()}</CardTitle>
 	<CardDescription class="text-muted-foreground">
 		{#if emailSent}
 			{m.auth_checkyouremail()}
@@ -48,7 +48,6 @@
 </CardHeader>
 
 {#if emailSent}
-	<!-- Success state -->
 	<CardContent class="space-y-4">
 		<div class="flex flex-col items-center gap-4 py-4 text-center">
 			<div class="bg-primary/10 flex h-16 w-16 items-center justify-center rounded-full">
@@ -77,7 +76,6 @@
 		</a>
 	</CardFooter>
 {:else}
-	<!-- Form state -->
 	<form onsubmit={handleSubmit}>
 		<CardContent class="space-y-4">
 			{#if forgotPassword.error}

@@ -17,8 +17,6 @@ broker.add_middlewares(SimpleRetryMiddleware(default_retry_count=3), SentryMiddl
 
 taskiq_fastapi.init(broker, "src.main:app")
 
-# Import all task modules so @broker.task-decorated functions are registered
-# whenever the broker is loaded (by the worker, scheduler, or FastAPI app).
 from src.taskiq.tasks import billing as _billing  # noqa: F401
 from src.taskiq.tasks import call as _call  # noqa: F401
 from src.taskiq.tasks import campaign as _campaign  # noqa: F401

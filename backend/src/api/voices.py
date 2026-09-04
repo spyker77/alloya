@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
-from src.dependencies import WorkspaceMember
+from src.dependencies import WorkspaceViewer
 from src.enums.assistant import VOICE_AMPLUA_COMPATIBILITY, YandexAmpluaEnum, YandexVoiceEnum
 from src.services.voice_preview import MAX_PREVIEW_CHARS, SAMPLE_PHRASE, synthesize_preview
 
@@ -15,7 +15,7 @@ router = APIRouter(prefix="/voices", tags=["voices"])
 async def voice_sample(
     voice: YandexVoiceEnum,
     amplua: YandexAmpluaEnum,
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     text: str = Query(default=SAMPLE_PHRASE, min_length=1, max_length=MAX_PREVIEW_CHARS),
 ) -> Response:
     """

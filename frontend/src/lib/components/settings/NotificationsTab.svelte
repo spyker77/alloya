@@ -1,14 +1,14 @@
 <script lang="ts">
 	import * as mShared from '$lib/i18n/messages-shared';
+	import { NotificationChannelKind, NotificationChannelStatus, NotificationEnrollment } from '$lib/constants';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { translateKey } from '$lib/i18n/lookups-dashboard';
+	import { formatDateShort } from '$lib/utils';
 	import { disableChannel, listChannelCatalog, listMyBindings, startEnrollment } from '$lib/api/generated';
 	import type {
 		NotificationBindingResponse as NotificationBinding,
 		NotificationChannelCatalogEntry,
-		NotificationChannelKindEnum as NotificationChannelKind,
-		NotificationChannelStatusEnum as NotificationChannelStatus,
 		EnrollmentStartResponse as NotificationEnrollmentStartResponse
 	} from '$lib/api/generated';
 	import { auth } from '$lib/stores/auth.svelte';
@@ -21,10 +21,13 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Badge, type BadgeVariant } from '$lib/components/ui/badge';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Mail, Send, MessageCircle, ExternalLink } from 'lucide-svelte';
+	import { Mail, Send, MessageCircle, ExternalLink, BellRing } from 'lucide-svelte';
+	import { push } from '$lib/stores/push.svelte';
+	import { deviceParts } from '$lib/push/platform';
 
 	const initialLoad = createResource(
 		async () => {
+			void push.loadForSettings();
 			const [catalogRes, bindingsRes] = await Promise.all([
 				listChannelCatalog({ throwOnError: true }),
 				listMyBindings({ throwOnError: true })
@@ -32,39 +35,46 @@
 			catalog = catalogRes.items;
 			bindings = bindingsRes.items;
 		},
-		{ immediate: true, onError: () => m.settings_notifications_load_failed() }
+		{ immediate: true, onError: () => m.settings_notifications_load_failed(), toast: true }
 	);
-
-	$effect(() => {
-		if (initialLoad.error) toast.error(initialLoad.error);
-	});
 
 	let catalog = $state<NotificationChannelCatalogEntry[]>([]);
 	let bindings = $state<NotificationBinding[]>([]);
 	let busyKind = $state<NotificationChannelKind | null>(null);
 	let enrollments = $state<Record<string, NotificationEnrollmentStartResponse>>({});
 
+	const pushHint = $derived(
+		!push.state.configured
+			? m.settings_push_notconfigured()
+			: push.current === 'unsupported'
+				? m.settings_push_unsupported()
+				: push.current === 'blocked'
+					? m.settings_push_blocked()
+					: push.current === 'ios-install'
+						? m.settings_push_ios_title()
+						: ''
+	);
+
 	const KIND_DISPLAY: Record<NotificationChannelKind, string> = {
 		email: 'Email',
 		telegram: 'Telegram',
-		max: 'MAX'
+		max: 'MAX',
+		push: m.notifications_channel_push_name()
 	};
 
 	const refreshLoad = createResource(async () => {
 		const res = await listMyBindings({ throwOnError: true });
 		bindings = res.items;
 		for (const b of res.items) {
-			if (b.status === 'active' && enrollments[b.kind]) {
+			if (b.status === NotificationChannelStatus.ACTIVE && enrollments[b.kind]) {
 				delete enrollments[b.kind];
 				enrollments = { ...enrollments };
 			}
 		}
 	});
 
-	// Silent poll while any binding is pending — { silent: true } skips the
-	// isLoading toggle so the UI stays stable.
 	$effect(() => {
-		const hasPending = bindings.some((b) => b.status === 'pending');
+		const hasPending = bindings.some((b) => b.status === NotificationChannelStatus.PENDING);
 		if (!hasPending) return;
 		const id = setInterval(() => {
 			void refreshLoad.run({ silent: true });
@@ -79,19 +89,17 @@
 	function effectiveStatus(kind: NotificationChannelKind): NotificationChannelStatus {
 		const binding = bindingFor(kind);
 		if (binding) return binding.status;
-		// Email is auto-provisioned to the account email — treat as active even
-		// without an explicit binding row (matches destinationFor's fallback).
-		if (kind === 'email') return 'active';
+		if (kind === NotificationChannelKind.EMAIL) return 'active';
 		return 'disabled';
 	}
 
 	function statusVariant(status: NotificationChannelStatus): BadgeVariant {
 		switch (status) {
-			case 'active':
+			case NotificationChannelStatus.ACTIVE:
 				return 'success';
-			case 'pending':
+			case NotificationChannelStatus.PENDING:
 				return 'warning';
-			case 'error':
+			case NotificationChannelStatus.ERROR:
 				return 'destructive';
 			default:
 				return 'secondary';
@@ -100,11 +108,11 @@
 
 	function statusLabel(status: NotificationChannelStatus): string {
 		switch (status) {
-			case 'active':
+			case NotificationChannelStatus.ACTIVE:
 				return m.settings_notifications_status_active();
-			case 'pending':
+			case NotificationChannelStatus.PENDING:
 				return m.settings_notifications_status_pending();
-			case 'error':
+			case NotificationChannelStatus.ERROR:
 				return m.settings_notifications_status_error();
 			default:
 				return m.settings_notifications_status_disabled();
@@ -112,10 +120,11 @@
 	}
 
 	function iconFor(kind: NotificationChannelKind) {
+		if (kind === NotificationChannelKind.PUSH) return BellRing;
 		switch (kind) {
-			case 'telegram':
+			case NotificationChannelKind.TELEGRAM:
 				return Send;
-			case 'max':
+			case NotificationChannelKind.MAX:
 				return MessageCircle;
 			default:
 				return Mail;
@@ -123,9 +132,10 @@
 	}
 
 	function destinationFor(entry: NotificationChannelCatalogEntry): string | null {
+		if (entry.enrollment === NotificationEnrollment.BROWSER) return null;
 		const b = bindingFor(entry.kind);
 		if (b?.destination) return b.destination;
-		if (entry.kind === 'email') {
+		if (entry.kind === NotificationChannelKind.EMAIL) {
 			return auth.state.user?.email ?? null;
 		}
 		return null;
@@ -212,7 +222,55 @@
 								{#if destination && !comingSoon}
 									<p class="text-muted-foreground truncate font-mono text-xs">{destination}</p>
 								{/if}
-								{#if !comingSoon && status === 'pending' && enrollment}
+								{#if entry.enrollment === NotificationEnrollment.BROWSER && pushHint}
+									<div class="bg-muted/50 mt-2 space-y-3 rounded-xl p-3">
+										{#if push.current === 'ios-install'}
+											<p class="text-xs font-medium">{m.settings_push_ios_title()}</p>
+											<ol class="text-muted-foreground list-decimal space-y-1.5 pl-4 text-xs">
+												<li>{m.settings_push_ios_step1()}</li>
+												<li>{m.settings_push_ios_step2()}</li>
+											</ol>
+										{:else}
+											<p class="text-muted-foreground text-xs">{pushHint}</p>
+										{/if}
+									</div>
+								{/if}
+								{#if entry.enrollment === NotificationEnrollment.BROWSER && push.state.devices.length > 0}
+									<ul class="mt-2 space-y-1.5">
+										{#each push.state.devices as device (device.id)}
+											{@const parts = deviceParts(device.user_agent)}
+											<li class="flex items-center justify-between gap-2 text-xs">
+												<span class="min-w-0">
+													<span class="block truncate">
+														{parts.browser && parts.platform
+															? m.settings_push_device_on({ browser: parts.browser, platform: parts.platform })
+															: (parts.browser ?? parts.platform ?? m.settings_push_device_unknown())}
+													</span>
+													<span class="text-muted-foreground block">
+														{#if device.endpoint === push.state.endpoint}
+															{m.settings_push_this_device()}
+														{:else if device.last_used_at}
+															{m.settings_push_device_lastused({ date: formatDateShort(device.last_used_at, true) })}
+														{:else}
+															{m.settings_push_device_added({ date: formatDateShort(device.created_at, true) })}
+														{/if}
+													</span>
+												</span>
+												{#if device.endpoint !== push.state.endpoint}
+													<Button
+														variant="ghost"
+														size="sm"
+														onclick={() => push.removeDevice(device.endpoint)}
+														disabled={push.state.busy}
+													>
+														{m.settings_push_remove_device()}
+													</Button>
+												{/if}
+											</li>
+										{/each}
+									</ul>
+								{/if}
+								{#if !comingSoon && status === NotificationChannelStatus.PENDING && enrollment}
 									<div class="bg-muted/50 mt-2 space-y-2 rounded-xl p-3">
 										<p class="text-xs">
 											{m.settings_notifications_pending_instructions({ kind: KIND_DISPLAY[entry.kind] })}
@@ -232,27 +290,42 @@
 						</div>
 
 						<div class="flex shrink-0 items-center gap-2 sm:self-center">
-							{#if comingSoon || entry.kind === 'email'}
-								<!-- Coming-soon channels: badge alone is the signal, no action.
-								     Email: auto-provisioned, no enroll/disable affordance. -->
-							{:else if status === 'active'}
-								<Button variant="outline" size="sm" onclick={() => handleDisable(entry.kind)} disabled={isBusy}>
-									{#if isBusy}
-										<Spinner size="sm" class="mr-2" />
+							{#if !comingSoon && entry.enrollment !== NotificationEnrollment.NONE}
+								{#if entry.enrollment === NotificationEnrollment.BROWSER}
+									{#if push.current === 'on'}
+										<Button variant="outline" size="sm" onclick={() => push.disableHere()} disabled={push.state.busy}>
+											{#if push.state.busy}<Spinner size="sm" class="mr-2" />{/if}
+											{m.settings_push_disable_here()}
+										</Button>
+									{:else if push.current === 'off'}
+										<Button size="sm" onclick={() => push.enable()} disabled={push.state.busy}>
+											{#if push.state.busy}<Spinner size="sm" class="mr-2" />{/if}
+											{m.settings_push_enable()}
+										</Button>
+									{:else if push.state.installPrompt}
+										<Button variant="outline" size="sm" onclick={() => push.install()}>
+											{m.settings_push_install()}
+										</Button>
 									{/if}
-									{m.settings_notifications_disable()}
-								</Button>
-							{:else if status === 'pending'}
-								<Button variant="outline" size="sm" onclick={() => handleDisable(entry.kind)} disabled={isBusy}>
-									{m.common_cancel()}
-								</Button>
-							{:else}
-								<Button size="sm" onclick={() => handleEnroll(entry.kind)} disabled={isBusy}>
-									{#if isBusy}
-										<Spinner size="sm" class="mr-2" />
-									{/if}
-									{m.settings_notifications_enroll()}
-								</Button>
+								{:else if status === NotificationChannelStatus.ACTIVE}
+									<Button variant="outline" size="sm" onclick={() => handleDisable(entry.kind)} disabled={isBusy}>
+										{#if isBusy}
+											<Spinner size="sm" class="mr-2" />
+										{/if}
+										{m.settings_notifications_disable()}
+									</Button>
+								{:else if status === NotificationChannelStatus.PENDING}
+									<Button variant="outline" size="sm" onclick={() => handleDisable(entry.kind)} disabled={isBusy}>
+										{m.common_cancel()}
+									</Button>
+								{:else}
+									<Button size="sm" onclick={() => handleEnroll(entry.kind)} disabled={isBusy}>
+										{#if isBusy}
+											<Spinner size="sm" class="mr-2" />
+										{/if}
+										{m.settings_notifications_enroll()}
+									</Button>
+								{/if}
 							{/if}
 						</div>
 					</div>

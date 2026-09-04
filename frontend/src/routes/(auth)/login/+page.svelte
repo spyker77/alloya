@@ -18,7 +18,6 @@
 	let email = $state('');
 	let password = $state('');
 
-	// Get invite code and session-expired flag from URL query parameters.
 	const inviteCode = $derived(page.url.searchParams.get('invite'));
 	const sessionExpired = $derived(page.url.searchParams.get('expired') === '1');
 
@@ -49,7 +48,7 @@
 <CardHeader class="space-y-1 pb-4 text-center">
 	<Logo variant="hero" href="/" />
 
-	<CardTitle class="text-foreground/90 text-xl font-semibold">{m.auth_welcomeback()}</CardTitle>
+	<CardTitle level={1} class="text-foreground/90 text-xl font-semibold">{m.auth_welcomeback()}</CardTitle>
 	<CardDescription class="text-muted-foreground">
 		{#if inviteCode}
 			{m.auth_loginwithinvite()}

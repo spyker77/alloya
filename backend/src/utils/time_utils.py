@@ -31,7 +31,6 @@ def local_day_end(day: date, tz: str) -> datetime:
 
 
 def from_iso(value: str) -> datetime:
-    # Parse ISO 8601 → aware datetime; naive inputs are interpreted as UTC.
     parsed = datetime.fromisoformat(value)
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
@@ -39,10 +38,6 @@ def from_iso(value: str) -> datetime:
 
 
 def parse_local_future_iso(value: str | None, tz: str) -> datetime | None:
-    # A human-named time (spoken by a caller / picked in the UI) where a NAIVE ISO means LOCAL `tz`, not UTC.
-    # Localize naive→tz, normalize→UTC, and return only if strictly in the future. Use ONLY at human-time ingest
-    # edges; from_iso keeps its naive→UTC default for genuine machine-UTC ISO. `tz` is explicit so a future
-    # per-workspace/per-caller timezone is a parameter change, not a rewrite.
     if not value:
         return None
     try:
@@ -56,14 +51,11 @@ def parse_local_future_iso(value: str | None, tz: str) -> datetime | None:
 
 
 def is_within_calling_hours(calling_hours: dict, tz: str) -> bool:
-    # Business hours are LOCAL — evaluate the window (and the weekday gate) on the caller's local clock, not UTC.
-    # `tz` is explicit so a future per-campaign/per-workspace timezone is a parameter change, not a rewrite.
     now = utcnow().astimezone(ZoneInfo(tz))
 
     if now.isoweekday() not in calling_hours["days"]:
         return False
 
-    # Stored as "HH:MM:SS" (pydantic time → JSON); take hour+minute and tolerate the optional seconds part.
     start_hour, start_minute = map(int, calling_hours["start"].split(":")[:2])
     end_hour, end_minute = map(int, calling_hours["end"].split(":")[:2])
 

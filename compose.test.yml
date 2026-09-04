@@ -108,6 +108,8 @@ services:
   fake-speechkit:
     <<: *backend
     profiles: ["e2e"]
+    environment:
+      FAKE_SPEECHKIT_CHUNKS: ${FAKE_SPEECHKIT_CHUNKS:-3} # 640-byte frames per synthesis
     command: ["python", "-m", "tests.e2e.fake_speechkit", "9103", "0.0.0.0"]
 
   fake-vendor:
@@ -169,6 +171,7 @@ services:
     environment:
       VAD_ENGINE: ${E2E_VAD_ENGINE:-server_vad}
       EOU_MODEL_PATH: ${E2E_EOU_MODEL_PATH:-/usr/local/share/alloya/smart-turn-v3.2.onnx}
+      FAKE_KNOWLEDGE_DIR: /app/output/fake-knowledge
       DOMAIN: app:8000
       SSL_CERT_FILE: /app/tests/e2e/stack/tls/trust.pem
       YANDEX_REALTIME_BASE_URL: ws://fake-yandex:9101
@@ -239,4 +242,5 @@ services:
       LIVEKIT_SIP_OUTBOUND_TRUNK_NAME: e2e-loopback
       E2E_SELECT: ${E2E_SELECT:-e2e and telephony}
       RECORD_LIVE_TAPE: ${RECORD_LIVE_TAPE:-}
+      FAKE_KNOWLEDGE_DIR: /app/output/fake-knowledge
     command: ["./scripts/start_e2e_tests.sh"]

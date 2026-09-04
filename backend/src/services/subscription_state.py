@@ -80,7 +80,6 @@ def note_unpaid_invoice(subscription: Subscription, grace: timedelta) -> None:
 
 
 def schedule_wire_invoice_retry(subscription: Subscription) -> bool:
-    # Legacy invoices may not have incremented dunning_attempts.
     attempt = max(1, subscription.dunning_attempts)
     if attempt >= len(RETRY_DELAYS_DAYS):
         return False

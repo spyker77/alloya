@@ -7,7 +7,14 @@
 	import { SortableTableHead, Table, TableBody, TableCell, TableHeader, TableRow } from '$lib/components/ui/table';
 	import { SkeletonTable } from '$lib/components/ui/skeleton';
 	import { CreditCard } from 'lucide-svelte';
-	import { formatCostMajor, formatDate, minorToMajor, toggleSort, type SortDirection } from '$lib/utils';
+	import {
+		applySortDirection,
+		formatCostMajor,
+		formatDate,
+		minorToMajor,
+		toggleSort,
+		type SortDirection
+	} from '$lib/utils';
 
 	interface Props {
 		recentPayments: PaymentResponse[];
@@ -57,7 +64,7 @@
 					comparison = paymentPurpose(a).localeCompare(paymentPurpose(b));
 					break;
 			}
-			return sortDirection === 'desc' ? -comparison : comparison;
+			return applySortDirection(comparison, sortDirection);
 		});
 	});
 </script>
@@ -71,7 +78,6 @@
 		{#if isLoading}
 			<SkeletonTable columns={4} />
 		{:else if sortedPayments.length > 0}
-			<!-- Mobile card view -->
 			<div class="grid grid-cols-1 gap-3 md:hidden">
 				{#each sortedPayments as payment (payment.id)}
 					<Card>
@@ -96,7 +102,6 @@
 					</Card>
 				{/each}
 			</div>
-			<!-- Desktop table view -->
 			<div class="hidden overflow-x-auto md:block">
 				<Table>
 					<TableHeader>

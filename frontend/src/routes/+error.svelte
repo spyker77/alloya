@@ -19,7 +19,7 @@
 		class="absolute inset-0 [mask-image:radial-gradient(ellipse_90%_85%_at_50%_50%,black_30%,transparent_92%)]"
 	/>
 
-	<div class="relative w-full max-w-md text-center">
+	<main id="main-content" class="relative w-full max-w-md text-center">
 		<div class="mb-6">
 			<span class="text-muted-foreground/30 text-8xl font-bold">{page.status}</span>
 		</div>
@@ -36,12 +36,6 @@
 			{/if}
 		</h1>
 
-		<!--
-			Never render ``page.error?.message`` verbatim: upstream FastAPI/Starlette
-			defaults ("Internal Error") are English and stack-trace leaks are a
-			security hazard. Any user-facing error text must go through a localized
-			description keyed by status code.
-		-->
 		<p class="text-muted-foreground mb-8">
 			{#if page.status === 404}
 				{m.errors_pagenotfounddesc()}
@@ -65,5 +59,5 @@
 				{m.common_home()}
 			</Button>
 		</div>
-	</div>
+	</main>
 </div>

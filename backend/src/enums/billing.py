@@ -10,8 +10,6 @@ TRIAL_PLAN_SLUG = "trial"
 
 
 class InvoiceStatusEnum(StrEnum):
-    # Invoices are generated atomically on renewal/plan-change, so no "draft" stage.
-    # VOIDED is reserved for refund/chargeback audit trails.
     FINALIZED = "finalized"
     VOIDED = "voided"
 
@@ -52,27 +50,24 @@ class PaymentInitiatorEnum(StrEnum):
 
 
 class LegalFormEnum(StrEnum):
-    # RU
-    RU_LLC = "ru_llc"  # ООО
-    RU_IP = "ru_ip"  # ИП — индивидуальный предприниматель
-    RU_JSC = "ru_jsc"  # АО / ПАО
-    RU_NONPROFIT = "ru_nonprofit"  # НКО, фонд, АНО
-    # BY — starting set; confirm the full taxonomy with legal before BY launch.
-    BY_LLC = "by_llc"  # ООО
-    BY_IP = "by_ip"  # ИП
-    BY_UNITARY = "by_unitary"  # УП / ЧУП — унитарное предприятие
-    # KZ — starting set; confirm the full taxonomy with legal before KZ launch.
-    KZ_LLP = "kz_llp"  # ТОО — товарищество с ограниченной ответственностью
-    KZ_IP = "kz_ip"  # ИП
-    KZ_JSC = "kz_jsc"  # АО
+    RU_LLC = "ru_llc"
+    RU_IP = "ru_ip"
+    RU_JSC = "ru_jsc"
+    RU_NONPROFIT = "ru_nonprofit"
+    BY_LLC = "by_llc"
+    BY_IP = "by_ip"
+    BY_UNITARY = "by_unitary"
+    KZ_LLP = "kz_llp"
+    KZ_IP = "kz_ip"
+    KZ_JSC = "kz_jsc"
 
 
 class TaxIdKindEnum(StrEnum):
-    INN_RU_ORG = "inn_ru_org"  # 10 digits — ООО / АО / НКО
-    INN_RU_IP = "inn_ru_ip"  # 12 digits
-    UNP_BY = "unp_by"  # 9 digits
-    BIN_KZ = "bin_kz"  # 12 digits
-    IIN_KZ = "iin_kz"  # 12 digits
+    INN_RU_ORG = "inn_ru_org"
+    INN_RU_IP = "inn_ru_ip"
+    UNP_BY = "unp_by"
+    BIN_KZ = "bin_kz"
+    IIN_KZ = "iin_kz"
 
 
 class LegalEntityProfileStatusEnum(StrEnum):

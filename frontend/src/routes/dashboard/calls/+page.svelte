@@ -8,7 +8,6 @@
 	import { onMount } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
 	import { activateOnKey } from '$lib/utils';
-	import { callCounterparty } from '$lib/utils/conversation';
 	import { page } from '$app/state';
 	import { cancelCall, hangupCall, listCalls, queueDialRequest } from '$lib/api/generated';
 	import type {
@@ -17,7 +16,7 @@
 		CallDirectionEnum,
 		SentimentEnum
 	} from '$lib/api/generated';
-	import { collectPaged } from '$lib/utils/paginate';
+	import { DEFAULT_PAGE_SIZE, buildListUrl, collectPaged } from '$lib/utils/paginate';
 	import { toast } from 'svelte-sonner';
 	import { LoadError } from '$lib/components/ui/load-error';
 	import { Button } from '$lib/components/ui/button';
@@ -59,7 +58,10 @@
 		Meh
 	} from 'lucide-svelte';
 	import {
+		applySortDirection,
 		blockedDestinationReason,
+		callCounterparty,
+		compareNullableNumbers,
 		downloadCsv,
 		formatCostMinor,
 		formatDate,
@@ -89,22 +91,19 @@
 	let hangingUpCallId = $state<string | null>(null);
 	let cancellingCallId = $state<string | null>(null);
 
-	let pageSize = $state(20);
+	let pageSize = $state(DEFAULT_PAGE_SIZE);
 
-	// Check if any call has actionable status (processing, scheduled, or queued)
 	const hasActionableCall = $derived(
 		calls?.some(
 			(c) => c.status === CallStatus.PROCESSING || c.status === CallStatus.SCHEDULED || c.status === CallStatus.QUEUED
 		) ?? false
 	);
 
-	// Filter state — initialized from URL params
 	let searchQuery = $state(page.url.searchParams.get('search') ?? '');
 	let statusFilter = $state<string>(page.url.searchParams.get('status') ?? 'all');
 	let directionFilter = $state<string>(page.url.searchParams.get('direction') ?? 'all');
 	let sentimentFilter = $state<string>(page.url.searchParams.get('sentiment') ?? 'all');
 
-	// Sorting state (client-side sort on current page)
 	type SortColumn = 'direction' | 'number' | 'assistant' | 'date' | 'duration' | 'cost' | 'status' | 'sentiment';
 	let sortColumn = $state<SortColumn>('date');
 	let sortDirection = $state<SortDirection>('desc');
@@ -117,12 +116,10 @@
 		sortDirection = result.direction;
 	}
 
-	// New call form
 	let toNumber = $state('');
 	let selectedAssistantId = $derived(data.assistants[0]?.id ?? '');
 	let phoneError = $state('');
 
-	// Check if any filter is active
 	const hasActiveFilters = $derived(
 		searchQuery !== '' || statusFilter !== 'all' || directionFilter !== 'all' || sentimentFilter !== 'all'
 	);
@@ -137,18 +134,7 @@
 	}
 
 	function updateUrl(targetPage: number) {
-		const url = new URL(page.url);
-		if (searchQuery) url.searchParams.set('search', searchQuery);
-		else url.searchParams.delete('search');
-		if (statusFilter !== 'all') url.searchParams.set('status', statusFilter);
-		else url.searchParams.delete('status');
-		if (directionFilter !== 'all') url.searchParams.set('direction', directionFilter);
-		else url.searchParams.delete('direction');
-		if (sentimentFilter !== 'all') url.searchParams.set('sentiment', sentimentFilter);
-		else url.searchParams.delete('sentiment');
-		url.searchParams.set('page', String(targetPage));
-		url.searchParams.set('page_size', String(pageSize));
-		return url.toString();
+		return buildListUrl(page.url, buildFilterParams(), targetPage, pageSize);
 	}
 
 	const list = createFilteredList({
@@ -179,7 +165,6 @@
 	const isRelevanceOrder = $derived(searchQuery !== '' && sortColumn === 'date' && sortDirection === 'desc');
 	const headerSortColumn = $derived<SortColumn | null>(isRelevanceOrder ? null : sortColumn);
 
-	// Sorted calls (client-side sort on server-filtered page)
 	const sortedCalls = $derived.by(() => {
 		const callsArr = calls ?? [];
 		if (isRelevanceOrder) return callsArr;
@@ -206,27 +191,14 @@
 				case 'date':
 					comparison = a.created_at.localeCompare(b.created_at);
 					break;
-				case 'duration': {
-					const aDur = a.duration ?? -Infinity;
-					const bDur = b.duration ?? -Infinity;
-					if (aDur === -Infinity && bDur !== -Infinity) return 1;
-					if (bDur === -Infinity && aDur !== -Infinity) return -1;
-					comparison = aDur - bDur;
-					break;
-				}
-				case 'cost': {
-					const aCost = a.billed_cost ?? -Infinity;
-					const bCost = b.billed_cost ?? -Infinity;
-					if (aCost === -Infinity && bCost !== -Infinity) return 1;
-					if (bCost === -Infinity && aCost !== -Infinity) return -1;
-					comparison = aCost - bCost;
-					break;
-				}
+				case 'duration':
+					return compareNullableNumbers(a.duration, b.duration, sortDirection);
+				case 'cost':
+					return compareNullableNumbers(a.billed_cost, b.billed_cost, sortDirection);
 				case 'status':
 					comparison = (STATUS_PRIORITY[a.status] || 99) - (STATUS_PRIORITY[b.status] || 99);
 					break;
 				case 'sentiment': {
-					// Order positive → neutral → negative; nulls last regardless of direction.
 					const rank = { positive: 0, neutral: 1, negative: 2 } as const;
 					const aRank = a.sentiment ? rank[a.sentiment] : Infinity;
 					const bRank = b.sentiment ? rank[b.sentiment] : Infinity;
@@ -237,7 +209,7 @@
 				}
 			}
 
-			return sortDirection === 'desc' ? -comparison : comparison;
+			return applySortDirection(comparison, sortDirection);
 		});
 	});
 
@@ -276,13 +248,10 @@
 			onError: (err) => {
 				if (err instanceof Error && err.name === 'AbortError') return '';
 				return err instanceof Error ? err.message : '';
-			}
+			},
+			toast: true
 		}
 	);
-
-	$effect(() => {
-		if (exportAction.error) toast.error(exportAction.error);
-	});
 
 	function exportToCsv() {
 		void exportAction.run();
@@ -307,12 +276,8 @@
 			toast.success(m.toasts_callinitiated());
 			await goto(`/dashboard/calls/${newCall.call_id}`);
 		},
-		{ onError: (err) => getErrorMessage(err, m.errors_failedtoinitiatecall()) }
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtoinitiatecall()), toast: true }
 	);
-
-	$effect(() => {
-		if (dialAction.error) toast.error(dialAction.error);
-	});
 
 	async function handleNewCall(e: SubmitEvent) {
 		e.preventDefault();
@@ -336,7 +301,7 @@
 		try {
 			await hangupCall({ path: { call_id: callId }, throwOnError: true });
 			toast.success(m.toasts_callhungup());
-			await list.reload(); // backend already updated the row — re-read the page through the same loader
+			await list.reload();
 		} catch (err) {
 			toast.error(getErrorMessage(err, m.errors_failedtohangup()));
 		} finally {
@@ -350,7 +315,7 @@
 		try {
 			await cancelCall({ path: { call_id: callId }, throwOnError: true });
 			toast.success(m.toasts_callcancelled());
-			await list.reload(); // backend already updated the row — re-read the page through the same loader
+			await list.reload();
 		} catch (err) {
 			toast.error(getErrorMessage(err, m.errors_failedtocancelcall()));
 		} finally {
@@ -431,7 +396,6 @@
 	{/if}
 
 	{#if hasCalls}
-		<!-- Stats Cards -->
 		<div class="grid gap-4 @xl:grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-5">
 			<StatCard title={m.dashboard_totalcalls()} icon={Phone}>
 				{#snippet value()}{summary?.total_calls ?? 0}{/snippet}
@@ -461,7 +425,6 @@
 	{/if}
 
 	{#if hasCalls}
-		<!-- Filters -->
 		<FilterBar
 			bind:searchValue={searchQuery}
 			searchPlaceholder={m.calls_filters_searchplaceholder()}
@@ -549,9 +512,7 @@
 						onClear={clearFilters}
 					/>
 				{:else}
-					<!-- Mobile card view -->
 					<div class="md:hidden">
-						<!-- Mobile sort selector -->
 						<MobileSortSelector
 							options={[
 								...(searchQuery
@@ -659,7 +620,6 @@
 						</div>
 					</div>
 
-					<!-- Desktop table view -->
 					<Card class="hidden md:block">
 						<div class="overflow-x-auto">
 							<Table>
@@ -851,7 +811,6 @@
 						</div>
 					</Card>
 
-					<!-- Pagination Controls -->
 					<div class="mt-6">
 						<Pagination
 							{currentPage}

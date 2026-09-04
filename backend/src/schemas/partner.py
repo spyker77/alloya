@@ -2,26 +2,26 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
-from src.enums.partner import PartnerTierEnum
+from src.enums.partner import PartnerStatementStatusEnum, PartnerTierEnum
 
 
 class PartnerCustomer(BaseModel):
-    label: str  # stable pseudonym ("Клиент A1B2C3") — real workspace names are never exposed to partners
-    month_spend: int  # minor units (kopecks)
-    share: float  # base tier share applied (the §4.5 bonus is partner-level, see PartnerAccrued.bonus_expires_at)
-    commission: int  # minor units
+    label: str
+    month_spend: int
+    share: float
+    commission: int
 
 
 class PartnerAccrued(BaseModel):
     currency: str
     tier: PartnerTierEnum
     base_share: float
-    active_mrr: int  # minor units
-    next_threshold: int | None  # minor units; None at the top tier
-    retain_threshold: int | None  # minor units
+    active_mrr: int
+    next_threshold: int | None
+    retain_threshold: int | None
     protected_until: datetime | None
-    gross_commission: int  # minor units
-    bonus_expires_at: datetime | None  # §4.5 partner-level starter-bonus window end, when active
+    gross_commission: int
+    bonus_expires_at: datetime | None
     customers: list[PartnerCustomer]
 
 
@@ -29,21 +29,21 @@ class PartnerStatementOut(BaseModel):
     period_start: datetime
     currency: str
     tier: PartnerTierEnum
-    gross_commission: int  # minor units
-    carry_in_minor: int  # negative balance brought forward from earlier periods
-    payable_minor: int  # what we actually owe this period after the carry
-    status: str
+    gross_commission: int
+    carry_in_minor: int
+    payable_minor: int
+    status: PartnerStatementStatusEnum
     paid_at: datetime | None
     paid_amount: int | None
-    customers: list[PartnerCustomer]  # the frozen line items — what each customer paid and earned
+    customers: list[PartnerCustomer]
 
 
 class PartnerStatsResponse(BaseModel):
     referral_code: str
-    accrued: list[PartnerAccrued]  # per currency
+    accrued: list[PartnerAccrued]
     statements: list[PartnerStatementOut]
 
 
 class MarkStatementPaidRequest(BaseModel):
-    paid_amount: int = Field(gt=0)  # minor units
+    paid_amount: int = Field(gt=0)
     payout_reference: str | None = None

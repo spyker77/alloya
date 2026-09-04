@@ -163,6 +163,48 @@ async def test_list_assistant_guidelines_is_a_newest_first_audit_trail(
     assert item["source_call_id"] == str(source_call.id)
     assert datetime.fromisoformat(item["created_at"].replace("Z", "+00:00")) == newer.created_at
     assert item["updated_at"]
+    assert body["counts"] == {"active": 1, "reverted": 1}
+
+
+async def test_list_assistant_guidelines_filters_by_status_but_counts_the_whole_journal(
+    test_client,
+    auth_headers,
+    create_assistant,
+    test_user,
+    db_session,
+):
+    assistant = await create_assistant()
+    statuses = [
+        AssistantGuidelineStatusEnum.ACTIVE,
+        AssistantGuidelineStatusEnum.ACTIVE,
+        AssistantGuidelineStatusEnum.REVERTED,
+        AssistantGuidelineStatusEnum.REVERTED,
+    ]
+    db_session.add_all(
+        AssistantGuideline(
+            workspace_id=test_user.workspace_id,
+            assistant_id=assistant.id,
+            source_call_id=None,
+            guideline=f"Правило {index}.",
+            reason="Проверка фильтра.",
+            transcript_excerpt="Собеседник: Проверка.",
+            status=guideline_status,
+            created_at=datetime(2026, 8, 1 + index, tzinfo=UTC),
+        )
+        for index, guideline_status in enumerate(statuses)
+    )
+    await db_session.commit()
+
+    response = await test_client.get(
+        f"/assistants/{assistant.id}/guidelines?status=reverted",
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["status"] for item in body["items"]] == ["reverted", "reverted"]
+    assert body["total"] == 2
+    assert body["counts"] == {"active": 2, "reverted": 2}
 
 
 async def test_get_assistant(test_client, auth_headers, create_assistant):

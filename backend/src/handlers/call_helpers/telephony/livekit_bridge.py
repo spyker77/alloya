@@ -23,7 +23,7 @@ from src.utils.webhook_signing import SIGNATURE_HEADER, TIMESTAMP_HEADER, comput
 logger = logging.getLogger(__name__)
 
 
-SAMPLE_RATE = 8000  # mulaw 8k — call.py's media-stream contract and the SIP G.711 source
+SAMPLE_RATE = 8000
 REJECTION_LINE = "К сожалению, сейчас не можем принять звонок. Пожалуйста, перезвоните позже."
 REJECTION_ASSET = str(Path(__file__).parent / "assets" / "rejection_line_8k.pcm")
 
@@ -37,9 +37,9 @@ def rejection_pcm() -> bytes | None:
         return None
 
 
-FRAME_MS = 20  # 160-sample frames; matches the provider's 20ms chunk so call.py's timestamp math holds
-SIP_WAIT_TIMEOUT = 30.0  # free the room if no SIP caller joins (failed/abandoned call)
-WS_OPEN_TIMEOUT = 10.0  # explicit bound on the media-stream WS handshake (was the websockets 10s default)
+FRAME_MS = 20
+SIP_WAIT_TIMEOUT = 30.0
+WS_OPEN_TIMEOUT = 10.0
 WS_CLOSE_CALLER_LEFT = 1000
 WS_CLOSE_MEDIA_LOST = 4001
 
@@ -52,7 +52,7 @@ ATTR_CALLER = "sip.phoneNumber"
 ATTR_CALLED = "sip.trunkPhoneNumber"
 ATTR_CALL_ID = "sip.callID"
 
-DTMF_CODES = {**{str(d): d for d in range(10)}, "*": 10, "#": 11}  # RFC 4733 event codes
+DTMF_CODES = {**{str(d): d for d in range(10)}, "*": 10, "#": 11}
 DTMF_INTERTONE_GAP_S = 0.25
 
 TRACK_CALLER = "caller"
@@ -174,9 +174,9 @@ async def run_bridge(
         if track.kind != rtc.TrackKind.KIND_AUDIO:
             return
         if not caller_track.done():
-            caller_track.set_result(track)  # first audio in the room is the caller; nobody else is here yet
+            caller_track.set_result(track)
         elif sip_identity and participant.identity != sip_identity and not operator_track.done():
-            operator_track.set_result(track)  # a transfer brought a human in — record their side too
+            operator_track.set_result(track)
 
     @room.on("participant_connected")
     def _on_participant(participant):
@@ -193,7 +193,7 @@ async def run_bridge(
                 p for p in room.remote_participants.values() if p.identity not in (sip_identity, participant.identity)
             ]
             if not still_here:
-                clean_end = True  # the last operator hung up; the AI is gone, so nobody is left to talk to
+                clean_end = True
                 conversation_over.set()
             return
         if _is_sip_participant(participant):
@@ -202,14 +202,12 @@ async def run_bridge(
 
     @room.on("disconnected")
     def _on_room_disconnected(reason):
-        # INFO, not WARNING: our own delete_room lands here too (reported CLIENT_INITIATED, so the
-        # reason cannot tell them apart). call.py owns the one WARNING for a genuine media loss.
         logger.info(f"bridge left room '{room_name}' ({rtc.DisconnectReason.Name(reason)})")
         conversation_over.set()
 
     @room.on("sip_dtmf_received")
     def _on_dtmf(d):
-        if d.digit:  # IVR keypress -> call.py's dtmf_handler (booking codes, menu navigation)
+        if d.digit:
             dtmf.put_nowait(d.digit)
 
     async def release_stranded_caller() -> None:
@@ -235,7 +233,6 @@ async def run_bridge(
         )
         logger.info(f"bridge joined room '{room_name}' - waiting for the SIP caller")
 
-        # The SIP participant may already be present on connect; otherwise wait (bounded).
         sip = next((p for p in room.remote_participants.values() if _is_sip_participant(p)), None)
         if sip is None:
             try:
@@ -243,7 +240,7 @@ async def run_bridge(
             except TimeoutError:
                 logger.warning(f"no SIP caller joined '{room_name}' within {SIP_WAIT_TIMEOUT}s; tearing down")
                 return
-        sip_identity = sip.identity  # pin the ORIGINAL caller; a transferred operator joins as another SIP peer
+        sip_identity = sip.identity
         caller = sip.attributes.get(ATTR_CALLER, "")
         called = sip.attributes.get(ATTR_CALLED, "")
         logger.info(f"SIP call {sip.attributes.get(ATTR_CALL_ID, '')} caller={caller} called={called} - creating call")
@@ -256,7 +253,6 @@ async def run_bridge(
                     session_id=room_name,
                 )
             except httpx2.HTTPStatusError as e:
-                # 503 (no capacity) / 422 (rejected) — tell the caller, then release cleanly, don't crash.
                 logger.warning(f"inbound webhook rejected '{room_name}' ({e.response.status_code}); tearing down")
                 pcm = rejection_pcm()
                 if pcm is not None:
@@ -328,7 +324,7 @@ async def run_bridge(
                         pcm = decode_media_from_ws(msg)
                         if pcm is not None:
                             playout.put_nowait(pcm)
-                    case "clear":  # barge-in: drop queued audio and its not-yet-echoed marks
+                    case "clear":
                         while not playout.empty():
                             playout.get_nowait()
                         source.clear_queue()
@@ -355,7 +351,7 @@ async def run_bridge(
                     continue
                 await source.capture_frame(rtc.AudioFrame(item, SAMPLE_RATE, 1, len(item) // 2))
 
-        async def echo_marks() -> None:  # echo each mark once its audio has played out
+        async def echo_marks() -> None:
             while True:
                 name = await marks.get()
                 await source.wait_for_playout()
@@ -387,11 +383,10 @@ async def run_bridge(
         hangup = asyncio.create_task(conversation_over.wait())
         try:
             done, _ = await asyncio.wait({*workers, hangup}, return_when=asyncio.FIRST_COMPLETED)
-            for t in done:  # a worker finishing first because it CRASHED must surface, not look like a hangup
+            for t in done:
                 if t is not hangup and (exc := t.exception()) is not None:
                     logger.warning(f"bridge worker crashed in '{room_name}'", exc_info=exc)
         finally:
-            # Media seconds far below wall seconds means the FFI stream went quiet without an EOS.
             wall = time.monotonic() - started_at
             logger.info(
                 f"bridge '{room_name}' forwarded {caller_frames} caller frames "

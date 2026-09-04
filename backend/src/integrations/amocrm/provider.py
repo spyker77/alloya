@@ -99,7 +99,6 @@ async def _run_create_lead(client: AmocrmClient, args: dict[str, Any]) -> Integr
     if contact_id is None and (not name or not phone):
         raise IntegrationConfigError("name and phone are required to create a lead for a new contact")
 
-    # A caller we already looked up is LINKED by id; only an unknown caller gets a new inline contact model.
     if contact_id is None:
         contact: dict[str, Any] = {"first_name": name, "custom_fields_values": [_phone_custom_field(phone)]}
     else:

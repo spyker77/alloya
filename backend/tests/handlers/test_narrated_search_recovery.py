@@ -51,7 +51,7 @@ def _handler(store_id: str | None = STORE_ID):
     handler = make_web_handler()
     handler.provider_ws = AsyncMock()
     handler.provider_ws.state.name = "OPEN"
-    handler._cp_synthesize_reengagement = AsyncMock(return_value=b"\x00\x00")
+    handler._cp_synthesize_line = AsyncMock(return_value=b"\x00\x00")
     handler._cp_play_prepared_reengagement = AsyncMock(return_value=True)
     with (
         patch.object(type(handler), "_cp_vector_store_id", property(lambda self: store_id)),

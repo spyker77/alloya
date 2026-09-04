@@ -207,7 +207,7 @@ describe('AudioListenStore', () => {
 		expect(sock.onmessage).toBeNull();
 		expect(sock.onerror).toBeNull();
 		expect(sock.onclose).toBeNull();
-		expect(sock.close).toHaveBeenCalledWith(1000);
+		expect(sock.close).toHaveBeenCalledWith(1000, expect.any(String));
 		expect(store.status).toBe('disconnected');
 	});
 

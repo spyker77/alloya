@@ -4,7 +4,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.enums.billing import TRIAL_PLAN_SLUG
+from src.enums.billing import TRIAL_PLAN_SLUG, BillingIntervalEnum
 from src.enums.common import CurrencyEnum
 from src.infrastructure.db import db_context
 from src.models.billing import BillingPlan
@@ -16,16 +16,15 @@ class PlanSpec:
     name: str
     tier: str
     description: str
-    monthly_price: int  # kopecks
+    monthly_price: int
     yearly_price: int
     currency: CurrencyEnum
     included_minutes: int
-    price_per_extra_minute: int  # kopecks
+    price_per_extra_minute: int
     is_active: bool
     sort_order: int
 
 
-# Trial is hidden (is_active=false) and minute-bounded.
 PLAN_CATALOG: tuple[PlanSpec, ...] = (
     PlanSpec(
         slug=TRIAL_PLAN_SLUG,
@@ -137,3 +136,20 @@ async def _reconcile(db: AsyncSession) -> None:
 async def reconcile_plan_catalog() -> None:
     async with db_context() as db:
         await _reconcile(db)
+
+
+PLAN_NAME_RU: dict[str, str] = {
+    "sprout": "Росток",
+    "tree": "Дерево",
+    "oasis": "Оазис",
+}
+
+
+BILLING_INTERVAL_RU: dict[BillingIntervalEnum, str] = {
+    BillingIntervalEnum.MONTHLY: "месяц",
+    BillingIntervalEnum.YEARLY: "год",
+}
+
+
+def plan_display_name(plan: BillingPlan) -> str:
+    return PLAN_NAME_RU.get(plan.tier, plan.name)

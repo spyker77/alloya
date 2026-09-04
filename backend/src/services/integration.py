@@ -31,7 +31,6 @@ logger = logging.getLogger(__name__)
 class IntegrationService:
     def __init__(self, db: AsyncSession, crypto: IntegrationCrypto | None = None) -> None:
         self.db = db
-        # Lazy-resolve singleton so import-time has no key dependency; tests can inject crypto.
         self._crypto_override = crypto
 
     @property
@@ -78,7 +77,6 @@ class IntegrationService:
 
         ciphertext, version = self.crypto.encrypt(credentials)
 
-        # ON CONFLICT DO NOTHING avoids the ERROR-log noise of catching IntegrityError.
         stmt = (
             pg_insert(IntegrationConnection)
             .values(
@@ -102,7 +100,6 @@ class IntegrationService:
         result = await self.db.execute(stmt)
         new_id = result.scalar_one_or_none()
         if new_id is None:
-            # Constraint hit — customer is connecting the same external account twice.
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Интеграция уже подключена",
@@ -128,7 +125,6 @@ class IntegrationService:
         if credentials is not None:
             spec = self._require_spec(connection.provider)
             connect_result = await self._probe(spec, credentials)
-            # Refuse silent account swaps so the uniqueness constraint stays sane.
             if connect_result.external_account_id != connection.external_account_id:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -196,7 +192,6 @@ class IntegrationService:
         ciphertext, version = self.crypto.encrypt(install.credentials)
         display_name = install.external_account_name or f"{provider.value}:{install.external_account_id}"
 
-        # Reinstall = upsert (refresh creds in place, no 409).
         stmt = (
             pg_insert(IntegrationConnection)
             .values(
@@ -228,7 +223,6 @@ class IntegrationService:
         result = await self.db.execute(stmt)
         new_id = result.scalar_one()
         await self.db.commit()
-        # populate_existing bypasses the identity-map cache for reinstalls.
         connection = (
             await self.db.execute(
                 select(IntegrationConnection)

@@ -18,7 +18,7 @@ class RoleConfig:
     icon: str
     use_case: str
     default_prompt: str
-    default_first_message: str | None  # None means user speaks first
+    default_first_message: str | None
     default_first_message_mode: FirstMessageModeEnum
     default_voice: VoiceEnum
     default_amplua: YandexAmpluaEnum
@@ -86,7 +86,6 @@ ROLE_DESCRIPTIONS: dict[AgentRoleEnum, dict[str, str]] = {
 }
 
 
-# User-editable part only — voice rules and capability declarations are prepended at call time.
 ROLE_DEFAULT_PROMPTS: dict[AgentRoleEnum, dict[str, str]] = {
     AgentRoleEnum.CUSTOM: {
         "system_prompt": """## Роль: Универсальный ассистент
@@ -544,7 +543,7 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_prompt=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.QUALIFICATION_AGENT]["system_prompt"],
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.QUALIFICATION_AGENT]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
-        default_voice=YandexVoiceEnum.DASHA,  # energetic; supports `good`
+        default_voice=YandexVoiceEnum.DASHA,
         default_amplua=YandexAmpluaEnum.GOOD,
         default_enabled_builtin_tools=[],
     ),
@@ -570,7 +569,7 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_prompt=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.SALES_AGENT]["system_prompt"],
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.SALES_AGENT]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
-        default_voice=YandexVoiceEnum.DASHA,  # energetic; supports `good` for upbeat pitch
+        default_voice=YandexVoiceEnum.DASHA,
         default_amplua=YandexAmpluaEnum.GOOD,
         default_enabled_builtin_tools=[],
     ),
@@ -596,7 +595,7 @@ ROLE_CONFIGS: dict[AgentRoleEnum, RoleConfig] = {
         default_prompt=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.SUPPORT_AGENT]["system_prompt"],
         default_first_message=ROLE_DEFAULT_PROMPTS[AgentRoleEnum.SUPPORT_AGENT]["first_message"],
         default_first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
-        default_voice=YandexVoiceEnum.MARINA,  # calm, reassuring; friendly delivery
+        default_voice=YandexVoiceEnum.MARINA,
         default_amplua=YandexAmpluaEnum.FRIENDLY,
         default_enabled_builtin_tools=[],
     ),

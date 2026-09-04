@@ -35,9 +35,6 @@
 
 	let { class: className, variant = 'info', icon: Icon, id, children }: Props = $props();
 
-	// Icon color follows the variant's foreground — error/success use their own
-	// text color, info/warning tint the icon to the semantic hue so the alert
-	// reads at a glance even when the text is left at default foreground.
 	const iconClass = $derived.by(() => {
 		switch (variant) {
 			case 'success':

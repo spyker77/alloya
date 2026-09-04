@@ -18,7 +18,6 @@ FX_REDIS_KEY = "fx:usd_rub"
 FX_STALE_AFTER = timedelta(hours=48)
 FX_RESPONSE_MAX_BYTES = 64 * 1024
 
-# Refuse to store obviously broken parses — a wrong FX rate silently corrupts all COGS records.
 RATE_SANITY_RANGE = (20.0, 1000.0)
 
 

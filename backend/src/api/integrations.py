@@ -2,7 +2,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request, status
 
-from src.dependencies import IntegrationSvc, WorkspaceAdmin, WorkspaceMember
+from src.dependencies import IntegrationSvc, WorkspaceAdmin, WorkspaceViewer
 from src.enums.integration import IntegrationProviderEnum
 from src.integrations import registry
 from src.schemas.integration import (
@@ -54,13 +54,13 @@ def _serialize_provider_spec(spec) -> IntegrationProviderSchema:
 
 
 @router.get("/providers")
-async def list_providers(_ws: WorkspaceMember) -> IntegrationProviderListResponse:
+async def list_providers(_ws: WorkspaceViewer) -> IntegrationProviderListResponse:
     """Возвращает каталог поддерживаемых провайдеров интеграций (Bitrix24, amoCRM, RetailCRM и т.д.) со схемами их параметров."""
     return IntegrationProviderListResponse(items=[_serialize_provider_spec(spec) for spec in registry.all_providers()])
 
 
 @router.get("/connections")
-async def list_connections(ws: WorkspaceMember, service: IntegrationSvc) -> IntegrationConnectionListResponse:
+async def list_connections(ws: WorkspaceViewer, service: IntegrationSvc) -> IntegrationConnectionListResponse:
     """Возвращает подключения рабочего пространства к внешним сервисам. Секреты в ответ не включаются."""
     items = await service.list_connections(ws.workspace_id)
     return IntegrationConnectionListResponse(items=items)
@@ -120,7 +120,6 @@ async def marketplace_install_callback(
     user_data_sign: str | None = None,
 ) -> IntegrationConnectionResponse:
     """Завершает установку из маркетплейса внешнего сервиса: создаёт или обновляет подключение."""
-    # Named params are for OpenAPI typing only; installer reads raw query_params (HMAC over full payload).
     _ = salon_id, user_data, user_data_sign
     return await service.install_from_marketplace(
         workspace_id=ws.workspace_id,

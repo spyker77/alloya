@@ -6,7 +6,6 @@ async def generate_clone_name(
     check_exists: Callable[[str], Awaitable[bool]],
     max_length: int,
 ) -> str:
-    # Returns "<name> (clone N)" with N ≤ 100. Raises ValueError if no unique name found.
     max_suffix_len = len(" (clone 100)")
     truncated = base_name[: max_length - max_suffix_len]
 

@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { cn } from '$lib/utils';
 
-	// Three bars bouncing like a live audio meter — the "this voice is speaking now" indicator.
 	let { class: className }: { class?: string } = $props();
 </script>
 

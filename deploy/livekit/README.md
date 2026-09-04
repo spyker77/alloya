@@ -69,11 +69,15 @@ cluster's `livekit.apiUrl` (`ws://<vpc-ip>:7880`).
 rebuild restores everything from code with no manual steps. The backend resolves the **outbound trunk by
 name** (`exolve-outbound`), so its id may change freely on re-provision — nothing to pin in `values-prod`.
 
-`provision.sh` reconciles three static objects: a **catch-all inbound trunk** (`numbers: []`, Exolve
-`.101` only — the VM accepts any DID and the backend resolves the workspace by the called number), the
-**outbound trunk** (`exolve-outbound` → `80.75.130.99`), and an **individual dispatch rule** (one room per
-call under `alloya-call_…`). Run it standalone with `ssh root@78.40.219.7 'cd /apps/livekit && bash provision.sh'`.
-The script replaces a stale dispatch binding/prefix; trunk content changes still require deliberate replacement.
+`provision.sh` reconciles two static objects: a **catch-all inbound trunk** (`numbers: []`, Exolve
+`.101` only — the VM accepts any DID and the backend resolves the workspace by the called number) and the
+**outbound trunk** (`exolve-outbound` → `80.75.130.99`). Run it standalone with `ssh root@78.40.219.7 'cd /apps/livekit && bash provision.sh'`.
+The **individual dispatch rule** (`exolve-inbound-dispatch`, one room per call under `alloya-call_…`) is owned by
+the dispatcher, which reconciles it against the current trunk id and prefix at every start and hourly
+(`reconcile_platform_dispatch_rule_task`); trunk content changes still require deliberate replacement, and a
+replacement mints a new trunk id — so after replacing a trunk, roll the dispatcher from the cluster side
+(`kubectl -n alloya-prod rollout restart deploy/alloya-livekit-dispatcher`) instead of waiting up to an hour
+for the sweep, or inbound calls ring unanswered until then.
 
 ## Verify
 

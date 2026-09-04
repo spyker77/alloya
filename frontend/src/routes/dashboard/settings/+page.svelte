@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as mShared from '$lib/i18n/messages-shared';
+	import { WorkspaceRole } from '$lib/constants';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 
@@ -31,7 +32,6 @@
 
 	let { data } = $props();
 
-	// Tab state — persisted via URL query parameter so it survives language switches
 	type Tab = 'account' | 'team' | 'billing' | 'apikeys' | 'compliance' | 'notifications' | 'partner';
 	const VALID_TABS: Tab[] = ['account', 'notifications', 'team', 'partner', 'billing', 'apikeys', 'compliance'];
 
@@ -67,7 +67,7 @@
 	$effect(() => {
 		const param = page.url.searchParams.get('tab');
 		const target: Tab = param && VALID_TABS.includes(param as Tab) ? (param as Tab) : 'account';
-		if (target !== activeTab) activeTab = target; // follow external nav (e.g. a "top up" link from a dialog)
+		if (target !== activeTab) activeTab = target;
 	});
 
 	function switchTab(tab: Tab) {
@@ -108,7 +108,6 @@
 		pendingTab = null;
 	}
 
-	// User state
 	let currentUser = $state<{
 		id: string;
 		email: string;
@@ -116,7 +115,6 @@
 	} | null>(null);
 	let error = $state('');
 
-	// Workspace state — initialized from load function
 	let workspace = $state<WorkspaceType | null>(null);
 	let workspaceName = $state('');
 	$effect.pre(() => {
@@ -124,9 +122,10 @@
 		workspaceName = data.workspace.name;
 	});
 
-	// Permission checks
-	const isOwner = $derived(currentUser?.workspace_role === 'owner');
-	const isAdmin = $derived(currentUser?.workspace_role === 'owner' || currentUser?.workspace_role === 'admin');
+	const isOwner = $derived(currentUser?.workspace_role === WorkspaceRole.OWNER);
+	const isAdmin = $derived(
+		currentUser?.workspace_role === WorkspaceRole.OWNER || currentUser?.workspace_role === WorkspaceRole.ADMIN
+	);
 
 	$effect(() => {
 		const user = auth.state.user;
@@ -153,8 +152,6 @@
 		{/snippet}
 	</PageHeader>
 
-	<!-- Tabs: personal first (member-visible), then admin tabs by revisit frequency; compliance last.
-	     The mobile tab bar scrolls horizontally — frequent tabs must sit before the fold. -->
 	<TabNavigation
 		tabs={[
 			{ id: 'account', label: m.settings_account(), icon: User },

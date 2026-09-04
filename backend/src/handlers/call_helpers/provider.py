@@ -45,7 +45,7 @@ def recoverable_error_should_reprompt(error: Any) -> bool:
 
 def _is_transient_connect_error(e: Exception) -> bool:
     if isinstance(e, TimeoutError):
-        return False  # a full OPEN_TIMEOUT stall is not a blip — fail fast, the carrier leg is live and billing
+        return False
     if isinstance(e, websockets.exceptions.InvalidStatus):
         return e.response.status_code == 429 or e.response.status_code >= 500
     return isinstance(e, OSError)
@@ -61,7 +61,7 @@ async def connect_realtime_ws(ws_url: str, ws_headers: dict) -> ClientConnection
                 ping_interval=REALTIME_WS.PING_INTERVAL,
                 ping_timeout=REALTIME_WS.PING_TIMEOUT,
                 close_timeout=REALTIME_WS.CLOSE_TIMEOUT,
-                max_size=None,  # realtime audio frames can exceed the 1 MB default → 1009 kills the session
+                max_size=None,
             )
         except Exception as e:
             if attempt == REALTIME_WS.CONNECT_ATTEMPTS or not _is_transient_connect_error(e):

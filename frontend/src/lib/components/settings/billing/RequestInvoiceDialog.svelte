@@ -27,8 +27,6 @@
 		billingInterval = 'monthly';
 	}
 
-	// onOpenChange only fires for the Dialog's own close paths (X / Esc / overlay),
-	// not for programmatic `open = false` — so cancel/submit reset here.
 	function close() {
 		resetState();
 		open = false;

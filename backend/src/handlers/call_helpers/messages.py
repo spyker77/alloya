@@ -17,9 +17,6 @@ class MessageInput:
 
 
 def is_meaningful_transcript(text: str) -> bool:
-    # Yandex STT emits truthy junk for non-speech sounds (' ', '…', 'м'); committing it pollutes the transcript,
-    # burns a control-plane run and can flip the END-confirm gate. Any digit is real (STT normalizes «пять» → '5');
-    # otherwise a real turn carries at least two letters.
     return any(c.isdigit() for c in text) or sum(c.isalpha() for c in text) >= 2
 
 
@@ -76,6 +73,15 @@ def caller_turn_placement(last_msg, content: str) -> TurnPlacementEnum:
     if revises_last_caller(last_msg, content):
         return TurnPlacementEnum.OPEN_TURN
     return TurnPlacementEnum.NEW_TURN
+
+
+def caller_transcript_delta(messages: "list", content: str) -> str:
+    if not messages or messages[-1].speaker is SpeakerEnum.CALLER:
+        return content
+    last_caller = next((m for m in reversed(messages) if m.speaker is SpeakerEnum.CALLER), None)
+    if last_caller is None or not content.startswith(last_caller.content):
+        return content
+    return content[len(last_caller.content) :].strip()
 
 
 def duplicates_last_caller(last_msg, content: str) -> bool:

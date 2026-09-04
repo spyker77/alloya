@@ -1590,7 +1590,7 @@ export const website_verticals_nedvizhimost_usecases_uc4_f1 = (): string =>
 	'Автоматические повторные звонки по расписанию';
 export const website_verticals_nedvizhimost_usecases_uc4_f2 = (): string =>
 	'Информирование об акциях и спецпредложениях';
-export const website_verticals_nedvizhimost_usecases_uc4_f3 = (): string => 'Резюме и тональность каждого разговора';
+export const website_verticals_nedvizhimost_usecases_uc4_f3 = (): string => 'Резюме и настроение каждого разговора';
 export const website_verticals_nedvizhimost_usecases_uc4_label = (): string => 'Дожим и повторные звонки';
 export const website_verticals_nedvizhimost_usecases_uc4_title = (): string =>
 	'Продвигайте сделки — не упуская ни одного клиента.';
@@ -1830,7 +1830,7 @@ export const website_mcp_tool_calls_desc = (): string =>
 	'Список последних звонков с фильтрами по статусу и направлению.';
 export const website_mcp_tool_call_title = (): string => 'Детали звонка';
 export const website_mcp_tool_call_desc = (): string =>
-	'Статус, длительность, резюме, итог и тональность по одному звонку.';
+	'Статус, длительность, резюме, итог и настроение по одному звонку.';
 export const website_mcp_tool_transcript_title = (): string => 'Расшифровка';
 export const website_mcp_tool_transcript_desc = (): string =>
 	'Полная расшифровка разговора по репликам — собеседник и ассистент.';
@@ -1873,18 +1873,15 @@ export const website_mcp_faq_q5 = (): string => 'Сколько это стои�
 export const website_mcp_faq_a5 = (): string =>
 	'MCP-сервер входит в тариф — звонки тарифицируются по вашему плану. Подробности на странице тарифов.';
 
-// MCP integrations: cross-link section on /mcp + dedicated pages.
 export const website_mcp_integrations_title = (): string => 'Готовые интеграции.';
 export const website_mcp_integrations_subtitle = (): string => 'Пошаговые инструкции для популярных ИИ-агентов.';
 export const website_mcp_integration_openclaw_desc = (): string => 'Автономный ИИ-агент OpenClaw.';
 export const website_mcp_integration_hermes_desc = (): string => 'Открытый ИИ-агент от Nous Research.';
 
-// Shared labels for integration pages.
 export const website_mcp_integration_steps_title = (): string => 'Как подключить.';
 export const website_mcp_integration_step_key = (): string => 'Создайте API-ключ в настройках аллоя.';
 export const website_mcp_integration_docs_prefix = (): string => 'Подробнее — в документации:';
 
-// OpenClaw integration page.
 export const website_mcp_openclaw_meta_title = (): string => 'Голосовая телефония для OpenClaw · аллоя';
 export const website_mcp_openclaw_meta_description = (): string =>
 	'Подключите агента OpenClaw к голосовой телефонии аллоя через MCP: совершайте звонки и читайте их историю, расшифровки и записи. Серверы в России, 152-ФЗ.';
@@ -1897,7 +1894,6 @@ export const website_mcp_openclaw_step_add = (): string => 'Добавьте с�
 export const website_mcp_openclaw_step_use = (): string =>
 	'Перезапустите OpenClaw — инструменты аллоя станут доступны агенту.';
 
-// Hermes integration page.
 export const website_mcp_hermes_meta_title = (): string => 'Голосовая телефония для Hermes Agent · аллоя';
 export const website_mcp_hermes_meta_description = (): string =>
 	'Подключите агента Hermes к голосовой телефонии аллоя через MCP: совершайте звонки и читайте их историю, расшифровки и записи. Серверы в России, 152-ФЗ.';

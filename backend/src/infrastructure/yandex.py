@@ -10,11 +10,9 @@ from src.ai.models import DEFAULT_AGENT_MODEL
 from src.config import CONFIG
 from src.infrastructure.timeweb import get_timeweb_provider
 
-# Tight per-phase timeout + no SDK retries → ~30s cap on Yandex stalls (default would be 30min).
 YANDEX_TIMEOUT = httpx.Timeout(connect=5.0, read=30.0, write=30.0, pool=5.0)
 YANDEX_MAX_RETRIES = 0
 
-# The agent-model seam has exactly one alternative provider, and it is for evaluation only.
 TIMEWEB_PROVIDER = "timeweb"
 
 
@@ -32,8 +30,6 @@ def get_yandex_provider() -> OpenAIProvider:
 
 @cache
 def get_yandex_vector_store_client() -> AsyncOpenAI:
-    # Separate client: Vector Stores + Responses need the `project` (folder) header;
-    # chat path uses the folder in the model id and must not set the header.
     return AsyncOpenAI(
         api_key=CONFIG.YANDEX_API_KEY,
         base_url=CONFIG.YANDEX_BASE_URL,

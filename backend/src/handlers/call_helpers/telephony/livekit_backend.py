@@ -8,7 +8,7 @@ def _livekit_backend_url(base_url: str, path: str, websocket: bool) -> str:
     if base.username is not None or base.password is not None or base.query or base.fragment:
         raise ValueError("LIVEKIT_BACKEND_BASE_URL must be an origin/path without credentials, query or fragment")
     try:
-        _ = base.port  # Force validation of a malformed explicit port.
+        _ = base.port
     except ValueError as exc:
         raise ValueError("LIVEKIT_BACKEND_BASE_URL has an invalid port") from exc
     if not path.startswith("/") or urlsplit(path).netloc:

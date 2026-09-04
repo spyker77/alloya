@@ -14,8 +14,6 @@ DADATA_FINDBYID_URL = "https://suggestions.dadata.ru/suggestions/api/4_1/rs/find
 HTTP_TIMEOUT = 8.0
 
 
-# DaData is RU-only, so every resolved form is a RU_* one.
-# https://www.consultant.ru/document/cons_doc_LAW_124770/
 OPF_PREFIX_TO_LEGAL_FORM: dict[str, LegalFormEnum] = {
     "1 23": LegalFormEnum.RU_LLC,
     "12300": LegalFormEnum.RU_LLC,

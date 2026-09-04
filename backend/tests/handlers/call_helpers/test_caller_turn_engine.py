@@ -17,9 +17,11 @@ from src.handlers.call_helpers.caller_turn_engine import (
     ReplyKindEnum,
     RequestReply,
     ScoreEndpoint,
+    StopSelfSpeech,
 )
 from src.handlers.call_helpers.constants import (
     CALL_VAD_SILENCE_MS,
+    MANUAL_BARGE_IN_MIN_VOICE_MS,
     MANUAL_ENDPOINT_SILENCE_MS,
     MANUAL_MIC_BUFFER_FRAMES,
     MANUAL_MISSED_ENDPOINT_RESCORE_MS,
@@ -152,15 +154,103 @@ def test_our_own_clip_can_never_commit_a_caller_turn():
     assert e.state is CallerTurnState.SELF_SPEAKING
 
 
-def test_speech_onset_during_our_clip_cannot_abort_it_or_survive_the_echo_tail():
-    e = engine()
+def test_a_short_onset_during_our_clip_is_an_echo_blip_and_cannot_abort_it():
+    clock = FakeClock()
+    e = engine(clock)
     e.self_speech_started()
+    e.caller_audio(FRAME, RATE)
 
     started = e.voice_started()
+    clock.advance_ms(MANUAL_BARGE_IN_MIN_VOICE_MS - 20)
+    during = e.caller_audio(FRAME, RATE)
+    ended = e.voice_ended()
+    clock.advance_ms(MANUAL_BARGE_IN_MIN_VOICE_MS)
+    after = e.caller_audio(FRAME, RATE)
     resumed = e.self_speech_finished()
 
+    assert started == during == ended == after == resumed == []
+    assert e.state is CallerTurnState.LISTENING
+
+
+def test_a_caller_who_keeps_talking_over_our_clip_barges_in_and_keeps_their_first_syllable():
+    clock = FakeClock()
+    e = engine(clock)
+    e.self_speech_started()
+    echo = [bytes([9, 0]) * 160 for _ in range(3)]
+    debounce = [bytes([1 + i, 0]) * 160 for i in range(3)]
+    for frame in (*echo, *debounce):
+        clock.advance_ms(20)
+        e.caller_audio(frame, RATE)
+
+    started = e.voice_started()
+    spoken: list[bytes] = []
+    emitted: list = []
+    while not emitted:
+        clock.advance_ms(20)
+        frame = bytes([10 + len(spoken), 0]) * 160
+        spoken.append(frame)
+        emitted = e.caller_audio(frame, RATE)
+
     assert started == []
+    assert kinds(emitted) == [StopSelfSpeech, NotifyCallerSpeaking, ForwardCallerAudio]
+    assert take(emitted, NotifyCallerSpeaking)[0].speaking is True
+    assert take(emitted, ForwardCallerAudio)[0].frames == (*debounce, *spoken)
+    assert len(spoken) * 20 == MANUAL_BARGE_IN_MIN_VOICE_MS
+    assert e.state is CallerTurnState.SPEAKING
+
+
+def test_a_barged_in_turn_commits_like_any_other():
+    clock = FakeClock()
+    e = engine(clock)
+    e.self_speech_started()
+    e.caller_audio(FRAME, RATE)
+    e.voice_started()
+    emitted: list = []
+    while not emitted:
+        clock.advance_ms(20)
+        emitted = e.caller_audio(FRAME, RATE)
+
+    closed = e.voice_ended()
+    score = take(closed, ScoreEndpoint)[0]
+    committed = e.endpoint_scored(score.score_id, True, 0.9)
+
+    assert take(committed, CommitCallerTurn)[0].reason is EndpointReasonEnum.MODEL
+    assert take(committed, RequestReply)[0].kind is ReplyKindEnum.TURN
+
+
+def test_a_barge_right_after_we_cut_the_caller_off_is_blamed_on_that_commit():
+    clock = FakeClock()
+    e = engine(clock)
+    commit_a_turn(e, clock)
+    e.self_speech_started()
+    clock.advance_ms(100)
+    e.caller_audio(FRAME, RATE)
+    e.voice_started()
+    emitted: list = []
+    while not emitted:
+        clock.advance_ms(20)
+        emitted = e.caller_audio(FRAME, RATE)
+
+    resumed = take(emitted, CallerResumedAfterCommit)[0]
+
+    assert resumed.after_ms == pytest.approx(100)
+    assert resumed.reason is EndpointReasonEnum.MODEL
+
+
+def test_our_clip_ending_first_still_discards_what_the_caller_started_to_say():
+    clock = FakeClock()
+    e = engine(clock)
+    e.self_speech_started()
+    e.caller_audio(FRAME, RATE)
+    e.voice_started()
+    clock.advance_ms(100)
+    e.caller_audio(FRAME, RATE)
+
+    resumed = e.self_speech_finished()
+    after = e.caller_audio(FRAME, RATE)
+
     assert resumed == []
+    assert take(after, ForwardCallerAudio)[0].frames == (FRAME,)
     assert e.state is CallerTurnState.LISTENING
 
 

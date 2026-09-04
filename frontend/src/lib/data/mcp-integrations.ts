@@ -54,7 +54,6 @@ export interface McpClientConfig {
 	code: string;
 }
 
-// Generic MCP clients shown as config tabs on the landing page (the named integrations above get their own page).
 export const MCP_CLIENT_CONFIGS: McpClientConfig[] = [
 	{
 		id: 'claude-desktop',

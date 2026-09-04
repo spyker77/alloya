@@ -9,6 +9,17 @@ from uuid import UUID
 from src.ai.tool_definitions import ToolDefinition
 from src.enums.integration import IntegrationAuthFieldKindEnum, IntegrationAuthTypeEnum, IntegrationProviderEnum
 
+VENDOR_TIMEOUT_SECONDS = 8.0
+
+
+def parse_retry_after(value: str | None) -> int | None:
+    if not value:
+        return None
+    try:
+        return max(0, int(value))
+    except TypeError, ValueError:
+        return None
+
 
 @dataclass(frozen=True)
 class AuthField:
@@ -101,10 +112,6 @@ class ProviderSpec:
     marketplace_listing_url: str | None = None
     marketplace_installer: MarketplaceInstaller | None = None
     marketplace_uninstaller: MarketplaceUninstaller | None = None
-
-
-# Client methods MUST translate every external error into one of these — never raise raw httpx2.
-# Dispatcher uses these to decide what to tell the LLM and whether to flip connection status.
 
 
 class IntegrationError(Exception):

@@ -1,0 +1,314 @@
+import asyncio
+import logging
+from contextlib import contextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import orjson
+import pytest
+from tests.handlers._factories import DrivenClock, make_web_handler
+
+from src.handlers.call_helpers import control_plane as control_plane_module
+from src.handlers.call_helpers.constants import CallTimeouts
+from src.services.knowledge_backends import KbAnswer
+
+
+@pytest.fixture
+def kb_web_handler():
+    @contextmanager
+    def _open(answer, store_id="vs-test", search="Балаяж — 6 000 ₽, занимает около трёх часов."):
+        handler = make_web_handler(clock=DrivenClock())
+        handler.dispatcher = SimpleNamespace(vector_store_id=store_id, generation=0)
+        handler.provider_ws = AsyncMock()
+        handler.provider_ws.state.name = "OPEN"
+        handler._cp_synthesize_line = AsyncMock(return_value=b"\x00\x00")
+        handler._cp_play_prepared_reengagement = AsyncMock(return_value=True)
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        backend = AsyncMock()
+        backend.search = AsyncMock(return_value=search)
+        backend.answer = answer if callable(answer) else AsyncMock(return_value=KbAnswer(answer))
+        with (
+            patch("src.handlers.call_helpers.control_plane.get_knowledge_backend", return_value=backend),
+            patch("src.handlers.call_helpers.control_plane.CostService.record_chat_completion", new_callable=AsyncMock),
+        ):
+            yield handler, backend
+
+    return _open
+
+
+COMPENSATION_LOGGER = "src.handlers.call_helpers.compensation"
+QUERY = "сколько стоит сложное окрашивание балаяж"
+ANSWER = "Балаяж стоит шесть тысяч рублей и занимает около трёх часов."
+
+
+async def _drain(rounds: int = 30) -> None:
+    for _ in range(rounds):
+        await asyncio.sleep(0)
+
+
+def _start_turn(handler) -> tuple[int, float]:
+    handler.clock.advance(10.0)
+    handler._cp_on_caller_turn()
+    handler._cp_launch_kb_prefetch(QUERY)
+    handler._cp_launch_kb_speculation(QUERY)
+    return handler._cp_caller_turns, handler._cp_owed_since
+
+
+def _spoken(handler) -> list[str]:
+    return [call.args[0] for call in handler._cp_play_prepared_reengagement.await_args_list]
+
+
+def _sent_types(handler) -> list[str]:
+    return [orjson.loads(call.args[0]).get("type") for call in handler.provider_ws.send.call_args_list]
+
+
+def _compensations(caplog) -> list[str]:
+    return [record.getMessage() for record in caplog.records if "COMPENSATION" in record.getMessage()]
+
+
+def _outcomes(caplog) -> list[str]:
+    return [m.split("outcome=", 1)[1].split()[0] for m in _compensations(caplog) if "kb_speculative_answer" in m]
+
+
+def _sources(caplog) -> list[str]:
+    return [
+        m.split("source=", 1)[1].split()[0]
+        for m in _compensations(caplog)
+        if "kb_off_band_answer" in m and "source=" in m
+    ]
+
+
+async def test_a_knowledge_hit_prepares_a_grounded_answer_while_the_model_thinks(kb_web_handler):
+    with kb_web_handler(answer=ANSWER) as (handler, backend):
+        _start_turn(handler)
+        await _drain()
+
+        prepared = handler._cp_kb_speculation.result()
+
+    backend.answer.assert_awaited_once()
+    assert prepared is not None
+    assert prepared[0][0].text == ANSWER
+    assert prepared[1] == b"\x00\x00"
+    assert _spoken(handler) == []
+
+
+async def test_native_audio_arriving_first_abandons_the_speculation(kb_web_handler, caplog):
+    with kb_web_handler(answer=ANSWER) as (handler, backend):
+
+        async def native_wins(*_a, **_k):
+            handler.turn.mark_audio_out()
+            return KbAnswer(ANSWER)
+
+        backend.answer = AsyncMock(side_effect=native_wins)
+        _start_turn(handler)
+        with caplog.at_level(logging.WARNING, logger=COMPENSATION_LOGGER):
+            await _drain()
+            delivered = await handler._cp_deliver_speculation(handler.provider_ws, QUERY, "dead_air")
+
+    assert handler._cp_kb_speculation.result() is None
+    assert delivered is False
+    handler._cp_synthesize_line.assert_not_awaited()
+    assert _spoken(handler) == []
+    assert _outcomes(caplog) == ["native_won"]
+
+
+async def test_the_dead_air_budget_speaks_the_prepared_answer_and_condemns_the_native_response(kb_web_handler, caplog):
+    with kb_web_handler(answer=ANSWER) as (handler, _):
+        turn, _ = _start_turn(handler)
+        handler.turn.response_in_flight = True
+        await _drain()
+        handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
+        with caplog.at_level(logging.WARNING, logger=COMPENSATION_LOGGER):
+            await handler._cp_settle_response_debt()
+
+    assert _spoken(handler) == [ANSWER]
+    assert handler.turn.condemn_response is True
+    assert handler._cp_answered_turn == turn
+    assert handler._cp_owed_since == 0.0
+    assert _sources(caplog) == ["speculative:dead_air"]
+    assert "conversation.item.create" in _sent_types(handler)
+
+
+async def test_a_speculation_that_is_still_preparing_is_spoken_as_soon_as_it_lands(kb_web_handler):
+    release = asyncio.Event()
+
+    async def slow_answer(*_a, **_k):
+        await release.wait()
+        return KbAnswer(ANSWER)
+
+    with kb_web_handler(answer=AsyncMock(side_effect=slow_answer)) as (handler, _):
+        turn, _ = _start_turn(handler)
+        await _drain()
+        handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
+        await handler._cp_settle_response_debt()
+        handler._cp_play_reengagement.assert_not_awaited()
+
+        release.set()
+        await _drain()
+        await handler._cp_settle_response_debt()
+
+    assert _spoken(handler) == [ANSWER]
+    assert handler._cp_answered_turn == turn
+
+
+async def test_a_narrated_search_takes_the_prepared_answer_without_a_filler(kb_web_handler):
+    with kb_web_handler(answer=ANSWER) as (handler, _):
+        _start_turn(handler)
+        await _drain()
+
+        await handler._cp_recover_narrated_search(handler.provider_ws, QUERY)
+
+    assert _spoken(handler) == [ANSWER]
+    handler._cp_play_reengagement.assert_not_awaited()
+    assert "response.create" not in _sent_types(handler)
+
+
+async def test_the_watchdog_takes_the_prepared_answer_instead_of_redriving_the_model(kb_web_handler):
+    with kb_web_handler(answer=ANSWER) as (handler, _):
+        _start_turn(handler)
+        await _drain()
+        handler.clock.advance(control_plane_module.TIMEOUTS.PROVIDER_QUIET_DEADLINE + 0.5)
+
+        await handler._cp_settle_response_debt()
+
+    assert _spoken(handler) == [ANSWER]
+    assert "response.create" not in _sent_types(handler)
+    assert handler._cp_owed_since == 0.0
+
+
+async def test_two_consumers_of_one_prepared_answer_speak_it_once_and_never_redrive_the_model(kb_web_handler):
+    with kb_web_handler(answer=ANSWER) as (handler, _):
+        turn, _ = _start_turn(handler)
+        await _drain()
+        handler.clock.advance(control_plane_module.TIMEOUTS.PROVIDER_QUIET_DEADLINE + 0.5)
+
+        await asyncio.gather(
+            handler._cp_deliver_speculation(handler.provider_ws, QUERY, "narrated_search"),
+            handler._cp_settle_response_debt(),
+        )
+
+    assert _spoken(handler) == [ANSWER]
+    assert "response.create" not in _sent_types(handler)
+    assert handler._cp_answered_turn == turn
+
+
+async def test_a_new_caller_turn_drops_the_previous_speculation(kb_web_handler):
+    with kb_web_handler(answer=ANSWER) as (handler, backend):
+        _start_turn(handler)
+        first = handler._cp_kb_speculation
+        handler._cp_on_caller_turn()
+        handler._cp_launch_kb_prefetch("а вы работаете по воскресеньям")
+        handler._cp_launch_kb_speculation("а вы работаете по воскресеньям")
+        await _drain()
+
+    assert first.cancelled() or first.result() is None
+    assert handler._cp_kb_speculation is not first
+    assert backend.answer.await_count == 1
+
+
+async def test_a_prepared_answer_is_never_spoken_after_the_caller_moved_on(kb_web_handler):
+    with kb_web_handler(answer=ANSWER) as (handler, _):
+        _start_turn(handler)
+        await _drain()
+        handler._cp_caller_turns += 1
+
+        delivered = await handler._cp_deliver_speculation(handler.provider_ws, QUERY, "narrated_search")
+
+    assert delivered is False
+    assert _spoken(handler) == []
+
+
+async def test_an_assistant_without_a_knowledge_base_never_speculates(kb_web_handler):
+    with kb_web_handler(answer=ANSWER, store_id=None) as (handler, backend):
+        handler.clock.advance(10.0)
+        handler._cp_on_caller_turn()
+        handler._cp_launch_kb_speculation(QUERY)
+        handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
+        await handler._cp_settle_response_debt()
+
+    assert handler._cp_kb_speculation is None
+    backend.search.assert_not_awaited()
+    handler._cp_play_reengagement.assert_not_awaited()
+
+
+def test_the_speculation_wait_is_shorter_than_the_quiet_deadline():
+    assert CallTimeouts().KB_SPECULATION_WAIT < CallTimeouts().PROVIDER_QUIET_DEADLINE
+
+
+async def test_only_one_off_band_answer_reaches_the_caller_per_turn(kb_web_handler, caplog):
+    with kb_web_handler(answer=ANSWER) as (handler, _):
+        turn, _ = _start_turn(handler)
+        await _drain()
+        handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
+        await handler._cp_settle_response_debt()
+        with caplog.at_level(logging.WARNING, logger=COMPENSATION_LOGGER):
+            second = await handler._cp_deliver_off_band_answer(
+                handler.provider_ws,
+                QUERY,
+                (KbAnswer(ANSWER), 100, turn),
+                b"\x00\x00",
+                "recovered",
+            )
+
+    assert _spoken(handler) == [ANSWER]
+    assert second is True
+    assert [m for m in _compensations(caplog) if "already_answered" in m]
+
+
+async def test_a_caller_who_talks_over_the_answer_has_still_been_answered(kb_web_handler):
+    with kb_web_handler(answer=ANSWER) as (handler, _):
+        handler._cp_play_prepared_reengagement = AsyncMock(return_value=False)
+        turn, _ = _start_turn(handler)
+        await _drain()
+        handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
+
+        await handler._cp_settle_response_debt()
+
+    assert handler._cp_answered_turn == turn
+    assert handler._cp_owed_since == 0.0
+
+
+async def test_a_path_that_stops_waiting_for_the_speculation_takes_the_turn_from_it(kb_web_handler):
+    release = asyncio.Event()
+
+    async def slow_answer(*_a, **_k):
+        await release.wait()
+        return KbAnswer(ANSWER)
+
+    with kb_web_handler(answer=AsyncMock(side_effect=slow_answer)) as (handler, _):
+        _start_turn(handler)
+        await _drain()
+        handler.clock.advance(control_plane_module.TIMEOUTS.KB_SPECULATION_WAIT + 0.1)
+
+        delivered = await handler._cp_deliver_speculation(handler.provider_ws, QUERY, "narrated_search")
+        release.set()
+        await _drain()
+
+    assert delivered is False
+    assert handler._cp_kb_speculation is None
+    assert _spoken(handler) == []
+
+
+def test_the_rescue_ladder_runs_fastest_remedy_first():
+    timeouts = CallTimeouts()
+
+    assert timeouts.DEAD_AIR_BUDGET < timeouts.PROVIDER_QUIET_DEADLINE
+    assert timeouts.KB_SPECULATION_WAIT < timeouts.PROVIDER_QUIET_DEADLINE
+
+
+async def test_a_correction_may_still_speak_after_the_model_answered_the_turn_itself(kb_web_handler, caplog):
+    with kb_web_handler(answer=ANSWER) as (handler, _):
+        turn, _ = _start_turn(handler)
+        await _drain()
+        handler._cp_mark_turn_answered(turn)
+
+        delivered = await handler._cp_deliver_off_band_answer(
+            handler.provider_ws,
+            QUERY,
+            (KbAnswer(ANSWER), 100, turn),
+            b"\x00\x00",
+            "recovered",
+        )
+
+    assert delivered is True
+    assert _spoken(handler) == [ANSWER]

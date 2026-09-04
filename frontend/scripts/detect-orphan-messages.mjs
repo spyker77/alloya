@@ -1,7 +1,3 @@
-#!/usr/bin/env node
-// Flags m.* keys with no call sites in src/, tests/, or backend/src/.
-// Backend Python literals (`_i18n_key="..."`) count as references too —
-// integration names + auth-field labels are only reached at runtime.
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

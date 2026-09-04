@@ -11,12 +11,11 @@ from src.handlers.call_helpers.telephony.events import (
     TelephonyMarkReceived,
     TelephonyMediaReceived,
     TelephonyStreamStarted,
-    TelephonyStreamStopped,
 )
 
 logger = logging.getLogger(__name__)
 
-FRAME_INTERVAL_MS = 20  # per-frame chunk duration the rtc bridge streams at
+FRAME_INTERVAL_MS = 20
 
 
 class LiveKitProvider:
@@ -60,8 +59,6 @@ class LiveKitProvider:
                 self._stream_id = data.get("stream_id", "")
                 self._frame_counter = 0
                 return TelephonyStreamStarted(stream_id=self._stream_id, voice_events=bool(data.get("voice_events")))
-            case "stop":
-                return TelephonyStreamStopped()
             case "mark":
                 return TelephonyMarkReceived(name=data.get("name", ""))
             case "dtmf":

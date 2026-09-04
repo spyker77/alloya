@@ -63,7 +63,6 @@
 		pendingNavigation = null;
 	}
 
-	// Use storage abstraction for sidebar state (SSR-safe)
 	let isSidebarCollapsed = $state(storage.get('sidebar-collapsed') === 'true');
 	const modifierKey = $derived(isMac() ? '⌘' : 'Ctrl');
 	type NavItem = NavEntry;
@@ -82,8 +81,6 @@
 		},
 		{
 			key: 'theme',
-			// Plain `label()` powers `aria-label`; the visible label uses
-			// `labelComponent` for an SSR-safe CSS swap via `ThemeLabel`.
 			label: () => (theme.resolved === 'dark' ? m.nav_lightmode() : m.nav_darkmode()),
 			labelComponent: ThemeLabel,
 			icon: ThemeIcon,
@@ -97,7 +94,6 @@
 		}
 	]);
 
-	// Persist sidebar state (desktop only)
 	function toggleSidebar() {
 		isSidebarCollapsed = !isSidebarCollapsed;
 		storage.set('sidebar-collapsed', isSidebarCollapsed);
@@ -118,7 +114,6 @@
 		theme.toggle();
 	}
 
-	// Active nav index for the sliding indicator (CSS-only, no DOM measurement).
 	function activeIndexIn(items: NavItem[]): number {
 		return items.findIndex(
 			(item) =>
@@ -149,7 +144,6 @@
 
 	const bootstrapping = $derived(auth.state.isLoading || (auth.state.hasWorkspace && !trial.state.hasSettled));
 
-	// Restore scroll position after locale switch (full-page reload).
 	$effect(() => {
 		if (!auth.state.hasWorkspace) return;
 		const saved = sessionStorage.getItem('__locale_scroll');
@@ -222,7 +216,6 @@
 	</div>
 {/snippet}
 
-<!-- Fallback for pages without DashboardPageMeta. -->
 <svelte:head>
 	<title>{m.dashboard_basetitle()} · {m.meta_titlesuffix()}</title>
 </svelte:head>
@@ -239,10 +232,8 @@
 	<NavigationProgress />
 	<CommandPalette />
 	<div class="bg-background lg:bg-dashboard-bg flex min-h-dvh">
-		<!-- Bottom Tab Bar — scrollable mobile navigation (all nav items + utilities) -->
 		<BottomTabBar items={bottomTabItems} />
 
-		<!-- Desktop Sidebar -->
 		<aside
 			class={cn(
 				'bg-sidebar shadow-soft duration-slow fixed top-(--spacing-sidebar-inset) bottom-(--spacing-sidebar-inset) left-(--spacing-sidebar-inset) z-40 hidden rounded-2xl transition-[width] lg:block',
@@ -250,7 +241,6 @@
 			)}
 		>
 			<div class="flex h-full flex-col">
-				<!-- Logo -->
 				<div class="flex h-16 shrink-0 items-center justify-between px-4">
 					{#if !isSidebarCollapsed}
 						<Logo href="/dashboard" current={page.url.pathname === '/dashboard'} />
@@ -293,14 +283,12 @@
 					</button>
 				</div>
 
-				<!-- Navigation -->
 				<nav
 					bind:this={navEl}
 					class="min-h-0 flex-1 scrollbar-thin space-y-1 overflow-y-auto p-2"
 					class:scroll-fade-y={navScrolls}
 					aria-label={m.nav_sidebar()}
 				>
-					<!-- Search shortcut -->
 					<button
 						type="button"
 						onclick={openCommandPalette}
@@ -346,9 +334,7 @@
 					{/each}
 				</nav>
 
-				<!-- User section -->
 				<div class="shrink-0 space-y-1 p-2">
-					<!-- Theme toggle -->
 					<button
 						type="button"
 						onclick={toggleTheme}
@@ -389,7 +375,6 @@
 			</div>
 		</aside>
 
-		<!-- Main content -->
 		<main
 			id="main-content"
 			class={cn(

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as mShared from '$lib/i18n/messages-shared';
+	import { PhoneNumberSource, PhoneNumberStatus } from '$lib/constants';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import {
@@ -58,7 +59,7 @@
 		Pencil,
 		Trash2
 	} from 'lucide-svelte';
-	import { formatDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
+	import { applySortDirection, formatDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { LoadError } from '$lib/components/ui/load-error';
 	import AddNumberWizard from './AddNumberWizard.svelte';
@@ -82,12 +83,12 @@
 
 	let phoneNumbers = $state<PhoneNumber[]>([]);
 
-	const activeCount = $derived(phoneNumbers.filter((p) => p.status === 'active').length);
+	const activeCount = $derived(phoneNumbers.filter((p) => p.status === PhoneNumberStatus.ACTIVE).length);
 	const unassignedCount = $derived(phoneNumbers.filter((p) => !p.assistant_id).length);
 
 	let signature = $state<CallSignatureResponse | null>(null);
 	const signatureNumber = $derived(originatingRentedNumber(phoneNumbers));
-	const hasByocNumber = $derived(phoneNumbers.some((p) => p.source === 'byoc_sip'));
+	const hasByocNumber = $derived(phoneNumbers.some((p) => p.source === PhoneNumberSource.BYOC_SIP));
 
 	let wizardStep = $state<'goal' | 'sip'>('goal');
 
@@ -124,7 +125,7 @@
 					comparison = a.status.localeCompare(b.status);
 					break;
 			}
-			return phoneSortDirection === 'asc' ? comparison : -comparison;
+			return applySortDirection(comparison, phoneSortDirection);
 		});
 	});
 	let assistants = $state<Assistant[]>([]);
@@ -158,12 +159,8 @@
 			phoneNumbers = phoneData;
 			assistants = assistantsData;
 		},
-		{ immediate: untrack(() => initialPhoneNumbers === undefined), onError: () => m.errors_loadingdata() }
+		{ immediate: untrack(() => initialPhoneNumbers === undefined), onError: () => m.errors_loadingdata(), toast: true }
 	);
-
-	$effect(() => {
-		if (phonesLoad.error) toast.error(phonesLoad.error);
-	});
 
 	onMount(() => {
 		const off = liveWebSocket.on('phone_status_changed', (event) => {
@@ -183,12 +180,12 @@
 		phoneNumbers = [phone, ...phoneNumbers];
 		showAddWizard = false;
 		wizardStep = 'goal';
-		if (phone.source === 'byoc_forwarding') {
-			forwardingInstructionsFor = phone; // show the carrier forwarding codes immediately
-		} else if (phone.source === 'byoc_sip') {
-			if (phone.status === 'active') {
+		if (phone.source === PhoneNumberSource.BYOC_FORWARDING) {
+			forwardingInstructionsFor = phone;
+		} else if (phone.source === PhoneNumberSource.BYOC_SIP) {
+			if (phone.status === PhoneNumberStatus.ACTIVE) {
 				toast.success(m.toasts_sipattached());
-			} else if (phone.status === 'failed') {
+			} else if (phone.status === PhoneNumberStatus.FAILED) {
 				toast.error(diagnosticReason(phone) ?? m.toasts_sipattachfailed_title());
 			} else {
 				toast.info(m.toasts_sipattached_pending());
@@ -223,12 +220,8 @@
 			resetPhoneNumberForm();
 			toast.success(m.toasts_phonenumberupdated());
 		},
-		{ onError: (err) => getErrorMessage(err, m.errors_failedtoupdatephonenumber()) }
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtoupdatephonenumber()), toast: true }
 	);
-
-	$effect(() => {
-		if (updateAction.error) toast.error(updateAction.error);
-	});
 
 	async function handleUpdatePhoneNumber(e: Event) {
 		e.preventDefault();
@@ -250,7 +243,6 @@
 	}
 
 	async function handleTest(phone: PhoneNumber) {
-		// Prevent double-click while a test is in flight for this row.
 		if (testingPhoneIds.has(phone.id)) return;
 		testingPhoneIds = new Set([...testingPhoneIds, phone.id]);
 		try {
@@ -287,9 +279,9 @@
 				throwOnError: true
 			});
 			phoneNumbers = phoneNumbers.map((p) => (p.id === phone.id ? refreshed : p));
-			if (refreshed.status === 'active') {
+			if (refreshed.status === PhoneNumberStatus.ACTIVE) {
 				toast.success(m.toasts_sipretried_active());
-			} else if (refreshed.status === 'failed') {
+			} else if (refreshed.status === PhoneNumberStatus.FAILED) {
 				toast.error(diagnosticReason(refreshed) ?? m.toasts_sipretried_failed());
 			}
 		} catch (err) {
@@ -317,21 +309,16 @@
 			});
 			phoneNumbers = phoneNumbers.map((p) => (p.id === phone.id ? refreshed : p));
 
-			if (refreshed.status === 'active') {
+			if (refreshed.status === PhoneNumberStatus.ACTIVE) {
 				toast.success(m.toasts_sippasswordrotated());
 				showRotatePasswordFor = null;
 				rotatePasswordValue = '';
-			} else if (refreshed.status === 'failed') {
-				// Stay on the dialog so the customer sees the diagnostic.
+			} else if (refreshed.status === PhoneNumberStatus.FAILED) {
 				toast.error(diagnosticReason(refreshed) ?? m.toasts_sipattachfailed_title());
 			}
 		},
-		{ onError: (err) => getErrorMessage(err, m.errors_failedtoupdate()) }
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtoupdate()), toast: true }
 	);
-
-	$effect(() => {
-		if (rotateAction.error) toast.error(rotateAction.error);
-	});
 
 	async function handleRotatePassword(e: Event) {
 		e.preventDefault();
@@ -378,11 +365,6 @@
 {:else if phoneNumbers.length === 0}
 	<SectionEmpty icon={Phone} title={m.settings_nophonenumbers()} description={m.settings_nophonenumbersdescempty()} />
 {:else}
-	<!-- Card view (mobile + standard-density desktop). The table view
-				 only kicks in at ``2xl`` because at narrower widths the 5
-				 action buttons per SIP row plus the 256px sidebar force
-				 horizontal scroll inside the content area, which reads worse
-				 than the stacked card. -->
 	<div class="grid grid-cols-1 gap-3 md:hidden">
 		{#each phoneNumbers as phone (phone.id)}
 			{@const reason = diagnosticReason(phone)}
@@ -390,7 +372,7 @@
 				<CardContent class="p-4">
 					<div class="flex items-start justify-between gap-3">
 						<div class="min-w-0 flex-1">
-							{#if phone.source === 'byoc_forwarding' && phone.marketed_number}
+							{#if phone.source === PhoneNumberSource.BYOC_FORWARDING && phone.marketed_number}
 								<p class="truncate font-mono font-medium">{phone.marketed_number}</p>
 								<p class="text-muted-foreground mt-0.5 truncate font-mono text-xs">
 									{m.settings_phonefwd_via({ receiver: phone.phone_number })}
@@ -403,9 +385,9 @@
 							{/if}
 							<div class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
 								<span class="text-muted-foreground inline-flex items-center gap-1">
-									{#if phone.source === 'byoc_sip'}
+									{#if phone.source === PhoneNumberSource.BYOC_SIP}
 										<Cable class="h-3 w-3" strokeWidth={2} aria-hidden="true" />
-									{:else if phone.source === 'byoc_forwarding'}
+									{:else if phone.source === PhoneNumberSource.BYOC_FORWARDING}
 										<PhoneForwarded class="h-3 w-3" strokeWidth={2} aria-hidden="true" />
 									{:else}
 										<Radio class="h-3 w-3" strokeWidth={2} aria-hidden="true" />
@@ -422,7 +404,7 @@
 						<PhoneStatusBadge status={phone.status} />
 					</div>
 
-					{#if phone.status === 'failed' && reason}
+					{#if phone.status === PhoneNumberStatus.FAILED && reason}
 						<div
 							class="border-error/30 bg-error/5 mt-3 flex items-start gap-2 rounded-md border p-3 text-xs"
 							role="alert"
@@ -432,7 +414,7 @@
 						</div>
 					{/if}
 
-					{#if phone.source === 'byoc_sip'}
+					{#if phone.source === PhoneNumberSource.BYOC_SIP}
 						<p class="text-muted-foreground mt-3 text-xs">{lastTestedLabel(phone)}</p>
 					{/if}
 
@@ -455,7 +437,7 @@
 								{/if}
 							</Button>
 						{/if}
-						{#if phone.source === 'byoc_sip' && phone.status === 'failed'}
+						{#if phone.source === PhoneNumberSource.BYOC_SIP && phone.status === PhoneNumberStatus.FAILED}
 							<Button
 								variant="default"
 								size="sm"
@@ -473,7 +455,7 @@
 								{/if}
 							</Button>
 						{/if}
-						{#if phone.source === 'byoc_sip'}
+						{#if phone.source === PhoneNumberSource.BYOC_SIP}
 							<Button
 								variant="outline"
 								size="sm"
@@ -486,7 +468,7 @@
 								{m.settings_phonebyoc_rotate_password_short()}
 							</Button>
 						{/if}
-						{#if phone.source === 'byoc_forwarding'}
+						{#if phone.source === PhoneNumberSource.BYOC_FORWARDING}
 							<Button variant="outline" size="sm" onclick={() => (forwardingInstructionsFor = phone)}>
 								<PhoneForwarded class="mr-1.5 h-3.5 w-3.5" strokeWidth={2} />
 								{m.settings_phonefwd_showcode()}
@@ -511,7 +493,6 @@
 		{/each}
 	</div>
 
-	<!-- Wide-desktop table view -->
 	<Card class="hidden md:block">
 		<div class="overflow-x-auto">
 			<Table>
@@ -553,7 +534,7 @@
 						{@const reason = diagnosticReason(phone)}
 						<TableRow>
 							<TableCell class="font-mono">
-								{#if phone.source === 'byoc_forwarding' && phone.marketed_number}
+								{#if phone.source === PhoneNumberSource.BYOC_FORWARDING && phone.marketed_number}
 									<div>{phone.marketed_number}</div>
 									<div class="text-muted-foreground mt-0.5 font-mono text-xs">
 										{m.settings_phonefwd_via({ receiver: phone.phone_number })}
@@ -568,11 +549,11 @@
 							<TableCell>
 								<span
 									class="text-muted-foreground inline-flex items-center gap-1.5 text-xs"
-									title={phone.source === 'byoc_sip' ? lastTestedLabel(phone) : undefined}
+									title={phone.source === PhoneNumberSource.BYOC_SIP ? lastTestedLabel(phone) : undefined}
 								>
-									{#if phone.source === 'byoc_sip'}
+									{#if phone.source === PhoneNumberSource.BYOC_SIP}
 										<Cable class="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-									{:else if phone.source === 'byoc_forwarding'}
+									{:else if phone.source === PhoneNumberSource.BYOC_FORWARDING}
 										<PhoneForwarded class="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
 									{:else}
 										<Radio class="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
@@ -584,7 +565,7 @@
 							<TableCell>
 								<div class="space-y-1.5">
 									<PhoneStatusBadge status={phone.status} />
-									{#if phone.status === 'failed' && reason}
+									{#if phone.status === PhoneNumberStatus.FAILED && reason}
 										<div
 											class="border-error/30 bg-error/5 flex max-w-xs items-start gap-1.5 rounded-md border p-2 text-xs"
 											role="alert"
@@ -615,7 +596,7 @@
 											{/if}
 										</Button>
 									{/if}
-									{#if phone.source === 'byoc_sip' && phone.status === 'failed'}
+									{#if phone.source === PhoneNumberSource.BYOC_SIP && phone.status === PhoneNumberStatus.FAILED}
 										<Button
 											variant="default"
 											size="sm"
@@ -633,7 +614,7 @@
 											{/if}
 										</Button>
 									{/if}
-									{#if phone.source === 'byoc_sip'}
+									{#if phone.source === PhoneNumberSource.BYOC_SIP}
 										<Button
 											variant="outline"
 											size="sm"
@@ -645,7 +626,7 @@
 											<KeyRound class="h-3.5 w-3.5" strokeWidth={2} />
 										</Button>
 									{/if}
-									{#if phone.source === 'byoc_forwarding'}
+									{#if phone.source === PhoneNumberSource.BYOC_FORWARDING}
 										<Button variant="outline" size="sm" onclick={() => (forwardingInstructionsFor = phone)}>
 											<PhoneForwarded class="mr-1.5 h-3.5 w-3.5" strokeWidth={2} />
 											{m.settings_phonefwd_showcode()}
@@ -683,7 +664,6 @@
 	/>
 {/if}
 
-<!-- Unified goal-first add-number flow: "есть номер?" → аренда | (переадресация | SIP). -->
 <AddNumberWizard
 	open={showAddWizard}
 	initialStep={wizardStep}
@@ -697,7 +677,6 @@
 
 <ForwardingInstructionsDialog phone={forwardingInstructionsFor} onClose={() => (forwardingInstructionsFor = null)} />
 
-<!-- Edit Phone Number Modal -->
 <Dialog
 	bind:open={showEditPhoneNumber}
 	title={m.settings_editphonenumber()}
@@ -768,7 +747,6 @@
 	{/if}
 </Dialog>
 
-<!-- Rotate SIP Password Modal -->
 <Dialog
 	open={showRotatePasswordFor !== null}
 	title={m.settings_phonebyoc_rotate_password()}
@@ -826,7 +804,6 @@
 	{/if}
 </Dialog>
 
-<!-- Delete Phone Number Confirmation Modal -->
 <Dialog
 	open={showDeletePhoneConfirm !== null}
 	title={m.settings_deletephonenumber()}

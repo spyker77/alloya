@@ -67,7 +67,7 @@ class ChargeResult:
 class WebhookEvent:
     event_type: str
     provider_transaction_id: str
-    amount: int  # minor currency units (kopecks for RUB, etc.)
+    amount: int
     currency: str
     metadata: dict[str, Any] = field(default_factory=dict)
     card_last_four: str | None = None

@@ -26,7 +26,6 @@ def prorate_amount(
     period_end: datetime,
     as_of: datetime,
 ) -> int:
-    # Floored to avoid over-charging. Before period → full amount; after → 0.
     total_seconds = (period_end - period_start).total_seconds()
     if total_seconds <= 0:
         return 0
@@ -41,6 +40,4 @@ def prorate_amount(
 
 
 def generate_order_ref(now: datetime) -> str:
-    # Unix milliseconds as a string, sliced to the last 13 digits. Fits T-Bank
-    # invoice_number (^\d{1,15}$) and Tochka invoice_number (13-digit regex).
     return str(int(now.timestamp() * 1000))[-13:]

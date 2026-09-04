@@ -2,7 +2,7 @@ import logging
 
 from fastapi import APIRouter
 
-from src.dependencies import WorkspaceMember
+from src.dependencies import WorkspaceViewer
 from src.enums.assistant import AgentRoleEnum
 from src.schemas.campaign import RoleDefinitionResponse, RolesListResponse
 from src.schemas.role_config import ROLE_CONFIGS, RoleConfig
@@ -28,14 +28,14 @@ def _config_to_response(config: RoleConfig) -> RoleDefinitionResponse:
 
 
 @router.get("")
-async def list_roles(ws: WorkspaceMember) -> RolesListResponse:
+async def list_roles(ws: WorkspaceViewer) -> RolesListResponse:
     """Возвращает каталог всех поддерживаемых ролей ассистента с преднастроенными параметрами."""
     roles = [_config_to_response(config) for config in ROLE_CONFIGS.values()]
     return RolesListResponse(roles=roles)
 
 
 @router.get("/{role_type}")
-async def get_role(role_type: AgentRoleEnum, ws: WorkspaceMember) -> RoleDefinitionResponse:
+async def get_role(role_type: AgentRoleEnum, ws: WorkspaceViewer) -> RoleDefinitionResponse:
     """Возвращает детальную конфигурацию роли (промпт, голос, инструменты и т.д.) для использования как шаблон."""
     config = ROLE_CONFIGS[role_type]
     return _config_to_response(config)

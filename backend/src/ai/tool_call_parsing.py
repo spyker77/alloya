@@ -36,12 +36,6 @@ NARRATED_TOOL_TAG_RE = re.compile(r"<\s*/?\s*([a-zA-Z][a-zA-Z0-9_]*)\s*/?\s*>")
 NARRATED_QUERY_TAG_RE = re.compile(r"<[^<>]*?\bquery\s*=[^<>]*>", re.IGNORECASE)
 
 
-# TODO(yandex-quirk): the text→tool-call recovery in this module exists only because Yandex realtime
-# narrates tool calls as TEXT instead of emitting structured function_calls. Track via the
-# `realtime_tool_leak` telemetry (syntax=inline_marker | narrated_json | narrated_tag | code_fence); delete each path
-# + its tests once a newer model stops that narration. RecoverableToolError is general robustness — keep.
-
-
 class RecoverableToolError(RuntimeError):
     pass
 
@@ -55,7 +49,7 @@ def is_unoffered_tool_error(error_text: str) -> bool:
 class InlineToolCall:
     name: str
     call_id: str
-    arguments: str  # JSON string
+    arguments: str
 
 
 def contains_inline_tool_call(text: str) -> bool:
@@ -80,7 +74,6 @@ def visible_prefix_len(text: str) -> int:
     return min(cuts)
 
 
-# TODO(yandex-quirk): inline_marker — model wraps calls in [TOOL_CALL_START]…[TOOL_CALL_END].
 def extract_inline_tool_calls(text: str) -> tuple[str, list[InlineToolCall]]:
     """Split inline tool-call markers out of assistant text. Returns (visible_text, calls)."""
     if INLINE_TOOL_CALL_MARKER not in text:
@@ -119,18 +112,15 @@ def contains_tool_result_tag(text: str) -> bool:
     return bool(TOOL_RESULT_TAG_RE.search(text))
 
 
-# TODO(yandex-quirk): tool_result_tag — model parrots the system-only <tool_result> fence (often a
-# fabricated `{"status":"success"}`). Drop the whole block from the transcript so the user never sees it.
 def strip_tool_result_tags(text: str) -> str:
     if not contains_tool_result_tag(text):
         return text
     record_compensation(LEAK_LABEL, CompensationEnum.TOOL_LEAK_RESULT_TAG, "detail=-")
     text = TOOL_RESULT_BLOCK_RE.sub(" ", text)
-    text = TOOL_RESULT_TAG_RE.sub(" ", text)  # drop any unbalanced leftover tag
+    text = TOOL_RESULT_TAG_RE.sub(" ", text)
     return heal_excision_seam(text).strip()
 
 
-# TODO(yandex-quirk): code_fence — model wraps tool calls / tokens in ``` fences.
 def strip_code_fences(text: str) -> str:
     if CODE_FENCE not in text:
         return text
@@ -179,7 +169,6 @@ def _resolve_leaked_call(
         and isinstance(obj.get("query"), str)
         and FILE_SEARCH_TOOL_NAME in known_tool_names
     ):
-        # Same quirk for file_search — leaked as a bare `{"query":"..."}` instead of a structured call.
         return FILE_SEARCH_TOOL_NAME, obj, "bare_query"
     return None, {}, None
 
@@ -195,9 +184,6 @@ def heal_excision_seam(text: str) -> str:
 
 
 def _clean_visible(before: str, name: str) -> str:
-    # Strip the leaked machinery from the spoken/displayed prefix: <tool_result> fences, ANY stray narrated
-    # tag (`<file_search>`, the hallucinated `<tool_search>`, …), a parroted inline marker, and a trailing
-    # bare tool-name line (the `named_line` form) — the model wraps the call in shifting syntaxes.
     before = TOOL_RESULT_TAG_RE.sub(" ", before)
     before = NARRATED_TOOL_TAG_RE.sub(" ", before)
     before = heal_excision_seam(before)
@@ -237,14 +223,6 @@ def _classify_realtime_leak(
     text: str,
     known_tool_names: frozenset[str],
 ) -> tuple[str, InlineToolCall | None, str | None]:
-    # TODO(yandex-quirk): narrated_json — recovers a tool call the model emitted as bare text.
-    # Pure (no telemetry) so the per-delta leak guard can poll it cheaply. Yandex's realtime model,
-    # when it speaks in the same turn as it calls a tool, emits the call as bare text — an
-    # `{"name":...,"arguments":...}` envelope, a `<tool_name>\n{...args}` named line, or bare
-    # `{"target":...}` transfer args. It also sometimes fabricates a `<tool_result>{"status":"success"}`
-    # *before* the real call, so we scan EVERY balanced object, not just the first, and recover the
-    # first one that resolves to a known tool. Only resolves known names, so braces in natural speech
-    # won't false-positive. Returns (visible_text, call_or_None, syntax_detail).
     if (marker := _marker_call(text, known_tool_names)) is not None:
         visible, call = marker
         return visible, call, "inline_marker"
@@ -273,8 +251,6 @@ def _classify_realtime_leak(
                     return _clean_visible(text[:first_start], name), call, detail
             prev_end = end
 
-    # Only when file_search is offered: a query= tag is a narrated search call there, but for a KB-less
-    # assistant the same shape is legit dictated markup (e.g. <input query="телефон">) — muting it kills a real turn.
     if FILE_SEARCH_TOOL_NAME in known_tool_names and NARRATED_QUERY_TAG_RE.search(text):
         call = InlineToolCall(name=FILE_SEARCH_TOOL_NAME, call_id=f"inline-{uuid4().hex[:12]}", arguments="{}")
         return _clean_visible(NARRATED_QUERY_TAG_RE.sub(" ", text), FILE_SEARCH_TOOL_NAME), call, "narrated_arg_tag"
@@ -343,7 +319,7 @@ class RealtimeLeakGuard:
     def feed_text_delta(self, delta: str, tool_names: frozenset[str]) -> None:
         self.buffer += delta
         if self.suppress_audio and self.file_search_narrated:
-            return  # both flags latched — nothing left to detect
+            return
         _, leaked, _ = _classify_realtime_leak(self.buffer, tool_names)
         if not self.suppress_audio and (
             leaked is not None

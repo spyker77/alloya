@@ -21,7 +21,6 @@
 	const busy = $derived(isUploading || isDeleting);
 	const canRemove = $derived(Boolean(assistant.avatar_url));
 
-	// Existing assistant → upload/delete hit the network immediately, keyed to its id.
 	async function handlePick(file: File) {
 		isUploading = true;
 		try {

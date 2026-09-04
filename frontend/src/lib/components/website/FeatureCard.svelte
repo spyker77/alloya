@@ -17,7 +17,6 @@
 
 <div class={cn('glass-frosted shadow-soft card-interactive overflow-hidden rounded-2xl p-6 sm:p-8', className)}>
 	<div>
-		<!-- Icon -->
 		<div class="mb-4 flex items-center gap-3">
 			<div class="bg-primary/10 inline-flex rounded-xl p-3">
 				<Icon class="text-primary h-6 w-6" aria-hidden="true" />
@@ -27,7 +26,6 @@
 			{/if}
 		</div>
 
-		<!-- Stat highlight (optional) -->
 		{#if stat}
 			<div class="mb-3 flex items-baseline gap-2">
 				<span class="text-primary text-2xl font-extrabold tracking-tight sm:text-3xl">
@@ -39,7 +37,6 @@
 			</div>
 		{/if}
 
-		<!-- Content -->
 		<h3 class="text-foreground mb-2 text-lg font-semibold">{title}</h3>
 		<p class="text-muted-foreground text-sm leading-relaxed">{description}</p>
 	</div>

@@ -37,13 +37,11 @@
 		disabled: boolean;
 	} = $props();
 
-	// Internal state
 	let isDragOver = $state(false);
 	let csvError = $state('');
 	let uploadedFileName = $state('');
 	let cronError = $state('');
 
-	// Validation error state
 	let nameError = $state('');
 	let assistantError = $state('');
 	let callListError = $state('');
@@ -100,7 +98,7 @@
 		if (file) {
 			handleFile(file);
 		}
-		target.value = ''; // Reset input
+		target.value = '';
 	}
 
 	function handleFile(file: File) {
@@ -142,7 +140,6 @@
 	}
 </script>
 
-<!-- Basic Information -->
 <Card>
 	<CardHeader>
 		<CardTitle>{m.campaigns_form_createtitle()}</CardTitle>
@@ -184,7 +181,6 @@
 	</CardContent>
 </Card>
 
-<!-- Schedule -->
 <Card>
 	<CardHeader>
 		<CardTitle>{m.campaigns_form_scheduletype()}</CardTitle>
@@ -231,7 +227,6 @@
 	</CardContent>
 </Card>
 
-<!-- Contacts - Drag and Drop -->
 <Card>
 	<CardHeader>
 		<CardTitle>{m.campaigns_form_calllist()}</CardTitle>
@@ -239,7 +234,6 @@
 	</CardHeader>
 	<CardContent class="space-y-4">
 		{#if callList.length === 0}
-			<!-- Upload Zone -->
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<div
 				ondragover={handleDragOver}
@@ -284,7 +278,6 @@
 				<Alert variant="error">{csvError || callListError}</Alert>
 			{/if}
 		{:else}
-			<!-- Contacts Preview -->
 			<div class="space-y-4">
 				<div class="flex items-center justify-between">
 					<div class="flex items-center gap-2">
@@ -312,7 +305,6 @@
 					{/if}
 				</div>
 
-				<!-- Preview Table -->
 				<div class="bg-muted/50 max-h-64 overflow-y-auto rounded-xl">
 					<table class="w-full text-sm">
 						<thead class="bg-muted sticky top-0">

@@ -12,6 +12,7 @@ from src.dependencies import (
     VerifiedMember,
     WorkspaceAdmin,
     WorkspaceMember,
+    WorkspaceViewer,
 )
 from src.enums.campaign import SELF_SERVE_CALL_PURPOSES, CallPurposeEnum, CampaignStatusEnum
 from src.schemas.call import CallListResponse
@@ -31,7 +32,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/campaigns", tags=["campaigns"])
 
 
-# Toll-fraud guard: a campaign multiplies one bad destination by the whole contact list.
 def _reject_blocked_destinations(call_list: list[CampaignContact]) -> None:
     blocked = [c.phone for c in call_list if looks_like_bad_destination(c.phone)]
     if not blocked:
@@ -49,7 +49,7 @@ def _reject_blocked_destinations(call_list: list[CampaignContact]) -> None:
 
 @router.get("")
 async def list_campaigns(
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     campaign_service: CampaignSvc,
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=100),
@@ -80,7 +80,7 @@ async def create_campaign(
 
 
 @router.get("/{campaign_id}")
-async def get_campaign(campaign_id: UUID, ws: WorkspaceMember, campaign_service: CampaignSvc) -> CampaignResponse:
+async def get_campaign(campaign_id: UUID, ws: WorkspaceViewer, campaign_service: CampaignSvc) -> CampaignResponse:
     """Возвращает полную конфигурацию кампании и её агрегированные счётчики (всего / выполнено / осталось)."""
     campaign = await campaign_service.get_campaign_by_id(campaign_id, ws.workspace_id)
     if not campaign:
@@ -309,7 +309,7 @@ async def clone_campaign(
 @router.get("/{campaign_id}/stats")
 async def get_campaign_stats(
     campaign_id: UUID,
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     campaign_service: CampaignSvc,
 ) -> CampaignStatsResponse:
     """Возвращает агрегированную статистику кампании: счётчики по статусам, успех/неуспех, длительность и стоимость."""
@@ -322,7 +322,7 @@ async def get_campaign_stats(
 @router.get("/{campaign_id}/calls")
 async def list_campaign_calls(
     campaign_id: UUID,
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     call_service: CallSvc,
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=100),

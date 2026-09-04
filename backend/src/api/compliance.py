@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 from src.dependencies import ComplianceSvc, JwtUser, WorkspaceAdmin, WorkspaceSvc
 from src.enums.compliance import ComplianceAuditActionEnum
 from src.schemas.compliance import ErasureRequest, ErasureResponse, ExportCallResponse, ExportResponse
-from src.services.compliance import ActiveCallsPreventDeletion, ExportResult, ExternalDataDeletionError
+from src.services.compliance import ActiveCallsPreventDeletion, ExportResult
 from src.taskiq.tasks.email import send_erasure_confirmation_email_task
 
 logger = logging.getLogger(__name__)
@@ -33,11 +33,6 @@ async def erase_data_by_phone(
             status_code=status.HTTP_409_CONFLICT,
             detail="Дождитесь завершения активного звонка и повторите удаление",
         ) from exc
-    except ExternalDataDeletionError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Не удалось полностью удалить данные. Повторите попытку",
-        ) from exc
     await compliance_service.record_audit_event(
         action=ComplianceAuditActionEnum.ERASE,
         phone=result.phone_number,
@@ -47,6 +42,7 @@ async def erase_data_by_phone(
         request_ip=request.client.host if request.client else None,
         details={
             "recordings_deleted": result.recordings_deleted,
+            "recordings_deferred": result.recordings_deferred,
             "campaigns_scrubbed": result.campaigns_scrubbed,
         },
     )
@@ -61,6 +57,7 @@ async def erase_data_by_phone(
         requested_by=user.email,
         calls_deleted=result.calls_deleted,
         recordings_deleted=result.recordings_deleted,
+        recordings_deferred=result.recordings_deferred,
         campaigns_scrubbed=result.campaigns_scrubbed,
     )
 
@@ -68,6 +65,7 @@ async def erase_data_by_phone(
         phone_number=result.phone_number,
         calls_deleted=result.calls_deleted,
         recordings_deleted=result.recordings_deleted,
+        recordings_deferred=result.recordings_deferred,
         campaigns_scrubbed=result.campaigns_scrubbed,
     )
 

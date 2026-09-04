@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import * as m from '$lib/i18n/messages-website';
-	import { localizeHref } from '$lib/i18n/runtime';
+
 	import { BRAND } from '$lib/identity';
 	import { buildFaqJsonLd } from '$lib/seo';
 	import {
@@ -127,7 +127,6 @@
 
 <PageHero title={m.website_mcp_hero_title()} subtitle={m.website_mcp_hero_subtitle()} />
 
-<!-- INTRO -->
 <Section pad="bottom">
 	<div class="website-container">
 		<div class="glass shadow-soft-lg mx-auto max-w-3xl rounded-3xl p-8 sm:p-12">
@@ -136,7 +135,6 @@
 	</div>
 </Section>
 
-<!-- TOOLS -->
 <Section>
 	<div class="website-container">
 		<SectionHeading>
@@ -150,7 +148,6 @@
 	</div>
 </Section>
 
-<!-- CONNECT -->
 <Section pad="bottom">
 	<div class="website-container">
 		<SectionHeading>
@@ -168,7 +165,6 @@
 				<pre class="text-foreground overflow-x-auto text-sm leading-relaxed"><code>{active.code}</code></pre>
 			</div>
 
-			<!-- MCP Inspector: lightweight manual test -->
 			<div class="glass shadow-soft mt-6 rounded-3xl p-6 sm:p-8">
 				<div class="flex items-start gap-4">
 					<div class="bg-primary/10 flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl">
@@ -191,7 +187,6 @@
 	</div>
 </Section>
 
-<!-- INTEGRATIONS -->
 <Section pad="bottom">
 	<div class="website-container">
 		<SectionHeading>
@@ -201,7 +196,7 @@
 		<div class="mx-auto grid max-w-3xl gap-6 sm:grid-cols-2">
 			{#each integrations as it (it.slug)}
 				<a
-					href={localizeHref(`/mcp/${it.slug}`)}
+					href={`/mcp/${it.slug}`}
 					class="glass shadow-soft hover:shadow-soft-lg group card-interactive flex items-center justify-between gap-4 rounded-3xl p-6"
 				>
 					<div>
@@ -218,7 +213,6 @@
 	</div>
 </Section>
 
-<!-- FAQ -->
 <FaqSection
 	heading={m.website_mcp_faq_title()}
 	subheading={m.website_mcp_faq_subtitle()}
@@ -226,11 +220,10 @@
 	idPrefix="mcp-faq"
 />
 
-<!-- CTA -->
 <CtaSection
 	title={m.website_mcp_cta_title()}
 	subtitle={m.website_mcp_cta_subtitle()}
 	compact
-	primaryHref={localizeHref('/dashboard/settings')}
+	primaryHref="/dashboard/settings"
 	primaryLabel={m.website_mcp_cta_button()}
 />

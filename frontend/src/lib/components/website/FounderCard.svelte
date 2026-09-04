@@ -17,7 +17,6 @@
 </script>
 
 <div class={cn('glass-frosted card-interactive group relative overflow-hidden rounded-2xl', className)}>
-	<!-- Photo -->
 	<div class="relative aspect-square overflow-hidden">
 		{#if photo}
 			<img src={photo} alt={name} width="400" height="400" class="h-full w-full object-cover" loading="lazy" />
@@ -28,7 +27,6 @@
 		{/if}
 	</div>
 
-	<!-- Text content -->
 	<div class="relative p-5 sm:p-6">
 		<div class="mb-3 flex items-start justify-between">
 			<div>

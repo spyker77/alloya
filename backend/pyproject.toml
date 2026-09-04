@@ -50,6 +50,7 @@ dependencies = [
     "openpyxl==3.1.5",
     "python-docx==1.2.0",
     "onnxruntime==1.29.0",
+    "py-vapid==1.9.4",
 ]
 
 [dependency-groups]
@@ -104,6 +105,8 @@ markers = [
     "stall: e2e subset where the provider accepts a response.create and answers NOTHING, to prove the response-owed watchdog escalates re-drive->reconnect->end; run via `make e2e-stall`",
     "barge: e2e subset where the caller interrupts a LIVE streaming response, to prove the cut marker reaches the transcript; run via `make e2e-barge`",
     "webstall: e2e subset driving the REAL /web-call socket against a stalled provider — the web leg had no real-stack coverage; run via `make e2e-webstall`",
+    "kbrace: e2e subset where the fake provider narrates a file_search instead of answering and the web caller must hear the knowledge-base answer from the control plane within the dead-air budget; run via `make e2e-kbrace`",
+    "webbarge: e2e subset where the web caller talks over an INJECTED clip on the manual engine, to prove our own speech is barge-able — the only suite that exercises the engine's self-speaking state end to end; run via `make e2e-webbarge`",
     "acksilent: e2e subset where the provider ACKS the turn then dies, to prove an ack buys it no immunity — the ladder still recovers; run via `make e2e-acksilent`",
     "playback: e2e subset where the provider answers with a LONG clip, to prove the silence ladder measures what the caller HEARD rather than what we sent; run via `make e2e-playback`",
     "liveevents: e2e subset watching the DASHBOARD live socket during a real inbound call, to prove Мониторинг is fed the frames its store reads; run via `make e2e-live`",

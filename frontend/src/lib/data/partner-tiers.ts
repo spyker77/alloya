@@ -1,14 +1,11 @@
-// Mirrors Partner Agreement §4 and backend COMMISSION_SCHEDULES (src/services/partner_tier.py, minor units / %) —
-// keep all three in sync when the agreement bumps. Thresholds here are in RUBLES for display.
-
 export type PartnerTierKey = 'consultant' | 'integrator' | 'strategist';
 
 export interface PartnerTier {
 	key: PartnerTierKey;
-	share: number; // 0..1
-	threshold: number; // ₽ Active MRR
-	color: string; // bg-arc-* token
-	featured: boolean; // visual emphasis on track-card grid
+	share: number;
+	threshold: number;
+	color: string;
+	featured: boolean;
 }
 
 export const PARTNER_TIERS: readonly PartnerTier[] = [
@@ -28,7 +25,6 @@ export const PARTNER_PROJECTOR_RANGE = {
 	ARPU_DEFAULT: 29_900
 } as const;
 
-// Starter bonus per Partner Agreement раздел 4.5 — applies to Консультант/Интегратор only.
 export const STARTER_BONUS_PCT = 0.1;
 export const STARTER_BONUS_MONTHS = 3;
 

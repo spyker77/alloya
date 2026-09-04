@@ -17,8 +17,6 @@
 	import { unsavedChanges } from '$lib/stores/unsaved-changes.svelte';
 	import { REGION } from '$lib/region';
 
-	// Server stores minor units; drafts are integer-ruble strings. Display the
-	// exact stored value so we never silently round a non-round amount.
 	function minorToRublesString(minor: number | null | undefined): string {
 		return minor !== null && minor !== undefined ? minorToMajor(minor).toString() : '';
 	}
@@ -37,7 +35,6 @@
 		subscription !== null && subscription !== undefined && subscription.status !== SubscriptionStatus.TRIALING
 	);
 
-	// Narrow currency symbol (e.g. "₽") for the amount-input labels.
 	const currencySymbol =
 		new Intl.NumberFormat(undefined, {
 			style: 'currency',
@@ -48,7 +45,6 @@
 			.find((p) => p.type === 'currency')?.value ?? REGION.DEFAULT_CURRENCY;
 
 	let runway = $state<BalanceRunwayResponse | null>(null);
-	// Re-run whenever the balance changes (top-up, save) so the runway refreshes.
 	$effect(() => {
 		void subscription?.credit_balance;
 		void loadRunway();
@@ -69,7 +65,6 @@
 	let persistedSpendCapEnabled = $derived(subscription?.spend_cap !== null && subscription?.spend_cap !== undefined);
 	let persistedSpendCapRubles = $derived(minorToRublesString(subscription?.spend_cap));
 
-	// Reseed local drafts whenever the server state changes (e.g. after save or page load).
 	$effect(() => {
 		spendCapEnabled = persistedSpendCapEnabled;
 		spendCapDraftRubles = persistedSpendCapRubles;
@@ -79,15 +74,11 @@
 		spendCapEnabled !== persistedSpendCapEnabled || (spendCapEnabled && spendCapDraftRubles !== persistedSpendCapRubles)
 	);
 
-	// Publish dirty state to the shared registry. The parent page hosts the
-	// actual beforeNavigate + dialog so the guard survives tab-switch unmounts.
 	$effect(() => {
 		unsavedChanges.set('billing-balance', spendCapDirty);
 		return () => unsavedChanges.set('billing-balance', false);
 	});
 
-	// Number() (not parseInt) so "12.5" stays 12.5 and fails the integer check —
-	// parseInt would silently truncate it to 12. Junk → NaN, "" → 0, both rejected.
 	function isPositiveInteger(value: number): boolean {
 		return Number.isFinite(value) && Number.isInteger(value) && value > 0;
 	}
@@ -153,8 +144,6 @@
 						</span>
 					</div>
 					{#if creditBalance <= 0}
-						<!-- «хватит на 0 дней» is technically true and useless; at an empty balance the consequence
-						     is the information, not the countdown. -->
 						<div class="text-warning-700 mt-1 text-xs">{m.billing_balance_empty_with_burn()}</div>
 					{:else if rentalAtRisk}
 						<div class="text-warning-700 mt-1 text-xs">{m.dashboard_runway_rental_at_risk()}</div>
@@ -166,7 +155,6 @@
 				</div>
 			{/if}
 
-			<!-- Spend cap -->
 			<div id="billing-spend-cap" class="border-border/60 space-y-3 border-t pt-4">
 				<SwitchRow
 					variant="compact"

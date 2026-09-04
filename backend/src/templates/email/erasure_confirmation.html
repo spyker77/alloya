@@ -72,8 +72,14 @@
 
 {% block content %}
             <h1>Удаление данных выполнено</h1>
+            {% if recordings_deferred %}
+            <p>Данные, связанные с указанным номером телефона, удалены из рабочего пространства
+                <strong>{{ workspace_name }}</strong>. Часть записей разговоров хранилище пока не отдало —
+                они удаляются повторными попытками и будут стёрты без вашего участия.</p>
+            {% else %}
             <p>Все данные, связанные с указанным номером телефона, безвозвратно удалены из рабочего пространства
                 <strong>{{ workspace_name }}</strong>.</p>
+            {% endif %}
 
             <div class="info-box">
                 <div class="info-row">
@@ -101,6 +107,15 @@
                 </div>
             </div>
 
+            {% if recordings_deferred %}
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <div class="stat-value">{{ recordings_deferred }}</div>
+                    <div class="stat-label">Записей в очереди на удаление — хранилище было недоступно, удалим автоматически</div>
+                </div>
+            </div>
+            {% endif %}
+
             {% if campaigns_scrubbed > 0 %}
             <div class="stats-grid">
                 <div class="stat-card">
@@ -111,7 +126,7 @@
             {% endif %}
 
             <div class="note">
-                Удаление выполнено в соответствии с 152-ФЗ ст. 21. Действие необратимо.
+                Удаление выполнено в соответствии с 152-ФЗ ст. 21. Удалённое не восстанавливается.
                 Сохраните это письмо как подтверждение.
             </div>
 {% endblock %}

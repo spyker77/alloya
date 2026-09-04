@@ -6,8 +6,6 @@ export function stripPrefixes(raw: string, country: CountryCode): string {
 	if (digits.startsWith(callingCodeDigits)) {
 		digits = digits.slice(callingCodeDigits.length);
 	} else if (country === 'RU' && digits.startsWith('8') && digits.length >= 11) {
-		// Russian "8" trunk-prefix synonym for "+7" — old habit, still common when copy-pasting
-		// from contacts apps. Treat 8XXXXXXXXXX as +7XXXXXXXXXX.
 		digits = digits.slice(1);
 	}
 	return digits;

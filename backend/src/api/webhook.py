@@ -101,7 +101,7 @@ async def handle_outbound_disposition(request: Request, call_service: CallSvc) -
     except (ValueError, KeyError, TypeError) as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_disposition_body") from e
     reason = disconnect_reason_to_end_reason(payload.get("disconnect_reason"))
-    if reason is not None:  # None == answered/unknown -> the in-call handler owns finalization
+    if reason is not None:
         await CallService.finalize_unanswered_outbound(call_service.db, call_id, reason)
     return Response(status_code=status.HTTP_200_OK)
 

@@ -21,7 +21,7 @@ from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
-FRAUD_LOCK_TTL = 3600  # one verdict per call — guards against duplicate delivery / manual re-kiq double-spend
+FRAUD_LOCK_TTL = 3600
 
 
 @broker.task
@@ -75,7 +75,7 @@ async def detect_fraud_task(call_id: str) -> dict[str, Any]:
             cached_tokens=usage.cache_read_tokens,
         )
 
-    if decision.flagged:  # implies classification is not None — only a real verdict can flag
+    if decision.flagged:
         risk_level = classification.result.risk_level.value
         await send_fraud_alert_email(
             to_email=CONFIG.EMAIL_OPS,

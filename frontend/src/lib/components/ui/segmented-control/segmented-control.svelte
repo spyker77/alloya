@@ -28,7 +28,6 @@
 
 <div class={cn('bg-card shadow-soft-sm rounded-lg p-1', disabled && 'opacity-50', className)} role="radiogroup">
 	<div class="relative grid" style:grid-template-columns="repeat({segments.length}, minmax(0, 1fr))">
-		<!-- Sliding background indicator -->
 		<div
 			class="bg-primary duration-fast shadow-soft-sm pointer-events-none absolute inset-y-0 rounded-md transition-transform [transition-timing-function:var(--ease-spring)]"
 			style:width="{100 / segments.length}%"

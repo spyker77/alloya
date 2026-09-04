@@ -2,7 +2,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
 
-from src.dependencies import WebhookSvc, WorkspaceAdmin, WorkspaceMember
+from src.dependencies import WebhookSvc, WorkspaceAdmin, WorkspaceViewer
 from src.enums.webhook import WebhookEventTypeEnum
 from src.schemas.webhook import (
     WebhookDeliveryListResponse,
@@ -22,13 +22,13 @@ DELIVERY_PAGE = 50
 
 
 @router.get("/events")
-async def list_webhook_event_types(ws: WorkspaceMember) -> WebhookEventCatalogResponse:
+async def list_webhook_event_types(ws: WorkspaceViewer) -> WebhookEventCatalogResponse:
     """Список событий, на которые можно подписаться."""
     return WebhookEventCatalogResponse(items=list(WebhookEventTypeEnum))
 
 
 @router.get("/endpoints")
-async def list_webhook_endpoints(ws: WorkspaceMember, service: WebhookSvc) -> WebhookEndpointListResponse:
+async def list_webhook_endpoints(ws: WorkspaceViewer, service: WebhookSvc) -> WebhookEndpointListResponse:
     """Возвращает подключённые вебхуки рабочего пространства. Секреты не возвращаются."""
     return WebhookEndpointListResponse(items=await service.list_endpoints(ws.workspace_id))
 
@@ -117,7 +117,7 @@ async def delete_webhook_endpoint(endpoint_id: UUID, ws: WorkspaceAdmin, service
 @router.get("/endpoints/{endpoint_id}/deliveries")
 async def list_webhook_deliveries(
     endpoint_id: UUID,
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     service: WebhookSvc,
 ) -> WebhookDeliveryListResponse:
     """Журнал доставок вебхука: код ответа, число попыток и когда будет следующая."""

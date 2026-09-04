@@ -43,16 +43,23 @@ export const assistants_deleteassistanttitle = (): string => 'Удалить а�
 export const assistants_detail_hired = (p: { date: string | number }): string => `На работе с ${p.date}`;
 export const assistants_learning_call = (): string => 'Открыть исходный звонок';
 export const assistants_learning_emptydesc = (): string =>
-	'Когда самообучение найдёт новое полезное правило, оно появится здесь.';
+	'Когда ассистент найдёт новое полезное правило, оно появится здесь.';
+export const assistants_learning_emptyfiltered = (): string => 'С таким статусом правил пока нет.';
 export const assistants_learning_emptytitle = (): string => 'Пока без изменений';
-export const assistants_learning_evidence = (): string => 'Фрагмент разговора';
-export const assistants_learning_reason = (): string => 'Почему изменено';
+export const assistants_learning_offtitle = (): string => 'Самообучение выключено';
+export const assistants_learning_offdesc = (): string =>
+	'Ассистент не будет предлагать улучшения по итогам звонков. Включите самообучение в профиле — раздел «Дополнительно».';
+export const assistants_learning_offcta = (): string => 'Включить';
+export const assistants_learning_lastchange = (): string => 'Последнее правило';
+export const assistants_learning_nochanges = (): string => 'Ещё не было';
+export const assistants_learning_rules = (p: { count: number }): string =>
+	plural(p.count, { one: 'правило', few: 'правила', many: 'правил', other: 'правил' });
 export const assistants_learning_status_active = (): string => 'Применено';
-export const assistants_learning_status_pending = (): string => 'Проверяется';
 export const assistants_learning_status_reverted = (): string => 'Отменено';
-export const assistants_learning_titledesc = (): string =>
-	'Правила, которые ассистент применил после звонков. Ничего подтверждать не нужно.';
+export const assistants_learning_titledesc = (): string => 'Правила, которые ассистент вывел из звонков.';
 export const assistants_learning_title = (): string => 'История обучения';
+export const assistants_learning_today = (): string => 'Сегодня';
+export const assistants_learning_yesterday = (): string => 'Вчера';
 export const assistants_editassistant = (): string => 'Настроить ассистента';
 export const assistants_editassistantdesc = (): string => 'Настройте голос, знания и поведение.';
 export const assistants_features_callanalytics = (): string => 'Аналитика звонков';
@@ -644,7 +651,7 @@ export const dashboard_sentimentanalyzed = (p: { count: number }): string =>
 		other: `${p.count} завершённых звонков`
 	});
 export const dashboard_sentimentbreakdown = (): string => 'Анализ настроения';
-export const dashboard_sentimentdesc = (): string => 'Тональность разговоров.';
+export const dashboard_sentimentdesc = (): string => 'Настроение разговоров.';
 export const dashboard_sentimentnegative = (): string => 'Негативное';
 export const dashboard_sentimentneutral = (): string => 'Нейтральное';
 export const dashboard_sentimentpositive = (): string => 'Позитивное';
@@ -856,6 +863,26 @@ export const notifications_channel_max_name = (): string => 'MAX';
 export const notifications_channel_telegram_description = (): string =>
 	'Получайте уведомления в Telegram — их пришлёт аллоя.';
 export const notifications_channel_telegram_name = (): string => 'Telegram';
+export const notifications_channel_push_description = (): string =>
+	'Получайте уведомления на телефон и компьютер — о новом звонке за секунды, без личных данных внутри.';
+export const notifications_channel_push_name = (): string => 'Уведомления на устройство';
+export const settings_push_blocked = (): string =>
+	'Уведомления запрещены в настройках браузера. Разрешите их для alloya.ru в настройках сайта и вернитесь сюда.';
+export const settings_push_device_on = ({ browser, platform }: { browser: string; platform: string }): string =>
+	`${browser} на ${platform}`;
+export const settings_push_device_unknown = (): string => 'Устройство';
+export const settings_push_disable_here = (): string => 'Отключить на этом устройстве';
+export const settings_push_enable = (): string => 'Включить на этом устройстве';
+export const settings_push_install = (): string => 'Установить приложение';
+export const settings_push_ios_step1 = (): string => 'Нажмите «Поделиться» в Safari';
+export const settings_push_ios_step2 = (): string => 'Выберите «На экран «Домой»» и откройте аллоя с экрана';
+export const settings_push_ios_title = (): string => 'На iPhone уведомления работают из установленного приложения';
+export const settings_push_notconfigured = (): string => 'Уведомления на устройство пока не настроены на сервере.';
+export const settings_push_remove_device = (): string => 'Отключить';
+export const settings_push_this_device = (): string => 'это устройство';
+export const settings_push_device_lastused = ({ date }: { date: string }): string => `уведомление ${date}`;
+export const settings_push_device_added = ({ date }: { date: string }): string => `подключено ${date}`;
+export const settings_push_unsupported = (): string => 'Этот браузер не поддерживает уведомления на устройство.';
 export const playground_authexpired = (): string => 'Нужно войти заново';
 export const playground_connecting = (): string => 'Соединяем…';
 export const playground_connectionerror = (): string => 'Не получилось соединиться';
@@ -970,6 +997,8 @@ export const settings_compliance_phonehelp = (): string => 'Введите но�
 export const settings_compliance_phonelabel = (): string => 'Номер телефона';
 export const settings_compliance_recordingsdeleted = (p: { count: string | number }): string =>
 	`Удалено записей: ${p.count}`;
+export const settings_compliance_recordingsdeferred = (p: { count: string | number }): string =>
+	`Записей в очереди на удаление: ${p.count} — хранилище временно недоступно, удалим автоматически`;
 export const settings_compliance_search = (): string => 'Поиск';
 export const settings_compliance_searcherror = (): string => 'Не удалось выполнить поиск данных';
 export const settings_compliance_searchresult = (p: { count: string | number; phone: string | number }): string =>
@@ -1141,7 +1170,7 @@ export const settings_nosubscriptiondesc = (): string =>
 export const settings_notconfigured = (): string => 'Не настроено';
 export const settings_notifications = (): string => 'Уведомления';
 export const settings_notifications_description = (): string =>
-	'Выберите, как вы хотите получать персональные уведомления. Электронная почта доступна всегда; для Telegram и MAX нужно один раз нажать «Старт» в чате с аллоей.';
+	'Выберите, как вы хотите получать персональные уведомления.';
 export const settings_notifications_disable = (): string => 'Отключить';
 export const settings_notifications_disable_failed = (): string => 'Не удалось отключить канал. Попробуйте ещё раз.';
 export const settings_notifications_disabled_toast = (): string => 'Канал отключён';

@@ -29,7 +29,6 @@ from src.integrations.iiko.tools import (
 logger = logging.getLogger(__name__)
 
 
-# House default: iiko marks durationInMinutes required and documents no default of its own.
 RESERVE_MINUTES = 120
 RESERVE_NAMESPACE = uuid5(NAMESPACE_URL, "https://alloya.ru/iiko/reserve")
 
@@ -78,18 +77,14 @@ async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
     except IntegrationError as e:
         logger.warning(f"iiko_reserve_setup_unavailable: organization={organization_id}: {e}")
 
-    return ConnectResult(
-        external_account_id=organization_id,
-        external_account_name=organization_name,
-        config=config,
-    )
+    return ConnectResult(external_account_id=organization_id, external_account_name=organization_name, config=config)
 
 
 async def _probe_guests_info(client: IikoCloudClient, organization_id: str) -> None:
     try:
         await client.find_customer_by_phone(organization_id, PROBE_PHONE)
     except IntegrationConfigError:
-        return  # HTTP 400 means the endpoint answered us — the key carries the group.
+        return
     except IntegrationAuthError as e:
         raise IntegrationAuthError(GUESTS_INFO_GROUP_HINT) from e
 
@@ -127,7 +122,6 @@ def _phone_lookup_variants(phone: str) -> list[str]:
     variants = [canonical, digits]
     if len(digits) == 11 and digits.startswith("7"):
         variants.append("8" + digits[1:])
-    # De-duplicate while preserving order.
     seen: set[str] = set()
     return [v for v in variants if not (v in seen or seen.add(v))]
 
@@ -145,7 +139,7 @@ async def _lookup_customer(client: IikoCloudClient, organization_id: str, phone:
         if customer is not None:
             return customer
     if not answered and last_error is not None:
-        raise last_error  # a malformed request must not masquerade as an absent guest
+        raise last_error
     return None
 
 
@@ -191,7 +185,6 @@ async def _run_create_guest(
     name = None if existing_name else first_name
     surname = None if existing_surname else last_name
     if existing is not None and name is None and surname is None:
-        # Nothing left to write: an external POST that changes nothing must not be reported as a save.
         return IntegrationOutcome.declined(
             "Гость уже есть, менять нечего. Скажи собеседнику, что данные уже записаны; систему не называй."
         )
@@ -244,7 +237,7 @@ def _free_table_ids(sections: list[dict[str, Any]], busy: set[str], guests: int)
                 continue
             label = str(table.get("name") or table.get("number") or table_id)
             free.append((table_id, f"{label} ({section.get('name')})", capacity))
-    return sorted(free, key=lambda t: t[2])  # smallest table that still fits — do not burn a six-top on two
+    return sorted(free, key=lambda t: t[2])
 
 
 async def _run_find_free_tables(
@@ -263,7 +256,6 @@ async def _run_find_free_tables(
     end = _iiko_time((datetime.fromisoformat(when.replace("Z", "")) + timedelta(minutes=RESERVE_MINUTES)).isoformat())
     reserves = await client.sections_workload([str(s["id"]) for s in sections if s.get("id")], start, end)
 
-    # The endpoint answers with the reserves that already EXIST in the window; free tables are what is left.
     busy = {str(tid) for r in reserves for tid in (r.get("tableIds") or [])}
     free = _free_table_ids(sections, busy, guests)
     if not free:

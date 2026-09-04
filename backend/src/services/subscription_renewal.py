@@ -27,6 +27,7 @@ from src.services.billing_notifications import notify_billing_event
 from src.services.payment import PaymentService
 from src.services.payment_errors import PaymentRequestError
 from src.services.phone_number import publish_phone_statuses
+from src.services.plan_catalog import plan_display_name
 from src.services.renewal_settlement import (
     refund_reserved_credit,
     reserve_renewal_credit,
@@ -54,7 +55,7 @@ from src.utils.time_utils import utcnow
 logger = logging.getLogger(__name__)
 
 
-WIRE_RENEWAL_GRACE_DAYS = 14  # matches T-API invoice dueDate
+WIRE_RENEWAL_GRACE_DAYS = 14
 
 
 @dataclass(frozen=True)
@@ -127,7 +128,7 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
         if charge_amount <= 0:
             invoice = await settle_renewal_from_credit(db, subscription, plan, credit_applied)
             owner = await get_workspace_owner(db, subscription.workspace_id)
-            plan_name = plan.name
+            plan_name = plan_display_name(plan)
             plan_currency = plan.currency
             await db.commit()
             await notify_billing_event(
@@ -144,7 +145,7 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
         owner_id = owner.id if owner else None
         workspace_id = subscription.workspace_id
         plan_id = subscription.plan_id
-        plan_name = plan.name
+        plan_name = plan_display_name(plan)
         plan_currency = plan.currency
         billing_interval = subscription.billing_interval
 
@@ -316,7 +317,7 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
         if is_wire:
             pass
         else:
-            plan_name = plan.name
+            plan_name = plan_display_name(plan)
 
             if charge_amount > 0:
                 if subscription.provider_token is None or subscription.payment_provider is None:
@@ -363,7 +364,7 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
                         charge_amount=charge_amount,
                         credit_applied=credit_applied,
                         currency=plan.currency,
-                        plan_name=plan.name,
+                        plan_name=plan_display_name(plan),
                         billing_interval=subscription.billing_interval,
                         owner_id=owner_id,
                     )

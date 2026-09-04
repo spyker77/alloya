@@ -40,20 +40,18 @@
 				case 'billing_blocked_payment_pending':
 					return 'payment_pending';
 				case 'billing_blocked_trial_exhausted':
-					return null; // TrialBanner is non-dismissible there and carries the same action
+					return null;
 				default:
 					return 'blocked';
 			}
 		}
 
-		// Admitted, but still worth saying: the renewal has not been paid and the balance is covering it.
 		if (sub.status === SubscriptionStatus.PAST_DUE) return 'past_due';
 		if (runway?.kind !== 'plan') return null;
 		if (runway.balanceLow) return 'balance_low';
 		return null;
 	});
 
-	// One row per kind beats a five-way if/else repeated for heading, body, variant and action.
 	const view = $derived.by(() => {
 		if (!banner) return null;
 		switch (banner) {

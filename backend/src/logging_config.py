@@ -12,7 +12,6 @@ from src.config import CONFIG
 
 _logging_configured = False
 
-# PII/secret values that arrive in redirect URLs (e.g. YCLIENTS install callback).
 SENSITIVE_QUERY_PARAMS = {
     "user_data",
     "user_data_sign",
@@ -37,7 +36,6 @@ def _redact_query(value: str) -> str:
     params = parse_qsl(query, keep_blank_values=True)
     if not params:
         return value
-    # Manual build — urlencode would escape the *** masks.
     parts = [f"{k}=***" if k.lower() in SENSITIVE_QUERY_PARAMS else f"{k}={v}" for k, v in params]
     return f"{path}?{'&'.join(parts)}"
 

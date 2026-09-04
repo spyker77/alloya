@@ -40,7 +40,6 @@ class AnalyticsService:
 
     @staticmethod
     def _to_int(value) -> int:
-        # Coerce Decimal/bigint sum → int (schema requires int).
         if value is None:
             return 0
         return int(value)
@@ -139,7 +138,6 @@ class AnalyticsService:
         data_lookup = {row.period: row for row in rows}
         currency = await self._get_workspace_currency(workspace_id)
 
-        # Fill empty buckets too.
         items = []
         for bucket_date in buckets:
             period_key = self._format_date_for_period(bucket_date, granularity)
@@ -171,7 +169,7 @@ class AnalyticsService:
         end_date: date | None = None,
     ) -> AnalyticsAssistantsResponse:
         if not end_date:
-            end_date = current_business_time().date()  # anchor the default range on the LOCAL calendar
+            end_date = current_business_time().date()
         if not start_date:
             start_date = end_date - timedelta(days=30)
 
@@ -278,7 +276,7 @@ class AnalyticsService:
             case GranularityEnum.DAY:
                 return "YYYY-MM-DD"
             case GranularityEnum.WEEK:
-                return 'IYYY-"W"IW'  # ISO week format
+                return 'IYYY-"W"IW'
             case GranularityEnum.MONTH:
                 return "YYYY-MM"
 

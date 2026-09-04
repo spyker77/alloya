@@ -1,6 +1,6 @@
 import logging
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, status
@@ -11,8 +11,10 @@ from src.config import CONFIG
 from src.enums.notification import (
     NotificationChannelKindEnum,
     NotificationChannelStatusEnum,
+    NotificationEnrollmentEnum,
 )
 from src.infrastructure.db import get_db
+from src.models.push_subscription import PushSubscription
 from src.models.user_notification_channel import UserNotificationChannel
 from src.notifications.base import VerificationStartResult
 from src.notifications.registry import CHANNELS
@@ -20,11 +22,9 @@ from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
-# Tight TTL bounds leaked-deep-link exposure (an old screenshot becomes useless).
 ENROLLMENT_TOKEN_TTL = timedelta(minutes=15)
 ENROLLMENT_TOKEN_BYTES = 24
 
-# EMAIL omitted — auto-bound on user creation, no enrollment.
 DEEP_LINK_TEMPLATES: dict[NotificationChannelKindEnum, str] = {
     NotificationChannelKindEnum.TELEGRAM: "https://t.me/{username}?start={token}",
     NotificationChannelKindEnum.MAX: "https://max.ru/{username}?start={token}",
@@ -52,14 +52,13 @@ class NotificationService:
         return list(result.scalars().all())
 
     async def start_enrollment(self, user_id: UUID, kind: NotificationChannelKindEnum) -> VerificationStartResult:
-        # Re-enrollment idempotent at row level: (user_id, kind) unique; ACTIVE flips to PENDING.
         spec = CHANNELS.get(kind)
         if spec is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="notification_channel_unsupported",
             )
-        if not spec.requires_enrollment:
+        if spec.enrollment is not NotificationEnrollmentEnum.BOT_DEEP_LINK:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="notification_channel_no_enrollment_required",
@@ -107,7 +106,6 @@ class NotificationService:
         token: str,
         destination: str,
     ) -> UserNotificationChannel | None:
-        # Called by bot's /start. Returns None for unknown/expired/redeemed tokens — treat as noise.
         if not token or not destination:
             return None
 
@@ -143,7 +141,8 @@ class NotificationService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="notification_channel_cannot_be_disabled",
             )
-        # Hard delete so re-enrollment doesn't leak the previous chat id.
+        if kind is NotificationChannelKindEnum.PUSH:
+            await self.db.execute(delete(PushSubscription).where(PushSubscription.user_id == user_id))
         result = await self.db.execute(
             delete(UserNotificationChannel).where(
                 UserNotificationChannel.user_id == user_id,
@@ -152,6 +151,61 @@ class NotificationService:
         )
         await self.db.commit()
         return (result.rowcount or 0) > 0
+
+    async def list_push_subscriptions(self, user_id: UUID) -> list[PushSubscription]:
+        result = await self.db.execute(
+            select(PushSubscription).where(PushSubscription.user_id == user_id).order_by(PushSubscription.created_at)
+        )
+        return list(result.scalars().all())
+
+    async def save_push_subscription(
+        self,
+        user_id: UUID,
+        endpoint: str,
+        p256dh: str,
+        auth: str,
+        user_agent: str | None,
+        expires_at: datetime | None,
+    ) -> PushSubscription:
+        subscription = (
+            await self.db.execute(select(PushSubscription).where(PushSubscription.endpoint == endpoint))
+        ).scalar_one_or_none()
+        if subscription is None:
+            subscription = PushSubscription(user_id=user_id, endpoint=endpoint, p256dh=p256dh, auth=auth)
+            self.db.add(subscription)
+        subscription.user_id = user_id
+        subscription.p256dh = p256dh
+        subscription.auth = auth
+        subscription.user_agent = user_agent
+        subscription.expires_at = expires_at
+        binding = await self._get_binding(user_id, NotificationChannelKindEnum.PUSH)
+        if binding is None:
+            binding = UserNotificationChannel(user_id=user_id, kind=NotificationChannelKindEnum.PUSH)
+            self.db.add(binding)
+        binding.status = NotificationChannelStatusEnum.ACTIVE
+        binding.destination = str(user_id)
+        binding.verified_at = utcnow()
+        binding.last_error = None
+        await self.db.commit()
+        return subscription
+
+    async def remove_push_subscription(self, user_id: UUID, endpoint: str) -> bool:
+        result = await self.db.execute(
+            delete(PushSubscription).where(
+                PushSubscription.user_id == user_id,
+                PushSubscription.endpoint == endpoint,
+            )
+        )
+        removed = (result.rowcount or 0) > 0
+        if removed and not await self.list_push_subscriptions(user_id):
+            await self.db.execute(
+                delete(UserNotificationChannel).where(
+                    UserNotificationChannel.user_id == user_id,
+                    UserNotificationChannel.kind == NotificationChannelKindEnum.PUSH,
+                )
+            )
+        await self.db.commit()
+        return removed
 
     async def _get_binding(self, user_id: UUID, kind: NotificationChannelKindEnum) -> UserNotificationChannel | None:
         result = await self.db.execute(

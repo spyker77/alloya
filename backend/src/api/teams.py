@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy.exc import IntegrityError
 
-from src.dependencies import TeamSvc, WorkspaceAdmin, WorkspaceMember
+from src.dependencies import TeamSvc, WorkspaceAdmin, WorkspaceMember, WorkspaceViewer
 from src.infrastructure.storage import get_file_url
 from src.models.team import Team
 from src.schemas.team import (
@@ -27,7 +27,6 @@ router = APIRouter(prefix="/teams", tags=["teams"])
 
 
 async def _sign_avatar(member) -> str | None:
-    # DB stores S3 keys; return a signed URL (None → DiceBear fallback on the client).
     return await get_file_url(member.avatar_url) if member.avatar_url else None
 
 
@@ -68,7 +67,7 @@ async def create_team(data: TeamCreate, ws: WorkspaceMember, team_service: TeamS
 
 @router.get("")
 async def list_teams(
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     team_service: TeamSvc,
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=100),
@@ -94,7 +93,7 @@ def _template_to_response(template: TeamTemplate) -> TeamTemplateResponse:
 
 
 @router.get("/templates")
-async def list_team_templates(ws: WorkspaceMember) -> TeamTemplateListResponse:
+async def list_team_templates(ws: WorkspaceViewer) -> TeamTemplateListResponse:
     """Возвращает каталог готовых шаблонов команд по отраслям (стоматология, автосервис и т.д.)."""
     return TeamTemplateListResponse(templates=[_template_to_response(t) for t in TEAM_TEMPLATES.values()])
 
@@ -114,7 +113,7 @@ async def apply_team_template(
 
 
 @router.get("/{team_id}")
-async def get_team(team_id: UUID, ws: WorkspaceMember, team_service: TeamSvc) -> TeamResponse:
+async def get_team(team_id: UUID, ws: WorkspaceViewer, team_service: TeamSvc) -> TeamResponse:
     """Возвращает команду и её состав."""
     team = await team_service.get_team_by_id(team_id, ws.workspace_id)
     if not team:

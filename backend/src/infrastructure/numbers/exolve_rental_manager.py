@@ -20,11 +20,11 @@ from src.services.numbers import (
 logger = logging.getLogger(__name__)
 
 MINOR_UNITS_PER_MAJOR = 100
-LOCK_SECONDS = 120  # Exolve reservation window (60-600); we Buy immediately after Lock
-BROWSE_LIMIT = 50  # max GetFree results for browse + to re-find a customer's pick at attach time
-FORWARDING_TYPE_STATIC_IP = 4  # Exolve call_forwarding_type: route a DID's inbound to a static SIP IP (livekit-sip)
-FORWARDING_TIMEOUT_SECONDS = 60  # seconds Exolve rings our trunk before giving up
-SIP_PORT = 5060  # port livekit-sip listens on (deploy/livekit/sip.yaml); Exolve forwards DIDs here — fixed, not per-env
+LOCK_SECONDS = 120
+BROWSE_LIMIT = 50
+FORWARDING_TYPE_STATIC_IP = 4
+FORWARDING_TIMEOUT_SECONDS = 60
+SIP_PORT = 5060
 
 
 def _major_to_minor(value: Any) -> int:
@@ -39,10 +39,6 @@ def _e164(number_code: Any) -> str:
 
 
 class ExolveRentalManager:
-    # Maps the Exolve Numbering API onto RentablePhoneNumberManager. Exolve splits a number into
-    # type (mobile/landline/8-800) + category (tier) + region; we fold type+category into the catalog
-    # `name` so `attach` can recover them. Per-number price lives on GetFree, not the reference catalog,
-    # so catalog/region fees are 0 here and the real price is returned by `attach`.
     def __init__(self, http_client: httpx2.AsyncClient) -> None:
         self._api = ExolveApi(http_client, NUMBER_BASE_URL)
 
@@ -56,7 +52,7 @@ class ExolveRentalManager:
                 continue
             categories.append(
                 RentalCategory(
-                    name=f"{type_id}:{category_id}",  # encodes type+category for attach()
+                    name=f"{type_id}:{category_id}",
                     title=f"{raw.get('type_name') or ''} {raw.get('category_name') or ''}".strip(),
                     monthly_fee_minor=None,
                     setup_fee_minor=None,
@@ -201,5 +197,4 @@ class ExolveRentalManager:
         )
 
     async def ensure_forwarding(self, attached: AttachedRental) -> None:
-        # Re-points an already-owned DID (pool claim) at our SIP edge; idempotent.
         await self._set_call_forwarding(int(str(attached.provider_resource_id).lstrip("+")))

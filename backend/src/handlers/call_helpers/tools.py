@@ -2,12 +2,11 @@ import logging
 
 import orjson
 
-from src.ai.tool_definitions import END_CALL, TRANSFER_TO_HUMAN
+from src.ai.tool_definitions import TRANSFER_TO_HUMAN
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.control_plane import TRANSFER_NO_ANSWER_LINE, TRANSFER_UNAVAILABLE_LINE
 from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.provider import send_tool_response
-from src.handlers.call_helpers.state import HangupMode
 from src.handlers.call_helpers.tool_classification import NO_TOOLS, ToolClassification, classify_tools
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.schemas.call import AssistantConfig
@@ -72,38 +71,7 @@ class CallToolsExecutor:
                 MessageBuilder.tool_call_message(name or SpeakerEnum.TOOL_CALL, args_text)
             )
 
-            if name == END_CALL.name:
-                logger.info(f"Call {self.handler.call_id} - *** END_CALL TOOL CALLED ***")
-                await self.handler.request_hangup(mode=HangupMode.GRACEFUL)
-                return
-
             tool_call_id = item.get("call_id") or item.get("id")
-            if name == TRANSFER_TO_HUMAN.name:
-                if args.get("phone_number"):
-                    logger.warning(
-                        f"Call {self.handler.call_id} - Transfer tool called with phone_number override; ignoring."
-                    )
-                phone_number = self.handler.assistant_config.forward_phone_number
-                if phone_number:
-                    logger.info(f"Call {self.handler.call_id} - *** TRANSFER requested ***")
-                    await self.execute_transfer(phone_number, tool_call_id)
-                else:
-                    logger.warning(
-                        f"Call {self.handler.call_id} - Transfer requested but no forward phone number configured"
-                    )
-                    await self.handler.update_call_messages(
-                        MessageBuilder.transfer_failed_message("Номер для переадресации не настроен.")
-                    )
-                    await self.handler._cp_play_reengagement(TRANSFER_UNAVAILABLE_LINE)
-                    await self._send_tool_response(
-                        tool_call_id,
-                        name,
-                        orjson.dumps({"status": "transfer_unavailable"}).decode(),
-                        True,
-                    )
-                return
-
-            # Integration Hub tools first, then the workspace's own MCP servers.
             integration_output = await self._ensure_dispatcher().execute_integration_tool(name or "", args)
             if integration_output is not None:
                 logger.info(f"Call {self.handler.call_id} - *** INTEGRATION TOOL: {name} ***")

@@ -18,10 +18,12 @@ from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.knowledge_document import KnowledgeDocument
 from src.services.call_session import CallSessionService
+from src.services.compliance import retry_pending_external_deletions
 from src.services.knowledge import KnowledgeService
 from src.services.retention import RetentionService
 from src.services.telephony_cost import TelephonyCostReconciler
 from src.taskiq import broker
+from src.taskiq.task_guard import report_failures
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -30,9 +32,8 @@ STALE_KNOWLEDGE_DOC_THRESHOLD = timedelta(minutes=15)
 STUCK_PROCESSING_CALL_THRESHOLD = timedelta(minutes=30)
 
 
-@broker.task(schedule=[{"cron": "*/30 * * * *"}])  # every 30 minutes
+@broker.task(schedule=[{"cron": "*/30 * * * *"}])
 async def reconcile_assistant_vector_stores_task() -> dict[str, Any]:
-    # Repairs missing-attach drift; Yandex auto-detaches on file delete so detach-side is skipped.
     stats = {"assistants_checked": 0, "assistants_repaired": 0, "files_attached": 0, "failed": 0}
 
     async with db_context() as db:
@@ -48,7 +49,6 @@ async def reconcile_assistant_vector_stores_task() -> dict[str, Any]:
             try:
                 service = KnowledgeService(db)
                 stats["assistants_checked"] += 1
-                # reindex no-ops when in sync; cheaper than per-doc precheck.
                 outcome = await service.reindex_assistant_store(aid, KnowledgeSyncReasonEnum.SYNC_MISMATCH)
             except Exception:
                 logger.exception(f"Drift reconcile failed for assistant {aid}")
@@ -63,7 +63,7 @@ async def reconcile_assistant_vector_stores_task() -> dict[str, Any]:
     return stats
 
 
-@broker.task(schedule=[{"cron": "* * * * *"}])  # every minute
+@broker.task(schedule=[{"cron": "* * * * *"}])
 async def cleanup_stale_call_sessions_task() -> dict[str, Any]:
     async with db_context() as db:
         try:
@@ -93,31 +93,28 @@ def enum_columns() -> list[tuple[str, Column]]:
 
 
 @broker.task(schedule=[{"cron": "20 3 * * *"}])
+@report_failures
 async def validate_enum_storage_task() -> dict[str, Any]:
     columns = enum_columns()
     if len(columns) < ENUM_COLUMN_FLOOR:
         logger.error(f"Enum storage sweep REFUSED a verdict: saw {len(columns)} columns, expected {ENUM_COLUMN_FLOOR}+")
         return {"invalid_enum_values": [], "scanned_columns": len(columns), "verdict": "refused"}
     invalid: list[str] = []
-    try:
-        async with db_context() as db:
-            for table_name, column in columns:
-                raw = cast(column, String)
-                stored = (await db.execute(select(distinct(raw)).where(column.isnot(None)))).scalars().all()
-                for value in stored:
-                    if value in column.type.enums:
-                        continue
-                    count = (await db.execute(select(func.count()).where(raw == value))).scalar_one()
-                    finding = f"{table_name}.{column.name}={value!r} ({count} rows)"
-                    invalid.append(finding)
-                    logger.error(f"Invalid enum storage breaks reads of the whole table: {finding}")
-    except Exception as e:
-        logger.exception("Enum storage sweep failed")
-        return {"status": "error", "message": str(e)}
+    async with db_context() as db:
+        for table_name, column in columns:
+            raw = cast(column, String)
+            stored = (await db.execute(select(distinct(raw)).where(column.isnot(None)))).scalars().all()
+            for value in stored:
+                if value in column.type.enums:
+                    continue
+                count = (await db.execute(select(func.count()).where(raw == value))).scalar_one()
+                finding = f"{table_name}.{column.name}={value!r} ({count} rows)"
+                invalid.append(finding)
+                logger.error(f"Invalid enum storage breaks reads of the whole table: {finding}")
     return {"invalid_enum_values": invalid, "scanned_columns": len(columns), "verdict": "checked"}
 
 
-@broker.task(schedule=[{"cron": "*/5 * * * *"}])  # every 5 minutes
+@broker.task(schedule=[{"cron": "*/5 * * * *"}])
 async def reap_stuck_processing_calls_task() -> dict[str, Any]:
     cutoff = utcnow() - STUCK_PROCESSING_CALL_THRESHOLD
     has_live_session = (
@@ -153,9 +150,8 @@ async def reap_stuck_processing_calls_task() -> dict[str, Any]:
             return {"status": "error", "message": str(e)}
 
 
-@broker.task(schedule=[{"cron": "* * * * *"}])  # every minute
+@broker.task(schedule=[{"cron": "* * * * *"}])
 async def cleanup_stale_knowledge_documents_task() -> dict[str, Any]:
-    # Only reap NULL file_id rows; populated means upload succeeded and retry can finish indexing.
     cutoff = utcnow() - STALE_KNOWLEDGE_DOC_THRESHOLD
     async with db_context() as db:
         try:
@@ -180,17 +176,14 @@ async def cleanup_stale_knowledge_documents_task() -> dict[str, Any]:
             return {"status": "error", "message": str(e)}
 
 
-@broker.task(schedule=[{"cron": "* * * * *"}])  # every minute
+@broker.task(schedule=[{"cron": "* * * * *"}])
+@report_failures
 async def reconcile_telephony_costs_task() -> dict[str, Any]:
-    try:
-        reconciler = TelephonyCostReconciler()
-        return await reconciler.reconcile()
-    except Exception as e:
-        logger.exception("Error reconciling telephony costs")
-        return {"status": "error", "message": str(e)}
+    reconciler = TelephonyCostReconciler()
+    return await reconciler.reconcile()
 
 
-@broker.task(schedule=[{"cron": "30 3 * * *"}])  # daily at 03:30 UTC
+@broker.task(schedule=[{"cron": "30 3 * * *"}])
 async def purge_expired_calls_task() -> dict[str, Any]:
     async with db_context() as db:
         try:
@@ -201,7 +194,7 @@ async def purge_expired_calls_task() -> dict[str, Any]:
             return {"status": "error", "message": str(e)}
 
 
-@broker.task(schedule=[{"cron": "45 3 * * *"}])  # daily — the privacy policy
+@broker.task(schedule=[{"cron": "45 3 * * *"}])
 async def purge_demo_calls_task() -> dict[str, Any]:
     async with db_context() as db:
         try:
@@ -210,3 +203,13 @@ async def purge_demo_calls_task() -> dict[str, Any]:
         except Exception as e:
             logger.exception("Error purging demo calls")
             return {"status": "error", "message": str(e)}
+
+
+@broker.task(schedule=[{"cron": "*/15 * * * *"}])
+@report_failures
+async def retry_pending_external_deletions_task() -> dict[str, Any]:
+    async with db_context() as db:
+        outcome = await retry_pending_external_deletions(db)
+    if outcome["failed"]:
+        logger.warning(f"External deletion retry: {outcome}")
+    return outcome

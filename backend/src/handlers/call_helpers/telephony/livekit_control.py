@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 MAX_OUTBOUND_CALL = timedelta(hours=1)
 TRANSFER_RING_TIMEOUT = timedelta(seconds=18)
-ROOM_ALREADY_GONE = "not_found"  # LiveKit Twirp code when the room no longer exists
+ROOM_ALREADY_GONE = "not_found"
 
 
 class OutboundTrunkError(RuntimeError):
@@ -23,7 +23,7 @@ class OutboundTrunkError(RuntimeError):
 
 class LiveKitControlClient:
     def _api(self) -> api.LiveKitAPI:
-        return livekit_api()  # a method (not inlined) so tests can monkeypatch the client's LiveKit API
+        return livekit_api()
 
     @asynccontextmanager
     async def _client(self) -> AsyncIterator[api.LiveKitAPI]:
@@ -89,7 +89,7 @@ class LiveKitControlClient:
             participant.wait_until_answered = True
             participant.ringing_timeout = TRANSFER_RING_TIMEOUT
         if from_number is not None:
-            participant.sip_number = from_number  # per-tenant caller-ID; left unset -> the trunk's default
+            participant.sip_number = from_number
         try:
             async with self._client() as lk:
                 await lk.sip.create_sip_participant(participant)
@@ -133,7 +133,7 @@ class LiveKitControlClient:
             async with self._client() as lk:
                 res = await lk.room.list_participants(api.ListParticipantsRequest(room=room_name))
         except TwirpError as e:
-            return e.code != ROOM_ALREADY_GONE  # unknown state: let the dial decide rather than refuse blind
+            return e.code != ROOM_ALREADY_GONE
         except Exception:
             logger.exception(f"Error listing participants in {room_name}")
             return True
@@ -150,9 +150,9 @@ class LiveKitControlClient:
                 identity=f"transfer-{to_number}",
                 name="Human agent",
                 action="transfer",
-                from_number=None,  # human transfer presents the trunk's default caller-ID
-                trunk_id=None,  # always the shared platform trunk
-                wait_for_answer=True,  # the caller is already on the line; "dialled" is not "connected"
+                from_number=None,
+                trunk_id=None,
+                wait_for_answer=True,
             )
         except OutboundTrunkError as e:
             logger.warning(f"Cannot transfer: {e}")
@@ -167,5 +167,5 @@ class LiveKitControlClient:
             action="originate outbound call",
             from_number=from_number,
             trunk_id=trunk_id,
-            wait_for_answer=False,  # nobody is waiting on the line; the dialer reads answer off participant events
+            wait_for_answer=False,
         )

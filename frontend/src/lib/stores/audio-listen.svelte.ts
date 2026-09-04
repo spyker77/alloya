@@ -1,8 +1,7 @@
 import { browser } from '$app/environment';
+import { closeSocket, openSocket } from '$lib/utils/socket';
 import { getListenWebSocketUrl, getToken } from '$lib/api/client';
 import {
-	APP_SUBPROTOCOL,
-	TOKEN_SUBPROTOCOL_PREFIX,
 	LIVE_CALL_SAMPLE_RATE,
 	LIVE_STREAM_UNAVAILABLE_CODE,
 	WS_CLOSE_AUTH_FAILED,
@@ -57,7 +56,7 @@ export class AudioListenStore {
 		const wsUrl = getListenWebSocketUrl(callId);
 		const token = getToken();
 
-		this.#ws = new WebSocket(wsUrl, token ? [`${TOKEN_SUBPROTOCOL_PREFIX}${token}`, APP_SUBPROTOCOL] : []);
+		this.#ws = openSocket(wsUrl, token);
 
 		this.#ws.onopen = () => {};
 
@@ -110,11 +109,7 @@ export class AudioListenStore {
 		this.#player = null;
 
 		if (this.#ws) {
-			this.#ws.onopen = null;
-			this.#ws.onmessage = null;
-			this.#ws.onerror = null;
-			this.#ws.onclose = null;
-			this.#ws.close(1000);
+			closeSocket(this.#ws, 'Listening stopped');
 			this.#ws = null;
 		}
 

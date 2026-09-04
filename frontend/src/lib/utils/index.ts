@@ -38,10 +38,12 @@ export {
 	isWhisperMessage,
 	groupPositions,
 	buildTranscriptRows,
+	callCounterparty,
 	computeMessageOffset,
 	computeAllOffsets,
 	findActiveMessageIndex,
 	ownTurnIndex,
+	resolveTurnPlacement,
 	speakerRole,
 	buildMoodSyncData,
 	type MessageOffset,
@@ -51,7 +53,7 @@ export {
 
 export { escapeCsvCell, buildCsv, downloadCsv } from './csv';
 export { isMac, activateOnKey, copyText, downloadBlob, downloadJson } from './browser';
-export { toggleSort, type SortDirection } from './sort';
+export { applySortDirection, compareNullableNumbers, toggleSort, type SortDirection } from './sort';
 export { blockedDestinationReason, ALLOWED_CALL_PREFIXES } from './destination';
 export { parseContactsCsv, type CampaignCsvContact, type ParseContactsCsvResult } from './contacts-csv';
 export { deriveRunway, LOW_BALANCE_THRESHOLD_MINOR, type Runway, type RunwayInput } from './runway';

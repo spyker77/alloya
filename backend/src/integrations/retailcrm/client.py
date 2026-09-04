@@ -1,5 +1,3 @@
-# https://help.retailcrm.pro/Developers/ApiVersion5
-
 import logging
 import re
 from typing import Any
@@ -8,18 +6,19 @@ import httpx2
 import orjson
 
 from src.integrations.base import (
+    VENDOR_TIMEOUT_SECONDS,
     IntegrationAuthError,
     IntegrationConfigError,
     IntegrationNotFoundError,
     IntegrationRateLimitError,
     IntegrationTransientError,
+    parse_retry_after,
     vendor_host,
 )
 
 logger = logging.getLogger(__name__)
 
 
-DEFAULT_TIMEOUT_SECONDS = 8.0
 DEFAULT_RETRIES = 2
 DEFAULT_TLD = "retailcrm.ru"
 ORDERS_PAGE_SIZE = 20
@@ -35,15 +34,13 @@ class RetailcrmClient:
         self,
         subdomain: str,
         api_key: str,
-        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        timeout: float = VENDOR_TIMEOUT_SECONDS,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         if not api_key:
             raise IntegrationConfigError("retailCRM api_key is required")
 
-        # Allow customers to paste either "acme" or "acme.retailcrm.ru".
         host, self._subdomain = vendor_host(subdomain, SUPPORTED_TLDS, "retailCRM")
-        # Host root, not the /api/v5 base: methods pass the full path so the unversioned routes stay reachable.
         self._base_url = f"https://{host}"
         self._api_key = api_key
         self._timeout = timeout
@@ -99,8 +96,6 @@ class RetailcrmClient:
 
         if 200 <= status < 300:
             if isinstance(payload, dict) and payload.get("success") is False:
-                # retailCRM returns 200 with {"success": false, "errorMsg": "..."} for
-                # validation failures. Normalise to a config error.
                 error_msg = str(payload.get("errorMsg") or "retailCRM rejected request")
                 raise IntegrationConfigError(f"retailCRM {method} {path}: {error_msg}")
             return payload
@@ -110,8 +105,7 @@ class RetailcrmClient:
         if status == 404:
             raise IntegrationNotFoundError(f"retailCRM resource not found: {method} {path}")
         if status == 503:
-            # retailCRM signals throttling with 503 Service Temporarily Unavailable.
-            retry_after = _parse_retry_after(response.headers.get("Retry-After"))
+            retry_after = parse_retry_after(response.headers.get("Retry-After"))
             raise IntegrationRateLimitError("retailCRM rate limit hit", retry_after_seconds=retry_after)
         if 400 <= status < 500:
             raise IntegrationConfigError(f"retailCRM rejected request ({status}): {body_text}")
@@ -173,7 +167,6 @@ class RetailcrmClient:
         customers = data.get("customers")
         if not isinstance(customers, list):
             return None
-        # filter[name] is a fuzzy search over ФИО *or* phone, so a row is a candidate, not an answer.
         for customer in customers:
             if not isinstance(customer, dict):
                 continue
@@ -221,12 +214,3 @@ def phones_match(left: str, right: str) -> bool:
     if len(left) < PHONE_MATCH_DIGITS or len(right) < PHONE_MATCH_DIGITS:
         return left == right
     return left[-PHONE_MATCH_DIGITS:] == right[-PHONE_MATCH_DIGITS:]
-
-
-def _parse_retry_after(value: str | None) -> int | None:
-    if not value:
-        return None
-    try:
-        return max(0, int(value))
-    except TypeError, ValueError:
-        return None

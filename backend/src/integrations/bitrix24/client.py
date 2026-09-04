@@ -1,5 +1,3 @@
-# https://apidocs.bitrix24.com/
-
 import logging
 import re
 from typing import Any
@@ -140,7 +138,6 @@ class Bitrix24Client:
             raise IntegrationRateLimitError(f"Bitrix24 rate limit during {method}: {description}")
         if normalized in NOT_FOUND_ERROR_CODES:
             raise IntegrationNotFoundError(f"Bitrix24 entity not found during {method}: {description}")
-        # Only a rejected webhook flips the connection to NEEDS_REAUTH; a rejected field does not.
         if status in (401, 403):
             raise IntegrationAuthError(f"Bitrix24 rejected the webhook ({status}): {description}")
         if status >= 500:

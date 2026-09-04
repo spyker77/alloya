@@ -22,7 +22,7 @@ class DialError(Exception):
 
 
 class DestinationBlocked(DialError):
-    def __init__(self, reason: str) -> None:  # reason: "country" | "premium"
+    def __init__(self, reason: str) -> None:
         self.reason = reason
         super().__init__(reason)
 

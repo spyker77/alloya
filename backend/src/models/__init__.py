@@ -16,7 +16,9 @@ from .knowledge_document import KnowledgeDocument
 from .mcp import McpConnection
 from .message import Message
 from .partner import PartnerStatement
+from .pending_external_deletion import PendingExternalDeletion
 from .phone_number import PhoneNumber
+from .push_subscription import PushSubscription
 from .team import Team
 from .user import User
 from .user_notification_channel import UserNotificationChannel
@@ -48,7 +50,9 @@ __all__ = [
     "PartnerStatement",
     "Payment",
     "PaymentRefund",
+    "PendingExternalDeletion",
     "PhoneNumber",
+    "PushSubscription",
     "Subscription",
     "Team",
     "User",

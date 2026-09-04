@@ -8,12 +8,11 @@ logger = logging.getLogger(__name__)
 METRICA_UPLOAD_URL = "https://api-metrika.yandex.net/management/v1/counter/{counter_id}/offline_conversions/upload"
 
 METRICA_MAX_RETRIES = 3
-METRICA_MIN_WAIT = 1  # seconds
-METRICA_MAX_WAIT = 10  # seconds
+METRICA_MIN_WAIT = 1
+METRICA_MAX_WAIT = 10
 
 
 def _is_retryable(exc: BaseException) -> bool:
-    # 429/5xx are transient; other 4xx are deterministic (bad token, bad CSV) — retrying burns time.
     if isinstance(exc, httpx2.HTTPStatusError):
         code = exc.response.status_code
         return code == 429 or code >= 500

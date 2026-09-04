@@ -109,8 +109,6 @@ async def get_file(key: str) -> bytes | None:
             raise
 
 
-# 10 min bounds leak exposure without breaking slow-network fetches.
-# Raising it is a security regression.
 PRESIGNED_URL_TTL_SECONDS = 600
 
 
@@ -131,6 +129,24 @@ async def get_file_url(key: str, expires_in: int = PRESIGNED_URL_TTL_SECONDS) ->
     except Exception as e:
         logger.warning(f"Storage unavailable generating presigned URL for {key}: {e}")
         return None
+
+
+async def list_files(prefix: str) -> list[str]:
+    keys: list[str] = []
+    async with get_storage() as storage:
+        paginator = storage.get_paginator("list_objects_v2")
+        async for page in paginator.paginate(Bucket=CONFIG.STORAGE_BUCKET, Prefix=prefix):
+            keys.extend(item["Key"] for item in page.get("Contents", []))
+    return keys
+
+
+async def copy_file(source_key: str, target_key: str) -> None:
+    async with get_storage() as storage:
+        await storage.copy_object(
+            Bucket=CONFIG.STORAGE_BUCKET,
+            Key=target_key,
+            CopySource={"Bucket": CONFIG.STORAGE_BUCKET, "Key": source_key},
+        )
 
 
 async def delete_file(key: str) -> bool:

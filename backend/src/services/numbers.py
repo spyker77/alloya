@@ -5,7 +5,7 @@ from typing import Any, Protocol
 class NumberManagementError(Exception):
     def __init__(self, message: str = "", status_code: int | None = None) -> None:
         super().__init__(message)
-        self.status_code = status_code  # provider HTTP status when the error came from a response, else None
+        self.status_code = status_code
 
 
 class SipAuthenticationError(NumberManagementError):
@@ -16,15 +16,19 @@ class SipReachabilityError(NumberManagementError):
     pass
 
 
-class UnsupportedCountryError(NumberManagementError):
+class NumberRequestError(Exception):
     pass
 
 
-class RentalCategoryUnavailableError(NumberManagementError):
+class UnsupportedCountryError(NumberRequestError):
     pass
 
 
-class RentalRegionNotFoundError(Exception):
+class RentalCategoryUnavailableError(NumberRequestError):
+    pass
+
+
+class RentalRegionNotFoundError(NumberRequestError):
     pass
 
 

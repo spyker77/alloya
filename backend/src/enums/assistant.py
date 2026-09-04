@@ -97,9 +97,8 @@ class FirstMessageModeEnum(StrEnum):
 
 
 class AssistantGuidelineStatusEnum(StrEnum):
-    ACTIVE = "active"  # merged into enhanced_system_prompt
-    PENDING = "pending"  # produced by reflection agent, not yet promoted (reserved for future approval flows)
-    REVERTED = "reverted"  # rolled back; excluded from prompt but kept for audit
+    ACTIVE = "active"
+    REVERTED = "reverted"
 
 
 class AgentRoleEnum(StrEnum):

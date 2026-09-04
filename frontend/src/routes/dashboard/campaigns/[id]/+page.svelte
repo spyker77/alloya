@@ -4,7 +4,7 @@
 	import { callCostLabel } from '$lib/i18n/lookups-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import {
 		cloneCampaign,
@@ -49,9 +49,13 @@
 	import { Table, TableBody, TableCell, TableHeader, TableRow, SortableTableHead } from '$lib/components/ui/table';
 	import { Pagination } from '$lib/components/ui/pagination';
 	import { EmptyState } from '$lib/components/ui/empty-state';
+	import { LoadError } from '$lib/components/ui/load-error';
 	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
 	import { CampaignForm } from '$lib/components/campaign-form';
 	import {
+		applySortDirection,
+		callCounterparty,
+		compareNullableNumbers,
 		formatDate,
 		formatDuration,
 		formatNumber,
@@ -70,6 +74,7 @@
 		type SelfServeCallPurpose
 	} from '$lib/constants';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
+	import { createFilteredList } from '$lib/utils/filtered-list.svelte';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { createConsentGate } from '$lib/utils/consent-gate.svelte';
 	import { trackUnsaved } from '$lib/stores/unsaved-changes.svelte';
@@ -83,19 +88,14 @@
 	let stats: CampaignStats | null = $state(null);
 	let assistants = $derived(data.assistants);
 	let calls: Call[] = $state([]);
-	let totalCalls = $state(0);
-	let callsPage = $state(1);
 	const callsPageSize = 10;
-	const totalCallPages = $derived(Math.ceil(totalCalls / callsPageSize) || 1);
 
 	$effect.pre(() => {
 		campaign = data.campaign;
 		stats = data.stats;
 		calls = data.calls;
-		totalCalls = data.totalCalls;
 	});
 
-	// Calls sorting (client-side on current page)
 	type SortColumn = 'number' | 'duration' | 'cost' | 'status' | 'date';
 	let sortColumn = $state<SortColumn>('date');
 	let sortDirection = $state<SortDirection>('desc');
@@ -114,66 +114,49 @@
 			let comparison = 0;
 			switch (sortColumn) {
 				case 'number':
-					comparison = a.called_number.localeCompare(b.called_number);
+					comparison = callCounterparty(a).localeCompare(callCounterparty(b));
 					break;
 				case 'date':
 					comparison = a.created_at.localeCompare(b.created_at);
 					break;
-				case 'duration': {
-					const aDur = a.duration ?? -Infinity;
-					const bDur = b.duration ?? -Infinity;
-					if (aDur === -Infinity && bDur !== -Infinity) return 1;
-					if (bDur === -Infinity && aDur !== -Infinity) return -1;
-					comparison = aDur - bDur;
-					break;
-				}
-				case 'cost': {
-					const aCost = a.billed_cost ?? -Infinity;
-					const bCost = b.billed_cost ?? -Infinity;
-					if (aCost === -Infinity && bCost !== -Infinity) return 1;
-					if (bCost === -Infinity && aCost !== -Infinity) return -1;
-					comparison = aCost - bCost;
-					break;
-				}
+				case 'duration':
+					return compareNullableNumbers(a.duration, b.duration, sortDirection);
+				case 'cost':
+					return compareNullableNumbers(a.billed_cost, b.billed_cost, sortDirection);
 				case 'status':
 					comparison = a.status.localeCompare(b.status);
 					break;
 			}
-			return sortDirection === 'asc' ? comparison : -comparison;
+			return applySortDirection(comparison, sortDirection);
 		});
 	});
 
-	let pendingCallsPage = $state(1);
-	const callsLoad = createResource(
-		async () => {
-			if (!campaign) return;
+	const callsList = createFilteredList({
+		pageSize: callsPageSize,
+		serverTotal: () => data.totalCalls,
+		serverPage: () => 1,
+		load: async (page, signal) => {
+			if (!campaign) return undefined;
 			const res = await listCampaignCalls({
 				path: { campaign_id: campaign.id },
-				query: { page: pendingCallsPage, page_size: callsPageSize },
+				query: { page, page_size: callsPageSize },
+				signal,
 				throwOnError: true
 			});
+			if (signal.aborted) return undefined;
 			calls = res.items;
-			totalCalls = res.total;
-			callsPage = pendingCallsPage;
+			return { total: res.total, page };
 		},
-		{ onError: () => m.errors_failedtoupdate() }
-	);
-
-	$effect(() => {
-		if (callsLoad.error) toast.error(callsLoad.error);
+		onError: () => m.errors_failedtoupdate()
 	});
 
-	function fetchCalls(page: number) {
-		pendingCallsPage = page;
-		void callsLoad.run();
-	}
+	onMount(() => callsList.dispose);
 
 	let formRef = $state<CampaignForm>();
 
 	let showStopDialog = $state(false);
 	let showDeleteDialog = $state(false);
 
-	// Editable form state
 	let name = $state('');
 	let description = $state('');
 	let assistantId = $state('');
@@ -192,7 +175,6 @@
 		callList
 	}));
 
-	// Check if campaign can be edited (draft and paused campaigns)
 	const canEdit = $derived.by(
 		() =>
 			campaign?.status === CampaignStatus.DRAFT ||
@@ -200,7 +182,6 @@
 			campaign?.status === CampaignStatus.SCHEDULED
 	);
 
-	// Re-fetch campaign data after actions (start/pause/stop)
 	async function reloadData() {
 		if (!campaign) return;
 		const id = campaign.id;
@@ -211,11 +192,9 @@
 		campaign = freshCampaign;
 		stats = freshStats;
 
-		await callsLoad.run();
+		await callsList.reload();
 	}
 
-	// Re-sync the form only when the loaded record changes (navigation/clone) — not on a same-record
-	// data refresh, which would clobber unsaved edits.
 	let loadedCampaignId: string | undefined;
 	$effect(() => {
 		const campaign_data = data.campaign;
@@ -292,13 +271,13 @@
 			async () => {
 				if (!campaign) return;
 				const prev = campaign.status;
-				campaign.status = 'running'; // optimistic
+				campaign.status = 'running';
 				try {
 					await apiStartCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
 					toast.success(m.toasts_campaignstarted());
 					await reloadData();
 				} catch (err) {
-					if (campaign) campaign.status = prev; // rollback
+					if (campaign) campaign.status = prev;
 					throw err;
 				}
 			},
@@ -310,13 +289,13 @@
 		async () => {
 			if (!campaign) return;
 			const prev = campaign.status;
-			campaign.status = 'paused'; // optimistic
+			campaign.status = 'paused';
 			try {
 				await apiPauseCampaign({ path: { campaign_id: campaign.id }, throwOnError: true });
 				toast.success(m.toasts_campaignpaused());
 				await reloadData();
 			} catch (err) {
-				if (campaign) campaign.status = prev; // rollback
+				if (campaign) campaign.status = prev;
 				throw err;
 			}
 		},
@@ -377,7 +356,6 @@
 	$effect(() => surfaceErr(rerunAction.error));
 	$effect(() => surfaceErr(confirmConsent.error));
 
-	// Cross-disable for buttons in the action group.
 	const isActioning = $derived(startAction.isLoading || pauseAction.isLoading || stopAction.isLoading);
 
 	async function handleSubmit(e: SubmitEvent) {
@@ -499,7 +477,6 @@
 		{/snippet}
 	</PageHeader>
 
-	<!-- Tab navigation -->
 	<TabNavigation
 		tabs={[
 			{ id: 'config', label: m.campaigns_tabs_overview(), icon: Megaphone },
@@ -509,11 +486,9 @@
 		onTabChange={(tab) => switchTab(tab as Tab)}
 	/>
 
-	<!-- Configuration Tab -->
 	{#if activeTab === 'config'}
 		{#if campaign}
 			<form onsubmit={handleSubmit} novalidate class="space-y-6">
-				<!-- Stats Cards -->
 				<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-4">
 					<StatCard title={m.campaigns_stats_totalcontacts()} icon={Users}>
 						{#snippet value()}{stats?.total_contacts ?? 0}{/snippet}
@@ -545,7 +520,6 @@
 					disabled={!canEdit || saveAction.isLoading}
 				/>
 
-				<!-- Actions -->
 				<div class="flex items-center justify-between">
 					<div class="flex gap-4">
 						{#if canEdit}
@@ -581,9 +555,11 @@
 		{/if}
 	{/if}
 
-	<!-- Calls Tab -->
 	{#if activeTab === 'calls'}
-		{#if callsLoad.isLoading}
+		{#if callsList.error}
+			<LoadError message={callsList.error} onRetry={() => callsList.reload()} />
+		{/if}
+		{#if callsList.isLoading && calls.length === 0}
 			<div class="flex items-center justify-center py-12">
 				<Spinner size="md" />
 			</div>
@@ -600,7 +576,6 @@
 					(stats?.total_contacts ?? 0)}
 			/>
 		{:else}
-			<!-- Mobile card view -->
 			<div class="md:hidden">
 				<MobileSortSelector
 					options={[
@@ -629,7 +604,7 @@
 								<CardContent class="p-4">
 									<div class="flex items-start justify-between gap-3">
 										<div class="min-w-0 flex-1">
-											<p class="truncate font-medium">{call.called_number}</p>
+											<p class="truncate font-medium">{callCounterparty(call)}</p>
 											<div class="text-muted-foreground mt-1 flex flex-wrap items-center gap-2 text-sm">
 												<span>{formatDuration(call.duration)}</span>
 												{#if typeof call.billed_cost === 'number'}<span
@@ -649,7 +624,6 @@
 				</div>
 			</div>
 
-			<!-- Desktop table view -->
 			<Card class="hidden md:block">
 				<div class="overflow-x-auto">
 					<Table>
@@ -702,7 +676,7 @@
 									onkeydown={(e) => e.key === 'Enter' && goto(`/dashboard/calls/${call.id}`)}
 								>
 									<TableCell>
-										<span class="font-medium">{call.called_number}</span>
+										<span class="font-medium">{callCounterparty(call)}</span>
 									</TableCell>
 									<TableCell>{formatDuration(call.duration)}</TableCell>
 									<TableCell>{callCostLabel(call.billed_cost, call.currency)}</TableCell>
@@ -721,22 +695,18 @@
 				</div>
 			</Card>
 
-			<!-- Pagination -->
-			{#if totalCallPages > 1}
-				<Pagination
-					currentPage={callsPage}
-					totalPages={totalCallPages}
-					totalItems={totalCalls}
-					pageSize={callsPageSize}
-					isLoading={callsLoad.isLoading}
-					onchange={fetchCalls}
-				/>
-			{/if}
+			<Pagination
+				currentPage={callsList.page}
+				totalPages={callsList.totalPages}
+				totalItems={callsList.total}
+				pageSize={callsPageSize}
+				isLoading={callsList.isLoading}
+				onchange={(target: number) => callsList.goTo(target)}
+			/>
 		{/if}
 	{/if}
 </div>
 
-<!-- Cancel Campaign Confirmation Dialog -->
 <ConfirmDialog
 	bind:open={showStopDialog}
 	title={m.campaigns_confirmcancel()}
@@ -770,7 +740,6 @@
 	</div>
 </ConfirmDialog>
 
-<!-- Delete Campaign Confirmation Dialog -->
 <ConfirmDialog
 	bind:open={showDeleteDialog}
 	title={m.campaigns_confirmdelete()}

@@ -20,7 +20,6 @@ interface AuthState {
 	activeWorkspaceId: string | null;
 }
 
-// Module-level state is shared across SSR requests — keep mutators client-only or `browser`-guarded.
 const state = $state<AuthState>({
 	user: null,
 	status: 'loading',
@@ -45,9 +44,6 @@ const stateView = {
 	},
 	get isLoading() {
 		return state.status === 'loading';
-	},
-	get sessionExpired() {
-		return state.status === 'expired';
 	},
 	get isUnreachable() {
 		return state.status === 'unreachable';
@@ -85,7 +81,7 @@ async function init() {
 	}
 
 	try {
-		setAuthenticated(await getMyProfile({ throwOnError: true }), getActiveWorkspaceId(token));
+		setAuthenticated(await getMyProfile({ throwOnError: true }));
 	} catch (err) {
 		if (err instanceof SessionExpiredError) {
 			expire();
@@ -136,7 +132,6 @@ async function register(input: RegisterInput) {
 			name: input.name,
 			invite_code: input.inviteCode,
 			referral_code: input.referralCode,
-			// First-touch ad attribution (yclid/UTM/ClientID) — read here so callers never thread it through.
 			attribution: getRegistrationAttribution() ?? undefined,
 			pd_consent: input.pdConsent,
 			marketing_consent: input.marketingConsent,
@@ -145,7 +140,7 @@ async function register(input: RegisterInput) {
 		},
 		throwOnError: true
 	});
-	clearAttribution(); // consumed — a future second workspace shouldn't inherit this ad click
+	clearAttribution();
 	reachGoal(MetrikaGoal.Registration);
 	setToken(response.access_token);
 	setAuthenticated(response.user, response.active_workspace_id);
@@ -164,22 +159,15 @@ async function createWorkspace(name: string) {
 }
 
 async function logout() {
-	// Best-effort: clear HttpOnly refresh cookie server-side, but proceed regardless.
 	try {
 		await apiLogout({ throwOnError: true });
-	} catch {
-		// ignore
-	}
+	} catch {}
 	setToken(null);
 	clearUser('anonymous');
 }
 
 function setUser(user: UserResponse) {
 	setAuthenticated(user);
-}
-
-function getUser(): UserResponse | null {
-	return state.user;
 }
 
 function activeMembership() {
@@ -205,6 +193,5 @@ export const auth = {
 	createWorkspace,
 	logout,
 	setUser,
-	getUser,
 	refreshUser
 };

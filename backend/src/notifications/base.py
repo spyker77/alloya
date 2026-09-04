@@ -5,6 +5,7 @@ from uuid import UUID
 from src.enums.notification import (
     NotificationCategoryEnum,
     NotificationChannelKindEnum,
+    NotificationEnrollmentEnum,
     NotificationEventEnum,
 )
 
@@ -20,8 +21,6 @@ class NotificationFacts:
 
 @dataclass(frozen=True)
 class NotificationPayload:
-    # Channels ignore fields they can't render: Telegram uses body_text + link,
-    # email prefers body_html and falls back to body_text.
     event: NotificationEventEnum
     subject: str
     body_text: str
@@ -32,24 +31,20 @@ class NotificationPayload:
 
 @dataclass(frozen=True)
 class VerificationStartResult:
-    # Deep link the user taps to launch the bot with an opaque token;
-    # /start trades the token for a chat id, completing the binding.
     deep_link: str
     bot_username: str
     expires_in_seconds: int
 
 
-# Sender returns True when upstream accepted the delivery. Failures MUST be raised, not returned silently.
 ChannelSender = Callable[[str, NotificationPayload], Awaitable[bool]]
 
 
 @dataclass(frozen=True)
 class ChannelSpec:
-    # Each adapter under src/notifications/<kind>/ exposes a SPEC constant listed in CHANNELS.
     kind: NotificationChannelKindEnum
     name_i18n_key: str
     description_i18n_key: str
-    requires_enrollment: bool  # False for EMAIL (auto-bound), True for chat-bot kinds
+    enrollment: NotificationEnrollmentEnum
     sender: ChannelSender
 
 

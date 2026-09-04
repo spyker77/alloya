@@ -1,7 +1,7 @@
 import {
 	CallDirection,
-	MessageKind,
 	MOOD_CURVE_TAIL_THRESHOLD,
+	MessageKind,
 	Speaker,
 	WS_CLOSE_AUTH_FAILED,
 	WS_CLOSE_BILLING_BLOCKED,
@@ -56,7 +56,7 @@ export function resolveEndState(
 	userInitiated: boolean,
 	fallbackReason: string
 ): CallEndState {
-	if (current !== null) return current; // call_ended already decided; a later close must not relabel it
+	if (current !== null) return current;
 	if (userInitiated) return null;
 	if (closeCode === 1000) return sessionEstablished ? { kind: 'ended' } : null;
 	return { kind: 'disconnected', reason: fallbackReason, retryable: isRetryableCloseCode(closeCode) };
@@ -68,6 +68,27 @@ export function ownTurnIndex(messages: Array<{ speaker: string; kind: string }>,
 		if (messages[i].speaker === speaker) return i;
 	}
 	return -1;
+}
+
+export type TurnPlacement = { action: 'drop' } | { action: 'append' } | { action: 'replace'; index: number };
+
+export function resolveTurnPlacement<T>(
+	messages: T[],
+	incoming: { speaker: string; content: string },
+	replacesOpenTurn: boolean,
+	read: (row: T) => { speaker: string; content: string; kind?: string }
+): TurnPlacement {
+	const rows = messages.map(read);
+	const last = rows[rows.length - 1];
+	if (last && last.speaker === incoming.speaker && last.content === incoming.content) return { action: 'drop' };
+	if (!replacesOpenTurn) return { action: 'append' };
+	const index = ownTurnIndex(
+		rows.map((row) => ({ speaker: row.speaker, kind: row.kind ?? '' })),
+		incoming.speaker
+	);
+	if (index < 0) return { action: 'append' };
+	if (rows[index].content === incoming.content) return { action: 'drop' };
+	return { action: 'replace', index };
 }
 
 export interface GroupPosition {
@@ -202,7 +223,7 @@ export function computeAllOffsets(
 	const wallclockDuration =
 		callEndedAt !== null
 			? (parseUTCDate(callEndedAt).getTime() - parseUTCDate(callStartedAt).getTime()) / 1000
-			: recordingDuration; // if no ended_at, assume recording ≈ call length
+			: recordingDuration;
 
 	return messages.map((msg, index) => ({
 		index,

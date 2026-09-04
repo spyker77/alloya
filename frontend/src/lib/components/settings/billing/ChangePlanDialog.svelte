@@ -3,6 +3,7 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { changePlan, listPlans, previewChangePlan, subscribe } from '$lib/api/generated';
+	import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
 	import type {
 		BillingPlanResponse,
 		BillingIntervalEnum,
@@ -17,7 +18,7 @@
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { formatCostMajor, getErrorMessage, minorToMajor } from '$lib/utils';
-	import { SubscriptionStatus } from '$lib/constants';
+	import { BillingInterval, PlanChangeDirection, SubscriptionStatus } from '$lib/constants';
 	import { needsCheckout as lacksActiveSubscription } from './helpers';
 	import { pricingTierMessages } from '$lib/i18n/lookups-website';
 	import type { PricingTierKey } from '$lib/data/pricing';
@@ -76,7 +77,7 @@
 	}
 
 	function priceForInterval(plan: BillingPlanResponse): number {
-		return billingInterval === 'yearly' ? plan.yearly_price / 12 : plan.monthly_price;
+		return billingInterval === BillingInterval.YEARLY ? plan.yearly_price / 12 : plan.monthly_price;
 	}
 
 	function isCurrent(plan: BillingPlanResponse): boolean {
@@ -86,13 +87,12 @@
 
 	function formatPriceWithInterval(plan: BillingPlanResponse): string {
 		const priceLabel = formatCostMajor(minorToMajor(priceForInterval(plan)), plan.currency, 0);
-		// Always /мес — yearly prices are pre-divided by 12 in priceForInterval.
 		return `${priceLabel}${m.settings_permonth()}`;
 	}
 
 	function formatCheckoutCharge(plan: BillingPlanResponse): string {
-		const total = billingInterval === 'yearly' ? plan.yearly_price : plan.monthly_price;
-		const suffix = billingInterval === 'yearly' ? m.settings_peryear() : m.settings_permonth();
+		const total = billingInterval === BillingInterval.YEARLY ? plan.yearly_price : plan.monthly_price;
+		const suffix = billingInterval === BillingInterval.YEARLY ? m.settings_peryear() : m.settings_permonth();
 		return `${formatCostMajor(minorToMajor(total), plan.currency, 0)}${suffix}`;
 	}
 
@@ -162,7 +162,6 @@
 					window.location.href = resp.redirect_url;
 					return;
 				}
-				// CloudPayments REQUIRES a redirect — without one no subscription was created.
 				toast.error(m.settings_changeplan_no_redirect());
 				return;
 			} else {
@@ -171,6 +170,7 @@
 					throwOnError: true
 				});
 				toast.success(m.settings_changeplan_success());
+				reachGoal(MetrikaGoal.PlanChanged);
 			}
 			pendingPlan = null;
 			open = false;
@@ -235,11 +235,11 @@
 				<p class="text-error-700 text-sm">
 					{m.settings_changeplan_preview_shortfall({ amount: previewShortfall })}
 				</p>
-			{:else if preview?.direction === 'upgrade'}
+			{:else if preview?.direction === PlanChangeDirection.UPGRADE}
 				<p class="text-muted-foreground text-sm">
 					{m.settings_changeplan_preview_debit({ amount: previewAmount })}
 				</p>
-			{:else if preview?.direction === 'downgrade'}
+			{:else if preview?.direction === PlanChangeDirection.DOWNGRADE}
 				<p class="text-muted-foreground text-sm">
 					{m.settings_changeplan_preview_credit({ amount: previewAmount })}
 				</p>

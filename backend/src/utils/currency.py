@@ -1,6 +1,6 @@
 from src.enums.common import CurrencyEnum
 
-NBSP = "\u00a0"  # ru grouping + the gap before the symbol, matching Intl.NumberFormat
+NBSP = "\u00a0"
 
 SYMBOLS: dict[CurrencyEnum, str] = {
     CurrencyEnum.RUB: "₽",

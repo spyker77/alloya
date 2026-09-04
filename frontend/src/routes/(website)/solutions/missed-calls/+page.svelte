@@ -1,7 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
 	import { faqItems } from '$lib/i18n/lookups-website';
-	import { localizeHref } from '$lib/i18n/runtime';
+
 	import { page } from '$app/state';
 	import { Headset, PhoneForwarded, Shield, Timer, Gift, BookOpen, Send } from 'lucide-svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
@@ -106,7 +106,7 @@
 		</div>
 
 		<p class="mt-8 text-center">
-			<a href={localizeHref('/solutions/call-forwarding')} class="text-primary text-sm font-medium hover:underline">
+			<a href="/solutions/call-forwarding" class="text-primary text-sm font-medium hover:underline">
 				{m.website_forwarding_crosslink()} →
 			</a>
 		</p>
@@ -122,8 +122,8 @@
 <CtaSection
 	title={m.website_missedcalls_cta_title()}
 	subtitle={m.website_missedcalls_cta_subtitle()}
-	primaryHref={localizeHref('/register')}
+	primaryHref="/register"
 	primaryLabel={m.website_missedcalls_hero_cta()}
-	secondaryHref={localizeHref('/pricing')}
+	secondaryHref="/pricing"
 	secondaryLabel={m.website_missedcalls_hero_cta_secondary()}
 />

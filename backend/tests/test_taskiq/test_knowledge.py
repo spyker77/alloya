@@ -1,7 +1,10 @@
+import ast
 from contextlib import asynccontextmanager
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+import src.taskiq.tasks.knowledge as knowledge_task_module
 from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSyncStatusEnum
 from src.infrastructure.storage import save_file
 from src.models.assistant import assistant_knowledge_documents
@@ -136,10 +139,10 @@ async def test_process_knowledge_document_task_marks_failed_on_processing_error(
     await save_file(doc.storage_key, b"payload", "text/plain")
     await db_session.commit()
 
-    async def _boom(self, doc, file_data):
+    async def _boom(filename, content_type, doc_id, file_data):
         raise RuntimeError("yandex exploded")
 
-    monkeypatch.setattr(KnowledgeService, "process_document", _boom)
+    monkeypatch.setattr(knowledge_task_module, "indexable_payload", _boom)
 
     @asynccontextmanager
     async def _scope():
@@ -230,3 +233,31 @@ async def test_attach_documents_to_assistant_task_counts_failures_and_continues(
         result = await attach_documents_to_assistant_task(str(assistant.id), [str(doc_good.id), str(doc_bad.id)])
 
     assert result == {"status": "success", "attached": 1, "failed": 1}
+
+
+def vendor_calls_inside_a_session(source: str) -> list[str]:
+    tree = ast.parse(source)
+    task = next(
+        n
+        for n in tree.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "process_knowledge_document_task"
+    )
+    held = []
+    for block in ast.walk(task):
+        if not isinstance(block, ast.AsyncWith):
+            continue
+        if "db_context()" not in " ".join(ast.unparse(i.context_expr) for i in block.items):
+            continue
+        for node in ast.walk(block):
+            if not isinstance(node, ast.Call):
+                continue
+            name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", None)
+            if name in ("upload_file", "indexable_payload", "extract_off_loop", "normalize_knowledge_text"):
+                held.append(f"line {node.lineno}: {name}")
+    return held
+
+
+def test_ingest_never_holds_a_connection_across_the_vendor_round_trip():
+    source = Path(knowledge_task_module.__file__).read_text(encoding="utf-8")
+
+    assert vendor_calls_inside_a_session(source) == []

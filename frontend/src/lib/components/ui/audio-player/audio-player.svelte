@@ -33,7 +33,6 @@
 	let duration = $derived(audioDuration > 0 ? audioDuration : recordingDuration || 0);
 	let error = $state('');
 
-	// Playback speed
 	const SPEED_OPTIONS = [0.5, 1, 1.5, 2] as const;
 	let playbackRate = $state(1);
 
@@ -84,9 +83,7 @@
 		if (!wavesurfer || !isLoaded) return;
 		try {
 			wavesurfer.playPause();
-		} catch {
-			// Ignore synchronous errors (e.g. from browser autoplay policy).
-		}
+		} catch {}
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
@@ -114,7 +111,6 @@
 		isLoading = true;
 		error = '';
 
-		// Clean up any previous failed WaveSurfer instance before retrying.
 		if (wavesurfer) {
 			wavesurfer.destroy();
 			wavesurfer = null;
@@ -170,13 +166,9 @@
 				audioDuration = ws.getDuration();
 			});
 			ws.on('audioprocess', (t: number) => {
-				// audioprocess fires every audio frame; ~7fps is plenty for the time display + transcript/mood
-				// sync, and avoids storming the reactive graph (activeMessageIndex → mood + highlight) per frame.
 				if (Math.abs(t - currentTime) >= 0.15) {
 					currentTime = t;
 				}
-				// Re-sync on first tick: in some browsers getDuration() settles
-				// to its final value only after playback starts.
 				const d = ws.getDuration();
 				if (d > 0 && d !== audioDuration) {
 					audioDuration = d;
@@ -190,8 +182,6 @@
 				currentTime = duration;
 			});
 			ws.on('error', () => {
-				// Only treat as a fatal error if audio hasn't loaded yet (actual load failure).
-				// Post-load errors (e.g. NotAllowedError from autoplay) are non-fatal.
 				if (!isLoaded) {
 					error = m.audioplayer_loaderror();
 					isLoading = false;
@@ -203,7 +193,6 @@
 		}
 	}
 
-	// Auto-load when peaks arrive (covers both initial mount and late arrival)
 	$effect(() => {
 		if (hasPeaks && !isLoaded && !isLoading && !error) {
 			loadAudio();
@@ -234,7 +223,6 @@
 		</div>
 	{:else}
 		<div class="space-y-3">
-			<!-- Waveform container / placeholder -->
 			{#if isLoaded || isLoading || hasPeaks}
 				<div bind:this={containerRef} class="min-h-16 rounded-lg"></div>
 			{:else}
@@ -253,7 +241,6 @@
 			{/if}
 
 			<div class="flex items-center gap-2 sm:gap-3">
-				<!-- Skip back -->
 				<button
 					type="button"
 					onclick={skipBack}
@@ -264,7 +251,6 @@
 					<Rewind class="h-5 w-5" />
 				</button>
 
-				<!-- Play/Pause (also triggers load if not yet loaded) -->
 				<button
 					type="button"
 					onclick={isLoaded ? () => wavesurfer?.playPause() : loadAudio}
@@ -281,7 +267,6 @@
 					{/if}
 				</button>
 
-				<!-- Skip forward -->
 				<button
 					type="button"
 					onclick={skipForward}
@@ -292,9 +277,7 @@
 					<FastForward class="h-5 w-5" />
 				</button>
 
-				<!-- Right-side controls -->
 				<div class="ml-auto flex items-center gap-2 sm:gap-3">
-					<!-- Playback speed -->
 					<button
 						type="button"
 						onclick={cycleSpeed}
@@ -308,7 +291,6 @@
 						{playbackRate}×
 					</button>
 
-					<!-- Time display -->
 					<div class="text-muted-foreground font-mono text-sm tabular-nums">
 						<span class="text-foreground">{formatTime(currentTime)}</span>
 						<span class="mx-0.5">/</span>

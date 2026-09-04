@@ -35,7 +35,6 @@ class PhoneNumber(AbstractBase):
 
     capabilities: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
-    # BYOC SIP fields — populated only when source=byoc_sip.
     sip_uri: Mapped[str | None] = mapped_column(String(255), nullable=True)
     sip_username: Mapped[str | None] = mapped_column(String(255), nullable=True)
     sip_password_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)

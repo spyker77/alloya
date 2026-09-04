@@ -32,6 +32,9 @@ backend:
   terminationGracePeriodSeconds: 960
   # The Service is ClusterIP-only; Traefik is the public trust boundary and overwrites X-Forwarded-For.
   # Uvicorn must trust that hop or legal consent/access evidence records the Traefik pod address.
+  # "*" trusts every in-cluster peer, so a pod in the cluster could forge the evidence IP; narrow it to the
+  # Traefik pod range once known (kubectl -n traefik get pods -o wide → the node pod CIDRs, e.g. "10.244.0.0/16").
+  # Nothing operational rides on the peer address: /health/drain is gated by the pod's own drain token.
   forwardedAllowIPs: "*"
 
 frontend:
@@ -308,6 +311,9 @@ secrets:
   maxBotToken: ""
   maxBotUsername: ""
   maxWebhookSecret: ""
+  vapidPrivateKey: ""
+  vapidPublicKey: ""
+  vapidSubject: ""
 
   tochkaBusinessApiToken: ""
   tochkaBusinessAccountNumber: ""

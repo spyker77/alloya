@@ -2,7 +2,7 @@
 	import * as m from '$lib/i18n/messages-website';
 	import { faqItems } from '$lib/i18n/lookups-website';
 	import { page } from '$app/state';
-	import { localizeHref } from '$lib/i18n/runtime';
+
 	import { buildFaqJsonLd } from '$lib/seo';
 	import { Bot, Gift, MessageCircleQuestionMark, RefreshCw, Server, Shield, Sparkles, Volume2 } from 'lucide-svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
@@ -99,8 +99,8 @@
 <CtaSection
 	title={m.website_voicerobot_cta_title()}
 	subtitle={m.website_voicerobot_cta_subtitle()}
-	primaryHref={localizeHref('/register')}
+	primaryHref="/register"
 	primaryLabel={m.website_missedcalls_hero_cta()}
-	secondaryHref={localizeHref('/pricing')}
+	secondaryHref="/pricing"
 	secondaryLabel={m.website_missedcalls_hero_cta_secondary()}
 />

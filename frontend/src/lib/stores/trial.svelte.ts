@@ -10,7 +10,6 @@ interface TrialState {
 	hasSettled: boolean;
 }
 
-// Reactive bag, same pattern as ``auth.svelte.ts``.
 const state = $state<TrialState>({
 	summary: null,
 	isLoading: false,
@@ -38,7 +37,6 @@ async function refresh(): Promise<void> {
 		state.lastFetchedAt = new Date();
 		state.error = null;
 	} catch (err) {
-		// Non-fatal; banner just stays hidden/stale, no toast.
 		state.error = err instanceof Error ? err.message : 'unknown';
 	} finally {
 		state.isLoading = false;

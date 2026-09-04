@@ -1,9 +1,8 @@
 import { browser } from '$app/environment';
+import { closeSocket, openSocket } from '$lib/utils/socket';
 import { getLiveWebSocketUrl, getToken, tryRefresh } from '$lib/api/client';
 import * as m from '$lib/i18n/messages-shared';
 import {
-	APP_SUBPROTOCOL,
-	TOKEN_SUBPROTOCOL_PREFIX,
 	MAX_RECONNECT_ATTEMPTS,
 	BASE_RECONNECT_DELAY_MS,
 	MAX_RECONNECT_DELAY_MS,
@@ -12,7 +11,6 @@ import {
 } from '$lib/constants';
 import type { SpeakerType } from '$lib/constants';
 
-// Superset of backend LiveMessageTypeEnum: adds frontend-only transport types (active_calls/ping/pong).
 export type WebSocketEvent =
 	| {
 			type: 'call_started';
@@ -178,8 +176,7 @@ class WebSocketStore {
 		this.#status = 'connecting';
 
 		try {
-			// Token via Sec-WebSocket-Protocol (not URL) to avoid leaking in logs.
-			this.#ws = new WebSocket(getLiveWebSocketUrl(), [`${TOKEN_SUBPROTOCOL_PREFIX}${token}`, APP_SUBPROTOCOL]);
+			this.#ws = openSocket(getLiveWebSocketUrl(), token);
 
 			this.#ws.onopen = () => {
 				this.#status = 'connected';
@@ -254,7 +251,6 @@ class WebSocketStore {
 
 		const handlers = this.#eventHandlers.get('reconnected') || [];
 		const event: WebSocketEvent = { type: 'reconnected', timestamp: new Date().toISOString() };
-		// Stagger reconnect handlers to avoid thundering herd on the backend.
 		handlers.forEach((handler, i) => {
 			setTimeout(() => handler(event), i * 100);
 		});
@@ -278,12 +274,7 @@ class WebSocketStore {
 			this.#reconnectTimeout = null;
 		}
 		if (this.#ws) {
-			// Detach handlers before closing to prevent ghost callbacks.
-			this.#ws.onopen = null;
-			this.#ws.onmessage = null;
-			this.#ws.onerror = null;
-			this.#ws.onclose = null;
-			this.#ws.close(1000, 'User disconnected');
+			closeSocket(this.#ws, 'User disconnected');
 			this.#ws = null;
 		}
 		this.#status = 'disconnected';

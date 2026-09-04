@@ -42,10 +42,7 @@ from src.services.mcp_client import McpClientError, get_mcp_client_service
 logger = logging.getLogger(__name__)
 
 
-# Per-connection prefix namespaces MCP tools so two connections (or an MCP tool and a
-# builtin/custom tool) can't collide. Reversed at dispatch by matching the connection id.
 MCP_TOOL_PREFIX = "mcp_"
-# Tight timeout for the call-setup tools/list fetch so a slow/dead MCP server can't stall a call.
 MCP_DISCOVER_TIMEOUT = 5.0
 MCP_MAX_CONNECTIONS = 5
 MCP_UNREACHABLE_MESSAGE = "Сейчас это не получилось — попробуйте, пожалуйста, чуть позже."
@@ -272,7 +269,6 @@ class ToolDispatcher:
         return IntegrationOutcome(text=result.text, wrote=reserved and not result.is_error)
 
     async def _integration_tool_definitions(self) -> list:
-        # Swallow failures — integrations are supplementary, not load-bearing.
         config = self.ctx.assistant_config
         allowlist = config.enabled_integration_connection_ids
         if allowlist is not None and not allowlist:
@@ -341,7 +337,6 @@ class ToolDispatcher:
             self.readback_refusals[key] = seen = self.readback_refusals.get(key, 0) + 1
             if seen <= MAX_READBACK_REFUSALS:
                 logger.info(f"Session {self.ctx.session_id} - '{tool_name}' not read back: {missing} — refusing")
-                # A nudge, not a veto: the model is meant to read the value back and call again this turn.
                 return key, IntegrationOutcome.readback_required(READBACK_REQUIRED_MESSAGE, tuple(missing)), False
             logger.warning(f"Session {self.ctx.session_id} - '{tool_name}' read-back unproven after {seen}; allowing")
 
@@ -373,14 +368,12 @@ class ToolDispatcher:
         return outcome
 
     async def _execute_integration_tool(self, tool_name: str, arguments: dict) -> IntegrationOutcome | None:
-        # None lets caller fall through to custom-tool handling.
         if integration_registry.find_by_tool_name(tool_name) is None:
             return None
         arguments, server_supplied = self._with_caller_phone(tool_name, arguments)
         if self.ctx.test_mode:
             tool = self._integration_tool(tool_name)
             if tool is not None and tool.destructive:
-                # Unreachable through build_tools, which withholds these — kept for a name that arrives anyway.
                 logger.warning(f"Session {self.ctx.session_id} - refusing destructive '{tool_name}' in test mode")
                 return IntegrationOutcome.blocked(DESTRUCTIVE_REFUSED_MESSAGE)
             if tool is not None and tool.writes_external:
@@ -418,7 +411,6 @@ class ToolDispatcher:
         if reserved:
             self.ledger.settle(key, outcome.wrote, outcome.text)
         if outcome.wrote:
-            # The line that makes "did this call actually book anything" answerable from our own data.
             logger.info(
                 f"Session {self.ctx.session_id} - integration write: tool={tool_name} ref={outcome.external_ref}"
             )
@@ -453,5 +445,4 @@ def _to_realtime(tool_def) -> dict:
 
 
 def file_search_realtime(store_id: str) -> dict:
-    # Yandex quirk: `description` carries the vector_store_id for this special tool.
     return {"type": "function", "name": FILE_SEARCH_TOOL_NAME, "description": store_id, "parameters": {}}

@@ -8,6 +8,7 @@
 	import { tick } from 'svelte';
 	import { listAssistants, listCalls } from '$lib/api/generated';
 	import { collectPaged } from '$lib/utils/paginate';
+	import { callCounterparty } from '$lib/utils';
 	import { theme } from '$lib/stores/theme.svelte';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { Search, Users, Phone, LogOut, ArrowRight } from 'lucide-svelte';
@@ -32,7 +33,6 @@
 		href: entry.href
 	}));
 
-	// Static action commands
 	const actionCommands: CommandItem[] = $derived([
 		...CREATE_ACTIONS.map((entry) => ({
 			id: `action-new-${entry.href.split('/').at(-2)}`,
@@ -64,7 +64,6 @@
 		}
 	]);
 
-	// Load dynamic entities when the palette opens
 	async function loadEntities() {
 		if (assistantItems.length > 0 || loadingEntities) return;
 		loadingEntities = true;
@@ -86,7 +85,7 @@
 
 			recentCallItems = callsResponse.items.map((c) => ({
 				id: `call-${c.id}`,
-				label: c.called_number || c.outgoing_number,
+				label: callCounterparty(c),
 				group: 'recent_calls' as const,
 				keywords: [c.status, c.direction, c.call_sid ?? '', 'call'],
 				icon: Phone,
@@ -94,7 +93,6 @@
 				subtitle: `${c.direction} · ${c.status} · ${c.duration ? `${Math.round(c.duration)}s` : '0s'}`
 			}));
 		} catch {
-			// Silent fail — palette still works with static commands
 		} finally {
 			loadingEntities = false;
 		}
@@ -141,7 +139,7 @@
 		<Dialog.Content
 			class="fixed inset-0 z-[101] flex items-start justify-center pt-[env(safe-area-inset-top)] sm:inset-auto sm:top-[20%] sm:left-1/2 sm:w-full sm:max-w-lg sm:-translate-x-1/2 sm:px-4"
 			onOpenAutoFocus={(e) => {
-				e.preventDefault(); // land on the search box, not the first focusable child
+				e.preventDefault();
 				tick().then(() => inputEl?.focus());
 			}}
 		>
@@ -151,7 +149,6 @@
 				shouldFilter={true}
 				loop={true}
 			>
-				<!-- Input -->
 				<div class="border-border flex items-center gap-3 border-b px-4">
 					<Search class="text-muted-foreground h-5 w-5 shrink-0 sm:h-4 sm:w-4" />
 					<Command.Input
@@ -174,13 +171,11 @@
 					</kbd>
 				</div>
 
-				<!-- Results -->
 				<Command.List class="flex-1 overflow-y-auto p-2 sm:max-h-80">
 					<Command.Empty class="text-muted-foreground py-8 text-center text-sm">
 						{m.commandpalette_noresults()}
 					</Command.Empty>
 
-					<!-- Navigation -->
 					<Command.Group>
 						<Command.GroupHeading class="text-muted-foreground px-2 pt-2 pb-1.5 text-xs font-medium">
 							{m.commandpalette_groups_navigation()}
@@ -203,7 +198,6 @@
 						</Command.GroupItems>
 					</Command.Group>
 
-					<!-- Assistants -->
 					{#if assistantItems.length > 0}
 						<Command.Separator class="bg-border -mx-2 my-1.5 h-px" />
 						<Command.Group>
@@ -236,7 +230,6 @@
 						</Command.Group>
 					{/if}
 
-					<!-- Recent Calls -->
 					{#if recentCallItems.length > 0}
 						<Command.Separator class="bg-border -mx-2 my-1.5 h-px" />
 						<Command.Group>
@@ -266,7 +259,6 @@
 						</Command.Group>
 					{/if}
 
-					<!-- Actions -->
 					<Command.Separator class="bg-border -mx-2 my-1.5 h-px" />
 					<Command.Group>
 						<Command.GroupHeading class="text-muted-foreground px-2 pt-2 pb-1.5 text-xs font-medium">
@@ -290,7 +282,6 @@
 					</Command.Group>
 				</Command.List>
 
-				<!-- Footer — hidden on mobile (no physical keyboard) -->
 				<div
 					class="border-border text-muted-foreground hidden items-center justify-between border-t px-4 py-2 text-xs sm:flex"
 				>

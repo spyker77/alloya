@@ -12,11 +12,10 @@
 		name: string;
 		id?: string;
 		seed?: string;
-		// A saved avatar_url OR a local object URL for a staged file — shown instead of the monogram.
 		previewUrl?: string | null;
 		size?: Size;
-		busy?: boolean; // spinner on the camera while a network op runs
-		canRemove?: boolean; // show the trash action
+		busy?: boolean;
+		canRemove?: boolean;
 		disabled?: boolean;
 		onpick: (file: File) => void;
 		onremove?: () => void;
@@ -45,7 +44,7 @@
 	function handleInputChange(e: Event) {
 		const input = e.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
-		input.value = ''; // clear so re-selecting the same file still fires onchange
+		input.value = '';
 		if (!file) return;
 		const err = validateAvatarFile(file);
 		if (err === 'toolarge') return toast.error(m.assistants_avatar_toolarge());

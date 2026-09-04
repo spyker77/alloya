@@ -51,15 +51,12 @@
 		return userHasScrolledUp;
 	}
 
-	// A cleared list (e.g. "Начать заново") has nothing to scroll to → drop the stale scrolled-up state.
 	$effect(() => {
 		if (messages.length === 0) userHasScrolledUp = false;
 	});
 
-	// Auto-scroll only if user hasn't manually scrolled up.
 	$effect(() => {
 		if (messages.length > 0 && !userHasScrolledUp && container) {
-			// Use requestAnimationFrame to ensure DOM is updated.
 			requestAnimationFrame(() => {
 				if (container) {
 					container.scrollTo({
@@ -77,7 +74,6 @@
 		{@render children?.()}
 	</div>
 
-	<!-- Scroll to bottom button (only show when scrolled up) -->
 	{#if userHasScrolledUp}
 		<div class="absolute right-4 bottom-4 z-10">
 			<button

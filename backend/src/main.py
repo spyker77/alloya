@@ -40,6 +40,7 @@ from src.api.workspaces import router as workspaces_router
 from src.config import CONFIG
 from src.handlers.call_helpers.constants import manual_turns_enabled
 from src.handlers.call_helpers.endpointer import require_manual_turns_servable, warm_endpointer
+from src.handlers.drain_token import issue_drain_token
 from src.handlers.shutdown import ShutdownManager
 from src.infrastructure.db import async_session_maker
 from src.infrastructure.numbers.factory import close_exolve_http_client
@@ -109,6 +110,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.live_manager = live_manager
     app.state.shutdown_manager = shutdown_manager
     app.state.shutdown_event = shutdown_event
+    app.state.drain_token = issue_drain_token()
 
     async with AsyncExitStack() as stack:
         if not broker.is_worker_process:
@@ -130,7 +132,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 def _operation_id(route: APIRoute) -> str:
-    # FastAPI's default (name_path_method) makes ugly SDK names.
     return route.name
 
 

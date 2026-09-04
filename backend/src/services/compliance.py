@@ -2,15 +2,17 @@ import hashlib
 import hmac
 import logging
 from dataclasses import dataclass, field
+from datetime import timedelta
 from uuid import UUID
 
 from fastapi import Depends
 from sqlalchemy import and_, delete, or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.config import CONFIG
-from src.enums.compliance import ComplianceAuditActionEnum
+from src.enums.compliance import ComplianceAuditActionEnum, ExternalObjectKindEnum
 from src.enums.telephony import CALL_TERMINAL_STATUSES, CallDirectionEnum, CallStatusEnum
 from src.infrastructure.db import get_db, lock_rows
 from src.infrastructure.storage import delete_file
@@ -20,20 +22,32 @@ from src.models.call import Call
 from src.models.campaign import Campaign
 from src.models.compliance_audit_event import ComplianceAuditEvent
 from src.models.knowledge_document import KnowledgeDocument
+from src.models.pending_external_deletion import PendingExternalDeletion
 from src.models.workspace import Workspace
 from src.schemas.user import ProcessingInfo
 from src.services.campaign import CampaignService
+from src.services.email import send_stuck_external_deletions_email
 from src.utils.phone import normalize_to_e164
+from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
 
-class ExternalDataDeletionError(RuntimeError):
-    pass
-
-
 class ActiveCallsPreventDeletion(RuntimeError):
     pass
+
+
+EXTERNAL_DELETION_RETRY_DELAYS = (
+    timedelta(minutes=15),
+    timedelta(minutes=30),
+    timedelta(hours=1),
+    timedelta(hours=2),
+    timedelta(hours=4),
+    timedelta(hours=8),
+    timedelta(hours=16),
+    timedelta(hours=24),
+)
+EXTERNAL_DELETION_ALERT_AFTER_ATTEMPTS = 6
 
 
 @dataclass
@@ -41,6 +55,7 @@ class ErasureResult:
     phone_number: str
     calls_deleted: int = 0
     recordings_deleted: int = 0
+    recordings_deferred: int = 0
     campaigns_scrubbed: int = 0
 
 
@@ -73,8 +88,6 @@ class ComplianceService:
 
     @staticmethod
     def _phone_number_filter(phone: str):
-        # Outbound: subject is called_number. Inbound: subject is outgoing_number. Normalize the query
-        # side so a caller stored under one format variant still matches (rows are normalized on write).
         phone = normalize_to_e164(phone)
         return or_(
             and_(Call.direction == CallDirectionEnum.OUTGOING, Call.called_number == phone),
@@ -177,14 +190,14 @@ class ComplianceService:
 
         recording_keys = [call.recording_key for call in calls if call.recording_key]
 
-        try:
-            for key in recording_keys:
+        for key in recording_keys:
+            try:
                 await delete_file(key)
                 result.recordings_deleted += 1
-        except Exception as exc:
-            await self.db.rollback()
-            logger.exception(f"Recording deletion incomplete for workspace {workspace_id}; keeping call records")
-            raise ExternalDataDeletionError() from exc
+            except Exception as exc:
+                logger.exception(f"Recording {key} could not be deleted now; deferred to the retry queue")
+                await defer_external_deletion(self.db, ExternalObjectKindEnum.STORAGE_OBJECT, key, workspace_id, exc)
+                result.recordings_deferred += 1
 
         await self.db.execute(delete(Call).where(Call.id.in_(call_ids)))
         result.calls_deleted = len(call_ids)
@@ -235,6 +248,7 @@ class WorkspaceErasureCounts:
     documents_deleted: int = 0
     avatars_deleted: int = 0
     vectors_dropped: bool = False
+    deferred: int = 0
 
 
 @dataclass(frozen=True)
@@ -278,7 +292,6 @@ async def collect_workspace_vector_store_ids(db: AsyncSession, workspace_id: UUI
 
 
 async def collect_workspace_file_ids(db: AsyncSession, workspace_id: UUID) -> list[str]:
-    # Purge file_ids so they don't orphan after every assistant VS is deleted.
     result = await db.execute(
         select(KnowledgeDocument.vector_store_file_id).where(
             KnowledgeDocument.workspace_id == workspace_id,
@@ -327,7 +340,52 @@ async def collect_workspace_storage_keys(db: AsyncSession, workspace_id: UUID) -
     )
 
 
+def _is_gone(exc: Exception) -> bool:
+    return getattr(exc, "status_code", None) == 404
+
+
+def _retry_delay(attempts: int) -> timedelta:
+    return EXTERNAL_DELETION_RETRY_DELAYS[min(max(attempts, 1), len(EXTERNAL_DELETION_RETRY_DELAYS)) - 1]
+
+
+async def defer_external_deletion(
+    db: AsyncSession,
+    kind: ExternalObjectKindEnum,
+    reference: str,
+    workspace_id: UUID | None,
+    error: Exception,
+) -> None:
+    await db.execute(
+        pg_insert(PendingExternalDeletion)
+        .values(
+            kind=kind,
+            reference=reference,
+            workspace_id=workspace_id,
+            attempts=1,
+            last_error=str(error)[:500],
+            next_attempt_at=utcnow() + _retry_delay(1),
+        )
+        .on_conflict_do_nothing(constraint="uq_pending_external_deletions_kind_reference")
+    )
+
+
+async def delete_external_object(kind: ExternalObjectKindEnum, reference: str) -> None:
+    if kind is ExternalObjectKindEnum.STORAGE_OBJECT:
+        await delete_file(reference)
+        return
+    client = get_yandex_vector_store_client()
+    try:
+        if kind is ExternalObjectKindEnum.VECTOR_STORE:
+            await client.vector_stores.delete(reference)
+        else:
+            await client.files.delete(reference)
+    except Exception as exc:
+        if not _is_gone(exc):
+            raise
+
+
 async def purge_workspace_external_data(
+    db: AsyncSession,
     workspace_id: UUID,
     keys: WorkspaceStorageKeys,
     vector_store_ids: list[str] | None = None,
@@ -335,52 +393,68 @@ async def purge_workspace_external_data(
 ) -> WorkspaceErasureCounts:
     counts = WorkspaceErasureCounts()
 
-    if vector_store_ids:
-        client = get_yandex_vector_store_client()
-        for vsid in vector_store_ids:
-            try:
-                await client.vector_stores.delete(vsid)
-                counts.vectors_dropped = True
-            except Exception as exc:
-                if getattr(exc, "status_code", None) == 404:
-                    counts.vectors_dropped = True
-                    continue
-                logger.exception(f"Failed to delete Yandex Vector Store {vsid} for workspace {workspace_id}")
-                raise ExternalDataDeletionError() from exc
-    if yandex_file_ids:
-        client = get_yandex_vector_store_client()
-        for fid in yandex_file_ids:
-            try:
-                await client.files.delete(fid)
-            except Exception as exc:
-                if getattr(exc, "status_code", None) == 404:
-                    continue
-                logger.exception(f"Failed to delete Yandex file {fid} for workspace {workspace_id}")
-                raise ExternalDataDeletionError() from exc
+    async def attempt(kind: ExternalObjectKindEnum, reference: str) -> bool:
+        try:
+            await delete_external_object(kind, reference)
+            return True
+        except Exception as exc:
+            logger.exception(f"{kind.value} {reference} of workspace {workspace_id} could not be deleted now; deferred")
+            await defer_external_deletion(db, kind, reference, workspace_id, exc)
+            counts.deferred += 1
+            return False
 
-    for label, key_list in (
-        ("recording", keys.recording_keys),
-        ("document", keys.document_keys),
-        ("avatar", keys.avatar_keys),
-    ):
-        for key in key_list:
-            try:
-                await delete_file(key)
-                if label == "recording":
-                    counts.recordings_deleted += 1
-                elif label == "document":
-                    counts.documents_deleted += 1
-                else:
-                    counts.avatars_deleted += 1
-            except Exception as exc:
-                logger.exception(f"Failed to delete {label} {key} for workspace {workspace_id}")
-                raise ExternalDataDeletionError() from exc
+    for vsid in vector_store_ids or []:
+        if await attempt(ExternalObjectKindEnum.VECTOR_STORE, vsid):
+            counts.vectors_dropped = True
+    for fid in yandex_file_ids or []:
+        await attempt(ExternalObjectKindEnum.YANDEX_FILE, fid)
+    for key in keys.recording_keys:
+        counts.recordings_deleted += await attempt(ExternalObjectKindEnum.STORAGE_OBJECT, key)
+    for key in keys.document_keys:
+        counts.documents_deleted += await attempt(ExternalObjectKindEnum.STORAGE_OBJECT, key)
+    for key in keys.avatar_keys:
+        counts.avatars_deleted += await attempt(ExternalObjectKindEnum.STORAGE_OBJECT, key)
 
     logger.info(
         f"Workspace external data purge for {workspace_id}: vectors_dropped={counts.vectors_dropped}, "
-        f"{counts.recordings_deleted} recordings, {counts.documents_deleted} documents, {counts.avatars_deleted} avatars"
+        f"{counts.recordings_deleted} recordings, {counts.documents_deleted} documents, {counts.avatars_deleted} avatars, "
+        f"{counts.deferred} deferred"
     )
     return counts
+
+
+async def retry_pending_external_deletions(db: AsyncSession) -> dict[str, int]:
+    now = utcnow()
+    due = list(
+        (
+            await db.execute(
+                select(PendingExternalDeletion)
+                .where(PendingExternalDeletion.next_attempt_at <= now)
+                .order_by(PendingExternalDeletion.next_attempt_at)
+                .limit(200)
+            )
+        ).scalars()
+    )
+    finished = failed = 0
+    stuck: list[PendingExternalDeletion] = []
+    for row in due:
+        try:
+            await delete_external_object(row.kind, row.reference)
+        except Exception as exc:
+            row.attempts += 1
+            row.last_error = str(exc)[:500]
+            row.next_attempt_at = utcnow() + _retry_delay(row.attempts)
+            failed += 1
+            if row.attempts >= EXTERNAL_DELETION_ALERT_AFTER_ATTEMPTS and row.alerted_at is None:
+                stuck.append(row)
+            continue
+        await db.delete(row)
+        finished += 1
+    if stuck and await send_stuck_external_deletions_email(CONFIG.EMAIL_OPS, stuck):
+        for row in stuck:
+            row.alerted_at = utcnow()
+    await db.commit()
+    return {"due": len(due), "finished": finished, "failed": failed, "alerted": len(stuck)}
 
 
 def build_account_processing_info() -> ProcessingInfo:

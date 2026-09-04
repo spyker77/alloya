@@ -45,7 +45,6 @@ def _parse(row: object) -> CallSignature | None:
     if not isinstance(row, dict):
         logger.warning(f"Exolve branded call skipped, not an object: {row!r}")
         return None
-    # The reference calls the identifier resource_id while live responses return id — accept both.
     raw_id = row.get("resource_id") if row.get("resource_id") is not None else row.get("id")
     label = (row.get("label") or "").strip()
     status = WIRE_STATUSES.get(row.get("status"))

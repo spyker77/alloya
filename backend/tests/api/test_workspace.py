@@ -751,3 +751,40 @@ async def test_workspace_endpoint_rejects_insufficient_role(
     response = await getattr(test_client, method)(path, **kwargs)
 
     assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "method,path,kwargs",
+    [
+        ("get", "/calls", {}),
+        ("get", "/assistants", {}),
+        ("get", "/phone-numbers", {}),
+        ("get", "/analytics/summary", {}),
+    ],
+)
+async def test_a_viewer_reads_the_workspace(test_client, create_auth_headers, method, path, kwargs):
+    headers = await create_auth_headers(workspace_role=WorkspaceRoleEnum.VIEWER)
+
+    response = await getattr(test_client, method)(path, headers=headers, **kwargs)
+
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "method,path,kwargs",
+    [
+        ("post", "/assistants", {"json": {"name": "Новый", "system_prompt": "Отвечай."}}),
+        (
+            "post",
+            "/campaigns",
+            {"json": {"name": "Обзвон", "assistant_id": str(uuid4()), "phone_number_id": str(uuid4())}},
+        ),
+        ("delete", "/workspace/members/00000000-0000-0000-0000-000000000000", {}),
+    ],
+)
+async def test_a_viewer_changes_nothing(test_client, create_auth_headers, method, path, kwargs):
+    headers = await create_auth_headers(workspace_role=WorkspaceRoleEnum.VIEWER)
+
+    response = await getattr(test_client, method)(path, headers=headers, **kwargs)
+
+    assert response.status_code == 403

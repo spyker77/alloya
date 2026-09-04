@@ -3,7 +3,6 @@ from typing import Any
 
 
 def substitute_variables(text: str, variables: dict[str, Any]) -> str:
-    # Missing variables → empty string.
     def replacer(match: re.Match) -> str:
         key = match.group(1)
         value = variables.get(key, "")

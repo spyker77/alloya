@@ -30,14 +30,10 @@ EXOLVE_COST_SOURCE = "exolve"
 
 class PhoneRoute(NamedTuple):
     provider: TelephonyProviderEnum
-    source: PhoneNumberSourceEnum | None  # None → platform-owned (test/demo), no phone row
+    source: PhoneNumberSourceEnum | None
 
 
-async def _resolve_providers(
-    db: AsyncSession,
-    phone_number_ids: list[UUID | None],
-) -> dict[UUID | None, PhoneRoute]:
-    # phone_number_id is None → platform-owned (test/demo) dialed over our own media edge; unknown IDs too.
+async def _resolve_providers(db: AsyncSession, phone_number_ids: list[UUID | None]) -> dict[UUID | None, PhoneRoute]:
     result: dict[UUID | None, PhoneRoute] = {None: PhoneRoute(DEFAULT_TELEPHONY_PROVIDER, None)}
 
     unique_ids = {pid for pid in phone_number_ids if pid is not None}
@@ -90,15 +86,15 @@ class TransferLeg(NamedTuple):
         to, seconds = raw.get("to"), raw.get("seconds")
         if not isinstance(to, str) or not to:
             return None
-        if not isinstance(seconds, int) or seconds <= 0:  # a zero-length leg costs nothing to price
+        if not isinstance(seconds, int) or seconds <= 0:
             return None
         at_ms = raw.get("at_ms")
         return TransferLeg(to=to, seconds=seconds, at_ms=at_ms if isinstance(at_ms, int) else None)
 
 
 class TelephonyCostReconciler:
-    BATCH_SIZE = 100  # one DB batch per run; also stays under provider API rate limits when a fetch is needed
-    LOOKBACK_HOURS = 24  # reconcile only recently-ended calls; cost lands within minutes, 24h covers retries
+    BATCH_SIZE = 100
+    LOOKBACK_HOURS = 24
 
     async def reconcile(self) -> dict[str, int]:
         stats = {"voice_recorded": 0, "voice_skipped": 0, "transfer_recorded": 0, "transfer_skipped": 0}
@@ -166,7 +162,6 @@ class TelephonyCostReconciler:
 
             try:
                 if route.source == PhoneNumberSourceEnum.BYOC_SIP:
-                    # The customer's own trunk carried the call — we owe Exolve nothing.
                     await CostService.record_reconciled_zero(
                         workspace_id=workspace_id,
                         call_id=call_id,

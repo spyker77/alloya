@@ -22,18 +22,7 @@ if ! $LK sip outbound list --json </dev/null 2>/dev/null | jq -e '.items[] | sel
   $LK sip outbound create --name exolve-outbound --address 80.75.130.99 --numbers "*" </dev/null
 fi
 
-# Reconcile the dispatch rule against the CURRENT trunk id — not just its name. `lk sip` recreates the trunk
-# with a fresh id on any config change, and the rule binds by id; matching the rule by name alone leaves it
-# pinned to the deleted trunk, so inbound calls match the trunk but no rule applies → ring, never answered.
-# .sipTrunkId / .trunkIds are protojson camelCase (verified against the CLI's --json).
-IN=$($LK sip inbound list --json </dev/null 2>/dev/null | jq -r '.items[] | select(.name == "exolve-inbound") | .sipTrunkId')
-BOUND=$($LK sip dispatch list --json </dev/null 2>/dev/null | jq -r '.items[] | select(.name == "exolve-inbound-dispatch") | .trunkIds[0] // empty')
-PREFIX=$($LK sip dispatch list --json </dev/null 2>/dev/null | jq -r '.items[] | select(.name == "exolve-inbound-dispatch") | .rule.dispatchRuleIndividual.roomPrefix // empty')
-if [ "$BOUND" != "$IN" ] || [ "$PREFIX" != "alloya-call" ]; then
-  echo "Reconciling dispatch rule (bound='$BOUND' current trunk='$IN' prefix='$PREFIX')..."
-  OLD=$($LK sip dispatch list --json </dev/null 2>/dev/null | jq -r '.items[] | select(.name == "exolve-inbound-dispatch") | .sipDispatchRuleId // empty')
-  [ -n "$OLD" ] && $LK sip dispatch delete "$OLD" </dev/null
-  $LK sip dispatch create --name exolve-inbound-dispatch --trunks "$IN" --individual alloya-call </dev/null
-fi
+# The individual dispatch rule (exolve-inbound-dispatch → alloya-call_…) is owned by the dispatcher: it reconciles
+# the rule against the current trunk id and prefix at every start, so nothing here binds by id.
 
 echo "Provisioning reconciled."

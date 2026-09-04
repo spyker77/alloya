@@ -115,8 +115,9 @@ describe('dashboard navigation completeness', () => {
 	});
 
 	it('pins the sidebar header and footer so only the nav takes the squeeze', () => {
-		const header = LAYOUT.match(/<div class="flex h-16([^"]*)"/)?.[1] ?? '';
-		const footer = LAYOUT.match(/<!-- User section -->\s*<div class="([^"]+)"/)?.[1] ?? '';
+		const aside = LAYOUT.slice(LAYOUT.indexOf('<aside'), LAYOUT.indexOf('</aside>'));
+		const header = aside.match(/<div class="flex h-16([^"]*)"/)?.[1] ?? '';
+		const footer = aside.slice(aside.indexOf('</nav>')).match(/<div class="([^"]+)"/)?.[1] ?? '';
 
 		expect(header).toContain('shrink-0');
 		expect(footer).toContain('shrink-0');

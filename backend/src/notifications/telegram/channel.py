@@ -2,7 +2,7 @@ import logging
 from html import escape
 
 from src.config import CONFIG
-from src.enums.notification import NotificationChannelKindEnum
+from src.enums.notification import NotificationChannelKindEnum, NotificationEnrollmentEnum
 from src.notifications.base import (
     ChannelSpec,
     NotificationConfigError,
@@ -15,7 +15,6 @@ logger = logging.getLogger(__name__)
 
 
 def _render_html(payload: NotificationPayload) -> str:
-    # Telegram HTML parse-mode allows only a small tag set; keep minimal for portability.
     parts: list[str] = []
     if payload.subject:
         parts.append(f"<b>{escape(payload.subject)}</b>")
@@ -43,6 +42,6 @@ SPEC = ChannelSpec(
     kind=NotificationChannelKindEnum.TELEGRAM,
     name_i18n_key="notifications_channel_telegram_name",
     description_i18n_key="notifications_channel_telegram_description",
-    requires_enrollment=True,
+    enrollment=NotificationEnrollmentEnum.BOT_DEEP_LINK,
     sender=send,
 )

@@ -29,7 +29,7 @@
 	const preview = new VoicePreview();
 	onDestroy(() => preview.destroy());
 
-	const PREVIEW_MAX = 250; // matches backend MAX_PREVIEW_CHARS — Yandex TTS rejects >250 chars
+	const PREVIEW_MAX = 250;
 	let phrase = $state('');
 	let phraseTouched = $state(false);
 	$effect(() => {
@@ -48,7 +48,7 @@
 
 	function selectVoice(next: VoiceType) {
 		if (disabled) return;
-		if (voice === next) return void preview.toggle(voice, amplua, previewText); // re-click the active voice → stop/replay
+		if (voice === next) return void preview.toggle(voice, amplua, previewText);
 		voice = next;
 		if (!isAmpluaCompatible(next, amplua)) amplua = defaultAmpluaForVoice(next);
 		void preview.play(voice, amplua, previewText);
@@ -56,7 +56,7 @@
 
 	function selectAmplua(next: YandexAmpluaType) {
 		if (disabled) return;
-		if (amplua === next) return void preview.toggle(voice, amplua, previewText); // re-click the active amplua → stop/replay
+		if (amplua === next) return void preview.toggle(voice, amplua, previewText);
 		amplua = next;
 		void preview.play(voice, amplua, previewText);
 	}
@@ -79,7 +79,6 @@
 		>
 			<VoiceOrb class="absolute inset-0" amplitude={preview.amplitude} scale={0.55} />
 			{#if !orbPlaying && !orbLoading}
-				<!-- always-subtle tap cue (touch-friendly); the orb pulses while loading, is bare while speaking -->
 				<Play
 					class="text-foreground/80 relative ml-0.5 h-7 w-7 opacity-40 drop-shadow transition-opacity group-hover:opacity-80 group-active:opacity-100"
 					aria-hidden="true"

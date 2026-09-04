@@ -2,7 +2,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, status
 
-from src.dependencies import McpSvc, WorkspaceAdmin, WorkspaceMember
+from src.dependencies import McpSvc, WorkspaceAdmin, WorkspaceViewer
 from src.schemas.mcp import (
     McpConnectionCreateRequest,
     McpConnectionListResponse,
@@ -14,7 +14,7 @@ router = APIRouter(prefix="/mcp", tags=["mcp"])
 
 
 @router.get("/connections")
-async def list_mcp_connections(ws: WorkspaceMember, service: McpSvc) -> McpConnectionListResponse:
+async def list_mcp_connections(ws: WorkspaceViewer, service: McpSvc) -> McpConnectionListResponse:
     """Возвращает подключённые MCP-серверы рабочего пространства. Токены не возвращаются."""
     items = await service.list_connections(ws.workspace_id)
     return McpConnectionListResponse(items=items)

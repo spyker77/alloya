@@ -15,6 +15,7 @@ from src.dependencies import (
     VerifiedMember,
     WorkspaceAdmin,
     WorkspaceMember,
+    WorkspaceViewer,
 )
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum, SentimentEnum
 from src.infrastructure.storage import get_file_url
@@ -54,7 +55,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/calls", tags=["calls"])
 
 
-# Toll-fraud guard: enforce the destination allowlist before touching any resources.
 def _reject_blocked_destination(number: str, country_detail: str, premium_detail: str, log_event: str) -> None:
     reason = looks_like_bad_destination(number)
     if not reason:
@@ -68,7 +68,7 @@ def _reject_blocked_destination(number: str, country_detail: str, premium_detail
 
 @router.get("")
 async def list_calls(
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     call_service: CallSvc,
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=100),
@@ -106,13 +106,13 @@ async def list_calls(
 
 
 @router.get("/live")
-async def get_live_calls(ws: WorkspaceMember, session_service: CallSessionSvc) -> list[LiveCallData]:
+async def get_live_calls(ws: WorkspaceViewer, session_service: CallSessionSvc) -> list[LiveCallData]:
     """Возвращает текущие активные звонки. Для клиентов с API-ключом это замена live-WebSocket, который доступен только сессии дашборда."""
     return await session_service.get_all_active_sessions_with_call_data(ws.workspace_id)
 
 
 @router.get("/queue")
-async def get_queue_status(ws: WorkspaceMember, call_service: CallSvc) -> QueueStatus:
+async def get_queue_status(ws: WorkspaceViewer, call_service: CallSvc) -> QueueStatus:
     """Возвращает счётчики очереди исходящих звонков (ожидающие и выполняемые) и среднее время ожидания."""
     return await call_service.get_queue_stats(ws.workspace_id)
 
@@ -237,7 +237,6 @@ async def queue_demo_call(
     call_service: CallSvc,
 ) -> DemoCallResponse:
     if reason := looks_like_bot(request_body):
-        # Silent 503 — same shape as config-missing, no learning signal for bots.
         logger.warning(f"demo_call_dropped reason={reason}")
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Демо-звонки временно недоступны")
 
@@ -307,7 +306,7 @@ async def queue_demo_call(
 
 
 @router.get("/{call_id}/status")
-async def get_call_status(call_id: UUID, ws: WorkspaceMember, call_service: CallSvc) -> CallStatusResponse:
+async def get_call_status(call_id: UUID, ws: WorkspaceViewer, call_service: CallSvc) -> CallStatusResponse:
     """
     Возвращает минимальный статус звонка: текущее состояние, длительность,
     причину завершения. Облегчённая версия — подходит для опроса в ожидании
@@ -322,7 +321,7 @@ async def get_call_status(call_id: UUID, ws: WorkspaceMember, call_service: Call
 
 
 @router.get("/{call_id}/recording")
-async def get_call_recording(call_id: UUID, ws: WorkspaceMember, call_service: CallSvc) -> RecordingResponse:
+async def get_call_recording(call_id: UUID, ws: WorkspaceViewer, call_service: CallSvc) -> RecordingResponse:
     """
     Возвращает подписанный URL для скачивания аудиозаписи звонка. Ссылка
     действует ограниченное время; для звонков без сохранённой записи
@@ -336,7 +335,6 @@ async def get_call_recording(call_id: UUID, ws: WorkspaceMember, call_service: C
     if not call.recording_key:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Для этого звонка нет записи")
 
-    # TTL governed by ``PRESIGNED_URL_TTL_SECONDS`` in ``infrastructure/storage.py``.
     url = await get_file_url(call.recording_key)
     if not url:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Файл записи не найден в хранилище")
@@ -345,7 +343,7 @@ async def get_call_recording(call_id: UUID, ws: WorkspaceMember, call_service: C
 
 
 @router.get("/{call_id}")
-async def get_call(call_id: UUID, ws: WorkspaceMember, call_service: CallSvc) -> CallResponse:
+async def get_call(call_id: UUID, ws: WorkspaceViewer, call_service: CallSvc) -> CallResponse:
     """Возвращает полную информацию о звонке: метаданные, расшифровка, результаты ИИ-анализа, ссылка на запись."""
     call = await call_service.get_call_for_workspace(call_id, ws.workspace_id)
 

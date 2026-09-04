@@ -59,12 +59,11 @@ class RealtimeProvider(Protocol):
 class YandexRealtimeProvider:
     vad_engines = frozenset({VadEngineEnum.SERVER_VAD, VadEngineEnum.MANUAL})
     audio_rate = 24000
-    cached_tokens_inclusive = False  # Yandex reports cached tokens OUTSIDE the input-token total
+    cached_tokens_inclusive = False
     meters_audio_seconds = True
     speaks_pcm = True
 
     def connection_params(self, llm_model: str) -> tuple[str, dict]:
-        # Native endpoint, not the /realtime/openai compat shim (the shim verbalizes function calls).
         model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{llm_model}/latest"
         url = f"{CONFIG.YANDEX_REALTIME_BASE_URL.rstrip('/')}/v1/realtime?model={model_uri}"
         return url, {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
@@ -84,7 +83,7 @@ class YandexRealtimeProvider:
         arm_turn_detection,
         audio_format,
     ) -> dict:
-        return build_yandex_session_update(  # Yandex hardcodes 24k PCM, so audio_format is unused here
+        return build_yandex_session_update(
             voice=config.voice,
             amplua=config.amplua,
             system_message=system_message,
@@ -99,7 +98,7 @@ class OpenAIRealtimeProvider:
     audio_rate = 24000
     cached_tokens_inclusive = True
     meters_audio_seconds = False
-    speaks_pcm = False  # OpenAI realtime accepts the caller's g711 opaquely — no transcode
+    speaks_pcm = False
 
     def connection_params(self, llm_model: str) -> tuple[str, dict]:
         url = f"wss://api.openai.com/v1/realtime?model={llm_model}"

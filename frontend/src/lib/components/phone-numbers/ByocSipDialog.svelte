@@ -123,7 +123,6 @@
 			<p class="text-muted-foreground text-sm">{m.settings_phonebyoc_intro()}</p>
 		</div>
 
-		<!-- Section: identity -->
 		<div class="space-y-4">
 			<Label class="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
 				{m.settings_phonebyoc_sectionidentity()}
@@ -193,7 +192,6 @@
 			</div>
 		</div>
 
-		<!-- Section: auth -->
 		<div class="space-y-4 border-t pt-5">
 			<div class="flex items-center gap-2">
 				<ShieldCheck class="text-muted-foreground h-4 w-4" strokeWidth={1.75} />
@@ -231,7 +229,6 @@
 			<p class="text-muted-foreground text-xs">{m.settings_phonebyoc_authhint()}</p>
 		</div>
 
-		<!-- Section: routing prefs -->
 		<div class="space-y-4 border-t pt-5">
 			<Label class="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
 				{m.settings_phonebyoc_sectionprefs()}
@@ -263,7 +260,6 @@
 			</div>
 		</div>
 
-		<!-- Advanced (collapsed by default) -->
 		<div class="border-t pt-5">
 			<DisclosureButton
 				label={m.settings_phonebyoc_advanced()}
@@ -293,7 +289,6 @@
 			{/if}
 		</div>
 
-		<!-- Footer -->
 		<div class="flex justify-end gap-2 border-t pt-4">
 			{#if !embedded}
 				<Button variant="outline" type="button" onclick={handleClose} disabled={isSubmitting}>

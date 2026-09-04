@@ -16,6 +16,7 @@ from src.dependencies import (
     WorkspaceMember,
     WorkspaceOwner,
     WorkspaceSvc,
+    WorkspaceViewer,
 )
 from src.enums.common import CountryCodeEnum
 from src.infrastructure.dadata import lookup_by_inn
@@ -40,7 +41,6 @@ from src.schemas.workspace import (
     WorkspaceUpdateRequest,
 )
 from src.security.session import rotate_user_session
-from src.services.payment_errors import PaymentRequestError
 from src.services.workspace import (
     AlreadyHasWorkspace,
     CannotModifySelf,
@@ -67,7 +67,7 @@ def _member_response(view: WorkspaceMemberView) -> WorkspaceMemberResponse:
 
 
 @router.get("")
-async def get_current_workspace(ws: WorkspaceMember, workspace_service: WorkspaceSvc) -> WorkspaceResponse:
+async def get_current_workspace(ws: WorkspaceViewer, workspace_service: WorkspaceSvc) -> WorkspaceResponse:
     """Возвращает данные рабочего пространства текущего пользователя."""
     workspace = await workspace_service.get_workspace_by_id(ws.workspace_id)
     if not workspace:
@@ -113,7 +113,7 @@ async def update_workspace(
 
 
 @router.get("/members")
-async def list_workspace_members(ws: WorkspaceMember, workspace_service: WorkspaceSvc) -> list[WorkspaceMemberResponse]:
+async def list_workspace_members(ws: WorkspaceViewer, workspace_service: WorkspaceSvc) -> list[WorkspaceMemberResponse]:
     """Возвращает список участников рабочего пространства с их ролями."""
     return [_member_response(v) for v in await workspace_service.list_workspace_users(ws.workspace_id)]
 
@@ -189,7 +189,6 @@ async def create_invite(
     if data.email:
         workspace = await workspace_service.get_workspace_by_id(ws.workspace_id)
         if workspace is None:
-            # Race: workspace deleted between auth and this call. Fail loud.
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Рабочее пространство не найдено")
         await send_invitation_email_task.kiq(
             to_email=data.email,
@@ -197,7 +196,6 @@ async def create_invite(
             inviter_name=user.email,
             role=data.role.value,
             invite_code=invite.code,
-            # ``expires_at`` is nullable — invites with ``None`` never expire.
             expires_at_iso=invite.expires_at.isoformat() if invite.expires_at else None,
             max_uses=invite.max_uses,
         )
@@ -347,19 +345,13 @@ async def request_invoice(
     """Выставляет счёт на оплату по безналу. При указанном `plan_id` счёт формируется автоматически, иначе заявка уходит менеджеру. Требует заполненных реквизитов юр. лица (иначе 400)."""
     body = data or RequestInvoiceRequest()
     if wire_provider_configured(CONFIG.PRIMARY_WIRE_PROVIDER) and (plan_id := body.plan_id) is not None:
-        try:
-            await payment_service.create_invoice_for_subscription(
-                workspace_id=ws.workspace_id,
-                plan_id=plan_id,
-                billing_interval=body.billing_interval,
-                is_renewal=False,
-                subscription_id=None,
-            )
-        except PaymentRequestError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=exc.detail,
-            ) from exc
+        await payment_service.create_invoice_for_subscription(
+            workspace_id=ws.workspace_id,
+            plan_id=plan_id,
+            billing_interval=body.billing_interval,
+            is_renewal=False,
+            subscription_id=None,
+        )
 
         profile = await workspace_service.get_legal_entity_profile(ws.workspace_id)
         if profile is None:
@@ -403,17 +395,11 @@ async def request_sbp_payment(
             detail="Оплата через СБП временно недоступна. Используйте онлайн-оплату или классический безналичный расчёт",
         )
 
-    try:
-        payment, deeplink = await payment_service.create_sbp_payment_for_subscription(
-            workspace_id=ws.workspace_id,
-            plan_id=data.plan_id,
-            billing_interval=data.billing_interval,
-        )
-    except PaymentRequestError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=exc.detail,
-        ) from exc
+    payment, deeplink = await payment_service.create_sbp_payment_for_subscription(
+        workspace_id=ws.workspace_id,
+        plan_id=data.plan_id,
+        billing_interval=data.billing_interval,
+    )
 
     if payment.provider_transaction_id is None:
         raise HTTPException(

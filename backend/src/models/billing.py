@@ -97,6 +97,7 @@ class Subscription(AbstractBase):
     current_period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     usage_cycle_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     cancel_at_period_end: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    trial_granted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     dunning_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)
@@ -269,8 +270,8 @@ class LegalEntityProfile(AbstractBase):
         Enum(TaxIdKindEnum, native_enum=False, length=64),
         nullable=False,
     )
-    kpp: Mapped[str | None] = mapped_column(String(9), nullable=True)  # RU-only
-    ogrn: Mapped[str | None] = mapped_column(String(15), nullable=True)  # RU-only
+    kpp: Mapped[str | None] = mapped_column(String(9), nullable=True)
+    ogrn: Mapped[str | None] = mapped_column(String(15), nullable=True)
     legal_address: Mapped[str] = mapped_column(Text, nullable=False)
     contact_email: Mapped[str] = mapped_column(String(255), nullable=False)
     contact_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -300,7 +301,7 @@ class LegalEntityProfile(AbstractBase):
 
 
 RENEWAL_DUE_LEAD = timedelta(hours=24)
-LOW_BALANCE_THRESHOLD_MINOR = 50_000  # 500 ₽
+LOW_BALANCE_THRESHOLD_MINOR = 50_000
 LOW_BALANCE_ALERT_COOLDOWN = timedelta(hours=24)
 
 

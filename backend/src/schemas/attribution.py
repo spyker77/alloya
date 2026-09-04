@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 class WorkspaceAttribution(BaseModel):
     yclid: str | None = Field(None, max_length=64)
     gclid: str | None = Field(None, max_length=128)
-    ym_client_id: str | None = Field(None, max_length=32)  # _ym_uid cookie, read at registration
+    ym_client_id: str | None = Field(None, max_length=32)
     utm_source: str | None = Field(None, max_length=255)
     utm_medium: str | None = Field(None, max_length=255)
     utm_campaign: str | None = Field(None, max_length=255)
@@ -14,7 +14,7 @@ class WorkspaceAttribution(BaseModel):
     utm_term: str | None = Field(None, max_length=255)
     referrer: str | None = Field(None, max_length=1024)
     landing_page: str | None = Field(None, max_length=1024)
-    captured_at: datetime | None = None  # the 21-day yclid window counts from here
+    captured_at: datetime | None = None
     last_yclid: str | None = Field(None, max_length=64)
     last_gclid: str | None = Field(None, max_length=128)
     last_utm_source: str | None = Field(None, max_length=255)

@@ -3,7 +3,7 @@
 	import * as mWebsite from '$lib/i18n/messages-website';
 	const m = { ...mShared, ...mWebsite };
 	import { websiteRoleMessages } from '$lib/i18n/lookups-website';
-	import { localizeHref, deLocalizeHref } from '$lib/i18n/runtime';
+
 	import { page } from '$app/state';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { theme } from '$lib/stores/theme.svelte';
@@ -21,28 +21,25 @@
 	let isAssistantsOpen = $state(false);
 	let isSolutionsOpen = $state(false);
 
-	// Sliding indicator – DOM refs for variable-width nav items
 	let navContainerEl = $state<HTMLElement | null>(null);
 	let navItemEls = $state<(HTMLElement | null)[]>([null, null, null, null]);
 
-	// Sliding indicator position (relative to container)
 	let indicatorLeft = $state(0);
 	let indicatorWidth = $state(0);
 	let indicatorReady = $state(false);
 
 	function isActive(href: string) {
-		const path = deLocalizeHref(page.url.pathname);
+		const path = page.url.pathname;
 		return path === href;
 	}
 
 	function isActivePrefix(prefix: string) {
-		const path = deLocalizeHref(page.url.pathname);
+		const path = page.url.pathname;
 		return path.startsWith(prefix);
 	}
 
-	// Compute active nav index: Platform(0), Solutions(1), Assistants(2), Pricing(3)
 	const activeNavIndex = $derived.by(() => {
-		const path = deLocalizeHref(page.url.pathname);
+		const path = page.url.pathname;
 		if (path === '/platform') return 0;
 		if (path.startsWith('/solutions')) return 1;
 		if (path.startsWith('/assistants')) return 2;
@@ -67,9 +64,7 @@
 		indicatorReady = true;
 	}
 
-	// Re-measure whenever the active route changes
 	$effect(() => {
-		// Track activeNavIndex so the effect re-runs on route change
 		void activeNavIndex;
 		requestAnimationFrame(() => measureIndicator());
 	});
@@ -81,7 +76,6 @@
 		handleScroll();
 		window.addEventListener('scroll', handleScroll, { passive: true });
 
-		// Measure on mount after fonts are loaded
 		measureIndicator();
 
 		return () => window.removeEventListener('scroll', handleScroll);
@@ -98,12 +92,9 @@
 		aria-label={m.nav_mainnavigation()}
 		class="website-container flex h-14 items-center justify-center pt-[env(safe-area-inset-top)] lg:h-20 lg:justify-between"
 	>
-		<!-- Logo -->
-		<Logo href={localizeHref('/')} current={isActive('/')} />
+		<Logo href="/" current={isActive('/')} />
 
-		<!-- Desktop Nav -->
 		<div bind:this={navContainerEl} class="relative hidden items-center gap-1 lg:flex">
-			<!-- Sliding indicator -->
 			{#if indicatorReady && activeNavIndex >= 0}
 				<div
 					class="bg-muted ease-spring duration-fast pointer-events-none absolute inset-y-0 rounded-lg transition-[left,width]"
@@ -112,10 +103,9 @@
 				></div>
 			{/if}
 
-			<!-- Platform -->
 			<a
 				bind:this={navItemEls[0]}
-				href={localizeHref('/platform')}
+				href="/platform"
 				aria-current={isActive('/platform') ? 'page' : undefined}
 				data-pressable
 				class={cn(
@@ -126,7 +116,6 @@
 				{m.website_nav_platform()}
 			</a>
 
-			<!-- Solutions dropdown -->
 			<Popover.Root bind:open={isSolutionsOpen}>
 				<Popover.Trigger
 					bind:ref={navItemEls[1]}
@@ -163,7 +152,7 @@
 							<div class="grid grid-cols-3 gap-1">
 								{#each group.entries as entry (entry.href)}
 									<a
-										href={localizeHref(entry.href)}
+										href={entry.href}
 										aria-current={isActive(entry.href) ? 'page' : undefined}
 										onclick={() => (isSolutionsOpen = false)}
 										data-pressable
@@ -189,7 +178,6 @@
 				</Popover.Portal>
 			</Popover.Root>
 
-			<!-- Assistants mega-dropdown (Popover for rich content) -->
 			<Popover.Root bind:open={isAssistantsOpen}>
 				<Popover.Trigger
 					bind:ref={navItemEls[2]}
@@ -218,7 +206,7 @@
 							{#each ASSISTANT_ROLES as role (role.slug)}
 								{@const roleMsgs = websiteRoleMessages(role.i18nKey)}
 								<a
-									href={localizeHref(`/assistants/${role.slug}`)}
+									href={`/assistants/${role.slug}`}
 									aria-current={isActive(`/assistants/${role.slug}`) ? 'page' : undefined}
 									onclick={() => (isAssistantsOpen = false)}
 									data-pressable
@@ -243,10 +231,9 @@
 				</Popover.Portal>
 			</Popover.Root>
 
-			<!-- Pricing -->
 			<a
 				bind:this={navItemEls[3]}
-				href={localizeHref('/pricing')}
+				href="/pricing"
 				aria-current={isActive('/pricing') ? 'page' : undefined}
 				data-pressable
 				class={cn(
@@ -258,9 +245,7 @@
 			</a>
 		</div>
 
-		<!-- Desktop Actions -->
 		<div class="hidden items-center gap-3 lg:flex">
-			<!-- Theme Toggle -->
 			<button
 				type="button"
 				onclick={() => theme.toggle()}
@@ -271,7 +256,6 @@
 				<ThemeIcon class="h-4.5 w-4.5" />
 			</button>
 
-			<!-- Auth CTA -->
 			{#if auth.state.isAuthenticated}
 				<Button href={auth.state.hasWorkspace ? '/dashboard' : '/onboarding'} variant="default" size="sm">
 					{auth.state.hasWorkspace ? m.website_nav_dashboard() : m.website_nav_continue()}

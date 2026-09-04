@@ -129,8 +129,6 @@ async def dispatch_integration_tool(
 
 
 def _stale_credentials_message(provider_label: str) -> str:
-    # The CALLER hears the model's retelling of this, so it must never address the workspace owner or name a
-    # vendor slug — «переподключите интеграцию в личном кабинете» was an admin instruction reaching a stranger.
     return (
         "Прямо сейчас записать это не получится. Скажи собеседнику, что этим займётся сотрудник, "
         "и предложи передать ему сообщение. Не упоминай системы, доступы и личный кабинет."

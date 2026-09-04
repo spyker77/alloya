@@ -11,6 +11,7 @@ from jinja2 import Environment, FileSystemLoader
 from src.config import CONFIG
 from src.enums.telephony import CallDirectionEnum, SentimentEnum, SpeakerEnum
 from src.infrastructure.email import send_email
+from src.utils.text_utils import pluralize_ru
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -50,7 +51,6 @@ def _render(template_name: str, context: dict[str, Any]) -> str:
     )
 
 
-# Russian genitive month names — used in ``"15 апреля 2026"`` date formatting.
 RU_MONTHS_GENITIVE = (
     "января",
     "февраля",
@@ -66,15 +66,14 @@ RU_MONTHS_GENITIVE = (
     "декабря",
 )
 
-# CSS class hooks the ASCII enum value (sentiment-positive); label is the human-readable Russian.
 DIRECTION_RU: dict[str, str] = {
     CallDirectionEnum.INCOMING.value: "Входящий",
     CallDirectionEnum.OUTGOING.value: "Исходящий",
 }
 SENTIMENT_RU: dict[str, str] = {
-    SentimentEnum.POSITIVE.value: "Положительное",
+    SentimentEnum.POSITIVE.value: "Позитивное",
     SentimentEnum.NEUTRAL.value: "Нейтральное",
-    SentimentEnum.NEGATIVE.value: "Отрицательное",
+    SentimentEnum.NEGATIVE.value: "Негативное",
 }
 
 
@@ -89,7 +88,7 @@ def _format_duration(seconds: int) -> str:
 
 
 def _format_ru_datetime(dt: datetime, tz: str) -> str:
-    local = dt.astimezone(ZoneInfo(tz))  # localize the aware-UTC instant to the reader's tz before rendering
+    local = dt.astimezone(ZoneInfo(tz))
     month = RU_MONTHS_GENITIVE[local.month - 1]
     return f"{local.day} {month} {local.year}, {local.strftime('%H:%M')}"
 
@@ -116,7 +115,6 @@ async def send_transcript_email(
     if not to_emails:
         return False
 
-    # Exclude tool calls and system messages.
     conversation_speakers = {SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT}
     conversation_messages = [message for message in messages if message.get("speaker") in conversation_speakers]
 
@@ -135,7 +133,6 @@ async def send_transcript_email(
             role_display = "Ассистент"
             role_class = "assistant"
 
-        # Merge consecutive messages from the same speaker.
         if formatted_messages and formatted_messages[-1]["role_display"] == role_display:
             formatted_messages[-1]["raw_content"] += "\n\n" + content
         else:
@@ -264,7 +261,7 @@ async def send_daily_digest_email(
         },
     )
 
-    subject = f"Дневная сводка: {total_calls} звонков, {date_range} · аллоя"
+    subject = f"Дневная сводка: {total_calls} {pluralize_ru(total_calls, 'звонок', 'звонка', 'звонков')}, {date_range} · аллоя"
 
     return await send_email(to=to_emails, subject=subject, html=html)
 
@@ -336,7 +333,6 @@ async def send_invoice_request_notification(
 async def send_contact_form_notification(to_email: str, sender_name: str, sender_email: str, message: str) -> bool:
     name_label = html_escape(sender_name)
     email_label = html_escape(sender_email)
-    # Escape first, then newlines → <br>, so HTML in body is neutralised while formatting survives.
     message_label = html_escape(message).replace("\n", "<br>")
 
     html = (
@@ -362,7 +358,6 @@ async def send_fraud_alert_email(
     evidence: str,
     dashboard_url: str,
 ) -> bool:
-    # Flags a call for HUMAN review — ops confirms and blocks the account if warranted. Never auto-acts.
     cats = html_escape(", ".join(categories)) or "—"
     ev = html_escape(evidence) or "—"
     html = (
@@ -378,6 +373,22 @@ async def send_fraud_alert_email(
         "заблокируйте аккаунт согласно условиям использования.</p>"
     )
     subject = f"[аллоя ops] ⚠️ Подозрение на мошенничество ({severity})"
+    return await send_email(to=to_email, subject=subject, html=html)
+
+
+async def send_stuck_external_deletions_email(to_email: str, rows: list) -> bool:
+    items = "".join(
+        f"<li><b>{html_escape(row.kind.value)}</b> {html_escape(row.reference)} — workspace {html_escape(str(row.workspace_id))}, "
+        f"попыток: {row.attempts}, последняя ошибка: {html_escape(row.last_error or '—')}</li>"
+        for row in rows
+    )
+    html = (
+        f"<p>⚠️ {len(rows)} внешних объектов не удаляются после нескольких попыток. Данные владельца уже удалены из базы; "
+        "эти объекты остаются у провайдера и требуют ручного вмешательства (152-ФЗ ст. 21).</p>"
+        f"<ul>{items}</ul>"
+        "<p>Очередь продолжит попытки раз в сутки; удалите объект вручную или почините доступ.</p>"
+    )
+    subject = f"[аллоя ops] ⚠️ Зависшее удаление внешних данных ({len(rows)})"
     return await send_email(to=to_email, subject=subject, html=html)
 
 
@@ -409,10 +420,11 @@ async def send_erasure_confirmation_email(
     requested_by: str,
     calls_deleted: int,
     recordings_deleted: int,
+    recordings_deferred: int,
     campaigns_scrubbed: int = 0,
 ) -> bool:
     current_year = utcnow().year
-    erasure_date = f"{_format_ru_datetime(utcnow(), 'UTC')} UTC"  # legal notice: keep it explicit UTC + labelled
+    erasure_date = f"{_format_ru_datetime(utcnow(), 'UTC')} UTC"
 
     html = _render(
         "erasure_confirmation.html",
@@ -423,6 +435,7 @@ async def send_erasure_confirmation_email(
             "erasure_date": erasure_date,
             "calls_deleted": calls_deleted,
             "recordings_deleted": recordings_deleted,
+            "recordings_deferred": recordings_deferred,
             "campaigns_scrubbed": campaigns_scrubbed,
             "year": current_year,
         },

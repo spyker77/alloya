@@ -1,7 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
 	import { faqItems } from '$lib/i18n/lookups-website';
-	import { localizeHref } from '$lib/i18n/runtime';
+
 	import { page } from '$app/state';
 	import { buildFaqJsonLd, buildHowToJsonLd } from '$lib/seo';
 	import { createCopyFeedback } from '$lib/utils/copy-feedback.svelte';
@@ -201,8 +201,8 @@
 <CtaSection
 	title={m.website_forwarding_cta_title()}
 	subtitle={m.website_forwarding_cta_subtitle()}
-	primaryHref={localizeHref('/register')}
+	primaryHref="/register"
 	primaryLabel={m.website_missedcalls_hero_cta()}
-	secondaryHref={localizeHref('/pricing')}
+	secondaryHref="/pricing"
 	secondaryLabel={m.website_missedcalls_hero_cta_secondary()}
 />

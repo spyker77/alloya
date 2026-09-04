@@ -11,6 +11,8 @@ from src.infrastructure.livekit import livekit_api
 logger = logging.getLogger(__name__)
 
 SIP_ROOM_PREFIX = "alloya-call"
+PLATFORM_INBOUND_TRUNK_NAME = "exolve-inbound"
+PLATFORM_DISPATCH_RULE_NAME = "exolve-inbound-dispatch"
 OUTBOUND_ROOM_PREFIX = "alloya-outbound"
 
 
@@ -49,7 +51,7 @@ def parse_sip_address(sip_uri: str) -> str:
 
 class LiveKitSipTrunkManager:
     def _api(self) -> api.LiveKitAPI:
-        return livekit_api()  # a method (not inlined) so tests can monkeypatch the client's LiveKit API
+        return livekit_api()
 
     @asynccontextmanager
     async def _client(self) -> AsyncIterator[api.LiveKitAPI]:
@@ -152,6 +154,28 @@ class LiveKitSipTrunkManager:
             await lk.sip.update_dispatch_rule(rule_id, replacement)
         logger.info(f"Updated LiveKit SIP dispatch rule {rule_id} ({name})")
         return True
+
+    async def reconcile_platform_dispatch_rule(self) -> str | None:
+        async with self._client() as lk:
+            trunks = await lk.sip.list_inbound_trunk(api.ListSIPInboundTrunkRequest())
+            trunk = next((t for t in trunks.items if t.name == PLATFORM_INBOUND_TRUNK_NAME), None)
+            if trunk is None:
+                logger.info(
+                    f"no inbound trunk named {PLATFORM_INBOUND_TRUNK_NAME!r}; platform dispatch rule left alone"
+                )
+                return None
+            rules = await lk.sip.list_dispatch_rule(api.ListSIPDispatchRuleRequest())
+            rule = next((r for r in rules.items if r.name == PLATFORM_DISPATCH_RULE_NAME), None)
+            if (
+                rule is not None
+                and list(rule.trunk_ids) == [trunk.sip_trunk_id]
+                and rule.rule.dispatch_rule_individual.room_prefix == SIP_ROOM_PREFIX
+            ):
+                return rule.sip_dispatch_rule_id
+        if rule is None:
+            return await self.create_dispatch_rule(PLATFORM_DISPATCH_RULE_NAME, trunk.sip_trunk_id)
+        await self.update_dispatch_rule(rule.sip_dispatch_rule_id, PLATFORM_DISPATCH_RULE_NAME, trunk.sip_trunk_id)
+        return rule.sip_dispatch_rule_id
 
     async def delete_dispatch_rule(self, rule_id: str) -> bool:
         try:

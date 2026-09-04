@@ -128,7 +128,7 @@ FIND_MY_APPOINTMENT = ToolDefinition(
 RESCHEDULE_APPOINTMENT = ToolDefinition(
     name="yclients_reschedule_appointment",
     writes_external=True,
-    destructive=True,  # moves an appointment that already exists
+    destructive=True,
     description=(
         "Перенести уже существующий визит клиента на другое время. Сначала вызовите "
         "yclients_find_my_appointment, чтобы получить record_id, и "
@@ -155,7 +155,7 @@ RESCHEDULE_APPOINTMENT = ToolDefinition(
 CANCEL_APPOINTMENT = ToolDefinition(
     name="yclients_cancel_appointment",
     writes_external=True,
-    destructive=True,  # cannot be undone
+    destructive=True,
     description=(
         "Отменить существующий визит клиента. Сначала вызовите "
         "yclients_find_my_appointment, чтобы получить record_id. Обязательно "

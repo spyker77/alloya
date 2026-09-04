@@ -1,11 +1,11 @@
 import { getAnalyticsSummary, listAssistants, listCalls } from '$lib/api/generated';
 import type { CallDirectionEnum, CallStatusEnum } from '$lib/api/generated';
-import { collectPaged } from '$lib/utils/paginate';
+import { DEFAULT_PAGE_SIZE, collectPaged } from '$lib/utils/paginate';
 import type { PageLoad } from './$types';
 
 export const load: PageLoad = async ({ url }) => {
 	const page = Number(url.searchParams.get('page') ?? 1);
-	const page_size = Number(url.searchParams.get('page_size') ?? 20);
+	const page_size = Number(url.searchParams.get('page_size') ?? DEFAULT_PAGE_SIZE);
 	const search = url.searchParams.get('search') || undefined;
 	const status = (url.searchParams.get('status') as CallStatusEnum | null) || undefined;
 	const direction = (url.searchParams.get('direction') as CallDirectionEnum | null) || undefined;

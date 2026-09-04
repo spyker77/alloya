@@ -1,6 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
-	import { localizeHref } from '$lib/i18n/runtime';
+
 	import { Button } from '$lib/components/ui/button';
 	import { Brain, UsersRound, Shield, Headphones, AudioLines, ArrowRight, Server, Sparkles, Gift } from 'lucide-svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
@@ -22,9 +22,6 @@
 
 <PageMeta title={m.website_meta_hometitle()} description={m.website_meta_homedescription()} />
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     HERO SECTION
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <HeroSection ariaLabel={m.website_sections_hero()} size="immersive">
 	{#snippet decoration()}
 		<VoiceOrb
@@ -34,7 +31,6 @@
 		/>
 	{/snippet}
 
-	<!-- Badge -->
 	<div class="mb-6 flex justify-center">
 		<TagBadge icon={AudioLines} label={m.website_hero_badge()} />
 	</div>
@@ -45,28 +41,20 @@
 		>
 	</h1>
 
-	<!-- Footnote (Lebedev-style plakat addendum). `text-foreground` so it
-	     auto-inverts visibly with theme; italic + serif + smaller size
-	     keeps the secondary-aside character without relying on muting. -->
 	<p class="text-foreground mx-auto mt-6 max-w-2xl font-serif text-base italic sm:text-lg">
 		{m.website_hero_subtitle()}
 	</p>
 
-	<!-- Test Call Funnel -->
 	<LiveDemoCall />
 
-	<!-- Secondary CTAs -->
 	<div class="mt-6 flex flex-wrap items-center justify-center gap-4">
-		<Button href={localizeHref('/platform')} variant="link" class="text-muted-foreground hover:text-primary gap-2">
+		<Button href="/platform" variant="link" class="text-muted-foreground hover:text-primary gap-2">
 			{m.website_hero_secondarycta()}
 			<ArrowRight class="h-4 w-4" aria-hidden="true" />
 		</Button>
 	</div>
 </HeroSection>
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     TRUST SIGNALS (lightweight, no client logos yet)
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <TrustBar
 	label={m.website_sections_trustsignals()}
 	items={[
@@ -77,9 +65,6 @@
 	]}
 />
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     DIFFERENTIATORS — What makes us different (with quantified stats)
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <Section
 	ariaLabel={m.website_sections_keydifferentiators()}
 	class="[contain-intrinsic-size:auto_800px] [content-visibility:auto]"
@@ -90,7 +75,6 @@
 			{#snippet subtitle()}{m.website_differentiators_subtitle()}{/snippet}
 		</SectionHeading>
 
-		<!-- 2×2 narrative grid: learns → team → control → feel -->
 		<div class="grid grid-cols-1 gap-6 sm:grid-cols-2">
 			<FeatureCard
 				icon={Sparkles}
@@ -124,22 +108,8 @@
 	</div>
 </Section>
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     VS LEGACY — Objection-handling against bad IVR memories
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <ComparisonSection />
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     LIFECYCLE — From onboarding to optimization
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <LifecycleSection />
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     FINAL CTA
-     ═══════════════════════════════════════════════════════════════════════════ -->
-<CtaSection
-	title={m.website_cta_title()}
-	subtitle={m.website_cta_subtitle()}
-	compact
-	primaryHref={localizeHref('/pricing')}
-/>
+<CtaSection title={m.website_cta_title()} subtitle={m.website_cta_subtitle()} compact primaryHref="/pricing" />

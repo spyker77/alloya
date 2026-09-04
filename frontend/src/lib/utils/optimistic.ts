@@ -9,7 +9,7 @@ export async function optimisticRemove<T>(
 	try {
 		await action();
 	} catch (error) {
-		write([...removed, ...read().filter((item) => !match(item))]); // re-insert only the removed items
+		write([...removed, ...read().filter((item) => !match(item))]);
 		throw error;
 	}
 }
@@ -26,7 +26,7 @@ export async function optimisticPatchItem<T>(
 	try {
 		await action();
 	} catch (error) {
-		if (prior) write(read().map((item) => (match(item) ? { ...prior } : item))); // restore only the matched item
+		if (prior) write(read().map((item) => (match(item) ? { ...prior } : item)));
 		throw error;
 	}
 }

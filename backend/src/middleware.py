@@ -11,6 +11,13 @@ from pydantic import BaseModel
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.services.call import CallSearchTimeout
+from src.services.numbers import (
+    InsufficientBalanceError,
+    RentalCategoryUnavailableError,
+    RentalRegionNotFoundError,
+    UnsupportedCountryError,
+)
+from src.services.payment_errors import PaymentRequestError
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +32,18 @@ class ErrorResponse(BaseModel):
     error: ErrorDetail
 
 
+def error_response(status_code: int, message: str) -> JSONResponse:
+    try:
+        code = HTTPStatus(status_code).phrase.lower().replace(" ", "_")
+    except ValueError:
+        code = "error"
+
+    return JSONResponse(
+        status_code=status_code,
+        content=ErrorResponse(error=ErrorDetail(code=code, message=message)).model_dump(exclude_none=True),
+    )
+
+
 def setup_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(HTTPException)
     async def http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
@@ -32,12 +51,10 @@ def setup_exception_handlers(app: FastAPI) -> None:
         if isinstance(exc.detail, dict):
             code = exc.detail.get("code", "error")
             message = exc.detail.get("message", str(exc.detail))
-            # Non-reserved keys are surfaced under `details` for structured context (e.g. quota info).
             extras = {k: v for k, v in exc.detail.items() if k not in ("code", "message")}
             if extras:
                 details = extras
         else:
-            # e.g. 404 → "not_found".
             try:
                 code = HTTPStatus(exc.status_code).phrase.lower().replace(" ", "_")
             except ValueError:
@@ -50,7 +67,6 @@ def setup_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=exc.status_code,
             content=error_response.model_dump(exclude_none=True),
-            # Preserve any headers the raiser set (e.g. Retry-After on 429).
             headers=dict(exc.headers) if exc.headers else None,
         )
 
@@ -68,9 +84,38 @@ def setup_exception_handlers(app: FastAPI) -> None:
             content=error_response.model_dump(exclude_none=True),
         )
 
+    @app.exception_handler(PaymentRequestError)
+    async def payment_request_error_handler(request: Request, exc: PaymentRequestError) -> JSONResponse:
+        return error_response(status.HTTP_400_BAD_REQUEST, exc.detail)
+
+    @app.exception_handler(UnsupportedCountryError)
+    async def unsupported_country_handler(request: Request, exc: UnsupportedCountryError) -> JSONResponse:
+        return error_response(status.HTTP_400_BAD_REQUEST, "Аренда номеров в выбранной стране недоступна")
+
+    @app.exception_handler(RentalRegionNotFoundError)
+    async def rental_region_missing_handler(request: Request, exc: RentalRegionNotFoundError) -> JSONResponse:
+        return error_response(status.HTTP_404_NOT_FOUND, "Выбранный регион не найден в каталоге")
+
+    @app.exception_handler(RentalCategoryUnavailableError)
+    async def rental_category_unavailable_handler(
+        request: Request,
+        exc: RentalCategoryUnavailableError,
+    ) -> JSONResponse:
+        return error_response(
+            status.HTTP_409_CONFLICT,
+            "В выбранной категории нет свободных номеров. Попробуйте другую категорию или регион",
+        )
+
+    @app.exception_handler(InsufficientBalanceError)
+    async def insufficient_balance_handler(request: Request, exc: InsufficientBalanceError) -> JSONResponse:
+        return error_response(
+            status.HTTP_402_PAYMENT_REQUIRED,
+            f"Недостаточно средств. Нужно {exc.required_minor / 100:.0f} ₽, "
+            f"на балансе {exc.available_minor / 100:.0f} ₽. Пополните баланс",
+        )
+
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
-        # Strip `ctx` — Pydantic V2 may stash non-serializable ValueError instances there.
         errors = [{k: v for k, v in e.items() if k != "ctx"} for e in exc.errors()]
         first_error = errors[0] if errors else {}
         field = ".".join(str(loc) for loc in first_error.get("loc", ["unknown"]))

@@ -65,7 +65,6 @@
 			<p>{m.dashboard_nocallsinperiod()}</p>
 		</div>
 	{:else}
-		<!-- Legend -->
 		<div class="mb-6 flex items-center justify-between text-sm">
 			<span class="text-muted-foreground text-xs font-medium tracking-wide">
 				{m.common_calls_count({ count: totalCalls })}
@@ -88,17 +87,14 @@
 			</div>
 		</div>
 
-		<!-- Chart area -->
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div class="relative" onclick={closeTooltip} onkeydown={handleKeydown}>
-			<!-- Horizontal reference lines -->
 			<div class="pointer-events-none absolute inset-0 flex flex-col justify-between" style:height="{chartHeight}px">
 				{#each [0, 1, 2, 3] as n (n)}
 					<div class="border-muted-foreground/10 w-full border-t border-dashed"></div>
 				{/each}
 			</div>
 
-			<!-- Bars -->
 			<div class="relative flex items-end justify-around" style:height="{chartHeight}px">
 				{#each chartData as day, i (day.date)}
 					{@const barHeightPx = day.calls > 0 ? Math.max((day.calls / maxCount) * chartHeight, 16) : 0}
@@ -125,7 +121,6 @@
 								aria-expanded={isActive}
 								style:--delay="{i * 60}ms"
 							>
-								<!-- Completed segment - pill shape -->
 								{#if day.completed > 0}
 									<div
 										class="bg-chart-2 w-1.5 origin-bottom [animation:var(--animate-grow-up)] rounded-full [animation-delay:var(--delay,0ms)] sm:w-2 lg:w-2.5"
@@ -133,7 +128,6 @@
 									></div>
 								{/if}
 
-								<!-- Error segment - pill shape -->
 								{#if day.errors > 0}
 									<div
 										class="bg-destructive w-1.5 origin-bottom [animation:var(--animate-grow-up)] rounded-full [animation-delay:var(--delay,0ms)] sm:w-2 lg:w-2.5"
@@ -141,7 +135,6 @@
 									></div>
 								{/if}
 
-								<!-- Everything not completed and not failed: queued, scheduled, cancelled, rejected -->
 								{#if otherCount > 0}
 									<div
 										class="bg-muted-foreground/50 w-1.5 origin-bottom [animation:var(--animate-grow-up)] rounded-full [animation-delay:var(--delay,0ms)] sm:w-2 lg:w-2.5"
@@ -150,11 +143,9 @@
 								{/if}
 							</button>
 						{:else}
-							<!-- Empty day indicator -->
 							<div class="bg-muted-foreground/20 h-1 w-1 rounded-full"></div>
 						{/if}
 
-						<!-- Tooltip -->
 						<div
 							id={tooltipId(day.date)}
 							role="tooltip"
@@ -190,7 +181,6 @@
 			</div>
 		</div>
 
-		<!-- X-axis labels -->
 		<div class="text-muted-foreground mt-4 flex justify-around text-xs font-medium">
 			{#each chartData as day (day.date)}
 				<span class="group relative min-w-0 flex-1 cursor-default text-center whitespace-nowrap">

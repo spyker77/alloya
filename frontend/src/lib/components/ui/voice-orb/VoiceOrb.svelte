@@ -1,13 +1,3 @@
-<!--
-  Voice orb: WebGL fragment shader (FBM noise + domain warping) painting a
-  magenta↔violet blob with a soft outer aura — the brand-ambient layer behind
-  immersive heroes (home, vertical landings, auth) and the Voice Studio.
-
-  Pure ambient brand mark: a slow-breathing FBM field, identical everywhere.
-  `amplitude` (0..1) swells the blob to a real audio envelope (voice preview /
-  future demo call). Falls back to a CSS gradient blob if WebGL init fails.
-  Honours `prefers-reduced-motion` by freezing the noise displacement.
--->
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import type { Renderer, Vec3 } from 'ogl';
@@ -37,8 +27,6 @@
 		}
 	`;
 
-	// FBM-noise blob with domain warping. Outer alpha falls off radially so
-	// the canvas can sit above any background without a hard rectangle edge.
 	const FRAG = /* glsl */ `
 		precision highp float;
 
@@ -52,7 +40,6 @@
 
 		varying vec2 vUv;
 
-		// Ashima simplex 2D
 		vec3 permute(vec3 x){return mod(((x*34.0)+1.0)*x,289.0);}
 		float snoise(vec2 v){
 			const vec4 C = vec4(0.211324865405187, 0.366025403784439,
@@ -91,27 +78,21 @@
 		}
 
 		void main() {
-			// Centre + aspect-correct so the blob stays circular when stretched.
 			vec2 uv = vUv * 2.0 - 1.0;
 			float aspect = uResolution.x / uResolution.y;
 			uv.x *= aspect;
 			uv /= uScale;  // <1 shrinks the orb, leaving margin so the aura fades before the canvas edge
 
-			// Freeze time when the user prefers reduced motion.
 			float t = mix(uTime, 0.0, uReduced);
 
-			// Domain warping for organic, evolving motion.
 			vec2 warp = vec2(
 				fbm(uv * 1.1 + t * 0.14),
 				fbm(uv * 1.1 + t * 0.14 + 5.7)
 			);
 			vec2 q = uv + warp * 0.55;
 
-			// Noise field — drives colour mix and subtle radius modulation.
 			float n = fbm(q * 1.0 + t * 0.10);
 
-			// Blob mask — large so it reads as ambient atmosphere, not a discrete
-			// ball. uAmplitude swells it to a real audio envelope on preview.
 			float r = length(uv);
 			float blobR = 1.05
 			            + 0.03 * sin(t * 1.4)
@@ -119,14 +100,10 @@
 			            + n * 0.10;
 			float blob = smoothstep(blobR, blobR - 0.55, r);
 
-			// Colour: noise-driven mix biased toward primary so the orb reads
-			// warm magenta-dominant rather than averaging into cold grey-violet.
 			float mixT = smoothstep(-0.5, 0.5, n) * 0.65;
 			vec3 col = mix(uPrimary, uAccent, mixT);
-			// Lift brightest noise zones toward white for a luminous "glow" feel.
 			col = mix(col, vec3(1.0), 0.18);
 
-			// Outer aura — soft halo beyond the core, also primary-leaning.
 			float aura = smoothstep(blobR + 0.5, blobR + 0.02, r);
 			vec3 auraCol = mix(uPrimary, uAccent, 0.35) * 0.65;
 			auraCol = mix(auraCol, vec3(1.0), 0.10);
@@ -138,10 +115,6 @@
 		}
 	`;
 
-	// Canvas-based color resolver — handles any CSS colour format (rgb,
-	// oklch, hex, named) by letting the browser paint a 1×1 pixel and reading
-	// it back as sRGB. Critical for Tailwind 4 + oklch tokens which modern
-	// Chrome returns from `getComputedStyle` in `oklch(...)` form, not rgb.
 	function cssColorToRgb(cssColor: string): [number, number, number] {
 		const c = document.createElement('canvas');
 		c.width = 1;
@@ -171,7 +144,6 @@
 		if (!canvas || !wrapper) return;
 		let cleanup: (() => void) | undefined;
 		let disposed = false;
-		// Lazy-load the WebGL lib so OGL (~50-100KB) is a deferred chunk, not in every page's initial bundle.
 		void import('ogl').then((ogl) => {
 			if (disposed || !canvas || !wrapper) return;
 			cleanup = startWebGL(ogl);
@@ -234,7 +206,6 @@
 		const ro = new ResizeObserver(resize);
 		ro.observe(wrapper);
 
-		// Theme flip — re-read brand colours.
 		const themeObserver = new MutationObserver(() => {
 			colors = readBrandColors();
 			const p = program.uniforms.uPrimary.value as Vec3;
@@ -315,7 +286,6 @@
 	{#if webglOk}
 		<canvas bind:this={canvas} class="block h-full w-full"></canvas>
 	{:else}
-		<!-- CSS fallback: same brand-gradient blob, no animation. -->
 		<div
 			class="from-primary/40 via-accent/30 to-primary/20 absolute inset-1/4 rounded-full bg-gradient-to-br blur-3xl"
 		></div>

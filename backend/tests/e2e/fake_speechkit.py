@@ -1,4 +1,5 @@
 import asyncio
+import os
 import sys
 from collections.abc import AsyncIterator
 
@@ -7,7 +8,7 @@ from yandex.cloud.ai.stt.v3 import stt_pb2, stt_service_pb2_grpc
 from yandex.cloud.ai.tts.v3 import tts_pb2, tts_service_pb2_grpc
 
 SILENT_FRAME = b"\x00" * 640
-CHUNK_COUNT = 3
+CHUNK_COUNT = int(os.environ.get("FAKE_SPEECHKIT_CHUNKS", "3"))
 EXPECTED_AUDIO = SILENT_FRAME * CHUNK_COUNT
 
 BYTES_BEFORE_PARTIAL = 3200

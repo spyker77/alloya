@@ -41,9 +41,7 @@
 		</SectionHeading>
 
 		<div class="glass shadow-soft-lg mx-auto max-w-2xl rounded-3xl p-8 sm:p-12">
-			<!-- ── Inputs ── -->
 			<div class="grid grid-cols-1 gap-8 sm:grid-cols-2">
-				<!-- Missed calls per week -->
 				<div>
 					<div class="mb-4 text-center">
 						<span
@@ -66,7 +64,6 @@
 					</div>
 				</div>
 
-				<!-- Average check -->
 				<div>
 					<div class="mb-4 text-center">
 						<span
@@ -92,7 +89,6 @@
 			</div>
 
 			<div aria-live="polite" aria-atomic="true">
-				<!-- ── Loss result (hero) ── -->
 				<div class="mt-10 text-center">
 					<p class="text-muted-foreground text-sm font-medium">{m.website_losscalc_loss_label()}</p>
 					<p class="text-foreground mt-2 text-2xl font-extrabold tracking-tight tabular-nums sm:text-3xl">
@@ -101,7 +97,6 @@
 					<p class="text-muted-foreground mt-1 text-xs">{m.website_losscalc_per_month()}</p>
 				</div>
 
-				<!-- ── Price anchor as a centered divider (matches the pricing & partners calculators) ── -->
 				<div class="my-8 flex items-center gap-3">
 					<div class="border-border flex-1 border-t"></div>
 					<span class="text-muted-foreground shrink-0 text-sm font-medium">
@@ -111,7 +106,6 @@
 					<div class="border-border flex-1 border-t"></div>
 				</div>
 
-				<!-- ── Featured payback (the single primary highlight) ── -->
 				<div class="text-center">
 					<p class="text-muted-foreground text-sm font-medium">{m.website_losscalc_payback_lead()}</p>
 					<p class="text-primary mt-1 text-2xl font-extrabold tracking-tight tabular-nums sm:text-3xl">

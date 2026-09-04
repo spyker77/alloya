@@ -23,7 +23,6 @@
 
 	let formRef = $state<CampaignForm>();
 
-	// Form state
 	let name = $state('');
 	let description = $state('');
 	let assistantId = $state('');
@@ -61,12 +60,8 @@
 			toast.success(m.toasts_campaigncreated());
 			goto('/dashboard/campaigns');
 		},
-		{ onError: (err) => getErrorMessage(err, m.errors_failedtocreate()) }
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtocreate()), toast: true }
 	);
-
-	$effect(() => {
-		if (createAction.error) toast.error(createAction.error);
-	});
 
 	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();
@@ -99,7 +94,6 @@
 			disabled={createAction.isLoading}
 		/>
 
-		<!-- Actions -->
 		<div class="flex gap-4">
 			<Button type="submit" disabled={createAction.isLoading}>
 				{#if createAction.isLoading}

@@ -33,7 +33,7 @@ from src.taskiq import broker
 logger = logging.getLogger(__name__)
 
 
-MAX_KNOWLEDGE_CHARS = 30_000  # bounds a pathological KB; reflection is off-band so this is cost, not latency
+MAX_KNOWLEDGE_CHARS = 30_000
 
 
 def _format_transcript(messages: list[Message]) -> str:
@@ -119,7 +119,6 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
         sentiment = call.sentiment
         sentiment_score = call.sentiment_score
 
-    # Redis lock prevents concurrent reflections for the same assistant.
     lock_key = f"self_improve:lock:{assistant_id}"
     async with redis_context() as redis:
         acquired = await redis.set(lock_key, "1", ex=REFLECTION_LOCK_TTL, nx=True)

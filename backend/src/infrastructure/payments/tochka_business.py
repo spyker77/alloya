@@ -39,7 +39,7 @@ class _InvoicePaymentStatus(StrEnum):
     PAID = "payment_paid"
 
 
-INVOICE_NUMBER_RE = re.compile(r"\b(\d{13})\b")  # 13-digit invoice_number in webhook purpose text
+INVOICE_NUMBER_RE = re.compile(r"\b(\d{13})\b")
 
 
 PUBLIC_KEY_CACHE: dict[str, Any] = {"key": None, "fetched_at": 0.0}
@@ -102,8 +102,6 @@ class TochkaBusinessProvider:
             resp.raise_for_status()
             return resp.json()
 
-    # NOTE on units: Tochka's invoice API expects RUBLES (decimal, hence the /100 below), while the SBP B2B
-    # QR API expects KOPECKS (raw) — verified against developers.tochka.com. The asymmetry is deliberate.
     async def create_invoice(
         self,
         invoice_number: str,
@@ -140,8 +138,8 @@ class TochkaBusinessProvider:
         positions: list[dict[str, Any]] = [
             {
                 "positionName": description[:500],
-                "unitCode": "усл.ед.",  # trailing dot required
-                "ndsKind": "without_nds",  # УСН
+                "unitCode": "усл.ед.",
+                "ndsKind": "without_nds",
                 "price": decimal_amount,
                 "quantity": 1,
                 "totalAmount": decimal_amount,
@@ -182,7 +180,6 @@ class TochkaBusinessProvider:
             return InvoiceResult(success=False, error="Tochka response missing documentId")
 
         logger.info(f"Tochka invoice issued: document_id={document_id} invoice_number={invoice_number}")
-        # invoice_id=invoice_number: the webhook lacks documentId, so we correlate via purpose text.
         return InvoiceResult(
             success=True,
             invoice_id=invoice_number,

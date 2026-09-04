@@ -72,7 +72,6 @@ async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
         raise IntegrationConfigError("api_password is required")
 
     client = BnovoClient(account_id=account_id, api_password=api_password)
-    # The auth call alone proves the credentials work.
     await client._ensure_token()
 
     tier = TIER_PROFESSIONAL
@@ -82,7 +81,6 @@ async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
     except IntegrationBusinessError:
         tier = TIER_START
     except IntegrationError as e:
-        # The tariff probe is a nicety; a rate limit or a hiccup on it must not block onboarding.
         logger.warning(f"bnovo_tier_probe_failed: account={account_id}: {e}")
     else:
         room_types = [rt for rt in (envelope.get("room_types") or []) if isinstance(rt, dict)]
@@ -145,7 +143,6 @@ def _format_room_types_summary(availability: dict[str, Any], type_names: dict[in
             rt_id = int(room_type_id)
         except TypeError, ValueError:
             continue
-        # Never speak a raw id at a guest: an unnameable type is omitted rather than read out as «тип 71».
         name = type_names.get(rt_id)
         if not name:
             unnamed_free += min_free
@@ -177,7 +174,6 @@ async def _run_check_availability(
         raise IntegrationConfigError(f"date range cannot exceed {AVAILABILITY_MAX_DAYS} days")
 
     if context.config.get("tier") == TIER_START:
-        # Recorded at connect time: availability is «Профессионал»-only, so skip a round-trip we know 403s.
         raise IntegrationBusinessError(TARIFF_DENIED_MESSAGE)
 
     availability = await client.list_room_type_availability(date_from.isoformat(), date_to.isoformat())

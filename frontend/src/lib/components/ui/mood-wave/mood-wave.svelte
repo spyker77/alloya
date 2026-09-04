@@ -38,19 +38,16 @@
 		const usable = HEIGHT - PADDING_Y * 2;
 		const mid = HEIGHT / 2;
 
-		// Map mood points to SVG coordinates
 		const coords = pts.map((p, i) => ({
 			x: pointX(i, pts.length, width, fracs),
 			y: mid - (p.score * usable) / 2
 		}));
 
 		if (coords.length === 1) {
-			// Single point — draw a short horizontal line through it
 			const y = coords[0].y;
 			return `M 0,${y} L ${width},${y}`;
 		}
 
-		// Build smooth cubic bezier path using Catmull-Rom → Bezier conversion
 		let d = `M ${coords[0].x},${coords[0].y}`;
 
 		for (let i = 0; i < coords.length - 1; i++) {
@@ -59,7 +56,6 @@
 			const p2 = coords[i + 1];
 			const p3 = coords[Math.min(coords.length - 1, i + 2)];
 
-			// Tension factor (0.5 = Catmull-Rom)
 			const t = 0.35;
 
 			const cp1x = p1.x + ((p2.x - p0.x) * t) / 3;
@@ -79,7 +75,6 @@
 		return `${curvePath} L ${lastX},${mid} L ${firstX},${mid} Z`;
 	}
 
-	// Use a wide reference width; SVG viewBox handles responsive scaling
 	const SVG_WIDTH = 400;
 
 	const curvePath = $derived(buildPath(points, SVG_WIDTH, timeFractions));
@@ -154,7 +149,6 @@
 	>
 		<title id="mood-wave-title">{m.calls_details_mood()}{sentiment ? ` — ${callSentimentLabel(sentiment)}` : ''}</title>
 		<desc id="mood-wave-desc">{ariaDescription}</desc>
-		<!-- Center line (neutral baseline) -->
 		<line
 			x1="0"
 			y1={HEIGHT / 2}
@@ -165,17 +159,14 @@
 			stroke-dasharray="4,4"
 		/>
 
-		<!-- Gradient fill between curve and center -->
 		{#if areaPath}
 			<path d={areaPath} class="fill-primary/10" />
 		{/if}
 
-		<!-- The mood curve -->
 		{#if curvePath}
 			<path d={curvePath} fill="none" class="stroke-primary" stroke-width="1.5" stroke-linecap="round" />
 		{/if}
 
-		<!-- Playhead indicator -->
 		{#if playheadX >= 0}
 			<line
 				x1={playheadX}

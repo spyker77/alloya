@@ -2,7 +2,7 @@ import { prefersReducedMotion } from '$lib/motion';
 import { toGraphemes } from '$lib/utils/format';
 
 const HOLD_MS = 3500;
-const BACKSPACE_MS = 100; // one deliberate keypress per char (not a held-down auto-repeat)
+const BACKSPACE_MS = 100;
 const PAUSE_MS = 320;
 const TYPE_MS = 82;
 const MAX_DELTA_MS = 120;

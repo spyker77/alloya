@@ -28,10 +28,6 @@ DEMO_ASSISTANT_FIRST_MESSAGE = (
     "Здравствуйте! Я аллоя, ваш ИИ-ассистент — всегда на связи, без очереди. Чем могу помочь?"
 )
 
-# Homepage demo: аллоя represents the product itself and answers about it from its KB.
-# Prices ARE quoted from the KB: refusing the #1 prospect question was the weakest demo moment, and
-# tests/test_demo_kb_facts.py keeps the hand-uploaded doc's numbers equal to the plan catalog. Legal
-# stays deferred to the canonical pages. Vertical demos override this via VERTICAL_CONTEXT.
 DEMO_ASSISTANT_SYSTEM_PROMPT = (
     "Ты — голосовой ИИ-ассистент сервиса аллоя. аллоя — голосовые ИИ-ассистенты, которые отвечают "
     "на телефонные звонки бизнеса: принимают входящие, звонят сами, говорят естественно по-русски и "
@@ -175,9 +171,6 @@ async def ensure_demo_assistant() -> DemoAssistantInfo | None:
         return None
 
 
-# Demo-call prompt flavor per vertical. Keyed by the SAME slugs the marketing site sends
-# (frontend/src/lib/data/industry-verticals.ts is the taxonomy source of truth — the demo
-# widget passes vertical.slug as `context`). An unmapped slug degrades to a generic demo.
 VERTICAL_CONTEXT: dict[str, str] = {
     "missed-calls": (
         "## Контекст: Перехват пропущенного звонка\n\n"

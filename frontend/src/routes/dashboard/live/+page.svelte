@@ -9,8 +9,7 @@
 	import { liveCalls, type LiveCall } from '$lib/stores/live-calls.svelte';
 	import { AudioListenStore } from '$lib/stores/audio-listen.svelte';
 	import { toast } from 'svelte-sonner';
-	import { sendWhisper } from '$lib/api/generated';
-	import { createResource } from '$lib/utils/resource.svelte';
+	import WhisperComposer from '$lib/components/calls/whisper-composer.svelte';
 	import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '$lib/components/ui/card';
 	import { PageHeader } from '$lib/components/ui/page-header';
 	import { StatusBadge } from '$lib/components/ui/status-badge';
@@ -18,11 +17,9 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { MessageList } from '$lib/components/ui/message-list';
 	import { ChatBubble } from '$lib/components/ui/chat-bubble';
-	import { Input } from '$lib/components/ui/input';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
 	import { HandoverDivider } from '$lib/components/ui/handover-divider';
 	import {
-		getErrorMessage,
 		formatDuration,
 		isConversationMessage,
 		isDisplayableMessage,
@@ -31,42 +28,11 @@
 	} from '$lib/utils';
 	import { CallStatus, CallDirection } from '$lib/constants';
 	import { Alert } from '$lib/components/ui/alert';
-	import { ArrowRight, Phone, Send, Inbox, MessageSquare, Headphones, SendHorizontal } from 'lucide-svelte';
+	import { ArrowRight, Phone, Send, Inbox, MessageSquare, Headphones } from 'lucide-svelte';
 
 	let explicitCallId = $state<string | null>(null);
 	let now = $state(Date.now());
 	let audioListen = $state<AudioListenStore | null>(null);
-	let whisperText = $state('');
-	let pendingWhisperText = $state('');
-
-	const WHISPER_PRESETS = [
-		{
-			key: 'wrapUp',
-			label: () => m.whisper_presets_wrapup(),
-			instruction: () => m.whisper_presets_wrapupinstruction()
-		},
-		{
-			key: 'slowDown',
-			label: () => m.whisper_presets_slowdown(),
-			instruction: () => m.whisper_presets_slowdowninstruction()
-		},
-		{
-			key: 'askRepeat',
-			label: () => m.whisper_presets_askrepeat(),
-			instruction: () => m.whisper_presets_askrepeatinstruction()
-		},
-		{
-			key: 'concise',
-			label: () => m.whisper_presets_concise(),
-			instruction: () => m.whisper_presets_conciseinstruction()
-		},
-		{
-			key: 'transfer',
-			label: () => m.whisper_presets_transfer(),
-			instruction: () => m.whisper_presets_transferinstruction()
-		}
-	];
-
 	const wsState = $derived({
 		status: liveWebSocket.status,
 		error: liveWebSocket.error,
@@ -119,29 +85,6 @@
 		} else if (selectedCallId) {
 			audioListen.connect(selectedCallId);
 		}
-	}
-
-	const whisperAction = createResource(
-		async () => {
-			if (!selectedCallId || !pendingWhisperText.trim()) return;
-			await sendWhisper({
-				path: { call_id: selectedCallId },
-				body: { text: pendingWhisperText.trim() },
-				throwOnError: true
-			});
-			whisperText = '';
-		},
-		{ onError: (err) => getErrorMessage(err, m.errors_failedtosendwhisper()) }
-	);
-
-	$effect(() => {
-		if (whisperAction.error) toast.error(whisperAction.error);
-	});
-
-	function handleSendWhisper(text: string) {
-		if (!text.trim() || whisperAction.isLoading) return;
-		pendingWhisperText = text;
-		void whisperAction.run();
 	}
 
 	onMount(() => {
@@ -367,48 +310,7 @@
 					</MessageList>
 
 					{#if selectedCall.status === CallStatus.PROCESSING}
-						<div class="border-border mt-4 space-y-2 border-t pt-3">
-							<div class="flex scrollbar-thin gap-1.5 overflow-x-auto pb-1">
-								{#each WHISPER_PRESETS as preset (preset.key)}
-									<button
-										type="button"
-										class="border-border text-muted-foreground hover:bg-muted hover:text-foreground shrink-0 cursor-pointer rounded-full border px-2.5 py-0.5 text-xs transition-colors disabled:opacity-50"
-										disabled={whisperAction.isLoading}
-										onclick={() => handleSendWhisper(preset.instruction())}
-									>
-										{preset.label()}
-									</button>
-								{/each}
-							</div>
-							<div class="flex gap-2">
-								<Input
-									bind:value={whisperText}
-									placeholder={m.whisper_placeholder()}
-									disabled={whisperAction.isLoading}
-									class="flex-1"
-									aria-label={m.whisper_inputlabel()}
-									onkeydown={(e: KeyboardEvent) => {
-										if (e.key === 'Enter' && !e.shiftKey) {
-											e.preventDefault();
-											handleSendWhisper(whisperText);
-										}
-									}}
-								/>
-								<Button
-									size="icon"
-									variant="outline"
-									disabled={!whisperText.trim() || whisperAction.isLoading}
-									onclick={() => handleSendWhisper(whisperText)}
-									aria-label={m.whisper_send()}
-								>
-									{#if whisperAction.isLoading}
-										<Spinner size="sm" />
-									{:else}
-										<SendHorizontal class="h-4 w-4" />
-									{/if}
-								</Button>
-							</div>
-						</div>
+						<WhisperComposer callId={selectedCallId} />
 					{/if}
 				{/if}
 

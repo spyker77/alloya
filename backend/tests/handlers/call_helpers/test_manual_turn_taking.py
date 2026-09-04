@@ -17,12 +17,14 @@ from src.enums.assistant import OpenAIVoiceEnum, VadEngineEnum, YandexVoiceEnum
 from src.handlers.call_helpers.caller_turn_engine import CallerTurnState
 from src.handlers.call_helpers.caller_vad import CallerVad, VadEvent
 from src.handlers.call_helpers.constants import (
+    MANUAL_BARGE_IN_MIN_VOICE_MS,
     MANUAL_ENDPOINT_SILENCE_MS,
     MANUAL_MISSED_ENDPOINT_RESCORE_MS,
     MANUAL_REASK_AFTER_MS,
     MANUAL_SPECULATIVE_SILENCE_MS,
     MANUAL_SPEECH_ONSET_MS,
 )
+from src.handlers.call_helpers.control_plane import IDLE_REENGAGE_LINE
 from src.handlers.call_helpers.pcm_audio import lin2ulaw
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
 from src.handlers.call_helpers.telephony.events import TelephonyMediaReceived
@@ -337,9 +339,94 @@ async def test_our_own_nudge_echo_never_commits_a_caller_turn(monkeypatch):
     handler = manual_handler(monkeypatch, complete=True)
     await handler._cp_caller_turns_self_speech(True)
 
-    await speak_and_stop(handler)
+    await speak_and_stop(handler, ms=MANUAL_BARGE_IN_MIN_VOICE_MS - 20)
 
     assert "input_audio_buffer.commit" not in sent(handler)
+    assert handler.caller_turn.state is CallerTurnState.SELF_SPEAKING
+
+
+async def test_a_caller_talking_over_our_clip_stops_it_and_flushes_the_carrier(monkeypatch):
+    handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
+    chunks: list[bytes] = []
+    monkeypatch.setattr(
+        type(handler),
+        "_cp_send_audio_chunk",
+        AsyncMock(side_effect=lambda pcm, rate: chunks.append(pcm)),
+    )
+    clip = asyncio.create_task(handler._cp_play_pcm(_pcm8k(2000), 8000, "Секунду, уточняю."))
+    await asyncio.sleep(0)
+    await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
+    payload = base64.b64encode(lin2ulaw(_pcm8k(20))).decode()
+
+    for _ in range(40):
+        await handler._handle_media_event(TelephonyMediaReceived(audio_payload=payload, timestamp=1, track="inbound"))
+        await asyncio.sleep(0)
+        if clip.done():
+            break
+
+    assert await clip is False
+    assert len(chunks) < 100
+    handler.telephony.send_clear.assert_awaited()
+    assert handler.caller_turn.state is CallerTurnState.SPEAKING
+    assert "input_audio_buffer.append" in sent(handler)
+
+
+async def test_a_backchannel_during_our_clip_lets_it_finish(monkeypatch):
+    handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
+    chunks: list[bytes] = []
+    monkeypatch.setattr(
+        type(handler),
+        "_cp_send_audio_chunk",
+        AsyncMock(side_effect=lambda pcm, rate: chunks.append(pcm)),
+    )
+    clip = asyncio.create_task(handler._cp_play_pcm(_pcm8k(1000), 8000, "Секунду, уточняю."))
+    await asyncio.sleep(0)
+    await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
+    payload = base64.b64encode(lin2ulaw(_pcm8k(20))).decode()
+    for _ in range(5):
+        await handler._handle_media_event(TelephonyMediaReceived(audio_payload=payload, timestamp=1, track="inbound"))
+        await asyncio.sleep(0)
+    await handler._cp_caller_vad_event(VadEvent.SPEECH_ENDED)
+
+    assert await clip is True
+    assert len(chunks) == 50
+    handler.telephony.send_clear.assert_not_awaited()
+    assert "input_audio_buffer.append" not in sent(handler)
+
+
+async def test_the_web_leg_tells_the_browser_about_a_caller_who_barges_over_the_check_in(monkeypatch):
+    handler = manual_handler(monkeypatch, complete=True, make=lambda: make_web_handler(clock=DrivenClock()))
+    monkeypatch.setattr(type(handler), "_cp_send_audio_chunk", AsyncMock())
+    clip = asyncio.create_task(handler._cp_play_pcm(_web_speech_pcm24(3000), 24000, IDLE_REENGAGE_LINE))
+    await asyncio.sleep(0)
+    await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
+
+    for _ in range(12):
+        await handler._cp_caller_turns_frame(_web_speech_pcm24(20), 24000)
+        await asyncio.sleep(0)
+        if clip.done():
+            break
+
+    browser = [c.args[0] for c in handler.send_to_browser.await_args_list]
+    assert await clip is False
+    assert {"type": "stop_playback"} in browser
+    assert {"type": "user_speaking", "speaking": True} in browser
+    assert handler.caller_turn.state is CallerTurnState.SPEAKING
+
+
+def test_the_web_leg_reports_how_its_caller_turns_were_committed(monkeypatch):
+    handler = manual_handler(monkeypatch, complete=True, make=make_web_handler)
+    handler.state.caller_turn_rungs["model:r0"] += 2
+    handler.state.caller_turn_rungs["cap:rcap"] += 1
+    handler.state.caller_resumed_after_commit["model:r0"] += 1
+
+    payload = handler._call_ended_payload("user_hangup")
+
+    assert payload["caller_turns"] == dict(handler.state.caller_turn_reasons)
+    assert payload["caller_turn_rungs"] == dict(handler.state.caller_turn_rungs)
+    assert payload["caller_eou_scores"] == dict(handler.state.caller_eou_score_rungs)
+    assert payload["caller_resumed_after_commit"] == dict(handler.state.caller_resumed_after_commit)
+    assert payload["eou_rung_thresholds"] == list(CONFIG.EOU_RUNG_THRESHOLDS)
 
 
 async def test_a_media_leg_without_a_voice_source_uses_provider_endpointing_from_the_first_frame(monkeypatch):

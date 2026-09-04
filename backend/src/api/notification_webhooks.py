@@ -18,13 +18,11 @@ def _verify_secret(provided: str | None, expected: str) -> None:
 
 
 def _extract_start_token(text: str | None) -> str | None:
-    # Bot only listens for `/start <token>` to complete enrollments; real replies are ignored.
     if not text:
         return None
     parts = text.strip().split(maxsplit=1)
     if len(parts) != 2:
         return None
-    # Telegram clients sometimes append @bot_username to /start; accept either.
     if parts[0].lower() not in {"/start", "/start@"} and not parts[0].lower().startswith("/start@"):
         return None
     return parts[1].strip() or None
@@ -47,7 +45,6 @@ async def telegram_webhook(
     token = _extract_start_token(text)
 
     if token is None or chat_id is None:
-        # Not an enrollment — ack so Telegram stops retrying.
         return
 
     binding = await notification_service.complete_enrollment(
@@ -69,8 +66,6 @@ async def max_webhook(
     _verify_secret(x_max_bot_api_secret, CONFIG.MAX_WEBHOOK_SECRET)
 
     update: dict[str, Any] = await request.json()
-    # MAX delivers ``message_created`` updates with a body shaped like
-    # ``{"update_type":"message_created","message":{"sender":{"user_id":...},"body":{"text":...}}}``.
     message = update.get("message") or {}
     sender = message.get("sender") or {}
     body = message.get("body") or {}

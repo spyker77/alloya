@@ -10,7 +10,7 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { ArrowLeftRight, CreditCard, ExternalLink, Sparkles } from 'lucide-svelte';
 	import { formatCostMajor, formatCostMinor, formatDateShort, formatNumber, minorToMajor } from '$lib/utils';
-	import { SubscriptionStatus } from '$lib/constants';
+	import { BillingInterval, SubscriptionStatus } from '$lib/constants';
 	import { hasLapsed as isLapsed } from './helpers';
 	import { pricingTierMessages } from '$lib/i18n/lookups-website';
 	import type { PricingTierKey } from '$lib/data/pricing';
@@ -57,7 +57,7 @@
 		!isLoading && subscription !== null && canChangePlan && (plan !== null || isOnTrial || hasLapsed)
 	);
 
-	let isYearly = $derived(subscription?.billing_interval === 'yearly');
+	let isYearly = $derived(subscription?.billing_interval === BillingInterval.YEARLY);
 	let renewsOn = $derived(
 		subscription?.current_period_end &&
 			!subscription.cancel_at_period_end &&
@@ -131,7 +131,6 @@
 			</div>
 		{:else if subscription && plan}
 			<div class="space-y-6">
-				<!-- Plan header -->
 				<div class="space-y-1">
 					<div class="flex flex-wrap items-center gap-2">
 						<h3 class="text-xl font-bold">
@@ -181,7 +180,6 @@
 					</div>
 				</div>
 
-				<!-- Cancel link: muted, bottom — last thing the eye lands on -->
 				{#if subscription.status === SubscriptionStatus.ACTIVE && !subscription.cancel_at_period_end}
 					<div class="border-border/60 border-t pt-3 text-right">
 						<button
@@ -193,7 +191,6 @@
 						</button>
 					</div>
 				{:else if subscription.status === SubscriptionStatus.ACTIVE && subscription.cancel_at_period_end}
-					<!-- Undoing a cancellation is the revenue-saving action, so it gets a real button. -->
 					<div class="border-border/60 border-t pt-3 text-right">
 						<Button variant="outline" size="sm" onclick={onResumeClick} disabled={isResuming}>
 							{#if isResuming}<Spinner size="sm" class="mr-2" />{/if}
@@ -203,7 +200,6 @@
 				{/if}
 			</div>
 		{:else}
-			<!-- No subscription -->
 			<SectionEmpty icon={Sparkles} title={m.settings_nosubscription()} description={m.settings_nosubscriptiondesc()}>
 				<Button variant="default" class="mt-4" href="/pricing" target="_blank" rel="noopener noreferrer">
 					<ExternalLink class="mr-2 h-4 w-4" />

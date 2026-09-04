@@ -93,7 +93,6 @@ class Call(AbstractBase):
     call_variables: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     assistant_config: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     assistant_config_history: Mapped[list | None] = mapped_column(JSONB, nullable=True)
-    # Stored in minor currency units (kopecks for RUB, kapejka for BYN, tiyn for KZT). Integer to avoid IEEE-754 drift on analytics sums.
     billed_cost: Mapped[int | None] = mapped_column(Integer, default=0)
     currency: Mapped[CurrencyEnum] = mapped_column(
         Enum(CurrencyEnum, native_enum=False, length=64),

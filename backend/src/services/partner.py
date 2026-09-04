@@ -44,10 +44,8 @@ logger = logging.getLogger(__name__)
 PARTNER_TIERS = COMMISSION_SCHEDULES[-1].tiers
 STARTER_BONUS_PCT = COMMISSION_SCHEDULES[-1].starter_bonus_pct
 STATEMENTS_LIMIT = 36
-MAX_CATCHUP_MONTHS = 36  # close-loop backstop; longer gaps are an ops escalation, not a runaway
+MAX_CATCHUP_MONTHS = 36
 
-# Human-readable shareable code (alloya.ru/referral?code=…), unlike token_urlsafe used for invite codes.
-# No confusable glyphs (0/O, 1/I/L) — partners dictate these over the phone.
 CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 
 
@@ -73,7 +71,6 @@ class PartnerService:
         live_since_90d = as_of - timedelta(days=ACTIVE_MRR_WINDOW_DAYS)
         live_since_30d = as_of - timedelta(days=30)
 
-        # Guard against cross-currency rows: a payment only counts toward its workspace's billing currency.
         ok = and_(Payment.status == PaymentStatusEnum.SUCCEEDED, Payment.currency == Workspace.billing_currency)
         in_period = and_(ok, Payment.paid_at >= period_start, Payment.paid_at < period_end)
         in_bonus = (
@@ -117,7 +114,6 @@ class PartnerService:
             Payment.currency == Workspace.billing_currency,
             Payment.paid_at < period_start,
         )
-        # Commission is on cash actually retained: subtract refunds that had landed by each window's own cutoff.
         net = Payment.amount - func.coalesce(refunds.c.through_period_end, 0)
         net_qualified = Payment.amount - func.coalesce(refunds.c.through_qualified_at, 0)
         net_live = Payment.amount - func.coalesce(refunds.c.through_as_of, 0)
@@ -199,7 +195,6 @@ class PartnerService:
                 if r.spend > 0 or r.reversed_spend > 0:
                     customers.append(
                         PartnerCustomer(
-                            # 152-ФЗ data minimization: a stable pseudonym, never the customer's workspace name.
                             label=f"Клиент {r.id.hex[:6].upper()}",
                             month_spend=r.spend,
                             share=pct / 100,
@@ -236,7 +231,7 @@ class PartnerService:
         if workspace is None:
             return 0
         tz = CONFIG.TIMEZONE
-        target = month_start(now, tz)  # close everything strictly before the current LOCAL month
+        target = month_start(now, tz)
         latest_end = (
             await self.db.execute(
                 select(func.max(PartnerStatement.period_end)).where(
@@ -257,12 +252,12 @@ class PartnerService:
                 )
             ).scalar_one_or_none()
             if earliest_paid is None:
-                return 0  # no referred-customer payments ever — nothing to close
+                return 0
             cursor = month_start(earliest_paid, tz)
 
         tier_before = workspace.partner_tier
         created = 0
-        for _ in range(MAX_CATCHUP_MONTHS):  # backstop; a partner unclosed longer is an ops escalation
+        for _ in range(MAX_CATCHUP_MONTHS):
             if cursor >= target:
                 break
             created += await self._close_one_month(workspace, cursor, add_months(cursor, 1, tz), now)
@@ -364,7 +359,7 @@ class PartnerService:
         try:
             await self.db.commit()
         except IntegrityError:
-            await self.db.rollback()  # a concurrent close won the race; the statements already exist
+            await self.db.rollback()
             logger.info(
                 f"Skipping duplicate close for partner {workspace.id} period {period_start:%Y-%m} — concurrent win"
             )
@@ -402,7 +397,6 @@ class PartnerService:
             qualified_at=current_start,
         )
         if not accrued:
-            # No referrals yet — still show the tier and the ticking §4.5 bonus window, not a blank page.
             bonus_open = (
                 standing.tier in STARTER_BONUS_TIERS
                 and bonus_window is not None
@@ -447,7 +441,7 @@ class PartnerService:
                     gross_commission=s.gross_commission,
                     carry_in_minor=s.carry_in_minor,
                     payable_minor=payable_minor(s),
-                    status=s.status.value,
+                    status=s.status,
                     paid_at=s.paid_at,
                     paid_amount=s.paid_amount,
                     customers=[PartnerCustomer(**item) for item in s.line_items],
@@ -462,14 +456,13 @@ class PartnerService:
         paid_amount: int,
         payout_reference: str | None = None,
     ) -> PartnerStatement | None:
-        # Row lock so concurrent pay calls serialize — the second sees PAID and gets the 409.
         result = await lock_and_refresh(self.db, select(PartnerStatement).where(PartnerStatement.id == statement_id))
         statement = result.scalar_one_or_none()
         if statement is None:
             return None
 
         if statement.status == PartnerStatementStatusEnum.PAID:
-            raise ValueError("statement_already_paid")  # never overwrite a recorded payout
+            raise ValueError("statement_already_paid")
         if not 0 <= paid_amount <= payable_minor(statement):
             raise ValueError("paid_amount_out_of_range")
         statement.status = PartnerStatementStatusEnum.PAID

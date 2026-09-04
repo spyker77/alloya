@@ -19,7 +19,6 @@
 		return usedFraction >= NUDGE_THRESHOLD ? 'ending' : null;
 	});
 
-	// "ending" dismissal is per-day; "at-cap" is non-dismissible.
 	const dismissKey = $derived.by(() => {
 		if (severity !== 'ending') return null;
 		const day = new Date().toISOString().slice(0, 10);

@@ -55,19 +55,18 @@
 	<Logo variant="hero" href="/" />
 
 	{#if !token}
-		<CardTitle class="text-foreground/90 text-xl font-semibold">{m.auth_invalidresetlink()}</CardTitle>
+		<CardTitle level={1} class="text-foreground/90 text-xl font-semibold">{m.auth_invalidresetlink()}</CardTitle>
 		<CardDescription class="text-muted-foreground">{m.auth_invalidresetlink_desc()}</CardDescription>
 	{:else if resetDone}
-		<CardTitle class="text-foreground/90 text-xl font-semibold">{m.auth_passwordresetdone()}</CardTitle>
+		<CardTitle level={1} class="text-foreground/90 text-xl font-semibold">{m.auth_passwordresetdone()}</CardTitle>
 		<CardDescription class="text-muted-foreground">{m.auth_passwordresetdone_desc()}</CardDescription>
 	{:else}
-		<CardTitle class="text-foreground/90 text-xl font-semibold">{m.auth_resetpassword()}</CardTitle>
+		<CardTitle level={1} class="text-foreground/90 text-xl font-semibold">{m.auth_resetpassword()}</CardTitle>
 		<CardDescription class="text-muted-foreground">{m.auth_resetpassword_subtitle()}</CardDescription>
 	{/if}
 </CardHeader>
 
 {#if !token}
-	<!-- No token state -->
 	<CardContent class="space-y-4">
 		<div class="flex flex-col items-center gap-4 py-4 text-center">
 			<div class="bg-error/10 flex h-16 w-16 items-center justify-center rounded-full">
@@ -86,7 +85,6 @@
 		</a>
 	</CardFooter>
 {:else if resetDone}
-	<!-- Success state -->
 	<CardContent class="space-y-4">
 		<div class="flex flex-col items-center gap-4 py-4 text-center">
 			<div class="bg-success-muted flex h-16 w-16 items-center justify-center rounded-full">
@@ -101,7 +99,6 @@
 		</Button>
 	</CardFooter>
 {:else}
-	<!-- Form state -->
 	<form onsubmit={handleSubmit}>
 		<CardContent class="space-y-4">
 			{#if resetPassword.error}

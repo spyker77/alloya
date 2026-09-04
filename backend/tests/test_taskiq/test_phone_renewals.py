@@ -8,6 +8,7 @@ from sqlalchemy import select, update
 from src.enums.billing import BillingIntervalEnum, CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import LiveKitSipTrunkManager
 from src.models.billing import Subscription
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
@@ -17,6 +18,7 @@ from src.taskiq.tasks.billing import (
     charge_phone_renewals_task,
     process_phone_renewal_task,
     reconcile_byoc_dispatch_rules_task,
+    reconcile_platform_dispatch_rule_task,
     reconcile_provisioning_phones_task,
     release_expired_suspended_phones_task,
     release_unreleased_cancelled_phones_task,
@@ -768,3 +770,26 @@ async def test_a_cancelled_workspace_already_released_needs_no_repair(
     result = await release_unreleased_cancelled_phones_task()
 
     assert result == {"status": "success", "detected": 0, "released": 0}
+
+
+async def test_the_platform_dispatch_rule_is_reconciled_on_its_own_schedule(monkeypatch):
+    monkeypatch.setattr(
+        LiveKitSipTrunkManager,
+        "reconcile_platform_dispatch_rule",
+        AsyncMock(return_value="SDR_platform"),
+    )
+
+    assert await reconcile_platform_dispatch_rule_task() == {"status": "success", "rule_id": "SDR_platform"}
+
+
+async def test_a_livekit_outage_leaves_the_platform_rule_alone_and_says_so(monkeypatch):
+    monkeypatch.setattr(
+        LiveKitSipTrunkManager,
+        "reconcile_platform_dispatch_rule",
+        AsyncMock(side_effect=RuntimeError("livekit unavailable")),
+    )
+
+    result = await reconcile_platform_dispatch_rule_task()
+
+    assert result["status"] == "error"
+    assert "livekit unavailable" in result["message"]

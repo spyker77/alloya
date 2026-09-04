@@ -63,7 +63,7 @@ def validate_voice_amplua(voice: VoiceEnum | str, amplua: YandexAmpluaEnum | str
     try:
         voice_enum = YandexVoiceEnum(voice)
     except ValueError:
-        return  # non-Yandex voice — amplua is irrelevant
+        return
     allowed = VOICE_AMPLUA_COMPATIBILITY[voice_enum]
     amplua_enum = YandexAmpluaEnum(amplua)
     if amplua_enum not in allowed:
@@ -185,7 +185,6 @@ class AssistantResponse(BaseModel):
     recording_enabled: bool
     recording_consent_message: str | None
     role_type: AgentRoleEnum
-    # No defaults → required in OpenAPI, TS SDK emits `T` not `T | undefined`.
     transcript_email_recipients: list[str]
     forward_phone_number: str | None
     avatar_url: str | None
@@ -219,18 +218,24 @@ class AssistantGuidelineResponse(BaseModel):
     updated_at: datetime
 
 
+class AssistantGuidelineStatusCounts(BaseModel):
+    active: int
+    reverted: int
+
+
 class AssistantGuidelineListResponse(BaseModel):
     items: list[AssistantGuidelineResponse]
     total: int
     page: int
     page_size: int
+    counts: AssistantGuidelineStatusCounts
 
 
 class AssistantLeaderboardEntry(BaseModel):
     assistant_id: UUID
     assistant_name: str
     value: float
-    formatted_value: str  # human-readable format (e.g., "2м 34с", "87%", "5,00 ₽", "10 звонков")
+    formatted_value: str
 
 
 class AssistantLeaderboardResponse(BaseModel):

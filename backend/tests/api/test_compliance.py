@@ -5,16 +5,18 @@ import pytest
 from sqlalchemy import select
 
 from src.enums.common import WorkspaceRoleEnum
-from src.enums.compliance import ComplianceAuditActionEnum
+from src.enums.compliance import ComplianceAuditActionEnum, ExternalObjectKindEnum
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum
 from src.models.call import Call
 from src.models.compliance_audit_event import ComplianceAuditEvent
+from src.models.pending_external_deletion import PendingExternalDeletion
 from src.services.compliance import (
-    ExternalDataDeletionError,
     WorkspaceStorageKeys,
     collect_workspace_storage_keys,
+    defer_external_deletion,
     purge_workspace_external_data,
 )
+from src.utils.time_utils import utcnow
 
 
 @pytest.mark.parametrize(
@@ -273,7 +275,7 @@ async def test_erase_scrubs_campaigns(
     assert data["campaigns_scrubbed"] == 1
 
 
-async def test_erase_handles_recording_deletion_failure(
+async def test_erase_defers_a_recording_the_store_refuses_and_still_erases_the_call(
     monkeypatch,
     test_client,
     auth_headers,
@@ -296,8 +298,15 @@ async def test_erase_handles_recording_deletion_failure(
 
     response = await test_client.post("/compliance/erase", json={"phone_number": "+7917012345"}, headers=auth_headers)
 
-    assert response.status_code == 503
-    assert (await db_session.execute(select(Call).where(Call.id == call_id))).scalar_one_or_none() is not None
+    assert response.status_code == 200
+    assert response.json()["recordings_deferred"] == 1
+    assert (await db_session.execute(select(Call).where(Call.id == call_id))).scalar_one_or_none() is None
+    queued = (
+        await db_session.execute(
+            select(PendingExternalDeletion).where(PendingExternalDeletion.reference == call.recording_key)
+        )
+    ).scalar_one()
+    assert queued.kind == ExternalObjectKindEnum.STORAGE_OBJECT
 
 
 async def test_erase_refuses_active_call(test_client, auth_headers, create_call, db_session):
@@ -362,7 +371,7 @@ async def test_collect_workspace_storage_keys_empty(db_session):
     assert keys.avatar_keys == []
 
 
-async def test_purge_workspace_external_data_counts():
+async def test_purge_workspace_external_data_counts(db_session):
     with (
         patch("src.services.compliance.delete_file", new_callable=AsyncMock) as mock_delete_file,
         patch("src.services.compliance.get_yandex_vector_store_client") as mock_yandex,
@@ -371,6 +380,7 @@ async def test_purge_workspace_external_data_counts():
         mock_yandex.return_value.files.delete = AsyncMock(return_value=None)
 
         counts = await purge_workspace_external_data(
+            db_session,
             uuid4(),
             WorkspaceStorageKeys(
                 recording_keys=["a.mp3", "b.mp3"],
@@ -389,24 +399,68 @@ async def test_purge_workspace_external_data_counts():
         assert mock_yandex.return_value.vector_stores.delete.await_count == 2
 
 
-async def test_purge_workspace_external_data_fails_closed(monkeypatch):
+async def test_purge_defers_what_the_providers_refuse_and_still_finishes(monkeypatch, db_session):
     monkeypatch.setattr(
         "src.services.compliance.delete_file",
         AsyncMock(side_effect=Exception("storage unavailable")),
     )
+    workspace_id = uuid4()
     with patch("src.services.compliance.get_yandex_vector_store_client") as mock_yandex:
-        mock_yandex.return_value.vector_stores.delete = AsyncMock(side_effect=Exception("not found"))
-        mock_yandex.return_value.files.delete = AsyncMock(side_effect=Exception("not found"))
+        mock_yandex.return_value.vector_stores.delete = AsyncMock(side_effect=Exception("forbidden"))
+        mock_yandex.return_value.files.delete = AsyncMock(return_value=None)
 
-        with pytest.raises(ExternalDataDeletionError):
-            await purge_workspace_external_data(
-                uuid4(),
-                WorkspaceStorageKeys(["a.mp3"], [], []),
-                vector_store_ids=["vs-xyz"],
+        counts = await purge_workspace_external_data(
+            db_session,
+            workspace_id,
+            WorkspaceStorageKeys(["a.mp3"], [], []),
+            vector_store_ids=["vs-xyz"],
+            yandex_file_ids=["file-1"],
+        )
+    await db_session.commit()
+
+    queued = (
+        (
+            await db_session.execute(
+                select(PendingExternalDeletion).where(PendingExternalDeletion.workspace_id == workspace_id)
             )
+        )
+        .scalars()
+        .all()
+    )
+    assert counts.deferred == 2
+    assert counts.vectors_dropped is False
+    assert sorted((row.kind, row.reference) for row in queued) == [
+        (ExternalObjectKindEnum.STORAGE_OBJECT, "a.mp3"),
+        (ExternalObjectKindEnum.VECTOR_STORE, "vs-xyz"),
+    ]
+    assert all(row.attempts == 1 and row.next_attempt_at > utcnow() for row in queued)
 
 
-async def test_purge_workspace_external_data_skips_vector_store_when_unset():
-    # No store ids materialized → vector-store delete is skipped entirely.
-    counts = await purge_workspace_external_data(uuid4(), WorkspaceStorageKeys([], [], []), vector_store_ids=None)
+async def test_a_deferred_object_is_queued_once_even_when_two_erasures_hit_it(db_session):
+    workspace_id = uuid4()
+    error = RuntimeError("still down")
+
+    await defer_external_deletion(db_session, ExternalObjectKindEnum.STORAGE_OBJECT, "same.mp3", workspace_id, error)
+    await defer_external_deletion(db_session, ExternalObjectKindEnum.STORAGE_OBJECT, "same.mp3", workspace_id, error)
+    await db_session.commit()
+
+    rows = (
+        (
+            await db_session.execute(
+                select(PendingExternalDeletion).where(PendingExternalDeletion.reference == "same.mp3")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 1
+
+
+async def test_purge_workspace_external_data_skips_vector_store_when_unset(db_session):
+    counts = await purge_workspace_external_data(
+        db_session,
+        uuid4(),
+        WorkspaceStorageKeys([], [], []),
+        vector_store_ids=None,
+    )
     assert counts.vectors_dropped is False

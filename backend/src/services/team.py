@@ -95,11 +95,11 @@ class TeamService:
 
     async def update_team(self, team_id: UUID, data: TeamUpdate, workspace_id: UUID) -> Team | None:
         await lock_rows(self.db, select(Team.id).where(Team.id == team_id, Team.workspace_id == workspace_id))
-        team = await self.get_team_by_id(team_id, workspace_id)  # eager-loads members for safe reassignment
+        team = await self.get_team_by_id(team_id, workspace_id)
         if not team:
             return None
 
-        old_entry_id = current_entry_id(team.members)  # captured before membership changes
+        old_entry_id = current_entry_id(team.members)
         update_data = data.model_dump(exclude_unset=True)
         if "name" in update_data:
             team.name = update_data["name"]
@@ -107,9 +107,8 @@ class TeamService:
             team.description = update_data["description"]
         if "member_ids" in update_data:
             team.members = await self._resolve_members(update_data["member_ids"] or [], workspace_id)
-        await self.db.flush()  # settle team_id on added/removed members before flagging
+        await self.db.flush()
 
-        # A dropped entry is now teamless, so _flag_entry's team_id filter can't reach it.
         if old_entry_id and old_entry_id not in {m.id for m in team.members}:
             await self.db.execute(update(Assistant).where(Assistant.id == old_entry_id).values(is_team_entry=False))
 

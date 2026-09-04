@@ -11,7 +11,7 @@ import openpyxl
 import pytest
 
 from src.services import knowledge_extraction
-from src.services.knowledge import KnowledgeService
+from src.services.knowledge import KnowledgeService, indexable_payload
 from src.services.knowledge_backends import FakeKnowledgeBackend
 from src.services.knowledge_extraction import (
     ARCHIVE_SCAN_CHUNK,
@@ -114,10 +114,9 @@ async def test_binary_uploads_reach_the_store_as_normalized_markdown(
         return text + "\n<!--normalized-->"
 
     monkeypatch.setattr("src.services.knowledge.normalize_knowledge_text", stamp)
-    service = KnowledgeService(db_session)
     doc = SimpleNamespace(id=uuid4(), filename=filename, content_type=content_type)
 
-    payload = await service._indexable_payload(doc, builder())
+    payload = await indexable_payload(doc.filename, doc.content_type, doc.id, builder())
 
     assert payload.content_type == MARKDOWN_CONTENT_TYPE
     assert payload.filename.endswith(".md")
@@ -130,10 +129,9 @@ async def test_a_scan_upload_keeps_its_original_bytes_and_type(db_session, monke
         raise AssertionError("normalization must not run on an unextractable scan")
 
     monkeypatch.setattr("src.services.knowledge.normalize_knowledge_text", explode)
-    service = KnowledgeService(db_session)
     doc = SimpleNamespace(id=uuid4(), filename="скан.pdf", content_type="application/pdf")
 
-    payload = await service._indexable_payload(doc, SCAN_PDF_BYTES)
+    payload = await indexable_payload(doc.filename, doc.content_type, doc.id, SCAN_PDF_BYTES)
 
     assert payload.data == SCAN_PDF_BYTES
     assert payload.filename == "скан.pdf"
@@ -145,10 +143,9 @@ async def test_normalization_failure_still_ships_the_extracted_markdown(db_sessi
         raise RuntimeError("agent down")
 
     monkeypatch.setattr("src.services.knowledge.normalize_knowledge_text", broken)
-    service = KnowledgeService(db_session)
     doc = SimpleNamespace(id=uuid4(), filename="прайс.xlsx", content_type=XLSX_CONTENT_TYPE)
 
-    payload = await service._indexable_payload(doc, build_xlsx())
+    payload = await indexable_payload(doc.filename, doc.content_type, doc.id, build_xlsx())
 
     assert payload.content_type == MARKDOWN_CONTENT_TYPE
     assert "4500" in payload.data.decode("utf-8")
@@ -159,10 +156,9 @@ async def test_text_files_keep_their_identity_exactly_as_before(db_session, monk
         return text + " ½"
 
     monkeypatch.setattr("src.services.knowledge.normalize_knowledge_text", stamp)
-    service = KnowledgeService(db_session)
     doc = SimpleNamespace(id=uuid4(), filename="заметки.md", content_type="text/markdown")
 
-    payload = await service._indexable_payload(doc, "Стрижка 2000 ₽.".encode())
+    payload = await indexable_payload(doc.filename, doc.content_type, doc.id, "Стрижка 2000 ₽.".encode())
 
     assert payload.filename == "заметки.md"
     assert payload.content_type == "text/markdown"
@@ -179,7 +175,7 @@ async def test_the_store_receives_markdown_not_the_workbook(db_session, create_k
 
     await service.process_document(doc, build_xlsx())
 
-    stored_name, stored_bytes = FakeKnowledgeBackend._files[doc.vector_store_file_id]
+    stored_name, stored_bytes = FakeKnowledgeBackend._read_file(doc.vector_store_file_id)
     assert stored_name.endswith(".md")
     assert "Услуга: Окрашивание; Цена, ₽: 4500" in stored_bytes.decode("utf-8")
     assert stored_bytes.decode("utf-8").endswith("<!--normalized-->")

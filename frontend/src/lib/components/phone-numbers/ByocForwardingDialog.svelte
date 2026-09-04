@@ -23,7 +23,7 @@
 	import { SearchSelect } from '$lib/components/ui/search-select';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { ArrowRight, PhoneForwarded } from 'lucide-svelte';
-	import { minorToMajor, validateE164 } from './helpers';
+	import { formatMinorAsMajor, validateE164 } from './helpers';
 
 	interface Props {
 		open: boolean;
@@ -277,7 +277,7 @@
 				<div class="flex justify-between">
 					<span class="text-muted-foreground">{m.settings_phonerental_costlabel()}</span>
 					<span class="font-medium">
-						{m.settings_phonerental_costvalue({ monthly: minorToMajor(monthlyFee) })}
+						{m.settings_phonerental_costvalue({ monthly: formatMinorAsMajor(monthlyFee) })}
 					</span>
 				</div>
 				{#if setupFee > 0}
@@ -308,7 +308,7 @@
 						{m.settings_phonefwd_attaching()}
 					{:else}
 						<span class="flex items-center gap-1.5">
-							{m.settings_phonefwd_confirm({ amount: minorToMajor(totalDue) })}
+							{m.settings_phonefwd_confirm({ amount: formatMinorAsMajor(totalDue) })}
 							<ArrowRight class="h-4 w-4" strokeWidth={2} />
 						</span>
 					{/if}

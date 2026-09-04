@@ -1,5 +1,4 @@
 <script lang="ts">
-	// `value` must be compile-time data — never user input.
 	interface Props {
 		value: unknown;
 	}

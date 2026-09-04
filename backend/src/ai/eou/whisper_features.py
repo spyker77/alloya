@@ -53,7 +53,6 @@ def _build_mel_filterbank(
     up_slopes = slopes[:, 2:] / filter_diff[1:]
     mel_filters = np.maximum(np.zeros(1), np.minimum(down_slopes, up_slopes))
 
-    # Slaney area normalization.
     enorm = 2.0 / (filter_freqs[2 : num_mel_filters + 2] - filter_freqs[:num_mel_filters])
     mel_filters *= np.expand_dims(enorm, 0)
     return mel_filters
@@ -83,7 +82,7 @@ def _power_spectrogram(waveform: np.ndarray, window: np.ndarray, frame_length: i
     windows = sliding_window_view(padded, frame_length)[::hop_length]
     spec = np.fft.rfft(windows * win, axis=-1)
 
-    return (np.abs(spec) ** 2).T  # (num_frequency_bins, num_frames)
+    return (np.abs(spec) ** 2).T
 
 
 def compute_whisper_log_mel_features(audio: np.ndarray, do_normalize: bool) -> np.ndarray:
@@ -91,7 +90,7 @@ def compute_whisper_log_mel_features(audio: np.ndarray, do_normalize: bool) -> n
         raise ValueError(f"Expected 1-D audio, got shape {audio.shape}")
 
     x = np.asarray(audio, dtype=np.float32)
-    n_samples = SAMPLING_RATE * 8  # 128000
+    n_samples = SAMPLING_RATE * 8
     if x.size < n_samples:
         x = np.pad(x, (0, n_samples - x.size), mode="constant")
     elif x.size > n_samples:
@@ -103,7 +102,7 @@ def compute_whisper_log_mel_features(audio: np.ndarray, do_normalize: bool) -> n
     magnitudes = _power_spectrogram(x, HANN_WINDOW, N_FFT, HOP_LENGTH)
     mel_spec = np.maximum(MEL_FLOOR, MEL_FILTERS.T @ magnitudes)
     log_spec = np.log10(mel_spec)
-    log_spec = log_spec[:, :-1]  # drop the trailing frame, matching the reference.
+    log_spec = log_spec[:, :-1]
     log_spec = np.maximum(log_spec, log_spec.max() - 8.0)
     log_spec = (log_spec + 4.0) / 4.0
     return log_spec.astype(np.float32)

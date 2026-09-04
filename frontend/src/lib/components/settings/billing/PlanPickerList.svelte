@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as mShared from '$lib/i18n/messages-shared';
+	import { BillingInterval } from '$lib/constants';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { listPlans } from '$lib/api/generated';
@@ -25,7 +26,6 @@
 
 	let plansAttempted = $state(false);
 
-	// Lazy-load the plans the first time the host dialog opens.
 	$effect(() => {
 		if (!open) {
 			plansAttempted = false;
@@ -53,8 +53,7 @@
 	}
 
 	function priceLabel(plan: BillingPlanResponse): string {
-		// Yearly prices are shown as a monthly equivalent (÷12).
-		const minor = billingInterval === 'yearly' ? plan.yearly_price / 12 : plan.monthly_price;
+		const minor = billingInterval === BillingInterval.YEARLY ? plan.yearly_price / 12 : plan.monthly_price;
 		return `${formatCostMajor(minorToMajor(minor), plan.currency, 0)}${m.settings_permonth()}`;
 	}
 </script>

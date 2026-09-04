@@ -7,12 +7,8 @@
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import { createAssistant, uploadAvatar } from '$lib/api/generated';
-	import type {
-		AssistantCreate,
-		RoleDefinitionResponse as RoleDefinition,
-		AgentRoleEnum as AgentRole,
-		BuiltinToolEnum
-	} from '$lib/api/generated';
+	import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
+	import type { AssistantCreate, RoleDefinitionResponse as RoleDefinition, BuiltinToolEnum } from '$lib/api/generated';
 
 	import { toast } from 'svelte-sonner';
 	import { Check } from 'lucide-svelte';
@@ -23,7 +19,7 @@
 	import { AvatarStageField } from '$lib/components/ui/avatar';
 	import PageHeader from '$lib/components/ui/page-header/page-header.svelte';
 	import { AssistantForm } from '$lib/components/assistant-form';
-	import { FirstMessageMode, DEFAULT_VOICE, coerceVoice } from '$lib/constants';
+	import { AgentRole, DEFAULT_VOICE, FirstMessageMode, coerceVoice } from '$lib/constants';
 	import {
 		DEFAULT_AMPLUA,
 		defaultAmpluaForVoice,
@@ -119,7 +115,7 @@
 	const unsavedTracker = trackUnsaved('assistant-new', takeSnapshot);
 
 	onMount(() => {
-		const defaultRole = roles.find((r) => r.role === 'custom');
+		const defaultRole = roles.find((r) => r.role === AgentRole.CUSTOM);
 		if (defaultRole) {
 			applyRole(defaultRole);
 		}
@@ -153,6 +149,7 @@
 			};
 
 			const created = await createAssistant({ body: payload, throwOnError: true });
+			reachGoal(MetrikaGoal.AssistantCreated);
 
 			if (stagedAvatar) {
 				try {
@@ -170,12 +167,8 @@
 			toast.success(m.toasts_assistantcreated());
 			goto('/dashboard/assistants');
 		},
-		{ onError: (err) => getErrorMessage(err, m.errors_failedtocreate()) }
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtocreate()), toast: true }
 	);
-
-	$effect(() => {
-		if (createAction.error) toast.error(createAction.error);
-	});
 
 	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();
@@ -194,7 +187,6 @@
 		description={m.assistants_createassistantsubtitle()}
 	/>
 
-	<!-- Role Selection Section -->
 	<Card>
 		<CardHeader>
 			<CardTitle>{m.assistants_roles_title()}</CardTitle>

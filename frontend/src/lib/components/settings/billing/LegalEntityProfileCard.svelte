@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as mShared from '$lib/i18n/messages-shared';
+	import { LegalEntityProfileStatus, WorkspaceRole } from '$lib/constants';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { ApiValidationError } from '$lib/api/client';
@@ -7,7 +8,6 @@
 	import type {
 		CountryCodeEnum,
 		LegalEntityProfileResponse as LegalEntityProfile,
-		LegalEntityProfileStatusEnum as LegalEntityProfileStatus,
 		LegalEntityProfileUpsertRequest as LegalEntityProfileUpsert,
 		LegalFormEnum as LegalForm
 	} from '$lib/api/generated';
@@ -39,8 +39,6 @@
 
 	let { onProfileChange, onBillingChanged }: Props = $props();
 
-	// Per-region build: the deployment's country is fixed. The backend re-validates
-	// that the chosen legal_form belongs to the workspace's country.
 	const country = REGION.COUNTRY_CODE as CountryCodeEnum;
 	const isRuProfile = country === 'RU';
 	const countryLegalForms = LEGAL_FORMS_BY_COUNTRY[country] ?? LEGAL_FORMS_BY_COUNTRY.RU;
@@ -57,8 +55,8 @@
 	let isLookingUpInn = $state(false);
 	let lastLookedUpInn = $state('');
 
-	const isPaid = $derived(legalProfile?.status === 'paid');
-	const isInvoiced = $derived(legalProfile?.status === 'invoiced');
+	const isPaid = $derived(legalProfile?.status === LegalEntityProfileStatus.PAID);
+	const isInvoiced = $derived(legalProfile?.status === LegalEntityProfileStatus.INVOICED);
 
 	let legalForm = $state<string>('');
 	let entityName = $state('');
@@ -72,10 +70,9 @@
 
 	let legalFieldErrors = $state<Record<string, string>>({});
 
-	const isOwner = $derived(auth.activeRole === 'owner');
+	const isOwner = $derived(auth.activeRole === WorkspaceRole.OWNER);
 	const isIndividualEntrepreneur = $derived(isIndividualLegalForm(legalForm));
 
-	// Tax-id label tracks (country, individual): ИНН·RU, УНП·BY, ИИН·KZ-ИП, БИН·KZ-org.
 	const taxIdLabel = $derived(
 		country === 'BY'
 			? m.settings_legal_tax_id_label_unp()
@@ -114,7 +111,6 @@
 		}
 	}
 
-	// RU-only: DaData lookup by INN to autofill the form.
 	async function autofillFromInn() {
 		const cleaned = taxId.trim();
 		if (!/^(\d{10}|\d{12})$/.test(cleaned)) return;
@@ -171,13 +167,13 @@
 
 	function legalStatusLabel(status: LegalEntityProfileStatus): string {
 		switch (status) {
-			case 'draft':
+			case LegalEntityProfileStatus.DRAFT:
 				return m.settings_legal_status_draft();
-			case 'invoice_requested':
+			case LegalEntityProfileStatus.INVOICE_REQUESTED:
 				return m.settings_legal_status_invoice_requested();
-			case 'invoiced':
+			case LegalEntityProfileStatus.INVOICED:
 				return m.settings_legal_status_invoiced();
-			case 'paid':
+			case LegalEntityProfileStatus.PAID:
 				return m.settings_legal_status_paid();
 			default:
 				return m.settings_legal_status_unknown();
@@ -186,13 +182,13 @@
 
 	function legalStatusVariant(status: LegalEntityProfileStatus): 'default' | 'secondary' | 'warning' | 'success' {
 		switch (status) {
-			case 'draft':
+			case LegalEntityProfileStatus.DRAFT:
 				return 'secondary';
-			case 'invoice_requested':
+			case LegalEntityProfileStatus.INVOICE_REQUESTED:
 				return 'warning';
-			case 'invoiced':
+			case LegalEntityProfileStatus.INVOICED:
 				return 'default';
-			case 'paid':
+			case LegalEntityProfileStatus.PAID:
 				return 'success';
 			default:
 				return 'secondary';

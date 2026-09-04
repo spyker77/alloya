@@ -21,6 +21,7 @@ from src.models.cost_event import CostEvent
 from src.models.integration import IntegrationConnection
 from src.models.knowledge_document import KnowledgeDocument
 from src.models.mcp import McpConnection
+from src.models.pending_external_deletion import PendingExternalDeletion
 from src.models.phone_number import PhoneNumber
 from src.models.team import Team
 from src.models.webhook import WebhookDelivery, WebhookEndpoint, WebhookEvent
@@ -28,8 +29,6 @@ from src.models.workspace import WorkspaceInvite
 from src.models.workspace_membership import WorkspaceMembership
 from src.models.workspace_membership_event import WorkspaceMembershipEvent
 
-# Every model carrying workspace_id. Declared in full on purpose: a completeness test asserts
-# this equals the set the ORM actually has, so a new tenant table fails until it is placed.
 WORKSPACE_SCOPED = (
     APIKey,
     Assistant,
@@ -48,6 +47,7 @@ WORKSPACE_SCOPED = (
     LegalEntityProfile,
     McpConnection,
     Payment,
+    PendingExternalDeletion,
     PhoneNumber,
     Subscription,
     Team,
@@ -103,8 +103,6 @@ def _scope_to_active_workspace(state) -> None:
     if workspace_id is None:
         return
     for model in WORKSPACE_SCOPED:
-        # The criteria is built EAGERLY rather than as a lambda: lambda criteria go through
-        # SQLAlchemy's lambda-SQL cache, and tenant isolation must not depend on that.
         state.statement = state.statement.options(
             with_loader_criteria(
                 model,

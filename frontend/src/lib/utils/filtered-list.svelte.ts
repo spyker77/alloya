@@ -47,7 +47,7 @@ export function createFilteredList(options: FilteredListOptions): FilteredList {
 
 	const resource = createResource(
 		async () => {
-			abandonInFlight(); // a newer query supersedes whatever is still in flight
+			abandonInFlight();
 			controller = new AbortController();
 			const result = await options.load(page, controller.signal);
 			if (controller.signal.aborted || !result) return;
@@ -73,11 +73,11 @@ export function createFilteredList(options: FilteredListOptions): FilteredList {
 	async function refreshAfterRemoval(): Promise<void> {
 		await reload();
 		const last = Math.max(1, Math.ceil(total / options.pageSize));
-		if (page > last) await goTo(last); // deleting the last row of the last page strands the view
+		if (page > last) await goTo(last);
 	}
 
 	async function apply(): Promise<void> {
-		page = 1; // a changed filter invalidates the offset
+		page = 1;
 		await reload();
 	}
 

@@ -11,7 +11,6 @@
 		PhoneNumberResponse,
 		PhoneNumberStatusEnum
 	} from '$lib/api/generated';
-	import { toast } from 'svelte-sonner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { PageHeader } from '$lib/components/ui/page-header';
 	import { StatusBadge } from '$lib/components/ui/status-badge';
@@ -22,17 +21,25 @@
 	import { StatCard } from '$lib/components/ui/stat-card';
 	import { RunwayCard } from '$lib/components/ui/runway-card';
 	import {
+		callCounterparty,
 		deriveRunway,
 		formatDate,
-		todayLocalISO,
 		formatDuration,
 		formatDurationLong,
-		formatNumber
+		formatNumber,
+		todayLocalISO
 	} from '$lib/utils';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { trial } from '$lib/stores/trial.svelte';
 	import { plural } from '$lib/i18n/plural';
-	import { CallDirection, PERIOD_DAYS, PERIOD_GRANULARITY, WorkspaceRole, type DashboardPeriod } from '$lib/constants';
+	import {
+		CallDirection,
+		PERIOD_DAYS,
+		PERIOD_GRANULARITY,
+		PhoneNumberStatus,
+		WorkspaceRole,
+		type DashboardPeriod
+	} from '$lib/constants';
 	import { NoticeBanner } from '$lib/components/ui/notice-banner';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { createResource } from '$lib/utils/resource.svelte';
@@ -42,8 +49,6 @@
 
 	let { data } = $props();
 
-	// Server load supplies the initial values; subsequent updates come from the
-	// period switcher (`changePeriod`) and the live WebSocket — not from `data`.
 	// svelte-ignore state_referenced_locally
 	let period = $state<DashboardPeriod>(data.initialPeriod);
 	// svelte-ignore state_referenced_locally
@@ -55,19 +60,15 @@
 
 	// svelte-ignore state_referenced_locally
 	let phoneNumbers = $state<PhoneNumberResponse[]>(data.phoneNumbers);
-	let activePhoneCount = $derived(phoneNumbers.filter((p) => p.status === 'active').length);
-	let suspendedPhoneCount = $derived(phoneNumbers.filter((p) => p.status === 'suspended').length);
+	let activePhoneCount = $derived(phoneNumbers.filter((p) => p.status === PhoneNumberStatus.ACTIVE).length);
+	let suspendedPhoneCount = $derived(phoneNumbers.filter((p) => p.status === PhoneNumberStatus.SUSPENDED).length);
 
-	// Situational greeting. Everything below is resolved client-side (viewer's local hour, not the workspace
-	// timezone; localStorage for the "returning" + one-time "first call" signals), so SSR and the first client
-	// render agree on the neutral time-of-day line and there's no hydration flip.
 	let localHour = $state<number | null>(null);
-	let isReturningToday = $state(false); // visited again the same calendar day
-	let celebrateFirstCall = $state(false); // the workspace's first-ever answered call, shown once
+	let isReturningToday = $state(false);
+	let celebrateFirstCall = $state(false);
 
 	const firstName = $derived((auth.state.user?.name ?? '').trim().split(/\s+/)[0] ?? '');
 
-	// morning/day/evening → a nominative greeting word; null = late night (no natural nominative night greeting in RU).
 	function timeGreetingWord(hour: number | null): string | null {
 		if (hour === null || (hour >= 12 && hour < 18)) return m.dashboard_greeting_day();
 		if (hour >= 5 && hour < 12) return m.dashboard_greeting_morning();
@@ -75,8 +76,6 @@
 		return null;
 	}
 
-	// Priority: milestone > onboarding > returning-today > time-of-day. Each line is tied to a real state, so the
-	// variety comes from the situation (and stays true), not from random cleverness.
 	const greeting = $derived.by(() => {
 		if (celebrateFirstCall)
 			return firstName
@@ -98,7 +97,6 @@
 			: m.dashboard_greeting_plain({ greeting: word });
 	});
 
-	// Outcome-framed subtitle from real metrics (reacts to the period selector); onboarding + warm zero-states.
 	const summaryLine = $derived.by(() => {
 		if (totalAssistants === 0) return m.dashboard_summary_newuser();
 		const answered = summary?.completed_calls ?? 0;
@@ -110,8 +108,8 @@
 
 	const flourish = new TitleFlourish();
 	let flourishStarted = $state(false);
-	let greetingHeight = $state(0); // measured wrapped-greeting height, so the header settles to the title without a jump
-	const displayTitle = $derived(flourishStarted ? flourish.text : greeting); // live greeting until flourish begins on mount
+	let greetingHeight = $state(0);
+	const displayTitle = $derived(flourishStarted ? flourish.text : greeting);
 
 	onMount(() => {
 		localHour = new Date().getHours();
@@ -124,11 +122,9 @@
 				celebrateFirstCall = localStorage.getItem('alloya:dash:firstCall') !== '1';
 			}
 			if ((summary?.total_calls ?? 0) > 0) localStorage.setItem('alloya:dash:firstCall', '1');
-			flourishSeen = sessionStorage.getItem('alloya:dash:flourished') === '1'; // play once per tab session, not every in-session nav
+			flourishSeen = sessionStorage.getItem('alloya:dash:flourished') === '1';
 			sessionStorage.setItem('alloya:dash:flourished', '1');
-		} catch {
-			// storage disabled (private mode) — greeting just falls back to the time-of-day line, no harm
-		}
+		} catch {}
 		if (flourishSeen) flourish.settle(m.dashboard_title());
 		else flourish.begin(greeting, m.dashboard_title());
 		flourishStarted = true;
@@ -181,12 +177,8 @@
 			summary = summaryRes;
 			callsData = callsRes;
 		},
-		{ onError: () => m.errors_loadingdata() }
+		{ onError: () => m.errors_loadingdata(), toast: true }
 	);
-
-	$effect(() => {
-		if (periodFetch.error) toast.error(periodFetch.error);
-	});
 
 	async function changePeriod(next: DashboardPeriod) {
 		if (next === period) return;
@@ -224,11 +216,8 @@
 <DashboardPageMeta title={m.dashboard_title()} />
 
 <div class="space-y-6">
-	<!-- Page-level period selector drives all data below — stat cards, KPI row, and chart stay in sync. -->
 	<PageHeader title={m.dashboard_title()} description={summaryLine}>
 		{#snippet titleContent()}
-			<!-- Sizer measures the wrapped greeting height; min-block-size transitions it down to the title height at the
-			     end so a 2-line mobile greeting settles smoothly to «Сводка» instead of jumping the page in one frame. -->
 			<span
 				class="duration-slow grid transition-[min-block-size] ease-out"
 				style:min-block-size="{flourish.running ? greetingHeight : 0}px"
@@ -275,10 +264,8 @@
 		</NoticeBanner>
 	{/if}
 
-	<!-- Runway first: how much is left to spend before the service stops -->
 	<RunwayCard {runway} pending={runwayPending} blocked={callsBlocked} blockedKey={callsBlockedKey} />
 
-	<!-- Period-aware primary stats -->
 	<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-3">
 		<StatCard title={m.dashboard_totalcalls()} icon={Phone}>
 			{#snippet value()}{summary?.total_calls ?? 0}{/snippet}
@@ -302,7 +289,6 @@
 		</StatCard>
 	</div>
 
-	<!-- KPI row: things that don't change with period (current state) -->
 	<div class="grid gap-4 @2xl:grid-cols-2">
 		<StatCard title={m.dashboard_totalassistants()} icon={Users}>
 			{#snippet value()}{totalAssistants}{/snippet}
@@ -325,7 +311,6 @@
 		</StatCard>
 	</div>
 
-	<!-- Chart + Sentiment for the same period -->
 	<div
 		class={periodFetch.isPending
 			? 'pointer-events-none grid gap-4 opacity-50 transition-opacity @4xl:grid-cols-3'
@@ -346,7 +331,6 @@
 		{/if}
 	</div>
 
-	<!-- Recent calls (live, period-agnostic) -->
 	<Card>
 		<CardHeader class="flex flex-row items-center justify-between">
 			<div>
@@ -387,7 +371,7 @@
 									{/if}
 								</div>
 								<div>
-									<p class="text-sm font-medium">{call.called_number}</p>
+									<p class="text-sm font-medium">{callCounterparty(call)}</p>
 									<p class="text-muted-foreground text-xs">
 										{formatDate(call.created_at, 'short')}
 									</p>

@@ -35,7 +35,7 @@ from src.enums.telephony import (
 from src.handlers.call_helpers.audio import CallRecorder
 from src.handlers.call_helpers.constants import AUDIO
 from src.infrastructure.db import async_session_maker, engine
-from src.infrastructure.storage import close_storage, init_storage, save_file
+from src.infrastructure.storage import close_storage, init_storage, recording_storage_key, save_file
 from src.models.assistant import Assistant
 from src.models.billing import BillingPlan, Payment, Subscription
 from src.models.call import Call
@@ -1033,7 +1033,7 @@ async def seed_calls(
         # Upload recording.
         if has_recording:
             looped = _looped_audio(duration)
-            recording_key = f"{call.id}.mp3"
+            recording_key = recording_storage_key(call.id)
             if looped:
                 mp3, peaks, exact = looped
                 await save_file(recording_key, mp3, content_type="audio/mpeg")

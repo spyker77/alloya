@@ -3,6 +3,7 @@ from pathlib import Path
 from pydantic import Field, computed_field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from src.ai.eou.constants import EOU_PROBABILITY_CEILING
 from src.enums.assistant import VadEngineEnum
 from src.enums.billing import PaymentProviderEnum
 from src.enums.common import CountryCodeEnum, CurrencyEnum, EnvironmentEnum
@@ -18,8 +19,8 @@ class Config(BaseSettings):
     YANDEX_API_KEY: str = Field(default="")
     YANDEX_FOLDER_ID: str = Field(default="")
     YANDEX_REALTIME_BASE_URL: str = Field(default="wss://ai.api.cloud.yandex.net")
-    YANDEX_BASE_URL: str = Field(default="https://ai.api.cloud.yandex.net/v1")  # chat/vector-store REST base
-    SPEECHKIT_TTS_ENDPOINT: str = Field(default="tts.api.cloud.yandex.net:443")  # host:port, the SDK's shape
+    YANDEX_BASE_URL: str = Field(default="https://ai.api.cloud.yandex.net/v1")
+    SPEECHKIT_TTS_ENDPOINT: str = Field(default="tts.api.cloud.yandex.net:443")
     YCLIENTS_BASE_URL: str = Field(default="https://api.yclients.com")
     SPEECHKIT_STT_ENDPOINT: str = Field(default="stt.api.cloud.yandex.net:443")
     SPEECHKIT_TLS: bool = Field(default=True)
@@ -64,6 +65,7 @@ class Config(BaseSettings):
     STORAGE_PUBLIC_ENDPOINT: str = Field(default="")
     RETENTION_CALL_DAYS: int = Field(default=365)
     KNOWLEDGE_BACKEND: KnowledgeBackendEnum = Field(default=KnowledgeBackendEnum.VECTOR_STORE)
+    FAKE_KNOWLEDGE_DIR: str = Field(default="")
 
     UNIONE_API_KEY: str = Field(default="")
     EMAIL_ENABLED: bool = Field(default=True)
@@ -78,6 +80,9 @@ class Config(BaseSettings):
     MAX_BOT_TOKEN: str = Field(default="")
     MAX_BOT_USERNAME: str = Field(default="")
     MAX_WEBHOOK_SECRET: str = Field(default="")
+    VAPID_PRIVATE_KEY: str = Field(default="")
+    VAPID_PUBLIC_KEY: str = Field(default="")
+    VAPID_SUBJECT: str = Field(default="")
 
     CLOUDPAYMENTS_PUBLIC_ID: str = Field(default="")
     CLOUDPAYMENTS_API_SECRET: str = Field(default="")
@@ -106,7 +111,7 @@ class Config(BaseSettings):
     VAD_ENGINE: VadEngineEnum = Field(default=VadEngineEnum.MANUAL)
     REALTIME_MODEL: str = Field(default="speech-realtime-260528")
     EOU_MODEL_PATH: str = Field(default="/usr/local/share/alloya/smart-turn-v3.2.onnx")
-    EOU_RUNG_THRESHOLDS: tuple[float, ...] = Field(default=(0.995, 0.96))
+    EOU_RUNG_THRESHOLDS: tuple[float, ...] = Field(default=(0.99, 0.96))
 
     SENTRY_DSN: str = Field(default="")
     DADATA_API_KEY: str = Field(default="")
@@ -138,8 +143,11 @@ class Config(BaseSettings):
     @field_validator("EOU_RUNG_THRESHOLDS")
     @classmethod
     def eou_rungs_are_probabilities(cls, value: tuple[float, ...]) -> tuple[float, ...]:
-        if not 1 <= len(value) <= 3 or not all(0.0 < t < 1.0 for t in value):
-            raise ValueError("EOU_RUNG_THRESHOLDS needs one to three thresholds, each strictly between 0 and 1")
+        if not 1 <= len(value) <= 3 or not all(0.0 < t <= EOU_PROBABILITY_CEILING for t in value):
+            raise ValueError(
+                "EOU_RUNG_THRESHOLDS needs one to three thresholds, each above 0 and at most "
+                f"{EOU_PROBABILITY_CEILING}: the detector never scores higher, so a larger value is a rung that can never fire"
+            )
         return value
 
     @computed_field

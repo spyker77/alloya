@@ -1,24 +1,19 @@
 <script lang="ts">
 	import * as mShared from '$lib/i18n/messages-shared';
+	import { closeSocket, openSocket } from '$lib/utils/socket';
 	import * as mWebsite from '$lib/i18n/messages-website';
 	const m = { ...mShared, ...mWebsite };
 	import { getLocale } from '$lib/i18n/runtime';
 	import { onDestroy, onMount } from 'svelte';
 	import { browser } from '$app/environment';
-	import { cn, getErrorMessage, isConversationMessage, isValidE164 } from '$lib/utils';
+	import { cn, getErrorMessage, isConversationMessage, isValidE164, resolveTurnPlacement } from '$lib/utils';
 	import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
 	import { demoCallOrb } from '$lib/stores/demo-call-orb.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import HoneypotField from '$lib/components/HoneypotField.svelte';
 	import { Phone } from 'lucide-svelte';
-	import {
-		PUBLIC_API_TIMEOUT_MS,
-		TOKEN_SUBPROTOCOL_PREFIX,
-		APP_SUBPROTOCOL,
-		LIVE_STREAM_UNAVAILABLE_CODE,
-		type SpeakerType
-	} from '$lib/constants';
+	import { PUBLIC_API_TIMEOUT_MS, LIVE_STREAM_UNAVAILABLE_CODE, type SpeakerType } from '$lib/constants';
 	import { type DemoCallState } from './DemoCallDialog.svelte';
 	import type { Component } from 'svelte';
 
@@ -36,11 +31,8 @@
 
 	let { compact = false, class: className, context }: Props = $props();
 
-	// Unique ID per instance — generated client-side after mount so SSR and
-	// initial-hydration markup match (avoids hydration-mismatch warnings when
-	// multiple funnels render on the same page; WCAG 4.1.1).
 	let instanceId = $state('');
-	let faxNumber = $state(''); // honeypot — bound by HoneypotField
+	let faxNumber = $state('');
 	let renderedAtMs: number | undefined;
 	onMount(() => {
 		instanceId = Math.random().toString(36).slice(2, 8);
@@ -72,17 +64,12 @@
 	let wsToken = '';
 
 	let dialogOpen = $state(false);
-	// PhoneInput canonicalises to E.164 internally, so this is already
-	// "+79991234567" with no whitespace.
 	let phoneNumber = $state('');
 	const isPhoneValid = $derived(isValidE164(phoneNumber));
 
 	function closeWebSocket() {
 		if (ws) {
-			ws.onmessage = null;
-			ws.onerror = null;
-			ws.onclose = null;
-			ws.close(1000);
+			closeSocket(ws, 'Demo call closed');
 			ws = null;
 		}
 	}
@@ -95,7 +82,7 @@
 		const baseUrl = window.location.origin.replace(/^http/, 'ws');
 		const wsUrl = `${baseUrl}/api/live/ws/demo/${callId}`;
 
-		ws = new WebSocket(wsUrl, [`${TOKEN_SUBPROTOCOL_PREFIX}${wsToken}`, APP_SUBPROTOCOL]);
+		ws = openSocket(wsUrl, wsToken);
 
 		ws.onmessage = (event) => {
 			try {
@@ -107,10 +94,17 @@
 
 					if (!isConversationMessage(msg)) return;
 
-					const last = callState.messages[callState.messages.length - 1];
-					if (last?.speaker === speaker && last.content === msg.content) return;
-					const replace = Boolean(data.message.replaces_open_turn) && last?.speaker === speaker;
-					callState.messages = replace ? [...callState.messages.slice(0, -1), msg] : [...callState.messages, msg];
+					const placement = resolveTurnPlacement(
+						callState.messages,
+						{ speaker, content: msg.content },
+						Boolean(data.message.replaces_open_turn),
+						(row) => row
+					);
+					if (placement.action === 'drop') return;
+					callState.messages =
+						placement.action === 'replace'
+							? callState.messages.map((row, i) => (i === placement.index ? msg : row))
+							: [...callState.messages, msg];
 
 					if (callState.step === 'ringing') {
 						callState.step = 'connected';
@@ -118,7 +112,6 @@
 					}
 					demoCallOrb.speak();
 				} else if (data.type === 'call_ended') {
-					// Extract post-call analysis from the event payload.
 					if (data.data) {
 						callState.summary = data.data.summary ?? null;
 						callState.sentiment = data.data.sentiment ?? null;
@@ -131,14 +124,10 @@
 					demoCallOrb.stop();
 					closeWebSocket();
 				}
-			} catch {
-				// Ignore malformed messages.
-			}
+			} catch {}
 		};
 
-		ws.onerror = () => {
-			// Silently ignore — the ringing state still works without the transcript.
-		};
+		ws.onerror = () => {};
 
 		ws.onclose = (event) => {
 			if (event.code === LIVE_STREAM_UNAVAILABLE_CODE) {
@@ -184,9 +173,7 @@
 				try {
 					const errBody = (await response.json()) as { error?: string };
 					backendMessage = (errBody?.error ?? '').trim();
-				} catch {
-					// non-JSON body → fall through with empty message
-				}
+				} catch {}
 				throw new Error(backendMessage);
 			}
 

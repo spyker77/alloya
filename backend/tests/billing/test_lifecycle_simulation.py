@@ -354,3 +354,41 @@ async def test_the_invariant_catches_a_customer_promised_time_but_refused_servic
     violations = await billing_violations(db_session, test_user.workspace_id)
 
     assert [v.invariant for v in violations] == []
+
+
+async def test_a_cycle_rolled_inside_a_promised_dunning_window_is_not_a_refill_violation(
+    db_session,
+    test_user,
+    create_subscription,
+):
+    period_end = utcnow() - timedelta(days=1)
+    await create_subscription(
+        status=SubscriptionStatusEnum.PAST_DUE,
+        current_period_end=period_end,
+        next_retry_at=utcnow() + timedelta(days=6),
+        usage_cycle_start=period_end,
+    )
+    await db_session.commit()
+
+    violations = await billing_violations(db_session, test_user.workspace_id)
+
+    assert [v.invariant for v in violations if v.invariant == "usage_cycle_within_period"] == []
+
+
+async def test_a_cycle_opened_past_every_promise_is_still_a_refill_violation(
+    db_session,
+    test_user,
+    create_subscription,
+):
+    period_end = utcnow() - timedelta(days=10)
+    await create_subscription(
+        status=SubscriptionStatusEnum.PAST_DUE,
+        current_period_end=period_end,
+        next_retry_at=period_end + timedelta(days=3),
+        usage_cycle_start=period_end + timedelta(days=5),
+    )
+    await db_session.commit()
+
+    violations = await billing_violations(db_session, test_user.workspace_id)
+
+    assert "usage_cycle_within_period" in [v.invariant for v in violations]

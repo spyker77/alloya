@@ -9,8 +9,8 @@ from src.dependencies import (
     JwtUser,
     PaymentSvc,
     VerifiedOwner,
-    WorkspaceMember,
     WorkspaceOwner,
+    WorkspaceViewer,
 )
 from src.enums.billing import SubscriptionStatusEnum
 from src.infrastructure.payments.base import wire_provider_configured
@@ -40,7 +40,6 @@ from src.services.billing import (
     renewal_price,
     resolve_entitlement,
 )
-from src.services.payment_errors import PaymentRequestError
 from src.services.trial import get_trial_summary
 
 logger = logging.getLogger(__name__)
@@ -95,13 +94,13 @@ async def get_billing_overview(ws: WorkspaceOwner, payment_service: PaymentSvc) 
 
 
 @router.get("/trial")
-async def get_workspace_trial(ws: WorkspaceMember) -> TrialSummaryResponse | None:
+async def get_workspace_trial(ws: WorkspaceViewer) -> TrialSummaryResponse | None:
     """Возвращает состояние триала: включённые минуты и остаток. `null`, если триала нет. Доступно всем участникам рабочего пространства."""
     return await get_trial_summary(ws.workspace_id)
 
 
 @router.get("/subscription")
-async def get_subscription(ws: WorkspaceMember, payment_service: PaymentSvc) -> SubscriptionWithPlanResponse | None:
+async def get_subscription(ws: WorkspaceViewer, payment_service: PaymentSvc) -> SubscriptionWithPlanResponse | None:
     """Возвращает текущую подписку рабочего пространства. `null`, если пользователь ещё не оплачивал."""
     return await payment_service.get_subscription(ws.workspace_id)
 
@@ -119,21 +118,15 @@ async def subscribe(
     после подтверждения оплаты. Для смены тарифа уже активной подписки —
     отдельный эндпоинт change-plan.
     """
-    try:
-        return await payment_service.create_checkout(
-            workspace_id=ws.workspace_id,
-            plan_id=data.plan_id,
-            payment_provider=data.payment_provider,
-            customer_email=user.email,
-            success_url=data.success_url,
-            fail_url=data.fail_url,
-            billing_interval=data.billing_interval,
-        )
-    except PaymentRequestError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=exc.detail,
-        ) from exc
+    return await payment_service.create_checkout(
+        workspace_id=ws.workspace_id,
+        plan_id=data.plan_id,
+        payment_provider=data.payment_provider,
+        customer_email=user.email,
+        success_url=data.success_url,
+        fail_url=data.fail_url,
+        billing_interval=data.billing_interval,
+    )
 
 
 @router.post("/topup", status_code=status.HTTP_201_CREATED)
@@ -149,20 +142,14 @@ async def topup_balance(
     пополнение — отдельная оплата на хостинговой странице провайдера; карта не
     сохраняется. Минимальная сумма задана в схеме запроса.
     """
-    try:
-        return await payment_service.create_topup(
-            workspace_id=ws.workspace_id,
-            amount=data.amount,
-            payment_provider=data.payment_provider,
-            customer_email=user.email,
-            success_url=data.success_url,
-            fail_url=data.fail_url,
-        )
-    except PaymentRequestError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=exc.detail,
-        ) from exc
+    return await payment_service.create_topup(
+        workspace_id=ws.workspace_id,
+        amount=data.amount,
+        payment_provider=data.payment_provider,
+        customer_email=user.email,
+        success_url=data.success_url,
+        fail_url=data.fail_url,
+    )
 
 
 @router.post("/topup/invoice", status_code=status.HTTP_201_CREATED)
@@ -181,13 +168,7 @@ async def topup_by_invoice(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Выставление счетов временно недоступно. Используйте оплату картой",
         )
-    try:
-        payment = await payment_service.create_invoice_for_topup(ws.workspace_id, data.amount)
-    except PaymentRequestError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=exc.detail,
-        ) from exc
+    payment = await payment_service.create_invoice_for_topup(ws.workspace_id, data.amount)
 
     metadata = payment.provider_data or {}
     return TopupInvoiceResponse(
@@ -214,13 +195,7 @@ async def topup_by_sbp(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Оплата через СБП временно недоступна. Используйте оплату картой",
         )
-    try:
-        payment, deeplink = await payment_service.create_sbp_payment_for_topup(ws.workspace_id, data.amount)
-    except PaymentRequestError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=exc.detail,
-        ) from exc
+    payment, deeplink = await payment_service.create_sbp_payment_for_topup(ws.workspace_id, data.amount)
 
     if payment.provider_transaction_id is None:
         raise HTTPException(
@@ -246,7 +221,6 @@ async def set_spend_cap(
     Устанавливает лимит расходов на текущий период. По достижении лимита
     система блокирует новые звонки до конца периода. `null` снимает ограничение.
     """
-    # Admit blocks new calls once period-to-date billed reaches the ceiling.
     subscription = await payment_service.set_spend_cap(ws.workspace_id, data.spend_cap)
     if not subscription:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Подписка не найдена")
@@ -265,20 +239,14 @@ async def cancel_subscription(ws: WorkspaceOwner, payment_service: PaymentSvc) -
 @router.post("/resume")
 async def resume_subscription(ws: WorkspaceOwner, payment_service: PaymentSvc) -> SubscriptionWithPlanResponse:
     """Отменяет запланированное завершение подписки — она продолжит продлеваться в конце периода."""
-    try:
-        subscription = await payment_service.resume_subscription(ws.workspace_id)
-    except PaymentRequestError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=exc.detail,
-        ) from exc
+    subscription = await payment_service.resume_subscription(ws.workspace_id)
     if not subscription:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Активная подписка не найдена")
     return subscription
 
 
 @router.get("/payments")
-async def list_payments(ws: WorkspaceMember, payment_service: PaymentSvc) -> list[PaymentResponse]:
+async def list_payments(ws: WorkspaceViewer, payment_service: PaymentSvc) -> list[PaymentResponse]:
     """Возвращает историю платежей рабочего пространства (подписки и пополнения) в обратном хронологическом порядке."""
     return await payment_service.list_payments(ws.workspace_id)
 
@@ -295,17 +263,11 @@ async def change_plan(
     баланса сразу; если баланса не хватает — запрос отклоняется с суммой нехватки
     (нужно пополнить баланс). Для перехода с триала — subscribe.
     """
-    try:
-        return await payment_service.change_plan(
-            workspace_id=ws.workspace_id,
-            new_plan_id=data.new_plan_id,
-            billing_interval=data.billing_interval,
-        )
-    except PaymentRequestError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=exc.detail,
-        ) from exc
+    return await payment_service.change_plan(
+        workspace_id=ws.workspace_id,
+        new_plan_id=data.new_plan_id,
+        billing_interval=data.billing_interval,
+    )
 
 
 @router.post("/change-plan/preview")
@@ -319,22 +281,16 @@ async def preview_change_plan(
     понижение), списание с баланса или зачисление, и сколько не хватает, если
     баланса мало. Используется формой смены тарифа перед подтверждением.
     """
-    try:
-        return await payment_service.preview_plan_change(
-            workspace_id=ws.workspace_id,
-            new_plan_id=data.new_plan_id,
-            billing_interval=data.billing_interval,
-        )
-    except PaymentRequestError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=exc.detail,
-        ) from exc
+    return await payment_service.preview_plan_change(
+        workspace_id=ws.workspace_id,
+        new_plan_id=data.new_plan_id,
+        billing_interval=data.billing_interval,
+    )
 
 
 @router.get("/invoices")
 async def get_invoices(
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     invoice_service: InvoiceSvc,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
@@ -344,7 +300,7 @@ async def get_invoices(
 
 
 @router.get("/invoices/{invoice_id}")
-async def get_invoice(invoice_id: UUID, ws: WorkspaceMember, invoice_service: InvoiceSvc) -> InvoiceResponse:
+async def get_invoice(invoice_id: UUID, ws: WorkspaceViewer, invoice_service: InvoiceSvc) -> InvoiceResponse:
     """Возвращает полную информацию по счёту: позиции, суммы, статус оплаты, связанные платежи."""
     invoice = await invoice_service.get_invoice_by_id(invoice_id, ws.workspace_id)
     if not invoice:

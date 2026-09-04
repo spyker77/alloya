@@ -1,9 +1,12 @@
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
+from sqlalchemy import select
+
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.telephony import CallStatusEnum
 from src.models.call import Call
+from src.models.pending_external_deletion import PendingExternalDeletion
 from src.models.user import User
 from src.services.user import UserService
 
@@ -135,7 +138,7 @@ async def test_delete_my_account_purges_external_stores(
     mock_yandex_client.vector_stores.delete.assert_any_await("vs-stub")
 
 
-async def test_delete_my_account_keeps_retry_handles_when_storage_fails(
+async def test_delete_my_account_defers_what_storage_refuses_and_still_completes(
     test_client,
     auth_headers,
     create_call,
@@ -144,7 +147,7 @@ async def test_delete_my_account_keeps_retry_handles_when_storage_fails(
     monkeypatch,
 ):
     call = await create_call(with_recording=True)
-    call_id = call.id
+    call_id, recording_key = call.id, call.recording_key
     user_id = test_user.user.id
     monkeypatch.setattr(
         "src.services.compliance.delete_file",
@@ -153,10 +156,17 @@ async def test_delete_my_account_keeps_retry_handles_when_storage_fails(
 
     response = await test_client.delete("/users/me", headers=auth_headers)
 
-    assert response.status_code == 503
-    assert "provider secret" not in response.text
-    assert await db_session.get(User, user_id) is not None
-    assert await db_session.get(Call, call_id) is not None
+    assert response.status_code == 204
+    db_session.expire_all()
+    assert await db_session.get(User, user_id) is None
+    assert await db_session.get(Call, call_id) is None
+    queued = (
+        await db_session.execute(
+            select(PendingExternalDeletion).where(PendingExternalDeletion.reference == recording_key)
+        )
+    ).scalar_one()
+    assert queued.workspace_id == test_user.workspace_id
+    assert "provider secret" in (queued.last_error or "")
 
 
 async def test_delete_my_account_refuses_active_calls(test_client, auth_headers, create_call, db_session, test_user):

@@ -30,7 +30,6 @@ export class PCMPlayer {
 			this.gainNode = this.audioContext.createGain();
 			this.gainNode.connect(this.audioContext.destination);
 		}
-		// Resume if the browser suspended the context (e.g. tab in background).
 		if (this.audioContext.state === 'suspended') {
 			this.audioContext.resume();
 		}
@@ -41,7 +40,6 @@ export class PCMPlayer {
 		try {
 			const { ctx, gain } = this.ensureContext();
 
-			// Decode base64 → bytes → Int16.
 			const binaryString = atob(base64Audio);
 			const bytes = new Uint8Array(binaryString.length);
 			for (let i = 0; i < binaryString.length; i++) {
@@ -49,13 +47,11 @@ export class PCMPlayer {
 			}
 			const pcm16 = new Int16Array(bytes.buffer);
 
-			// Convert Int16 → Float32 (Web Audio API standard).
 			const float32 = new Float32Array(pcm16.length);
 			for (let i = 0; i < pcm16.length; i++) {
 				float32[i] = pcm16[i] / PCM16_MAX_VALUE;
 			}
 
-			// Create buffer and schedule for gapless playback.
 			const audioBuffer = ctx.createBuffer(1, float32.length, this.sampleRate);
 			audioBuffer.copyToChannel(float32, 0);
 
@@ -86,7 +82,6 @@ export class PCMPlayer {
 		}
 	}
 
-	// The playhead within the current utterance — how much the listener has actually heard.
 	position(): PlaybackPosition {
 		if (!this.audioContext || this.nextStartTime === 0) {
 			return { itemId: this.currentItemId, playedMs: 0 };
@@ -98,24 +93,18 @@ export class PCMPlayer {
 		};
 	}
 
-	// Seconds of audio still scheduled to play (0 when idle) — lets callers wait out the tail (e.g. the
-	// spoken goodbye) before tearing the context down, instead of cutting it off.
 	get remainingPlaybackSeconds(): number {
 		if (!this.audioContext) return 0;
 		return Math.max(0, this.nextStartTime - this.audioContext.currentTime);
 	}
 
-	// Barge-in: halt playback immediately and drop any audio still scheduled ahead.
-	// Returns where the playhead actually was, so the halt can be reported upstream.
 	stop(): PlaybackPosition {
 		const position = this.position();
 		for (const source of this.sources) {
 			try {
 				source.onended = null;
 				source.stop();
-			} catch {
-				// already stopped or ended — nothing to do
-			}
+			} catch {}
 		}
 		this.sources = [];
 		this.nextStartTime = 0;

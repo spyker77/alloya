@@ -53,7 +53,7 @@
 			toast.success(m.toasts_teamupdated());
 			goto('/dashboard/teams');
 		},
-		{ onError: (err) => getErrorMessage(err, m.errors_failedtoupdate()) }
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtoupdate()), toast: true }
 	);
 
 	const deleteAction = createResource(
@@ -73,21 +73,13 @@
 			toast.success(m.toasts_teamcloned());
 			goto(`/dashboard/teams/${cloned.id}`);
 		},
-		{ onError: (err) => getErrorMessage(err, m.errors_failedtocloneteam()) }
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtocloneteam()), toast: true }
 	);
 
 	$effect(() => {
-		if (saveAction.error) toast.error(saveAction.error);
-	});
-	$effect(() => {
 		if (deleteAction.error) toast.error(deleteAction.error);
 	});
-	$effect(() => {
-		if (cloneAction.error) toast.error(cloneAction.error);
-	});
 
-	// Re-sync the form only when the loaded record changes (navigation/clone) — not on a same-record
-	// data refresh, which would clobber unsaved edits.
 	let loadedTeamId: string | undefined;
 	$effect(() => {
 		if (data.team.id === loadedTeamId) return;

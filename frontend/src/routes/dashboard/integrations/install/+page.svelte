@@ -5,7 +5,7 @@
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
-	import { localizeHref } from '$lib/i18n/runtime';
+
 	import { marketplaceInstallCallback } from '$lib/api/generated';
 	import type { IntegrationProviderEnum } from '$lib/api/generated';
 	import { Spinner } from '$lib/components/ui/spinner';
@@ -23,9 +23,6 @@
 			return;
 		}
 
-		// Forward every provider query param verbatim — YCLIENTS signs `user_data`
-		// with `user_data_sign` and the backend rejects the install if either is
-		// dropped. Future providers may sign different subsets; pass everything.
 		const sp = page.url.searchParams;
 		const query = {
 			salon_id: sp.get('salon_id') ?? undefined,
@@ -40,7 +37,7 @@
 				throwOnError: true
 			});
 			toast.success(m.integrations_savedsuccess());
-			await goto(localizeHref('/dashboard/integrations'), { replaceState: true });
+			await goto('/dashboard/integrations', { replaceState: true });
 		} catch (err) {
 			errorMsg = getErrorMessage(err, m.integrations_savederror());
 			busy = false;
@@ -56,7 +53,7 @@
 		<p class="text-muted-foreground text-sm">{m.integrations_connecting()}</p>
 	{:else if errorMsg}
 		<Alert variant="error">{errorMsg}</Alert>
-		<a href={localizeHref('/dashboard/integrations')} class="text-primary text-sm hover:underline">
+		<a href="/dashboard/integrations" class="text-primary text-sm hover:underline">
 			{m.integrations_title()}
 		</a>
 	{/if}

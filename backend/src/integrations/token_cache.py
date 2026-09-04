@@ -9,7 +9,6 @@ logger = logging.getLogger(__name__)
 
 
 def _key(provider: str, credential_material: str) -> str:
-    # Hash so the credential never appears in Redis keys / monitoring / dumps.
     digest = hashlib.sha256(credential_material.encode()).hexdigest()[:16]
     return f"integration:{provider}:token:{digest}"
 

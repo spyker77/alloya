@@ -1,6 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
-	import { localizeHref } from '$lib/i18n/runtime';
+
 	import { page } from '$app/state';
 	import { Banknote, FileText, Handshake } from 'lucide-svelte';
 	import { LEGAL } from '$lib/legal';
@@ -103,18 +103,12 @@
 
 <PageHero title={m.website_partners_hero_title()} subtitle={m.website_partners_hero_subtitle()} />
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     TIERS
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <Section pad="bottom">
 	<div class="website-container">
 		<PartnerTrackCards />
 	</div>
 </Section>
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     HOW IT WORKS
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <Section>
 	<div class="website-container">
 		<SectionHeading>
@@ -126,9 +120,6 @@
 	</div>
 </Section>
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     EARNINGS PROJECTOR
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <Section>
 	<div class="website-container">
 		<SectionHeading>
@@ -142,9 +133,6 @@
 	</div>
 </Section>
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     FAQ
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <FaqSection
 	heading={m.website_partners_faq_title()}
 	subheading={m.website_partners_faq_subtitle()}
@@ -152,12 +140,9 @@
 	idPrefix="partners-faq"
 />
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     BOTTOM CTA
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <CtaSection title={m.website_partners_alt_title()} subtitle={m.website_partners_alt_subtitle()} compact>
 	<div class="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
-		<Button href={localizeHref('/contacts')} variant="default" size="lg" class="px-8">
+		<Button href="/contacts" variant="default" size="lg" class="px-8">
 			{m.website_partners_alt_cta_apply()}
 		</Button>
 		<Button

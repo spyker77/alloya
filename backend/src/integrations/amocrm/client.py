@@ -1,23 +1,22 @@
-# https://www.amocrm.ru/developers/content/crm_platform/api-reference
-
 import logging
 from typing import Any
 
 import httpx2
 
 from src.integrations.base import (
+    VENDOR_TIMEOUT_SECONDS,
     IntegrationAuthError,
     IntegrationConfigError,
     IntegrationNotFoundError,
     IntegrationRateLimitError,
     IntegrationTransientError,
+    parse_retry_after,
     vendor_host,
 )
 
 logger = logging.getLogger(__name__)
 
 
-DEFAULT_TIMEOUT_SECONDS = 8.0
 DEFAULT_RETRIES = 2
 SUPPORTED_TLDS = ("amocrm.ru", "amocrm.com")
 
@@ -27,13 +26,12 @@ class AmocrmClient:
         self,
         subdomain: str,
         access_token: str,
-        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        timeout: float = VENDOR_TIMEOUT_SECONDS,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         if not access_token:
             raise IntegrationConfigError("amoCRM access token is required")
 
-        # Allow customers to paste either "acme" or "acme.amocrm.ru".
         host, self._subdomain = vendor_host(subdomain, SUPPORTED_TLDS, "amoCRM")
         self._base_url = f"https://{host}/api/v4"
         self._access_token = access_token
@@ -99,7 +97,7 @@ class AmocrmClient:
         if status == 404:
             raise IntegrationNotFoundError(f"amoCRM resource not found: {method} {path}")
         if status == 429:
-            retry_after = _parse_retry_after(response.headers.get("Retry-After"))
+            retry_after = parse_retry_after(response.headers.get("Retry-After"))
             raise IntegrationRateLimitError(
                 f"amoCRM rate limit hit on {method} {path}",
                 retry_after_seconds=retry_after,
@@ -129,7 +127,6 @@ class AmocrmClient:
             data = await self._request("GET", "/contacts", params={"query": query, "limit": 1})
         except IntegrationNotFoundError:
             return None
-        # amoCRM returns 204 with empty body when there are no matches.
         if data is None:
             return None
         if not isinstance(data, dict):
@@ -142,12 +139,3 @@ class AmocrmClient:
         if not isinstance(first, dict):
             raise IntegrationConfigError(f"amoCRM GET /contacts returned a non-dict contact: {first!r}")
         return first
-
-
-def _parse_retry_after(value: str | None) -> int | None:
-    if not value:
-        return None
-    try:
-        return max(0, int(value))
-    except TypeError, ValueError:
-        return None

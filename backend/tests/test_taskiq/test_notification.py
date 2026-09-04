@@ -7,6 +7,7 @@ from src.enums.notification import (
     NotificationCategoryEnum,
     NotificationChannelKindEnum,
     NotificationChannelStatusEnum,
+    NotificationEnrollmentEnum,
     NotificationEventEnum,
 )
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum, SentimentEnum
@@ -26,7 +27,7 @@ def _register_fake_channel(kind: NotificationChannelKindEnum, sender) -> Channel
         kind=kind,
         name_i18n_key=f"notifications_channel_{kind.value}_name",
         description_i18n_key=f"notifications_channel_{kind.value}_description",
-        requires_enrollment=False,
+        enrollment=NotificationEnrollmentEnum.NONE,
         sender=sender,
     )
     CHANNELS[kind] = spec
@@ -230,7 +231,7 @@ async def test_notify_workspace_new_call_task_fans_out_to_every_member(
     assert payload.event is NotificationEventEnum.NEW_CALL
     assert "+79990001122" in payload.subject
     assert "Длительность: 1 мин 30 сек" in payload.body_text
-    assert "Тональность: positive" in payload.body_text
+    assert "Настроение: Позитивное" in payload.body_text
     assert "Резюме: Call summary" in payload.body_text
     # link is derived from CONFIG.PUBLIC_BASE_URL, which is always set.
     assert payload.link is not None
@@ -267,7 +268,7 @@ async def test_notify_workspace_new_call_task_renders_placeholders_when_fields_m
     assert len(seen) == 1
     payload = seen[0]
     assert "Длительность: 0 сек" in payload.body_text
-    assert "Тональность: —" in payload.body_text
+    assert "Настроение: —" in payload.body_text
     assert "Резюме: —" in payload.body_text
 
 

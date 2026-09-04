@@ -1,15 +1,10 @@
 import re
 from datetime import datetime
 
-# Only values a caller can hear mis-transcribed and only ones we can verify was SPOKEN. Free text is
-# excluded on purpose: nobody reads a comment back verbatim, so requiring it would refuse valid writes.
 READBACK_FIELDS = ("phone", "phone_number", "datetime", "date", "time")
 TIME_FIELDS = ("datetime", "date", "time")
 
-# How far back a read-back still counts. The confirmation normally sits in the turn right before the write;
-# a wider window would let a number spoken early in the call excuse a value captured much later.
 READBACK_WINDOW_TURNS = 3
-# The gate nudges, it does not veto. Refusing forever turns an imperfect measurement into a stuck call.
 MAX_READBACK_REFUSALS = 1
 
 READBACK_REQUIRED_MESSAGE = (
@@ -78,8 +73,6 @@ TENS = {
 
 
 def normalize_spoken(text: str) -> str:
-    # A read-back is SPEECH: «девять шесть два» is «962». Russian compounds have to FOLD — «двадцать два» is
-    # 22, not 20 then 2 — or every correctly-read-back number with a compound group would be refused.
     words = [w for w in re.split(r"[^\w]+", text.lower()) if w]
     out: list[str] = []
     i = 0
@@ -100,8 +93,6 @@ def normalize_spoken(text: str) -> str:
 
 
 def national_digits(value: str) -> str:
-    # A caller dictates ten digits; we store E.164 with +7. Comparing raw would refuse every correct
-    # read-back of a Russian phone number, so drop the country/trunk prefix before matching.
     digits = digits_of(value)
     if len(digits) == 11 and digits[0] in ("7", "8"):
         return digits[1:]
@@ -120,10 +111,8 @@ def readback_target(name: str, value: str) -> str:
 def value_was_read_back(name: str, value: str, spoken: str) -> bool:
     wanted = readback_target(name, value)
     if not wanted:
-        return True  # nothing verifiable to compare — the gate has no opinion
+        return True
     if name in TIME_FIELDS:
-        # Whole numbers, so 1 does not match inside 11 — and read from BOTH forms, because normalising
-        # numerals also strips the colon that keeps «11:00» from reading as 1100.
         spoken_numbers = re.findall(r"\d+", spoken) + re.findall(r"\d+", normalize_spoken(spoken))
         return wanted in spoken_numbers
     return wanted in digits_of(normalize_spoken(spoken))

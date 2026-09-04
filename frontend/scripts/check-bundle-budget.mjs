@@ -1,6 +1,3 @@
-#!/usr/bin/env node
-// Coarse safety net catching regressions like accidental large dep imports.
-// Run after `npm run build`. Tighten ceilings after real shrinks.
 import { readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 

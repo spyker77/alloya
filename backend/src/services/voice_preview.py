@@ -10,7 +10,7 @@ from src.services.cost_tracking import CostService
 logger = logging.getLogger(__name__)
 
 SAMPLE_PHRASE = "Здравствуйте! Спасибо, что позвонили. Подскажите, чем я могу вам помочь?"
-MAX_PREVIEW_CHARS = 250  # Yandex tts/v3/utteranceSynthesis rejects >250 chars with 400 "Too long text"
+MAX_PREVIEW_CHARS = 250
 
 
 async def synthesize_preview(

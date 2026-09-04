@@ -7,7 +7,13 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
-from src.enums.billing import BalanceReasonEnum, BillingIntervalEnum, CostCategoryEnum, SubscriptionStatusEnum
+from src.enums.billing import (
+    BalanceReasonEnum,
+    BillingIntervalEnum,
+    CostCategoryEnum,
+    PaymentProviderEnum,
+    SubscriptionStatusEnum,
+)
 from src.enums.common import CurrencyEnum
 from src.enums.conversion import ConversionGoalEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
@@ -18,6 +24,12 @@ from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
 from src.services.conversion import emit_attributed_conversion
 from src.services.ledger import apply_balance_delta
+from src.services.subscription_state import (
+    clear_entitlement_hold,
+    schedule_dunning_retry,
+    schedule_wire_invoice_retry,
+    transition,
+)
 from src.services.usage_cycle import bundle_seconds_used, debit_minor, roll_usage_cycle
 from src.utils.time_utils import utcnow
 
@@ -106,7 +118,7 @@ async def _resolve_entitlement_uncapped(subscription: Subscription | None) -> En
         )
 
     if subscription.status == SubscriptionStatusEnum.TRIALING:
-        if plan.included_minutes <= 0:
+        if plan.included_minutes <= 0 or not subscription.trial_granted:
             return Entitlement(
                 False,
                 "Пробный период недоступен. Оформите тариф, чтобы совершать звонки",
@@ -177,6 +189,26 @@ def is_paid_through(subscription: Subscription) -> bool:
     if subscription.entitlement_hold_until is not None and subscription.entitlement_hold_until > grace_until:
         grace_until = subscription.entitlement_hold_until
     return utcnow() < grace_until
+
+
+@dataclass(frozen=True, slots=True)
+class DunningStep:
+    retry_scheduled: bool
+    entered_past_due: bool
+
+    @property
+    def owes_a_notice(self) -> bool:
+        return self.entered_past_due and self.retry_scheduled
+
+
+def advance_dunning(subscription: Subscription, provider: PaymentProviderEnum, reason: str) -> DunningStep:
+    clear_entitlement_hold(subscription)
+    entered_past_due = False
+    if not is_paid_through(subscription):
+        entered_past_due = transition(subscription, SubscriptionStatusEnum.PAST_DUE, reason)
+    if provider in WIRE_PROVIDERS:
+        return DunningStep(schedule_wire_invoice_retry(subscription), entered_past_due)
+    return DunningStep(schedule_dunning_retry(subscription), entered_past_due)
 
 
 def is_renewal_due(subscription: Subscription, now: datetime) -> bool:
@@ -328,8 +360,8 @@ async def _emit_paid_conversion(workspace_id: UUID, amount_minor: int | None) ->
 @dataclass(frozen=True)
 class BalanceRunway:
     balance_minor: int
-    monthly_burn_minor: int  # sum of fees on currently ACTIVE rented numbers
-    months_remaining: float | None  # None when burn is 0
+    monthly_burn_minor: int
+    months_remaining: float | None
     days_remaining: int | None
 
 

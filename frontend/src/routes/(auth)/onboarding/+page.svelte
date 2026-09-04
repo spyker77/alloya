@@ -54,7 +54,7 @@
 
 <CardHeader class="space-y-1 pb-4 text-center">
 	<Logo variant="hero" href="/" />
-	<CardTitle class="text-foreground/90 text-xl font-semibold">{m.auth_onboarding_title()}</CardTitle>
+	<CardTitle level={1} class="text-foreground/90 text-xl font-semibold">{m.auth_onboarding_title()}</CardTitle>
 	<CardDescription class="text-muted-foreground">{m.auth_onboarding_desc()}</CardDescription>
 </CardHeader>
 

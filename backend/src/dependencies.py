@@ -20,6 +20,7 @@ from src.security.auth import (
     require_workspace_admin,
     require_workspace_member,
     require_workspace_owner,
+    require_workspace_viewer,
 )
 from src.services.analytics import AnalyticsService, get_analytics_service
 from src.services.api_key import APIKeyService, get_api_key_service
@@ -48,6 +49,7 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 JwtUser = Annotated[User, Depends(get_current_jwt_user)]
 IdentityUser = Annotated[User, Depends(get_current_identity_user)]
 OnboardingUser = Annotated[User, Depends(get_onboarding_user)]
+WorkspaceViewer = Annotated[ActiveWorkspace, Depends(require_workspace_viewer)]
 WorkspaceMember = Annotated[ActiveWorkspace, Depends(require_workspace_member)]
 WorkspaceAdmin = Annotated[ActiveWorkspace, Depends(require_workspace_admin)]
 WorkspaceOwner = Annotated[ActiveWorkspace, Depends(require_workspace_owner)]

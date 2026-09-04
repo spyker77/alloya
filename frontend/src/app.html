@@ -8,13 +8,16 @@
 
 		<link rel="icon" type="image/svg+xml" href="%sveltekit.assets%/favicon.svg" />
 		<link rel="apple-touch-icon" href="%sveltekit.assets%/apple-touch-icon.png" />
+		<link rel="manifest" href="%sveltekit.assets%/manifest.webmanifest" />
+		<meta name="apple-mobile-web-app-title" content="аллоя" />
 
 		<meta
 			name="keywords"
 			content="голосовые ИИ-агенты, голосовой ИИ, ИИ-секретарь, автообзвон, автоматизация звонков, аллоя"
 		/>
 		<meta name="robots" content="index, follow" />
-		<meta name="theme-color" content="oklch(99% 0.002 325)" />
+		<meta name="theme-color" content="oklch(99% 0.002 325)" media="(prefers-color-scheme: light)" />
+		<meta name="theme-color" content="oklch(14% 0.01 325)" media="(prefers-color-scheme: dark)" />
 
 		<script src="%sveltekit.assets%/theme-init.js"></script>
 		%sveltekit.head%

@@ -1,9 +1,15 @@
 import asyncio
+import base64
 import logging
 import re
+import shutil
+import tempfile
 from collections.abc import Iterable
+from pathlib import Path
 from typing import ClassVar, Protocol
+from uuid import uuid4
 
+import orjson
 from openai import BadRequestError
 
 from src.ai.models import REALTIME_TO_CHAT_MODEL
@@ -15,7 +21,6 @@ from src.infrastructure.yandex import get_yandex_vector_store_client
 
 logger = logging.getLogger(__name__)
 
-# 3 min generously caps real ingests (~90s); guards against a stuck file holding the worker.
 VS_INDEX_TIMEOUT_SECONDS = 180
 PAGE_SIZE = 100
 ALREADY_INDEXED_MESSAGE = "already indexed or being indexed"
@@ -208,46 +213,77 @@ class VectorStoreBackend:
 
 
 class FakeKnowledgeBackend:
-    # Process-wide so service instances inside one test share state.
-    _files: ClassVar[dict[str, tuple[str, bytes]]] = {}
-    _attachments: ClassVar[dict[str, set[str]]] = {}
-    _counter: ClassVar[int] = 0
+    _process_dir: ClassVar[Path | None] = None
+
+    @classmethod
+    def _dir(cls) -> Path:
+        if CONFIG.FAKE_KNOWLEDGE_DIR:
+            root = Path(CONFIG.FAKE_KNOWLEDGE_DIR)
+        else:
+            if cls._process_dir is None:
+                cls._process_dir = Path(tempfile.mkdtemp(prefix="fake-knowledge-"))
+            root = cls._process_dir
+        root.mkdir(parents=True, exist_ok=True)
+        return root
 
     @classmethod
     def reset(cls) -> None:
-        cls._files.clear()
-        cls._attachments.clear()
-        cls._counter = 0
+        for child in cls._dir().iterdir():
+            shutil.rmtree(child) if child.is_dir() else child.unlink()
 
     @classmethod
-    def _next_id(cls, prefix: str) -> str:
-        cls._counter += 1
-        return f"fake-{prefix}-{cls._counter}"
+    def _file_path(cls, file_id: str) -> Path:
+        return cls._dir() / "files" / f"{file_id}.json"
+
+    @classmethod
+    def _store_path(cls, store_id: str) -> Path:
+        return cls._dir() / "stores" / f"{store_id}.json"
+
+    @classmethod
+    def _read_file(cls, file_id: str) -> tuple[str, bytes] | None:
+        path = cls._file_path(file_id)
+        if not path.exists():
+            return None
+        stored = orjson.loads(path.read_bytes())
+        return stored["filename"], base64.b64decode(stored["data"])
+
+    @classmethod
+    def _read_attachments(cls, store_id: str) -> set[str]:
+        path = cls._store_path(store_id)
+        return set(orjson.loads(path.read_bytes())) if path.exists() else set()
+
+    @classmethod
+    def _write_attachments(cls, store_id: str, file_ids: set[str]) -> None:
+        path = cls._store_path(store_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(orjson.dumps(sorted(file_ids)))
 
     async def upload_file(self, filename: str, file_data: bytes, content_type: str) -> str:
-        file_id = self._next_id("file")
-        FakeKnowledgeBackend._files[file_id] = (filename, file_data)
+        file_id = f"fake-file-{uuid4().hex[:12]}"
+        path = self._file_path(file_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(orjson.dumps({"filename": filename, "data": base64.b64encode(file_data).decode()}))
         return file_id
 
     async def delete_file(self, file_id: str) -> None:
-        FakeKnowledgeBackend._files.pop(file_id, None)
+        self._file_path(file_id).unlink(missing_ok=True)
 
     async def create_store(self, label: str) -> str:
-        store_id = self._next_id("vs")
-        FakeKnowledgeBackend._attachments[store_id] = set()
+        store_id = f"fake-vs-{uuid4().hex[:12]}"
+        self._write_attachments(store_id, set())
         return store_id
 
     async def delete_store(self, vector_store_id: str) -> None:
-        FakeKnowledgeBackend._attachments.pop(vector_store_id, None)
+        self._store_path(vector_store_id).unlink(missing_ok=True)
 
     async def attach(self, vector_store_id: str, file_id: str) -> None:
-        FakeKnowledgeBackend._attachments.setdefault(vector_store_id, set()).add(file_id)
+        self._write_attachments(vector_store_id, self._read_attachments(vector_store_id) | {file_id})
 
     async def detach(self, vector_store_id: str, file_id: str) -> None:
-        FakeKnowledgeBackend._attachments.get(vector_store_id, set()).discard(file_id)
+        self._write_attachments(vector_store_id, self._read_attachments(vector_store_id) - {file_id})
 
     async def attached_file_ids(self, vector_store_id: str) -> set[str]:
-        return set(FakeKnowledgeBackend._attachments.get(vector_store_id, set()))
+        return self._read_attachments(vector_store_id)
 
     async def answer(
         self,
@@ -265,8 +301,8 @@ class FakeKnowledgeBackend:
     async def search(self, vector_store_id: str, query: str) -> str:
         terms = [t for t in query.lower().split() if len(t) > SEARCH_TERM_MIN_LENGTH]
         matches: list[str] = []
-        for file_id in sorted(FakeKnowledgeBackend._attachments.get(vector_store_id, set())):
-            stored = FakeKnowledgeBackend._files.get(file_id)
+        for file_id in sorted(self._read_attachments(vector_store_id)):
+            stored = self._read_file(file_id)
             if stored is None:
                 continue
             text = stored[1].decode("utf-8", errors="ignore")

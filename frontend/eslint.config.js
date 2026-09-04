@@ -20,6 +20,7 @@ export default defineConfig(
 	{
 		files: ['**/*.ts', '**/*.svelte.ts', '**/*.svelte'],
 		rules: {
+			'no-empty': ['error', { allowEmptyCatch: true }],
 			'@typescript-eslint/no-unused-vars': [
 				'error',
 				{ argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_' }

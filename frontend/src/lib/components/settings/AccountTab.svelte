@@ -27,7 +27,6 @@
 	import { downloadJson, formatDateISO, getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 
-	// Props
 	let {
 		currentUser,
 		isAdmin,
@@ -119,7 +118,7 @@
 	);
 
 	async function handleMarketingToggle(next: boolean) {
-		marketingConsent = next; // optimistic; rolled back on failure
+		marketingConsent = next;
 		consentSaving = true;
 		try {
 			await updateMyConsents({ body: { marketing_email: next }, throwOnError: true });
@@ -179,7 +178,6 @@
 	{/if}
 
 	<div class="grid gap-6 @4xl:grid-cols-2">
-		<!-- Update Email -->
 		<Card>
 			<form onsubmit={handleUpdateEmail}>
 				<CardHeader>
@@ -207,7 +205,6 @@
 			</form>
 		</Card>
 
-		<!-- Update Password -->
 		<Card>
 			<form onsubmit={handleUpdatePassword}>
 				<CardHeader>
@@ -249,7 +246,6 @@
 		</Card>
 	</div>
 
-	<!-- Workspace Settings -->
 	{#if isAdmin && workspace}
 		<Card>
 			<form onsubmit={handleUpdateWorkspace}>
@@ -273,14 +269,12 @@
 		</Card>
 	{/if}
 
-	<!-- Privacy & data rights -->
 	<Card>
 		<CardHeader>
 			<CardTitle>{m.settings_consent_section_title()}</CardTitle>
 			<CardDescription>{m.settings_consent_section_desc()}</CardDescription>
 		</CardHeader>
 		<CardContent class="divide-border divide-y">
-			<!-- Marketing email consent -->
 			<SwitchRow
 				checked={marketingConsent}
 				onchange={handleMarketingToggle}
@@ -288,7 +282,6 @@
 				title={m.settings_consent_marketing_title()}
 				description={m.settings_consent_marketing_desc()}
 			/>
-			<!-- Data export -->
 			<div class="flex items-center justify-between gap-4 py-4 last:pb-0">
 				<div class="space-y-0.5">
 					<p class="text-sm font-medium">{m.settings_dataexport_title()}</p>
@@ -304,7 +297,6 @@
 		</CardContent>
 	</Card>
 
-	<!-- Danger Zone -->
 	<Card class="border-destructive/30">
 		<CardHeader>
 			<CardTitle class="text-error-700">{m.settings_dangerzone()}</CardTitle>

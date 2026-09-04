@@ -16,7 +16,7 @@ from src.schemas.health import CheckResult, HealthResponse
 
 logger = logging.getLogger(__name__)
 
-CHECK_TIMEOUT_SECONDS = 2.0  # bounded so a hung dep can't outlast the K8s readiness probe timeout (3s)
+CHECK_TIMEOUT_SECONDS = 2.0
 
 
 class HealthService:
@@ -56,8 +56,6 @@ class HealthService:
             self.check_storage(),
         )
 
-        # Postgres + Redis gate readiness (broker piggybacks on Redis).
-        # Storage is degrade-only — failures don't take the pod out of rotation.
         gating_ok = db_ok and redis_ok
 
         if not gating_ok:

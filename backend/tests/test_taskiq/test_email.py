@@ -344,6 +344,7 @@ async def test_send_erasure_confirmation_email_task(return_value, side_effect, r
             "requested_by": "admin@example.com",
             "calls_deleted": 12,
             "recordings_deleted": 10,
+            "recordings_deferred": 0,
             "campaigns_scrubbed": 1,
         }
         if raises:

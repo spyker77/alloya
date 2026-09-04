@@ -17,7 +17,7 @@ from src.utils.ssrf import SafeResolvingTransport, UnsafeUrlError, assert_safe_u
 
 logger = logging.getLogger(__name__)
 
-MCP_CONNECT_TIMEOUT = 15.0  # transport + version negotiation + list_tools
+MCP_CONNECT_TIMEOUT = 15.0
 MCP_CALL_TIMEOUT = 12.0
 MCP_MAX_TOOLS = 50
 MCP_MAX_DESC_LEN = 1024
@@ -174,7 +174,6 @@ async def shared_http_client(server_url: str, headers: dict[str, str], timeout: 
         if existing is not None and not existing.is_closed:
             return existing
         if len(_http_clients) >= MCP_HTTP_CLIENT_LIMIT:
-            # Oldest first. dict.popitem() would evict the entry just inserted and thrash.
             evicted = _http_clients.pop(next(iter(_http_clients)))
             if not evicted.is_closed:
                 await evicted.aclose()

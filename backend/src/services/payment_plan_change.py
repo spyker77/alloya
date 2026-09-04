@@ -50,14 +50,14 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class PlanChangeQuote:
-    credit_for_remaining: int  # prorated credit for the old plan's unused period
-    new_prorated_cost: int  # new plan cost — prorated (same interval) or full (interval change)
-    net_charge: int  # debited from the wallet on an upgrade (0 otherwise)
-    net_credit: int  # credited to the wallet on a downgrade (0 otherwise)
+    credit_for_remaining: int
+    new_prorated_cost: int
+    net_charge: int
+    net_credit: int
     interval_changed: bool
     starts_new_period: bool
-    requires_topup: bool  # net_charge exceeds the current wallet balance
-    shortfall: int  # how much to top up when requires_topup
+    requires_topup: bool
+    shortfall: int
 
 
 def compute_plan_change_quote(
@@ -249,7 +249,6 @@ class PlanChangeMixin:
                 {"plan_id": str(new_plan_id)},
             )
 
-        # Apply sub mutations only after charge succeeded — avoids corrupting sub on failure.
         bundle_used = elapsed_share_of_bundle_delta(subscription, old_plan, new_plan, now)
         if starts_new_period:
             subscription.billing_anchor_day = now.day

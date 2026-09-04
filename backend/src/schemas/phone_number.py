@@ -85,7 +85,6 @@ class SipTestResultSchema(BaseModel):
 
 
 class SipPasswordRotate(BaseModel):
-    # Empty string means "remove auth" — trunk will use IP-ACL only after rotation.
     sip_password: str = Field(..., max_length=512)
 
 

@@ -10,6 +10,7 @@ from ._spec import (
     INTEGRATION_STATUS_CREATION_SITES,
     PHONE_STATUS_CHOKEPOINT,
     conflict_status_update_sites,
+    discarded_cancellation_release_sites,
     dunning_anchor_write_sites,
     dunning_progress_mutation_sites,
     integration_status_mutation_sites,
@@ -95,6 +96,10 @@ def test_only_the_chokepoint_stamps_the_dunning_anchor():
     assert report(outside) == ""
 
 
+def test_no_caller_drops_the_phones_a_cancellation_released():
+    assert report(discarded_cancellation_release_sites()) == ""
+
+
 def test_only_the_catalog_writes_plan_rows():
     outside = [site for site in plan_row_write_sites() if site.module != PLAN_CATALOG_CHOKEPOINT]
 
@@ -117,7 +122,8 @@ def test_only_the_integration_chokepoint_moves_a_connection_between_states():
     outside = [
         s
         for s in integration_status_mutation_sites()
-        if s.module != INTEGRATION_STATUS_CHOKEPOINT and f"{s.module}:{s.line}" not in INTEGRATION_STATUS_CREATION_SITES
+        if s.module != INTEGRATION_STATUS_CHOKEPOINT
+        and f"{s.module}::{s.func}" not in INTEGRATION_STATUS_CREATION_SITES
     ]
 
     assert report(outside) == ""
@@ -131,7 +137,7 @@ def test_the_chokepoint_guards_can_see_the_writes_they_police():
     assert [s.module for s in phone_status_mutation_sites()] == [PHONE_STATUS_CHOKEPOINT]
     assert INTEGRATION_STATUS_CHOKEPOINT in [s.module for s in integration_status_mutation_sites()]
     assert all(
-        f"{s.module}:{s.line}" in INTEGRATION_STATUS_CREATION_SITES
+        f"{s.module}::{s.func}" in INTEGRATION_STATUS_CREATION_SITES
         for s in integration_status_mutation_sites()
         if s.module != INTEGRATION_STATUS_CHOKEPOINT
     )

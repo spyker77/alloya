@@ -12,7 +12,7 @@ from src.services.knowledge import KnowledgeService
 
 
 async def require_attached_kb(assistant_id: UUID | str, doc_id: UUID | str, timeout: float = 90.0) -> None:
-    if CONFIG.KNOWLEDGE_BACKEND is not KnowledgeBackendEnum.VECTOR_STORE:
+    if CONFIG.KNOWLEDGE_BACKEND is not KnowledgeBackendEnum.VECTOR_STORE and not CONFIG.FAKE_KNOWLEDGE_DIR:
         raise RuntimeError(
             f"a knowledge-backed test needs the REAL vector store; got {CONFIG.KNOWLEDGE_BACKEND}. The fake "
             "backend hands out store ids Yandex has never heard of, so file_search finds nothing and the model "

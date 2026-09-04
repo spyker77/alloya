@@ -5,7 +5,7 @@
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mWebsite from '$lib/i18n/messages-website';
 	const m = { ...mShared, ...mWebsite };
-	import { localizeHref, deLocalizeHref } from '$lib/i18n/runtime';
+
 	import { auth } from '$lib/stores/auth.svelte';
 	import { theme } from '$lib/stores/theme.svelte';
 	import { websiteRoleMessages } from '$lib/i18n/lookups-website';
@@ -26,7 +26,6 @@
 
 	let { children } = $props();
 
-	// First-touch ad attribution (yclid/UTM) — re-checks on navigation, no-ops once captured.
 	$effect(() => {
 		captureFirstTouch(page.url);
 	});
@@ -48,25 +47,25 @@
 
 	const websiteTabItems = $derived([
 		{
-			href: localizeHref('/'),
+			href: '/',
 			label: () => m.website_nav_home(),
 			icon: House,
-			isActive: () => deLocalizeHref(page.url.pathname) === '/'
+			isActive: () => page.url.pathname === '/'
 		},
 		{
-			href: localizeHref('/platform'),
+			href: '/platform',
 			label: () => m.website_nav_platform(),
 			icon: Layers,
-			isActive: () => deLocalizeHref(page.url.pathname) === '/platform'
+			isActive: () => page.url.pathname === '/platform'
 		},
 		{
 			key: 'solutions',
 			label: () => m.website_nav_solutions(),
 			icon: Briefcase,
-			isActive: () => deLocalizeHref(page.url.pathname).startsWith('/solutions'),
+			isActive: () => page.url.pathname.startsWith('/solutions'),
 			children: SOLUTIONS_NAV_GROUPS.flatMap((group) =>
 				group.entries.map((entry, entryIndex) => ({
-					href: localizeHref(entry.href),
+					href: entry.href,
 					label: entry.label,
 					icon: entry.icon,
 					colorClass: entry.colorClass,
@@ -79,11 +78,11 @@
 			key: 'assistants',
 			label: () => m.website_nav_assistants(),
 			icon: Users,
-			isActive: () => deLocalizeHref(page.url.pathname).startsWith('/assistants'),
+			isActive: () => page.url.pathname.startsWith('/assistants'),
 			children: ASSISTANT_ROLES.filter((r) => r.slug !== 'custom').map((r) => {
 				const msgs = websiteRoleMessages(r.i18nKey);
 				return {
-					href: localizeHref(`/assistants/${r.slug}`),
+					href: `/assistants/${r.slug}`,
 					label: () => msgs?.name() ?? r.slug,
 					icon: r.icon,
 					colorClass: r.colorClass,
@@ -92,10 +91,10 @@
 			})
 		},
 		{
-			href: localizeHref('/pricing'),
+			href: '/pricing',
 			label: () => m.website_nav_pricing(),
 			icon: CreditCard,
-			isActive: () => deLocalizeHref(page.url.pathname) === '/pricing'
+			isActive: () => page.url.pathname === '/pricing'
 		},
 		{
 			key: 'theme',
@@ -105,9 +104,7 @@
 			action: () => theme.toggle()
 		},
 		{
-			href: auth.state.isAuthenticated
-				? localizeHref(auth.state.hasWorkspace ? '/dashboard' : '/onboarding')
-				: localizeHref('/login'),
+			href: auth.state.isAuthenticated ? (auth.state.hasWorkspace ? '/dashboard' : '/onboarding') : '/login',
 			label: () =>
 				auth.state.isAuthenticated
 					? auth.state.hasWorkspace

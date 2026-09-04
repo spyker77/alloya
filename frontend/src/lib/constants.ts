@@ -7,13 +7,31 @@ import type {
 } from '$lib/api/generated';
 
 import {
+	AgentRoleEnum as AgentRole,
+	AssistantGuidelineStatusEnum as AssistantGuidelineStatus,
+	BillingIntervalEnum as BillingInterval,
 	CallDirectionEnum as CallDirection,
 	CallPurposeEnum as CallPurpose,
+	CallSearchFieldEnum as CallSearchField,
+	CallSignatureStatusEnum as CallSignatureStatus,
 	CallStatusEnum as CallStatus,
 	CampaignStatusEnum as CampaignStatus,
 	FirstMessageModeEnum as FirstMessageMode,
+	IntegrationAuthFieldKindEnum as IntegrationAuthFieldKind,
+	IntegrationAuthTypeEnum as IntegrationAuthType,
+	IntegrationStatusEnum as IntegrationStatus,
 	KnowledgeDocumentStatusEnum as KnowledgeDocumentStatus,
+	LegalEntityProfileStatusEnum as LegalEntityProfileStatus,
+	McpAuthTypeEnum as McpAuthType,
+	McpTransportEnum as McpTransport,
+	NotificationChannelKindEnum as NotificationChannelKind,
+	NotificationChannelStatusEnum as NotificationChannelStatus,
+	NotificationEnrollmentEnum as NotificationEnrollment,
+	PartnerTierEnum as PartnerTier,
 	PaymentStatusEnum as PaymentStatus,
+	PhoneNumberSourceEnum as PhoneNumberSource,
+	PhoneNumberStatusEnum as PhoneNumberStatus,
+	PlanChangeDirectionEnum as PlanChangeDirection,
 	ScheduleTypeEnum as ScheduleType,
 	SentimentEnum as Sentiment,
 	SpeakerEnum as Speaker,
@@ -22,13 +40,31 @@ import {
 } from '$lib/api/generated';
 
 export {
+	AgentRole,
+	AssistantGuidelineStatus,
+	BillingInterval,
 	CallDirection,
 	CallPurpose,
+	CallSearchField,
+	CallSignatureStatus,
 	CallStatus,
 	CampaignStatus,
 	FirstMessageMode,
+	IntegrationAuthFieldKind,
+	IntegrationAuthType,
+	IntegrationStatus,
 	KnowledgeDocumentStatus,
+	LegalEntityProfileStatus,
+	McpAuthType,
+	McpTransport,
+	NotificationChannelKind,
+	NotificationChannelStatus,
+	NotificationEnrollment,
+	PartnerTier,
 	PaymentStatus,
+	PhoneNumberSource,
+	PhoneNumberStatus,
+	PlanChangeDirection,
 	ScheduleType,
 	Sentiment,
 	Speaker,
@@ -38,7 +74,6 @@ export {
 
 export type CallStatusType = CallStatusEnum;
 
-// Frontend-only; backend persists transcripts via SpeakerEnum.
 export const MessageRole = {
 	SYSTEM: 'system',
 	USER: 'user',
@@ -55,7 +90,6 @@ export type SubscriptionStatusType = SubscriptionStatusEnum;
 
 export type PaymentStatusType = PaymentStatusEnum;
 
-// Yandex-only: realtime runs on Yandex; OpenAI voices intentionally absent from picker.
 export const VOICES = [
 	'marina',
 	'dasha',
@@ -73,7 +107,6 @@ export const VOICES = [
 ] as const;
 export type VoiceType = (typeof VOICES)[number];
 
-// Gender split (mirrors the backend catalog) — groups the voice gallery.
 export const FEMININE_VOICES: readonly VoiceType[] = [
 	'marina',
 	'dasha',
@@ -113,7 +146,6 @@ export const COMPLETED_CALL_REMOVAL_DELAY_MS = 60000;
 
 export const DEFAULT_VOICE: VoiceType = 'marina';
 
-// Legacy OpenAI voices can survive on older assistants — coerce so Select isn't blank.
 export function coerceVoice(v: string | null | undefined): VoiceType {
 	return (VOICES as readonly string[]).includes(v ?? '') ? (v as VoiceType) : DEFAULT_VOICE;
 }
@@ -126,9 +158,6 @@ export const MAX_RECONNECT_DELAY_MS = 30000;
 
 export const WS_HEARTBEAT_INTERVAL_MS = 15000;
 
-// Browser ↔ Yandex realtime: symmetric 24kHz in/out (matches backend session config).
-// 24kHz chosen empirically — same perceptual quality as 44.1kHz for speech, half the bandwidth,
-// ~170ms faster TTF, matches Yandex TTS native ~22kHz output range.
 export const AUDIO_OUTPUT_SAMPLE_RATE = 24000;
 
 export const LIVE_CALL_SAMPLE_RATE = 8000;

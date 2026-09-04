@@ -5,10 +5,9 @@ from src.enums.notification import NotificationChannelKindEnum
 from src.integrations.registry import all_providers
 from src.services.knowledge import SUPPORTED_MIMES
 from src.services.partner import PARTNER_TIERS, STARTER_BONUS_DAYS, STARTER_BONUS_PCT
-from src.services.plan_catalog import PLAN_CATALOG
+from src.services.plan_catalog import PLAN_CATALOG, PLAN_NAME_RU
 
 DEMO_KB = Path(__file__).resolve().parents[2] / "about-alloya.md"
-RU_PLAN_NAMES = {"sprout": "Росток", "tree": "Дерево", "oasis": "Оазис"}
 
 
 def _digits(chunk: str) -> set[int]:
@@ -26,7 +25,7 @@ def test_the_hand_uploaded_demo_kb_quotes_the_real_prices():
     bullets = [chunk.split("\n\n")[0] for chunk in re.split(r"\n(?=- )", text)]
     checked = []
     for spec in active:
-        ru_name = RU_PLAN_NAMES[spec.slug]
+        ru_name = PLAN_NAME_RU[spec.tier]
         bullet = next((b for b in bullets if f"**{ru_name}**" in b and ("₽" in b or "рублей" in b)), None)
         assert bullet
         expected = {spec.monthly_price // 100, spec.included_minutes, spec.price_per_extra_minute // 100}
@@ -97,6 +96,7 @@ def test_the_demo_kb_names_every_owner_notification_channel():
         NotificationChannelKindEnum.EMAIL: "почт",
         NotificationChannelKindEnum.TELEGRAM: "telegram",
         NotificationChannelKindEnum.MAX: "max",
+        NotificationChannelKindEnum.PUSH: "на устройство",
     }
     assert set(channel_markers) == set(NotificationChannelKindEnum)
     for kind, marker in channel_markers.items():

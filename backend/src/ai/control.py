@@ -13,12 +13,9 @@ from src.schemas.call import TeammateRef
 logger = logging.getLogger(__name__)
 
 CONTROL_TIMEOUT = 6.0
-TRANSCRIPT_TURNS = 12  # only the recent tail matters for the latest request
-# END/ESCALATE are higher-stakes than routing (hanging up / pulling in a human), so demand more confidence.
+TRANSCRIPT_TURNS = 12
 ROUTE_MIN_CONFIDENCE = 0.6
 TERMINAL_MIN_CONFIDENCE = 0.75
-# A scheduled callback spends real minutes dialling a real person who may never have asked. Reversibility,
-# not action type, sets the tier — so it sits with the terminal actions, not with STAY.
 SIDE_ACTION_MIN_CONFIDENCE = 0.75
 
 
@@ -124,7 +121,7 @@ async def decide_action(
         if decision.confidence < ROUTE_MIN_CONFIDENCE:
             return _stay(result.usage, actions, dtmf_digits)
         idx = decision.target_index
-        if not 1 <= idx <= len(teammates):  # fail-closed: 0 = no target, or a hallucinated out-of-range number
+        if not 1 <= idx <= len(teammates):
             logger.info(
                 f"Control: route to out-of-range #{idx} (roster={len(teammates)}) — staying ({elapsed_ms:.0f}ms)"
             )

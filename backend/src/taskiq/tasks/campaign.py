@@ -25,7 +25,7 @@ from src.utils.time_utils import current_business_time, is_within_calling_hours,
 logger = logging.getLogger(__name__)
 
 
-@broker.task(schedule=[{"interval": 10}])  # polling cadence only — the global token bucket paces actual dialing
+@broker.task(schedule=[{"interval": 10}])
 async def process_campaign_pending_calls_task() -> dict[str, Any]:
     async with db_context() as db:
         try:
@@ -45,24 +45,17 @@ async def process_campaign_pending_calls_task() -> dict[str, Any]:
             for campaign in campaigns:
                 if campaign.calling_hours and not is_within_calling_hours(campaign.calling_hours, CONFIG.TIMEZONE):
                     continue
-                # Lock the rows so a concurrent promoter (the campaign-start task, or a slow tick overlapping
-                # the next) can't grab the same QUEUED calls and dial them twice; SKIP LOCKED keeps it non-blocking.
                 calls_result = await lock_rows_skipping_locked(
                     db, select(Call.id).where(Call.campaign_id == campaign.id, Call.status == CallStatusEnum.QUEUED)
                 )
                 selected_ids = list(calls_result.scalars().all())
 
                 if selected_ids:
-                    # Flip to PROCESSING before enqueuing so the concurrent promoter above can't re-pick them.
                     await db.execute(
                         update(Call).where(Call.id.in_(selected_ids)).values(status=CallStatusEnum.PROCESSING)
                     )
                     call_ids_to_queue.extend(selected_ids)
 
-            # Appointment flow: explicitly scheduled calls (callbacks, single scheduled dials, auto-retries)
-            # dial at their time regardless of campaign membership or calling hours. Campaign-flow picks above
-            # are already PROCESSING in this transaction, so the QUEUED filter can't double-select them.
-            # PAUSED campaigns hold theirs until resume (the worker would just requeue them each tick).
             scheduled_result = await lock_rows_skipping_locked(
                 db,
                 select(Call.id)
@@ -88,7 +81,6 @@ async def process_campaign_pending_calls_task() -> dict[str, Any]:
             logger.exception("Error processing pending campaign calls")
             return {"status": "error", "message": str(e)}
 
-    # Enqueue outside the DB transaction.
     total_queued = 0
     for cid in call_ids_to_queue:
         if await enqueue_paced_call(cid):
@@ -100,7 +92,7 @@ async def process_campaign_pending_calls_task() -> dict[str, Any]:
     return {"queued": total_queued, "campaigns_checked": campaign_count}
 
 
-@broker.task(schedule=[{"cron": "* * * * *"}])  # every minute
+@broker.task(schedule=[{"cron": "* * * * *"}])
 async def process_recurring_campaigns_task() -> dict[str, Any]:
     async with db_context() as db:
         try:
@@ -124,7 +116,7 @@ async def process_recurring_campaigns_task() -> dict[str, Any]:
             total_queued = 0
 
             for campaign in campaigns:
-                if not cron_matches_now(campaign.cron_expression, current_business_time()):  # recurring cron is LOCAL
+                if not cron_matches_now(campaign.cron_expression, current_business_time()):
                     continue
 
                 if campaign.calling_hours and not is_within_calling_hours(campaign.calling_hours, CONFIG.TIMEZONE):
@@ -192,10 +184,9 @@ async def process_recurring_campaigns_task() -> dict[str, Any]:
                     )
                     db.add(call)
                     total_queued += 1
-                    # Backstop for campaigns stored before schema-level dedup: never dial one person twice.
                     already_created.add(phone_number)
 
-            await db.commit()  # calls land QUEUED; the pending-calls pacer promotes + paces them
+            await db.commit()
 
         except Exception as e:
             logger.exception("Error processing recurring campaigns")
@@ -207,7 +198,7 @@ async def process_recurring_campaigns_task() -> dict[str, Any]:
     return {"queued": total_queued, "campaigns_triggered": campaigns_triggered, "campaigns_checked": len(campaigns)}
 
 
-@broker.task(schedule=[{"interval": 10}])  # every 10 seconds
+@broker.task(schedule=[{"interval": 10}])
 async def process_scheduled_calls_task() -> dict[str, Any]:
     async with db_context() as db:
         try:
@@ -301,7 +292,6 @@ async def process_campaign_calls_task(campaign_id: str) -> dict[str, Any]:
                 if phone_number in already_called:
                     continue
 
-                # Scheduled campaigns set scheduled_at so process_scheduled_calls_task fires them later.
                 scheduled_at = campaign.scheduled_at if campaign.schedule_type == ScheduleTypeEnum.SCHEDULED else None
                 call = CallService.build_outbound_call(
                     called_number=phone_number,
@@ -319,10 +309,9 @@ async def process_campaign_calls_task(campaign_id: str) -> dict[str, Any]:
                 )
                 db.add(call)
                 calls_created += 1
-                # Backstop for campaigns stored before schema-level dedup: never dial one person twice.
                 already_called.add(phone_number)
 
-            await db.commit()  # calls land QUEUED (or SCHEDULED); the pacer + activation task dial them
+            await db.commit()
 
         except Exception as e:
             logger.exception(f"Error processing campaign {camp_id}")
@@ -332,7 +321,7 @@ async def process_campaign_calls_task(campaign_id: str) -> dict[str, Any]:
     return {"status": "success", "calls_created": calls_created}
 
 
-@broker.task(schedule=[{"cron": "*/5 * * * *"}])  # every 5 minutes
+@broker.task(schedule=[{"cron": "*/5 * * * *"}])
 async def check_campaign_completion_task() -> dict[str, Any]:
     async with db_context() as db:
         try:

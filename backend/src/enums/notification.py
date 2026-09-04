@@ -2,18 +2,23 @@ from enum import StrEnum
 
 
 class NotificationChannelKindEnum(StrEnum):
-    # Each kind self-registers under src/notifications/<kind>/. EMAIL auto-binds to account email;
-    # TELEGRAM/MAX need an enrollment handshake (deep link → /start) to capture chat id.
     EMAIL = "email"
     TELEGRAM = "telegram"
     MAX = "max"
+    PUSH = "push"
+
+
+class NotificationEnrollmentEnum(StrEnum):
+    NONE = "none"
+    BOT_DEEP_LINK = "bot_deep_link"
+    BROWSER = "browser"
 
 
 class NotificationChannelStatusEnum(StrEnum):
-    PENDING = "pending"  # enrollment link issued, waiting for /start
-    ACTIVE = "active"  # verified, deliveries enabled
-    DISABLED = "disabled"  # user opted out
-    ERROR = "error"  # upstream rejected destination
+    PENDING = "pending"
+    ACTIVE = "active"
+    DISABLED = "disabled"
+    ERROR = "error"
 
 
 class NotificationCategoryEnum(StrEnum):

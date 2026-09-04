@@ -10,14 +10,15 @@ from src.infrastructure.storage import get_file
 from src.models.assistant import Assistant
 from src.models.knowledge_document import KnowledgeDocument
 from src.schemas.live_events import LiveDocumentFailedEvent, LiveDocumentReadyEvent
-from src.services.knowledge import KnowledgeService
+from src.services.knowledge import KnowledgeService, indexable_payload
+from src.services.knowledge_backends import get_knowledge_backend
 from src.services.live import publish_workspace_event
 from src.taskiq import broker
 
 logger = logging.getLogger(__name__)
 
 
-@broker.task(retry_on_error=True, max_retries=2)
+@broker.task
 async def process_knowledge_document_task(document_id: str, workspace_id: str) -> dict[str, Any]:
     doc_id = UUID(document_id)
     ws_id = UUID(workspace_id)
@@ -33,6 +34,9 @@ async def process_knowledge_document_task(document_id: str, workspace_id: str) -
 
         original_filename = doc.original_filename
         storage_key = doc.storage_key
+        filename = doc.filename
+        content_type = doc.content_type
+        indexed_file_id = doc.vector_store_file_id
 
         if doc.status != KnowledgeDocumentStatusEnum.PROCESSING:
             logger.warning(f"Document {doc_id} is not in processing state: {doc.status}")
@@ -50,18 +54,26 @@ async def process_knowledge_document_task(document_id: str, workspace_id: str) -
         return {"status": "error", "message": "Файл не найден в хранилище"}
 
     try:
+        if not indexed_file_id:
+            payload = await indexable_payload(filename, content_type, doc_id, file_data)
+            indexed_file_id = await get_knowledge_backend().upload_file(
+                payload.filename,
+                payload.data,
+                payload.content_type,
+            )
+
         async with db_context() as db:
             result = await db.execute(select(KnowledgeDocument).where(KnowledgeDocument.id == doc_id))
             doc = result.scalar_one_or_none()
             if not doc:
                 return {"status": "error", "message": "Document disappeared"}
             service = KnowledgeService(db)
-            assistant_ids_to_attach = await service.process_document(doc, file_data)
+            if doc.vector_store_file_id != indexed_file_id:
+                await service.record_indexed(doc, indexed_file_id)
+            assistant_ids_to_attach = await service.linked_assistant_ids(doc)
             doc.status = KnowledgeDocumentStatusEnum.READY
             await db.commit()
 
-        # Fan out per-assistant attach off the worker session — Yandex create_and_poll
-        # can stall ~30s and shouldn't tie up the document-processing db_context.
         for assistant_id in assistant_ids_to_attach:
             try:
                 await attach_documents_to_assistant_task.kiq(str(assistant_id), [str(doc_id)])
@@ -126,7 +138,6 @@ async def attach_documents_to_assistant_task(assistant_id: str, document_ids: li
 
 @broker.task
 async def sync_knowledge_assistant_task(assistant_id: str, reason: str) -> dict[str, Any]:
-    # Reconciles VS attachments against M2M edges (the source of truth). FORCE rebuilds unconditionally.
     a_id = UUID(assistant_id)
     logger.info(f"Syncing knowledge for assistant {a_id} (reason={reason})")
 

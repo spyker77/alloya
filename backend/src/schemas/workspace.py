@@ -83,8 +83,8 @@ class LegalEntityProfileUpsertRequest(BaseModel):
     legal_form: LegalFormEnum
     entity_name: str = Field(..., min_length=1, max_length=500)
     tax_id: str = Field(..., min_length=1, max_length=20)
-    kpp: str | None = Field(default=None, max_length=32)  # RU orgs only; length enforced post-strip
-    ogrn: str | None = Field(default=None, max_length=32)  # RU only; length enforced post-strip
+    kpp: str | None = Field(default=None, max_length=32)
+    ogrn: str | None = Field(default=None, max_length=32)
     legal_address: str = Field(..., min_length=1)
     contact_email: EmailStr
     contact_name: str | None = Field(default=None, max_length=255)
@@ -101,7 +101,7 @@ class LegalEntityProfileUpsertRequest(BaseModel):
         stripped = v.strip()
         legal_form = info.data.get("legal_form")
         if legal_form is None:
-            return stripped  # legal_form failed its own validation — surface that error instead
+            return stripped
         kind = derive_tax_id_kind(LEGAL_FORM_COUNTRY[legal_form], legal_form)
         if not is_valid_tax_id(stripped, kind):
             raise ValueError(f"Налоговый ID должен содержать ровно {TAX_ID_DIGIT_LENGTHS[kind]} цифр")
@@ -114,7 +114,6 @@ class LegalEntityProfileUpsertRequest(BaseModel):
         legal_form = info.data.get("legal_form")
         if legal_form is None:
             return stripped or None
-        # KPP exists only for RU organisations.
         if LEGAL_FORM_COUNTRY[legal_form] != CountryCodeEnum.RU or is_individual(legal_form):
             if stripped:
                 raise ValueError("КПП применим только для российских юридических лиц")
@@ -132,13 +131,12 @@ class LegalEntityProfileUpsertRequest(BaseModel):
         legal_form = info.data.get("legal_form")
         if legal_form is None:
             return stripped or None
-        # ОГРН/ОГРНИП exists only in the RU registry.
         if LEGAL_FORM_COUNTRY[legal_form] != CountryCodeEnum.RU:
             if stripped:
                 raise ValueError("ОГРН применим только для РФ")
             return None
         if not stripped:
-            return None  # optional even for RU
+            return None
         if not stripped.isdigit():
             raise ValueError("ОГРН должен содержать только цифры")
         expected = 15 if is_individual(legal_form) else 13

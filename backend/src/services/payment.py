@@ -21,7 +21,6 @@ logger = logging.getLogger(__name__)
 class PaymentService(PurchaseMixin, PlanChangeMixin, SettlementMixin):
     def __init__(self, db: AsyncSession, crypto: IntegrationCrypto | None = None):
         self.db = db
-        # Tests inject alternate crypto for key-rotation drills.
         self.crypto = crypto if crypto is not None else get_default_crypto()
 
     async def list_active_plans(self) -> list[BillingPlan]:

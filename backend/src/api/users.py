@@ -16,7 +16,7 @@ from src.schemas.user import (
     UserUpdate,
 )
 from src.security.disposable_email import is_disposable_email
-from src.services.compliance import ActiveCallsPreventDeletion, ExternalDataDeletionError, build_account_processing_info
+from src.services.compliance import ActiveCallsPreventDeletion, build_account_processing_info
 from src.services.workspace import LastOwnerError
 from src.taskiq.tasks.email import send_verification_email_task
 from src.utils.time_utils import utcnow
@@ -127,11 +127,6 @@ async def delete_my_account(current_user: IdentityUser, user_service: UserSvc) -
             status_code=status.HTTP_409_CONFLICT,
             detail="Нельзя удалить аккаунт, пока вы единственный владелец рабочего пространства с другими "
             "участниками. Сначала назначьте другого владельца",
-        ) from exc
-    except ExternalDataDeletionError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Не удалось полностью удалить данные аккаунта. Повторите попытку",
         ) from exc
 
     if result is None:

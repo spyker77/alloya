@@ -21,7 +21,7 @@ from src.utils.phone import normalize_to_e164
 class CallingHours(BaseModel):
     start: time = time(9, 0)
     end: time = time(18, 0)
-    days: list[int] = [1, 2, 3, 4, 5]  # Mon-Fri (ISO 8601: 1=Monday, 7=Sunday)
+    days: list[int] = [1, 2, 3, 4, 5]
 
     @field_validator("days")
     @classmethod
@@ -31,7 +31,6 @@ class CallingHours(BaseModel):
         return sorted(set(v))
 
 
-# One upload must not become a memory/DoS vector. Mirrored in frontend src/lib/constants.ts — keep in sync.
 MAX_CALL_LIST_CONTACTS = 10_000
 
 
@@ -46,7 +45,6 @@ class CampaignContact(BaseModel):
         return normalize_to_e164(v) if isinstance(v, str) else v
 
 
-# A duplicate number in one upload would dial the same person twice — keep the first occurrence.
 def _dedupe_by_phone(contacts: list[CampaignContact]) -> list[CampaignContact]:
     seen: set[str] = set()
     unique = []

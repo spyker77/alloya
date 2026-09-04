@@ -1,6 +1,5 @@
 from src.enums.billing import TaxIdKindEnum
 
-# Exact digit count for each tax-id kind.
 TAX_ID_DIGIT_LENGTHS: dict[TaxIdKindEnum, int] = {
     TaxIdKindEnum.INN_RU_ORG: 10,
     TaxIdKindEnum.INN_RU_IP: 12,

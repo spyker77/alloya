@@ -1,6 +1,7 @@
 import asyncio
+import contextlib
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 from fastapi import FastAPI, Request, Response, status
 from livekit import api
@@ -8,7 +9,12 @@ from livekit import api
 from src.config import CONFIG
 from src.handlers.call_helpers.constants import LIMITS
 from src.handlers.call_helpers.telephony.livekit_bridge import report_disposition, run_bridge
-from src.handlers.call_helpers.telephony.livekit_sip_trunks import is_call_room
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import (
+    PLATFORM_INBOUND_TRUNK_NAME,
+    LiveKitSipTrunkManager,
+    is_call_room,
+)
+from src.handlers.drain_token import issue_drain_token, presents_drain_token
 from src.logging_config import route_uvicorn_to_root, setup_logging
 
 logger = logging.getLogger(__name__)
@@ -17,7 +23,6 @@ SpawnBridge = Callable[[str, str, str, str], Awaitable[None]]
 
 
 def _to_ws(url: str) -> str:
-    # run_bridge connects over ws(s); the configured API URL is http(s) — same host, swap the scheme.
     if url.startswith("https://"):
         return "wss://" + url[len("https://") :]
     if url.startswith("http://"):
@@ -44,7 +49,7 @@ class BridgeDispatcher:
         return api.WebhookReceiver(api.TokenVerifier(self._key, self._secret))
 
     async def handle_webhook(self, body: bytes, auth_token: str) -> str:
-        event = self._verifier().receive(body.decode(), auth_token)  # raises on a bad signature
+        event = self._verifier().receive(body.decode(), auth_token)
         await self._route(event)
         return event.event
 
@@ -59,7 +64,7 @@ class BridgeDispatcher:
             self.start_bridge(room)
         elif event.event == "room_finished":
             self.stop_bridge(room)
-        elif event.event == "participant_connection_aborted":  # never-connected callee, NOT participant_left
+        elif event.event == "participant_connection_aborted":
             await self._maybe_report_disposition(event)
 
     async def _maybe_report_disposition(self, event) -> None:
@@ -80,7 +85,7 @@ class BridgeDispatcher:
             logger.info(f"draining, refused a new bridge for room '{room_name}'")
             return False
         if room_name in self._bridges:
-            return False  # already bridging (webhook redelivery, or our own join echoed back)
+            return False
         self._bridges[room_name] = asyncio.create_task(self._supervise(room_name))
         logger.info(f"dispatched bridge for room '{room_name}' ({len(self._bridges)} active)")
         return True
@@ -114,10 +119,42 @@ class BridgeDispatcher:
 DRAIN_POLL_SECONDS = 1.0
 DRAIN_DEADLINE_SECONDS = LIMITS.MAX_CALL_LENGTH + 30
 FORCE_STOP_GRACE_SECONDS = 5.0
+DISPATCH_RULE_RETRY_SECONDS = 30.0
+
+
+async def reconcile_platform_dispatch_rule() -> bool:
+    try:
+        rule_id = await LiveKitSipTrunkManager().reconcile_platform_dispatch_rule()
+    except Exception:
+        logger.exception("platform dispatch rule reconciliation failed; inbound calls land in rooms this pod ignores")
+        return False
+    if rule_id:
+        logger.info(f"platform dispatch rule {rule_id} reconciled to trunk {PLATFORM_INBOUND_TRUNK_NAME!r}")
+    return True
+
+
+async def keep_dispatch_rule_reconciled() -> None:
+    while not await reconcile_platform_dispatch_rule():
+        await asyncio.sleep(DISPATCH_RULE_RETRY_SECONDS)
+
+
+@contextlib.asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    reconciler: asyncio.Task | None = None
+    if CONFIG.LIVEKIT_API_URL:
+        reconciler = asyncio.create_task(keep_dispatch_rule_reconciled())
+    try:
+        yield
+    finally:
+        if reconciler is not None:
+            reconciler.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await reconciler
 
 
 def build_app(dispatcher: BridgeDispatcher) -> FastAPI:
-    app = FastAPI()
+    app = FastAPI(lifespan=_lifespan)
+    app.state.drain_token = issue_drain_token()
 
     @app.post("/livekit/webhook")
     async def webhook(request: Request) -> Response:
@@ -140,8 +177,7 @@ def build_app(dispatcher: BridgeDispatcher) -> FastAPI:
 
     @app.get("/health/drain", include_in_schema=False)
     async def drain(request: Request, response: Response) -> dict[str, int | str]:
-        client = request.client
-        if not client or client.host not in ("127.0.0.1", "::1"):
+        if not presents_drain_token(request):
             response.status_code = status.HTTP_404_NOT_FOUND
             return {"status": "not_found"}
         dispatcher.stop_accepting()

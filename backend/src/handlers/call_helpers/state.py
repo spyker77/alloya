@@ -3,16 +3,11 @@ import statistics
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import StrEnum
 
 from src.ai.models import Unit
+from src.config import CONFIG
 from src.handlers.call_helpers.constants import CALL_VAD_SILENCE_MS, LIMITS
 from src.handlers.call_helpers.messages import MessageInput
-
-
-class HangupMode(StrEnum):
-    IMMEDIATE = "immediate"
-    GRACEFUL = "graceful"
 
 
 @dataclass
@@ -20,8 +15,8 @@ class TurnLatency:
     turn_index: int
     speech_stopped_at: float
     first_audio_at: float
-    inference_ms: float  # speech_stopped → first audio_delta (model + TTS)
-    felt_ms: float  # inference + the configured VAD silence window — the wait the caller actually heard
+    inference_ms: float
+    felt_ms: float
 
 
 @dataclass
@@ -52,7 +47,7 @@ class TurnLatencyTracker:
         return turn
 
     def record_tool_timing(self, timing: dict) -> None:
-        turn_index = len(self.turns)  # in-flight turn (not yet appended)
+        turn_index = len(self.turns)
         self.tool_timings[turn_index] = timing
 
     @staticmethod
@@ -96,39 +91,42 @@ class SpeechState:
     last_speech_end_monotonic: float = 0.0
 
 
-def _idle_response_event() -> asyncio.Event:
-    event = asyncio.Event()
-    event.set()  # idle default = no response in flight; begin_response clears it, response.done sets it again
-    return event
-
-
 @dataclass(slots=True, kw_only=True)
 class ConversationState:
     messages: list[MessageInput] = field(default_factory=list)
     waiting_for_initial_greeting: bool = False
     finalized: bool = False
     last_response_heard: bool = False
-    monitoring: bool = False  # a human took the caller over; the shared control plane must not act
+    monitoring: bool = False
     turn_latency: TurnLatencyTracker = field(default_factory=TurnLatencyTracker)
     caller_turn_reasons: Counter[str] = field(default_factory=Counter)
     caller_turn_rungs: Counter[str] = field(default_factory=Counter)
     caller_eou_score_rungs: Counter[str] = field(default_factory=Counter)
     caller_resumed_after_commit: Counter[str] = field(default_factory=Counter)
 
+    def turn_summary(self) -> dict[str, object]:
+        return {
+            "turn_latency": self.turn_latency.to_summary(),
+            "caller_turns": dict(self.caller_turn_reasons),
+            "caller_turn_rungs": dict(self.caller_turn_rungs),
+            "caller_eou_scores": dict(self.caller_eou_score_rungs),
+            "caller_resumed_after_commit": dict(self.caller_resumed_after_commit),
+            "eou_rung_thresholds": list(CONFIG.EOU_RUNG_THRESHOLDS),
+        }
+
 
 @dataclass(slots=True)
 class CallState(ConversationState):
     latest_media_timestamp: int = 0
     marks_pending: int = 0
-    response_start_timestamp: int | None = None  # when assistant response started (media ts, for truncation)
-    response_start_offset_ms: int | None = None  # recording offset when assistant started speaking
+    response_start_timestamp: int | None = None
+    response_start_offset_ms: int | None = None
     call_start_time: datetime | None = None
     call_end_time: datetime | None = None
     speech: SpeechState = field(default_factory=SpeechState)
-    pending_response_event: asyncio.Event = field(default_factory=_idle_response_event)
     last_running_cost_monotonic: float = 0.0
-    handover: Handover | None = None  # set once when the operator leg opened; priced and marked from it
-    concurrency: dict[str, int] | None = None  # ACTIVE sessions when this call joined; peak is a SQL max()
+    handover: Handover | None = None
+    concurrency: dict[str, int] | None = None
 
 
 @dataclass
@@ -157,7 +155,7 @@ class TaskState:
         try:
             current = asyncio.current_task()
         except RuntimeError:
-            current = None  # called outside a running loop (e.g. sync teardown) — cancel everything
+            current = None
 
         for task in [
             self.master_failsafe,
@@ -182,13 +180,12 @@ class TokenUsage:
     output_audio_seconds: float = 0.0
 
     def add_input_audio(self, num_bytes: int, sample_rate: int) -> None:
-        self.input_audio_seconds += num_bytes / (sample_rate * 2)  # PCM16 → 2 bytes/sample
+        self.input_audio_seconds += num_bytes / (sample_rate * 2)
 
     def add_output_audio(self, num_bytes: int, sample_rate: int) -> None:
         self.output_audio_seconds += num_bytes / (sample_rate * 2)
 
     def update_from_openai(self, usage: dict, cached_inclusive: bool = True) -> None:
-        # OpenAI includes cached in input counts; Yandex reports them exclusive. Normalize to inclusive.
         if not usage:
             return
         input_details = usage.get("input_token_details") or {}

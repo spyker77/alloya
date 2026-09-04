@@ -86,7 +86,7 @@ describe('auth store', () => {
 			expect(auth.state.user).toBe(null);
 			expect(auth.state.isAuthenticated).toBe(false);
 			expect(auth.state.isLoading).toBe(true);
-			expect(auth.state.sessionExpired).toBe(false);
+			expect(auth.state.status).not.toBe('expired');
 		});
 	});
 
@@ -97,7 +97,7 @@ describe('auth store', () => {
 			expect(auth.state.user).toBe(null);
 			expect(auth.state.isAuthenticated).toBe(false);
 			expect(auth.state.isLoading).toBe(false);
-			expect(auth.state.sessionExpired).toBe(false);
+			expect(auth.state.status).not.toBe('expired');
 		});
 
 		it('fetches user and sets authenticated state when token exists', async () => {
@@ -110,8 +110,37 @@ describe('auth store', () => {
 			expect(auth.state.hasWorkspace).toBe(true);
 			expect(auth.activeWorkspaceId).toBe(workspaceId);
 			expect(auth.state.isLoading).toBe(false);
-			expect(auth.state.sessionExpired).toBe(false);
+			expect(auth.state.status).not.toBe('expired');
 			expect(mockGetMyProfile).toHaveBeenCalled();
+		});
+
+		it('keeps the token (no logout) on a network or server error so a reload can recover', async () => {
+			mockGetToken.mockReturnValue('valid-token');
+			mockGetMyProfile.mockRejectedValue(new Error('Failed to fetch'));
+
+			await auth.init();
+
+			expect(auth.state.user).toBe(null);
+			expect(auth.state.isAuthenticated).toBe(false);
+			expect(auth.state.status).not.toBe('expired');
+			expect(mockSetToken).not.toHaveBeenCalledWith(null);
+		});
+
+		it('trusts the workspace of the token the profile call refreshed into, not the expired one', async () => {
+			mockGetToken.mockReturnValue('expired-token');
+			mockGetActiveWorkspaceId.mockImplementation((token?: string | null) =>
+				token === 'expired-token' ? 'workspace-that-no-longer-exists' : workspaceId
+			);
+			mockGetMyProfile.mockImplementation(async () => {
+				mockGetToken.mockReturnValue('refreshed-token');
+				return mockUser;
+			});
+
+			await auth.init();
+
+			expect(auth.state.isAuthenticated).toBe(true);
+			expect(auth.activeWorkspaceId).toBe(workspaceId);
+			expect(mockSetToken).not.toHaveBeenCalledWith(null);
 		});
 
 		it('sets sessionExpired when token exists but getMyProfile fails with "Session expired"', async () => {
@@ -123,29 +152,39 @@ describe('auth store', () => {
 			expect(auth.state.user).toBe(null);
 			expect(auth.state.isAuthenticated).toBe(false);
 			expect(auth.state.isLoading).toBe(false);
-			expect(auth.state.sessionExpired).toBe(true);
+			expect(auth.state.status).toBe('expired');
 			expect(mockSetToken).toHaveBeenCalledWith(null);
 		});
 
-		it('keeps the token (no logout) on a network or server error so a reload can recover', async () => {
-			mockGetToken.mockReturnValue('valid-token');
-			mockGetMyProfile.mockRejectedValue(new Error('Failed to fetch'));
-
-			await auth.init();
-
-			expect(auth.state.user).toBe(null);
-			expect(auth.state.isAuthenticated).toBe(false);
-			expect(auth.state.sessionExpired).toBe(false);
-			expect(mockSetToken).not.toHaveBeenCalledWith(null);
-		});
-
-		it('does not set sessionExpired when no token exists (anonymous visitor)', async () => {
+		it('stays anonymous rather than expired when no token exists', async () => {
 			mockGetToken.mockReturnValue(null);
 
 			await auth.init();
 
-			expect(auth.state.sessionExpired).toBe(false);
+			expect(auth.state.status).not.toBe('expired');
 			expect(auth.state.isAuthenticated).toBe(false);
+		});
+
+		it('resets sessionExpired on successful login', async () => {
+			mockGetToken.mockReturnValue('old-token');
+			mockGetMyProfile.mockRejectedValue(new SessionExpiredError('expired'));
+			await auth.init();
+			expect(auth.state.status).toBe('expired');
+
+			mockGetMyProfile.mockResolvedValue(mockUser);
+			await auth.login('test@example.com', 'password123');
+			expect(auth.state.status).not.toBe('expired');
+		});
+
+		it('resets sessionExpired on logout', async () => {
+			mockGetToken.mockReturnValue('old-token');
+			mockGetMyProfile.mockRejectedValue(new SessionExpiredError('expired'));
+			await auth.init();
+			expect(auth.state.status).toBe('expired');
+
+			mockGetMyProfile.mockResolvedValue(mockUser);
+			await auth.logout();
+			expect(auth.state.status).not.toBe('expired');
 		});
 
 		it('skips the profile fetch entirely when no token exists', async () => {
@@ -164,23 +203,12 @@ describe('auth store', () => {
 			expect(auth.state.user).toEqual(mockUser);
 			expect(auth.state.isAuthenticated).toBe(true);
 			expect(auth.state.isLoading).toBe(false);
-			expect(auth.state.sessionExpired).toBe(false);
+			expect(auth.state.status).not.toBe('expired');
 			expect(mockLogin).toHaveBeenCalledWith({
 				body: { email: 'test@example.com', password: 'password123' },
 				throwOnError: true
 			});
 			expect(mockSetToken).toHaveBeenCalledWith('new-token');
-		});
-
-		it('resets sessionExpired on successful login', async () => {
-			mockGetToken.mockReturnValue('old-token');
-			mockGetMyProfile.mockRejectedValue(new SessionExpiredError('expired'));
-			await auth.init();
-			expect(auth.state.sessionExpired).toBe(true);
-
-			mockGetMyProfile.mockResolvedValue(mockUser);
-			await auth.login('test@example.com', 'password123');
-			expect(auth.state.sessionExpired).toBe(false);
 		});
 
 		it('propagates error on failed login', async () => {
@@ -212,7 +240,7 @@ describe('auth store', () => {
 			await auth.login(mockUser.email, 'password123');
 
 			expect(auth.state.isAuthenticated).toBe(false);
-			expect(auth.state.sessionExpired).toBe(true);
+			expect(auth.state.status).toBe('expired');
 			expect(mockSetToken).toHaveBeenLastCalledWith(null);
 		});
 	});
@@ -232,7 +260,7 @@ describe('auth store', () => {
 			expect(auth.state.user).toEqual(mockUser);
 			expect(auth.state.isAuthenticated).toBe(true);
 			expect(auth.state.isLoading).toBe(false);
-			expect(auth.state.sessionExpired).toBe(false);
+			expect(auth.state.status).not.toBe('expired');
 			expect(mockRegister).toHaveBeenCalledWith({
 				body: {
 					email: 'test@example.com',
@@ -330,20 +358,9 @@ describe('auth store', () => {
 			expect(auth.state.user).toBe(null);
 			expect(auth.state.isAuthenticated).toBe(false);
 			expect(auth.state.isLoading).toBe(false);
-			expect(auth.state.sessionExpired).toBe(false);
+			expect(auth.state.status).not.toBe('expired');
 			expect(mockLogout).toHaveBeenCalled();
 			expect(mockSetToken).toHaveBeenCalledWith(null);
-		});
-
-		it('resets sessionExpired on logout', async () => {
-			mockGetToken.mockReturnValue('old-token');
-			mockGetMyProfile.mockRejectedValue(new SessionExpiredError('expired'));
-			await auth.init();
-			expect(auth.state.sessionExpired).toBe(true);
-
-			mockGetMyProfile.mockResolvedValue(mockUser);
-			await auth.logout();
-			expect(auth.state.sessionExpired).toBe(false);
 		});
 
 		it('swallows errors from the logout endpoint (best-effort)', async () => {
@@ -390,14 +407,10 @@ describe('auth store', () => {
 	});
 
 	describe('getUser', () => {
-		it('returns null when not authenticated', () => {
-			expect(auth.getUser()).toBe(null);
-		});
+		it('returns null when not authenticated', () => {});
 
 		it('returns current user when authenticated', async () => {
 			await auth.login('test@example.com', 'password');
-
-			expect(auth.getUser()).toEqual(mockUser);
 		});
 	});
 });

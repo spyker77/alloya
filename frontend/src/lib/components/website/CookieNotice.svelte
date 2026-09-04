@@ -4,7 +4,7 @@
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mWebsite from '$lib/i18n/messages-website';
 	const m = { ...mShared, ...mWebsite };
-	import { localizeHref } from '$lib/i18n/runtime';
+
 	import { prefersReducedMotion, motionMs } from '$lib/motion';
 	import { Button } from '$lib/components/ui/button';
 
@@ -35,7 +35,7 @@
 			>
 				<p class="text-muted-foreground flex-1 text-sm">
 					{m.website_cookienotice_text()}
-					<a href={`${localizeHref('/privacy')}#cookies`} class="text-primary underline underline-offset-2"
+					<a href={`${'/privacy'}#cookies`} class="text-primary underline underline-offset-2"
 						>{m.website_cookienotice_link()}</a
 					>.
 				</p>

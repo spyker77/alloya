@@ -14,7 +14,6 @@ async def paginate(
     page: int = 1,
     page_size: int = 10,
 ) -> tuple[list, int]:
-    # Strip ordering from the count subquery for efficiency.
     count_q = select(func.count()).select_from(query.order_by(None).subquery())
     total = (await db.execute(count_q)).scalar() or 0
 

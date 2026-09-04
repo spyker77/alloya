@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-dashboard';
+	import { IntegrationAuthFieldKind, IntegrationAuthType } from '$lib/constants';
 	import { integrationStatusLabel, translateKey } from '$lib/i18n/lookups-dashboard';
 	import { createConnection, deleteConnection, listConnections } from '$lib/api/generated';
 	import type {
@@ -28,15 +29,12 @@
 
 	let showAddServer = $state(false);
 
-	// Active providers first, coming-soon last — keeps the catalog scannable as more providers ship.
 	let providers = $derived<IntegrationProviderInfo[]>(
 		data.providers.toSorted((a, b) => Number(!a.ready) - Number(!b.ready))
 	);
-	// Writable derived: tracks data.connections, override locally via refreshConnections().
 	let connections = $derived<IntegrationConnection[]>(data.connections);
 	let loadError = $state('');
 
-	// Connect dialog state
 	let connectDialogOpen = $state(false);
 	let activeProvider = $state<IntegrationProviderInfo | null>(null);
 	let displayName = $state('');
@@ -107,12 +105,8 @@
 			deleteTarget = null;
 			await refreshConnections();
 		},
-		{ onError: (err) => getErrorMessage(err, m.integrations_deleteerror()) }
+		{ onError: (err) => getErrorMessage(err, m.integrations_deleteerror()), toast: true }
 	);
-
-	$effect(() => {
-		if (deleteAction.error) toast.error(deleteAction.error);
-	});
 
 	async function submitConnect() {
 		saveError = '';
@@ -155,7 +149,6 @@
 
 	<McpServers bind:showAddDialog={showAddServer} initialConnections={data.mcpConnections} />
 
-	<!-- ── Provider catalog (connected accounts merged inline per card) ── -->
 	<Card>
 		<CardHeader>
 			<CardTitle>{m.integrations_catalog_title()}</CardTitle>
@@ -166,7 +159,7 @@
 				{#each providers as provider (provider.provider)}
 					{@const providerConnections = connections.filter((c) => c.provider === provider.provider)}
 					{@const comingSoon = !provider.ready}
-					{@const isMarketplace = provider.auth_method.type === 'marketplace_install'}
+					{@const isMarketplace = provider.auth_method.type === IntegrationAuthType.MARKETPLACE_INSTALL}
 					{@const providerLabel = translateKey(provider.name_i18n_key)}
 					<Card
 						class={comingSoon ? 'flex flex-col opacity-60' : 'flex flex-col'}
@@ -251,7 +244,6 @@
 	</Card>
 </div>
 
-<!-- ── Connect dialog ─────────────────────────────────────────────── -->
 <Dialog
 	bind:open={connectDialogOpen}
 	title={activeProvider
@@ -296,7 +288,11 @@
 					</label>
 					<Input
 						id={`integration-field-${field.key}`}
-						type={field.kind === 'secret' ? 'password' : field.kind === 'url' ? 'url' : 'text'}
+						type={field.kind === IntegrationAuthFieldKind.SECRET
+							? 'password'
+							: field.kind === IntegrationAuthFieldKind.URL
+								? 'url'
+								: 'text'}
 						bind:value={credentials[field.key]}
 						placeholder={field.placeholder}
 						required={field.required}
@@ -327,7 +323,6 @@
 	{/if}
 </Dialog>
 
-<!-- ── Delete confirm ─────────────────────────────────────────────── -->
 <ConfirmDialog
 	bind:open={deleteDialogOpen}
 	title={m.integrations_confirmdelete()}

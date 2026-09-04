@@ -1,11 +1,13 @@
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import text as sa_text
 from sqlalchemy import update as sa_update
 
+from src.enums.compliance import ExternalObjectKindEnum
 from src.enums.knowledge import KnowledgeDocumentStatusEnum
 from src.enums.telephony import (
     CallSessionStatusEnum,
@@ -14,7 +16,9 @@ from src.enums.telephony import (
 )
 from src.models.assistant import assistant_knowledge_documents
 from src.models.call import Call
+from src.models.pending_external_deletion import PendingExternalDeletion
 from src.services.call_session import STALE_THRESHOLD_SECONDS
+from src.services.compliance import EXTERNAL_DELETION_ALERT_AFTER_ATTEMPTS
 from src.services.knowledge import KnowledgeService
 from src.taskiq.tasks.maintenance import (
     ENUM_COLUMN_FLOOR,
@@ -24,6 +28,7 @@ from src.taskiq.tasks.maintenance import (
     reap_stuck_processing_calls_task,
     reconcile_assistant_vector_stores_task,
     reconcile_telephony_costs_task,
+    retry_pending_external_deletions_task,
     validate_enum_storage_task,
 )
 from src.utils.time_utils import utcnow
@@ -311,3 +316,72 @@ async def test_stale_session_task_keeps_the_duration_of_a_call_that_did_connect(
     await db_session.refresh(call)
     assert call.status == CallStatusEnum.COMPLETED
     assert 178 <= call.duration <= 185
+
+
+async def _queued(db_session, reference, attempts=1, due=True, **overrides):
+    row = PendingExternalDeletion(
+        kind=ExternalObjectKindEnum.STORAGE_OBJECT,
+        reference=reference,
+        workspace_id=uuid4(),
+        attempts=attempts,
+        last_error="storage unavailable",
+        next_attempt_at=utcnow() - timedelta(minutes=1) if due else utcnow() + timedelta(hours=1),
+        **overrides,
+    )
+    db_session.add(row)
+    await db_session.commit()
+    return row.id
+
+
+async def test_a_queued_deletion_that_now_succeeds_leaves_the_queue(db_session, monkeypatch):
+    row_id = await _queued(db_session, "recordings/gone.mp3")
+    monkeypatch.setattr("src.services.compliance.delete_file", AsyncMock(return_value=True))
+
+    result = await retry_pending_external_deletions_task()
+
+    assert result == {"due": 1, "finished": 1, "failed": 0, "alerted": 0}
+    assert await db_session.get(PendingExternalDeletion, row_id) is None
+
+
+async def test_a_queued_deletion_that_fails_again_backs_off_without_alerting_early(db_session, monkeypatch):
+    row_id = await _queued(db_session, "recordings/stuck.mp3", attempts=2)
+    monkeypatch.setattr("src.services.compliance.delete_file", AsyncMock(side_effect=RuntimeError("still down")))
+
+    result = await retry_pending_external_deletions_task()
+
+    row = await db_session.get(PendingExternalDeletion, row_id)
+    await db_session.refresh(row)
+    assert result["failed"] == 1 and result["alerted"] == 0
+    assert row.attempts == 3
+    assert row.last_error == "still down"
+    assert timedelta(minutes=55) < row.next_attempt_at - utcnow() <= timedelta(minutes=60)
+    assert row.alerted_at is None
+
+
+async def test_a_deletion_stuck_for_many_attempts_alerts_ops_exactly_once(db_session, monkeypatch, mock_send_email):
+    row_id = await _queued(db_session, "vs-stuck", attempts=EXTERNAL_DELETION_ALERT_AFTER_ATTEMPTS - 1)
+    monkeypatch.setattr("src.services.compliance.delete_file", AsyncMock(side_effect=RuntimeError("forbidden")))
+
+    first = await retry_pending_external_deletions_task()
+    row = await db_session.get(PendingExternalDeletion, row_id)
+    await db_session.refresh(row)
+    row.next_attempt_at = utcnow() - timedelta(minutes=1)
+    await db_session.commit()
+    second = await retry_pending_external_deletions_task()
+
+    assert (first["alerted"], second["alerted"]) == (1, 0)
+    assert mock_send_email.await_count == 1
+    assert "Зависшее удаление" in mock_send_email.await_args.kwargs["subject"]
+    await db_session.refresh(row)
+    assert row.alerted_at is not None
+
+
+async def test_a_deletion_not_yet_due_is_left_alone(db_session, monkeypatch):
+    await _queued(db_session, "recordings/later.mp3", due=False)
+    delete = AsyncMock(return_value=True)
+    monkeypatch.setattr("src.services.compliance.delete_file", delete)
+
+    result = await retry_pending_external_deletions_task()
+
+    assert result["due"] == 0
+    delete.assert_not_awaited()

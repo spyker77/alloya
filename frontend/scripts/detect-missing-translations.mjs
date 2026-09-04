@@ -1,6 +1,3 @@
-#!/usr/bin/env node
-// Backend `_i18n_key="..."` literals must have matching exports in messages.ts —
-// `translateKey()` silently falls back to the raw key string otherwise.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

@@ -26,7 +26,6 @@ async def pay_statement(
     _: InternalOnly,
     partner_service: PartnerSvc,
 ) -> None:
-    # Internal (founder back-office): record a payout against a confirmed statement. Server-to-server only.
     try:
         statement = await partner_service.mark_statement_paid(statement_id, data.paid_amount, data.payout_reference)
     except ValueError as exc:

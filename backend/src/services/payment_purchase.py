@@ -46,14 +46,15 @@ from src.services.payment_errors import (
     TopupSubscriptionRequired,
     TrialTopupUnavailable,
 )
+from src.services.plan_catalog import BILLING_INTERVAL_RU, plan_display_name
 from src.utils.billing_dates import generate_order_ref
 from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
-TOPUP_MIN_KOPECKS = 10_000  # 100 ₽
-TOPUP_MAX_KOPECKS = 100_000_000  # 1 000 000 ₽
+TOPUP_MIN_KOPECKS = 10_000
+TOPUP_MAX_KOPECKS = 100_000_000
 MAX_PENDING_WIRE_PAYMENTS = 8
 WIRE_INVOICE_DUE_DAYS = 14
 WIRE_INVOICE_DEBOUNCE = timedelta(hours=1)
@@ -91,7 +92,6 @@ class PurchaseMixin:
         fail_url: str,
         billing_interval: BillingIntervalEnum,
     ) -> CheckoutResponse:
-        # TRIALING → ACTIVE converts in place.
         if payment_provider not in CARD_PROVIDERS:
             raise CardPaymentUnsupported()
 
@@ -298,7 +298,6 @@ class PurchaseMixin:
             await self._refuse_wire_payment_pileup(order.workspace_id, wire_provider)
 
         invoice_number = generate_order_ref(now)
-        # Snapshot payer fields before the commit drops the profile lock.
         payer_name = profile.entity_name
         payer_tax_id = profile.tax_id
         payer_kpp = profile.kpp
@@ -489,7 +488,7 @@ class PurchaseMixin:
                 amount=price,
                 currency=plan.currency,
                 description=f"{'Renewal' if is_renewal else 'Subscription'}: {plan.name} ({billing_interval.value})",
-                purpose=f"Подписка аллоя — {plan.name} ({billing_interval.value})",
+                purpose=f"Подписка аллоя — {plan_display_name(plan)} ({BILLING_INTERVAL_RU[billing_interval]})",
                 plan_id=plan_id,
                 billing_interval=billing_interval,
                 subscription_id=subscription_id,
@@ -522,7 +521,7 @@ class PurchaseMixin:
                 amount=price,
                 currency=plan.currency,
                 description=f"SBP B2B subscription: {plan.name} ({billing_interval.value})",
-                purpose=f"Оплата подписки аллоя — {plan.name} ({billing_interval.value})",
+                purpose=f"Подписка аллоя — {plan_display_name(plan)} ({BILLING_INTERVAL_RU[billing_interval]})",
                 plan_id=plan_id,
                 billing_interval=billing_interval,
                 subscription_id=None,

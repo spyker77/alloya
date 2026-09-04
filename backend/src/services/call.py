@@ -355,7 +355,6 @@ class CallService:
                 error_message="Сервис не настроен. Пожалуйста, обратитесь в поддержку.",
             )
 
-        # Load before acquiring slot to fail fast.
         assistant_config = await self.load_assistant_config(phone_record.assistant_id, phone_record.workspace_id)
 
         if not assistant_config:
@@ -625,7 +624,6 @@ class CallService:
         return await paginate(self.db, query, page=page, page_size=page_size)
 
     async def _load_teammates(self, assistant_id: UUID, workspace_id: UUID) -> list[TeammateRef]:
-        # The assistant's own team, minus self — the transfer_to_assistant roster.
         my_team_id = (
             await self.db.execute(select(Assistant.team_id).where(Assistant.id == assistant_id))
         ).scalar_one_or_none()

@@ -8,7 +8,6 @@ from src.handlers.call_helpers.telephony.events import (
     TelephonyMarkReceived,
     TelephonyMediaReceived,
     TelephonyStreamStarted,
-    TelephonyStreamStopped,
 )
 from src.handlers.call_helpers.telephony.livekit_provider import LiveKitProvider
 
@@ -28,11 +27,6 @@ def _livekit_provider_with_stream() -> LiveKitProvider:
             {"stream_id": "lk-session-42"},
         ),
         (
-            {"event": "stop"},
-            TelephonyStreamStopped,
-            {},
-        ),
-        (
             {"event": "mark", "name": "audio-end-1"},
             TelephonyMarkReceived,
             {"name": "audio-end-1"},
@@ -43,7 +37,7 @@ def _livekit_provider_with_stream() -> LiveKitProvider:
             {"digit": "9"},
         ),
     ],
-    ids=["start", "stop", "mark", "dtmf"],
+    ids=["start", "mark", "dtmf"],
 )
 def test_livekit_parse_event_envelope(raw_json, expected_type, expected_attrs):
     provider = LiveKitProvider()

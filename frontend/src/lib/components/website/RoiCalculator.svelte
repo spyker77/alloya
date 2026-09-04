@@ -40,9 +40,7 @@
 		</SectionHeading>
 
 		<div class="glass shadow-soft-lg mx-auto max-w-2xl rounded-3xl p-8 sm:p-12">
-			<!-- ── Inputs ── -->
 			<div class="grid grid-cols-1 gap-8 sm:grid-cols-2">
-				<!-- Calls per day -->
 				<div>
 					<div class="mb-4 text-center">
 						<span class="text-foreground text-3xl font-extrabold tracking-tight sm:text-4xl">
@@ -65,7 +63,6 @@
 					</div>
 				</div>
 
-				<!-- Average duration -->
 				<div>
 					<div class="mb-4 text-center">
 						<span class="text-foreground text-3xl font-extrabold tracking-tight sm:text-4xl">
@@ -92,7 +89,6 @@
 				</div>
 			</div>
 
-			<!-- ── Monthly volume indicator ── -->
 			<div class="my-8 flex items-center gap-3">
 				<div class="border-border flex-1 border-t"></div>
 				<span class="text-muted-foreground text-sm font-medium tabular-nums">
@@ -102,9 +98,7 @@
 				<div class="border-border flex-1 border-t"></div>
 			</div>
 
-			<!-- ── Results ── -->
 			<div class="grid grid-cols-1 gap-6 sm:grid-cols-3">
-				<!-- AI cost (best tier) -->
 				<div class="text-center">
 					<p class="text-muted-foreground text-sm font-medium">
 						{m.website_pricing_calc_ai_cost()}
@@ -118,7 +112,6 @@
 					</p>
 				</div>
 
-				<!-- Employee cost -->
 				<div class="text-center">
 					<p class="text-muted-foreground text-sm font-medium">
 						{m.website_pricing_calc_employee_cost()}
@@ -131,7 +124,6 @@
 					</p>
 				</div>
 
-				<!-- Savings -->
 				<div class="text-center">
 					<p class="text-muted-foreground text-sm font-medium">
 						{m.website_pricing_calc_savings()}

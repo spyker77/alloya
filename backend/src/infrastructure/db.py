@@ -8,11 +8,8 @@ from sqlalchemy.pool import NullPool
 from src.config import CONFIG
 from src.enums.common import EnvironmentEnum
 
-# Per-statement deadline so a *slow* (not dead) PG fails the query instead of
-# pinning a pooled connection indefinitely and cascading into pool exhaustion.
 DB_COMMAND_TIMEOUT_SECONDS = 30
 
-# Pool tuned for voice-call workloads: pool_timeout=5s fails fast for latency-sensitive calls.
 engine_kwargs = {
     "echo": False,
     "pool_pre_ping": True,

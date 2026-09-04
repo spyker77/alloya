@@ -45,7 +45,6 @@ class _SbpQrPollStatus(StrEnum):
 
 
 class _SbpQrStatus(StrEnum):
-    # https://developer.tbank.ru/docs/intro/webhooks/sbp-qr
     PAID = "PAID"
     CANCELLED = "CANCELLED"
     EXPIRED = "EXPIRED"
@@ -120,7 +119,7 @@ class TBankBusinessProvider:
                 "name": description[:1000],
                 "price": decimal_amount,
                 "unit": "Шт",
-                "vat": "None",  # УСН
+                "vat": "None",
                 "amount": decimal_amount,
             }
         ]
@@ -135,7 +134,7 @@ class TBankBusinessProvider:
             "customPaymentPurpose": (f"Оплата подписки аллоя по счёту № {invoice_number}. Без НДС.")[:512],
         }
         if contact_phone:
-            payload["contactPhone"] = contact_phone  # top-level per T-API, not nested
+            payload["contactPhone"] = contact_phone
 
         if CONFIG.TBANK_BUSINESS_ACCOUNT_NUMBER:
             payload["accountNumber"] = CONFIG.TBANK_BUSINESS_ACCOUNT_NUMBER
@@ -278,7 +277,7 @@ class TBankBusinessProvider:
 INVOICE_STATUS_EVENT_MAP: dict[str, WebhookEventType] = {
     _InvoiceStatus.EXECUTED: WebhookEventType.PAYMENT_SUCCEEDED,
     _InvoiceStatus.PAID: WebhookEventType.PAYMENT_SUCCEEDED,
-    _InvoiceStatus.SUBMITTED: WebhookEventType.PAYMENT_AUTHORIZED,  # non-terminal
+    _InvoiceStatus.SUBMITTED: WebhookEventType.PAYMENT_AUTHORIZED,
 }
 
 SBP_POLL_STATUS_EVENT_MAP: dict[str, WebhookEventType] = {

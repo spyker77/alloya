@@ -9,7 +9,7 @@ from sqlalchemy.orm import joinedload
 from src.enums.billing import InvoiceStatusEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.models.billing import Invoice, Payment, PaymentRefund, Subscription
 from src.services.billing import RENEWAL_GRACE, is_paid_through, resolve_entitlement
-from src.services.usage_cycle import bundle_seconds_used, debit_minor
+from src.services.usage_cycle import bundle_seconds_used, debit_minor, service_until_for
 from src.utils.time_utils import utcnow
 
 
@@ -49,15 +49,13 @@ async def billing_violations(db: AsyncSession, workspace_id: UUID) -> list[Viola
             )
         )
 
-    if (
-        subscription.current_period_end is not None
-        and subscription.usage_cycle_start >= subscription.current_period_end
-    ):
+    service_until = service_until_for(subscription)
+    if service_until is not None and subscription.usage_cycle_start >= service_until:
         found.append(
             Violation(
                 "usage_cycle_within_period",
-                f"usage cycle starts {subscription.usage_cycle_start}, at or after the paid period ends "
-                f"{subscription.current_period_end} — a bundle refilled past what was paid for",
+                f"usage cycle starts {subscription.usage_cycle_start}, at or after the promised service ends "
+                f"{service_until} — a bundle refilled past what was paid or promised for",
             )
         )
 

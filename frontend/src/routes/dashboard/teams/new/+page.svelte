@@ -89,12 +89,8 @@
 			toast.success(m.toasts_teamcreated());
 			goto('/dashboard/teams');
 		},
-		{ onError: (err) => getErrorMessage(err, m.errors_failedtocreate()) }
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtocreate()), toast: true }
 	);
-
-	$effect(() => {
-		if (createAction.error) toast.error(createAction.error);
-	});
 
 	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();

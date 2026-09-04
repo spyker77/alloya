@@ -5,7 +5,7 @@ import { RETRYABLE_STATUS, DEFAULT_MAX_RETRIES, DEFAULT_RETRY_BASE_MS, sleep, ba
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
 
 const TOKEN_KEY = 'token';
-const EXPIRY_LEEWAY_S = 10; // refresh slightly early to avoid expiring mid-flight
+const EXPIRY_LEEWAY_S = 10;
 
 export function getToken(): string | null {
 	return storage.get(TOKEN_KEY);
@@ -65,7 +65,7 @@ async function performRefresh(): Promise<boolean> {
 			return true;
 		}
 		if (response.status === 401 || response.status === 403) {
-			setToken(null); // refresh token genuinely invalid/expired/revoked → session is dead
+			setToken(null);
 			return false;
 		}
 		if (RETRYABLE_STATUS.has(response.status) && attempt < DEFAULT_MAX_RETRIES) {

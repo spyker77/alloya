@@ -23,7 +23,6 @@ STREAM_TOKEN_TTL = timedelta(minutes=10)
 REFRESH_COOKIE_NAME = "refresh_token"
 REFRESH_COOKIE_MAX_AGE = int(REFRESH_TOKEN_TTL.total_seconds())
 
-# auto_error=False allows API key fallback when no Bearer token is provided.
 security = HTTPBearer(auto_error=False)
 
 
@@ -108,7 +107,7 @@ def access_claims(claims: dict[str, Any]) -> AccessTokenClaims | None:
         return None
     raw_scope = claims.get("scope")
     if raw_scope is None and active_workspace_id is not None:
-        scope = SessionScope.WORKSPACE  # access tokens issued before scoped sessions
+        scope = SessionScope.WORKSPACE
     else:
         try:
             scope = SessionScope(raw_scope)
@@ -142,7 +141,7 @@ def refresh_claims(claims: dict[str, Any]) -> RefreshTokenClaims | None:
         return None
     raw_scope = claims.get("scope")
     if raw_scope is None:
-        scope = None  # legacy refresh token: choose an available workspace at refresh time
+        scope = None
     else:
         try:
             scope = SessionScope(raw_scope)
@@ -231,7 +230,6 @@ def decode_stream_token(token: str) -> UUID | None:
 
 
 def verify_token(credentials: HTTPAuthorizationCredentials | None = Depends(security)) -> AccessTokenClaims | None:
-    # Returns None if no token (allows API key fallback). Raises on invalid/expired.
     if credentials is None:
         return None
 

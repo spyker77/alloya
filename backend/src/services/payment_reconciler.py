@@ -26,17 +26,13 @@ from src.infrastructure.payments.factory import create_payment_provider, create_
 from src.models.billing import Payment, Subscription
 from src.models.call import Call
 from src.models.phone_number import PhoneNumber
-from src.services.billing import SETTLEMENT_FAILED_KEY, CallUsage, is_paid_through, settle_call_usage
+from src.services.billing import SETTLEMENT_FAILED_KEY, CallUsage, advance_dunning, settle_call_usage
+from src.services.billing_notifications import notify_dunning_started
 from src.services.payment import PaymentService
 from src.services.phone_number import publish_phone_statuses
 from src.services.renewal_settlement import refund_reserved_credit
 from src.services.subscription_cancel import cancel_subscription
-from src.services.subscription_state import (
-    clear_entitlement_hold,
-    schedule_dunning_retry,
-    schedule_wire_invoice_retry,
-    transition,
-)
+from src.services.workspace import get_workspace_owner
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -44,12 +40,10 @@ logger = logging.getLogger(__name__)
 STALE_AFTER = timedelta(minutes=10)
 LOOKBACK = timedelta(days=7)
 BATCH_SIZE = 100
-# A card payment older than this with no provider record is a crashed-mid-charge
-# orphan (or abandoned checkout) — fail it out so it stops blocking renewal idempotency.
 CARD_MAX_AGE = timedelta(hours=24)
 
 WIRE_RECONCILE_AGE = timedelta(days=3)
-WIRE_MAX_AGE = timedelta(days=21)  # 14d T-API dueDate + 7d grace
+WIRE_MAX_AGE = timedelta(days=21)
 WIRE_BATCH_SIZE = 200
 WIRE_RECONCILE_CONCURRENCY = 10
 
@@ -308,17 +302,20 @@ async def mark_payment_failed(payment_id: UUID, reason: str) -> None:
         payment.provider_data = merged
         await refund_reserved_credit(db, payment)
         workspace_id = payment.workspace_id
-        released = await _advance_dunning_for(db, payment, reason)
+        payment_provider = payment.payment_provider
+        released, dunned_owner = await _advance_dunning_for(db, payment, reason)
         await db.commit()
 
     if released:
         await publish_phone_statuses(workspace_id, released)
+    if dunned_owner is not None:
+        await notify_dunning_started(dunned_owner, payment_provider)
     logger.warning(f"Wire payment {payment_id} marked FAILED via reconciler (reason={reason})")
 
 
-async def _advance_dunning_for(db, payment: Payment, reason: str) -> list[PhoneNumber]:
+async def _advance_dunning_for(db, payment: Payment, reason: str) -> tuple[list[PhoneNumber], UUID | None]:
     if payment.plan_id is None or payment.subscription_id is None:
-        return []
+        return [], None
     subscription = (
         await lock_rows(db, select(Subscription).where(Subscription.id == payment.subscription_id))
     ).scalar_one_or_none()
@@ -326,13 +323,12 @@ async def _advance_dunning_for(db, payment: Payment, reason: str) -> list[PhoneN
         SubscriptionStatusEnum.ACTIVE,
         SubscriptionStatusEnum.PAST_DUE,
     ):
-        return []
-    clear_entitlement_hold(subscription)
-    if not is_paid_through(subscription):
-        transition(subscription, SubscriptionStatusEnum.PAST_DUE, f"plan payment failed: {reason}")
-    schedule_retry = (
-        schedule_wire_invoice_retry if payment.payment_provider in WIRE_PROVIDERS else schedule_dunning_retry
-    )
-    if schedule_retry(subscription):
-        return []
-    return await cancel_subscription(db, subscription, f"renewal exhausted retries: {reason}")
+        return [], None
+    step = advance_dunning(subscription, payment.payment_provider, f"plan payment failed: {reason}")
+    dunned_owner = None
+    if step.owes_a_notice:
+        owner = await get_workspace_owner(db, subscription.workspace_id)
+        dunned_owner = owner.id if owner else None
+    if step.retry_scheduled:
+        return [], dunned_owner
+    return await cancel_subscription(db, subscription, f"renewal exhausted retries: {reason}"), dunned_owner

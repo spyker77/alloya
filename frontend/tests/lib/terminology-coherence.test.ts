@@ -14,6 +14,31 @@ for (const name of readdirSync(EMAIL_DIR)) {
 	SURFACES['email:' + name] = readFileSync(resolve(EMAIL_DIR, name), 'utf8');
 }
 
+const BACKEND_COPY_ROOTS = ['services', 'notifications', 'taskiq/tasks'].map((d) =>
+	resolve(__dirname, '../../../backend/src', d)
+);
+const MODEL_FACING_MODULES = new Set(['demo.py', 'reflection.py']);
+const RUSSIAN_LITERAL = /(?:"([^"\n]*[а-яА-ЯёЁ][^"\n]*)"|'([^'\n]*[а-яА-ЯёЁ][^'\n]*)')/g;
+
+function pythonModules(dir: string): string[] {
+	return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+		const path = join(dir, entry.name);
+		if (entry.isDirectory()) return pythonModules(path);
+		return entry.name.endsWith('.py') && !MODEL_FACING_MODULES.has(entry.name) ? [path] : [];
+	});
+}
+
+for (const root of BACKEND_COPY_ROOTS) {
+	for (const path of pythonModules(root)) {
+		const spoken = readFileSync(path, 'utf8')
+			.split('\n')
+			.filter((line) => !line.includes('logger.') && !line.trimStart().startsWith('#'))
+			.flatMap((line) => [...line.matchAll(RUSSIAN_LITERAL)].map((m) => m[1] ?? m[2]))
+			.join('\n');
+		if (spoken) SURFACES['backend:' + path.split('/backend/src/')[1]] = spoken;
+	}
+}
+
 interface Rule {
 	pattern: RegExp;
 	useInstead: string;
@@ -21,6 +46,11 @@ interface Rule {
 }
 
 const LEXICON: Record<string, Rule> = {
+	'тональность (настроение звонка)': {
+		pattern: /[Тт]ональност/,
+		useInstead: '«настроение» — the word every call surface uses (таблица, детали звонка, аналитика, CSV)',
+		allowedOn: []
+	},
 	'транскрипция/транскрипт': {
 		pattern: /[Тт]ранскрип/,
 		useInstead: '«расшифровка» — the one artifact word, aligned across UI, emails and legal texts',

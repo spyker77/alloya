@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as mShared from '$lib/i18n/messages-shared';
+	import { DEFAULT_PAGE_SIZE, buildListUrl } from '$lib/utils/paginate';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { onMount } from 'svelte';
@@ -24,7 +25,7 @@
 	let { data } = $props();
 
 	let teams: TeamResponse[] = $state([]);
-	let pageSize = $state(20);
+	let pageSize = $state(DEFAULT_PAGE_SIZE);
 	$effect.pre(() => {
 		teams = data.teams;
 		pageSize = data.pageSize;
@@ -34,12 +35,7 @@
 	const hasActiveFilters = $derived(searchQuery !== '');
 
 	function updateUrl(targetPage: number) {
-		const url = new URL(page.url);
-		if (searchQuery) url.searchParams.set('search', searchQuery);
-		else url.searchParams.delete('search');
-		if (targetPage > 1) url.searchParams.set('page', String(targetPage));
-		else url.searchParams.delete('page');
-		return url.toString();
+		return buildListUrl(page.url, { search: searchQuery || undefined }, targetPage, pageSize);
 	}
 
 	const list = createFilteredList({

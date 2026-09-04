@@ -149,7 +149,6 @@ async def upload_pending_conversions(db: AsyncSession) -> dict:
                 if event.attempts >= MAX_UPLOAD_ATTEMPTS:
                     event.status = ConversionStatusEnum.FAILED
                     failed += 1
-                # else stays PENDING/FAILED for next tick
             continue
         now = utcnow()
         for event in batch:

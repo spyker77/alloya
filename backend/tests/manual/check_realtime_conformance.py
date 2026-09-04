@@ -27,6 +27,7 @@ from src.handlers.call_helpers.response_output import (
 )
 from src.handlers.call_helpers.tool_dispatch import FILE_SEARCH_TOOL_NAME, file_search_realtime
 from src.services.knowledge_backends import get_knowledge_backend
+from src.services.plan_catalog import PLAN_NAME_RU
 
 from .eval_voice import _synth, _to_pcm24
 from .provider_facts import flush_facts, record_fact
@@ -1185,7 +1186,7 @@ async def main_gaps(only: list[str]) -> None:
 
 
 KB_PRICE_QUESTION = "Хорошо, а сколько это стоит?"
-KB_PLAN_NAMES = ("Росток", "Дерево", "Оазис")
+KB_PLAN_NAMES = tuple(PLAN_NAME_RU.values())
 KB_MISS_PHRASE = "не подскаж"
 KB_MISS_SPOKEN = "Точно не подскажу. Могу помочь с чем-то ещё?"
 KB_GROUNDED_ROUNDS = 12  # n=6 could not separate arms that differ by a few points

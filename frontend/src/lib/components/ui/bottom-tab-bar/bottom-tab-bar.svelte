@@ -42,13 +42,11 @@
 	let navEl = $state<HTMLElement | null>(null);
 	let tabEls = $state<(HTMLElement | null)[]>([]);
 
-	// Sliding pill indicator state
 	let indicatorLeft = $state(0);
 	let indicatorWidth = $state(0);
 	let indicatorHeight = $state(0);
 	let indicatorReady = $state(false);
 
-	// Sub-menu flyout state
 	let openChildrenIndex = $state(-1);
 
 	let canScrollLeft = $state(false);
@@ -83,8 +81,6 @@
 			indicatorReady = false;
 			return;
 		}
-		// offsetLeft/offsetWidth are relative to the offset parent (the scroll container),
-		// so they stay correct regardless of scroll position.
 		indicatorLeft = el.offsetLeft;
 		indicatorWidth = el.offsetWidth;
 		indicatorHeight = el.offsetHeight;
@@ -94,21 +90,18 @@
 	function handleTabClick(index: number) {
 		const item = items[index];
 		if (item.children) {
-			// Toggle: open if closed, close if already open
 			openChildrenIndex = openChildrenIndex === index ? -1 : index;
 		} else {
 			openChildrenIndex = -1;
 		}
 	}
 
-	// Close sub-menu on route change
 	$effect(() => {
 		// eslint-disable-next-line @typescript-eslint/no-unused-expressions -- reactive dependency tracking
 		page.url.pathname;
 		openChildrenIndex = -1;
 	});
 
-	// Close sub-menu on click outside
 	function handleClickOutside(event: MouseEvent) {
 		if (openChildrenIndex < 0) return;
 		if (navEl && !navEl.contains(event.target as Node)) {
@@ -154,7 +147,6 @@
 		hidden && 'pointer-events-none opacity-0'
 	)}
 >
-	<!-- Sub-menu flyout card -->
 	{#if openChildren}
 		<div
 			transition:fly={{ y: 6, duration: prefersReducedMotion.current ? 0 : motionMs('--motion-fast', 150) }}
@@ -215,7 +207,6 @@
 		</div>
 	{/if}
 
-	<!-- Tab bar -->
 	<nav
 		class={cn(
 			'glass shadow-soft-lg border-border duration-fast relative overflow-hidden rounded-xl border transition-opacity',
@@ -240,7 +231,6 @@
 			class="scrollbar-hide relative flex items-stretch overflow-x-auto p-1"
 			onscroll={measure}
 		>
-			<!-- Sliding pill indicator -->
 			{#if indicatorReady && activeIndex >= 0}
 				<div
 					class="bg-muted ease-spring duration-fast pointer-events-none absolute top-1 rounded-[calc(var(--radius-xl)-4px)] transition-[left,width]"

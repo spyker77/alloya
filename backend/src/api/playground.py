@@ -4,12 +4,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
+from src.enums.common import WorkspaceRoleEnum
 from src.enums.websocket import WebSocketCloseEnum
 from src.handlers.web_call import WebCallHandler
 from src.infrastructure.db import db_context
 from src.infrastructure.tenancy import bind_workspace, release_workspace
 from src.security.auth import (
-    WORKSPACE_MEMBER_ROLES,
     accept_websocket_with_protocol,
     authenticate_websocket,
     reject_websocket,
@@ -34,7 +34,7 @@ async def web_call_websocket(websocket: WebSocket, assistant_id: UUID = Query(..
     await accept_websocket_with_protocol(websocket)
 
     try:
-        auth = await authenticate_websocket(websocket, WORKSPACE_MEMBER_ROLES)
+        auth = await authenticate_websocket(websocket, WorkspaceRoleEnum.MEMBER)
     except Exception:
         logger.exception("Playground WebSocket auth error")
         await reject_websocket(websocket, WebSocketCloseEnum.INTERNAL_ERROR)

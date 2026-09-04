@@ -4,24 +4,25 @@ from typing import Any
 import httpx2
 
 from src.integrations.base import (
+    VENDOR_TIMEOUT_SECONDS,
     IntegrationAuthError,
     IntegrationBusinessError,
     IntegrationConfigError,
     IntegrationNotFoundError,
     IntegrationRateLimitError,
     IntegrationTransientError,
+    parse_retry_after,
 )
 from src.integrations.token_cache import cache_token, get_cached_token, invalidate_cached_token
 
 logger = logging.getLogger(__name__)
 
 
-DEFAULT_TIMEOUT_SECONDS = 8.0
 DEFAULT_RETRIES = 2
 DEFAULT_BASE_URL = "https://api.pms.bnovo.ru"
 
 TOKEN_CACHE_PROVIDER = "bnovo"
-TOKEN_CACHE_TTL_SECONDS = 23 * 60 * 60  # provider TTL is 24h; 1h headroom for skew/in-flight
+TOKEN_CACHE_TTL_SECONDS = 23 * 60 * 60
 
 BOOKINGS_MAX_LIMIT = 50
 ROOM_TYPES_MAX_LIMIT = 30
@@ -41,7 +42,7 @@ class BnovoClient:
         account_id: int,
         api_password: str,
         base_url: str = DEFAULT_BASE_URL,
-        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        timeout: float = VENDOR_TIMEOUT_SECONDS,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         if not account_id:
@@ -91,7 +92,7 @@ class BnovoClient:
         if response.status_code in (401, 403, 404):
             raise IntegrationAuthError(f"Bnovo rejected credentials ({response.status_code}): {response.text[:300]}")
         if response.status_code == 429:
-            retry_after = _parse_retry_after(response.headers.get("Retry-After"))
+            retry_after = parse_retry_after(response.headers.get("Retry-After"))
             raise IntegrationRateLimitError("Bnovo auth rate limit hit", retry_after_seconds=retry_after)
         if response.status_code >= 500:
             raise IntegrationTransientError(f"Bnovo auth server error ({response.status_code}): {response.text[:300]}")
@@ -130,7 +131,6 @@ class BnovoClient:
             try:
                 return await self._send(method, path, token, params, json_body)
             except IntegrationAuthError:
-                # Vendor: "если возвращаемый код ошибки 401, нужно получить новый токен" and repeat.
                 await self._drop_token_caches()
                 if attempt + 1 == AUTH_ATTEMPTS:
                     raise
@@ -190,7 +190,7 @@ class BnovoClient:
         if status == 404:
             raise IntegrationNotFoundError(f"Bnovo resource not found: {method} {path}")
         if status == 429:
-            retry_after = _parse_retry_after(response.headers.get("Retry-After"))
+            retry_after = parse_retry_after(response.headers.get("Retry-After"))
             raise IntegrationRateLimitError("Bnovo rate limit hit", retry_after_seconds=retry_after)
         if 400 <= status < 500:
             raise IntegrationConfigError(f"Bnovo rejected request ({status}): {body_text}")
@@ -252,13 +252,4 @@ def meta_total(envelope: dict[str, Any]) -> int | None:
     try:
         return int(meta["total"])
     except KeyError, TypeError, ValueError:
-        return None
-
-
-def _parse_retry_after(value: str | None) -> int | None:
-    if not value:
-        return None
-    try:
-        return max(0, int(value))
-    except TypeError, ValueError:
         return None

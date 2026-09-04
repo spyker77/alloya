@@ -19,7 +19,6 @@
 		file = next;
 		const reader = new FileReader();
 		reader.onload = () => {
-			// Ignore a stale read if the staged file was replaced/cleared while this one was decoding.
 			if (file !== next) return;
 			previewUrl = typeof reader.result === 'string' ? reader.result : null;
 		};

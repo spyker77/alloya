@@ -19,7 +19,7 @@
 
 	let { runway, pending, blocked, blockedKey }: Props = $props();
 
-	const LOW_MINUTES_PCT = 20; // amber while the bar is still wide enough to read
+	const LOW_MINUTES_PCT = 20;
 
 	const view = $derived.by(() => {
 		if (!runway) return null;
@@ -36,14 +36,11 @@
 					title: runway.kind === 'trial' ? m.dashboard_runway_title_trial() : m.dashboard_runway_title_minutes(),
 					icon: runway.kind === 'trial' ? Hourglass : Gauge,
 					value: m.dashboard_runway_minutes_value({ minutes: formatNumber(runway.remainingMinutes) }),
-					// At zero the bar is a flat empty track that reads as broken, and the caption already says it.
 					bar: runway.includedMinutes > 0 && !blocked
 				};
 
-		// The server decides whether calls are refused, and names the reason it refused on.
 		if (blocked) {
 			const caption = blockedKey ? translateKey(blockedKey) : m.dashboard_runway_blocked();
-			// Trial at cap: TrialBanner is non-dismissible there and carries the same action.
 			return {
 				...base,
 				caption,
@@ -57,7 +54,6 @@
 		if (onBalance && runway.balanceLow) {
 			return { ...base, caption: m.dashboard_runway_balance_low(), tone: 'warning', cta: true };
 		}
-		// A rental shortfall does not stop calls, so it never takes the value slot — it rides the caption.
 		if (runway.rentalAtRisk) {
 			return { ...base, caption: m.dashboard_runway_rental_at_risk(), tone: 'warning', cta: false };
 		}
@@ -132,6 +128,7 @@
 					<div
 						class="bg-muted mt-3 h-1 w-full overflow-hidden rounded-full"
 						role="progressbar"
+						aria-label={view.title}
 						aria-valuemin={0}
 						aria-valuemax={100}
 						aria-valuenow={runway.remainingPct}
@@ -148,7 +145,6 @@
 				{/if}
 			</div>
 			{#if view.cta}
-				<!-- A spend cap is not fixed by paying: send them to the control that actually lifts it. -->
 				{@const isCap = blockedKey === 'billing_blocked_spend_cap'}
 				<Button
 					variant={blocked ? 'default' : 'outline'}

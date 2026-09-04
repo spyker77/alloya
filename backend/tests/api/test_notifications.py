@@ -52,3 +52,65 @@ async def test_disabling_email_is_refused_at_the_api(test_client, auth_headers, 
 async def test_disable_missing_binding_returns_404(test_client, auth_headers):
     response = await test_client.delete("/notifications/channels/telegram", headers=auth_headers)
     assert response.status_code == 404
+
+
+async def test_push_public_key_is_public_but_absent_until_configured(test_client, monkeypatch):
+    monkeypatch.setattr("src.notifications.push.channel.CONFIG.VAPID_PUBLIC_KEY", "")
+    assert (await test_client.get("/notifications/push/public-key")).status_code == 404
+
+    monkeypatch.setattr("src.notifications.push.channel.CONFIG.VAPID_PRIVATE_KEY", "priv")
+    monkeypatch.setattr("src.notifications.push.channel.CONFIG.VAPID_PUBLIC_KEY", "pub-key")
+    monkeypatch.setattr("src.notifications.push.channel.CONFIG.VAPID_SUBJECT", "mailto:ops@alloya.ru")
+    monkeypatch.setattr("src.api.notifications.CONFIG.VAPID_PUBLIC_KEY", "pub-key")
+
+    response = await test_client.get("/notifications/push/public-key")
+
+    assert response.status_code == 200
+    assert response.json() == {"public_key": "pub-key"}
+
+
+async def test_a_browser_saves_lists_and_removes_its_push_subscription(test_client, auth_headers, monkeypatch):
+    for name, value in (
+        ("VAPID_PRIVATE_KEY", "priv"),
+        ("VAPID_PUBLIC_KEY", "pub"),
+        ("VAPID_SUBJECT", "mailto:ops@alloya.ru"),
+    ):
+        monkeypatch.setattr(f"src.notifications.push.channel.CONFIG.{name}", value)
+    body = {"endpoint": "https://push.example/device-1", "keys": {"p256dh": "p", "auth": "a"}, "expiration_time": None}
+
+    assert (await test_client.put("/notifications/push/subscriptions", json=body)).status_code in (401, 403)
+    saved = await test_client.put(
+        "/notifications/push/subscriptions", json=body, headers={**auth_headers, "User-Agent": "Mobile Safari"}
+    )
+    assert saved.status_code == 204
+
+    listed = await test_client.get("/notifications/push/subscriptions", headers=auth_headers)
+    assert listed.status_code == 200
+    assert [(i["endpoint"], i["user_agent"]) for i in listed.json()["items"]] == [
+        ("https://push.example/device-1", "Mobile Safari")
+    ]
+    bindings = await test_client.get("/notifications/channels/bindings", headers=auth_headers)
+    assert any(b["kind"] == "push" and b["status"] == "active" for b in bindings.json()["items"])
+
+    removed = await test_client.request(
+        "DELETE",
+        "/notifications/push/subscriptions",
+        json={"endpoint": "https://push.example/device-1"},
+        headers=auth_headers,
+    )
+    assert removed.status_code == 204
+    assert (await test_client.get("/notifications/push/subscriptions", headers=auth_headers)).json()["items"] == []
+
+
+async def test_push_enrollment_is_browser_driven_so_the_bot_enrollment_is_refused(test_client, auth_headers):
+    response = await test_client.post("/notifications/push/enroll", headers=auth_headers)
+    assert response.status_code in (400, 404, 405)
+    response = await test_client.post("/notifications/channels/push/enroll", headers=auth_headers)
+    assert response.status_code == 400
+
+
+async def test_an_http_endpoint_is_refused(test_client, auth_headers):
+    body = {"endpoint": "http://push.example/insecure", "keys": {"p256dh": "p", "auth": "a"}}
+    assert (
+        await test_client.put("/notifications/push/subscriptions", json=body, headers=auth_headers)
+    ).status_code == 422

@@ -55,12 +55,9 @@ class ShutdownManager:
     async def graceful_shutdown(self) -> None:
         logger.info("Starting graceful shutdown...")
 
-        # Set shutdown flag - health check will now return 503.
         self.shutdown_event.set()
         logger.info("Shutdown flag set - no new requests will be accepted")
 
-        # Wait for active calls to drain naturally.
-        # If the DB is already gone (container stopped first), skip draining.
         start_time = time.time()
         try:
             initial_count = await self._count_active_calls()
@@ -84,7 +81,6 @@ class ShutdownManager:
                     logger.info(f"Draining: {active_count} calls remaining, {remaining:.0f}s until force termination")
                     await asyncio.sleep(SHUTDOWN.DRAIN_CHECK_INTERVAL)
                 else:
-                    # Timeout reached - force terminate remaining calls.
                     remaining_count = await self._count_active_calls()
                     if remaining_count > 0:
                         logger.warning(f"Drain timeout reached. Force terminating {remaining_count} remaining calls...")

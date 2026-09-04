@@ -14,8 +14,6 @@ import {
 export { getActiveWorkspaceId, getToken, setToken, tryRefresh, getValidToken } from './session';
 export { backoffMs } from './retry';
 
-// Default is same-origin — Caddy proxies /api/* to the backend.
-// Override via VITE_API_URL for cross-host dev.
 export function getApiUrl(): string {
 	return import.meta.env.VITE_API_URL ?? '';
 }
@@ -54,11 +52,10 @@ export function extractFieldErrors(detail: unknown): Record<string, string> {
 		const loc = entryObj.loc;
 		const msg = entryObj.msg ?? entryObj.message;
 		if (!Array.isArray(loc) || typeof msg !== 'string') continue;
-		// `loc` is typically ["body", "field_name"] for request-body errors.
 		const fieldSegments = loc.filter((s) => typeof s === 'string' && s !== 'body') as string[];
 		if (fieldSegments.length === 0) continue;
 		const field = fieldSegments[fieldSegments.length - 1];
-		if (result[field]) continue; // keep first error per field
+		if (result[field]) continue;
 		result[field] = msg.replace(/^Value error,\s*/, '');
 	}
 	return result;
@@ -81,16 +78,13 @@ export function extractErrorMessage(error: unknown, statusCode: number): string 
 
 	const errorObj = typeof error === 'object' && error !== null ? (error as Record<string, unknown>) : null;
 
-	// Our custom format: { error: { message: "..." } }
 	if (errorObj?.error && typeof errorObj.error === 'object') {
 		const nested = errorObj.error as Record<string, unknown>;
 		if (typeof nested.message === 'string') return nested.message;
 	}
 
-	// FastAPI standard: { detail: string }
 	if (typeof errorObj?.detail === 'string') return errorObj.detail;
 
-	// Pydantic validation errors: { detail: [{ msg: "..." }] }
 	if (Array.isArray(errorObj?.detail)) {
 		return errorObj.detail
 			.map((entry) => {
@@ -121,7 +115,6 @@ export function toApiError(error: unknown, statusCode: number): Error {
 		if (Object.keys(fieldErrors).length === 0 && nested && typeof nested.message === 'string') {
 			fieldErrors = fieldErrorFromMessage(nested.message);
 		}
-		// Fall back to Pydantic-native `detail` array for completeness.
 		if (Object.keys(fieldErrors).length === 0) {
 			fieldErrors = extractFieldErrors(errorObj.detail);
 		}
@@ -180,7 +173,6 @@ export function createAuthFetch(deps: AuthFetchDeps): typeof fetch {
 
 		if (response.status !== 401) return response;
 
-		// Auth endpoints must never trigger another refresh — that loops.
 		if (pathname.startsWith('/api/auth/')) return response;
 
 		const refreshed = await deps.refresh();

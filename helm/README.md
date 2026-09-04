@@ -258,6 +258,11 @@ A release tag (`refs/tags/v*`) **skips lint + test** and runs build + deploy onl
 | `KUBECONFIG_FILE` | **base64-encoded** kubeconfig for the prod cluster (`base64 < kubeconfig \| pbcopy`). The deploy job `base64 -d`s it. |
 | `SECRETS_PROD_YAML` | The whole `secrets:` block (from secrets-prod.example.yaml), written to a temp file and `-f`-ed into helm at deploy. |
 
+## Draining a pod
+
+`preStop` calls `/health/drain` with the token the pod issued at startup (`handlers/drain_token.py`);
+without it the route is a 404, so no proxy header or peer address can drain a pod. `forwardedAllowIPs` is documented beside its value.
+
 ## Rolling back
 
 Helm-level rollback (rolls chart values too):

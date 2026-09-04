@@ -1,7 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
 	import { websiteRoleMessages, websiteVerticalMessages } from '$lib/i18n/lookups-website';
-	import { localizeHref } from '$lib/i18n/runtime';
+
 	import { page } from '$app/state';
 	import { cn } from '$lib/utils';
 	import { ArrowRight, CircleCheck, Shield, Server, Sparkles, Gift } from 'lucide-svelte';
@@ -33,24 +33,19 @@
 	const vertical = $derived(data.vertical);
 	const msgs = $derived(websiteVerticalMessages(vertical.i18nKey));
 
-	// Resolve relevant roles from slugs
 	const relevantRoles = $derived(
 		vertical.relevantRoles
 			.map((slug) => getRoleBySlug(slug))
 			.filter((r): r is (typeof ASSISTANT_ROLES)[number] => r !== undefined)
 	);
 
-	// Other verticals for cross-sell
 	const otherVerticals = $derived(INDUSTRY_VERTICALS.filter((v) => v.slug !== vertical.slug));
 
-	// Use cases with alternating layout
 	const useCaseIcons = $derived(relevantRoles.map((r) => ({ icon: r.icon, colorClass: r.colorClass })));
 
 	const breadcrumbJsonLd = $derived({
 		'@context': 'https://schema.org',
 		'@type': 'BreadcrumbList',
-		// Each ListItem MUST have `item` (URL) — no /solutions index route exists,
-		// so we collapse to Home → Current rather than emit a phantom intermediate.
 		itemListElement: [
 			{ '@type': 'ListItem', position: 1, name: m.website_nav_home(), item: `${page.url.origin}/` },
 			{
@@ -62,14 +57,10 @@
 		]
 	});
 
-	// The same founder-written answers every entry page uses: a first-time visitor asks the same four
-	// questions regardless of vertical, and duplicating the copy per vertical is how facts drift.
 	const FAQ_KEYS = ['keepnumber', 'setup', 'transfer', 'trial'] as const;
 
 	const faqJsonLd = buildFaqJsonLd(faqItems(FAQ_KEYS).map((e) => ({ question: e.q(), answer: e.a() })));
 
-	// Service schema per vertical — helps LLMs surface the right vertical page
-	// when end-customers search for "AI voice for clinics in Russia" type queries.
 	const serviceJsonLd = $derived({
 		'@context': 'https://schema.org',
 		'@type': 'Service',
@@ -91,10 +82,6 @@
 		hasOfferCatalog: {
 			'@type': 'OfferCatalog',
 			name: msgs?.navLabel() ?? '',
-			// Each member must be wrapped in `ListItem` with `position` + `item`
-			// to satisfy Google's required-field check on `itemListElement`.
-			// Schema.org technically allows bare `Offer` here, but Google's
-			// validator complains: "Missing field 'item' (in 'itemListElement')".
 			itemListElement: relevantRoles.map((role, idx) => ({
 				'@type': 'ListItem',
 				position: idx + 1,
@@ -117,9 +104,6 @@
 <JsonLd value={serviceJsonLd} />
 <JsonLd value={faqJsonLd} />
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     1. HERO — Pain-first headline + LiveDemoCall
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <HeroSection ariaLabel={m.website_sections_verticalhero()} size="immersive">
 	{#snippet decoration()}
 		<VoiceOrb
@@ -127,18 +111,13 @@
 		/>
 	{/snippet}
 
-	<!-- Industry badge -->
 	<TagBadge icon={vertical.icon} label={msgs?.heroBadge() ?? ''} class="mx-auto mb-6" />
 
 	<HeroHeading title={msgs?.heroTitle() ?? ''} subtitle={msgs?.heroSubtitle() ?? ''} />
 
-	<!-- LiveDemoCall -->
 	<LiveDemoCall context={vertical.slug} />
 </HeroSection>
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     1b. TRUST SIGNALS BAR — Reuses existing trust keys from homepage
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <TrustBar
 	label={m.website_sections_verticaltrust()}
 	items={[
@@ -149,9 +128,6 @@
 	]}
 />
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     2. INDUSTRY STATISTICS BAR
-     ═══════════════════════════════════════════════════════════════════════════ -->
 {#if msgs}
 	<Section ariaLabel={m.website_sections_verticalstats()}>
 		<div class="website-container">
@@ -164,14 +140,8 @@
 	</Section>
 {/if}
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     2b. MISSED-CALL LOSS CALCULATOR — quantifies the pain right after the stats
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <VerticalLossCalculator {vertical} />
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     3. USE CASES — Alternating layout
-     ═══════════════════════════════════════════════════════════════════════════ -->
 {#if msgs}
 	<Section ariaLabel={m.website_sections_verticalusecases()}>
 		<div class="website-container">
@@ -184,7 +154,6 @@
 					{@const iconData = useCaseIcons[i] ?? useCaseIcons[0]}
 					{@const reverse = i % 2 !== 0}
 					<div class="grid grid-cols-1 items-center gap-8 lg:grid-cols-2 lg:gap-16">
-						<!-- Text side -->
 						<div>
 							<TagBadge icon={iconData.icon} label={useCase.label()} size="sm" class="mb-3" />
 							<h3 class="text-foreground mb-3 text-2xl font-bold tracking-tight sm:text-3xl">
@@ -203,7 +172,6 @@
 							</ul>
 						</div>
 
-						<!-- Visual side -->
 						<div class={cn('flex justify-center', reverse && 'lg:order-first')}>
 							<div
 								class="glass-frosted relative flex aspect-square w-full max-w-sm items-center justify-center rounded-3xl"
@@ -229,9 +197,6 @@
 	</Section>
 {/if}
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     4. RELATED ROLES GRID
-     ═══════════════════════════════════════════════════════════════════════════ -->
 {#if msgs}
 	<Section ariaLabel={m.website_sections_verticalroles()}>
 		<div class="website-container">
@@ -246,9 +211,6 @@
 
 <FaqSection items={faqItems(FAQ_KEYS)} />
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     5. CROSS-SELL OTHER VERTICALS
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <Section ariaLabel={m.website_sections_verticalcrosssell()}>
 	<div class="website-container">
 		<SectionHeading>
@@ -259,7 +221,7 @@
 			{#each otherVerticals as other (other.slug)}
 				{@const otherMsgs = websiteVerticalMessages(other.i18nKey)}
 				<a
-					href={localizeHref(`/solutions/${other.slug}`)}
+					href={`/solutions/${other.slug}`}
 					data-pressable
 					class="glass group hover:shadow-soft-sm duration-slow flex items-center gap-4 rounded-xl p-5 transition-[transform,box-shadow] hover:-translate-y-0.5"
 				>
@@ -286,12 +248,9 @@
 	</div>
 </Section>
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     6. BOTTOM CTA
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <CtaSection
 	title={msgs?.ctaTitle() ?? m.website_pricing_alt_title()}
 	subtitle={msgs?.ctaSubtitle() ?? m.website_pricing_alt_subtitle()}
 	compact
-	primaryHref={localizeHref('/pricing')}
+	primaryHref="/pricing"
 />

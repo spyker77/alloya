@@ -6,17 +6,19 @@ from enum import StrEnum
 from src.enums.assistant import EndpointReasonEnum
 from src.handlers.call_helpers.constants import (
     CALL_VAD_SILENCE_MS,
+    MANUAL_BARGE_IN_MIN_VOICE_MS,
     MANUAL_ENDPOINT_SILENCE_MS,
     MANUAL_MIC_BUFFER_FRAMES,
     MANUAL_MISSED_ENDPOINT_RESCORE_MS,
     MANUAL_REASK_AFTER_MS,
     MANUAL_RESUME_AFTER_COMMIT_MS,
     MANUAL_SPECULATIVE_SILENCE_MS,
+    MANUAL_SPEECH_ONSET_MS,
     eou_rung_thresholds,
 )
 
 EOU_WINDOW_SECONDS = 8.0
-CLOCK_EPSILON_SECONDS = 1e-6  # Remains representable over long monotonic uptimes.
+CLOCK_EPSILON_SECONDS = 1e-6
 
 
 class CallerTurnState(StrEnum):
@@ -78,6 +80,11 @@ class CallerResumedAfterCommit:
     rung: int | None
 
 
+@dataclass(frozen=True)
+class StopSelfSpeech:
+    pass
+
+
 CallerIntent = (
     ForwardCallerAudio
     | ScoreEndpoint
@@ -86,6 +93,7 @@ CallerIntent = (
     | MarkSpeechStopped
     | NotifyCallerSpeaking
     | CallerResumedAfterCommit
+    | StopSelfSpeech
 )
 
 HOLDING_STATES = frozenset({CallerTurnState.AWAITING_REPLY, CallerTurnState.SELF_SPEAKING})
@@ -110,15 +118,57 @@ class CallerTurnEngine:
     _reasked: bool = False
     _window: deque[bytes] = field(default_factory=deque, repr=False)
     _held: deque[bytes] = field(default_factory=lambda: deque(maxlen=MANUAL_MIC_BUFFER_FRAMES), repr=False)
+    _barge_started_at: float | None = None
+    _barge: deque[bytes] = field(default_factory=lambda: deque(maxlen=MANUAL_MIC_BUFFER_FRAMES), repr=False)
 
     def caller_audio(self, pcm: bytes, rate: int) -> list[CallerIntent]:
         self.rate = rate
+        if self._barge_started_at is not None:
+            self._barge.append(pcm)
+            if self.clock() + CLOCK_EPSILON_SECONDS < self._barge_started_at + MANUAL_BARGE_IN_MIN_VOICE_MS / 1000:
+                return []
+            return self._barge_in(rate)
         if self.state in HOLDING_STATES:
             self._held.append(pcm)
             return self.tick()
         self._remember(pcm, rate)
         frames = (*self._take_held(), pcm)
         return [ForwardCallerAudio(frames, rate), *self.tick()]
+
+    def _barge_in(self, rate: int) -> list[CallerIntent]:
+        frames = tuple(self._barge)
+        started_at = self.clock() if self._barge_started_at is None else self._barge_started_at
+        self._clear_barge()
+        self._held.clear()
+        resumed = self._note_resume(started_at)
+        self.state = CallerTurnState.SPEAKING
+        self._reset_endpointing()
+        self._window.clear()
+        for frame in frames:
+            self._remember(frame, rate)
+        return [StopSelfSpeech(), NotifyCallerSpeaking(True), ForwardCallerAudio(frames, rate), *resumed]
+
+    def _open_barge(self) -> None:
+        self._barge_started_at = self.clock()
+        self._barge.clear()
+        self._barge.extend(self._onset_frames())
+
+    def _onset_frames(self) -> list[bytes]:
+        if self.rate <= 0:
+            return []
+        frames: list[bytes] = []
+        seconds = 0.0
+        for frame in reversed(self._held):
+            if seconds >= MANUAL_SPEECH_ONSET_MS / 1000:
+                break
+            frames.append(frame)
+            seconds += len(frame) / 2 / self.rate
+        frames.reverse()
+        return frames
+
+    def _clear_barge(self) -> None:
+        self._barge_started_at = None
+        self._barge.clear()
 
     def tick(self) -> list[CallerIntent]:
         now = self.clock()
@@ -176,16 +226,17 @@ class CallerTurnEngine:
             self._invalidate_endpointing()
             return []
         if self.state is CallerTurnState.SELF_SPEAKING:
+            self._open_barge()
             return []
-        resumed = self._note_resume()
+        resumed = self._note_resume(self.clock())
         self.state = CallerTurnState.SPEAKING
         self._reset_endpointing()
         return [NotifyCallerSpeaking(True), *resumed]
 
-    def _note_resume(self) -> list[CallerIntent]:
+    def _note_resume(self, at: float) -> list[CallerIntent]:
         if self.committed_at is None or self.committed_reason is None:
             return []
-        after_ms = (self.clock() - self.committed_at) * 1000
+        after_ms = (at - self.committed_at) * 1000
         reason, self.committed_reason, self.committed_at = self.committed_reason, None, None
         if after_ms > MANUAL_RESUME_AFTER_COMMIT_MS:
             return []
@@ -193,13 +244,16 @@ class CallerTurnEngine:
         return [CallerResumedAfterCommit(reason, after_ms, rung)]
 
     def voice_ended(self) -> list[CallerIntent]:
+        if self.state is CallerTurnState.SELF_SPEAKING:
+            self._clear_barge()
+            return []
         if self.state is not CallerTurnState.SPEAKING:
             return []
         now = self.clock()
         self.state = CallerTurnState.ENDPOINTING
         self.vad_closed_at = now
         self.rescores = 0
-        if self._next_score_at is None:  # a leg may report SPEECH_ENDED without the speculative-silence event
+        if self._next_score_at is None:
             self._next_score_at = now
         silence_started_at = self._silence_started_at
         if silence_started_at is None:
@@ -282,6 +336,7 @@ class CallerTurnEngine:
         self.state = CallerTurnState.SELF_SPEAKING
         self._window.clear()
         self._held.clear()
+        self._clear_barge()
         self._silence_started_at = None
 
     def self_speech_finished(self) -> list[CallerIntent]:
@@ -289,6 +344,7 @@ class CallerTurnEngine:
             return []
         self.state = CallerTurnState.LISTENING
         self._held.clear()
+        self._clear_barge()
         self._invalidate_endpointing()
         return []
 

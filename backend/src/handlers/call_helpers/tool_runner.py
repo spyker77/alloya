@@ -5,8 +5,6 @@ from collections.abc import Awaitable, Callable
 logger = logging.getLogger(__name__)
 
 
-# How long teardown waits for in-flight tool calls. They are already bounded by their own client timeouts;
-# this is the backstop so a wedged one cannot hold the call record open.
 TOOL_DRAIN_SECONDS = 25.0
 
 

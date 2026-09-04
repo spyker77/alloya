@@ -25,7 +25,8 @@ FOLLOWUP_ANSWER_CHUNKS = (
     ("Понял ", "вас, ", "выполняю."),
     ("Отметил, ", "всё ", "верно."),
 )
-VALID_FAULTS = frozenset({"empty_text", "ws_drop", "silent", "ack_then_silent"})
+VALID_FAULTS = frozenset({"empty_text", "ws_drop", "silent", "ack_then_silent", "narrated_search"})
+NARRATED_SEARCH_TEXT = '{"query": "балаяж цена"}'
 CALLER_MUTING_FAULTS = frozenset({"empty_text", "ws_drop"})
 BARGE_UTTERANCE = "подождите, я вас перебью"
 DEFAULT_CALLER_SCRIPT = "переведите меня на техподдержку, приложение выдаёт ошибку при входе"
@@ -229,6 +230,9 @@ class FakeYandexRealtime:
             await ws.close()  # drop mid-response
             return
         await _send(ws, {"type": "response.created", "response": {"id": rid, "status": "in_progress", "output": []}})
+        if self.fault == "narrated_search" and answering_caller:
+            await self._narrate_search(ws, rid, item)
+            return
         scripted = self._next_tool_call(answering_caller)
         if scripted is not None:
             self._awaiting_tool_result = True
@@ -274,6 +278,30 @@ class FakeYandexRealtime:
                             "type": "message",
                             "role": "assistant",
                             "content": [{"type": "output_audio", "transcript": "".join(chunks)}],
+                        }
+                    ],
+                    "usage": {},
+                },
+            },
+        )
+
+    async def _narrate_search(self, ws, rid: str, item: str) -> None:
+        await _send(
+            ws,
+            {"type": "response.output_text.delta", "delta": NARRATED_SEARCH_TEXT, "item_id": item, "response_id": rid},
+        )
+        await _send(
+            ws,
+            {
+                "type": "response.done",
+                "response": {
+                    "id": rid,
+                    "status": "completed",
+                    "output": [
+                        {
+                            "type": "message",
+                            "role": "assistant",
+                            "content": [{"type": "output_text", "text": NARRATED_SEARCH_TEXT}],
                         }
                     ],
                     "usage": {},

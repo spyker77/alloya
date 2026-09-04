@@ -12,7 +12,7 @@
 		ShieldCheck,
 		Users
 	} from 'lucide-svelte';
-	import { localizeHref } from '$lib/i18n/runtime';
+
 	import { PLATFORM_FAQ_KEYS, faqItems, faqEntryMessages } from '$lib/i18n/lookups-website';
 	import { buildFaqJsonLd } from '$lib/seo';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
@@ -40,12 +40,8 @@
 
 <PageHero title={m.website_platform_hero_title()} subtitle={m.website_platform_hero_subtitle()} />
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     FEATURES — Alternating layout
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <Section>
 	<div class="website-container space-y-20 sm:space-y-28 lg:space-y-32">
-		<!-- Voice Agents -->
 		<PlatformFeature
 			icon={AudioLines}
 			label={m.website_platform_voiceagents_label()}
@@ -60,7 +56,6 @@
 			imageAlt={m.website_platform_voiceagents_imagealt()}
 		/>
 
-		<!-- Knowledge Base -->
 		<PlatformFeature
 			icon={BookOpen}
 			label={m.website_platform_knowledge_label()}
@@ -76,7 +71,6 @@
 			imageAlt={m.website_platform_knowledge_imagealt()}
 		/>
 
-		<!-- Numbers -->
 		<PlatformFeature
 			icon={Hash}
 			label={m.website_platform_numbers_label()}
@@ -91,7 +85,6 @@
 			imageAlt={m.website_platform_numbers_imagealt()}
 		/>
 
-		<!-- Dashboard Overview -->
 		<PlatformFeature
 			icon={LayoutDashboard}
 			label={m.website_platform_dashboard_label()}
@@ -107,7 +100,6 @@
 			reverse
 		/>
 
-		<!-- Calls -->
 		<PlatformFeature
 			icon={Phone}
 			label={m.website_platform_calls_label()}
@@ -122,7 +114,6 @@
 			imageAlt={m.website_platform_calls_imagealt()}
 		/>
 
-		<!-- Analytics — Call Detail -->
 		<PlatformFeature
 			icon={ChartColumn}
 			label={m.website_platform_analytics_label()}
@@ -138,7 +129,6 @@
 			reverse
 		/>
 
-		<!-- Live Monitoring -->
 		<PlatformFeature
 			icon={Radio}
 			label={m.website_platform_monitoring_label()}
@@ -153,7 +143,6 @@
 			imageAlt={m.website_platform_monitoring_imagealt()}
 		/>
 
-		<!-- Campaigns -->
 		<PlatformFeature
 			icon={Megaphone}
 			label={m.website_platform_campaigns_label()}
@@ -169,7 +158,6 @@
 			reverse
 		/>
 
-		<!-- Teams -->
 		<PlatformFeature
 			icon={Users}
 			label={m.website_platform_teams_label()}
@@ -184,7 +172,6 @@
 			imageAlt={m.website_platform_teams_imagealt()}
 		/>
 
-		<!-- Security -->
 		<PlatformFeature
 			icon={ShieldCheck}
 			label={m.website_platform_security_label()}
@@ -199,13 +186,9 @@
 			imageAlt={m.website_platform_security_imagealt()}
 			reverse
 		/>
-		<!-- Integrations section hidden until a connector ships (no ProviderSpec has ready=True). -->
 	</div>
 </Section>
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     FAQ — product capabilities + legal/compliance
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <FaqSection
 	heading={m.website_platform_faq_title()}
 	subheading={m.website_platform_faq_subtitle()}
@@ -213,12 +196,9 @@
 	idPrefix="platform-faq"
 />
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     BOTTOM CTA
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <CtaSection
 	title={m.website_pricing_alt_title()}
 	subtitle={m.website_pricing_alt_subtitle()}
 	compact
-	primaryHref={localizeHref('/pricing')}
+	primaryHref="/pricing"
 />

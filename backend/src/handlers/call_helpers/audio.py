@@ -82,7 +82,7 @@ class CallRecorder:
     def _take_frame(self, buf: bytearray) -> bytes:
         frame = bytes(buf[: AUDIO.FRAME_BYTES])
         del buf[: AUDIO.FRAME_BYTES]
-        return frame + b"\x00" * (AUDIO.FRAME_BYTES - len(frame))  # a leg that sent nothing contributes silence
+        return frame + b"\x00" * (AUDIO.FRAME_BYTES - len(frame))
 
     def _write_frame(self) -> None:
         in_frame = self._take_frame(self._in_buf)
@@ -110,14 +110,14 @@ class CallRecorder:
 
             self._drain_queues()
             self._advance_timeline(time.monotonic() - started)
-            while self._in_buf or self._out_buf:  # audio that did arrive is never dropped, even past the clock
+            while self._in_buf or self._out_buf:
                 self._write_frame()
 
         self._thread = threading.Thread(target=_run, name="CallRecorder", daemon=True)
         self._thread.start()
 
     def get_offset_ms(self) -> int:
-        return len(self._record_buf) // 16  # 8kHz * 2 bytes / 1000
+        return len(self._record_buf) // 16
 
     def enqueue(self, source: AudioSourceEnum, pcm16_bytes: bytes) -> None:
         if not pcm16_bytes:
@@ -141,7 +141,7 @@ class CallRecorder:
         peaks = self.compute_peaks(self._record_buf, AUDIO.WAVEFORM_PEAKS)
 
         pcm_bytes = bytes(self._record_buf)
-        self._record_buf.clear()  # free the bytearray while ffmpeg encodes
+        self._record_buf.clear()
 
         duration = len(pcm_bytes) / (AUDIO.SAMPLE_RATE * 2)
 

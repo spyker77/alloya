@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as mShared from '$lib/i18n/messages-shared';
+	import { DEFAULT_PAGE_SIZE, buildListUrl } from '$lib/utils/paginate';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
@@ -15,7 +16,7 @@
 		uploadDocument
 	} from '$lib/api/generated';
 	import type { KnowledgeDocumentResponse as KnowledgeDocument } from '$lib/api/generated';
-	import { downloadBlob } from '$lib/utils';
+	import { applySortDirection, downloadBlob } from '$lib/utils';
 	import { toast } from 'svelte-sonner';
 	import { LoadError } from '$lib/components/ui/load-error';
 	import { Button } from '$lib/components/ui/button';
@@ -49,12 +50,11 @@
 
 	// svelte-ignore state_referenced_locally
 	let knowledgeDocs = $state<KnowledgeDocument[]>(data.documents);
-	let pageSize = $state(20);
+	let pageSize = $state(DEFAULT_PAGE_SIZE);
 	let isDeletingDocument = $state<string | null>(null);
 	let showDeleteDocConfirm = $state<string | null>(null);
 	let pendingFiles = $state<File[] | null>(null);
 
-	// Sorting state
 	type DocSortColumn = 'name' | 'size' | 'status' | 'created';
 	let docSortColumn = $state<DocSortColumn>('created');
 	let docSortDirection = $state<SortDirection>('desc');
@@ -68,16 +68,15 @@
 	const sortedDocs = $derived.by(() => {
 		if (!knowledgeDocs || !docSortColumn) return knowledgeDocs;
 		return [...knowledgeDocs].sort((a, b) => {
-			const dir = docSortDirection === 'asc' ? 1 : -1;
 			switch (docSortColumn) {
 				case 'name':
-					return a.original_filename.localeCompare(b.original_filename) * dir;
+					return applySortDirection(a.original_filename.localeCompare(b.original_filename), docSortDirection);
 				case 'size':
-					return (a.file_size - b.file_size) * dir;
+					return applySortDirection(a.file_size - b.file_size, docSortDirection);
 				case 'status':
-					return a.status.localeCompare(b.status) * dir;
+					return applySortDirection(a.status.localeCompare(b.status), docSortDirection);
 				case 'created':
-					return a.created_at.localeCompare(b.created_at) * dir;
+					return applySortDirection(a.created_at.localeCompare(b.created_at), docSortDirection);
 				default:
 					return 0;
 			}
@@ -85,10 +84,7 @@
 	});
 
 	function updateUrl(targetPage: number) {
-		const url = new URL(page.url);
-		if (targetPage > 1) url.searchParams.set('page', String(targetPage));
-		else url.searchParams.delete('page');
-		return url.toString();
+		return buildListUrl(page.url, {}, targetPage, pageSize);
 	}
 
 	const docsList = createFilteredList({
@@ -200,7 +196,6 @@
 	}
 
 	onMount(() => {
-		// Document events
 		const unsubReady = liveWebSocket.on('document_ready', (event) => {
 			knowledgeDocs = knowledgeDocs.map((doc) =>
 				doc.id === event.document_id ? { ...doc, status: KnowledgeDocumentStatus.READY } : doc
@@ -215,7 +210,6 @@
 			toast.error(m.toasts_documentfailed({ name: event.filename }));
 		});
 
-		// Reconnect handler
 		const unsubReconnect = liveWebSocket.on('reconnected', () => {
 			loadDocuments();
 		});
@@ -243,7 +237,6 @@
 			<CardDescription>{m.knowledge_documentsdescription()}</CardDescription>
 		</CardHeader>
 		<CardContent>
-			<!-- Upload Zone -->
 			<FileDropZone
 				accept={KNOWLEDGE_ACCEPTED_FILES}
 				multiple
@@ -262,7 +255,6 @@
 		</CardContent>
 	</Card>
 
-	<!-- Documents -->
 	{#if docsList.isLoading && knowledgeDocs.length === 0}
 		<SkeletonRows />
 	{:else if knowledgeDocs.length === 0}
@@ -274,7 +266,6 @@
 			<p class="text-muted-foreground mt-2">{m.knowledge_nodocumentshint()}</p>
 		</div>
 	{:else}
-		<!-- Mobile view -->
 		<div class="md:hidden">
 			<MobileSortSelector
 				options={[
@@ -338,7 +329,6 @@
 			</div>
 		</div>
 
-		<!-- Desktop table -->
 		<Card class="hidden md:block">
 			<div class="overflow-x-auto">
 				<Table>
@@ -428,9 +418,6 @@
 	{/if}
 </div>
 
-<!-- ============================================ -->
-<!-- Delete Document Confirm Modal -->
-<!-- ============================================ -->
 <Dialog
 	open={showDeleteDocConfirm !== null}
 	title={m.knowledge_deletedocumenttitle()}

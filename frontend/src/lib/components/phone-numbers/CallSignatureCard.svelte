@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
+	import { CallSignatureStatus } from '$lib/constants';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
@@ -21,7 +22,9 @@
 
 	const presentation = $derived(signaturePresentation(signature.status));
 	const previewHint = $derived(
-		signature.status === 'pending' ? m.numbers_signature_preview_hint_pending() : m.numbers_signature_preview_hint()
+		signature.status === CallSignatureStatus.PENDING
+			? m.numbers_signature_preview_hint_pending()
+			: m.numbers_signature_preview_hint()
 	);
 </script>
 
@@ -75,7 +78,7 @@
 
 	<div class="hidden flex-col items-center gap-3 @2xl:flex">
 		{@render handset()}
-		{#if signature.status === 'pending'}
+		{#if signature.status === CallSignatureStatus.PENDING}
 			<p class="text-muted-foreground max-w-[12.5rem] text-center text-xs text-balance">{previewHint}</p>
 		{/if}
 	</div>
@@ -111,7 +114,6 @@
 
 					<div class="relative h-12 overflow-hidden rounded-full bg-white/10">
 						<span class="absolute inset-y-1 left-1 flex h-10 w-10 items-center justify-center rounded-full bg-white">
-							<!-- iOS system green: this simulates Apple's UI, so the platform value beats our token -->
 							<Phone class="h-[1.1rem] w-[1.1rem] text-[#34C759]" fill="currentColor" stroke="none" />
 						</span>
 						<span class="slide-hint flex h-full items-center justify-center pr-4 pl-12 text-xs font-medium">

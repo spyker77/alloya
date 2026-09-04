@@ -1,7 +1,3 @@
-#!/usr/bin/env node
-// Playback-driven transcript sync cannot be checked from an automated tab that the OS marks hidden:
-// WebAudio is suspended there, so the clock never advances and every assertion passes vacuously. A Playwright
-// page is visible, so this is where "does the transcript actually follow the audio" gets proven.
 import { chromium } from 'playwright';
 
 const BASE = process.env.SYNC_BASE_URL ?? 'http://localhost';

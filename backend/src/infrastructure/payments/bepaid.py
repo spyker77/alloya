@@ -158,8 +158,6 @@ class BePaidProvider:
             logger.warning(f"bePaid tracking_id lookup failed for transaction_id={transaction_id}: {e}")
             return None
 
-        # bePaid returns the transaction directly at top level or wrapped
-        # in a `transactions` list depending on result count; normalize.
         transaction: dict[str, Any] | None
         if isinstance(result.get("transaction"), dict):
             transaction = result["transaction"]
@@ -172,7 +170,6 @@ class BePaidProvider:
             return None
 
         status = transaction.get("status")
-        # Only replay terminal states; pending stays for the next sweep.
         if status not in (_BePaidTxStatus.SUCCESSFUL, _BePaidTxStatus.FAILED):
             return None
 
@@ -191,8 +188,6 @@ class BePaidProvider:
         return ChargeResult(ChargeOutcome.UNSUPPORTED, error="bepaid_token_charges_not_implemented")
 
     async def verify_webhook(self, body: bytes, headers: dict[str, str]) -> WebhookEvent | None:
-        # bePaid authenticates webhooks via HTTP Basic Auth
-        # (shop_id:secret_key in the Authorization header).
         if not self._verify_auth(headers):
             logger.warning("bePaid webhook: authentication failed")
             return None
@@ -235,7 +230,6 @@ class BePaidProvider:
             logger.warning(f"bePaid webhook: unrecognized status={status!r} type={tx_type!r}")
             event_type = f"payment.{status.lower()}" if status else "payment.unknown"
 
-        # bePaid sends amount in minimal units already.
         amount = int(transaction.get("amount", 0))
 
         card_info = transaction.get("credit_card", {})

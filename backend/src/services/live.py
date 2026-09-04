@@ -24,7 +24,6 @@ WhisperListener = Callable[[str], Awaitable[None]]
 
 
 async def publish_workspace_event(workspace_id: UUID, event: BaseLiveEvent) -> None:
-    # ONLY public API for publishing live events. Fire-and-forget — exceptions suppressed.
     try:
         payload = event.model_dump(mode="json")
         async with redis_context() as redis:
@@ -78,13 +77,11 @@ class LiveConnectionManager:
         self._subscriber_task: asyncio.Task | None = None
         self._subscribed = asyncio.Event()
 
-        # workspace_id (str) -> list of WebSocket connections in this process.
         self.active_connections: dict[str, list[WebSocket]] = {}
         self.whisper_listeners: dict[str, list[WhisperListener]] = {}
         self._lock = asyncio.Lock()
 
     async def start(self) -> None:
-        # Eagerly create the subscriber connection before traffic; reconnection is lazy.
         self._sub_redis = Redis.from_url(CONFIG.REDIS_URL, decode_responses=True)
 
         try:
@@ -175,7 +172,6 @@ class LiveConnectionManager:
                 logger.warning(f"Malformed Pub/Sub message, skipping: {e}")
                 continue
 
-            # Channel format: "alloya:live:ws:{workspace_id}"
             if ":ws:" in channel:
                 workspace_id = channel.split(":ws:")[-1]
                 await self._deliver_to_local_connections(workspace_id, data)
@@ -253,11 +249,9 @@ class LiveConnectionManager:
         logger.info(f"Live monitoring WebSocket disconnected for workspace {wid}")
 
     async def publish_audio(self, call_id: UUID, audio_b64: str) -> None:
-        # PCM16 8kHz, base64-encoded.
         try:
             async with redis_context() as redis:
                 channel = f"{self.AUDIO_CHANNEL_PREFIX}{call_id}"
                 await redis.publish(channel, audio_b64)
         except Exception as e:
-            # Best-effort. Fires ~50/sec — warning (not exception) avoids traceback spam if Valkey down.
             logger.warning(f"Failed to publish live audio for call {call_id}: {e}")

@@ -12,8 +12,8 @@ from src.handlers.call_helpers.messages import MessageInput
 logger = logging.getLogger(__name__)
 
 FRAUD_TIMEOUT = 30.0
-SHORT_CALL_SECONDS = 8  # connected-but-tiny call (spam-dial signature)
-HIGH_VELOCITY_PER_HOUR = 60  # workspace call burst
+SHORT_CALL_SECONDS = 8
+HIGH_VELOCITY_PER_HOUR = 60
 
 
 @dataclass(frozen=True)
@@ -70,8 +70,7 @@ def metadata_signals(duration: int | None, calls_last_hour: int) -> list[str]:
 def decide(result: FraudResult | None, signals: list[str]) -> FraudDecision:
     if result is None:
         return FraudDecision(flagged=False, reasons=list(signals))
-    reasons = list(dict.fromkeys(result.categories + signals))  # dedupe, preserve order
-    # Flag a high-risk verdict outright; a medium one only when metadata signals corroborate it.
+    reasons = list(dict.fromkeys(result.categories + signals))
     flagged = result.risk_level == FraudRiskLevelEnum.HIGH or (
         result.risk_level == FraudRiskLevelEnum.MEDIUM and bool(signals)
     )

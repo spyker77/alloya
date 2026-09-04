@@ -5,7 +5,7 @@ import {
 	canSubmitByocForm,
 	diagnosticReason,
 	isTransitioning,
-	minorToMajor,
+	formatMinorAsMajor,
 	sourceLabel,
 	statusPresentation,
 	validateE164,
@@ -221,6 +221,6 @@ describe('minorToMajor', () => {
 		[50050, '500,50'],
 		[99, '0,99']
 	])('formats %i kopecks → %s', (kopecks, expected) => {
-		expect(minorToMajor(kopecks)).toBe(expected);
+		expect(formatMinorAsMajor(kopecks)).toBe(expected);
 	});
 });

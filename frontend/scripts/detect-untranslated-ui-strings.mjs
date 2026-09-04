@@ -1,9 +1,3 @@
-#!/usr/bin/env node
-// Flags bare English string literals assigned to state that reaches the screen. The
-// counterpart to detect-cyrillic-literals: that one stops RU copy being hardcoded into
-// .ts, this one stops EN copy being hardcoded into user-visible error state. Both halves
-// are needed — an English literal in #error rendered in an <Alert> is invisible to the
-// Cyrillic check precisely because it contains no Cyrillic.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';

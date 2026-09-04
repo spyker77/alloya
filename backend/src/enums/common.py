@@ -12,7 +12,7 @@ class LanguageEnum(StrEnum):
     RU = "ru"
 
 
-class CurrencyEnum(StrEnum):  # ISO 4217 codes
+class CurrencyEnum(StrEnum):
     EUR = "EUR"
     USD = "USD"
     RUB = "RUB"
@@ -27,17 +27,16 @@ class CountryCodeEnum(StrEnum):
 
 
 class WorkspaceRoleEnum(StrEnum):
-    OWNER = "owner"  # full control, can delete workspace, manage billing
-    ADMIN = "admin"  # can manage members, invites, all resources
-    MEMBER = "member"  # can create/edit resources, make calls
-    VIEWER = "viewer"  # read-only access
+    OWNER = "owner"
+    ADMIN = "admin"
+    MEMBER = "member"
+    VIEWER = "viewer"
 
     @property
     def rank(self) -> int:
         return WORKSPACE_ROLE_RANK[self]
 
     def can_assign(self, target: "WorkspaceRoleEnum") -> bool:
-        # You may grant roles up to your own level — but never OWNER (ownership moves only via transfer).
         return target is not WorkspaceRoleEnum.OWNER and target.rank <= self.rank
 
 
@@ -59,7 +58,6 @@ class TokenTypeEnum(StrEnum):
 
 
 class TaskSkipReasonEnum(StrEnum):
-    # Stable reason codes for taskiq skipped/error returns — tests and monitoring assert on these values.
     OUTSIDE_CALLING_HOURS = "outside_calling_hours"
     CALL_NOT_FOUND = "call_not_found"
     NO_MEMBERS = "no_members"

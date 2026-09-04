@@ -59,7 +59,6 @@ class CallDTMFHandler:
         self.buffer.clear()
         logger.info(f"Call {self.handler.call_id} - DTMF input completed ({len(dtmf_input)} digits)")
 
-        # A keypad entry IS a caller turn: it owes a reply, and the control plane must classify it like speech.
         await self.handler.update_call_messages(MessageBuilder.dtmf_input_message(dtmf_input))
         self.handler._cp_on_caller_turn()
         self.handler._launch_control_decision(list(self.handler.state.messages))

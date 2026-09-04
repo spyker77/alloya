@@ -19,9 +19,8 @@ logger = logging.getLogger(__name__)
 
 REFLECTION_TIMEOUT = 30.0
 DEDUP_TIMEOUT = 15.0
-REFLECTION_LOCK_TTL = 60  # seconds — Redis lock so two concurrent calls don't reflect in parallel
+REFLECTION_LOCK_TTL = 60
 
-# Reflect on RESOLVED calls when the caller was unhappy despite meeting the goal.
 NEGATIVE_SENTIMENT_SCORE_THRESHOLD = -0.3
 
 
@@ -57,7 +56,6 @@ def build_enhanced_prompt(base_prompt: str, active_guidelines: list[str]) -> str
     if not active_guidelines:
         return base_prompt
     lines = "\n".join(f"- {g}" for g in active_guidelines)
-    # Russian heading to avoid mid-prompt language switching (see prompt_assembler.py).
     return f"{base_prompt}\n\n## Усвоенные рекомендации\n\n{lines}"
 
 

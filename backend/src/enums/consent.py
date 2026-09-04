@@ -2,8 +2,8 @@ from enum import StrEnum
 
 
 class ConsentTypeEnum(StrEnum):
-    PD_PROCESSING = "pd_processing"  # ст. 9 152-ФЗ — processing of personal data (registration, contacts)
-    MARKETING_EMAIL = "marketing_email"  # optional email marketing
+    PD_PROCESSING = "pd_processing"
+    MARKETING_EMAIL = "marketing_email"
 
 
 class ConsentSourceEnum(StrEnum):

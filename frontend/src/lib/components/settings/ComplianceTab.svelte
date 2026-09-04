@@ -105,7 +105,6 @@
 </script>
 
 <div class="space-y-6">
-	<!-- Header Card -->
 	<Card>
 		<CardHeader>
 			<CardTitle>{m.settings_compliance_title()}</CardTitle>
@@ -149,7 +148,6 @@
 		</CardContent>
 	</Card>
 
-	<!-- Actions Card -->
 	<Card>
 		<CardHeader>
 			<CardTitle>{m.settings_compliance_actions()}</CardTitle>
@@ -157,7 +155,6 @@
 		</CardHeader>
 		<CardContent>
 			<div class="grid gap-4 @xl:grid-cols-2">
-				<!-- Export -->
 				<div class="bg-muted/30 space-y-3 rounded-xl p-4">
 					<div class="flex items-center gap-2">
 						<Download class="text-primary h-5 w-5" />
@@ -175,7 +172,6 @@
 					</Button>
 				</div>
 
-				<!-- Erase -->
 				<div class="bg-error-muted/40 space-y-3 rounded-xl p-4">
 					<div class="flex items-center gap-2">
 						<Trash2 class="text-error-700 h-5 w-5" />
@@ -201,6 +197,9 @@
 						<ul class="text-success-700/80 mt-2 space-y-1 text-sm">
 							<li>{m.settings_compliance_callsdeleted({ count: erasureResult.calls_deleted })}</li>
 							<li>{m.settings_compliance_recordingsdeleted({ count: erasureResult.recordings_deleted })}</li>
+							{#if erasureResult.recordings_deferred > 0}
+								<li>{m.settings_compliance_recordingsdeferred({ count: erasureResult.recordings_deferred })}</li>
+							{/if}
 							<li>{m.settings_compliance_campaignsscrubbed({ count: erasureResult.campaigns_scrubbed })}</li>
 						</ul>
 					</Alert>
@@ -210,7 +209,6 @@
 	</Card>
 </div>
 
-<!-- Erase Confirmation Dialog -->
 <Dialog
 	open={showEraseDialog}
 	title={m.settings_compliance_eraseconfirmtitle()}

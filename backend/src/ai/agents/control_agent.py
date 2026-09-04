@@ -7,10 +7,10 @@ from src.infrastructure.yandex import build_default_agent_model
 
 
 class ControlAction(StrEnum):
-    STAY = "stay"  # current assistant keeps handling the conversation
-    ROUTE = "route"  # hand off to a teammate (target = their name)
-    END = "end"  # caller is finished / said goodbye → end the call
-    ESCALATE = "escalate"  # caller wants a live human, or nothing in the team fits
+    STAY = "stay"
+    ROUTE = "route"
+    END = "end"
+    ESCALATE = "escalate"
 
 
 class SideActionEnum(StrEnum):

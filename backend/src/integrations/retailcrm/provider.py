@@ -219,7 +219,6 @@ async def _run_log_call_note(
     if not subject or not description:
         raise IntegrationConfigError("subject and description are required")
 
-    # text is maxLength 255, commentary is maxLength 10000 — a call summary only fits in the latter.
     task: dict[str, Any] = {
         "text": subject[:TASK_TEXT_MAX],
         "commentary": description[:TASK_COMMENTARY_MAX],

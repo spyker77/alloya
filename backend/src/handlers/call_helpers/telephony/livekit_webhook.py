@@ -40,8 +40,6 @@ def _to_e164(value: str) -> str:
 
 
 class LiveKitInboundRequest(BaseModel):
-    # caller/called are required keys but may be empty on an outbound leg (the callee's SIP attributes can
-    # be blank); resolution there is by session_id, not by number. A missing key still fails validation.
     caller: str = Field(..., description="E.164 ANI — from the SIP participant's sip.phoneNumber")
     called: str = Field(..., description="E.164 DID — from sip.trunkPhoneNumber")
     session_id: str = Field(min_length=1, description="LiveKit room name (the bridge echoes it in the WS 'start')")
@@ -85,7 +83,7 @@ class LiveKitWebhookAdapter:
             age = abs(int(time.time()) - int(timestamp))
         except ValueError:
             return False
-        if age > SIGNATURE_TOLERANCE_SECONDS:  # stale -> replayed (or badly skewed clock)
+        if age > SIGNATURE_TOLERANCE_SECONDS:
             logger.warning(f"LiveKit webhook timestamp {age}s outside tolerance — rejecting (replay?).")
             return False
 

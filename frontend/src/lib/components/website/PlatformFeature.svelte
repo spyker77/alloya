@@ -30,7 +30,6 @@
 </script>
 
 <div class={cn('grid grid-cols-1 items-start gap-8 lg:grid-cols-2 lg:gap-16', className)}>
-	<!-- Text side — sticky on desktop (text is shorter than screenshots) -->
 	<div class="lg:sticky lg:top-28 lg:py-8">
 		<TagBadge icon={Icon} {label} size="sm" class="mb-3" />
 		<h2 class="text-foreground mb-3 text-2xl font-bold tracking-tight sm:text-3xl">{title}</h2>
@@ -45,17 +44,8 @@
 		</ul>
 	</div>
 
-	<!-- Visual side -->
 	<div class={cn('flex justify-center', reverse && 'lg:order-first')}>
 		{#if image}
-			<!-- Dashboard screenshot — rendered as a pair of images, one
-			     hidden per theme. The dark variant is always present in
-			     the DOM (no flash on first paint when loading in dark
-			     mode); the light variant is loaded by the browser only
-			     when the dark class is removed (Tailwind's ``dark:hidden``
-			     keeps it ``display: none`` for dark-mode users so the
-			     bytes still come down with ``loading="lazy"`` but never
-			     paint). -->
 			<div class="glass-frosted shadow-soft relative w-full overflow-hidden rounded-2xl sm:rounded-3xl">
 				<img
 					src="{image}-dark.webp"
@@ -75,7 +65,6 @@
 				/>
 			</div>
 		{:else}
-			<!-- Abstract gradient representation -->
 			<div class="glass-frosted relative flex aspect-square w-full max-w-sm items-center justify-center rounded-3xl">
 				<div class="bg-primary/10 absolute inset-0 rounded-3xl"></div>
 				<div class="relative flex flex-col items-center gap-4">

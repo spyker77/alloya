@@ -26,7 +26,7 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
-	import { formatDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
+	import { applySortDirection, formatDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
 	import { CopyButton } from '$lib/components/ui/copy-button';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { LoadError } from '$lib/components/ui/load-error';
@@ -62,7 +62,7 @@
 					comparison = (a.expires_at ?? '').localeCompare(b.expires_at ?? '');
 					break;
 			}
-			return keySortDirection === 'asc' ? comparison : -comparison;
+			return applySortDirection(comparison, keySortDirection);
 		});
 	});
 	let showCreateApiKey = $state(false);
@@ -72,7 +72,6 @@
 	let createdApiKey = $state<ApiKeyCreated | null>(null);
 	let apiKeyActionInProgress = $state<string | null>(null);
 
-	// Confirmation dialog state
 	let showRotateDialog = $state(false);
 	let showDeleteDialog = $state(false);
 	let pendingKeyId = $state<string | null>(null);
@@ -108,12 +107,8 @@
 			const response = await listApiKeys({ query: { page: 1, page_size: 100 }, throwOnError: true });
 			apiKeys = response.items;
 		},
-		{ immediate: true, onError: () => m.errors_loadingdata() }
+		{ immediate: true, onError: () => m.errors_loadingdata(), toast: true }
 	);
-
-	$effect(() => {
-		if (apiKeysLoad.error) toast.error(apiKeysLoad.error);
-	});
 
 	async function handleCreateApiKey(e: SubmitEvent) {
 		e.preventDefault();
@@ -196,7 +191,6 @@
 		</Button>
 	</CardHeader>
 	<CardContent>
-		<!-- Created API Key Alert -->
 		{#if createdApiKey}
 			<div class="bg-success-muted mb-6 rounded-xl p-4">
 				<div class="flex items-start gap-3">
@@ -314,7 +308,6 @@
 	</CardContent>
 </Card>
 
-<!-- Create API Key Modal -->
 <Dialog bind:open={showCreateApiKey} title={m.settings_createapikey()}>
 	<form onsubmit={handleCreateApiKey} class="space-y-4">
 		<div class="space-y-2">
@@ -368,7 +361,6 @@
 	</form>
 </Dialog>
 
-<!-- Rotate API Key Confirmation Dialog -->
 <ConfirmDialog
 	bind:open={showRotateDialog}
 	title={m.settings_rotateapikey_title()}
@@ -377,7 +369,6 @@
 	onConfirm={confirmRotateApiKey}
 />
 
-<!-- Delete API Key Confirmation Dialog -->
 <ConfirmDialog
 	bind:open={showDeleteDialog}
 	title={m.settings_deleteapikey_title()}

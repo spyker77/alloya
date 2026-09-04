@@ -56,18 +56,15 @@ async def register(
     пространству, иначе создаётся новое.
     """
     if reason := looks_like_bot(data):
-        # Same generic message as every other rejection here — no learning signal for a script.
         logger.warning(f"Registration blocked: bot trap {reason}")
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Регистрацию не удалось завершить")
 
     if is_disposable_email(data.email):
-        # Same generic message as the duplicate-email path — don't teach abusers the blocklist.
         logger.warning(f"Registration blocked: disposable email domain {data.email.rsplit('@', 1)[-1]}")
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Регистрацию не удалось завершить")
 
     existing = await user_service.get_user_by_email(data.email)
     if existing:
-        # Generic message to prevent user enumeration (don't reveal that the email is taken).
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Регистрацию не удалось завершить")
 
     try:

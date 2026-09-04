@@ -9,14 +9,12 @@ UNSAFE_FILENAME_CHARS = re.compile(r"[^\w.\- ]", re.UNICODE)
 
 
 def sanitize_filename(name: str, fallback: str = "document") -> str:
-    # Strip path components (traversal) + restrict to a safe char set before it reaches a storage key.
     base = PurePosixPath(name.replace("\\", "/")).name
     cleaned = UNSAFE_FILENAME_CHARS.sub("_", base).strip(" .")
     return cleaned[:200] or fallback
 
 
 def _resolve_content_type(browser_mime: str | None, filename: str | None, allowed: dict[str, str]) -> str | None:
-    # Prefer the browser-supplied MIME, fall back to the file extension.
     if browser_mime in allowed.values():
         return browser_mime
     if filename and "." in filename:

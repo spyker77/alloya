@@ -30,7 +30,7 @@ from src.taskiq import broker
 logger = logging.getLogger(__name__)
 
 BYOC_TRUNK_MISSING_ERROR = "У BYOC-номера нет исходящего SIP-транка — переподключите номер и повторите звонок"
-TOKEN_WAIT_SECONDS = 30.0  # max time a dial blocks for a global origination token before requeuing
+TOKEN_WAIT_SECONDS = 30.0
 
 
 @broker.task
@@ -65,7 +65,6 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
             logger.info(f"Call {job_id} not dialled — no longer claimable (status={call.status})")
             return {"status": CallStatusEnum.CANCELLED, "message": "Звонок отменён"}
 
-        # Backfill number ownership for legacy queued calls before dialing.
         if call.phone_number_id is None and not is_platform_number(call.outgoing_number):
             phone = (
                 await db.execute(
@@ -110,7 +109,7 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
         try:
             await RateLimiter.wait_for_token(key=rl_key, rate=rl_rate, capacity=rl_capacity, timeout=TOKEN_WAIT_SECONDS)
         except TimeoutError:
-            return await _requeue_rate_limited(job_id)  # no origination slot before deadline → retry, don't drop
+            return await _requeue_rate_limited(job_id)
 
         async with db_context() as db:
             active_call = (await db.execute(select(Call).where(Call.id == job_id))).scalar_one()

@@ -14,7 +14,6 @@ from tests.handlers._factories import DrivenClock, make_web_handler
 from src.ai.agents.control_agent import ControlAction
 from src.ai.control import ControlOutcome
 from src.ai.models import price_usage
-from src.ai.tool_definitions import END_CALL
 from src.enums.assistant import FirstMessageModeEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import SpeakerEnum
@@ -1161,31 +1160,20 @@ async def test_end_drains_goodbye_audio_before_call_ended(monkeypatch):
     assert [(m["reason"], sorted(m)) for m in ended] == [
         (
             "assistant_request",
-            ["compensations", "reason", "tools", "type"],
+            [
+                "caller_eou_scores",
+                "caller_resumed_after_commit",
+                "caller_turn_rungs",
+                "caller_turns",
+                "compensations",
+                "eou_rung_thresholds",
+                "reason",
+                "tools",
+                "turn_latency",
+                "type",
+            ],
         )
     ]
-    assert handler.state.finalized is True
-
-
-async def test_end_call_tool_also_drains_goodbye_before_call_ended(monkeypatch):
-    handler = _make_handler()
-    clock = [100.0]
-    monkeypatch.setattr("time.monotonic", lambda: clock[0])
-    slept: list[float] = []
-
-    async def fake_sleep(seconds):
-        assert not any(c.args[0].get("type") == "call_ended" for c in handler.send_to_browser.call_args_list)
-        slept.append(seconds)
-        clock[0] += seconds
-
-    monkeypatch.setattr("asyncio.sleep", fake_sleep)
-    handler.turn.response_start_monotonic = 99.5
-    handler.turn.response_audio_bytes = int(2.0 * 24000 * 2)
-
-    # _make_handler stubs _handle_tool_call with a mock; call the real method to exercise the END_CALL path.
-    await WebCallHandler._handle_tool_call(handler, {"name": END_CALL.name, "call_id": "c1", "arguments": "{}"})
-
-    assert slept and slept[0] >= 1.5  # drained before ending
     assert handler.state.finalized is True
 
 

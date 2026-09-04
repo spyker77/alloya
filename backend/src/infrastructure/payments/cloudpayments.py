@@ -77,7 +77,6 @@ class CloudPaymentsProvider:
         metadata: dict | None = None,
     ) -> CheckoutResult:
         try:
-            # CloudPayments expects amount as a float (e.g. 100.00 for 100 RUB).
             decimal_amount = amount / 100
 
             payload: dict[str, Any] = {
@@ -122,7 +121,6 @@ class CloudPaymentsProvider:
         description: str,
         payer_phone: str | None,
     ) -> ChargeResult:
-        # TrInitiatorCode=0 requires PaymentScheduled; MCC 4814 merchants must send Payer.Phone.
         payload: dict[str, Any] = {
             "Amount": amount / 100,
             "Currency": currency,
@@ -172,8 +170,6 @@ class CloudPaymentsProvider:
             logger.warning(f"CloudPayments /payments/find failed for transaction_id={transaction_id}: {e}")
             return None
 
-        # CloudPayments returns Success=false with Model=null when no
-        # transaction matches — that's a pending order, not an error.
         if not result.get("Success"):
             return None
 
@@ -182,15 +178,12 @@ class CloudPaymentsProvider:
             return None
 
         status = model.get("Status")
-        # Skip non-terminal states (e.g. AUTHORIZED 3-DS holds still in flight).
         if status not in (_CloudPaymentsStatus.COMPLETED, _CloudPaymentsStatus.DECLINED):
             return None
 
         return self._parse_transaction_model(model)
 
     async def verify_webhook(self, body: bytes, headers: dict[str, str]) -> WebhookEvent | None:
-        # CloudPayments signs the raw POST body with HMAC-SHA256 using
-        # api_secret and sends Base64(digest) in the Content-HMAC header.
         expected_hmac = headers.get("Content-HMAC") or headers.get("content-hmac")
         if not expected_hmac:
             logger.warning("CloudPayments webhook missing Content-HMAC header")

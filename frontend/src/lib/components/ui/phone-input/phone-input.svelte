@@ -25,7 +25,6 @@
 
 	let { value = $bindable(''), country = 'RU', class: className, wrapperClass, leadingIcon, ...rest }: Props = $props();
 
-	// CountryCodeEnum is a strict subset of libphonenumber's CountryCode union.
 	const lpnCountry = $derived(country as CountryCode);
 	const callingCode = $derived(`+${getCountryCallingCode(lpnCountry)}`);
 

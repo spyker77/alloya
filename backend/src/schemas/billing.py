@@ -39,11 +39,9 @@ class SubscriptionResponse(BaseModel):
     billing_anchor_day: int
     billing_interval: BillingIntervalEnum
     current_period_start: datetime
-    # null for TRIALING (minute-bounded, no wall-clock expiry).
     current_period_end: datetime | None
     cancel_at_period_end: bool
     cancelled_at: datetime | None
-    # Spend cap in minor units (kopecks for RUB, kapejka for BYN, tiyn for KZT); null = unlimited.
     spend_cap: int | None
     credit_balance: int
     plan_id: UUID
@@ -72,7 +70,6 @@ class SubscribeRequest(BaseModel):
 
 
 class CheckoutResponse(BaseModel):
-    # Widget flows use checkout_token; hosted-page flows use redirect_url.
     checkout_token: str | None
     redirect_url: str | None
     payment_id: UUID
@@ -136,13 +133,13 @@ class ChangePlanResponse(BaseModel):
 
 class PlanChangePreviewResponse(BaseModel):
     direction: PlanChangeDirectionEnum
-    net_charge: int  # debited from the balance on an upgrade
-    net_credit: int  # credited to the balance on a downgrade
-    credit_for_remaining: int  # prorated credit for the old plan's unused period
+    net_charge: int
+    net_credit: int
+    credit_for_remaining: int
     new_prorated_cost: int
     interval_changed: bool
-    requires_topup: bool  # net_charge exceeds the current balance
-    shortfall: int  # top up this much first when requires_topup
+    requires_topup: bool
+    shortfall: int
     currency: CurrencyEnum
 
 
@@ -179,8 +176,6 @@ class TopupInvoiceResponse(BaseModel):
 
 
 class TrialSummaryResponse(BaseModel):
-    # Trial is minute-bounded (no countdown). used_minutes is rounded up so UI
-    # and admit check always agree on at-cap state.
     plan_name: str
     included_minutes: int
     used_minutes: int

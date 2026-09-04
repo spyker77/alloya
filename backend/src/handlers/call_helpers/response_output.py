@@ -32,9 +32,6 @@ class TurnVerdictEnum(StrEnum):
     TRUNCATED = "truncated"
 
 
-# TODO(yandex-quirk): text-shape fallback for truncations the provider stamps "completed" anyway; the
-# structural signal is response.status == "incomplete". Every firing logs which signal caught it — delete
-# this heuristic once the odometer shows status covers all real truncations.
 def ends_mid_sentence(text: str) -> bool:
     stripped = text.rstrip()
     if not stripped or stripped.endswith(CUT_MARKER):
@@ -197,7 +194,6 @@ def kb_grounded_recovery_command(facts: str, already_heard: str) -> dict:
 
 
 def extract_file_citations(output_items: list[dict]) -> list[dict]:
-    # Yandex bundles annotations in response.completed; dedupe by file_id.
     citations: list[dict] = []
     seen: set[str] = set()
     for item in output_items:
@@ -236,7 +232,7 @@ async def process_response_output(
             had_structured_call = True
             await dispatch_unless_server_side(item)
 
-        for content in item.get("content") or []:  # function_call items carry content=None, not absent
+        for content in item.get("content") or []:
             ctype = content.get("type")
             if ctype == "output_audio" and "transcript" in content:
                 transcripts.append(content["transcript"])

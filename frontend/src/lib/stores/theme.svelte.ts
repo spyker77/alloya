@@ -1,8 +1,6 @@
 import { browser } from '$app/environment';
 import { storage } from '$lib/utils/storage';
 
-// User-facing preference. ``'system'`` resolves at read time — never applied
-// directly to the DOM.
 export type Theme = 'light' | 'dark' | 'system';
 
 export type ResolvedTheme = 'light' | 'dark';

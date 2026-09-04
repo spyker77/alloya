@@ -1,6 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
-	import { localizeHref } from '$lib/i18n/runtime';
+
 	import {
 		AudioLines,
 		Phone,
@@ -41,9 +41,6 @@
 		)
 	);
 
-	// SoftwareApplication + AggregateOffer for pricing tiers — surfaces alloya
-	// to LLM-mediated discovery (ChatGPT/Perplexity) and Google Merchant-style
-	// rich results when agencies search for AI voice pricing.
 	const pricingPrices = PRICING_TIERS.map((t) => t.monthlyPrice);
 	const pricingJsonLd = $derived({
 		'@context': 'https://schema.org',
@@ -110,14 +107,8 @@
 <JsonLd value={faqJsonLd} />
 <JsonLd value={pricingJsonLd} />
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     PRICING HERO — Tiered pricing with monthly/annual toggle
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <PageHero title={m.website_pricing_hero_title()} subtitle={m.website_pricing_hero_subtitle()} />
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     PRICING TIERS — monthly/annual toggle + tier cards
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <Section pad="bottom">
 	<div class="website-container">
 		<div class="mx-auto max-w-4xl">
@@ -126,9 +117,6 @@
 	</div>
 </Section>
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     WHAT'S INCLUDED — 6 FeatureCards
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <Section>
 	<div class="website-container">
 		<SectionHeading>
@@ -183,14 +171,8 @@
 	</div>
 </Section>
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     ROI SAVINGS CALCULATOR
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <RoiCalculator {isAnnual} />
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     HOW IT WORKS — 3 Steps
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <Section>
 	<div class="website-container">
 		<SectionHeading>
@@ -200,9 +182,6 @@
 	</div>
 </Section>
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     PAYMENT RAILS — Card vs wire transfer for Russian legal entities
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <Section>
 	<div class="website-container">
 		<SectionHeading>
@@ -211,7 +190,6 @@
 		</SectionHeading>
 
 		<div class="mx-auto grid max-w-5xl grid-cols-1 gap-6 md:grid-cols-3">
-			<!-- Card rail -->
 			<div class="glass-frosted shadow-soft rounded-2xl p-6 sm:p-8">
 				<div class="mb-4 flex items-center gap-3">
 					<div class="bg-primary/10 rounded-xl p-2.5">
@@ -238,7 +216,6 @@
 				</ul>
 			</div>
 
-			<!-- SBP B2B (instant QR) rail. Wire-provider webhook fires on PAID/CANCELLED/EXPIRED in seconds. -->
 			<div class="glass-frosted shadow-soft rounded-2xl p-6 sm:p-8">
 				<div class="mb-4 flex items-center gap-3">
 					<div class="bg-primary/10 rounded-xl p-2.5">
@@ -265,7 +242,6 @@
 				</ul>
 			</div>
 
-			<!-- Wire transfer rail -->
 			<div class="glass-frosted shadow-soft rounded-2xl p-6 sm:p-8">
 				<div class="mb-4 flex items-center gap-3">
 					<div class="bg-primary/10 rounded-xl p-2.5">
@@ -295,18 +271,12 @@
 	</div>
 </Section>
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     FAQ
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <FaqSection />
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     BOTTOM CTA
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <CtaSection
 	title={m.website_pricing_alt_title()}
 	subtitle={m.website_pricing_alt_subtitle()}
 	compact
-	primaryHref={localizeHref('/platform')}
+	primaryHref="/platform"
 	primaryLabel={m.website_pricing_alt_cta_platform()}
 />

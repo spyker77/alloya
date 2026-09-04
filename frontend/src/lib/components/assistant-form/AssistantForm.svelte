@@ -23,7 +23,13 @@
 	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
 	import { toast } from 'svelte-sonner';
 	import { FileDropZone } from '$lib/components/ui/file-drop-zone';
-	import { KNOWLEDGE_ACCEPTED_FILES, KNOWLEDGE_MAX_FILE_SIZE, KNOWLEDGE_MAX_UPLOAD_FILES } from '$lib/constants';
+	import {
+		IntegrationStatus,
+		KNOWLEDGE_ACCEPTED_FILES,
+		KNOWLEDGE_MAX_FILE_SIZE,
+		KNOWLEDGE_MAX_UPLOAD_FILES,
+		WorkspaceRole
+	} from '$lib/constants';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
@@ -59,6 +65,7 @@
 		forwardPhoneNumber = $bindable(''),
 		selectedKnowledgeDocIds = $bindable<string[]>([]),
 		selfImproveEnabled = $bindable(false),
+		showAdvanced = $bindable(false),
 		selectedIntegrationConnectionIds = $bindable<string[] | null>(null),
 		selectedMcpConnectionIds = $bindable<string[] | null>(null),
 		selectedRoleKey = undefined,
@@ -80,6 +87,7 @@
 		forwardPhoneNumber: string;
 		selectedKnowledgeDocIds: string[];
 		selfImproveEnabled: boolean;
+		showAdvanced?: boolean;
 		selectedIntegrationConnectionIds: string[] | null;
 		selectedMcpConnectionIds: string[] | null;
 		selectedRoleKey?: string;
@@ -88,8 +96,6 @@
 		hiredAtLabel?: string;
 	} = $props();
 
-	// Internal state
-	let showAdvanced = $state(false);
 	let isLoadingKnowledge = $state(false);
 	let isUploadingKnowledge = $state(false);
 	let availableKnowledgeDocs = $state<KnowledgeDocument[]>([]);
@@ -103,7 +109,7 @@
 	let availableMcpConnections = $state<McpConnection[]>([]);
 	let useAllMcp = $derived(selectedMcpConnectionIds === null);
 	let hasPromptPlaceholders = $derived(systemPrompt.includes('ЗАПОЛНИТЕ'));
-	let canManageWorkspace = $derived(auth.activeRole === 'owner' || auth.activeRole === 'admin');
+	let canManageWorkspace = $derived(auth.activeRole === WorkspaceRole.OWNER || auth.activeRole === WorkspaceRole.ADMIN);
 
 	let recommendedProviders = $derived(
 		ASSISTANT_ROLES.find((r) => r.backendKey === selectedRoleKey)?.recommendedProviders ?? []
@@ -131,12 +137,10 @@
 		)
 	);
 
-	// Validation error state
 	let nameError = $state('');
 	let firstMessageError = $state('');
 	let recordingConsentError = $state('');
 	let forwardNumberError = $state('');
-	// PhoneInput owns its oninput, so clear the forward-number error reactively once it becomes valid.
 	$effect(() => {
 		if (forwardNumberError && isValidE164(forwardPhoneNumber)) forwardNumberError = '';
 	});
@@ -243,12 +247,12 @@
 	}
 
 	function toggleAllIntegrations(checked: boolean) {
-		if (!checked && integrationsFailed) return; // see toggleAllMcp — [] is a deny-all, not "none loaded"
+		if (!checked && integrationsFailed) return;
 		if (checked) {
 			selectedIntegrationConnectionIds = null;
 		} else {
 			selectedIntegrationConnectionIds = availableIntegrationConnections
-				.filter((c) => c.status === 'active')
+				.filter((c) => c.status === IntegrationStatus.ACTIVE)
 				.map((c) => c.id);
 		}
 	}
@@ -287,15 +291,7 @@
 	}
 </script>
 
-<!-- Basic Info -->
 <Card>
-	<!--
-		Avatar lives in the card header next to the title — it's the card's
-		identity badge, not a form field. CardHeader's default ``flex-col
-		space-y-1.5`` is overridden to ``flex-row items-start gap-4`` so the
-		avatar sits beside the title/description stack. On mobile the avatar
-		still fits at ``lg`` (64px) without overflow.
-	-->
 	<CardHeader class="flex-row items-center gap-4 space-y-0">
 		{#if profileSlot}
 			<div class="shrink-0">
@@ -335,7 +331,6 @@
 	</CardContent>
 </Card>
 
-<!-- Voice -->
 <Card>
 	<CardHeader>
 		<CardTitle>{m.assistants_form_voice()}</CardTitle>
@@ -346,7 +341,6 @@
 	</CardContent>
 </Card>
 
-<!-- System Prompt -->
 <Card>
 	<CardHeader>
 		<CardTitle>{m.assistants_form_systemprompt()}</CardTitle>
@@ -360,7 +354,6 @@
 	</CardContent>
 </Card>
 
-<!-- Greeting -->
 <Card>
 	<CardHeader>
 		<CardTitle>{m.assistants_form_firstmessage()}</CardTitle>
@@ -400,7 +393,6 @@
 	</CardContent>
 </Card>
 
-<!-- Recording -->
 <Card>
 	<CardHeader>
 		<CardTitle>{m.assistants_form_recording()}</CardTitle>
@@ -445,7 +437,6 @@
 	</CardContent>
 </Card>
 
-<!-- Transcript Emails -->
 <Card>
 	<CardHeader>
 		<CardTitle>{m.assistants_form_transcriptemails()}</CardTitle>
@@ -462,7 +453,6 @@
 	</CardContent>
 </Card>
 
-<!-- Transfer to human -->
 <Card>
 	<CardHeader>
 		<CardTitle>{m.assistants_form_transfertool()}</CardTitle>
@@ -502,7 +492,6 @@
 	</CardContent>
 </Card>
 
-<!-- Knowledge -->
 <Card>
 	<CardHeader>
 		<CardTitle>{m.assistants_knowledge_title()}</CardTitle>
@@ -516,8 +505,6 @@
 		{:else}
 			<div class="space-y-4">
 				{#if !disabled}
-					<!-- Upload in place. Sending the user to the library first discarded a half-filled form
-				     (the create page had no unsaved guard) and made the first assistant a round trip. -->
 					<FileDropZone
 						accept={KNOWLEDGE_ACCEPTED_FILES}
 						multiple
@@ -572,7 +559,6 @@
 	</CardContent>
 </Card>
 
-<!-- Advanced Options Toggle -->
 <Card class={`transition-colors ${showAdvanced ? 'border-primary bg-primary/5 ring-primary/20 ring-2' : ''}`}>
 	<button
 		type="button"
@@ -598,7 +584,6 @@
 </Card>
 
 {#if showAdvanced}
-	<!-- Self-Learning -->
 	<Card>
 		<CardHeader>
 			<CardTitle>{m.assistants_form_selfimprove()}</CardTitle>
@@ -619,7 +604,6 @@
 		</CardContent>
 	</Card>
 
-	<!-- Integrations -->
 	<Card>
 		<CardHeader>
 			<CardTitle>{m.integrations_title()}</CardTitle>
@@ -680,7 +664,7 @@
 										id={switchId}
 										checked={(selectedIntegrationConnectionIds ?? []).includes(connection.id)}
 										onchange={() => toggleIntegrationConnection(connection.id)}
-										disabled={disabled || connection.status !== 'active'}
+										disabled={disabled || connection.status !== IntegrationStatus.ACTIVE}
 										aria-label={connection.display_name}
 									/>
 								</div>
@@ -697,7 +681,6 @@
 		</CardContent>
 	</Card>
 
-	<!-- MCP servers -->
 	<Card>
 		<CardHeader>
 			<CardTitle>{m.assistants_form_mcpserverstitle()}</CardTitle>

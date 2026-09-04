@@ -308,10 +308,16 @@ omitted them showed a 70% margin that was never real.
    While that promise is live, `cycle_debit_minor` and `cycle_bundle_seconds_used` roll on the normal monthly
    anchor, so a dunning window that crosses the boundary receives the next cycle's bundle and spend ceiling.
    Without a paid period or explicit promise, an old period never manufactures a refill.
-5. **Oferta §6.7 (3-day suspension floor) — MET, on every path.** The clause: suspend for non-payment
-   "не ранее чем через 3 календарных дня" after a debt notice. The floor is measured from the NOTICE, and
-   `_walk_retry_ladder` sends `BILLING_PAST_DUE` on the **first** decline while `is_paid_through` is still
-   true — so the notice lands days before the status flips. Simulated over the real `[1,3,5,7]` ladder with
+5. **Oferta §6.7 (3-day suspension floor) — MET on the renewal sweep; the other two dunning paths are
+   silent.** The clause: suspend for non-payment "не ранее чем через 3 календарных дня" after a debt notice.
+   The floor is measured from the NOTICE, and `_walk_retry_ladder` sends `BILLING_PAST_DUE` on the **first**
+   decline while `is_paid_through` is still true — so the notice lands days before the status flips. That is
+   the renewal sweep only: `BILLING_PAST_DUE` is dispatched from three sites, all in `subscription_renewal.py`.
+   A decline that arrives as a `PAYMENT_FAILED` webhook (`payment_settlement.py`) or is discovered by
+   `payment_reconciler.py` walks the same ladder through `advance_dunning` and moves the subscription to
+   PAST_DUE **without notifying the customer** — so on those paths the clock the clause measures never
+   starts. Both call `advance_dunning` (`services/billing.py`), which is where a notice belongs; it needs a
+   first-decline gate so a four-rung ladder does not send four emails. Simulated over the real `[1,3,5,7]` ladder with
    a declining card and a **zero** wallet: notice on day 0, then each scheduled retry keeps the bundle live;
    suspension/cancellation lands only after the complete ladder (about 16 days). The regression derives its
    horizon from `RETRY_DELAYS_DAYS`, so tuning the ladder cannot silently invalidate the legal-floor check.

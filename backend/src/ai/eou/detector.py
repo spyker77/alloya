@@ -8,6 +8,7 @@ import onnxruntime as ort
 
 from src.ai.eou.whisper_features import compute_whisper_log_mel_features
 from src.config import CONFIG
+from src.enums.assistant import VadEngineEnum
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +55,8 @@ class EndOfUtteranceDetector:
 def end_of_utterance_detector() -> EndOfUtteranceDetector | None:
     path = Path(CONFIG.EOU_MODEL_PATH)
     if not path.is_file():
-        logger.warning(f"EOU model missing at {path} — turns fall back to the provider's own endpointing")
+        report = logger.error if CONFIG.VAD_ENGINE is VadEngineEnum.MANUAL else logger.warning
+        report(f"EOU model missing at {path} — turns fall back to the provider's own endpointing")
         return None
     try:
         detector = EndOfUtteranceDetector(path)

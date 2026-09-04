@@ -17,8 +17,6 @@
 		if (sentiment.total > 0) {
 			if (triggerAnimation) {
 				sentimentReady = false;
-				// Double RAF ensures the browser has painted the reset (scaleX(0))
-				// before transitioning to the target scale.
 				requestAnimationFrame(() => {
 					requestAnimationFrame(() => {
 						sentimentReady = true;
@@ -43,7 +41,6 @@
 			</div>
 		{:else}
 			<div class="space-y-4">
-				<!-- Positive -->
 				<div class="space-y-2">
 					<div class="flex items-center justify-between text-sm">
 						<div class="flex items-center gap-2">
@@ -62,7 +59,6 @@
 					</div>
 				</div>
 
-				<!-- Neutral -->
 				<div class="space-y-2">
 					<div class="flex items-center justify-between text-sm">
 						<div class="flex items-center gap-2">
@@ -81,7 +77,6 @@
 					</div>
 				</div>
 
-				<!-- Negative -->
 				<div class="space-y-2">
 					<div class="flex items-center justify-between text-sm">
 						<div class="flex items-center gap-2">
@@ -100,7 +95,6 @@
 					</div>
 				</div>
 
-				<!-- Summary -->
 				<div class="text-muted-foreground border-t pt-3 text-xs">
 					{m.dashboard_sentimentanalyzed({ count: sentiment.total })}
 				</div>

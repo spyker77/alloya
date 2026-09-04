@@ -34,6 +34,7 @@ CONTEXTS = {
         "requested_by": "a@b.ru",
         "calls_deleted": 1,
         "recordings_deleted": 1,
+        "recordings_deferred": 1,
         "campaigns_scrubbed": 0,
         "privacy_url": "#",
     },

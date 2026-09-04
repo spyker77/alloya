@@ -6,7 +6,7 @@
 		icon: IconComponent;
 		title: () => string;
 		description: () => string;
-		color: string; // bg-arc-* token
+		color: string;
 	}
 
 	interface Props {
@@ -20,7 +20,6 @@
 	let sectionEl = $state<HTMLElement | undefined>(undefined);
 	let scrollProgress = $state(0);
 
-	// Even thresholds across N-1 segments — first step active at start, last at end.
 	const stepThresholds = $derived(steps.map((_, i) => (steps.length === 1 ? 0 : i / (steps.length - 1))));
 
 	function getStepActive(index: number): boolean {

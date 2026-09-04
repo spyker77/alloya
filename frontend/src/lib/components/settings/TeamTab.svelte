@@ -41,13 +41,12 @@
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
-	import { formatDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
+	import { applySortDirection, formatDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
 	import { createCopyFeedback } from '$lib/utils/copy-feedback.svelte';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { LoadError } from '$lib/components/ui/load-error';
 	import { Users, UserPlus, Plus, Check, Copy, Trash2 } from 'lucide-svelte';
 
-	// Props
 	let {
 		currentUser,
 		isOwner,
@@ -62,11 +61,9 @@
 		isAdmin: boolean;
 	} = $props();
 
-	// Team sub-section state
 	type TeamSection = 'members' | 'invites';
 	let activeTeamSection = $state<TeamSection>('members');
 
-	// Members state
 	let members = $state<WorkspaceMember[]>([]);
 
 	type MemberSortColumn = 'email' | 'role' | 'joined';
@@ -104,7 +101,7 @@
 					comparison = (a.expires_at ?? '').localeCompare(b.expires_at ?? '');
 					break;
 			}
-			return inviteSortDirection === 'asc' ? comparison : -comparison;
+			return applySortDirection(comparison, inviteSortDirection);
 		});
 	});
 
@@ -123,18 +120,15 @@
 					comparison = a.created_at.localeCompare(b.created_at);
 					break;
 			}
-			return memberSortDirection === 'asc' ? comparison : -comparison;
+			return applySortDirection(comparison, memberSortDirection);
 		});
 	});
-	// Per-row action — keyed by member id, so stays ad-hoc rather than createResource.
 	let memberActionInProgress = $state<string | null>(null);
 
-	// Remove member confirmation dialog state
 	let showRemoveMemberDialog = $state(false);
 	let pendingRemoveMemberId = $state<string | null>(null);
 	let pendingRemoveMemberEmail = $state('');
 
-	// Invites state
 	let invites = $state<WorkspaceInvite[]>([]);
 	let showCreateInvite = $state(false);
 	let newInviteRole = $state<WorkspaceRole>('member');
@@ -144,7 +138,6 @@
 	let inviteActionInProgress = $state<string | null>(null);
 	let lastCreatedInviteCode = $state<string | null>(null);
 
-	// Select options
 	const roleOptions = $derived([
 		{ value: 'owner', label: m.settings_role_owner() },
 		{ value: 'admin', label: m.settings_role_admin() },
@@ -166,7 +159,7 @@
 		async () => {
 			members = await listWorkspaceMembers({ throwOnError: true });
 		},
-		{ onError: () => m.errors_loadingdata() }
+		{ onError: () => m.errors_loadingdata(), toast: true }
 	);
 
 	const invitesLoad = createResource(
@@ -189,9 +182,6 @@
 		}
 	});
 
-	$effect(() => {
-		if (membersLoad.error) toast.error(membersLoad.error);
-	});
 	$effect(() => {
 		if (invitesLoad.error) toast.error(invitesLoad.error);
 	});
@@ -264,12 +254,8 @@
 				toast.success(m.settings_invitecreated());
 			}
 		},
-		{ onError: (err) => getErrorMessage(err, m.errors_generic()) }
+		{ onError: (err) => getErrorMessage(err, m.errors_generic()), toast: true }
 	);
-
-	$effect(() => {
-		if (createInviteAction.error) toast.error(createInviteAction.error);
-	});
 
 	async function handleCreateInvite(e: SubmitEvent) {
 		e.preventDefault();
@@ -308,7 +294,6 @@
 </script>
 
 <div class="space-y-6">
-	<!-- Team Sub-tabs -->
 	<SegmentedControl
 		segments={[
 			{ id: 'members', label: m.settings_members(), icon: Users },
@@ -319,7 +304,6 @@
 		class="w-fit"
 	/>
 
-	<!-- Members Section -->
 	{#if activeTeamSection === 'members'}
 		<Card>
 			<CardHeader>
@@ -355,7 +339,6 @@
 						/>
 					{/snippet}
 
-					<!-- Mobile card view -->
 					<div class="grid grid-cols-1 gap-3 md:hidden">
 						{#each members as member (member.id)}
 							{@const isCurrentUser = member.id === currentUser?.id}
@@ -386,7 +369,6 @@
 							</Card>
 						{/each}
 					</div>
-					<!-- Desktop table view -->
 					<div class="hidden overflow-x-auto md:block">
 						<Table>
 							<TableHeader>
@@ -454,7 +436,6 @@
 		</Card>
 	{/if}
 
-	<!-- Invites Section -->
 	{#if activeTeamSection === 'invites' && isAdmin}
 		<Card>
 			<CardHeader class="flex-col items-stretch gap-3 space-y-0 sm:flex-row sm:items-start sm:justify-between">
@@ -553,7 +534,6 @@
 			</CardContent>
 		</Card>
 
-		<!-- Create Invite Modal -->
 		<Dialog
 			bind:open={showCreateInvite}
 			title={lastCreatedInviteCode ? m.settings_inviteready() : m.settings_inviteteammember()}
@@ -562,7 +542,6 @@
 			}}
 		>
 			{#if lastCreatedInviteCode}
-				<!-- Success State -->
 				<div class="text-center">
 					<div class="bg-success/10 mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full">
 						<Check class="text-success-700 h-6 w-6" />
@@ -606,9 +585,7 @@
 					</div>
 				</div>
 			{:else}
-				<!-- Form State -->
 				<form onsubmit={handleCreateInvite} class="space-y-4">
-					<!-- Email Field (Primary) -->
 					<div class="space-y-2">
 						<Label for="inviteEmail">{m.settings_inviteemail()}</Label>
 						<EmailInput
@@ -622,7 +599,6 @@
 						<p class="text-muted-foreground text-sm">{m.settings_inviteemaildesc()}</p>
 					</div>
 
-					<!-- Role Selection -->
 					<div class="space-y-2">
 						<Label for="inviteRole">{m.settings_inviterole()}</Label>
 						<Select
@@ -685,7 +661,6 @@
 	{/if}
 </div>
 
-<!-- Remove Member Confirmation Dialog -->
 <ConfirmDialog
 	bind:open={showRemoveMemberDialog}
 	title={m.settings_confirmremovemember({ email: pendingRemoveMemberEmail })}

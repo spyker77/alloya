@@ -79,7 +79,7 @@ spec:
           lifecycle:
             preStop:
               exec:
-                command: ["sh", "-c", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:{{ .Values.livekit.dispatcher.port }}/health/drain', timeout=940)\" || true"]
+                command: ["sh", "-c", "python -c \"import urllib.request; token = open('/tmp/alloya-drain-token').read(); urllib.request.urlopen(urllib.request.Request('http://localhost:{{ .Values.livekit.dispatcher.port }}/health/drain', headers={'X-Drain-Token': token}), timeout=940)\" || true"]
           resources:
             {{- toYaml .Values.livekit.dispatcher.resources | nindent 12 }}
           securityContext:

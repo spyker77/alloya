@@ -3,13 +3,17 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import delete, select
+from sqlalchemy.orm import selectinload
 
-from src.enums.common import WorkspaceRoleEnum
+from src.enums.billing import SubscriptionStatusEnum
+from src.enums.common import CountryCodeEnum, WorkspaceRoleEnum
 from src.enums.telephony import CallStatusEnum, PhoneNumberSourceEnum, PhoneNumberStatusEnum
+from src.models.billing import Subscription
 from src.models.call import Call
 from src.models.phone_number import PhoneNumber
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
+from src.services.billing import resolve_entitlement
 from src.services.compliance import ActiveCallsPreventDeletion
 from src.services.workspace import (
     CannotModifySelf,
@@ -577,3 +581,41 @@ async def test_delete_workspace_pools_rented_phones_before_cascade(
         await db_session.execute(select(PhoneNumber).where(PhoneNumber.id == forwarding_id))
     ).scalar_one_or_none()
     assert fwd_row is None  # RELEASED tombstone was cascaded away with the workspace
+
+
+async def test_a_second_workspace_by_the_same_person_starts_with_the_trial_already_spent(db_session, create_test_user):
+    owner = await create_test_user()
+    service = WorkspaceService(db_session)
+    first = await _subscription_of(db_session, owner.workspace_id)
+    await db_session.execute(delete(WorkspaceMembership).where(WorkspaceMembership.user_id == owner.user.id))
+    await db_session.commit()
+
+    second_workspace = await service.create_owned_workspace(owner.user, "Вторая компания", CountryCodeEnum.RU)
+    second = await _subscription_of(db_session, second_workspace.id)
+    entitlement = await resolve_entitlement(second)
+
+    assert first.trial_granted is True
+    assert second.status == SubscriptionStatusEnum.TRIALING
+    assert second.trial_granted is False
+    assert second.cycle_bundle_seconds_used == 0
+    assert entitlement.admits is False
+    assert entitlement.blocked_i18n_key == "billing_blocked_trial_unavailable"
+
+
+async def test_the_journal_remembers_who_already_created_a_workspace(db_session, create_test_user):
+    owner = await create_test_user()
+    stranger_id = uuid4()
+    service = WorkspaceService(db_session)
+
+    assert await service.has_created_a_workspace_before(owner.user.id) is True
+    assert await service.has_created_a_workspace_before(stranger_id) is False
+
+
+async def _subscription_of(db_session, workspace_id):
+    return (
+        await db_session.execute(
+            select(Subscription)
+            .options(selectinload(Subscription.plan))
+            .where(Subscription.workspace_id == workspace_id)
+        )
+    ).scalar_one()

@@ -153,28 +153,7 @@ async def seed_kb_assistant(number: str) -> tuple[UUID, UUID]:
         db.add(_active_phone(workspace.id, assistant.id, number))
         await db.commit()
 
-        payload = KB_ASSISTANT_KB.encode()
-        service = KnowledgeService(db)
-        doc = await service.upload_document(
-            workspace_id=workspace.id,
-            filename="price.md",
-            content_type="text/markdown",
-            file_data=payload,
-        )
-        await db.execute(
-            assistant_knowledge_documents.insert().values(
-                assistant_id=assistant.id,
-                knowledge_document_id=doc.id,
-            )
-        )
-        await db.commit()
-        await service.process_document(doc, payload)
-        await service.link_document_to_assistant(assistant, doc)
-        doc.status = KnowledgeDocumentStatusEnum.READY
-        await db.commit()
-        await db.refresh(assistant)
-
-        await require_attached_kb(assistant.id, doc.id)
+        await _attach_price_list(db, workspace.id, assistant)
         return workspace.id, assistant.id
 
 
@@ -275,17 +254,57 @@ async def seed_web_caller() -> tuple[UUID, UUID, str]:
         workspace = await _seed_workspace_with_billing(db)
         assistant = _assistant(workspace.id, "e2e web assistant")
         db.add(assistant)
-        email = f"e2e-web-{uuid4().hex[:8]}@alloya.ru"
-        user = User(email=email, password_hash=get_password_hash(WEB_CALLER_PASSWORD), is_active=True)
-        db.add(user)
-        await db.flush()
-        db.add(
-            WorkspaceMembership(
-                user_id=user.id,
-                workspace_id=workspace.id,
-                role=WorkspaceRoleEnum.OWNER,
-                joined_at=utcnow(),
-            )
-        )
+        email = await _owner_user(db, workspace.id, "e2e-web")
         await db.commit()
         return workspace.id, assistant.id, email
+
+
+async def seed_web_kb_caller() -> tuple[UUID, UUID, str]:
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        workspace = await _seed_workspace_with_billing(db)
+        assistant = _assistant(workspace.id, "e2e web kb assistant", system_prompt=KB_ASSISTANT_PROMPT)
+        db.add(assistant)
+        email = await _owner_user(db, workspace.id, "e2e-web-kb")
+        await db.commit()
+        await _attach_price_list(db, workspace.id, assistant)
+        return workspace.id, assistant.id, email
+
+
+async def _owner_user(db: AsyncSession, workspace_id: UUID, prefix: str) -> str:
+    email = f"{prefix}-{uuid4().hex[:8]}@alloya.ru"
+    user = User(email=email, password_hash=get_password_hash(WEB_CALLER_PASSWORD), is_active=True)
+    db.add(user)
+    await db.flush()
+    db.add(
+        WorkspaceMembership(
+            user_id=user.id,
+            workspace_id=workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            joined_at=utcnow(),
+        )
+    )
+    return email
+
+
+async def _attach_price_list(db: AsyncSession, workspace_id: UUID, assistant: Assistant) -> None:
+    payload = KB_ASSISTANT_KB.encode()
+    service = KnowledgeService(db)
+    doc = await service.upload_document(
+        workspace_id=workspace_id,
+        filename="price.md",
+        content_type="text/markdown",
+        file_data=payload,
+    )
+    await db.execute(
+        assistant_knowledge_documents.insert().values(
+            assistant_id=assistant.id,
+            knowledge_document_id=doc.id,
+        ),
+    )
+    await db.commit()
+    await service.process_document(doc, payload)
+    await service.link_document_to_assistant(assistant, doc)
+    doc.status = KnowledgeDocumentStatusEnum.READY
+    await db.commit()
+    await db.refresh(assistant)
+    await require_attached_kb(assistant.id, doc.id)

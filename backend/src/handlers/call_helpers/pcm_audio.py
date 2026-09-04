@@ -1,14 +1,11 @@
 import numpy as np
 import soxr
 
-# µ-law ITU-T G.711 constants.
 LIN2ULAW_BIAS = 0x84
 LIN2ULAW_CLIP = 32635
 
-# Encode lookup table: maps every signed 16-bit value (offset by 32768) to a µ-law byte.
 LIN2ULAW_TABLE = np.empty(65536, dtype=np.uint8)
 
-# Decode lookup table: µ-law byte → PCM16 sample.
 ULAW_TABLE: np.ndarray = np.empty(256, dtype=np.int16)
 
 for _byte in range(256):
@@ -80,7 +77,6 @@ def compute_peaks(pcm_data: bytes | bytearray, num_peaks: int) -> list[float]:
     samples_per_bucket = max(1, n // num_peaks)
     actual_buckets = min(num_peaks, n)
 
-    # Trim to exact bucket boundaries and reshape for vectorized RMS.
     trimmed = samples[: actual_buckets * samples_per_bucket].astype(np.int64)
     buckets = trimmed.reshape(actual_buckets, samples_per_bucket)
     rms_vals = np.sqrt(np.mean(buckets**2, axis=1))

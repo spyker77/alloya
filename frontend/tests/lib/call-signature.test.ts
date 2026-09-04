@@ -42,7 +42,7 @@ describe('desktop handset preview', () => {
 	it('captions the desktop mock only while pending, so an unbuilt signature never reads as live', () => {
 		const desktopColumn = source.slice(source.indexOf('@2xl:flex'), source.indexOf('<Dialog'));
 
-		expect(desktopColumn).toMatch(/\{#if signature\.status === 'pending'\}[\s\S]*previewHint/);
+		expect(desktopColumn).toMatch(/\{#if signature\.status === CallSignatureStatus\.PENDING\}[\s\S]*previewHint/);
 	});
 
 	it('leaves the handset out of the accessibility tree instead of restating the sibling card', () => {

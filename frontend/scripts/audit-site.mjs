@@ -1,6 +1,3 @@
-// Objective site-wide QA over every marketing URL: HTTP status, console errors, failed requests,
-// broken images, desktop + MOBILE horizontal overflow, title/description length (search snippets
-// truncate), og:image, canonical, h1 count, alt text, dead links. Needs the dev stack up.
 import { chromium } from 'playwright';
 
 const VERTICALS = [

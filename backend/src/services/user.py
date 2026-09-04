@@ -122,18 +122,16 @@ class UserService:
                 attribution.model_dump(mode="json", exclude_none=True) if attribution else None,
             )
 
-        # Auto-bind EMAIL channel; TELEGRAM/MAX bindings are opt-in via enrollment.
         self.db.add(
             UserNotificationChannel(
                 user_id=user.id,
                 kind=NotificationChannelKindEnum.EMAIL,
                 status=NotificationChannelStatusEnum.ACTIVE,
                 destination=email,
-                verified_at=None,  # nothing has been verified yet; the 152-ФЗ export must not claim otherwise
+                verified_at=None,
             )
         )
 
-        # None = internal/test create (skip consent); bool = registration opt-in, committed below.
         if marketing_consent is not None:
             for consent_type, granted in (
                 (ConsentTypeEnum.PD_PROCESSING, True),
@@ -151,7 +149,7 @@ class UserService:
 
         await self.db.commit()
         user = await self.get_user_by_id_with_memberships(user.id)
-        assert user is not None  # just-created
+        assert user is not None
         logger.info(f"User {user.id} created")
         return user
 
@@ -164,8 +162,6 @@ class UserService:
         )
         user = result.scalar_one_or_none()
         if not user:
-            # Run a throwaway verify to equalize timing with the user-exists path,
-            # so an attacker can't distinguish registered emails by response time.
             verify_password(password, DUMMY_PASSWORD_HASH)
             return None
 
@@ -198,7 +194,6 @@ class UserService:
             await self.db.execute(update(User).where(User.id == user_id).values(**update_data))
             await self.db.commit()
 
-        # Always return with memberships loaded — caller serializes to UserResponse.
         user = await self.get_user_by_id_with_memberships(user_id)
         logger.info(f"User {user_id} has been updated")
         return user
@@ -265,7 +260,13 @@ class UserService:
 
         try:
             for workspace_id, external_keys, vector_store_ids, yandex_file_ids in external_cleanup:
-                await purge_workspace_external_data(workspace_id, external_keys, vector_store_ids, yandex_file_ids)
+                await purge_workspace_external_data(
+                    self.db,
+                    workspace_id,
+                    external_keys,
+                    vector_store_ids,
+                    yandex_file_ids,
+                )
         except Exception:
             await self.db.rollback()
             raise
@@ -394,7 +395,6 @@ class UserService:
     async def create_reset_token(self, email: str) -> str | None:
         user = await self.get_user_by_email(email)
         if not user or not user.is_active:
-            # Caller MUST NOT reveal whether the user exists.
             return None
 
         logger.info(f"Password reset token created for user {user.id}")

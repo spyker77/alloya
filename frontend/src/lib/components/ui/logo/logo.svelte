@@ -14,14 +14,12 @@
 </script>
 
 {#if variant === 'hero'}
-	<!-- Auth / hero layout: large centered icon with glow + brand name below -->
 	{#snippet heroContent()}
 		<div class="mx-auto mb-4 flex h-16 w-16 items-center justify-center sm:mb-6">
 			<div
 				class="bg-primary shadow-primary/30 relative flex h-14 w-14 items-center justify-center rounded-2xl shadow-lg"
 			>
 				<AloeHandsetIcon class="h-7 w-7 text-white" />
-				<!-- Glow effect -->
 				<div class="bg-primary absolute inset-0 rounded-2xl opacity-50 blur-xl"></div>
 			</div>
 		</div>
@@ -46,7 +44,6 @@
 		</div>
 	{/if}
 {:else}
-	<!-- Navigation layout: compact horizontal icon + text -->
 	{#snippet content()}
 		<div class="bg-primary shadow-primary/20 flex h-9 w-9 items-center justify-center rounded-lg shadow-lg">
 			<AloeHandsetIcon class="h-5 w-5 text-white" />

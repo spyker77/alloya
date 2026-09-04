@@ -6,11 +6,10 @@ from src.utils.text_utils import substitute_variables
 
 logger = logging.getLogger(__name__)
 
-# Telephony carries G.711 mulaw end-to-end; the browser playground streams PCM16 at 24kHz.
 TELEPHONY_AUDIO_FORMAT = {"type": "audio/pcmu"}
 BROWSER_AUDIO_FORMAT = {"type": "audio/pcm", "rate": 24000}
-TELEPHONY_BYTES_PER_MS = 8000 / 1000  # G.711 mulaw: 1 byte per sample
-BROWSER_BYTES_PER_MS = 2 * 24000 / 1000  # PCM16: 2 bytes per sample
+TELEPHONY_BYTES_PER_MS = 8000 / 1000
+BROWSER_BYTES_PER_MS = 2 * 24000 / 1000
 
 
 def build_openai_session_update(

@@ -154,7 +154,6 @@
 	onChanged={billing.refresh}
 />
 
-<!-- Cancel Subscription Dialog -->
 <Dialog bind:open={showCancelDialog} title={m.settings_cancelsubscription()}>
 	<div class="space-y-4">
 		<p class="text-muted-foreground text-sm">{m.settings_confirmcancelsubscription()}</p>

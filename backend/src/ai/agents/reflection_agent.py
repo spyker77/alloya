@@ -8,7 +8,6 @@ from src.enums.assistant import AgentRoleEnum
 from src.enums.telephony import CallOutcomeEnum, SentimentEnum
 from src.infrastructure.yandex import build_default_agent_model
 
-# Older lessons must be retired before new ones append, to bound the enhanced system prompt.
 MAX_ACTIVE_GUIDELINES = 12
 
 

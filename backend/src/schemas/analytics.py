@@ -36,7 +36,6 @@ class AnalyticsSummary(BaseModel):
     success_rate: float
     total_duration: int
     avg_duration: float
-    # Minor currency units — kopecks for RUB, kapejka for BYN, tiyn for KZT, cents for EUR/USD.
     total_cost: int
     avg_cost: int
     currency: CurrencyEnum

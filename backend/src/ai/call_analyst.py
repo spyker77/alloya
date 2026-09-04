@@ -23,7 +23,7 @@ class PostCallResult:
     sentiment: SentimentEnum | None
     sentiment_score: float | None
     mood_curve: list[MoodPoint]
-    usage: RunUsage | None  # None for the rule-based fallback (no LLM call)
+    usage: RunUsage | None
 
 
 def _format_transcript(messages: list[MessageInput]) -> str:

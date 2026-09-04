@@ -1,5 +1,3 @@
-# https://developers.yclients.com/ru/
-
 import logging
 from typing import Any
 
@@ -7,21 +5,20 @@ import httpx2
 
 from src.config import CONFIG
 from src.integrations.base import (
+    VENDOR_TIMEOUT_SECONDS,
     IntegrationAuthError,
     IntegrationBusinessError,
     IntegrationConfigError,
     IntegrationNotFoundError,
     IntegrationRateLimitError,
     IntegrationTransientError,
+    parse_retry_after,
 )
 
 logger = logging.getLogger(__name__)
 
 
-# Booking endpoints sit under /api/v1/...; marketplace partner endpoints sit at root /marketplace/...
-# Methods below pass the full path including the /api/v1 prefix where required.
 YCLIENTS_ACCEPT = "application/vnd.yclients.v2+json"
-DEFAULT_TIMEOUT_SECONDS = 8.0
 DEFAULT_RETRIES = 2
 
 
@@ -31,7 +28,7 @@ class YclientsClient:
         user_token: str,
         partner_token: str | None = None,
         company_id: int | None = None,
-        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        timeout: float = VENDOR_TIMEOUT_SECONDS,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         if not user_token and not partner_token:
@@ -43,8 +40,6 @@ class YclientsClient:
         self._transport = transport
 
     def _headers(self) -> dict[str, str]:
-        # Auth combinations: partner+user (full integration), partner-only
-        # (install/status/uninstall), user-only (personal API token).
         if self._partner_token and self._user_token:
             auth = f"Bearer {self._partner_token}, User {self._user_token}"
         elif self._partner_token:
@@ -86,12 +81,11 @@ class YclientsClient:
         status = response.status_code
         if 200 <= status < 300:
             if status == 204 or not response.content:
-                return None  # DELETE /api/v1/record/... documents "204 No Content"
+                return None
             try:
                 payload = response.json()
             except ValueError as e:
                 raise IntegrationTransientError(f"YCLIENTS returned non-JSON body: {e}") from e
-            # YCLIENTS responses are wrapped in {"success": bool, "data": ..., "meta": ...}
             if isinstance(payload, dict) and "success" in payload:
                 if not payload.get("success", True):
                     meta = payload.get("meta") or {}
@@ -109,7 +103,7 @@ class YclientsClient:
         if status == 404:
             raise IntegrationNotFoundError(f"YCLIENTS resource not found: {method} {path}")
         if status == 429:
-            retry_after = _parse_retry_after(response.headers.get("Retry-After"))
+            retry_after = parse_retry_after(response.headers.get("Retry-After"))
             raise IntegrationRateLimitError(
                 f"YCLIENTS rate limit hit on {method} {path}",
                 retry_after_seconds=retry_after,
@@ -147,7 +141,6 @@ class YclientsClient:
         await self._request("POST", f"/marketplace/salon/{salon_id}/application/{application_id}/uninstall")
 
     async def list_services(self, company_id: int | None = None, staff_id: int | None = None) -> list[dict[str, Any]]:
-        # /api/v1/book_services returns {categories: [...], services: [...]} — we want services[].
         cid = company_id or self._company_id
         if cid is None:
             raise IntegrationConfigError("company_id is required to list services")
@@ -246,7 +239,6 @@ class YclientsClient:
         raise IntegrationConfigError("YCLIENTS book_record returned unexpected payload")
 
 
-# code → what the assistant should tell the caller. Only codes the vendor documents as needing handling.
 YCLIENTS_BUSINESS_ERRORS = {
     431: "Номер телефона в неверном формате.",
     432: "Код подтверждения из СМС неверный.",
@@ -272,15 +264,6 @@ def _business_error(response: httpx2.Response) -> str | None:
     except TypeError, ValueError:
         return None
     return YCLIENTS_BUSINESS_ERRORS.get(code)
-
-
-def _parse_retry_after(value: str | None) -> int | None:
-    if not value:
-        return None
-    try:
-        return max(0, int(value))
-    except TypeError, ValueError:
-        return None
 
 
 def _ensure_list(data: Any) -> list[dict[str, Any]]:

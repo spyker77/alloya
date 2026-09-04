@@ -31,7 +31,7 @@ from src.utils.uploads import sanitize_filename
 logger = logging.getLogger(__name__)
 
 MAX_CONCURRENT_STORE_CALLS = 4
-MAX_FILE_SIZE = 20 * 1024 * 1024  # Per-file cap well under Yandex's max — bounds vector-store cost/abuse
+MAX_FILE_SIZE = 20 * 1024 * 1024
 
 SUPPORTED_MIMES = {
     ".pdf": "application/pdf",
@@ -44,6 +44,37 @@ SUPPORTED_MIMES = {
 
 class KnowledgeDeletionError(RuntimeError):
     """The document was not fully removed from every durable copy; retry is safe."""
+
+
+async def indexable_payload(filename: str, content_type: str, doc_id: UUID, file_data: bytes) -> IndexablePayload:
+    original = IndexablePayload(file_data, filename, content_type)
+    try:
+        text = file_data.decode("utf-8")
+        payload = original
+    except UnicodeDecodeError, ValueError:
+        try:
+            async with asyncio.timeout(EXTRACTION_DEADLINE):
+                extraction = await extract_off_loop(filename, file_data)
+        except TimeoutError:
+            logger.warning(f"Extraction of {doc_id} outlived {EXTRACTION_DEADLINE}s — indexing the original bytes")
+            return original
+        if extraction.text is None:
+            logger.warning(f"Indexing {filename} as uploaded for {doc_id}: {extraction.outcome.value}")
+            return original
+        text = extraction.text
+        payload = markdown_payload(filename, text)
+        logger.info(
+            f"Extracted {filename} to {payload.filename} for {doc_id}: {len(text)} chars ({extraction.outcome.value})"
+        )
+    try:
+        normalized = await normalize_knowledge_text(text)
+    except Exception:
+        logger.exception(f"KB normalization failed for {doc_id} — indexing without it")
+        return payload
+    if normalized == text:
+        return payload
+    logger.info(f"KB normalization co-located qualifiers for {doc_id}: {len(text)} -> {len(normalized)} chars")
+    return IndexablePayload(normalized.encode("utf-8"), payload.filename, payload.content_type)
 
 
 class KnowledgeService:
@@ -79,47 +110,19 @@ class KnowledgeService:
 
     async def process_document(self, doc: KnowledgeDocument, file_data: bytes) -> list[UUID]:
         if not doc.vector_store_file_id:
-            payload = await self._indexable_payload(doc, file_data)
+            payload = await indexable_payload(doc.filename, doc.content_type, doc.id, file_data)
             file_id = await self.backend.upload_file(payload.filename, payload.data, payload.content_type)
-            try:
-                doc.vector_store_file_id = file_id
-                await self.db.commit()
-            except Exception:
-                await self.backend.delete_file(file_id)
-                raise
+            await self.record_indexed(doc, file_id)
 
         return await self.linked_assistant_ids(doc)
 
-    async def _indexable_payload(self, doc: KnowledgeDocument, file_data: bytes) -> IndexablePayload:
-        original = IndexablePayload(file_data, doc.filename, doc.content_type)
+    async def record_indexed(self, doc: KnowledgeDocument, file_id: str) -> None:
         try:
-            text = file_data.decode("utf-8")
-            payload = original
-        except UnicodeDecodeError, ValueError:
-            try:
-                async with asyncio.timeout(EXTRACTION_DEADLINE):
-                    extraction = await extract_off_loop(doc.filename, file_data)
-            except TimeoutError:
-                logger.warning(f"Extraction of {doc.id} outlived {EXTRACTION_DEADLINE}s — indexing the original bytes")
-                return original
-            if extraction.text is None:
-                logger.warning(f"Indexing {doc.filename} as uploaded for {doc.id}: {extraction.outcome.value}")
-                return original
-            text = extraction.text
-            payload = markdown_payload(doc.filename, text)
-            logger.info(
-                f"Extracted {doc.filename} to {payload.filename} for {doc.id}: "
-                f"{len(text)} chars ({extraction.outcome.value})"
-            )
-        try:
-            normalized = await normalize_knowledge_text(text)
+            doc.vector_store_file_id = file_id
+            await self.db.commit()
         except Exception:
-            logger.exception(f"KB normalization failed for {doc.id} — indexing without it")
-            return payload
-        if normalized == text:
-            return payload
-        logger.info(f"KB normalization co-located qualifiers for {doc.id}: {len(text)} -> {len(normalized)} chars")
-        return IndexablePayload(normalized.encode("utf-8"), payload.filename, payload.content_type)
+            await self.backend.delete_file(file_id)
+            raise
 
     async def _linked_assistant_stores(self, doc: KnowledgeDocument) -> list[tuple[UUID, str | None]]:
         result = await self.db.execute(
@@ -138,7 +141,6 @@ class KnowledgeService:
         return [assistant_id for assistant_id, _ in await self._linked_assistant_stores(doc)]
 
     async def _ensure_assistant_store(self, assistant: Assistant) -> str:
-        # Lazy: avoid binding assistant CRUD to Yandex API uptime.
         if assistant.vector_store_id:
             return assistant.vector_store_id
 
@@ -147,7 +149,7 @@ class KnowledgeService:
         ).scalar_one()
         if current:
             assistant.vector_store_id = current
-            await self.db.commit()  # release the lock; the loser reuses the store the winner created
+            await self.db.commit()
             return current
 
         store_id = await self.backend.create_store(label=f"assistant_{assistant.id}")
@@ -156,14 +158,13 @@ class KnowledgeService:
             await self.db.commit()
         except Exception:
             with contextlib.suppress(Exception):
-                await self.backend.delete_store(store_id)  # don't leak a paid store if the commit fails
+                await self.backend.delete_store(store_id)
             raise
         logger.info(f"Created Yandex Vector Store {store_id} for assistant {assistant.id}")
         return store_id
 
     async def link_document_to_assistant(self, assistant: Assistant, doc: KnowledgeDocument) -> None:
         if not doc.vector_store_file_id:
-            # Deferred — process_document will attach once the file_id lands.
             logger.info(f"Deferring attach: doc {doc.id} not uploaded yet (status={doc.status.value})")
             return
         store_id = await self._ensure_assistant_store(assistant)
@@ -195,7 +196,6 @@ class KnowledgeService:
         assistant_id: UUID,
         reason: KnowledgeSyncReasonEnum,
     ) -> KnowledgeReindexResult:
-        # Attach every M2M-linked READY doc to the assistant's store; no-op when already in sync.
         result = await self.db.execute(select(Assistant).where(Assistant.id == assistant_id))
         assistant = result.scalar_one_or_none()
         if assistant is None:
@@ -263,7 +263,6 @@ class KnowledgeService:
         )
 
     async def purge_assistant_index(self, assistant_id: UUID, reindex: bool) -> KnowledgeReindexResult | None:
-        # Drops the Yandex VS + clears the id. Files in storage and M2M edges stay.
         result = await self.db.execute(select(Assistant).where(Assistant.id == assistant_id))
         assistant = result.scalar_one_or_none()
         if assistant is None:
@@ -305,12 +304,11 @@ class KnowledgeService:
                 if failures:
                     raise failures[0]
 
-                # Delete the provider file to cover stale attachments.
                 await self.backend.delete_file(doc.vector_store_file_id)
 
             await delete_file(doc.storage_key)
         except Exception as exc:
-            await self.db.rollback()  # release the row lock; partial external cleanup is retry-safe
+            await self.db.rollback()
             logger.exception(f"Knowledge deletion incomplete for document {doc_id}; keeping its DB record")
             raise KnowledgeDeletionError() from exc
 

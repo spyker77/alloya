@@ -14,7 +14,6 @@ logger = logging.getLogger(__name__)
 BUCKET_TTL_SECONDS = 300
 RATE_LIMITER_ERROR_RETRY_SECONDS = 1.0
 
-# Atomic token-bucket in a single Redis round trip — no race conditions.
 TOKEN_BUCKET_SCRIPT = """
 local tokens_key = KEYS[1]
 local timestamp_key = KEYS[2]
@@ -89,7 +88,6 @@ class RateLimiter:
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"Rate limiter timeout after {timeout}s waiting for token on key '{key}'")
 
-            # Add jitter (±10%) to prevent thundering herd.
             remaining = deadline - time.monotonic()
             sleep_time = min(retry_after, 1.0, remaining) * random.uniform(0.9, 1.1)
             await asyncio.sleep(sleep_time)

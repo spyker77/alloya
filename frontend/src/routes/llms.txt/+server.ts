@@ -6,7 +6,6 @@ import { BRAND } from '$lib/identity';
 
 export const prerender = true;
 
-// llmstxt.org — markdown sitemap for AI agents.
 export const GET: RequestHandler = async ({ url }) => {
 	const origin = url.origin;
 	const verticalLinks = INDUSTRY_VERTICALS.map((v) => `- [${v.slug}](${origin}/solutions/${v.slug})`).join('\n');

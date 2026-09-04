@@ -1,5 +1,3 @@
-#!/usr/bin/env node
-// Manual, local-only browser E2E. Fixture setup/cleanup is owned by `make e2e-identity`.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 

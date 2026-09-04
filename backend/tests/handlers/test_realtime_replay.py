@@ -92,7 +92,7 @@ def _web_handler(realtime) -> WebCallHandler:
     return h
 
 
-async def test_web_replay_forwards_bargein_resumes_and_closes():
+async def test_web_replay_forwards_bargein_resumes_and_answers_an_unoffered_tool_as_unknown():
     h = _web_handler(OpenAIRealtimeProvider())
     tape = _Tape(
         [
@@ -110,8 +110,8 @@ async def test_web_replay_forwards_bargein_resumes_and_closes():
                 "response": {
                     "output": [{"type": "function_call", "name": "end_call", "call_id": "c1", "arguments": "{}"}]
                 },
-            },  # → finalized
-            _audio("C", _WEB_CHUNK),  # AFTER finalize → loop must break before this
+            },
+            _audio("C", _WEB_CHUNK),
         ]
     )
     h.provider_ws = tape
@@ -120,12 +120,15 @@ async def test_web_replay_forwards_bargein_resumes_and_closes():
     await h._cp_await_tail()
 
     audio = [c.args[0]["audio"] for c in h.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
-    assert len(audio) == 3
+    assert len(audio) == 4
 
-    assert tape.truncates() and tape.truncates()[0]["item_id"] == "A"  # barge-in truncated the active item
+    assert tape.truncates() and tape.truncates()[0]["item_id"] == "A"
     assert any(c.args[0].get("type") == "transcript" for c in h.send_to_browser.call_args_list)
-    assert h.state.finalized is True  # end_call closed the session
-    assert any(c.args[0].get("type") == "call_ended" for c in h.send_to_browser.call_args_list)
+    assert h.state.finalized is False
+    assert any(
+        m.get("item", {}).get("call_id") == "c1" for m in tape.sent if m.get("type") == "conversation.item.create"
+    )
+    assert not any(c.args[0].get("type") == "call_ended" for c in h.send_to_browser.call_args_list)
 
 
 async def test_web_replay_resumes_after_dropped_speech_stopped():

@@ -184,8 +184,9 @@ async def _drive(leg: str, events: list[tuple]) -> None:
     assert [k for k in compensations if k.startswith("invariant_")] == []
     continuations = compensations.get("provider_truncated_done", 0)
     stalls = compensations.get("provider_midstream_stall", 0)
+    reprompts = compensations.get("dead_turn_reprompt", 0) + compensations.get("empty_text_reprompt", 0)
     redrives = sum(1 for m in tape.sent if m.get("type") == "response.create")
-    assert redrives <= caller_turns + continuations + stalls + 1
+    assert redrives <= caller_turns + continuations + stalls + reprompts + 1
 
     assert h.turn.played_ms() >= 0
     assert h.turn.heard_ms is None or h.turn.heard_ms >= 0
@@ -210,7 +211,7 @@ async def test_an_injected_line_meters_its_synthesis_as_vendor_spend(monkeypatch
     handler._cp_speech_in_flight = 0
     handler._cp_caller_turns = 0
     handler._cp_commit_injected_line = AsyncMock()
-    handler._cp_play_pcm = AsyncMock()
+    handler._cp_play_pcm = AsyncMock(return_value=True)
     monkeypatch.setattr(control_plane_module, "synthesize_injected_line", AsyncMock(return_value=b"\x00\x00"))
 
     recorded = AsyncMock()
@@ -313,3 +314,17 @@ async def test_a_leaked_task_from_another_test_cannot_fail_this_ones_swallowed_e
         logging.getLogger().removeHandler(catcher)
 
     assert [r.getMessage() for r in catcher.records] == ["swallowed here"]
+
+
+async def test_two_keypad_flushes_around_a_truncated_answer_do_not_overdrive_the_model():
+    await _drive(
+        "telephony",
+        [
+            ("done", "У нас три тарифа: «Росток», «Дерево» и «Оазис»."),
+            ("dtmf", "1"),
+            ("audio", "A"),
+            ("done", "Первый — «Росток» за 9 900 рублей. Третий — «Оазис» за"),
+            ("dtmf", "#"),
+            ("empty_done",),
+        ],
+    )

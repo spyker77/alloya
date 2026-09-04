@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 
-from src.dependencies import AnalyticsSvc, WorkspaceMember
+from src.dependencies import AnalyticsSvc, WorkspaceViewer
 from src.schemas.analytics import (
     MAX_SPAN_DAYS,
     AnalyticsAssistantsResponse,
@@ -36,7 +36,7 @@ def validate_range(start_date: date | None, end_date: date | None, granularity: 
 
 @router.get("/calls")
 async def get_calls_analytics(
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     analytics_service: AnalyticsSvc,
     start_date: date | None = Query(None, description="Start date (inclusive)"),
     end_date: date | None = Query(None, description="End date (inclusive)"),
@@ -51,13 +51,12 @@ async def get_calls_analytics(
     if not end_date:
         end_date = current_business_time().date()
 
-    # Set appropriate date range based on granularity if not specified.
     if not start_date:
         match granularity:
             case GranularityEnum.HOUR:
                 start_date = end_date - timedelta(days=1)
             case GranularityEnum.DAY:
-                start_date = end_date - timedelta(days=6)  # 7 days including today
+                start_date = end_date - timedelta(days=6)
             case GranularityEnum.WEEK:
                 start_date = end_date - timedelta(weeks=4)
             case GranularityEnum.MONTH:
@@ -76,7 +75,7 @@ async def get_calls_analytics(
 
 @router.get("/assistants")
 async def get_assistants_analytics(
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     analytics_service: AnalyticsSvc,
     start_date: date | None = Query(None, description="Start date (inclusive)"),
     end_date: date | None = Query(None, description="End date (inclusive)"),
@@ -102,13 +101,13 @@ async def get_assistants_analytics(
 
 @router.get("/summary")
 async def get_analytics_summary(
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     analytics_service: AnalyticsSvc,
     start_date: date | None = Query(None, description="Start date (inclusive)"),
     end_date: date | None = Query(None, description="End date (inclusive)"),
     assistant_id: UUID | None = Query(None, description="Filter by assistant ID"),
 ) -> AnalyticsSummary:
-    """Сводные показатели за период: всего звонков, длительность, процент успеха, стоимость, тональность. Без дат — за всё время."""
+    """Сводные показатели за период: всего звонков, длительность, процент успеха, стоимость, настроение. Без дат — за всё время."""
     validate_range(start_date, end_date, GranularityEnum.MONTH)
 
     return await analytics_service.get_summary(

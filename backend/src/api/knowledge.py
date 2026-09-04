@@ -2,7 +2,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
 
-from src.dependencies import AssistantSvc, KnowledgeSvc, WorkspaceAdmin, WorkspaceMember
+from src.dependencies import AssistantSvc, KnowledgeSvc, WorkspaceAdmin, WorkspaceViewer
 from src.enums.knowledge import KnowledgeSyncStatusEnum
 from src.infrastructure.storage import get_file_url
 from src.schemas.knowledge import (
@@ -21,7 +21,7 @@ router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 
 @router.get("")
 async def list_documents(
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     service: KnowledgeSvc,
     page: int = 1,
     page_size: int = 50,
@@ -68,7 +68,7 @@ async def sync_knowledge(
 
 
 @router.get("/{document_id}")
-async def get_document(document_id: UUID, ws: WorkspaceMember, service: KnowledgeSvc) -> KnowledgeDocumentResponse:
+async def get_document(document_id: UUID, ws: WorkspaceViewer, service: KnowledgeSvc) -> KnowledgeDocumentResponse:
     """Возвращает метаданные документа (имя, размер, тип, статус индексации)."""
     doc = await service.get_document_by_id(document_id, ws.workspace_id)
     if not doc:
@@ -93,7 +93,7 @@ async def delete_document(document_id: UUID, ws: WorkspaceAdmin, service: Knowle
 @router.get("/{document_id}/download")
 async def download_document(
     document_id: UUID,
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     service: KnowledgeSvc,
 ) -> KnowledgeDocumentDownloadResponse:
     """Возвращает подписанный URL для скачивания исходного файла документа. Ссылка имеет ограниченный срок действия."""

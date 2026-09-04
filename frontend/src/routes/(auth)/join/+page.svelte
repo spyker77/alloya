@@ -15,10 +15,8 @@
 	let success = $state('');
 	let hasAttempted = $state(false);
 
-	// Get invite code from URL query parameter.
 	const inviteCode = $derived(page.url.searchParams.get('invite'));
 
-	// Check if user is authenticated.
 	const isAuthenticated = $derived(auth.state.isAuthenticated);
 
 	const joinWorkspace = createResource(
@@ -39,7 +37,6 @@
 		hasAttempted = true;
 	}
 
-	// Auto-join if authenticated and haven't attempted yet.
 	$effect(() => {
 		if (isAuthenticated && inviteCode && !hasAttempted && !joinWorkspace.isLoading) {
 			handleJoin();
@@ -50,7 +47,7 @@
 <CardHeader class="space-y-1 pb-4 text-center">
 	<Logo variant="hero" href="/" />
 
-	<CardTitle class="text-foreground/90 text-xl font-semibold">{m.settings_joinworkspacetitle()}</CardTitle>
+	<CardTitle level={1} class="text-foreground/90 text-xl font-semibold">{m.settings_joinworkspacetitle()}</CardTitle>
 	<CardDescription class="text-muted-foreground">
 		{m.settings_joinworkspacedesc()}
 	</CardDescription>

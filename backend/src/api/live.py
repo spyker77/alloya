@@ -8,6 +8,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from src.enums.common import WorkspaceRoleEnum
 from src.enums.live import LiveMessageTypeEnum
 from src.enums.telephony import CallStatusEnum
 from src.enums.websocket import WebSocketCloseEnum
@@ -18,7 +19,6 @@ from src.models.call import Call
 from src.schemas.call import CallResponse
 from src.schemas.live_events import LiveCallStartedData, LiveCallStartedEvent, LiveTranscriptMessage
 from src.security.auth import (
-    WORKSPACE_MEMBER_ROLES,
     AuthContext,
     accept_websocket_with_protocol,
     authenticate_demo_websocket,
@@ -41,12 +41,10 @@ async def _wait_for_ws_disconnect(websocket: WebSocket) -> None:
     except WebSocketDisconnect:
         raise
     except RuntimeError:
-        # Starlette quirk: receive() after disconnect raises RuntimeError, not WebSocketDisconnect.
         raise WebSocketDisconnect(code=1000) from None
 
 
 async def _run_with_disconnect_detection(forward_coro, websocket: WebSocket) -> bool:
-    # Concurrent reader is required so client close is detected without a Redis event.
     forward_task = asyncio.create_task(forward_coro)
     disconnect_task = asyncio.create_task(_wait_for_ws_disconnect(websocket))
 
@@ -57,15 +55,12 @@ async def _run_with_disconnect_detection(forward_coro, websocket: WebSocket) -> 
         with contextlib.suppress(asyncio.CancelledError):
             await task
 
-    # Forward task finished first → call ended naturally.
     if forward_task in done and not forward_task.cancelled() and not forward_task.exception():
         return True
 
-    # Disconnect task finished first → re-raise for the caller.
     if disconnect_task in done and not disconnect_task.cancelled():
-        disconnect_task.result()  # raises WebSocketDisconnect
+        disconnect_task.result()
 
-    # Forward task raised a non-disconnect exception — propagate it.
     if forward_task in done:
         exc = forward_task.exception()
         if exc is not None:
@@ -82,7 +77,7 @@ async def live_monitoring_websocket(websocket: WebSocket) -> None:
     await accept_websocket_with_protocol(websocket)
 
     try:
-        auth = await authenticate_websocket(websocket, WORKSPACE_MEMBER_ROLES)
+        auth = await authenticate_websocket(websocket, WorkspaceRoleEnum.VIEWER)
     except Exception:
         logger.exception("Live WebSocket auth error")
         await reject_websocket(websocket, WebSocketCloseEnum.INTERNAL_ERROR)
@@ -94,17 +89,14 @@ async def live_monitoring_websocket(websocket: WebSocket) -> None:
         return
 
     workspace_id = auth.workspace.workspace_id
-    workspace_token = bind_workspace(workspace_id)  # confines every ORM read below to this workspace
+    workspace_token = bind_workspace(workspace_id)
     await live_manager.connect(websocket, workspace_id)
 
     try:
-        # Send initial active_calls event (empty - calls will follow as call_started events).
         await websocket.send_json({"type": "active_calls", "calls": [], "timestamp": utcnow_iso()})
 
-        # Send processing calls from DB with their messages.
         await _send_processing_calls_from_db(websocket, workspace_id)
 
-        # Keep connection alive and handle incoming messages.
         await _websocket_message_loop(websocket, auth)
 
     except WebSocketDisconnect:
@@ -180,7 +172,6 @@ async def _handle_subscribe_call(websocket: WebSocket, auth: AuthContext, data: 
             await websocket.send_json(snapshot_base)
             return
 
-        # Serialize while the session is still open to avoid detached-instance issues.
         call_data = CallResponse.model_validate(call).model_dump(mode="json")
 
     await websocket.send_json(
@@ -201,7 +192,7 @@ async def _websocket_message_loop(websocket: WebSocket, auth: AuthContext) -> No
 
             msg_type = data.get("type")
             if msg_type == "ping":
-                if not await still_authorized(auth, WORKSPACE_MEMBER_ROLES):
+                if not await still_authorized(auth, WorkspaceRoleEnum.VIEWER):
                     logger.warning(f"Live WebSocket authorization revoked for user {auth.user.id}")
                     await reject_websocket(websocket, WebSocketCloseEnum.AUTH_FAILED)
                     return
@@ -211,7 +202,6 @@ async def _websocket_message_loop(websocket: WebSocket, auth: AuthContext) -> No
                     await _handle_subscribe_call(websocket, auth, data)
                 except Exception:
                     logger.warning(f"subscribe_call failed for user {auth.user.id}")
-                    # Send error snapshot so the client doesn't hang waiting.
                     await websocket.send_json(
                         {
                             "type": LiveMessageTypeEnum.CALL_SNAPSHOT.value,
@@ -243,7 +233,7 @@ async def _forward_listen_events(pubsub, call_id: str, audio_channel: str, live_
                 event = orjson.loads(message["data"])
                 if event.get("type") == LiveMessageTypeEnum.CALL_ENDED and event.get("call_id") == call_id:
                     await websocket.send_json({"type": LiveMessageTypeEnum.CALL_ENDED})
-                    return  # call ended naturally
+                    return
             except Exception:
                 pass
 
@@ -254,7 +244,7 @@ async def listen_to_call(websocket: WebSocket, call_id: UUID) -> None:
     await accept_websocket_with_protocol(websocket)
 
     try:
-        auth = await authenticate_websocket(websocket, WORKSPACE_MEMBER_ROLES)
+        auth = await authenticate_websocket(websocket, WorkspaceRoleEnum.VIEWER)
     except Exception:
         logger.exception("Listen WebSocket auth error")
         await reject_websocket(websocket, WebSocketCloseEnum.INTERNAL_ERROR)
@@ -281,7 +271,6 @@ async def listen_to_call(websocket: WebSocket, call_id: UUID) -> None:
 
     workspace_token = bind_workspace(workspace_id)
 
-    # Subscribe to audio + live channel (live channel needed for call_ended detection).
     audio_channel = f"{LiveConnectionManager.AUDIO_CHANNEL_PREFIX}{call_id}"
     live_channel = f"{LiveConnectionManager.CHANNEL_PREFIX}ws:{workspace_id}"
 
@@ -331,13 +320,12 @@ async def _forward_demo_events(pubsub, call_id: str, websocket: WebSocket) -> No
             await websocket.send_json(event)
         elif event_type == LiveMessageTypeEnum.CALL_ENDED:
             await websocket.send_json(event)
-            return  # call ended naturally
+            return
 
 
 @router.websocket("/ws/demo/{call_id}")
 async def demo_transcript(websocket: WebSocket, call_id: UUID) -> None:
     """Транслирует расшифровку демо-звонка в реальном времени. Закрытие до дозвона отменяет звонок."""
-    # Disconnect only cancels a QUEUED call; a live call keeps running (mobile backgrounds the page on answer).
     await accept_websocket_with_protocol(websocket)
 
     token_call_id = authenticate_demo_websocket(websocket)
@@ -345,7 +333,6 @@ async def demo_transcript(websocket: WebSocket, call_id: UUID) -> None:
         await reject_websocket(websocket, WebSocketCloseEnum.AUTH_FAILED)
         return
 
-    # 2. Load the call to get workspace_id for Valkey channel subscription.
     async with db_context() as db:
         result = await db.execute(select(Call).where(Call.id == call_id))
         call = result.scalar_one_or_none()
@@ -356,7 +343,6 @@ async def demo_transcript(websocket: WebSocket, call_id: UUID) -> None:
 
     workspace_id = call.workspace_id
 
-    # 4. Subscribe to workspace live channel and filter for this call's events.
     live_channel = f"{LiveConnectionManager.CHANNEL_PREFIX}ws:{workspace_id}"
     call_ended_naturally = False
 
@@ -385,7 +371,6 @@ async def demo_transcript(websocket: WebSocket, call_id: UUID) -> None:
             await pubsub.unsubscribe()
             await pubsub.aclose()
 
-            # If the client disconnected before the call ended, hang up the call.
             if not call_ended_naturally:
                 await hangup_demo_call(call_id)
 

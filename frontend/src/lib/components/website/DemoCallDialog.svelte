@@ -1,5 +1,6 @@
 <script lang="ts" module>
 	import { motionMs, prefersReducedMotion } from '$lib/motion';
+	import { Speaker } from '$lib/constants';
 	import type { SpeakerType } from '$lib/constants';
 	import type { MoodPointResponse as MoodPoint } from '$lib/api/generated';
 
@@ -56,7 +57,7 @@
 	const callerToMsgIndex = $derived.by((): number[] => {
 		const indices: number[] = [];
 		for (let i = 0; i < callState.messages.length; i++) {
-			if (callState.messages[i].speaker === 'caller') indices.push(i);
+			if (callState.messages[i].speaker === Speaker.CALLER) indices.push(i);
 		}
 		return indices;
 	});
@@ -189,7 +190,7 @@
 							<div data-message-index={index}>
 								<ChatBubble
 									content={message.content}
-									role={message.speaker === 'caller' ? 'caller' : 'assistant'}
+									role={message.speaker === Speaker.CALLER ? 'caller' : 'assistant'}
 									isFirstInGroup={position.isFirstInGroup}
 									isLastInGroup={position.isLastInGroup}
 									active={isSyncEnabled && activeMessageIndex === index}

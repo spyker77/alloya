@@ -63,8 +63,6 @@
 	let dragOver = $state(false);
 	let rejection = $state<FileRejectionReason | null>(null);
 	let fileInputRef = $state<HTMLInputElement | null>(null);
-	// `dragleave` also fires when the cursor crosses onto a child element, so a plain
-	// boolean flickers — track enter/leave depth and only clear at zero.
 	let dragDepth = 0;
 
 	const tileClass = $derived(size === 'lg' ? 'h-16 w-16 rounded-2xl' : 'h-12 w-12 rounded-xl');
@@ -100,7 +98,6 @@
 	}
 
 	function handleDragOver(e: DragEvent) {
-		// Required so the browser fires a `drop` event on this element.
 		e.preventDefault();
 	}
 

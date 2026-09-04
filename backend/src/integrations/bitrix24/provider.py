@@ -70,7 +70,6 @@ async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
         "user_id": parsed.user_id,
     }
     if (current_user_id := user.get("ID")) is not None:
-        # crm.activity.add requires RESPONSIBLE_ID; user.current is the vendor's own answer for who that is.
         config["responsible_user_id"] = str(current_user_id)
     timezone = user.get("TIME_ZONE") or user.get("TIME_ZONE_OFFSET")
     if timezone:
@@ -200,7 +199,6 @@ async def _run_log_call_note(
         "RESPONSIBLE_ID": _responsible_user_id(client, context),
         "OWNER_TYPE_ID": owner_type_id,
         "OWNER_ID": owner_id,
-        # Exactly one entry — the vendor rejects more with "The only one communication is allowed".
         "COMMUNICATIONS": [{"VALUE": phone, "ENTITY_ID": owner_id, "ENTITY_TYPE_ID": owner_type_id}],
     }
 

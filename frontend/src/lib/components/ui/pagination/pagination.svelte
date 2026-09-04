@@ -32,7 +32,6 @@
 		</p>
 		{#if totalPages > 1}
 			<div class="flex items-center gap-2">
-				<!-- First Page -->
 				<Button
 					variant="outline"
 					size="sm"
@@ -43,7 +42,6 @@
 					<ChevronsLeft class="h-4 w-4" />
 				</Button>
 
-				<!-- Previous Page -->
 				<Button
 					variant="outline"
 					size="sm"
@@ -54,12 +52,10 @@
 					<ChevronLeft class="h-4 w-4" />
 				</Button>
 
-				<!-- Page Info -->
 				<span class="px-2 text-sm">
 					{m.pagination_page({ current: currentPage, total: totalPages })}
 				</span>
 
-				<!-- Next Page -->
 				<Button
 					variant="outline"
 					size="sm"
@@ -70,7 +66,6 @@
 					<ChevronRight class="h-4 w-4" />
 				</Button>
 
-				<!-- Last Page -->
 				<Button
 					variant="outline"
 					size="sm"

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import * as m from '$lib/i18n/messages-website';
-	import { localizeHref } from '$lib/i18n/runtime';
+
 	import { Mail, Building2, Hash, BadgeCheck, Send, CircleCheck } from 'lucide-svelte';
 	import TelegramIcon from '$lib/components/icons/TelegramIcon.svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
@@ -24,7 +24,7 @@
 	let name = $state('');
 	let email = $state('');
 	let message = $state('');
-	let faxNumber = $state(''); // honeypot — bound by HoneypotField
+	let faxNumber = $state('');
 	let submitted = $state(false);
 	let sending = $state(false);
 	let errorMessage = $state('');
@@ -78,11 +78,8 @@
 
 <Section pad="bottom">
 	<div class="website-container max-w-5xl">
-		<!-- Two-column layout -->
 		<div class="grid gap-10 md:grid-cols-2 lg:gap-16">
-			<!-- Left: Contact info + Legal -->
 			<div class="space-y-10">
-				<!-- Contact information -->
 				<div class="space-y-5">
 					<h2 class="text-foreground text-lg font-semibold">{m.website_contacts_info_title()}</h2>
 
@@ -117,7 +114,6 @@
 					</div>
 				</div>
 
-				<!-- Legal / Company details -->
 				<div class="space-y-5">
 					<h2 class="text-foreground text-lg font-semibold">{m.website_contacts_legal_title()}</h2>
 
@@ -140,7 +136,6 @@
 				</div>
 			</div>
 
-			<!-- Right: Contact form -->
 			<div class="glass border-border/30 shadow-soft rounded-2xl border p-6 sm:p-8">
 				{#if submitted}
 					<div class="flex flex-col items-center justify-center py-12 text-center" role="status" aria-live="polite">
@@ -219,7 +214,7 @@
 
 						<CheckboxRow bind:checked={pdConsent} required disabled={sending} variant="compact">
 							{m.website_contacts_form_consent_prefix()}
-							<a href={localizeHref('/privacy')} class="text-primary underline underline-offset-2"
+							<a href="/privacy" class="text-primary underline underline-offset-2"
 								>{m.website_contacts_form_consent_link()}</a
 							>.
 						</CheckboxRow>

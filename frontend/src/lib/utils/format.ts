@@ -171,7 +171,7 @@ export function isValidE164(phoneNumber: string): boolean {
 	return E164_REGEX.test(phoneNumber);
 }
 
-export function formatDuration(seconds: number | null | undefined, style: 'short' | 'long' | 'full' = 'long'): string {
+export function formatDuration(seconds: number | null | undefined, style: 'short' | 'long' = 'long'): string {
 	if (seconds === null || seconds === undefined) return '—';
 
 	const totalSeconds = Math.floor(seconds);
@@ -182,7 +182,6 @@ export function formatDuration(seconds: number | null | undefined, style: 'short
 		return `${mins}:${secs.toString().padStart(2, '0')}`;
 	}
 
-	// For 'long' and 'full' styles
 	if (totalSeconds < 60) return `${totalSeconds}с`;
 
 	const minutes = Math.floor(totalSeconds / 60);
@@ -195,7 +194,7 @@ export function formatDuration(seconds: number | null | undefined, style: 'short
 	const hours = Math.floor(minutes / 60);
 	const mins = minutes % 60;
 
-	if (style === 'full' || hours > 0) {
+	if (hours > 0) {
 		if (mins > 0) return `${hours}ч ${mins}м`;
 		return `${hours}ч`;
 	}
@@ -255,6 +254,6 @@ const GRAPHEME_SEGMENTER =
 		: null;
 
 export function toGraphemes(value: string): string[] {
-	if (!GRAPHEME_SEGMENTER) return Array.from(value); // degrade to code-point split rather than throw where Segmenter is absent
+	if (!GRAPHEME_SEGMENTER) return Array.from(value);
 	return Array.from(GRAPHEME_SEGMENTER.segment(value), (s) => s.segment);
 }

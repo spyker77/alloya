@@ -7,13 +7,13 @@ export interface SliderRange {
 
 export interface VerticalLossConfig {
 	missedPerMonth: SliderRange;
-	avgCheck: SliderRange; // ₽
-	bookingShare: number; // 0..1
+	avgCheck: SliderRange;
+	bookingShare: number;
 }
 
 export const LOSS = {
-	ANCHOR_PRICE: 9_900, // cheapest plan (Росток), monthly — the payback anchor
-	BAND_LOW: 0.7 // conservative multiplier on bookingShare for the low end of the range
+	ANCHOR_PRICE: 9_900,
+	BAND_LOW: 0.7
 } as const;
 
 export interface MonthlyLoss {

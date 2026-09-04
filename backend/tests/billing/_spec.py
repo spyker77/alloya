@@ -29,8 +29,8 @@ PHONE_STATUS_ENUM = "PhoneNumberStatusEnum"
 PHONE_MODEL = "PhoneNumber"
 INTEGRATION_MODEL = "IntegrationConnection"
 INTEGRATION_STATUS_CREATION_SITES = {
-    "src/services/integration.py:83": "первое подключение — строка рождается ACTIVE, это не переход",
-    "src/services/integration.py:201": "upsert из маркетплейса вставляет ACTIVE; переход стамповывается после перечитывания строки",
+    "src/services/integration.py::create_connection": "первое подключение — строка рождается ACTIVE, это не переход",
+    "src/services/integration.py::install_from_marketplace": "upsert из маркетплейса вставляет ACTIVE; переход стамповывается после перечитывания строки",
 }
 INTEGRATION_STATUS_ENUM = "IntegrationStatusEnum"
 
@@ -40,6 +40,7 @@ class Site:
     module: str
     line: int
     snippet: str
+    func: str | None = None
 
     def __str__(self) -> str:
         return f"{self.module}:{self.line}  {self.snippet}"
@@ -86,9 +87,18 @@ def skips_nothing(node: ast.AST) -> bool:
     return False
 
 
+def _enclosing_function(tree: ast.AST, lineno: int) -> str | None:
+    candidates = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.lineno <= lineno <= (node.end_lineno or 0)
+    ]
+    return max(candidates, key=lambda node: node.lineno).name if candidates else None
+
+
 def _sites_where(matches: "Callable[[ast.AST], bool]") -> list[Site]:
     return [
-        Site(module, node.lineno, lines[node.lineno - 1].strip())
+        Site(module, node.lineno, lines[node.lineno - 1].strip(), _enclosing_function(tree, node.lineno))
         for module, tree, lines in _modules()
         for node in ast.walk(tree)
         if matches(node)
@@ -179,8 +189,23 @@ def plan_row_write_sites() -> list[Site]:
             if not (isinstance(func, ast.Name) and func.id in {"insert", "update"}):
                 continue
             if any(isinstance(a, ast.Name) and a.id == PLAN_MODEL for a in node.args):
-                found.append(Site(module, node.lineno, lines[node.lineno - 1].strip()))
+                found.append(
+                    Site(module, node.lineno, lines[node.lineno - 1].strip(), _enclosing_function(tree, node.lineno))
+                )
     return found
+
+
+def discarded_cancellation_release_sites() -> list[Site]:
+    def matches(node: ast.AST) -> bool:
+        if not isinstance(node, ast.Expr):
+            return False
+        call = node.value.value if isinstance(node.value, ast.Await) else node.value
+        if not isinstance(call, ast.Call):
+            return False
+        name = call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", None)
+        return name == "cancel_subscription"
+
+    return _sites_where(matches)
 
 
 def report(sites: list[Site]) -> str:

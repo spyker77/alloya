@@ -1,5 +1,3 @@
-# https://dev.max.ru/docs-api
-
 import logging
 import ssl
 from functools import lru_cache
@@ -28,8 +26,6 @@ def max_ssl_context() -> ssl.SSLContext:
 
 
 class MaxBotClient:
-    # Auth header is the bare token, NOT `Bearer <token>` (401 otherwise).
-    # user_id is the platform-internal numeric id captured at enrollment, not the display handle.
     def __init__(
         self,
         bot_token: str,

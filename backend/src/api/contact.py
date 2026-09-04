@@ -16,7 +16,6 @@ router = APIRouter(prefix="/contact", tags=["contact"])
 async def submit_contact_form(payload: ContactMessageCreate, consent_service: ConsentSvc) -> ContactMessageResponse:
     """Публичная контактная форма сайта."""
     if reason := looks_like_bot(payload):
-        # Silent 200 — never give bots a learning signal.
         logger.warning(f"contact_form_dropped reason={reason}")
         return ContactMessageResponse()
 

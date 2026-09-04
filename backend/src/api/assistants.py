@@ -4,7 +4,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile, status
 
-from src.dependencies import AssistantSvc, CallSvc, WorkspaceAdmin, WorkspaceMember
+from src.dependencies import AssistantSvc, CallSvc, WorkspaceAdmin, WorkspaceMember, WorkspaceViewer
+from src.enums.assistant import AssistantGuidelineStatusEnum
 from src.infrastructure.storage import get_file_url
 from src.models.assistant import Assistant
 from src.schemas.assistant import (
@@ -25,8 +26,6 @@ router = APIRouter(prefix="/assistants", tags=["assistants"])
 
 
 async def _build_response(assistant: Assistant) -> AssistantResponse:
-    # DB stores S3 key; API returns signed URL. Missing object → None (DiceBear fallback).
-    # Signed-URL TTL is controlled by PRESIGNED_URL_TTL_SECONDS in infrastructure/storage.py.
     response = AssistantResponse.model_validate(assistant)
     if assistant.avatar_url:
         response.avatar_url = await get_file_url(assistant.avatar_url)
@@ -56,7 +55,7 @@ async def create_assistant(
 
 @router.get("")
 async def list_assistants(
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     assistant_service: AssistantSvc,
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=100),
@@ -81,7 +80,7 @@ async def list_assistants(
 
 @router.get("/leaderboard")
 async def get_assistant_leaderboard(
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     assistant_service: AssistantSvc,
     days: int = Query(0, ge=0, le=3650, description="Период в днях (0 — за всё время)"),
 ) -> AssistantLeaderboardResponse:
@@ -90,7 +89,7 @@ async def get_assistant_leaderboard(
 
 
 @router.get("/{assistant_id}")
-async def get_assistant(assistant_id: UUID, ws: WorkspaceMember, assistant_service: AssistantSvc) -> AssistantResponse:
+async def get_assistant(assistant_id: UUID, ws: WorkspaceViewer, assistant_service: AssistantSvc) -> AssistantResponse:
     """Возвращает конфигурацию ассистента и подписанный URL его аватара."""
     assistant = await assistant_service.get_assistant_by_id(assistant_id, ws.workspace_id)
     if not assistant:
@@ -101,7 +100,7 @@ async def get_assistant(assistant_id: UUID, ws: WorkspaceMember, assistant_servi
 @router.get("/{assistant_id}/calls")
 async def list_assistant_calls(
     assistant_id: UUID,
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     assistant_service: AssistantSvc,
     call_service: CallSvc,
     page: int = Query(1, ge=1),
@@ -119,10 +118,11 @@ async def list_assistant_calls(
 @router.get("/{assistant_id}/guidelines")
 async def list_assistant_guidelines(
     assistant_id: UUID,
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     assistant_service: AssistantSvc,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    guideline_status: AssistantGuidelineStatusEnum | None = Query(None, alias="status"),
 ) -> AssistantGuidelineListResponse:
     """Возвращает журнал правил, которые самообучение добавило к поведению ассистента."""
     if not await assistant_service.exists_in_workspace(assistant_id, ws.workspace_id):
@@ -132,8 +132,16 @@ async def list_assistant_guidelines(
         ws.workspace_id,
         page,
         page_size,
+        guideline_status,
     )
-    return AssistantGuidelineListResponse(items=guidelines, total=total, page=page, page_size=page_size)
+    counts = await assistant_service.count_guidelines_by_status(assistant_id, ws.workspace_id)
+    return AssistantGuidelineListResponse(
+        items=guidelines,
+        total=total,
+        page=page,
+        page_size=page_size,
+        counts=counts,
+    )
 
 
 @router.patch("/{assistant_id}")
@@ -206,7 +214,6 @@ async def upload_avatar(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Аватар слишком большой. Максимум: {MAX_AVATAR_SIZE // 1024 // 1024} МБ",
         )
-    # Multipart Content-Type is client-claimed and spoofable — verify magic bytes.
     if not verify_signature(content_type, data):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -216,7 +223,6 @@ async def upload_avatar(
     try:
         assistant = await assistant_service.set_avatar(assistant_id, ws.workspace_id, data, content_type)
     except ValueError as e:
-        # Corrupt/truncated/wrong-mime upload.
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Загруженный файл не является валидным изображением",

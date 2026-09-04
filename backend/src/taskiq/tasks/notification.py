@@ -14,6 +14,7 @@ from src.models.workspace_membership import WorkspaceMembership
 from src.notifications.base import NotificationFacts, NotificationPayload
 from src.notifications.dispatcher import deliver_to_channels, resolve_active_channels
 from src.notifications.registry import event_spec
+from src.services.email import SENTIMENT_RU
 from src.taskiq import broker
 from src.utils.phone import counterparty_number
 
@@ -102,12 +103,12 @@ async def notify_workspace_new_call_task(call_id: str) -> dict[str, Any]:
             return {"status": "skipped", "reason": TaskSkipReasonEnum.NO_MEMBERS}
 
         link = CONFIG.call_url(call.id)
-        sentiment_label = call.sentiment.value if call.sentiment else "—"
+        sentiment_label = SENTIMENT_RU.get(call.sentiment.value, "—") if call.sentiment else "—"
         counterparty = counterparty_number(call.direction, call.called_number, call.outgoing_number)
         subject = f"Новый звонок · {counterparty}"
         body_text = (
             f"Длительность: {_format_duration(call.duration)}\n"
-            f"Тональность: {sentiment_label}\n"
+            f"Настроение: {sentiment_label}\n"
             f"Резюме: {call.summary or '—'}"
         )
         payload = NotificationPayload(

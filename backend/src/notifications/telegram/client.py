@@ -1,5 +1,3 @@
-# https://core.telegram.org/bots/api
-
 import logging
 from typing import Any
 
@@ -11,8 +9,6 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT_SECONDS = 8.0
 TELEGRAM_API_BASE = "https://api.telegram.org"
-# 4096 UTF-16 code units — over this Telegram returns 400 "message is too long".
-# Truncate rather than fail: a clipped tail beats dropping a user-facing delivery.
 TELEGRAM_TEXT_LENGTH = 4096
 
 
@@ -59,11 +55,9 @@ class TelegramBotClient:
             )
             raise NotificationDeliveryError(f"Telegram {method} returned not-ok: {description}")
 
-        # 401/404 ≈ token wrong or revoked.
         if status in (401, 404):
             raise NotificationAuthError(f"Telegram rejected token ({status}): {body_text}")
         if status == 403:
-            # 403 = bot blocked / chat deleted. Dispatcher flips binding to ERROR next cycle.
             raise NotificationDeliveryError(f"Telegram bot blocked or chat unavailable (403): {body_text}")
         if status == 429:
             raise NotificationDeliveryError(f"Telegram rate limit hit (429): {body_text}")

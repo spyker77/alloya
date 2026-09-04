@@ -340,8 +340,8 @@ def ws_subprotocols(token: str) -> list[str]:
 @pytest.fixture
 def web_call():
     @asynccontextmanager
-    async def _open():
-        workspace_id, assistant_id, email = await seed_web_caller()
+    async def _open(seed=seed_web_caller):
+        workspace_id, assistant_id, email = await seed()
         token = await login(email, WEB_CALLER_PASSWORD)
         url = ws_url(f"/api/playground/web-call?assistant_id={assistant_id}")
         async with websockets.connect(url, subprotocols=ws_subprotocols(token), max_size=None) as ws:

@@ -34,6 +34,7 @@ Regenerate this table from the Makefile's `##` help text when targets change.
 | `make e2e-escalate` | Real inbound call escalated to a human: nothing hangs up, the operator leg is recorded |
 | `make e2e-handoff` | Team-handoff e2e: caller routing intent → fake classifier ROUTE → real mid-call swap |
 | `make e2e-kb-grounding` | KB answer quality on the TELEPHONY leg against REAL Yandex (real spend): paired telephony-vs-web, same assistant, same window. The only check that the web-leg KB numbers transfer to a real SIP call |
+| `make e2e-kbrace` | Knowledge race e2e: the provider narrates a search instead of answering; the caller must hear the KB answer within the dead-air budget. |
 | `make e2e-live` | Live-event conformance: a REAL inbound call watched on the dashboard socket — proves Мониторинг is fed |
 | `make e2e-matrix` | Every fake-stack suite above, sequentially |
 | `make e2e-medialoss` | Media-loss e2e: the bridge is torn out from under a live caller; the call must record MEDIA_LOST, and a real hangup must NOT |
@@ -44,6 +45,7 @@ Regenerate this table from the Makefile's `##` help text when targets change.
 | `make e2e-telephony` | Full telephony e2e: real backend+dispatcher+livekit, fake Yandex only (no PSTN/Exolve) |
 | `make e2e-transfer` | Probe LiveKit teardown on a transferred SIP leg: does delete_room drop the bridged call? |
 | `make e2e-webstall` | Web-leg stall e2e: drives the real /web-call socket against a provider that answers nothing |
+| `make e2e-webbarge` | Web-leg barge-in over an INJECTED clip on the manual engine: the caller's voice must stop our check-in within a second |
 | `make e2e-write` | Write-safety e2e: real writes hit a real (fake) vendor over TLS — dedupe, cap, read-back, unknown outcome |
 
 ## Runs in the default suite (fast, no Docker)

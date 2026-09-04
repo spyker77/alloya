@@ -5,7 +5,6 @@ export class AmplitudeMeter {
 	#buffer: Uint8Array<ArrayBuffer> | null = null;
 	#raf = 0;
 
-	// Lazily builds the analyser and wires it to the context destination (once). Connect sources to it.
 	analyser(ctx: AudioContext): AnalyserNode {
 		if (!this.#analyser) {
 			this.#analyser = ctx.createAnalyser();
@@ -28,7 +27,7 @@ export class AmplitudeMeter {
 				sum += centered * centered;
 			}
 			const rms = Math.sqrt(sum / this.#buffer.length);
-			const target = Math.min(1, rms * 3.2); // scale quiet speech into a visible range
+			const target = Math.min(1, rms * 3.2);
 			this.amplitude += (target - this.amplitude) * 0.4;
 		};
 		this.#raf = requestAnimationFrame(tick);

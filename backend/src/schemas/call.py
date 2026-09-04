@@ -164,7 +164,6 @@ class CallResponse(BaseModel):
     duration: int
     billed_cost: int | None
     currency: CurrencyEnum
-    # Raw turn-latency JSONB excluded from serialization; only the `latency` computed field below is emitted.
     cost_details: dict | None = Field(default=None, exclude=True)
     messages: list[MessageResponse]
     error: str | None
@@ -241,7 +240,7 @@ class CallSummaryResponse(BaseModel):
     campaign_id: UUID | None
     parent_call_id: UUID | None
     assistant_config: dict | None = Field(default=None, exclude=True)
-    match: CallMatch | None = None  # present only on search results
+    match: CallMatch | None = None
 
     @computed_field
     @property

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import * as m from '$lib/i18n/messages-website';
-	import { localizeHref } from '$lib/i18n/runtime';
+
 	import { ExternalLink } from 'lucide-svelte';
 	import PageMeta from './PageMeta.svelte';
 	import PageHero from './PageHero.svelte';
@@ -57,7 +57,6 @@
 
 <PageHero title={heroTitle} subtitle={heroSubtitle} />
 
-<!-- INTRO -->
 <Section pad="bottom">
 	<div class="website-container">
 		<div class="glass shadow-soft-lg mx-auto max-w-3xl rounded-3xl p-8 sm:p-12">
@@ -66,7 +65,6 @@
 	</div>
 </Section>
 
-<!-- STEPS + CONFIG -->
 <Section>
 	<div class="website-container">
 		<SectionHeading>
@@ -109,11 +107,10 @@
 	</div>
 </Section>
 
-<!-- CTA -->
 <CtaSection
 	title={m.website_mcp_cta_title()}
 	subtitle={m.website_mcp_cta_subtitle()}
 	compact
-	primaryHref={localizeHref('/dashboard/settings')}
+	primaryHref="/dashboard/settings"
 	primaryLabel={m.website_mcp_cta_button()}
 />

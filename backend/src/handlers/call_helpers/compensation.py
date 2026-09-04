@@ -9,6 +9,7 @@ COMPENSATION_PREFIX = "COMPENSATION"
 class CompensationEnum(StrEnum):
     KB_NATIVE_SEARCH_SKIPPED = "kb_native_search_skipped"
     KB_OFF_BAND_ANSWER = "kb_off_band_answer"
+    KB_SPECULATIVE_ANSWER = "kb_speculative_answer"
     KB_DENIAL_SUPPRESSED = "kb_denial_suppressed"
     KB_DEAD_TURN = "kb_dead_turn"
     KB_UNSEARCHED_DENIAL = "kb_unsearched_denial"

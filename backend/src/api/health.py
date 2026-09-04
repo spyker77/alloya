@@ -3,6 +3,7 @@ from fastapi import APIRouter, Request, Response, status
 from src.config import CONFIG
 from src.dependencies import HealthSvc
 from src.enums.common import HealthStatusEnum
+from src.handlers.drain_token import presents_drain_token
 from src.schemas.health import HealthResponse
 
 router = APIRouter(tags=["health"])
@@ -30,8 +31,7 @@ async def health_check(request: Request, response: Response, health: HealthSvc) 
 
 @router.get("/health/drain", include_in_schema=False)
 async def drain(request: Request, response: Response) -> dict[str, str]:
-    client = request.client
-    if not client or client.host not in ("127.0.0.1", "::1"):
+    if not presents_drain_token(request):
         response.status_code = status.HTTP_404_NOT_FOUND
         return {"status": "not_found"}
 

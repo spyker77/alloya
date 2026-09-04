@@ -11,14 +11,9 @@ class TelephonyStreamStarted:
 
 @dataclass(frozen=True)
 class TelephonyMediaReceived:
-    audio_payload: str  # base64-encoded audio in provider-native format
+    audio_payload: str
     timestamp: int
     track: str = "caller"
-
-
-@dataclass(frozen=True)
-class TelephonyStreamStopped:
-    pass
 
 
 @dataclass(frozen=True)
@@ -39,7 +34,6 @@ class TelephonyCallerVadEvent:
 type TelephonyEvent = (
     TelephonyStreamStarted
     | TelephonyMediaReceived
-    | TelephonyStreamStopped
     | TelephonyMarkReceived
     | TelephonyDTMFReceived
     | TelephonyCallerVadEvent

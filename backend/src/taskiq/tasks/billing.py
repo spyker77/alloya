@@ -10,6 +10,7 @@ from src.enums.billing import BalanceReasonEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
 from src.enums.notification import NotificationEventEnum
 from src.enums.telephony import BILLABLE_RENTED_SOURCES, PhoneNumberSourceEnum, PhoneNumberStatusEnum
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import LiveKitSipTrunkManager
 from src.infrastructure.db import db_context, lock_and_refresh, lock_rows
 from src.infrastructure.numbers.factory import rental_cost_source_for
 from src.models.balance_entry import BalanceEntry
@@ -29,6 +30,7 @@ from src.services.phone_number_state import set_phone_status
 from src.services.rental_period import schedule_next_rental_charge
 from src.services.workspace import get_workspace_owner
 from src.taskiq import broker
+from src.taskiq.task_guard import report_failures
 from src.taskiq.tasks.notification import dispatch_notification_task
 from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
@@ -79,84 +81,66 @@ async def close_partner_statements_task() -> dict[str, Any]:
     return {"status": "ok", "partners": len(partner_ids), "statements_created": created, "failed": failed}
 
 
-@broker.task(schedule=[{"cron": "0 3 * * *"}])  # daily at 03:00 UTC
+@broker.task(schedule=[{"cron": "0 3 * * *"}])
+@report_failures
 async def check_subscription_renewals_task() -> dict[str, Any]:
-    try:
-        now = utcnow()
-        cutoff = now + RENEWAL_DUE_LEAD
-        enqueued = 0
-
-        async with db_context() as db:
-            result = await db.execute(
-                select(Subscription.id).where(
-                    Subscription.status == SubscriptionStatusEnum.ACTIVE,
-                    Subscription.current_period_end <= cutoff,
-                )
+    now = utcnow()
+    cutoff = now + RENEWAL_DUE_LEAD
+    async with db_context() as db:
+        result = await db.execute(
+            select(Subscription.id).where(
+                Subscription.status == SubscriptionStatusEnum.ACTIVE,
+                Subscription.current_period_end <= cutoff,
             )
-            subscription_ids = result.scalars().all()
+        )
+        subscription_ids = list(result.scalars().all())
 
-            for subscription_id in subscription_ids:
-                await process_subscription_renewal_task.kiq(str(subscription_id))
-                enqueued += 1
-
-        logger.info(f"Enqueued {enqueued} subscription renewals")
-        return {"status": "success", "enqueued": enqueued}
-    except Exception as e:
-        logger.exception("Error in check_subscription_renewals_task")
-        return {"status": "error", "message": str(e)}
+    for subscription_id in subscription_ids:
+        await process_subscription_renewal_task.kiq(str(subscription_id))
+    enqueued = len(subscription_ids)
+    logger.info(f"Enqueued {enqueued} subscription renewals")
+    return {"status": "success", "enqueued": enqueued}
 
 
-@broker.task(schedule=[{"cron": "*/15 * * * *"}])  # every 15 minutes
+@broker.task(schedule=[{"cron": "*/15 * * * *"}])
+@report_failures
 async def reconcile_pending_payments_task() -> dict[str, Any]:
-    try:
-        from src.services.payment_reconciler import PaymentReconciler
+    from src.services.payment_reconciler import PaymentReconciler
 
-        reconciler = PaymentReconciler()
-        stats = await reconciler.reconcile()
-        settle_stats = await reconciler.reconcile_failed_settlements()
-        return {"status": "success", **stats, **settle_stats}
-    except Exception as e:
-        logger.exception("Error in reconcile_pending_payments_task")
-        return {"status": "error", "message": str(e)}
+    reconciler = PaymentReconciler()
+    stats = await reconciler.reconcile()
+    settle_stats = await reconciler.reconcile_failed_settlements()
+    return {"status": "success", **stats, **settle_stats}
 
 
-@broker.task(schedule=[{"cron": "0 */2 * * *"}])  # every 2 hours
+@broker.task(schedule=[{"cron": "0 */2 * * *"}])
+@report_failures
 async def reconcile_wire_invoices_task() -> dict[str, Any]:
-    try:
-        from src.services.payment_reconciler import PaymentReconciler
+    from src.services.payment_reconciler import PaymentReconciler
 
-        stats = await PaymentReconciler().reconcile_wire_invoices()
-        return {"status": "success", **stats}
-    except Exception as e:
-        logger.exception("Error in reconcile_wire_invoices_task")
-        return {"status": "error", "message": str(e)}
+    stats = await PaymentReconciler().reconcile_wire_invoices()
+    return {"status": "success", **stats}
 
 
-@broker.task(schedule=[{"cron": "30 3 * * *"}])  # daily at 03:30 UTC, after renewals
+@broker.task(schedule=[{"cron": "30 3 * * *"}])
+@report_failures
 async def retry_past_due_subscriptions_task() -> dict[str, Any]:
-    try:
-        now = utcnow()
-        enqueued = 0
-
-        async with db_context() as db:
-            result = await db.execute(
-                select(Subscription.id).where(
-                    Subscription.status == SubscriptionStatusEnum.PAST_DUE,
-                    Subscription.next_retry_at.isnot(None),
-                    Subscription.next_retry_at <= now,
-                )
+    now = utcnow()
+    async with db_context() as db:
+        result = await db.execute(
+            select(Subscription.id).where(
+                Subscription.status == SubscriptionStatusEnum.PAST_DUE,
+                Subscription.next_retry_at.isnot(None),
+                Subscription.next_retry_at <= now,
             )
-            subscription_ids = result.scalars().all()
+        )
+        subscription_ids = list(result.scalars().all())
 
-            for subscription_id in subscription_ids:
-                await process_subscription_renewal_task.kiq(str(subscription_id))
-                enqueued += 1
-
-        logger.info(f"Enqueued {enqueued} past-due subscription retries")
-        return {"status": "success", "enqueued": enqueued}
-    except Exception as e:
-        logger.exception("Error in retry_past_due_subscriptions_task")
-        return {"status": "error", "message": str(e)}
+    for subscription_id in subscription_ids:
+        await process_subscription_renewal_task.kiq(str(subscription_id))
+    enqueued = len(subscription_ids)
+    logger.info(f"Enqueued {enqueued} past-due subscription retries")
+    return {"status": "success", "enqueued": enqueued}
 
 
 @broker.task(retry_on_error=True, max_retries=2)
@@ -174,7 +158,7 @@ async def process_phone_renewal_task(phone_id: str) -> dict[str, Any]:
             return {"status": "skipped", "reason": phone.status.value}
 
         if phone.next_charged_at and phone.next_charged_at > utcnow():
-            return {"status": "already_charged"}  # anchor already advanced — broker redelivery
+            return {"status": "already_charged"}
         if phone.last_charged_at and phone.last_charged_at >= utcnow() - timedelta(minutes=5):
             return {"status": "already_charged"}
 
@@ -216,32 +200,26 @@ async def process_phone_renewal_task(phone_id: str) -> dict[str, Any]:
     return {"status": "renewed"}
 
 
-@broker.task(schedule=[{"cron": "0 4 * * *"}])  # daily at 04:00 UTC, after subscription renewals
+@broker.task(schedule=[{"cron": "0 4 * * *"}])
+@report_failures
 async def charge_phone_renewals_task() -> dict[str, Any]:
-    try:
-        now = utcnow()
-        enqueued = 0
-
-        async with db_context() as db:
-            result = await db.execute(
-                select(PhoneNumber.id).where(
-                    PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
-                    PhoneNumber.status == PhoneNumberStatusEnum.ACTIVE,
-                    PhoneNumber.next_charged_at.isnot(None),
-                    PhoneNumber.next_charged_at <= now,
-                )
+    now = utcnow()
+    enqueued = 0
+    async with db_context() as db:
+        result = await db.execute(
+            select(PhoneNumber.id).where(
+                PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
+                PhoneNumber.status == PhoneNumberStatusEnum.ACTIVE,
+                PhoneNumber.next_charged_at.isnot(None),
+                PhoneNumber.next_charged_at <= now,
             )
-            phone_ids = list(result.scalars().all())
-
-        for pid in phone_ids:
-            await process_phone_renewal_task.kiq(str(pid))
-            enqueued += 1
-
-        logger.info(f"Enqueued {enqueued} phone renewals")
-        return {"status": "success", "enqueued": enqueued}
-    except Exception as e:
-        logger.exception("Error in charge_phone_renewals_task")
-        return {"status": "error", "message": str(e)}
+        )
+        phone_ids = list(result.scalars().all())
+    for pid in phone_ids:
+        await process_phone_renewal_task.kiq(str(pid))
+        enqueued += 1
+    logger.info(f"Enqueued {enqueued} phone renewals")
+    return {"status": "success", "enqueued": enqueued}
 
 
 @broker.task(retry_on_error=True, max_retries=5)
@@ -269,215 +247,193 @@ async def notify_low_balance_task(workspace_id: str) -> dict[str, Any]:
     return {"status": "sent"}
 
 
-@broker.task(schedule=[{"cron": "15 4 * * *"}])  # daily at 04:15 UTC, after the renewal sweep
+@broker.task(schedule=[{"cron": "15 4 * * *"}])
+@report_failures
 async def release_expired_suspended_phones_task() -> dict[str, Any]:
-    try:
-        async with db_context() as db:
-            released = await PhoneNumberService(db).release_expired_suspended_phones()
-
-        logger.info(f"Released {released} expired-suspended phones")
-        return {"status": "success", "released": released}
-    except Exception as e:
-        logger.exception("Error in release_expired_suspended_phones_task")
-        return {"status": "error", "message": str(e)}
+    async with db_context() as db:
+        released = await PhoneNumberService(db).release_expired_suspended_phones()
+    logger.info(f"Released {released} expired-suspended phones")
+    return {"status": "success", "released": released}
 
 
-@broker.task(schedule=[{"cron": "45 * * * *"}])  # hourly at :45
+@broker.task(schedule=[{"cron": "45 * * * *"}])
+@report_failures
 async def release_unreleased_cancelled_phones_task() -> dict[str, Any]:
-    try:
+    async with db_context() as db:
+        result = await db.execute(
+            select(Subscription.workspace_id)
+            .join(PhoneNumber, PhoneNumber.workspace_id == Subscription.workspace_id)
+            .where(
+                Subscription.status == SubscriptionStatusEnum.CANCELLED,
+                PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
+                PhoneNumber.status.in_([PhoneNumberStatusEnum.ACTIVE, PhoneNumberStatusEnum.SUSPENDED]),
+            )
+            .distinct()
+        )
+        workspace_ids = [row[0] for row in result.all()]
+    released_total = 0
+    for workspace_id in workspace_ids:
         async with db_context() as db:
-            result = await db.execute(
-                select(Subscription.workspace_id)
-                .join(PhoneNumber, PhoneNumber.workspace_id == Subscription.workspace_id)
-                .where(
-                    Subscription.status == SubscriptionStatusEnum.CANCELLED,
-                    PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
-                    PhoneNumber.status.in_([PhoneNumberStatusEnum.ACTIVE, PhoneNumberStatusEnum.SUSPENDED]),
-                )
-                .distinct()
-            )
-            workspace_ids = [row[0] for row in result.all()]
-
-        released_total = 0
-        for workspace_id in workspace_ids:
-            async with db_context() as db:
-                released = await PhoneNumberService(db).release_workspace_rented_phones(workspace_id)
-                await db.commit()
-            await publish_phone_statuses(workspace_id, released)
-            released_total += len(released)
-
-        if workspace_ids:
-            logger.error(
-                f"Cancelled subscriptions were still holding rented phones — a cancel transaction did not release; "
-                f"released here instead: phones={released_total} "
-                f"workspace_ids={[str(wid) for wid in workspace_ids]}"
-            )
-        return {"status": "success", "detected": len(workspace_ids), "released": released_total}
-    except Exception as e:
-        logger.exception("Error in release_unreleased_cancelled_phones_task")
-        return {"status": "error", "message": str(e)}
+            released = await PhoneNumberService(db).release_workspace_rented_phones(workspace_id)
+            await db.commit()
+        await publish_phone_statuses(workspace_id, released)
+        released_total += len(released)
+    if workspace_ids:
+        logger.error(
+            f"Cancelled subscriptions were still holding rented phones — a cancel transaction did not release; "
+            f"released here instead: phones={released_total} "
+            f"workspace_ids={[str(wid) for wid in workspace_ids]}"
+        )
+    return {"status": "success", "detected": len(workspace_ids), "released": released_total}
 
 
 @broker.task(schedule=[{"cron": "15 6 * * *"}])
+@report_failures
 async def check_billing_invariants_task() -> dict[str, Any]:
-    try:
+    async with db_context() as db:
+        workspace_ids = list((await db.execute(select(Subscription.workspace_id).distinct())).scalars())
+    breaches = 0
+    for workspace_id in workspace_ids:
         async with db_context() as db:
-            workspace_ids = list((await db.execute(select(Subscription.workspace_id).distinct())).scalars())
-
-        breaches = 0
-        for workspace_id in workspace_ids:
-            async with db_context() as db:
-                violations = await billing_violations(db, workspace_id)
-            for violation in violations:
-                breaches += 1
-                logger.error(
-                    f"Billing invariant broken for workspace {workspace_id} — {violation.invariant}: {violation.detail}"
-                )
-
-        return {"status": "success", "workspaces": len(workspace_ids), "violations": breaches}
-    except Exception as e:
-        logger.exception("Error in check_billing_invariants_task")
-        return {"status": "error", "message": str(e)}
+            violations = await billing_violations(db, workspace_id)
+        for violation in violations:
+            breaches += 1
+            logger.error(
+                f"Billing invariant broken for workspace {workspace_id} — {violation.invariant}: {violation.detail}"
+            )
+    return {"status": "success", "workspaces": len(workspace_ids), "violations": breaches}
 
 
 @broker.task(schedule=[{"cron": "30 5 * * *"}])
+@report_failures
 async def reconcile_wallet_ledger_task() -> dict[str, Any]:
-    try:
-        async with db_context() as db:
-            ledger = (
+    async with db_context() as db:
+        ledger = (
+            select(
+                BalanceEntry.subscription_id.label("subscription_id"),
+                func.sum(BalanceEntry.delta_minor).label("ledger_balance"),
+                func.sum(BalanceEntry.shortfall_minor).label("shortfall"),
+            )
+            .group_by(BalanceEntry.subscription_id)
+            .subquery()
+        )
+        rows = (
+            await db.execute(
                 select(
-                    BalanceEntry.subscription_id.label("subscription_id"),
-                    func.sum(BalanceEntry.delta_minor).label("ledger_balance"),
-                    func.sum(BalanceEntry.shortfall_minor).label("shortfall"),
-                )
-                .group_by(BalanceEntry.subscription_id)
-                .subquery()
+                    Subscription.id,
+                    Subscription.workspace_id,
+                    Subscription.credit_balance,
+                    ledger.c.ledger_balance,
+                    ledger.c.shortfall,
+                ).outerjoin(ledger, ledger.c.subscription_id == Subscription.id)
             )
-            rows = (
-                await db.execute(
-                    select(
-                        Subscription.id,
-                        Subscription.workspace_id,
-                        Subscription.credit_balance,
-                        ledger.c.ledger_balance,
-                        ledger.c.shortfall,
-                    ).outerjoin(ledger, ledger.c.subscription_id == Subscription.id)
-                )
-            ).all()
-
-        drifted = [r for r in rows if r.credit_balance != int(r.ledger_balance or 0)]
-        owed = [r for r in rows if r.shortfall]
-
-        for row in drifted:
-            logger.error(
-                f"Wallet drifted from its ledger for workspace {row.workspace_id}: "
-                f"balance={row.credit_balance} ledger={int(row.ledger_balance or 0)}"
-            )
-        if owed:
-            logger.warning(
-                f"Wallets with uncovered debits: count={len(owed)} total={sum(int(r.shortfall) for r in owed)}"
-            )
-
-        return {"status": "success", "checked": len(rows), "drifted": len(drifted), "owing": len(owed)}
-    except Exception as e:
-        logger.exception("Error in reconcile_wallet_ledger_task")
-        return {"status": "error", "message": str(e)}
+        ).all()
+    drifted = [r for r in rows if r.credit_balance != int(r.ledger_balance or 0)]
+    owed = [r for r in rows if r.shortfall]
+    for row in drifted:
+        logger.error(
+            f"Wallet drifted from its ledger for workspace {row.workspace_id}: "
+            f"balance={row.credit_balance} ledger={int(row.ledger_balance or 0)}"
+        )
+    if owed:
+        logger.warning(f"Wallets with uncovered debits: count={len(owed)} total={sum(int(r.shortfall) for r in owed)}")
+    return {"status": "success", "checked": len(rows), "drifted": len(drifted), "owing": len(owed)}
 
 
-@broker.task(schedule=[{"cron": "*/10 * * * *"}])  # every 10 minutes
+@broker.task(schedule=[{"cron": "*/10 * * * *"}])
+@report_failures
 async def reconcile_provisioning_phones_task() -> dict[str, Any]:
-    try:
-        cutoff = utcnow() - timedelta(minutes=PROVISIONING_GRACE_MINUTES)
-        compensated = 0
-        pooled = 0
-
-        async with db_context() as db:
-            result = await db.execute(
+    cutoff = utcnow() - timedelta(minutes=PROVISIONING_GRACE_MINUTES)
+    compensated = 0
+    pooled = 0
+    async with db_context() as db:
+        result = await db.execute(
+            select(PhoneNumber).where(
+                PhoneNumber.status == PhoneNumberStatusEnum.PROVISIONING,
+                PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
+                PhoneNumber.updated_at <= cutoff,
+            )
+        )
+        stuck = list(result.scalars().all())
+        service = PhoneNumberService(db)
+        for phone in stuck:
+            refund_event = await db.execute(
+                select(CostEvent).where(
+                    CostEvent.workspace_id == phone.workspace_id,
+                    CostEvent.detail["phone_id"].astext == str(phone.id),
+                    CostEvent.detail["reason"].astext == "rental_attach_provisional",
+                )
+            )
+            event = refund_event.scalar_one_or_none()
+            refund_minor = event.amount_minor if event is not None else 0
+            cost_source = rental_cost_source_for(phone.country_code)
+            if phone.sip_provider_resource_id:
+                locked = (
+                    await lock_and_refresh(db, select(PhoneNumber).where(PhoneNumber.id == phone.id))
+                ).scalar_one_or_none()
+                if locked is None or locked.status != PhoneNumberStatusEnum.PROVISIONING:
+                    await db.commit()
+                    continue
+                workspace_id = phone.workspace_id
+                subscription = (
+                    await lock_rows(db, select(Subscription).where(Subscription.workspace_id == workspace_id))
+                ).scalar_one_or_none()
+                if subscription is not None and refund_minor:
+                    await apply_balance_delta(
+                        db,
+                        subscription,
+                        refund_minor,
+                        BalanceReasonEnum.PHONE_RENTAL_REFUND,
+                        {"phone_id": str(phone.id)},
+                    )
+                    record_rental_cost(
+                        db,
+                        workspace_id,
+                        phone.id,
+                        -refund_minor,
+                        "rental_attach_compensation",
+                        cost_source,
+                    )
+                phone.phone_number = f"+{phone.sip_provider_resource_id}"
+                service.pool_rented_phone(phone)
+                revived = await service.revive_suspended_phones(workspace_id) if refund_minor else []
+                await db.commit()
+                await publish_phone_statuses(workspace_id, revived)
+                pooled += 1
+                continue
+            await service._compensate_provisional_attach(phone.id, phone.workspace_id, refund_minor, cost_source)
+            compensated += 1
+        sip_failed = 0
+        sip_stuck = (
+            await db.execute(
                 select(PhoneNumber).where(
                     PhoneNumber.status == PhoneNumberStatusEnum.PROVISIONING,
-                    PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
-                    PhoneNumber.updated_at <= cutoff,  # inactivity grace, so in-flight claims/attaches aren't stolen
+                    PhoneNumber.source == PhoneNumberSourceEnum.BYOC_SIP,
+                    PhoneNumber.updated_at <= cutoff,
                 )
             )
-            stuck = list(result.scalars().all())
-
-            service = PhoneNumberService(db)
-            for phone in stuck:
-                refund_event = await db.execute(
-                    select(CostEvent).where(
-                        CostEvent.workspace_id == phone.workspace_id,
-                        CostEvent.detail["phone_id"].astext == str(phone.id),
-                        CostEvent.detail["reason"].astext == "rental_attach_provisional",
-                    )
-                )
-                event = refund_event.scalar_one_or_none()
-                refund_minor = event.amount_minor if event is not None else 0
-                cost_source = rental_cost_source_for(phone.country_code)
-                if phone.sip_provider_resource_id:  # number was bought — keep it, refund the customer, pool the row
-                    locked = (
-                        await lock_and_refresh(db, select(PhoneNumber).where(PhoneNumber.id == phone.id))
-                    ).scalar_one_or_none()
-                    if locked is None or locked.status != PhoneNumberStatusEnum.PROVISIONING:
-                        await db.commit()  # finalized or compensated since the snapshot
-                        continue
-                    workspace_id = phone.workspace_id
-                    subscription = (
-                        await lock_rows(db, select(Subscription).where(Subscription.workspace_id == workspace_id))
-                    ).scalar_one_or_none()
-                    if subscription is not None and refund_minor:  # crashed pool claims have no debit to refund
-                        await apply_balance_delta(
-                            db,
-                            subscription,
-                            refund_minor,
-                            BalanceReasonEnum.PHONE_RENTAL_REFUND,
-                            {"phone_id": str(phone.id)},
-                        )
-                        record_rental_cost(
-                            db,
-                            workspace_id,
-                            phone.id,
-                            -refund_minor,
-                            "rental_attach_compensation",
-                            cost_source,
-                        )
-                    phone.phone_number = f"+{phone.sip_provider_resource_id}"  # resource_id is the bare E.164
-                    service.pool_rented_phone(phone)
-                    revived = await service.revive_suspended_phones(workspace_id) if refund_minor else []
-                    await db.commit()
-                    await publish_phone_statuses(workspace_id, revived)
-                    pooled += 1
-                    continue
-                await service._compensate_provisional_attach(phone.id, phone.workspace_id, refund_minor, cost_source)
-                compensated += 1
-
-            sip_failed = 0
-            sip_stuck = (
-                await db.execute(
-                    select(PhoneNumber).where(
-                        PhoneNumber.status == PhoneNumberStatusEnum.PROVISIONING,
-                        PhoneNumber.source == PhoneNumberSourceEnum.BYOC_SIP,
-                        PhoneNumber.updated_at <= cutoff,
-                    )
-                )
-            ).scalars()
-            for phone in sip_stuck:
-                set_phone_status(phone, PhoneNumberStatusEnum.FAILED, "провайдер отклонил номер")
-                sip_failed += 1
-            if sip_failed:
-                await db.commit()
-
-        if compensated > 0 or pooled > 0 or sip_failed > 0:
-            logger.info(
-                f"Compensated {compensated} and pooled {pooled} stuck PROVISIONING phones; "
-                f"failed {sip_failed} stuck SIP rows"
-            )
-        return {"status": "success", "compensated": compensated, "pooled": pooled, "sip_failed": sip_failed}
-    except Exception as e:
-        logger.exception("Error in reconcile_provisioning_phones_task")
-        return {"status": "error", "message": str(e)}
+        ).scalars()
+        for phone in sip_stuck:
+            set_phone_status(phone, PhoneNumberStatusEnum.FAILED, "провайдер отклонил номер")
+            sip_failed += 1
+        if sip_failed:
+            await db.commit()
+    if compensated > 0 or pooled > 0 or sip_failed > 0:
+        logger.info(
+            f"Compensated {compensated} and pooled {pooled} stuck PROVISIONING phones; "
+            f"failed {sip_failed} stuck SIP rows"
+        )
+    return {"status": "success", "compensated": compensated, "pooled": pooled, "sip_failed": sip_failed}
 
 
-@broker.task(schedule=[{"cron": "20 * * * *"}])  # hourly; idempotent external-infrastructure drift repair
+@broker.task(schedule=[{"cron": "25 * * * *"}])
+@report_failures
+async def reconcile_platform_dispatch_rule_task() -> dict[str, Any]:
+    rule_id = await LiveKitSipTrunkManager().reconcile_platform_dispatch_rule()
+    return {"status": "success", "rule_id": rule_id}
+
+
+@broker.task(schedule=[{"cron": "20 * * * *"}])
 async def reconcile_byoc_dispatch_rules_task() -> dict[str, Any]:
     repaired = failed = 0
     async with db_context() as db:
@@ -507,37 +463,32 @@ async def reconcile_byoc_dispatch_rules_task() -> dict[str, Any]:
     }
 
 
-@broker.task(schedule=[{"cron": "*/30 * * * *"}])  # every 30 minutes
+@broker.task(schedule=[{"cron": "*/30 * * * *"}])
+@report_failures
 async def revive_funded_suspended_phones_task() -> dict[str, Any]:
-    try:
+    async with db_context() as db:
+        result = await db.execute(
+            select(Subscription.workspace_id)
+            .join(PhoneNumber, PhoneNumber.workspace_id == Subscription.workspace_id)
+            .where(
+                Subscription.credit_balance >= PhoneNumber.monthly_fee_minor,
+                PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
+                PhoneNumber.status == PhoneNumberStatusEnum.SUSPENDED,
+            )
+            .distinct()
+        )
+        workspace_ids = [row[0] for row in result.all()]
+    revived_total = 0
+    for workspace_id in workspace_ids:
         async with db_context() as db:
-            result = await db.execute(
-                select(Subscription.workspace_id)
-                .join(PhoneNumber, PhoneNumber.workspace_id == Subscription.workspace_id)
-                .where(
-                    Subscription.credit_balance >= PhoneNumber.monthly_fee_minor,
-                    PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
-                    PhoneNumber.status == PhoneNumberStatusEnum.SUSPENDED,
-                )
-                .distinct()
-            )
-            workspace_ids = [row[0] for row in result.all()]
-
-        revived_total = 0
-        for workspace_id in workspace_ids:
-            async with db_context() as db:
-                revived = await PhoneNumberService(db).revive_suspended_phones(workspace_id)
-                await db.commit()
-            await publish_phone_statuses(workspace_id, revived)
-            revived_total += len(revived)
-
-        if workspace_ids:
-            logger.error(
-                f"Funded workspaces were still holding SUSPENDED phones — a crediting transaction did not revive; "
-                f"revived here instead: phones={revived_total} "
-                f"workspace_ids={[str(wid) for wid in workspace_ids]}"
-            )
-        return {"status": "success", "detected": len(workspace_ids), "revived": revived_total}
-    except Exception as e:
-        logger.exception("Error in detect_unrevived_suspended_phones_task")
-        return {"status": "error", "message": str(e)}
+            revived = await PhoneNumberService(db).revive_suspended_phones(workspace_id)
+            await db.commit()
+        await publish_phone_statuses(workspace_id, revived)
+        revived_total += len(revived)
+    if workspace_ids:
+        logger.error(
+            f"Funded workspaces were still holding SUSPENDED phones — a crediting transaction did not revive; "
+            f"revived here instead: phones={revived_total} "
+            f"workspace_ids={[str(wid) for wid in workspace_ids]}"
+        )
+    return {"status": "success", "detected": len(workspace_ids), "revived": revived_total}

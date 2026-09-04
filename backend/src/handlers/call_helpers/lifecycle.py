@@ -38,8 +38,6 @@ class CallLifecycleManager:
                 TIMEOUTS.TELEPHONY_HANGUP_GRACE, remaining_s + TIMEOUTS.AUDIO_DRAIN_GRACE
             )
 
-            # Polling marks_pending (mutated by external websocket handler) against a deadline —
-            # asyncio.Event would need refactor of the producer; polling is the right shape here.
             while self.handler.state.marks_pending and self.handler.clock.now() < deadline:
                 await self.handler.clock.wait(TIMEOUTS.AUDIO_PLAYBACK_POLL_INTERVAL)
 

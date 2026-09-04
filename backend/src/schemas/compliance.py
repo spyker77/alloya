@@ -17,6 +17,7 @@ class ErasureResponse(BaseModel):
     phone_number: str
     calls_deleted: int
     recordings_deleted: int
+    recordings_deferred: int
     campaigns_scrubbed: int
 
 

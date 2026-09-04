@@ -1,5 +1,6 @@
 import asyncio
 import types
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -7,13 +8,26 @@ import httpx2
 import pytest
 from livekit import api, rtc
 
+from src.handlers.call_helpers.telephony import livekit_dispatcher
 from src.handlers.call_helpers.telephony.livekit_dispatcher import (
     DRAIN_POLL_SECONDS,
     BridgeDispatcher,
     _to_ws,
     build_app,
 )
-from src.handlers.call_helpers.telephony.livekit_sip_trunks import SIP_ROOM_PREFIX, is_call_room, outbound_room_name
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import (
+    PLATFORM_DISPATCH_RULE_NAME,
+    PLATFORM_INBOUND_TRUNK_NAME,
+    SIP_ROOM_PREFIX,
+    LiveKitSipTrunkManager,
+    is_call_room,
+    outbound_room_name,
+)
+from src.handlers.drain_token import DRAIN_TOKEN_HEADER, issue_drain_token
+
+
+def _drain_headers(client) -> dict[str, str]:
+    return {DRAIN_TOKEN_HEADER: client._transport.app.state.drain_token}
 
 
 async def _never(*_a) -> None:  # a bridge that stays up (live call)
@@ -215,7 +229,7 @@ async def test_draining_refuses_new_bridges_so_the_pod_can_finish_its_calls():
     transport = httpx2.ASGITransport(app=build_app(dispatcher))
 
     async with httpx2.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
-        draining = asyncio.create_task(client.get("/health/drain"))
+        draining = asyncio.create_task(client.get("/health/drain", headers=_drain_headers(client)))
         await asyncio.sleep(DRAIN_POLL_SECONDS * 1.5)
 
         assert dispatcher.start_bridge("room-after") is False
@@ -232,7 +246,7 @@ async def test_drain_endpoint_blocks_while_a_call_is_still_bridged():
     transport = httpx2.ASGITransport(app=app)
 
     async with httpx2.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
-        draining = asyncio.create_task(client.get("/health/drain"))
+        draining = asyncio.create_task(client.get("/health/drain", headers=_drain_headers(client)))
         await asyncio.sleep(DRAIN_POLL_SECONDS * 1.5)
         assert not draining.done()
 
@@ -242,14 +256,29 @@ async def test_drain_endpoint_blocks_while_a_call_is_still_bridged():
     assert response.json() == {"status": "drained", "active_bridges": 0}
 
 
-async def test_drain_endpoint_is_not_reachable_from_outside_the_pod():
+async def test_drain_needs_the_token_only_the_pod_itself_can_read():
     dispatcher = _dispatcher()
-    transport = httpx2.ASGITransport(app=build_app(dispatcher), client=("10.0.0.9", 5000))
+    transport = httpx2.ASGITransport(app=build_app(dispatcher))
 
-    async with httpx2.AsyncClient(transport=transport, base_url="http://alloya") as client:
-        response = await client.get("/health/drain")
+    async with httpx2.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+        bare = await client.get("/health/drain")
+        wrong = await client.get(
+            "/health/drain",
+            headers={DRAIN_TOKEN_HEADER: _drain_headers(client)[DRAIN_TOKEN_HEADER] + "x"},
+        )
 
-    assert response.status_code == 404
+    assert (bare.status_code, wrong.status_code) == (404, 404)
+    assert dispatcher.accepting is True
+
+
+def test_the_issued_token_is_readable_only_by_the_pod_user(tmp_path):
+    path = tmp_path / "drain-token"
+
+    token = issue_drain_token(path)
+
+    assert path.read_text() == token
+    assert len(token) >= 32
+    assert oct(path.stat().st_mode & 0o777) == "0o600"
 
 
 async def test_a_draining_pod_reports_unready_so_kubernetes_stops_routing_to_it():
@@ -297,3 +326,100 @@ async def test_force_stopping_a_wedged_bridge_lets_it_run_its_cleanup():
     assert forced == 1
     assert cleaned == ["closed"]
     assert d.active == 0
+
+
+class _SipApi:
+    def __init__(self, trunks, rules):
+        self.trunks = trunks
+        self.rules = rules
+        self.created = []
+        self.updated = []
+
+    async def list_inbound_trunk(self, request):
+        return SimpleNamespace(items=self.trunks)
+
+    async def list_dispatch_rule(self, request):
+        return SimpleNamespace(items=self.rules)
+
+    async def create_dispatch_rule(self, request):
+        self.created.append(request)
+        return SimpleNamespace(sip_dispatch_rule_id="rule-new")
+
+    async def update_dispatch_rule(self, rule_id, replacement):
+        self.updated.append((rule_id, replacement))
+
+
+def _lk(sip):
+    lk = SimpleNamespace(sip=sip)
+
+    async def aclose():
+        pass
+
+    lk.aclose = aclose
+    return lk
+
+
+def _rule(trunk_id, prefix, rule_id="rule-1"):
+    return SimpleNamespace(
+        sip_dispatch_rule_id=rule_id,
+        name=PLATFORM_DISPATCH_RULE_NAME,
+        trunk_ids=[trunk_id],
+        rule=SimpleNamespace(dispatch_rule_individual=SimpleNamespace(room_prefix=prefix)),
+    )
+
+
+async def test_the_platform_rule_is_created_when_the_trunk_exists_and_no_rule_does(monkeypatch):
+    sip = _SipApi([SimpleNamespace(name=PLATFORM_INBOUND_TRUNK_NAME, sip_trunk_id="trunk-9")], [])
+    monkeypatch.setattr(LiveKitSipTrunkManager, "_api", lambda self: _lk(sip))
+
+    assert await LiveKitSipTrunkManager().reconcile_platform_dispatch_rule() == "rule-new"
+
+    assert [r.trunk_ids for r in sip.created] == [["trunk-9"]]
+    assert sip.created[0].rule.dispatch_rule_individual.room_prefix == SIP_ROOM_PREFIX
+
+
+async def test_a_rule_pinned_to_a_stale_trunk_or_prefix_is_updated_in_place(monkeypatch):
+    sip = _SipApi(
+        [SimpleNamespace(name=PLATFORM_INBOUND_TRUNK_NAME, sip_trunk_id="trunk-9")],
+        [_rule("trunk-old", "call")],
+    )
+    monkeypatch.setattr(LiveKitSipTrunkManager, "_api", lambda self: _lk(sip))
+
+    assert await LiveKitSipTrunkManager().reconcile_platform_dispatch_rule() == "rule-1"
+
+    assert sip.created == []
+    ((rule_id, replacement),) = sip.updated
+    assert rule_id == "rule-1"
+    assert list(replacement.trunk_ids) == ["trunk-9"]
+    assert replacement.rule.dispatch_rule_individual.room_prefix == SIP_ROOM_PREFIX
+
+
+async def test_a_matching_rule_is_left_alone_and_no_trunk_means_no_rule(monkeypatch):
+    matching = _SipApi(
+        [SimpleNamespace(name=PLATFORM_INBOUND_TRUNK_NAME, sip_trunk_id="trunk-9")], [_rule("trunk-9", SIP_ROOM_PREFIX)]
+    )
+    monkeypatch.setattr(LiveKitSipTrunkManager, "_api", lambda self: _lk(matching))
+    assert await LiveKitSipTrunkManager().reconcile_platform_dispatch_rule() == "rule-1"
+    assert (matching.created, matching.updated) == ([], [])
+
+    absent = _SipApi([SimpleNamespace(name="e2e-loopback", sip_trunk_id="trunk-1")], [])
+    monkeypatch.setattr(LiveKitSipTrunkManager, "_api", lambda self: _lk(absent))
+    assert await LiveKitSipTrunkManager().reconcile_platform_dispatch_rule() is None
+    assert (absent.created, absent.updated) == ([], [])
+
+
+async def test_a_failed_reconciliation_keeps_retrying_instead_of_serving_a_stale_rule(monkeypatch):
+    attempts = []
+
+    async def flaky(self):
+        attempts.append(len(attempts))
+        if len(attempts) < 3:
+            raise RuntimeError("livekit unreachable")
+        return "rule-1"
+
+    monkeypatch.setattr(LiveKitSipTrunkManager, "reconcile_platform_dispatch_rule", flaky)
+    monkeypatch.setattr(livekit_dispatcher, "DISPATCH_RULE_RETRY_SECONDS", 0)
+
+    await livekit_dispatcher.keep_dispatch_rule_reconciled()
+
+    assert len(attempts) == 3

@@ -3,7 +3,7 @@
 	import { afterNavigate } from '$app/navigation';
 	import { METRIKA_ID as id } from '$lib/utils/metrika';
 
-	const enabled = () => location.hostname === 'alloya.ru'; // prod domain only — keep dev/staging out of prod stats
+	const enabled = () => location.hostname === 'alloya.ru';
 
 	/* eslint-disable @typescript-eslint/no-explicit-any */
 	onMount(() => {

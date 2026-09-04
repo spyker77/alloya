@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 
 import numpy as np
@@ -118,3 +119,25 @@ def test_manual_turns_refuse_to_boot_without_a_loaded_model(monkeypatch):
 
     monkeypatch.setattr(CONFIG, "VAD_ENGINE", VadEngineEnum.SERVER_VAD)
     require_manual_turns_servable()
+
+
+def test_a_missing_model_under_manual_turns_is_an_error_not_a_warning(monkeypatch, caplog, tmp_path):
+    monkeypatch.setattr(CONFIG, "VAD_ENGINE", VadEngineEnum.MANUAL)
+    monkeypatch.setattr(CONFIG, "EOU_MODEL_PATH", str(tmp_path / "absent.onnx"))
+    end_of_utterance_detector.cache_clear()
+
+    with caplog.at_level(logging.WARNING):
+        assert end_of_utterance_detector() is None
+
+    assert [r.levelname for r in caplog.records if "EOU model missing" in r.message] == ["ERROR"]
+
+
+def test_a_missing_model_under_server_vad_stays_a_warning(monkeypatch, caplog, tmp_path):
+    monkeypatch.setattr(CONFIG, "VAD_ENGINE", VadEngineEnum.SERVER_VAD)
+    monkeypatch.setattr(CONFIG, "EOU_MODEL_PATH", str(tmp_path / "absent.onnx"))
+    end_of_utterance_detector.cache_clear()
+
+    with caplog.at_level(logging.WARNING):
+        assert end_of_utterance_detector() is None
+
+    assert [r.levelname for r in caplog.records if "EOU model missing" in r.message] == ["WARNING"]

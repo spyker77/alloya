@@ -17,7 +17,7 @@ class TeamTemplate:
     id: str
     name: str
     description: str
-    icon: str  # lucide icon name (frontend maps it to a component)
+    icon: str
     members: tuple[TeamTemplateMember, ...]
 
 

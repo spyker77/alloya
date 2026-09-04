@@ -97,7 +97,6 @@ async def install_from_marketplace(query: dict[str, Any]) -> MarketplaceInstall:
     user_data = _verify_user_data(query, partner_token)
     salon_name = str(user_data.get("salon_name") or "").strip() or f"Salon #{salon_id}"
 
-    # Activate the install — required within 1 hour of redirect or YCLIENTS rolls it back.
     client = YclientsClient(user_token="", partner_token=partner_token)
     await client.install_application(
         salon_id=salon_id,
@@ -106,7 +105,6 @@ async def install_from_marketplace(query: dict[str, Any]) -> MarketplaceInstall:
         webhook_urls=_webhook_urls(),
     )
 
-    # Best-effort timezone lookup — uses the system-user token now that the install is active.
     timezone: str | None = None
     user_token = (CONFIG.YCLIENTS_USER_TOKEN or "").strip()
     if user_token:
@@ -127,7 +125,7 @@ async def install_from_marketplace(query: dict[str, Any]) -> MarketplaceInstall:
         external_account_id=str(salon_id),
         external_account_name=salon_name,
         config=config,
-        credentials={},  # per-install credentials are not used; auth via env-config system-user token
+        credentials={},
     )
 
 

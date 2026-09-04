@@ -5,10 +5,6 @@ from src.handlers.call_helpers.pcm_audio import resample_pcm16
 
 
 class NoiseSuppressor:
-    # Per-call WebRTC APM noise suppression (+ optional AGC) on the 8k inbound leg. The APM runs at
-    # 16k/10 ms and adapts its noise estimate across the call, so it is stateful: one instance per call,
-    # frames fed in order. Length-preserving — 8k->16k->8k is count-exact at the 2x ratio, so each 20 ms
-    # frame returns byte-for-byte the same size and call.py's frame-timing contract is unchanged.
     def __init__(self, ns_level: int, auto_gain_dbfs: int) -> None:
         self._apm = AudioProcessor(auto_gain_dbfs, ns_level)
 

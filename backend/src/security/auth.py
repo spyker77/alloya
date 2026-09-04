@@ -28,7 +28,6 @@ logger = logging.getLogger(__name__)
 TOKEN_SUBPROTOCOL_PREFIX = "access_token."
 APP_SUBPROTOCOL = "alloya.v1"
 
-# auto_error=False allows JWT fallback when no API key is provided.
 API_KEY_HEADER = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
@@ -56,6 +55,13 @@ def _resolve_role(user: User, workspace_id: UUID) -> WorkspaceRoleEnum:
 
 def _principal_loaders() -> tuple:
     return (selectinload(User.memberships).selectinload(WorkspaceMembership.workspace),)
+
+
+async def load_principal(db: AsyncSession, user_id) -> User | None:
+    result = await db.execute(
+        select(User).options(*_principal_loaders()).where(User.id == user_id).execution_options(populate_existing=True)
+    )
+    return result.scalar_one_or_none()
 
 
 async def _active_workspace_user(db: AsyncSession, workspace_id, predicate) -> User | None:
@@ -91,7 +97,6 @@ async def _authenticate(
     db: AsyncSession,
     api_key_service: APIKeyService,
 ) -> AuthContext:
-    # Priority: X-API-Key header → Bearer token.
     if api_key:
         api_key_obj = await api_key_service.validate_api_key(api_key)
         principal = await _api_key_principal(db, api_key_obj) if api_key_obj else None
@@ -103,13 +108,7 @@ async def _authenticate(
     if not claims:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Требуется авторизация")
 
-    result = await db.execute(
-        select(User)
-        .options(selectinload(User.memberships).selectinload(WorkspaceMembership.workspace))
-        .where(User.id == claims.user_id)
-        .execution_options(populate_existing=True)
-    )
-    user = result.scalar_one_or_none()
+    user = await load_principal(db, claims.user_id)
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Требуется авторизация")
     if not user.is_active:
@@ -148,13 +147,7 @@ async def _get_jwt_identity_user(
 ) -> User:
     if claims is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Требуется авторизация")
-    result = await db.execute(
-        select(User)
-        .options(*_principal_loaders())
-        .where(User.id == claims.user_id)
-        .execution_options(populate_existing=True)
-    )
-    user = result.scalar_one_or_none()
+    user = await load_principal(db, claims.user_id)
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Требуется авторизация")
     if not user.is_active:
@@ -176,14 +169,12 @@ def bearer_token(headers: Mapping[str, str]) -> str:
 
 
 async def get_current_user_from_token(token: str) -> AuthContext | None:
-    # WebSocket entry point — same validation as the HTTP path but using a token string directly.
     claims = decode_token(token)
     if not claims:
         return None
 
     async with db_context() as db:
-        result = await db.execute(select(User).options(*_principal_loaders()).where(User.id == claims.user_id))
-        user = result.scalar_one_or_none()
+        user = await load_principal(db, claims.user_id)
         if not user or not user.is_active:
             return None
         if claims.active_workspace_id is None:
@@ -219,19 +210,15 @@ async def resolve_workspace_from_api_key(api_key: str | None) -> ApiKeyPrincipal
     return ApiKeyPrincipal(workspace_id, role, user.email_verified_at is not None)
 
 
-async def authenticate_websocket(
-    websocket: WebSocket,
-    allowed_roles: tuple[WorkspaceRoleEnum, ...],
-) -> AuthContext | None:
-    # Frontend sends ["access_token.<jwt>", "alloya.v1"] as subprotocols.
+async def authenticate_websocket(websocket: WebSocket, minimum: WorkspaceRoleEnum) -> AuthContext | None:
     for protocol in websocket.scope["subprotocols"]:
         if protocol.startswith(TOKEN_SUBPROTOCOL_PREFIX):
             token = protocol.removeprefix(TOKEN_SUBPROTOCOL_PREFIX)
             auth = await get_current_user_from_token(token)
             if auth is None:
                 return None
-            if auth.workspace.role not in allowed_roles:
-                logger.warning(f"WebSocket auth failed: role {auth.workspace.role} not in {allowed_roles}")
+            if auth.workspace.role.rank < minimum.rank:
+                logger.warning(f"WebSocket auth failed: role {auth.workspace.role} below {minimum}")
                 return None
             return auth
 
@@ -240,7 +227,6 @@ async def authenticate_websocket(
 
 
 async def accept_websocket_with_protocol(websocket: WebSocket) -> None:
-    # Echo back only the non-token subprotocol.
     selected = None
     for protocol in websocket.scope["subprotocols"]:
         if not protocol.startswith(TOKEN_SUBPROTOCOL_PREFIX):
@@ -250,11 +236,10 @@ async def accept_websocket_with_protocol(websocket: WebSocket) -> None:
     await websocket.accept(subprotocol=selected)
 
 
-async def still_authorized(auth: AuthContext, allowed_roles: tuple[WorkspaceRoleEnum, ...]) -> bool:
+async def still_authorized(auth: AuthContext, minimum: WorkspaceRoleEnum) -> bool:
     try:
         async with db_context() as db:
-            result = await db.execute(select(User).options(*_principal_loaders()).where(User.id == auth.user.id))
-            user = result.scalar_one_or_none()
+            user = await load_principal(db, auth.user.id)
     except Exception:
         logger.exception(f"Re-authorization unavailable for user {auth.user.id}, holding the session open")
         return True
@@ -264,7 +249,7 @@ async def still_authorized(auth: AuthContext, allowed_roles: tuple[WorkspaceRole
         role = _resolve_role(user, auth.workspace.workspace_id)
     except HTTPException:
         return False
-    return role in allowed_roles
+    return role.rank >= minimum.rank
 
 
 async def reject_websocket(websocket: WebSocket, code: WebSocketCloseEnum) -> None:
@@ -277,9 +262,9 @@ async def reject_handshake(websocket: WebSocket) -> None:
     await websocket.close()
 
 
-def require_workspace_role(*allowed_roles: WorkspaceRoleEnum) -> Callable[..., Awaitable[ActiveWorkspace]]:
+def require_workspace_role(minimum: WorkspaceRoleEnum) -> Callable[..., Awaitable[ActiveWorkspace]]:
     async def checker(ws: ActiveWorkspace = Depends(get_active_workspace)) -> ActiveWorkspace:
-        if ws.role not in allowed_roles:
+        if ws.role.rank < minimum.rank:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Недостаточно прав для этого действия",
@@ -289,13 +274,10 @@ def require_workspace_role(*allowed_roles: WorkspaceRoleEnum) -> Callable[..., A
     return checker
 
 
-WORKSPACE_OWNER_ROLES = (WorkspaceRoleEnum.OWNER,)
-WORKSPACE_ADMIN_ROLES = (WorkspaceRoleEnum.OWNER, WorkspaceRoleEnum.ADMIN)
-WORKSPACE_MEMBER_ROLES = (WorkspaceRoleEnum.OWNER, WorkspaceRoleEnum.ADMIN, WorkspaceRoleEnum.MEMBER)
-
-require_workspace_owner = require_workspace_role(*WORKSPACE_OWNER_ROLES)
-require_workspace_admin = require_workspace_role(*WORKSPACE_ADMIN_ROLES)
-require_workspace_member = require_workspace_role(*WORKSPACE_MEMBER_ROLES)
+require_workspace_owner = require_workspace_role(WorkspaceRoleEnum.OWNER)
+require_workspace_admin = require_workspace_role(WorkspaceRoleEnum.ADMIN)
+require_workspace_member = require_workspace_role(WorkspaceRoleEnum.MEMBER)
+require_workspace_viewer = require_workspace_role(WorkspaceRoleEnum.VIEWER)
 
 
 EMAIL_NOT_VERIFIED = "email_not_verified"
@@ -369,13 +351,11 @@ async def require_verified_jwt_member(
 
 
 async def require_internal(x_internal_key: str | None = Header(None)) -> None:
-    # Server-to-server only (SvelteKit backend, not browsers). Shared secret in INTERNAL_API_KEY env.
     if not x_internal_key or not hmac.compare_digest(x_internal_key, CONFIG.INTERNAL_API_KEY):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Недействительный внутренний API-ключ")
 
 
 def authenticate_demo_websocket(websocket: WebSocket) -> UUID | None:
-    # Demo token carries DEMO type with call_id (not user_id) in `sub`.
     for protocol in websocket.scope["subprotocols"]:
         if protocol.startswith(TOKEN_SUBPROTOCOL_PREFIX):
             token = protocol.removeprefix(TOKEN_SUBPROTOCOL_PREFIX)

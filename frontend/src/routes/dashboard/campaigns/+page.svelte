@@ -1,11 +1,12 @@
 <script lang="ts">
 	import * as mShared from '$lib/i18n/messages-shared';
+	import { DEFAULT_PAGE_SIZE, buildListUrl } from '$lib/utils/paginate';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { onMount } from 'svelte';
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { goto, replaceState } from '$app/navigation';
-	import { activateOnKey } from '$lib/utils';
+	import { activateOnKey, applySortDirection } from '$lib/utils';
 	import { page } from '$app/state';
 	import { listCampaigns } from '$lib/api/generated';
 	import type { CampaignResponse as Campaign, CampaignStatusEnum } from '$lib/api/generated';
@@ -29,15 +30,13 @@
 	let { data } = $props();
 	let campaigns: Campaign[] = $derived(data.campaigns);
 	let assistants = $derived(data.assistants);
-	let pageSize = $state(20);
+	let pageSize = $state(DEFAULT_PAGE_SIZE);
 
-	// Filter state — initialized from URL params
 	let searchQuery = $state(page.url.searchParams.get('search') ?? '');
 	let statusFilter = $state<string>(page.url.searchParams.get('status') ?? 'all');
 
 	const hasActiveFilters = $derived(searchQuery !== '' || statusFilter !== 'all');
 
-	// Sorting state (client-side sort on current server page)
 	type SortColumn = 'name' | 'assistant' | 'contacts' | 'status' | 'created';
 	let sortColumn = $state<SortColumn>('created');
 	let sortDirection = $state<SortDirection>('desc');
@@ -58,14 +57,7 @@
 	}
 
 	function updateUrl(targetPage: number) {
-		const url = new URL(page.url);
-		if (searchQuery) url.searchParams.set('search', searchQuery);
-		else url.searchParams.delete('search');
-		if (statusFilter !== 'all') url.searchParams.set('status', statusFilter);
-		else url.searchParams.delete('status');
-		url.searchParams.set('page', String(targetPage));
-		url.searchParams.set('page_size', String(pageSize));
-		return url.toString();
+		return buildListUrl(page.url, buildFilterParams(), targetPage, pageSize);
 	}
 
 	const list = createFilteredList({
@@ -118,7 +110,7 @@
 					break;
 			}
 
-			return sortDirection === 'desc' ? -comparison : comparison;
+			return applySortDirection(comparison, sortDirection);
 		});
 	});
 
@@ -152,7 +144,6 @@
 	{/if}
 
 	{#if list.total > 0 || hasActiveFilters}
-		<!-- Filters -->
 		<FilterBar
 			bind:searchValue={searchQuery}
 			searchPlaceholder={m.campaigns_filters_searchplaceholder()}
@@ -197,7 +188,6 @@
 	{:else if sortedCampaigns.length === 0}
 		<NoResults onClear={clearFilters} clearLabel={m.common_clearfilters()} />
 	{:else}
-		<!-- Mobile card view -->
 		<div class="md:hidden">
 			<MobileSortSelector
 				options={[
@@ -249,7 +239,6 @@
 			</div>
 		</div>
 
-		<!-- Desktop table view -->
 		<Card class="hidden md:block">
 			<div class="overflow-x-auto">
 				<Table>
@@ -328,7 +317,6 @@
 			</div>
 		</Card>
 
-		<!-- Pagination -->
 		<Pagination
 			{currentPage}
 			{totalPages}

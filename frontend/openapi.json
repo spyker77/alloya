@@ -2885,6 +2885,22 @@
               "default": 20,
               "title": "Page Size"
             }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AssistantGuidelineStatusEnum"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
           }
         ],
         "responses": {
@@ -6185,7 +6201,7 @@
           "analytics"
         ],
         "summary": "Get Analytics Summary",
-        "description": "Сводные показатели за период: всего звонков, длительность, процент успеха, стоимость, тональность. Без дат — за всё время.",
+        "description": "Сводные показатели за период: всего звонков, длительность, процент успеха, стоимость, настроение. Без дат — за всё время.",
         "operationId": "get_analytics_summary",
         "security": [
           {
@@ -7106,6 +7122,158 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/notifications/push/public-key": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Push Public Key",
+        "description": "Публичный VAPID-ключ для подписки браузера на push-уведомления.",
+        "operationId": "push_public_key",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushPublicKeyResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/notifications/push/subscriptions": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "List Push Subscriptions",
+        "description": "Устройства текущего пользователя, подписанные на push-уведомления.",
+        "operationId": "list_push_subscriptions",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushSubscriptionListResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Save Push Subscription",
+        "description": "Сохраняет подписку этого устройства на push-уведомления и включает канал.",
+        "operationId": "save_push_subscription",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "User-Agent",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User-Agent"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushSubscriptionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Remove Push Subscription",
+        "description": "Отписывает одно устройство; когда устройств не остаётся, канал выключается.",
+        "operationId": "remove_push_subscription",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PushSubscriptionRemoveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -8665,6 +8833,9 @@
           "page_size": {
             "type": "integer",
             "title": "Page Size"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/AssistantGuidelineStatusCounts"
           }
         },
         "type": "object",
@@ -8672,7 +8843,8 @@
           "items",
           "total",
           "page",
-          "page_size"
+          "page_size",
+          "counts"
         ],
         "title": "AssistantGuidelineListResponse"
       },
@@ -8734,11 +8906,28 @@
         ],
         "title": "AssistantGuidelineResponse"
       },
+      "AssistantGuidelineStatusCounts": {
+        "properties": {
+          "active": {
+            "type": "integer",
+            "title": "Active"
+          },
+          "reverted": {
+            "type": "integer",
+            "title": "Reverted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "active",
+          "reverted"
+        ],
+        "title": "AssistantGuidelineStatusCounts"
+      },
       "AssistantGuidelineStatusEnum": {
         "type": "string",
         "enum": [
           "active",
-          "pending",
           "reverted"
         ],
         "title": "AssistantGuidelineStatusEnum"
@@ -11585,6 +11774,10 @@
             "type": "integer",
             "title": "Recordings Deleted"
           },
+          "recordings_deferred": {
+            "type": "integer",
+            "title": "Recordings Deferred"
+          },
           "campaigns_scrubbed": {
             "type": "integer",
             "title": "Campaigns Scrubbed"
@@ -11595,6 +11788,7 @@
           "phone_number",
           "calls_deleted",
           "recordings_deleted",
+          "recordings_deferred",
           "campaigns_scrubbed"
         ],
         "title": "ErasureResponse"
@@ -13632,9 +13826,8 @@
             "type": "string",
             "title": "Description I18N Key"
           },
-          "requires_enrollment": {
-            "type": "boolean",
-            "title": "Requires Enrollment"
+          "enrollment": {
+            "$ref": "#/components/schemas/NotificationEnrollmentEnum"
           }
         },
         "type": "object",
@@ -13642,7 +13835,7 @@
           "kind",
           "name_i18n_key",
           "description_i18n_key",
-          "requires_enrollment"
+          "enrollment"
         ],
         "title": "NotificationChannelCatalogEntry"
       },
@@ -13701,7 +13894,8 @@
         "enum": [
           "email",
           "telegram",
-          "max"
+          "max",
+          "push"
         ],
         "title": "NotificationChannelKindEnum"
       },
@@ -13714,6 +13908,15 @@
           "error"
         ],
         "title": "NotificationChannelStatusEnum"
+      },
+      "NotificationEnrollmentEnum": {
+        "type": "string",
+        "enum": [
+          "none",
+          "bot_deep_link",
+          "browser"
+        ],
+        "title": "NotificationEnrollmentEnum"
       },
       "OpenAIVoiceEnum": {
         "type": "string",
@@ -13876,8 +14079,7 @@
             "title": "Payable Minor"
           },
           "status": {
-            "type": "string",
-            "title": "Status"
+            "$ref": "#/components/schemas/PartnerStatementStatusEnum"
           },
           "paid_at": {
             "anyOf": [
@@ -13924,6 +14126,14 @@
           "customers"
         ],
         "title": "PartnerStatementOut"
+      },
+      "PartnerStatementStatusEnum": {
+        "type": "string",
+        "enum": [
+          "confirmed",
+          "paid"
+        ],
+        "title": "PartnerStatementStatusEnum"
       },
       "PartnerStatsResponse": {
         "properties": {
@@ -14597,6 +14807,152 @@
           "policy_url"
         ],
         "title": "ProcessingInfo"
+      },
+      "PushPublicKeyResponse": {
+        "properties": {
+          "public_key": {
+            "type": "string",
+            "title": "Public Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "public_key"
+        ],
+        "title": "PushPublicKeyResponse"
+      },
+      "PushSubscriptionKeys": {
+        "properties": {
+          "p256dh": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "P256Dh"
+          },
+          "auth": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Auth"
+          }
+        },
+        "type": "object",
+        "required": [
+          "p256dh",
+          "auth"
+        ],
+        "title": "PushSubscriptionKeys"
+      },
+      "PushSubscriptionListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PushSubscriptionResponse"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "PushSubscriptionListResponse"
+      },
+      "PushSubscriptionRemoveRequest": {
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 12,
+            "title": "Endpoint"
+          }
+        },
+        "type": "object",
+        "required": [
+          "endpoint"
+        ],
+        "title": "PushSubscriptionRemoveRequest"
+      },
+      "PushSubscriptionRequest": {
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 12,
+            "title": "Endpoint"
+          },
+          "keys": {
+            "$ref": "#/components/schemas/PushSubscriptionKeys"
+          },
+          "expiration_time": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiration Time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "endpoint",
+          "keys"
+        ],
+        "title": "PushSubscriptionRequest"
+      },
+      "PushSubscriptionResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "endpoint": {
+            "type": "string",
+            "title": "Endpoint"
+          },
+          "user_agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Agent"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "endpoint",
+          "user_agent",
+          "created_at",
+          "last_used_at"
+        ],
+        "title": "PushSubscriptionResponse"
       },
       "QueueStatus": {
         "properties": {

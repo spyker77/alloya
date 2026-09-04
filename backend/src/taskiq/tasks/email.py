@@ -26,6 +26,7 @@ from src.services.email import (
     send_verification_email,
 )
 from src.taskiq import broker
+from src.taskiq.task_guard import report_failures
 from src.utils.phone import counterparty_number
 from src.utils.time_utils import current_business_time, from_iso, local_day_end, local_day_start
 
@@ -33,6 +34,7 @@ logger = logging.getLogger(__name__)
 
 
 @broker.task
+@report_failures
 async def send_transcript_email_task(call_id: str, recipients: list[str]) -> dict[str, Any]:
     job_id = UUID(call_id)
     logger.info(f"Sending transcript email for call {job_id}")
@@ -42,7 +44,12 @@ async def send_transcript_email_task(call_id: str, recipients: list[str]) -> dic
 
     async with db_context() as db:
         result = await db.execute(
-            select(Call).options(joinedload(Call.messages), joinedload(Call.assistant)).where(Call.id == job_id)
+            select(Call)
+            .options(
+                joinedload(Call.messages),
+                joinedload(Call.assistant),
+            )
+            .where(Call.id == job_id)
         )
         call = result.unique().scalar_one_or_none()
 
@@ -64,35 +71,28 @@ async def send_transcript_email_task(call_id: str, recipients: list[str]) -> dic
         summary = call.summary
         sentiment = call.sentiment
 
-    try:
-        recording_url = None
-        if recording_key:
-            recording_url = await get_file_url(recording_key, expires_in=int(timedelta(days=7).total_seconds()))
-
-        success = await send_transcript_email(
-            to_emails=recipients,
-            call_id=job_id,
-            assistant_name=assistant_name,
-            direction=direction,
-            counterparty_number=counterparty,
-            duration=duration,
-            call_date=call_date,
-            summary=summary,
-            sentiment=sentiment,
-            messages=messages,
-            recording_url=recording_url,
-        )
-
-        if success:
-            logger.info(f"Transcript email sent for call {job_id} ({len(recipients)} recipients)")
-            return {"status": "sent", "recipients": recipients}
-        else:
-            logger.warning(f"Failed to send transcript email for call {job_id}")
-            return {"status": "failed", "message": "Не удалось отправить письмо"}
-
-    except Exception as e:
-        logger.exception(f"Error sending transcript email for call {job_id}")
-        return {"status": "error", "message": str(e)}
+    recording_url = None
+    if recording_key:
+        recording_url = await get_file_url(recording_key, expires_in=int(timedelta(days=7).total_seconds()))
+    success = await send_transcript_email(
+        to_emails=recipients,
+        call_id=job_id,
+        assistant_name=assistant_name,
+        direction=direction,
+        counterparty_number=counterparty,
+        duration=duration,
+        call_date=call_date,
+        summary=summary,
+        sentiment=sentiment,
+        messages=messages,
+        recording_url=recording_url,
+    )
+    if success:
+        logger.info(f"Transcript email sent for call {job_id} ({len(recipients)} recipients)")
+        return {"status": "sent", "recipients": recipients}
+    else:
+        logger.warning(f"Failed to send transcript email for call {job_id}")
+        return {"status": "failed", "message": "Не удалось отправить письмо"}
 
 
 @broker.task(retry_on_error=True, max_retries=3)
@@ -105,7 +105,6 @@ async def send_invitation_email_task(
     expires_at_iso: str | None = None,
     max_uses: int | None = None,
 ) -> dict[str, Any]:
-    # Onboarding-critical: raise on failure so a transient outage retries (idempotent resend).
     logger.info(f"Sending invitation email for workspace {workspace_name}")
     invite_url = CONFIG.invite_url(invite_code)
     expires_at = from_iso(expires_at_iso) if expires_at_iso else None
@@ -127,6 +126,7 @@ async def send_invitation_email_task(
 
 
 @broker.task
+@report_failures
 async def send_invoice_request_notification_task(
     workspace_id: str,
     workspace_name: str,
@@ -135,43 +135,36 @@ async def send_invoice_request_notification_task(
     contact_email: str,
     requester_email: str,
 ) -> dict[str, Any]:
-    try:
-        success = await send_invoice_request_notification(
-            to_email=CONFIG.EMAIL_OPS,
-            workspace_id=workspace_id,
-            workspace_name=workspace_name,
-            entity_name=entity_name,
-            tax_id=tax_id,
-            contact_email=contact_email,
-            requester_email=requester_email,
-        )
-        if success:
-            logger.info(f"Invoice request notification sent for workspace {workspace_id}")
-            return {"status": "sent"}
-        logger.warning(f"Failed to send invoice request notification for workspace {workspace_id}")
-        return {"status": "failed", "message": "Не удалось отправить письмо"}
-    except Exception as e:
-        logger.exception(f"Error sending invoice request notification for workspace {workspace_id}")
-        return {"status": "error", "message": str(e)}
+    success = await send_invoice_request_notification(
+        to_email=CONFIG.EMAIL_OPS,
+        workspace_id=workspace_id,
+        workspace_name=workspace_name,
+        entity_name=entity_name,
+        tax_id=tax_id,
+        contact_email=contact_email,
+        requester_email=requester_email,
+    )
+    if success:
+        logger.info(f"Invoice request notification sent for workspace {workspace_id}")
+        return {"status": "sent"}
+    logger.warning(f"Failed to send invoice request notification for workspace {workspace_id}")
+    return {"status": "failed", "message": "Не удалось отправить письмо"}
 
 
 @broker.task
+@report_failures
 async def send_contact_form_notification_task(sender_name: str, sender_email: str, message: str) -> dict[str, Any]:
-    try:
-        success = await send_contact_form_notification(
-            to_email=CONFIG.EMAIL_OPS,
-            sender_name=sender_name,
-            sender_email=sender_email,
-            message=message,
-        )
-        if success:
-            logger.info("Contact form submission relayed")
-            return {"status": "sent"}
-        logger.warning("Failed to relay contact form submission")
-        return {"status": "failed", "message": "Не удалось отправить письмо"}
-    except Exception as e:
-        logger.exception("Error relaying contact form submission")
-        return {"status": "error", "message": str(e)}
+    success = await send_contact_form_notification(
+        to_email=CONFIG.EMAIL_OPS,
+        sender_name=sender_name,
+        sender_email=sender_email,
+        message=message,
+    )
+    if success:
+        logger.info("Contact form submission relayed")
+        return {"status": "sent"}
+    logger.warning("Failed to relay contact form submission")
+    return {"status": "failed", "message": "Не удалось отправить письмо"}
 
 
 @broker.task(retry_on_error=True, max_retries=3)
@@ -182,10 +175,9 @@ async def send_erasure_confirmation_email_task(
     requested_by: str,
     calls_deleted: int,
     recordings_deleted: int,
+    recordings_deferred: int,
     campaigns_scrubbed: int = 0,
 ) -> dict[str, Any]:
-    # 152-ФЗ ст. 21 erasure confirmation is a legal obligation — raise on failure so the
-    # retry middleware re-attempts a transient SMTP/provider outage (idempotent resend).
     success = await send_erasure_confirmation_email(
         to_email=to_email,
         workspace_name=workspace_name,
@@ -193,6 +185,7 @@ async def send_erasure_confirmation_email_task(
         requested_by=requested_by,
         calls_deleted=calls_deleted,
         recordings_deleted=recordings_deleted,
+        recordings_deferred=recordings_deferred,
         campaigns_scrubbed=campaigns_scrubbed,
     )
     if not success:
@@ -203,7 +196,6 @@ async def send_erasure_confirmation_email_task(
 
 @broker.task(retry_on_error=True, max_retries=3)
 async def send_password_reset_email_task(to_email: str, reset_token: str) -> dict[str, Any]:
-    # Security-critical: raise on failure so a transient outage retries (the token TTL still bounds it).
     logger.info("Sending password reset email")
     reset_url = CONFIG.password_reset_url(reset_token)
 
@@ -228,6 +220,7 @@ async def send_verification_email_task(to_email: str, verify_token: str) -> dict
 
 
 @broker.task
+@report_failures
 async def send_daily_digest_task(workspace_id: str, to_emails: list[str]) -> dict[str, Any]:
     ws_id = UUID(workspace_id)
     logger.info(f"Sending daily digest for workspace {ws_id}")
@@ -241,7 +234,7 @@ async def send_daily_digest_task(workspace_id: str, to_emails: list[str]) -> dic
             return {"status": "error", "message": "Рабочее пространство не найдено"}
 
         workspace_name = workspace.name
-        yesterday = current_business_time().date() - timedelta(days=1)  # LOCAL «yesterday», not UTC
+        yesterday = current_business_time().date() - timedelta(days=1)
 
         result = await db.execute(
             select(Call)
@@ -280,31 +273,24 @@ async def send_daily_digest_task(workspace_id: str, to_emails: list[str]) -> dic
             for c in calls[:10]
         ]
 
-    try:
-        dashboard_url = CONFIG.CALLS_URL
-
-        success = await send_daily_digest_email(
-            to_emails=to_emails,
-            workspace_name=workspace_name,
-            date_range=f"{yesterday.day} {RU_MONTHS_GENITIVE[yesterday.month - 1]} {yesterday.year}",  # RU, not English
-            total_calls=total_calls,
-            total_duration=total_duration,
-            avg_duration=avg_duration,
-            success_rate=success_rate,
-            sentiment_positive=sentiment_positive,
-            sentiment_neutral=sentiment_neutral,
-            sentiment_negative=sentiment_negative,
-            calls=call_data,
-            dashboard_url=dashboard_url,
-        )
-
-        if success:
-            logger.info(f"Daily digest sent for workspace {ws_id} ({len(to_emails)} recipients)")
-            return {"status": "sent", "recipients": to_emails, "call_count": total_calls}
-        else:
-            logger.warning(f"Failed to send daily digest for workspace {ws_id}")
-            return {"status": "failed", "message": "Не удалось отправить письмо"}
-
-    except Exception as e:
-        logger.exception(f"Error sending daily digest for workspace {ws_id}")
-        return {"status": "error", "message": str(e)}
+    dashboard_url = CONFIG.CALLS_URL
+    success = await send_daily_digest_email(
+        to_emails=to_emails,
+        workspace_name=workspace_name,
+        date_range=f"{yesterday.day} {RU_MONTHS_GENITIVE[yesterday.month - 1]} {yesterday.year}",
+        total_calls=total_calls,
+        total_duration=total_duration,
+        avg_duration=avg_duration,
+        success_rate=success_rate,
+        sentiment_positive=sentiment_positive,
+        sentiment_neutral=sentiment_neutral,
+        sentiment_negative=sentiment_negative,
+        calls=call_data,
+        dashboard_url=dashboard_url,
+    )
+    if success:
+        logger.info(f"Daily digest sent for workspace {ws_id} ({len(to_emails)} recipients)")
+        return {"status": "sent", "recipients": to_emails, "call_count": total_calls}
+    else:
+        logger.warning(f"Failed to send daily digest for workspace {ws_id}")
+        return {"status": "failed", "message": "Не удалось отправить письмо"}

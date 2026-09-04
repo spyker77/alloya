@@ -26,7 +26,7 @@ export function defaultAmpluaForVoice(voice: string): YandexAmpluaType {
 
 export function isAmpluaCompatible(voice: string, amplua: YandexAmpluaType): boolean {
 	const allowed = VOICE_AMPLUA_COMPATIBILITY[voice];
-	if (!allowed) return true; // non-Yandex voice; amplua is irrelevant
+	if (!allowed) return true;
 	return (allowed as readonly string[]).includes(amplua);
 }
 

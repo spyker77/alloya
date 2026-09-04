@@ -8,7 +8,7 @@
 	import { callCounterparty, callOwnNumber } from '$lib/utils/conversation';
 	import { page } from '$app/state';
 	import { findMessageIndexByOffset, CALL_MOMENT_PARAM } from '$lib/utils/call-deeplink';
-	import { cancelCall, getAssistant, getCall, getCallRecording, hangupCall, sendWhisper } from '$lib/api/generated';
+	import { cancelCall, getAssistant, getCall, getCallRecording, hangupCall } from '$lib/api/generated';
 	import type {
 		AssistantResponse as Assistant,
 		CallResponse as Call,
@@ -18,6 +18,7 @@
 	import { toast } from 'svelte-sonner';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
 	import { createResource } from '$lib/utils/resource.svelte';
+	import WhisperComposer from '$lib/components/calls/whisper-composer.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { CopyButton } from '$lib/components/ui/copy-button';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
@@ -50,16 +51,17 @@
 		buildMoodSyncData,
 		formatCostMinor,
 		type MessageOffset,
-		speakerRole
+		speakerRole,
+		resolveTurnPlacement
 	} from '$lib/utils';
 	import {
-		Speaker,
-		CallStatus,
 		CallDirection,
+		CallStatus,
 		LIVE_TIMER_INTERVAL_MS,
+		MessageKind,
+		Speaker,
 		type CallStatusType,
-		type SpeakerType,
-		MessageKind
+		type SpeakerType
 	} from '$lib/constants';
 	import {
 		ArrowRight,
@@ -74,11 +76,9 @@
 		User,
 		Clock,
 		MessageSquare,
-		Headphones,
-		SendHorizontal
+		Headphones
 	} from 'lucide-svelte';
 	import { AudioListenStore } from '$lib/stores/audio-listen.svelte';
-	import { Input } from '$lib/components/ui/input';
 
 	let call: Call | null = $state(null);
 	let assistant: Assistant | null = $state(null);
@@ -127,61 +127,6 @@
 	}
 
 	let audioListen: AudioListenStore | null = $state(null);
-
-	let whisperText = $state('');
-
-	let pendingWhisperText = $state('');
-
-	const WHISPER_PRESETS = [
-		{
-			key: 'wrapUp',
-			label: () => m.whisper_presets_wrapup(),
-			instruction: () => m.whisper_presets_wrapupinstruction()
-		},
-		{
-			key: 'slowDown',
-			label: () => m.whisper_presets_slowdown(),
-			instruction: () => m.whisper_presets_slowdowninstruction()
-		},
-		{
-			key: 'askRepeat',
-			label: () => m.whisper_presets_askrepeat(),
-			instruction: () => m.whisper_presets_askrepeatinstruction()
-		},
-		{
-			key: 'concise',
-			label: () => m.whisper_presets_concise(),
-			instruction: () => m.whisper_presets_conciseinstruction()
-		},
-		{
-			key: 'transfer',
-			label: () => m.whisper_presets_transfer(),
-			instruction: () => m.whisper_presets_transferinstruction()
-		}
-	];
-
-	const whisperAction = createResource(
-		async () => {
-			if (!call?.id || !pendingWhisperText.trim()) return;
-			await sendWhisper({
-				path: { call_id: call.id },
-				body: { text: pendingWhisperText.trim() },
-				throwOnError: true
-			});
-			whisperText = '';
-		},
-		{ onError: (err) => getErrorMessage(err, m.errors_failedtosendwhisper()) }
-	);
-
-	$effect(() => {
-		if (whisperAction.error) toast.error(whisperAction.error);
-	});
-
-	function handleSendWhisper(text: string) {
-		if (!text.trim() || whisperAction.isLoading) return;
-		pendingWhisperText = text;
-		void whisperAction.run();
-	}
 
 	let audioPlayerRef: ReturnType<typeof RecordingSection> | null = $state(null);
 	let messageListRef: ReturnType<typeof MessageList> | null = $state(null);
@@ -281,19 +226,28 @@
 		}) {
 			if (!call || !msg.speaker) return;
 			const messages = call.messages || [];
-			const last = messages[messages.length - 1];
 			const content = msg.message || '';
-			if (last?.speaker === msg.speaker && last.content === content) return;
-			const replace = Boolean(msg.replaces_open_turn) && last?.speaker === msg.speaker;
+			const placement = resolveTurnPlacement(
+				messages,
+				{ speaker: msg.speaker, content },
+				Boolean(msg.replaces_open_turn),
+				(row) => row
+			);
+			if (placement.action === 'drop') return;
+			const replaceAt = placement.action === 'replace' ? placement.index : -1;
+			const replaced = replaceAt >= 0 ? messages[replaceAt] : null;
 			const newMessage: CallMessage = {
 				speaker: msg.speaker as CallMessage['speaker'],
 				kind: (msg.kind ?? MessageKind.SPEECH) as CallMessage['kind'],
 				content,
-				sequence: replace && last ? last.sequence : messages.length,
+				sequence: replaced ? replaced.sequence : messages.length,
 				created_at: new Date().toISOString(),
-				audio_offset_ms: replace && last ? last.audio_offset_ms : (msg.audio_offset_ms ?? null)
+				audio_offset_ms: replaced ? replaced.audio_offset_ms : (msg.audio_offset_ms ?? null)
 			};
-			call = { ...call, messages: replace ? [...messages.slice(0, -1), newMessage] : [...messages, newMessage] };
+			call = {
+				...call,
+				messages: replaced ? messages.map((row, i) => (i === replaceAt ? newMessage : row)) : [...messages, newMessage]
+			};
 		}
 
 		function handleEvent(type: string, evt: unknown) {
@@ -417,7 +371,7 @@
 			if (!call?.id) return;
 			await hangupCall({ path: { call_id: call.id }, throwOnError: true });
 		},
-		{ onError: (err) => getErrorMessage(err, m.errors_failedtohangup()) }
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtohangup()), toast: true }
 	);
 
 	const cancelAction = createResource(
@@ -481,20 +435,14 @@
 			downloadBlob(blob, `transcript-${call.id.slice(0, 8)}.txt`);
 			toast.success(m.toasts_transcriptdownloaded());
 		},
-		{ onError: (err) => getErrorMessage(err, m.errors_failedtodownload()) }
+		{ onError: (err) => getErrorMessage(err, m.errors_failedtodownload()), toast: true }
 	);
 
-	$effect(() => {
-		if (hangupAction.error) toast.error(hangupAction.error);
-	});
 	$effect(() => {
 		if (cancelAction.error) toast.error(cancelAction.error);
 	});
 	$effect(() => {
 		if (downloadAction.error) downloadError = downloadAction.error;
-	});
-	$effect(() => {
-		if (downloadTranscriptAction.error) toast.error(downloadTranscriptAction.error);
 	});
 
 	function handleHangup() {
@@ -571,7 +519,6 @@
 
 	$effect(() => {
 		if (!isAudioSyncEnabled || messageOffsets.length === 0) {
-			// Don't reset activeMessageIndex here — mood sync may be driving it.
 			if (!isMoodSyncEnabled && activeMessageIndex !== -1) activeMessageIndex = -1;
 			return;
 		}
@@ -663,9 +610,7 @@
 			try {
 				const fetched = await getAssistant({ path: { assistant_id: assistantId }, throwOnError: true });
 				if (!cancelled) assistant = fetched;
-			} catch {
-				// Deleted or inaccessible — leave ``assistant`` null.
-			}
+			} catch {}
 		})();
 		return () => {
 			cancelled = true;
@@ -676,12 +621,8 @@
 		let live: ReturnType<typeof setupLiveUpdates> | undefined;
 		const callId = page.params.id ?? '';
 		(async () => {
-			// 1. Register WS handlers (including call_snapshot) BEFORE requesting data.
-			//    Events arriving while we wait are buffered and replayed by markReady().
 			live = setupLiveUpdates(callId);
 
-			// 2. Prefer WS snapshot (same channel as subsequent events — no race).
-			//    Fall back to REST if WS is disconnected, send fails, or snapshot times out.
 			let initialCall: Call | null = null;
 			const SNAPSHOT_TIMEOUT_MS = 3000;
 
@@ -705,7 +646,6 @@
 
 			isLoading = false;
 
-			// 3. Merge initial data with any buffered WebSocket events.
 			live.markReady(initialCall);
 
 			if (call && (call.status === CallStatus.PROCESSING || call.status === CallStatus.QUEUED)) {
@@ -714,7 +654,6 @@
 					startLiveTimer();
 				}
 			} else {
-				// Call is not live — tear down unneeded listeners.
 				live.cleanup();
 				live = undefined;
 			}
@@ -1145,14 +1084,14 @@
 							<MessageList bind:this={messageListRef} messages={displayMessages} class="flex-1">
 								<div class="space-y-2 px-2 py-1">
 									{#each messageRows as row (row.key)}
-										{#if row.kind === 'whisper'}
+										{#if row.kind === MessageKind.WHISPER}
 											<div
 												class="border-muted/50 text-muted-foreground flex items-center justify-center gap-1.5 border-b border-dashed py-1.5 text-xs"
 											>
 												<span class="font-semibold tracking-wide uppercase">{m.whisper_label()}</span>
 												<span>{row.whisperText}</span>
 											</div>
-										{:else if row.kind === 'handover'}
+										{:else if row.kind === MessageKind.HANDOVER}
 											{@const handoverAt =
 												isAudioSyncEnabled && typeof transcriptEndsAtSeconds === 'number'
 													? transcriptEndsAtSeconds
@@ -1188,48 +1127,7 @@
 							</MessageList>
 
 							{#if isLive}
-								<div class="border-border mt-4 space-y-2 border-t pt-3">
-									<div class="flex scrollbar-thin gap-1.5 overflow-x-auto pb-1">
-										{#each WHISPER_PRESETS as preset (preset.key)}
-											<button
-												type="button"
-												class="border-border text-muted-foreground hover:bg-muted hover:text-foreground shrink-0 cursor-pointer rounded-full border px-2.5 py-0.5 text-xs transition-colors disabled:opacity-50"
-												disabled={whisperAction.isLoading}
-												onclick={() => handleSendWhisper(preset.instruction())}
-											>
-												{preset.label()}
-											</button>
-										{/each}
-									</div>
-									<div class="flex gap-2">
-										<Input
-											bind:value={whisperText}
-											placeholder={m.whisper_placeholder()}
-											disabled={whisperAction.isLoading}
-											class="flex-1"
-											aria-label={m.whisper_inputlabel()}
-											onkeydown={(e: KeyboardEvent) => {
-												if (e.key === 'Enter' && !e.shiftKey) {
-													e.preventDefault();
-													handleSendWhisper(whisperText);
-												}
-											}}
-										/>
-										<Button
-											size="icon"
-											variant="outline"
-											disabled={!whisperText.trim() || whisperAction.isLoading}
-											onclick={() => handleSendWhisper(whisperText)}
-											aria-label={m.whisper_send()}
-										>
-											{#if whisperAction.isLoading}
-												<Spinner size="sm" />
-											{:else}
-												<SendHorizontal class="h-4 w-4" />
-											{/if}
-										</Button>
-									</div>
-								</div>
+								<WhisperComposer callId={call?.id ?? null} />
 							{/if}
 						{:else}
 							<SectionEmpty

@@ -2,7 +2,7 @@
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mWebsite from '$lib/i18n/messages-website';
 	const m = { ...mShared, ...mWebsite };
-	import { localizeHref } from '$lib/i18n/runtime';
+
 	import { PRICING_TIERS } from '$lib/data/pricing';
 	import { REGION } from '$lib/region';
 	import { SavingsBadge } from '$lib/components/ui/savings-badge';
@@ -50,12 +50,7 @@
 			highlighted={tier.popular}
 		>
 			{#snippet action()}
-				<Button
-					href={localizeHref('/register')}
-					variant={tier.popular ? 'default' : 'secondary'}
-					size="lg"
-					class="w-full px-8"
-				>
+				<Button href="/register" variant={tier.popular ? 'default' : 'secondary'} size="lg" class="w-full px-8">
 					{m.website_pricing_tier_cta()}
 				</Button>
 			{/snippet}

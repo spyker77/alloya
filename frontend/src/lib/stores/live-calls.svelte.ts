@@ -8,7 +8,7 @@ import {
 	type SpeakerType
 } from '$lib/constants';
 import * as m from '$lib/i18n/messages-shared';
-import { ownTurnIndex, parseUTCDate } from '$lib/utils';
+import { parseUTCDate, resolveTurnPlacement } from '$lib/utils';
 import { liveWebSocket, type WebSocketEvent } from './websocket.svelte';
 
 export interface LiveTranscriptMessage {
@@ -131,20 +131,20 @@ class LiveCallsStore {
 		if (!call) return;
 
 		const content = event.message.message || '';
+		const placement = resolveTurnPlacement(
+			call.messages,
+			{ speaker: event.message.speaker, content },
+			Boolean(event.message.replaces_open_turn),
+			(row) => row
+		);
+		if (placement.action === 'drop') return;
 
-		if (event.message.replaces_open_turn) {
-			const index = ownTurnIndex(call.messages, event.message.speaker);
-			if (index >= 0) {
-				if (call.messages[index].content === content) return;
-				const messages = [...call.messages];
-				messages[index] = { ...messages[index], content };
-				this.#calls.set(event.call_id, { ...call, messages });
-				return;
-			}
+		if (placement.action === 'replace') {
+			const messages = [...call.messages];
+			messages[placement.index] = { ...messages[placement.index], content };
+			this.#calls.set(event.call_id, { ...call, messages });
+			return;
 		}
-
-		const lastMessage = call.messages[call.messages.length - 1];
-		if (lastMessage?.speaker === event.message.speaker && lastMessage.content === content) return;
 
 		const newMessage: LiveTranscriptMessage = {
 			speaker: event.message.speaker as SpeakerType,

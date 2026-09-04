@@ -1,3 +1,4 @@
+import { toast } from 'svelte-sonner';
 import { getErrorMessage } from '$lib/utils';
 import * as m from '$lib/i18n/messages-shared';
 
@@ -15,6 +16,7 @@ export interface ResourceOptions {
 	immediate?: boolean;
 	onError?: (err: unknown) => string;
 	timeoutMs?: number | null;
+	toast?: boolean;
 }
 
 export interface RunOptions {
@@ -44,8 +46,8 @@ export function createResource<T>(
 	let isLoading = $state(false);
 	let isPending = $state(false);
 	let pendingTimer: ReturnType<typeof setTimeout> | null = null;
-	let runToken = 0; // bump per run; only the latest commits data — drops stale out-of-order responses
-	let loadToken = 0; // bump per non-silent run; gates isLoading/error so a silent poll can't strand the spinner
+	let runToken = 0;
+	let loadToken = 0;
 
 	function settlePending() {
 		if (pendingTimer !== null) {
@@ -87,7 +89,10 @@ export function createResource<T>(
 			if (rt === runToken) data = result;
 			return result;
 		} catch (err) {
-			if (!silent && lt === loadToken) error = onError(err);
+			if (!silent && lt === loadToken) {
+				error = onError(err);
+				if (options.toast) toast.error(error);
+			}
 			return undefined;
 		} finally {
 			if (deadline !== null) clearTimeout(deadline);

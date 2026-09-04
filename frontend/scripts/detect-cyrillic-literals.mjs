@@ -1,9 +1,3 @@
-#!/usr/bin/env node
-// Flags hardcoded Cyrillic string literals in src/ .ts files — RU copy belongs in
-// src/lib/i18n/ (messages-*.ts), where detect-missing-translations can see it. The
-// intrinsic RU-data layers (i18n, generated SDK, content catalogs, legal/identity env
-// config, the RU duration formatter) and comments are exempt. .svelte markup is out of
-// scope (visible in review); this guards the .ts logic that is invisible to CI.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';

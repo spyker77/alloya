@@ -24,7 +24,6 @@ export const POST: RequestHandler = async ({ request }) => {
 		return json({ error: m.errors_invalidphone() }, { status: 400 });
 	}
 
-	// Backend is on the same Docker network — call it directly.
 	const backendUrl = env.BACKEND_URL || 'http://backend:8000';
 	const internalKey = env.INTERNAL_API_KEY || '';
 

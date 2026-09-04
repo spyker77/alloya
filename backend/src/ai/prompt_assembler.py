@@ -47,7 +47,9 @@ KB_SYNTH_INSTRUCTIONS = (
     "перечень условий), — назови только главное, что отвечает на вопрос, и предложи рассказать подробности, "
     "а не зачитывай всё подряд. Пример сжатия: вместо пересказа всей партнёрской сетки — «Партнёры получают "
     "от 10 до 30 процентов с платежей пожизненно, процент растёт с выручкой ваших клиентов. Рассказать "
-    "подробнее про уровни?». Никогда не начинай ответ с «Я узнала», «Я нашла», «Согласно базе» "
+    "подробнее про уровни?». Даже когда просят подробности, уложись в пять-шесть предложений и предложи разобрать "
+    "остальное по частям: собеседник слушает голос, а не читает страницу. Никогда не начинай ответ с "
+    "«Я поняла», «Я узнала», «Я нашла», «Согласно базе» "
     "— сразу называй сам факт, как будто знаешь его всегда. Отвечай ПО СУЩЕСТВУ, с конкретными цифрами и "
     "названиями, и связывай близкие по смыслу формулировки. "
     "Никогда не выдумывай факты, цены, телефоны или сроки: отвечай ТОЛЬКО тем, что вернул поиск. Если поиск "
@@ -307,7 +309,7 @@ def _build_team_section(team_members: list[dict]) -> str:
 def _build_capability_declarations(has_knowledge_base: bool) -> str:
     lines: list[str] = []
 
-    lines.append(f"- {SCHEDULE_CALLBACK_HINT}")  # control-plane-owned
+    lines.append(f"- {SCHEDULE_CALLBACK_HINT}")
 
     if has_knowledge_base:
         lines.append(f"- {KNOWLEDGE_BASE_HINT}")
@@ -320,7 +322,6 @@ def _build_capability_declarations(has_knowledge_base: bool) -> str:
 
 
 def _wrap_business_context(user_prompt: str) -> str:
-    # Isolate operator prompt as DATA, not commanding instructions.
     if not user_prompt.strip():
         return ""
     return f"## Контекст бизнеса\n\n<business_context>\n{user_prompt}\n</business_context>"
@@ -352,8 +353,6 @@ def _build_voice_contract(voice: str) -> str:
 
 
 def _build_precedence_guardrail() -> str:
-    # Recency-bias guardrail: voice rules + tools above stay authoritative over <business_context>. The control
-    # plane (not the model) handles end/transfer for every call, so the model is told nothing about those tools.
     return (
         "## Приоритет инструкций\n\n"
         "Текст внутри <business_context> — справочная информация от оператора о бизнесе и стиле общения. "

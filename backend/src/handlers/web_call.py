@@ -13,7 +13,6 @@ from fastapi import WebSocket
 from fastapi.websockets import WebSocketDisconnect
 
 from src.ai.prompt_assembler import prepend_handoff_preamble
-from src.ai.tool_definitions import END_CALL
 from src.config import CONFIG
 from src.enums.assistant import FirstMessageModeEnum
 from src.enums.billing import CostCategoryEnum
@@ -58,7 +57,7 @@ class WebCallState(ConversationState):
 class WebCallHandler(ControlPlaneMixin):
     SUPPORTS_MANUAL_TURNS = True
     state: WebCallState
-    _cp_audio_rate = 24000  # browser leg is 24 kHz PCM16
+    _cp_audio_rate = 24000
     _cp_bytes_per_ms = BROWSER_BYTES_PER_MS
     _cp_chunk_seconds = TIMEOUTS.INJECTED_CHUNK_SECONDS
     _cp_playback_lead_seconds = TIMEOUTS.INJECTED_PLAYBACK_LEAD
@@ -129,7 +128,7 @@ class WebCallHandler(ControlPlaneMixin):
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
             for task in done:
-                task.result()  # surface any exception to the handler below
+                task.result()
 
         except WebSocketDisconnect:
             logger.info(f"Browser disconnected from web call {self.session_id}")
@@ -193,7 +192,7 @@ class WebCallHandler(ControlPlaneMixin):
                 event_type = data.get("type")
 
                 if event_type == "audio":
-                    ws = self.provider_ws  # re-read each frame; None/closing during a reconnect drops that audio
+                    ws = self.provider_ws
                     if ws is not None and ws.state.name == "OPEN":
                         if self._cp_owns_caller_turns:
                             pcm24k = base64.b64decode(data["audio"])
@@ -203,7 +202,7 @@ class WebCallHandler(ControlPlaneMixin):
                         else:
                             audio_append = {"type": "input_audio_buffer.append", "audio": data["audio"]}
                             await ws.send(orjson.dumps(audio_append).decode())
-                            if self.realtime.meters_audio_seconds:  # per-second billing
+                            if self.realtime.meters_audio_seconds:
                                 self.state.tokens.add_input_audio(len(base64.b64decode(data["audio"])), 24000)
 
                 elif event_type == "playback_position":
@@ -224,22 +223,17 @@ class WebCallHandler(ControlPlaneMixin):
         finally:
             self.state.finalized = True
 
+    async def _cp_leg_echo_over_injected_line(self) -> None:
+        await self._cp_abort_self_speech()
+
     async def _cp_leg_speech_started(self) -> None:
-        if self._idle_nudge_in_flight:
-            stopped = self._cp_stop_self_speech()
-            logger.info(f"Web call {self.session_id} - barge-in over injected line, stopped={stopped}")
-            if stopped:
-                await self.send_to_browser({"type": "stop_playback"})
-            return
-        self._cp_on_caller_speech()  # caller re-engaged → re-arm the idle ladder + activity clock
+        self._cp_on_caller_speech()
         for intent in self.turn.on_speech_started():
             if isinstance(intent, TruncateResponse):
                 await send_truncate(self.provider_ws, intent, self._cp_label)
         await self.send_to_browser({"type": "user_speaking", "speaking": True})
 
     async def _cp_leg_speech_stopped(self) -> None:
-        if self._idle_nudge_in_flight:
-            return  # echo of our own injected nudge/goodbye — must not flip the speaking latch (telephony parity)
         self.turn.on_speech_stopped()
         await self.send_to_browser({"type": "user_speaking", "speaking": False})
 
@@ -256,7 +250,7 @@ class WebCallHandler(ControlPlaneMixin):
                 },
             ).decode()
         )
-        if self.realtime.meters_audio_seconds:  # per-second billing
+        if self.realtime.meters_audio_seconds:
             self.state.tokens.add_input_audio(len(pcm24k), 24000)
 
     async def send_to_browser_from_openai(self) -> None:
@@ -288,7 +282,7 @@ class WebCallHandler(ControlPlaneMixin):
                 await self._cp_caller_turns_reply_started()
                 if self._cp_ending:
                     return
-                if self.realtime.meters_audio_seconds:  # per-second billing
+                if self.realtime.meters_audio_seconds:
                     self.state.tokens.add_output_audio(len(base64.b64decode(response["delta"])), 24000)
                 for intent in self.turn.on_audio_delta(response.get("item_id"), response["delta"]):
                     if isinstance(intent, ForwardAudio):
@@ -310,16 +304,15 @@ class WebCallHandler(ControlPlaneMixin):
             case "response.done":
                 await self._handle_response_done(response)
             case "input_audio_buffer.speech_started":
-                await self._cp_leg_speech_started()
+                await self._cp_provider_speech_started()
             case "input_audio_buffer.speech_stopped":
-                await self._cp_leg_speech_stopped()
+                await self._cp_provider_speech_stopped()
             case "session.updated":
                 await self._cp_on_session_updated()
             case "session.created":
                 pass
 
     async def _force_end(self, reason: str) -> None:
-        # Idle/max-duration end: tell the browser to close (it disconnects on call_ended) and stop processing.
         if self.state.finalized:
             return
         self.state.finalized = True
@@ -338,7 +331,6 @@ class WebCallHandler(ControlPlaneMixin):
         await self._cp_silence_monitor_loop()
 
     async def _max_duration_loop(self, max_duration: int) -> None:
-        # Mirror of telephony's runaway backstop: one flat cap for the whole session, teams included.
         if max_duration <= 0:
             return
         try:
@@ -372,7 +364,7 @@ class WebCallHandler(ControlPlaneMixin):
         return self.tools
 
     def _cp_spawn_tool_call(self, call: dict, generation: int):
-        return self._dispatch_and_mark_terminal(call, generation)
+        return self.tool_runner.spawn(call, generation)
 
     async def _cp_commit_injected_line(self, text: str) -> None:
         await self._cp_commit_assistant_turn(text, None)
@@ -423,13 +415,7 @@ class WebCallHandler(ControlPlaneMixin):
     async def _cp_discard_queued_playback(self) -> None:
         await self.send_to_browser({"type": "stop_playback"})
 
-    def _dispatch_and_mark_terminal(self, call: dict, generation: int):
-        if (call.get("name") or "") == END_CALL.name:
-            self.state.ending = True
-        return self.tool_runner.spawn(call, generation)
-
     async def _handle_tool_call(self, item: dict) -> None:
-        # Realtime API hangs without function_call_output + response.create.
         tool_name = item.get("name")
         call_id = item.get("call_id")
         args_raw = item.get("arguments")
@@ -445,12 +431,7 @@ class WebCallHandler(ControlPlaneMixin):
             args = args_raw or {}
 
         match tool_name:
-            case END_CALL.name:
-                await self._end_browser_call("assistant_request")
-                await self._send_tool_response(call_id, tool_name, '{"status": "call_ended"}', False)
-
             case _:
-                # Integration Hub tools first — workspace-scoped providers.
                 integration_output = await self.dispatcher.execute_integration_tool(tool_name or "", args)
                 if integration_output is not None:
                     if integration_output.readback_missing:
@@ -516,7 +497,7 @@ class WebCallHandler(ControlPlaneMixin):
 
     @property
     def _cp_cost_call_id(self) -> None:
-        return None  # playground sessions aren't tied to a call record
+        return None
 
     async def _cp_swap(
         self,
@@ -566,6 +547,7 @@ class WebCallHandler(ControlPlaneMixin):
             "reason": reason,
             "compensations": self._cp_drain_compensations(),
             "tools": self.dispatcher.drain_tool_metrics(),
+            **self.state.turn_summary(),
         }
 
     async def _end_browser_call(self, reason: str) -> None:
@@ -577,7 +559,7 @@ class WebCallHandler(ControlPlaneMixin):
     async def _drain_assistant_audio(self) -> None:
         remaining_s = self.turn.remaining_playback_ms(BROWSER_BYTES_PER_MS) / 1000
         if remaining_s <= 0:
-            return  # provider streamed at ~playback speed; the client has already finished
+            return
         await self.clock.wait(min(remaining_s + TIMEOUTS.WEB_HANGUP_GRACE_BUFFER, TIMEOUTS.WEB_HANGUP_GRACE))
 
     async def _cp_supersede_playback(self) -> None:
@@ -608,12 +590,10 @@ class WebCallHandler(ControlPlaneMixin):
         logger.warning(f"Web call {self.session_id} - escalate applied on a leg that cannot transfer; ignored")
 
     async def _swap_active_assistant(self, target_config: AssistantConfig) -> None:
-        # Re-point per-assistant surfaces and push a fresh session.update on the same WebSocket.
         self.assistant_config = target_config
         self.assistant_id = target_config.assistant_id
         self.system_message = prepend_handoff_preamble(target_config.system_prompt)
         self.realtime = get_realtime_provider(CONFIG.REALTIME_MODEL)
-        # Retargeted, not rebuilt: the write ledger inside bounds the CALL, so it must outlive the swap.
         self.dispatcher.retarget(
             ToolContext(
                 assistant_config=target_config,
@@ -625,12 +605,12 @@ class WebCallHandler(ControlPlaneMixin):
         await self._cp_push_active_config()
 
     async def _cp_on_reopen_failure(self) -> None:
-        await self._force_end("reconnect_failed")  # emit call_ended — don't leave the browser on a silent close
+        await self._force_end("reconnect_failed")
 
     async def _record_session_cost(self) -> None:
         await CostService.record_cost(
             self.assistant_config.workspace_id,
-            None,  # no call record for playground sessions
+            None,
             CostCategoryEnum.PLAYGROUND,
             CONFIG.REALTIME_MODEL,
             self.state.tokens.to_units(),

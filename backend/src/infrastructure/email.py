@@ -12,12 +12,11 @@ UNIONE_API_URL = "https://goapi.unisender.ru/ru/transactional/api/v1/email/send.
 FROM_NAME = "аллоя"
 
 EMAIL_MAX_RETRIES = 3
-EMAIL_MIN_WAIT = 1  # seconds
-EMAIL_MAX_WAIT = 10  # seconds
+EMAIL_MIN_WAIT = 1
+EMAIL_MAX_WAIT = 10
 
 
 def _is_retryable(exc: BaseException) -> bool:
-    # 429/5xx are transient; other 4xx are deterministic (bad key, bad payload) — retrying burns time.
     if isinstance(exc, httpx2.HTTPStatusError):
         code = exc.response.status_code
         return code == 429 or code >= 500

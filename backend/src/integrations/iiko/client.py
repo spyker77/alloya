@@ -4,23 +4,24 @@ from typing import Any
 import httpx2
 
 from src.integrations.base import (
+    VENDOR_TIMEOUT_SECONDS,
     IntegrationAuthError,
     IntegrationConfigError,
     IntegrationNotFoundError,
     IntegrationRateLimitError,
     IntegrationTransientError,
+    parse_retry_after,
 )
 from src.integrations.token_cache import cache_token, get_cached_token, invalidate_cached_token
 
 logger = logging.getLogger(__name__)
 
 
-DEFAULT_TIMEOUT_SECONDS = 8.0
 DEFAULT_RETRIES = 2
 DEFAULT_BASE_URL = "https://api-ru.iiko.services/api/1"
 
 TOKEN_CACHE_PROVIDER = "iiko"
-TOKEN_CACHE_TTL_SECONDS = 50 * 60  # provider TTL is 1h; 10min headroom for skew/in-flight
+TOKEN_CACHE_TTL_SECONDS = 50 * 60
 
 RETRY_PATHS = ("/access_token", "/organizations")
 CONSENT_STATUS_UNKNOWN = 0
@@ -31,7 +32,7 @@ class IikoCloudClient:
         self,
         api_login: str,
         base_url: str = DEFAULT_BASE_URL,
-        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        timeout: float = VENDOR_TIMEOUT_SECONDS,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         clean_login = (api_login or "").strip()
@@ -121,14 +122,14 @@ class IikoCloudClient:
                 raise IntegrationTransientError(f"iiko returned non-JSON body: {e}") from e
 
         if status in (401, 403):
-            self._access_token = None  # async caller (_raw_post) drops the Redis cache
+            self._access_token = None
             raise IntegrationAuthError(f"iiko rejected credentials ({status}): {body_text}")
         if status == 404:
             raise IntegrationNotFoundError(f"iiko resource not found: POST {path}")
         if status == 408:
             raise IntegrationTransientError(f"iiko upstream timeout ({status}): {body_text}")
         if status == 429:
-            retry_after = _parse_retry_after(response.headers.get("Retry-After"))
+            retry_after = parse_retry_after(response.headers.get("Retry-After"))
             raise IntegrationRateLimitError("iiko rate limit hit", retry_after_seconds=retry_after)
         if 400 <= status < 500:
             raise IntegrationConfigError(f"iiko rejected request ({status}): {body_text}")
@@ -154,8 +155,6 @@ class IikoCloudClient:
             return None
         if not isinstance(data, dict):
             return None
-        # iiko returns the customer fields at the top level of the response.
-        # An empty/missing id means no match — normalise to None.
         if not data.get("id"):
             return None
         return data
@@ -219,12 +218,3 @@ class IikoCloudClient:
         if not isinstance(info, dict):
             raise IntegrationConfigError(f"iiko reserve/create returned no reserveInfo: {data!r}")
         return info
-
-
-def _parse_retry_after(value: str | None) -> int | None:
-    if not value:
-        return None
-    try:
-        return max(0, int(value))
-    except TypeError, ValueError:
-        return None

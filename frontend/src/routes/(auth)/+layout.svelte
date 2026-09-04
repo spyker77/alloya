@@ -6,7 +6,6 @@
 
 	let { children } = $props();
 
-	// Ads can deep-link straight to /register — capture first-touch here too, not only on marketing pages.
 	$effect(() => {
 		captureFirstTouch(page.url);
 	});
@@ -17,7 +16,9 @@
 		class="absolute inset-0 [mask-image:radial-gradient(ellipse_90%_85%_at_50%_50%,black_30%,transparent_92%)]"
 	/>
 
-	<Card class="glass-frosted border-border shadow-soft-lg w-full max-w-md border">
-		{@render children()}
-	</Card>
+	<main id="main-content" class="w-full max-w-md">
+		<Card class="glass-frosted border-border shadow-soft-lg w-full border">
+			{@render children()}
+		</Card>
+	</main>
 </div>

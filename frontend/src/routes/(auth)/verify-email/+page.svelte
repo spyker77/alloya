@@ -16,6 +16,7 @@
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { getErrorMessage } from '$lib/utils';
 	import { auth } from '$lib/stores/auth.svelte';
+	import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
 
 	let email = $state('');
 	let verified = $state(false);
@@ -37,6 +38,7 @@
 			if (!token) return;
 			await apiVerifyEmail({ body: { token }, throwOnError: true });
 			verified = true;
+			reachGoal(MetrikaGoal.EmailVerified);
 			if (auth.state.isAuthenticated) await auth.refreshUser();
 		},
 		{ onError: (err) => getErrorMessage(err, m.errors_generic()) }
@@ -73,14 +75,14 @@
 
 	{#if verified}
 		<div role="status" class="contents">
-			<CardTitle class="text-foreground/90 text-xl font-semibold">{m.auth_verifyemail_done()}</CardTitle>
+			<CardTitle level={1} class="text-foreground/90 text-xl font-semibold">{m.auth_verifyemail_done()}</CardTitle>
 			<CardDescription class="text-muted-foreground">{m.auth_verifyemail_done_desc()}</CardDescription>
 		</div>
 	{:else if linkUnavailable}
-		<CardTitle class="text-foreground/90 text-xl font-semibold">{m.auth_verifyemail_invalid()}</CardTitle>
+		<CardTitle level={1} class="text-foreground/90 text-xl font-semibold">{m.auth_verifyemail_invalid()}</CardTitle>
 		<CardDescription class="text-muted-foreground">{m.auth_verifyemail_invalid_desc()}</CardDescription>
 	{:else}
-		<CardTitle class="text-foreground/90 text-xl font-semibold">{m.auth_verifyemail()}</CardTitle>
+		<CardTitle level={1} class="text-foreground/90 text-xl font-semibold">{m.auth_verifyemail()}</CardTitle>
 		<CardDescription class="text-muted-foreground">
 			{isLoading ? m.auth_verifyemail_loading() : m.auth_verifyemail_subtitle({ email })}
 		</CardDescription>

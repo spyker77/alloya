@@ -2,7 +2,12 @@ from uuid import uuid4
 
 from sqlalchemy import delete, select
 
-from src.enums.notification import NotificationChannelKindEnum, NotificationChannelStatusEnum, NotificationEventEnum
+from src.enums.notification import (
+    NotificationChannelKindEnum,
+    NotificationChannelStatusEnum,
+    NotificationEnrollmentEnum,
+    NotificationEventEnum,
+)
 from src.models.user_notification_channel import UserNotificationChannel
 from src.notifications.base import ChannelSpec, NotificationDeliveryError, NotificationPayload
 from src.notifications.dispatcher import deliver_to_channels, resolve_active_channels
@@ -45,7 +50,7 @@ def _register_fake_channel(kind: NotificationChannelKindEnum, sender) -> Channel
         kind=kind,
         name_i18n_key=f"notifications_channel_{kind.value}_name",
         description_i18n_key=f"notifications_channel_{kind.value}_description",
-        requires_enrollment=False,
+        enrollment=NotificationEnrollmentEnum.NONE,
         sender=sender,
     )
     CHANNELS[kind] = spec

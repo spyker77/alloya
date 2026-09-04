@@ -12,7 +12,7 @@ function readFreshTouch(): StoredAttribution | null {
 	const stored: StoredAttribution = JSON.parse(raw);
 	const capturedAt = Date.parse(stored.captured_at ?? '');
 	if (!capturedAt || Date.now() - capturedAt > FIRST_TOUCH_TTL_MS) {
-		localStorage.removeItem(STORAGE_KEY); // expired — the next ad click becomes a new first touch
+		localStorage.removeItem(STORAGE_KEY);
 		return null;
 	}
 	return stored;
@@ -31,11 +31,10 @@ export function captureFirstTouch(url: URL): void {
 	if (typeof window === 'undefined') return;
 	try {
 		const params = adParams(url);
-		if (!params) return; // organic visit — nothing to attribute
+		if (!params) return;
 		const existing = readFreshTouch();
 		const touch = existing
 			? {
-					// first touch held; the new click becomes/replaces the last touch
 					...existing,
 					...Object.fromEntries(Object.entries(params).map(([k, v]) => [`last_${k}`, v])),
 					last_landing_page: url.pathname,
@@ -48,13 +47,10 @@ export function captureFirstTouch(url: URL): void {
 					captured_at: new Date().toISOString()
 				};
 		localStorage.setItem(STORAGE_KEY, JSON.stringify(touch));
-	} catch {
-		// Storage unavailable (private mode, quota) — attribution is best-effort, never break the page.
-	}
+	} catch {}
 }
 
 function ymClientId(): string | undefined {
-	// _ym_uid is set by the Metrica script when it isn't blocked — the recommended offline-conversion key.
 	const match = document.cookie.match(/(?:^|; )_ym_uid=([^;]+)/);
 	return match ? decodeURIComponent(match[1]).slice(0, 32) : undefined;
 }
@@ -63,7 +59,7 @@ export function getRegistrationAttribution(): WorkspaceAttribution | null {
 	if (typeof window === 'undefined') return null;
 	try {
 		const base: StoredAttribution = readFreshTouch() ?? {};
-		const clientId = ymClientId(); // read at registration time — the freshest ClientID
+		const clientId = ymClientId();
 		if (clientId) base.ym_client_id = clientId;
 		return Object.keys(base).length > 0 ? (base as WorkspaceAttribution) : null;
 	} catch {
@@ -74,7 +70,5 @@ export function getRegistrationAttribution(): WorkspaceAttribution | null {
 export function clearAttribution(): void {
 	try {
 		localStorage.removeItem(STORAGE_KEY);
-	} catch {
-		// ignore
-	}
+	} catch {}
 }

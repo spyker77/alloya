@@ -23,7 +23,7 @@
 	import { SearchSelect } from '$lib/components/ui/search-select';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Check, RefreshCw, Radio } from 'lucide-svelte';
-	import { formatRuPhone, minorToMajor } from './helpers';
+	import { formatRuPhone, formatMinorAsMajor } from './helpers';
 
 	interface Props {
 		open: boolean;
@@ -61,7 +61,7 @@
 	let isLoadingRegions = $state(false);
 	let isLoadingNumbers = $state(false);
 	let isSubmitting = $state(false);
-	let numbersSeq = 0; // latest-request-wins guard so an old tier/region's pool can't replace a newer one
+	let numbersSeq = 0;
 
 	let tierCode = $state('REGULAR');
 	let regionId = $state('');
@@ -86,7 +86,6 @@
 
 	const insufficientBalance = $derived(selected !== null && balanceMinor !== null && totalDue > balanceMinor);
 
-	// Reset on every closed → open transition (no stale form on re-open); matches ByocSipDialog.
 	let wasOpen = $state(false);
 	$effect(() => {
 		if (open && !wasOpen) {
@@ -143,7 +142,7 @@
 			const runway = await balanceRunway({ throwOnError: true });
 			balanceMinor = runway.balance_minor;
 		} catch {
-			balanceMinor = null; // unknown balance → don't block; the backend 402 is the backstop
+			balanceMinor = null;
 		}
 	}
 
@@ -314,7 +313,7 @@
 									<span class="truncate font-mono text-sm">{formatRuPhone(n.phone_number)}</span>
 								</span>
 								<span class="text-muted-foreground shrink-0 text-xs tabular-nums">
-									{m.settings_phonerental_costvalue({ monthly: minorToMajor(n.monthly_fee_minor) })}
+									{m.settings_phonerental_costvalue({ monthly: formatMinorAsMajor(n.monthly_fee_minor) })}
 								</span>
 							</button>
 						{/each}
@@ -352,7 +351,7 @@
 					<div class="flex justify-between">
 						<span class="text-muted-foreground">{m.settings_phonerental_costlabel()}</span>
 						<span class="font-medium">
-							{m.settings_phonerental_costvalue({ monthly: minorToMajor(monthlyFee) })}
+							{m.settings_phonerental_costvalue({ monthly: formatMinorAsMajor(monthlyFee) })}
 						</span>
 					</div>
 					{#if setupFee > 0}
@@ -372,8 +371,8 @@
 				{#if insufficientBalance}
 					<Alert variant="warning">
 						{m.settings_phonerental_insufficient({
-							balance: minorToMajor(balanceMinor ?? 0),
-							total: minorToMajor(totalDue)
+							balance: formatMinorAsMajor(balanceMinor ?? 0),
+							total: formatMinorAsMajor(totalDue)
 						})}
 						<a
 							href="/dashboard/settings?tab=billing"
@@ -407,7 +406,7 @@
 					{#if isSubmitting}
 						{m.settings_phonerental_renting()}
 					{:else if selected}
-						{m.settings_phonerental_confirm({ amount: minorToMajor(totalDue) })}
+						{m.settings_phonerental_confirm({ amount: formatMinorAsMajor(totalDue) })}
 					{:else}
 						{m.settings_phonerental_confirm_short()}
 					{/if}

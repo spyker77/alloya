@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as mShared from '$lib/i18n/messages-shared';
+	import { DEFAULT_PAGE_SIZE, buildListUrl } from '$lib/utils/paginate';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
@@ -36,6 +37,7 @@
 	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
 	import { FilterBar } from '$lib/components/ui/filter-bar';
 	import {
+		applySortDirection,
 		formatCostMinor,
 		formatDate,
 		getErrorMessage,
@@ -62,7 +64,6 @@
 	let { data } = $props();
 
 	let assistants: Assistant[] = $state([]);
-	// Hide optimistically-removed assistants from the leaderboard highlights too, not just the list.
 	let leaderboard = $derived.by(() => {
 		const lb = data.leaderboard;
 		if (!lb) return lb;
@@ -83,32 +84,25 @@
 		assistantsAnalytics = data.assistantsAnalytics;
 	});
 
-	// AbortController for cancelling in-flight requests to prevent race conditions
-
-	// Build a lookup map from assistant_id -> analytics item
 	const analyticsMap = $derived(
 		new Map<string, AnalyticsAssistantItem>((assistantsAnalytics?.items ?? []).map((item) => [item.assistant_id, item]))
 	);
 
-	// Helper to get analytics for an assistant
 	function getStats(assistantId: string): AnalyticsAssistantItem | undefined {
 		return analyticsMap.get(assistantId);
 	}
 
 	const assistantById = $derived(new Map(assistants.map((a) => [a.id, a])));
 
-	// Pagination state
-	let pageSize = $state(20);
+	let pageSize = $state(DEFAULT_PAGE_SIZE);
 	let hasAssistants = $state(false);
 	$effect.pre(() => {
 		if (data.totalAssistants > 0) hasAssistants = true;
 	});
 
-	// Filter state — initialized from URL params
 	let searchQuery = $state(page.url.searchParams.get('search') ?? '');
 	let voiceFilter = $state<string>(page.url.searchParams.get('voice') ?? 'all');
 
-	// Sorting state (client-side sort on current page)
 	type SortColumn = 'name' | 'voice' | 'calls' | 'cost' | 'created';
 	let sortColumn = $state<SortColumn>('created');
 	let sortDirection = $state<SortDirection>('desc');
@@ -119,7 +113,6 @@
 		sortDirection = result.direction;
 	}
 
-	// Sorted assistants (client-side sort on server-filtered page)
 	const sortedAssistants = $derived.by(() => {
 		const assistantsArr = (assistants ?? []).filter((a) => !removedAssistantIds.has(a.id));
 		if (!sortColumn) return assistantsArr;
@@ -145,16 +138,11 @@
 					break;
 			}
 
-			return sortDirection === 'desc' ? -comparison : comparison;
+			return applySortDirection(comparison, sortDirection);
 		});
 	});
 
-	// Computed pagination values
-
-	// Check if any filter is active
 	const hasActiveFilters = $derived(searchQuery !== '' || voiceFilter !== 'all');
-
-	// Debounced server-side filter fetch
 
 	function buildFilterParams() {
 		return {
@@ -164,14 +152,7 @@
 	}
 
 	function updateUrl(targetPage: number) {
-		const url = new URL(page.url);
-		if (searchQuery) url.searchParams.set('search', searchQuery);
-		else url.searchParams.delete('search');
-		if (voiceFilter !== 'all') url.searchParams.set('voice', voiceFilter);
-		else url.searchParams.delete('voice');
-		url.searchParams.set('page', String(targetPage));
-		url.searchParams.set('page_size', String(pageSize));
-		return url.toString();
+		return buildListUrl(page.url, buildFilterParams(), targetPage, pageSize);
 	}
 
 	const list = createFilteredList({
@@ -179,7 +160,6 @@
 		serverTotal: () => data.totalAssistants,
 		serverPage: () => data.currentPage,
 		load: async (targetPage, signal) => {
-			// Shallow URL sync — avoid re-running the page load (which refetches everything and flashes the page).
 			replaceState(updateUrl(targetPage), {});
 
 			const [response, analytics] = await Promise.all([
@@ -193,7 +173,6 @@
 			if (signal.aborted) return undefined;
 			assistants = response.items;
 			assistantsAnalytics = analytics;
-			// Drop optimistic removals only once both the list and the leaderboard no longer reference them.
 			for (const rid of removedAssistantIds) {
 				const inLeaderboard = [
 					data.leaderboard?.top_performer,
@@ -259,9 +238,7 @@
 	{/snippet}
 
 	{#if hasAssistants}
-		<!-- Performance Stats -->
 		<div class="grid gap-4 @xl:grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-5">
-			<!-- Top Performer -->
 			<StatCard title={m.assistants_leaderboard_topperformer()} icon={Trophy}>
 				{#snippet value()}
 					{#if leaderboard?.top_performer}
@@ -279,7 +256,6 @@
 				{/snippet}
 			</StatCard>
 
-			<!-- Fastest Resolver -->
 			<StatCard title={m.assistants_leaderboard_fastestresolver()} icon={Clock}>
 				{#snippet value()}
 					{#if leaderboard?.fastest_resolver}
@@ -297,7 +273,6 @@
 				{/snippet}
 			</StatCard>
 
-			<!-- Most Cost-Effective -->
 			<StatCard title={m.assistants_leaderboard_mostcosteffective()} icon={CreditCard}>
 				{#snippet value()}
 					{#if leaderboard?.most_cost_effective}
@@ -315,7 +290,6 @@
 				{/snippet}
 			</StatCard>
 
-			<!-- Most Active -->
 			<StatCard title={m.assistants_leaderboard_busiest()} icon={Activity}>
 				{#snippet value()}
 					{#if leaderboard?.busiest}
@@ -336,7 +310,6 @@
 				{/snippet}
 			</StatCard>
 
-			<!-- Needs Attention -->
 			<StatCard title={m.assistants_leaderboard_needsattention()} icon={TriangleAlert}>
 				{#snippet value()}
 					{#if leaderboard?.needs_attention}
@@ -357,7 +330,6 @@
 	{/if}
 
 	{#if hasAssistants}
-		<!-- Filters -->
 		<FilterBar
 			bind:searchValue={searchQuery}
 			searchPlaceholder={m.assistants_filters_searchplaceholder()}
@@ -384,7 +356,6 @@
 
 	{#if !hasAssistants}
 		<EmptyState icon={User} title={m.assistants_noassistants()} description={m.assistants_noassistantsdescription()}>
-			<!-- Feature highlights -->
 			<div class="mx-auto mt-6 grid max-w-sm gap-3 text-left">
 				<div class="bg-muted/50 flex items-start gap-3 rounded-xl p-3">
 					<div class="bg-primary/10 text-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
@@ -414,8 +385,6 @@
 					</div>
 				</div>
 			</div>
-			<!-- Header always shows "{m.assistants_newassistant()}" — the empty
-			     state intentionally omits a duplicate CTA. -->
 		</EmptyState>
 	{:else}
 		<div class="relative">
@@ -428,7 +397,6 @@
 				{#if sortedAssistants.length === 0}
 					<NoResults onClear={clearFilters} />
 				{:else}
-					<!-- Mobile card view -->
 					<div class="md:hidden">
 						<MobileSortSelector
 							options={[
@@ -484,7 +452,6 @@
 						</div>
 					</div>
 
-					<!-- Desktop table view -->
 					<Card class="hidden md:block">
 						<div class="overflow-x-auto">
 							<Table>

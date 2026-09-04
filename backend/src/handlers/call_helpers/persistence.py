@@ -5,8 +5,6 @@ from src.enums.telephony import CALL_TERMINAL_STATUSES
 from src.infrastructure.db import db_context
 from src.models.call import Call
 
-# Columns Postgres generates or SQLAlchemy manages — never write these back from the in-memory object.
-# search_vector is a GENERATED column: emitting it crashes the call (asyncpg GeneratedAlwaysError).
 CALL_MANAGED_COLUMNS = frozenset({"id", "search_vector", "created_at", "updated_at"})
 CALL_TERMINAL_COLUMNS = frozenset({"status", "end_call_reason", "ended_at"})
 CALL_PERSIST_COLUMNS: tuple[str, ...] = tuple(

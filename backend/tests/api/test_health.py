@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from src.config import CONFIG
+from src.handlers.drain_token import DRAIN_TOKEN_HEADER
 from src.main import app
 from src.services.health import HealthService
 
@@ -93,3 +94,35 @@ async def test_health_shutdown_short_circuits_dep_checks(root_test_client, healt
             app.state.shutdown_event = original
         else:
             del app.state.shutdown_event
+
+
+async def test_drain_is_invisible_without_the_pod_drain_token(root_test_client, monkeypatch):
+    manager = MagicMock(graceful_shutdown=AsyncMock())
+    monkeypatch.setattr(app.state, "shutdown_manager", manager, raising=False)
+    monkeypatch.setattr(app.state, "drain_token", "pod-token", raising=False)
+
+    bare = await root_test_client.get("/health/drain")
+    wrong = await root_test_client.get("/health/drain", headers={DRAIN_TOKEN_HEADER: "pod-tokenx"})
+
+    assert (bare.status_code, wrong.status_code) == (404, 404)
+    manager.graceful_shutdown.assert_not_awaited()
+
+
+async def test_drain_with_the_pod_token_starts_the_graceful_shutdown(root_test_client, monkeypatch):
+    manager = MagicMock(graceful_shutdown=AsyncMock())
+    monkeypatch.setattr(app.state, "shutdown_manager", manager, raising=False)
+    monkeypatch.setattr(app.state, "drain_token", "pod-token", raising=False)
+
+    response = await root_test_client.get("/health/drain", headers={DRAIN_TOKEN_HEADER: "pod-token"})
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "drained"}
+    manager.graceful_shutdown.assert_awaited_once()
+
+
+async def test_drain_stays_closed_when_no_token_was_issued(root_test_client, monkeypatch):
+    monkeypatch.delattr(app.state, "drain_token", raising=False)
+
+    response = await root_test_client.get("/health/drain", headers={DRAIN_TOKEN_HEADER: ""})
+
+    assert response.status_code == 404

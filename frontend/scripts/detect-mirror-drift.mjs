@@ -1,6 +1,3 @@
-#!/usr/bin/env node
-// Tables the frontend re-declares from backend source. Each pair below carries a "keep in sync" comment
-// and nothing enforced it — a backend edit shipped a silently stale UI. Parsing beats trusting the comment.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -125,7 +122,7 @@ const MIRRORS = [
 	},
 	{
 		name: 'knowledge per-file size cap',
-		backend: () => one(py('src/services/knowledge.py'), /MAX_FILE_SIZE = ([\d *]+?)\s*#/, 'MAX_FILE_SIZE').trim(),
+		backend: () => one(py('src/services/knowledge.py'), /MAX_FILE_SIZE = ([\d *]+)/, 'MAX_FILE_SIZE').trim(),
 		frontend: () => one(ts('src/lib/constants.ts'), /KNOWLEDGE_MAX_FILE_SIZE = ([\d *]+?);/, 'MAX_FILE_SIZE').trim()
 	},
 	{
@@ -140,7 +137,7 @@ const MIRRORS = [
 	},
 	{
 		name: 'avatar upload size cap',
-		backend: () => one(py('src/services/assistant.py'), /MAX_AVATAR_SIZE = ([\d *]+?)\s*#/, 'MAX_AVATAR_SIZE').trim(),
+		backend: () => one(py('src/services/assistant.py'), /MAX_AVATAR_SIZE = ([\d *]+)/, 'MAX_AVATAR_SIZE').trim(),
 		frontend: () =>
 			one(ts('src/lib/components/ui/avatar/helpers.ts'), /AVATAR_MAX_BYTES = ([\d *]+?);/, 'AVATAR_MAX_BYTES').trim()
 	},
@@ -168,6 +165,29 @@ const MIRRORS = [
 			)
 	},
 	{
+		name: 'drain token path and header (backend ↔ both preStop hooks)',
+		backend: () => {
+			const src = py('src/handlers/drain_token.py');
+			return {
+				path: one(src, /DRAIN_TOKEN_PATH = Path\("([^"]+)"\)/, 'DRAIN_TOKEN_PATH'),
+				header: one(src, /DRAIN_TOKEN_HEADER = "([^"]+)"/, 'DRAIN_TOKEN_HEADER')
+			};
+		},
+		frontend: () => {
+			const helm = (rel) => readFileSync(join(repoRoot, 'helm', rel), 'utf8');
+			const hooks = [helm('templates/backend/deployment.yaml'), helm('templates/livekit/dispatcher.yaml')];
+			const shared = (re, label) => {
+				const values = hooks.map((h) => one(h, re, label));
+				if (values[0] !== values[1]) throw new Error(`${label} differs between the two preStop hooks`);
+				return values[0];
+			};
+			return {
+				path: shared(/open\('([^']+)'\)\.read\(\)/, 'preStop token path'),
+				header: shared(/headers=\{'([^']+)': token\}/, 'preStop token header')
+			};
+		}
+	},
+	{
 		// The dispatcher's drain must force-stop BEFORE the preStop hook times out, which must fit inside the
 		// pod's grace period — and all three hang off MAX_CALL_LENGTH. Bumping the limit without re-deriving
 		// the helm numbers re-creates SIGKILLed mid-call drains with every gate green.
@@ -190,7 +210,7 @@ const MIRRORS = [
 			const helm = (rel) => readFileSync(join(repoRoot, 'helm', rel), 'utf8');
 			return {
 				preStop: Number(
-					one(helm('templates/livekit/dispatcher.yaml'), /health\/drain', timeout=(\d+)/, 'preStop timeout')
+					one(helm('templates/livekit/dispatcher.yaml'), /health\/drain'[^\n]*?timeout=(\d+)/, 'preStop timeout')
 				),
 				grace: Number(
 					one(

@@ -1,0 +1,54 @@
+import asyncio
+import base64
+import time
+
+import orjson
+import pytest
+from tests.e2e.seed import seed_web_kb_caller
+
+pytestmark = [pytest.mark.e2e, pytest.mark.kbrace]
+
+RATE = 24000
+FRAME_MS = 20
+FRAME_BYTES = RATE * FRAME_MS // 1000 * 2
+SILENCE_FRAME = base64.b64encode(b"\x00" * FRAME_BYTES).decode()
+ANSWER_WITHIN_SECONDS = 2.0
+LISTEN_SECONDS = 12.0
+
+
+async def test_a_narrated_search_is_answered_from_the_knowledge_base_before_the_dead_air_budget(web_call):
+    events: list[tuple[float, str, dict]] = []
+    answered = asyncio.Event()
+    async with web_call(seed_web_kb_caller) as (_workspace_id, ws):
+
+        async def pump() -> None:
+            async for raw in ws:
+                message = orjson.loads(raw)
+                kind = message.get("type")
+                if kind == "audio":
+                    events.append((time.monotonic(), "injected" if message.get("injected") else "native", message))
+                elif kind == "transcript":
+                    events.append((time.monotonic(), f"said_by_{message.get('speaker')}", message))
+                if kind == "transcript" and any(k == "injected" for _, k, _ in events):
+                    answered.set()
+
+        reader = asyncio.create_task(pump())
+        try:
+            deadline = time.monotonic() + LISTEN_SECONDS
+            while not answered.is_set() and time.monotonic() < deadline:
+                await ws.send(orjson.dumps({"type": "audio", "audio": SILENCE_FRAME}).decode())
+                await asyncio.sleep(FRAME_MS / 1000)
+            await asyncio.sleep(0.5)
+        finally:
+            reader.cancel()
+
+    kinds = [k for _, k, _ in events]
+    assert "said_by_user" in kinds
+    asked_at = next(t for t, k, _ in events if k == "said_by_user")
+    injected = [t for t, k, _ in events if k == "injected" and t >= asked_at]
+    native_before_answer = [t for t, k, _ in events if k == "native" and asked_at <= t < (injected or [asked_at])[0]]
+    assert injected
+    assert injected[0] - asked_at < ANSWER_WITHIN_SECONDS
+    assert native_before_answer == []
+    spoken = [m.get("text", "") for t, k, m in events if k == "said_by_assistant" and t >= asked_at]
+    assert [text for text in spoken if "4000" in text]

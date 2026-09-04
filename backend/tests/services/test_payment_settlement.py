@@ -1,4 +1,5 @@
 from datetime import timedelta
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy import select
@@ -9,12 +10,14 @@ from src.enums.billing import (
     PaymentStatusEnum,
     SubscriptionStatusEnum,
 )
+from src.enums.notification import NotificationEventEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.payments.base import WebhookEvent, WebhookEventType
 from src.infrastructure.payments.bepaid import BePaidProvider
 from src.infrastructure.payments.cloudpayments import CloudPaymentsProvider
 from src.models.billing import PaymentRefund, Subscription
 from src.services.payment import PaymentService
+from src.taskiq.tasks.notification import dispatch_notification_task
 from src.utils.time_utils import utcnow
 
 
@@ -156,6 +159,43 @@ async def test_webhook_payment_failed_marks_past_due(db_session, create_payment,
     assert payment.status == PaymentStatusEnum.FAILED
     refreshed = await service.get_subscription(sub.workspace_id)
     assert refreshed.status == SubscriptionStatusEnum.PAST_DUE
+
+
+async def test_webhook_payment_failed_tells_the_customer_once(db_session, create_payment, create_subscription):
+    service = PaymentService(db_session)
+    sub = await create_subscription(current_period_end=utcnow() - timedelta(days=2))
+    first = await create_payment(provider_transaction_id="txn-notice-1", plan_id=sub.plan_id, subscription_id=sub.id)
+    second = await create_payment(provider_transaction_id="txn-notice-2", plan_id=sub.plan_id, subscription_id=sub.id)
+
+    with patch.object(dispatch_notification_task, "kiq", new_callable=AsyncMock) as kiq:
+        await service.process_payment_webhook(
+            WebhookEvent(
+                event_type="payment.failed",
+                provider_transaction_id="txn-notice-1",
+                amount=990_000,
+                currency="RUB",
+            ),
+            PaymentProviderEnum.CLOUDPAYMENTS,
+        )
+        notices = [c for c in kiq.await_args_list if c.kwargs["event"] == NotificationEventEnum.BILLING_PAST_DUE.value]
+
+    assert first.status == PaymentStatusEnum.FAILED
+    assert len(notices) == 1
+
+    with patch.object(dispatch_notification_task, "kiq", new_callable=AsyncMock) as kiq:
+        await service.process_payment_webhook(
+            WebhookEvent(
+                event_type="payment.failed",
+                provider_transaction_id="txn-notice-2",
+                amount=990_000,
+                currency="RUB",
+            ),
+            PaymentProviderEnum.CLOUDPAYMENTS,
+        )
+        repeats = [c for c in kiq.await_args_list if c.kwargs["event"] == NotificationEventEnum.BILLING_PAST_DUE.value]
+
+    assert second.status == PaymentStatusEnum.FAILED
+    assert repeats == []
 
 
 async def test_webhook_topup_failure_does_not_suspend_subscription(db_session, create_payment, create_subscription):

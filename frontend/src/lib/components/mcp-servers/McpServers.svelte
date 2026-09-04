@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as mShared from '$lib/i18n/messages-shared';
+	import { McpAuthType, McpTransport } from '$lib/constants';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import {
@@ -31,7 +32,7 @@
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { Alert } from '$lib/components/ui/alert';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
-	import { getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
+	import { applySortDirection, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { LoadError } from '$lib/components/ui/load-error';
 	import { Server, Pencil, Trash2 } from 'lucide-svelte';
@@ -74,7 +75,7 @@
 					comparison = a.transport.localeCompare(b.transport);
 					break;
 			}
-			return serverSortDirection === 'asc' ? comparison : -comparison;
+			return applySortDirection(comparison, serverSortDirection);
 		});
 	});
 
@@ -83,12 +84,8 @@
 			const response = await listMcpConnections({ throwOnError: true });
 			connections = response.items;
 		},
-		{ immediate: untrack(() => initialConnections === undefined), onError: () => m.mcpservers_loaderror() }
+		{ immediate: untrack(() => initialConnections === undefined), onError: () => m.mcpservers_loaderror(), toast: true }
 	);
-
-	$effect(() => {
-		if (connectionsLoad.error) toast.error(connectionsLoad.error);
-	});
 
 	const transportOptions = $derived([
 		{ value: 'streamable_http', label: m.mcpservers_transport_streamable_http() },
@@ -96,7 +93,7 @@
 	]);
 
 	function transportLabel(t: McpTransportEnum): string {
-		return t === 'sse' ? m.mcpservers_transport_sse() : m.mcpservers_transport_streamable_http();
+		return t === McpTransport.SSE ? m.mcpservers_transport_sse() : m.mcpservers_transport_streamable_http();
 	}
 
 	const authOptions = $derived([
@@ -120,7 +117,9 @@
 		filledHeaderRows.length > 0 && headerRows.every((r) => (r.name.trim() ? r.value.trim() : !r.value.trim()))
 	);
 	let credentialReady = $derived(
-		editingConnection !== null || authType === 'none' || (authType === 'bearer' ? !!bearerToken : headerRowsValid)
+		editingConnection !== null ||
+			authType === McpAuthType.NONE ||
+			(authType === McpAuthType.BEARER ? !!bearerToken : headerRowsValid)
 	);
 
 	function openEditDialog(connection: McpConnection) {
@@ -167,9 +166,9 @@
 	const addAction = createResource(
 		async () => {
 			const credentials = {
-				bearer_token: authType === 'bearer' && bearerToken ? bearerToken : null,
+				bearer_token: authType === McpAuthType.BEARER && bearerToken ? bearerToken : null,
 				headers:
-					authType === 'custom_headers' && filledHeaderRows.length > 0
+					authType === McpAuthType.CUSTOM_HEADERS && filledHeaderRows.length > 0
 						? Object.fromEntries(filledHeaderRows.map((r) => [r.name.trim(), r.value.trim()]))
 						: null
 			};
@@ -198,9 +197,9 @@
 					server_url: serverUrl.trim(),
 					transport,
 					auth_type: authType,
-					bearer_token: authType === 'bearer' ? bearerToken : null,
+					bearer_token: authType === McpAuthType.BEARER ? bearerToken : null,
 					headers:
-						authType === 'custom_headers'
+						authType === McpAuthType.CUSTOM_HEADERS
 							? Object.fromEntries(filledHeaderRows.map((r) => [r.name.trim(), r.value.trim()]))
 							: null
 				},
@@ -233,12 +232,8 @@
 			deleteDialogOpen = false;
 			deleteTarget = null;
 		},
-		{ onError: (err) => getErrorMessage(err, m.mcpservers_deleteerror()) }
+		{ onError: (err) => getErrorMessage(err, m.mcpservers_deleteerror()), toast: true }
 	);
-
-	$effect(() => {
-		if (deleteAction.error) toast.error(deleteAction.error);
-	});
 </script>
 
 <Card>
@@ -316,7 +311,6 @@
 	{/if}
 </Card>
 
-<!-- Add MCP server dialog -->
 <Dialog
 	bind:open={() => addDialogOpen, setDialogOpen}
 	title={editingConnection ? m.mcpservers_edittitle() : m.mcpservers_add()}
@@ -386,7 +380,7 @@
 			{/snippet}
 		</Field>
 
-		{#if authType === 'bearer'}
+		{#if authType === McpAuthType.BEARER}
 			<Field
 				label={m.mcpservers_token()}
 				required={editingConnection === null}
@@ -404,7 +398,7 @@
 					/>
 				{/snippet}
 			</Field>
-		{:else if authType === 'custom_headers'}
+		{:else if authType === McpAuthType.CUSTOM_HEADERS}
 			<fieldset class="space-y-2">
 				<legend class="text-sm font-medium">{m.mcpservers_headers()}</legend>
 				<p class="text-muted-foreground text-sm">{m.mcpservers_headershelp()}</p>
@@ -466,7 +460,6 @@
 	</form>
 </Dialog>
 
-<!-- Delete confirm -->
 <ConfirmDialog
 	bind:open={deleteDialogOpen}
 	title={m.mcpservers_confirmdelete()}

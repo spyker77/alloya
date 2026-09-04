@@ -1,5 +1,4 @@
 <script lang="ts">
-	// `name` must stay in sync with backend BotTrapFields.fax_number.
 	interface Props {
 		id: string;
 		value: string;

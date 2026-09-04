@@ -25,19 +25,16 @@ from src.infrastructure.payments.factory import create_wire_provider
 from src.models.balance_entry import BalanceEntry
 from src.models.billing import BillingPlan, LegalEntityProfile, Payment, PaymentRefund, Subscription
 from src.models.phone_number import PhoneNumber
-from src.services.billing import is_paid_through, is_renewal_due, on_payment_credited
+from src.services.billing import advance_dunning, is_renewal_due, on_payment_credited
+from src.services.billing_notifications import notify_dunning_started
 from src.services.invoice import InvoiceService
 from src.services.ledger import apply_balance_delta
 from src.services.phone_number import PhoneNumberService, publish_phone_statuses
 from src.services.renewal_settlement import refund_reserved_credit, settle_renewal_payment
 from src.services.subscription_cancel import cancel_subscription
 from src.services.subscription_period import grant_period
-from src.services.subscription_state import (
-    clear_entitlement_hold,
-    schedule_dunning_retry,
-    schedule_wire_invoice_retry,
-    transition,
-)
+from src.services.subscription_state import transition
+from src.services.workspace import get_workspace_owner
 from src.utils.billing_dates import next_billing_date
 from src.utils.time_utils import utcnow
 
@@ -82,7 +79,7 @@ class SettlementMixin:
 
     async def _apply_refund(self, payment: Payment, refunded_amount: int, refund_id: str | None) -> Payment:
         new_total = min(payment.amount, payment.refunded_amount + refunded_amount)
-        newly_refunded = new_total - payment.refunded_amount  # 0 once the cap is hit → replay-safe
+        newly_refunded = new_total - payment.refunded_amount
         if newly_refunded > 0 and refund_id is not None:
             recorded = await self.db.execute(
                 pg_insert(PaymentRefund)
@@ -215,7 +212,6 @@ class SettlementMixin:
         elif event.event_type == WebhookEventType.REFUND:
             await self._handle_refund(event)
         else:
-            # Unrecognized events are acknowledged but not processed.
             logger.warning(
                 f"Webhook event not auto-processed — manual review needed: "
                 f"type={event.event_type}, provider={payment_provider.value}, txn={event.provider_transaction_id}"
@@ -436,7 +432,8 @@ class SettlementMixin:
 
         if payment_provider in WIRE_PROVIDERS:
             profile_result = await lock_rows(
-                self.db, select(LegalEntityProfile).where(LegalEntityProfile.workspace_id == payment.workspace_id)
+                self.db,
+                select(LegalEntityProfile).where(LegalEntityProfile.workspace_id == payment.workspace_id),
             )
             profile = profile_result.scalar_one_or_none()
             if profile is not None:
@@ -460,6 +457,8 @@ class SettlementMixin:
             )
             return
 
+        released: list[PhoneNumber] = []
+        dunned_owner: UUID | None = None
         payment.status = PaymentStatusEnum.FAILED
         error = event.metadata.get("error")
         if error:
@@ -468,7 +467,6 @@ class SettlementMixin:
             payment.provider_data = merged
         await refund_reserved_credit(self.db, payment)
 
-        # Only a failed SUBSCRIPTION charge suspends the subscription; a failed top-up / auto-reload must not.
         if payment.plan_id is not None:
             result = await lock_rows(
                 self.db,
@@ -485,18 +483,18 @@ class SettlementMixin:
                 and is_renewal_due(subscription, utcnow())
             )
             if renews_this_subscription:
-                clear_entitlement_hold(subscription)
-                if not is_paid_through(subscription):
-                    transition(subscription, SubscriptionStatusEnum.PAST_DUE, "renewal payment failed")
-                schedule_retry = (
-                    schedule_wire_invoice_retry
-                    if payment.payment_provider in WIRE_PROVIDERS
-                    else schedule_dunning_retry
-                )
-                if schedule_retry(subscription):
+                step = advance_dunning(subscription, payment.payment_provider, "renewal payment failed")
+                if step.owes_a_notice:
+                    owner = await get_workspace_owner(self.db, subscription.workspace_id)
+                    dunned_owner = owner.id if owner else None
+                if step.retry_scheduled:
                     logger.warning(f"Subscription {subscription.id} marked as past_due")
                 else:
-                    await cancel_subscription(self.db, subscription, "renewal exhausted retries: payment failed")
+                    released = await cancel_subscription(
+                        self.db,
+                        subscription,
+                        "renewal exhausted retries: payment failed",
+                    )
             elif subscription is not None:
                 logger.info(
                     f"Plan payment {payment.id} failed but subscription {subscription.id} is paid through "
@@ -504,12 +502,16 @@ class SettlementMixin:
                 )
 
         await self.db.commit()
+        if released:
+            await publish_phone_statuses(payment.workspace_id, released)
+        if dunned_owner is not None:
+            await notify_dunning_started(dunned_owner, payment.payment_provider)
 
     async def _find_payment_by_event(self, event: WebhookEvent) -> Payment | None:
-        # Locks the payment row (TOCTOU defense).
         if event.provider_transaction_id:
             result = await lock_rows(
-                self.db, select(Payment).where(Payment.provider_transaction_id == event.provider_transaction_id)
+                self.db,
+                select(Payment).where(Payment.provider_transaction_id == event.provider_transaction_id),
             )
             payment = result.scalar_one_or_none()
             if payment:

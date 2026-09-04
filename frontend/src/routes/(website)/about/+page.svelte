@@ -20,9 +20,6 @@
 
 <PageHero title={m.website_about_hero_title()} subtitle={m.website_about_hero_subtitle()} />
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     MISSION
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <Section pad="bottom">
 	<div class="website-container">
 		<div class="glass shadow-soft-lg mx-auto max-w-3xl rounded-3xl p-8 sm:p-12">
@@ -33,9 +30,6 @@
 	</div>
 </Section>
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     VALUES
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <Section>
 	<div class="website-container">
 		<SectionHeading>
@@ -56,9 +50,6 @@
 	</div>
 </Section>
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     FOUNDERS
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <Section>
 	<div class="website-container">
 		<SectionHeading>
@@ -86,9 +77,6 @@
 	</div>
 </Section>
 
-<!-- ═══════════════════════════════════════════════════════════════════════════
-     LOCATION
-     ═══════════════════════════════════════════════════════════════════════════ -->
 <Section>
 	<div class="website-container">
 		<div

@@ -109,7 +109,18 @@ class WorkspaceService:
             )
         )
 
-    async def _provision_trial_subscription(self, workspace_id: UUID) -> None:
+    async def has_created_a_workspace_before(self, user_id: UUID) -> bool:
+        result = await self.db.execute(
+            select(WorkspaceMembershipEvent.id)
+            .where(
+                WorkspaceMembershipEvent.event_type == WorkspaceMembershipEventTypeEnum.WORKSPACE_CREATED,
+                WorkspaceMembershipEvent.actor_user_id == user_id,
+            )
+            .limit(1)
+        )
+        return result.scalar_one_or_none() is not None
+
+    async def _provision_trial_subscription(self, workspace_id: UUID, trial_minutes_available: bool) -> None:
         result = await self.db.execute(
             select(BillingPlan).where(
                 BillingPlan.slug == TRIAL_PLAN_SLUG,
@@ -129,6 +140,7 @@ class WorkspaceService:
                 billing_interval=BillingIntervalEnum.MONTHLY,
                 current_period_start=now,
                 usage_cycle_start=now,
+                trial_granted=trial_minutes_available,
             )
         )
 
@@ -143,6 +155,7 @@ class WorkspaceService:
         await lock_rows(self.db, select(User).where(User.id == user.id), of=User)
         if await self.list_user_memberships(user.id):
             raise AlreadyHasWorkspace()
+        trial_minutes_available = not await self.has_created_a_workspace_before(user.id)
 
         billing_currency = {
             CountryCodeEnum.RU: CurrencyEnum.RUB,
@@ -160,7 +173,7 @@ class WorkspaceService:
         self.db.add(workspace)
         await self.db.flush()
         await self._add_membership(workspace.id, user.id, WorkspaceRoleEnum.OWNER)
-        await self._provision_trial_subscription(workspace.id)
+        await self._provision_trial_subscription(workspace.id, trial_minutes_available)
         self._record_membership_event(
             WorkspaceMembershipEventTypeEnum.WORKSPACE_CREATED,
             workspace.id,
@@ -212,7 +225,7 @@ class WorkspaceService:
             external_keys = await collect_workspace_storage_keys(self.db, workspace_id)
             vector_store_ids = await collect_workspace_vector_store_ids(self.db, workspace_id)
             yandex_file_ids = await collect_workspace_file_ids(self.db, workspace_id)
-            await purge_workspace_external_data(workspace_id, external_keys, vector_store_ids, yandex_file_ids)
+            await purge_workspace_external_data(self.db, workspace_id, external_keys, vector_store_ids, yandex_file_ids)
         except Exception:
             await self.db.rollback()
             raise
@@ -375,7 +388,7 @@ class WorkspaceService:
     ) -> WorkspaceMemberView:
         if target_user_id == actor_user_id:
             raise CannotModifySelf()
-        if not actor_role.can_assign(new_role):  # never grant OWNER (use transfer) or above your own tier
+        if not actor_role.can_assign(new_role):
             raise RoleAssignmentForbidden()
         owners = await self._lock_owner_memberships(workspace_id)
         membership = await self.get_membership(target_user_id, workspace_id)
@@ -532,7 +545,6 @@ class WorkspaceService:
         return list(result.scalars().all())
 
     async def stage_invite_acceptance(self, code: str, user: User) -> Workspace | None:
-        # Serialize invite acceptance per identity.
         await lock_rows(self.db, select(User).where(User.id == user.id), of=User)
         result = await lock_rows(
             self.db,
@@ -547,7 +559,6 @@ class WorkspaceService:
         if workspace is None:
             return None
 
-        # Replays select the workspace without consuming another use.
         if await self.get_membership(user.id, invite.workspace_id) is not None:
             return workspace
 

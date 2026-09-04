@@ -4,7 +4,14 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, status
 
 from src.config import CONFIG
-from src.dependencies import AssistantSvc, PhoneNumberSvc, VerifiedMember, WorkspaceAdmin, WorkspaceMember
+from src.dependencies import (
+    AssistantSvc,
+    PhoneNumberSvc,
+    VerifiedMember,
+    WorkspaceAdmin,
+    WorkspaceMember,
+    WorkspaceViewer,
+)
 from src.schemas.phone_number import (
     AvailableNumberResponse,
     BalanceRunwayResponse,
@@ -26,13 +33,9 @@ from src.services.assistant import AssistantService
 from src.services.billing import compute_balance_runway
 from src.services.call_signature import get_platform_call_signature
 from src.services.numbers import (
-    InsufficientBalanceError,
     NumberManagementError,
     PhoneNumberProvisioningError,
     PlatformNumberProtectedError,
-    RentalCategoryUnavailableError,
-    RentalRegionNotFoundError,
-    UnsupportedCountryError,
 )
 
 logger = logging.getLogger(__name__)
@@ -44,7 +47,6 @@ async def _require_workspace_assistant(
     assistant_id: UUID | None,
     workspace_id: UUID,
 ) -> None:
-    # A number may only be bound to an assistant in the caller's own workspace.
     if assistant_id is not None and not await assistant_service.exists_in_workspace(assistant_id, workspace_id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -54,18 +56,13 @@ async def _require_workspace_assistant(
 
 @router.get("/rental/catalog")
 async def rental_catalog(
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     phone_service: PhoneNumberSvc,
     country_code: str = Query("RU", min_length=2, max_length=2),
 ) -> RentalCatalogResponse:
     """Возвращает доступные категории номеров с ценами в копейках для указанной страны."""
     try:
         catalog = await phone_service.list_rental_catalog(country_code.upper())
-    except UnsupportedCountryError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Аренда номеров в выбранной стране недоступна",
-        ) from exc
     except NumberManagementError as exc:
         logger.warning("Failed to load the rental catalog", exc_info=True)
         raise HTTPException(
@@ -89,7 +86,7 @@ async def rental_catalog(
 
 @router.get("/rental/regions")
 async def rental_regions(
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     phone_service: PhoneNumberSvc,
     country_code: str = Query(..., min_length=2, max_length=2),
     category_name: str = Query(..., min_length=1, max_length=64),
@@ -97,11 +94,6 @@ async def rental_regions(
     """Возвращает регионы (города/области) для выбранной категории, с уточнённой ценой по региону."""
     try:
         regions = await phone_service.list_rental_regions(country_code.upper(), category_name)
-    except UnsupportedCountryError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Аренда номеров в выбранной стране недоступна",
-        ) from exc
     except NumberManagementError as exc:
         logger.warning("Failed to load rental regions", exc_info=True)
         raise HTTPException(
@@ -121,7 +113,7 @@ async def rental_regions(
 
 @router.get("/rental/numbers")
 async def rental_numbers(
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     phone_service: PhoneNumberSvc,
     country_code: str = Query(..., min_length=2, max_length=2),
     category_name: str = Query(..., min_length=1, max_length=64),
@@ -133,16 +125,6 @@ async def rental_numbers(
         numbers = await phone_service.list_available_numbers(
             country_code.upper(), category_name, region_id, limit=limit
         )
-    except RentalRegionNotFoundError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Выбранный регион не найден в каталоге",
-        ) from exc
-    except UnsupportedCountryError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Аренда номеров в выбранной стране недоступна",
-        ) from exc
     except NumberManagementError as exc:
         logger.warning("Failed to load rentable phone numbers", exc_info=True)
         raise HTTPException(
@@ -175,30 +157,10 @@ async def rent_phone_number(
     await _require_workspace_assistant(assistant_service, data.assistant_id, ws.workspace_id)
     try:
         phone = await phone_service.rent_phone_number(data, ws.workspace_id)
-    except RentalRegionNotFoundError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Выбранный регион не найден в каталоге",
-        ) from exc
     except PermissionError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Аренда номера недоступна для текущей подписки",
-        ) from exc
-    except InsufficientBalanceError as e:
-        raise HTTPException(
-            status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail=f"Недостаточно средств. Нужно {e.required_minor / 100:.0f} ₽, на балансе {e.available_minor / 100:.0f} ₽. Пополните баланс",
-        ) from e
-    except RentalCategoryUnavailableError as e:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="В выбранной категории нет свободных номеров. Попробуйте другую категорию или регион",
-        ) from e
-    except UnsupportedCountryError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Аренда номеров в выбранной стране недоступна",
         ) from exc
     except NumberManagementError as exc:
         logger.warning("Failed to rent a phone number", exc_info=True)
@@ -210,7 +172,7 @@ async def rent_phone_number(
 
 
 @router.get("/call-signature")
-async def call_signature(ws: WorkspaceMember) -> CallSignatureResponse | None:
+async def call_signature(ws: WorkspaceViewer) -> CallSignatureResponse | None:
     """Возвращает подпись, которую видит вызываемый абонент при звонке с облачных номеров аллоя,
     или `null`, если оператор её ещё не назначил. Для своих SIP-номеров подпись настраивает
     оператор связи клиента, и здесь она не отображается."""
@@ -227,7 +189,7 @@ async def call_signature(ws: WorkspaceMember) -> CallSignatureResponse | None:
 
 
 @router.get("/balance-runway")
-async def balance_runway(ws: WorkspaceMember) -> BalanceRunwayResponse:
+async def balance_runway(ws: WorkspaceViewer) -> BalanceRunwayResponse:
     """Возвращает текущий баланс, ежемесячный расход на номера и оценочный остаток ресурса."""
     runway = await compute_balance_runway(ws.workspace_id)
     return BalanceRunwayResponse(
@@ -261,21 +223,6 @@ async def attach_byoc_forwarding(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Переадресация недоступна для текущей подписки",
-        ) from exc
-    except InsufficientBalanceError as e:
-        raise HTTPException(
-            status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail=f"Недостаточно средств. Нужно {e.required_minor / 100:.0f} ₽, на балансе {e.available_minor / 100:.0f} ₽. Пополните баланс",
-        ) from e
-    except RentalCategoryUnavailableError as e:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="В выбранной категории нет свободных номеров. Попробуйте другую категорию или регион",
-        ) from e
-    except UnsupportedCountryError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Аренда номеров в выбранной стране недоступна",
         ) from exc
     except NumberManagementError as exc:
         logger.warning("Failed to attach a forwarding number", exc_info=True)
@@ -391,7 +338,7 @@ async def test_phone_number(
 
 @router.get("")
 async def list_phone_numbers(
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     phone_service: PhoneNumberSvc,
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=100),
@@ -404,7 +351,7 @@ async def list_phone_numbers(
 @router.get("/{phone_number_id}")
 async def get_phone_number(
     phone_number_id: UUID,
-    ws: WorkspaceMember,
+    ws: WorkspaceViewer,
     phone_service: PhoneNumberSvc,
 ) -> PhoneNumberResponse:
     """Возвращает метаданные одного номера: дружественное имя, ассистент, возможности (голос, SMS), статус."""

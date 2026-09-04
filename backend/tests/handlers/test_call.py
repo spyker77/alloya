@@ -39,7 +39,6 @@ from src.handlers.call_helpers.response_output import TurnVerdictEnum
 from src.handlers.call_helpers.state import (
     CallState,
     Handover,
-    HangupMode,
     HangupState,
     TaskState,
     TokenUsage,
@@ -112,30 +111,6 @@ def _offline_provider():
         cached_tokens_inclusive=provider.cached_tokens_inclusive,
         vad_engines=provider.vad_engines,
     )
-
-
-async def test_end_call_hangs_up_cleanly_without_farewell_turn():
-    handler = _make_closing_handler()
-
-    await handler.handle_response_done(_function_call("end_call"))
-    await handler._cp_await_tail()
-    await handler.tool_runner.drain()  # tool calls now run off the receive loop
-
-    handler.request_hangup.assert_awaited_once_with(mode=HangupMode.GRACEFUL)
-    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.call_args_list]
-    assert not any(m.get("type") == "response.create" and m.get("response", {}).get("instructions") for m in sent)
-
-
-async def test_transfer_to_human_bridges_immediately():
-    handler = _make_closing_handler()
-    handler.tools_executor.execute_transfer = AsyncMock()
-
-    await handler.handle_response_done(_function_call("transfer_to_human"))
-    await handler._cp_await_tail()
-    await handler.tool_runner.drain()  # tool calls now run off the receive loop
-
-    handler.tools_executor.execute_transfer.assert_awaited_once()
-    assert handler.tools_executor.execute_transfer.await_args.args[0] == "+79991112233"
 
 
 async def test_transcription_launches_control_plane_for_single_assistant():
@@ -366,7 +341,7 @@ async def test_provider_error_triggers_immediate_hangup():
     await handler._handle_provider_error_event({"type": "error", "error": {"message": "boom"}})
 
     assert handler.hangup_state.provider_error is True
-    handler.request_hangup.assert_awaited_once_with(mode=HangupMode.IMMEDIATE)
+    handler.request_hangup.assert_awaited_once_with()
     handler.update_call_messages.assert_awaited_once()
 
 
@@ -911,7 +886,7 @@ async def test_control_routes_once_per_utterance(monkeypatch):
 async def test_control_end_hangs_up_promptly_after_the_prespoken_goodbye():
     handler = _make_control_handler()
     await handler._cp_apply_end()
-    handler.request_hangup.assert_awaited_once_with(mode=HangupMode.IMMEDIATE)
+    handler.request_hangup.assert_awaited_once_with()
 
 
 async def test_control_escalate_forwards_to_operator():
@@ -1119,7 +1094,7 @@ async def test_ai_end_records_the_call_although_teardown_cancels_the_hangup_task
 
     owner_task = asyncio.create_task(owner())
     await asyncio.sleep(0)
-    await handler.request_hangup(mode=HangupMode.IMMEDIATE)
+    await handler.request_hangup()
     await asyncio.wait_for(owner_task, timeout=10)
 
     await db_session.refresh(call)
@@ -1157,7 +1132,7 @@ async def test_silence_monitor_ends_call_on_timeout(monkeypatch):
     await handler._silence_monitor_loop()
 
     assert handler.hangup_state.silence_timeout is True
-    handler.request_hangup.assert_awaited_once_with(mode=HangupMode.IMMEDIATE)
+    handler.request_hangup.assert_awaited_once_with()
 
 
 async def test_silence_monitor_skips_when_closing(monkeypatch):
@@ -1304,7 +1279,6 @@ async def test_telephony_injected_audio_stays_out_of_turn_tracker():
     await handler._cp_play_pcm(b"\x00\x00" * 240, 8000, IDLE_REENGAGE_LINE)  # a real injected nudge playback
 
     assert handler.turn.last_assistant_item is None  # never entered the response tracker
-    assert handler.state.pending_response_event.is_set()  # injected audio is not a response in flight
 
 
 async def test_mirror_pcm_warns_once_per_source():
@@ -1324,35 +1298,6 @@ async def test_mirror_pcm_warns_once_per_source():
     assert handler.recorder.enqueue.call_count == 3  # tap keeps being attempted after the warning
     assert handler.pcm_mirror_warned == {AudioSourceEnum.CALLER, AudioSourceEnum.OPERATOR}
     assert log.warning.call_count == 2  # once per source, never per frame
-
-
-async def test_stop_finalizes_immediately_when_no_response_in_flight():
-    handler = make_call_handler()
-    handler.call_id = "test-stop-idle"
-    handler.state = CallState()  # idle default → pending_response_event is SET (the named factory)
-    handler.finalize_call_once = AsyncMock()
-    handler.state.pending_response_event.wait = AsyncMock(side_effect=AssertionError("must not wait when idle"))
-
-    await handler._handle_stop_event()
-
-    handler.state.pending_response_event.wait.assert_not_called()  # t0 idle reads as not-in-flight — no spurious wait
-    handler.finalize_call_once.assert_awaited_once()
-
-
-async def test_stop_waits_for_in_flight_response_then_finalizes():
-    handler = make_call_handler()
-    handler.call_id = "test-stop-inflight"
-    handler.state = CallState()
-    handler.finalize_call_once = AsyncMock()
-    handler.state.pending_response_event.clear()  # a response is mid-flight (begin_response cleared it)
-
-    stop = asyncio.ensure_future(handler._handle_stop_event())
-    await asyncio.sleep(0)  # let it reach the in-flight wait
-    assert handler.finalize_call_once.await_count == 0  # blocked on response.done, not finalized yet
-    handler.state.pending_response_event.set()  # response.done arrives
-    await stop
-
-    handler.finalize_call_once.assert_awaited_once()  # then it finalizes
 
 
 async def test_nudge_audio_does_not_reset_the_silence_clock():
@@ -1396,7 +1341,7 @@ async def test_silence_monitor_nudges_then_hangs_up_if_unanswered(monkeypatch):
         call(IDLE_REENGAGE_LINE),
         call(IDLE_FAREWELL_LINE),
     ]
-    handler.request_hangup.assert_awaited_once_with(mode=HangupMode.IMMEDIATE)
+    handler.request_hangup.assert_awaited_once_with()
     assert handler.hangup_state.silence_timeout is True
 
 
@@ -1419,84 +1364,6 @@ async def test_injected_audio_aborts_when_call_finalized(monkeypatch):
 
     handler.telephony.send_audio.assert_not_awaited()  # a finalize mid-nudge stops the clip immediately
     assert handler._idle_nudge_in_flight is False
-
-
-async def test_request_hangup_grace_not_cut_by_concurrent_hangup():
-    handler = _make_lifecycle_handler()
-    handler.lifecycle_manager.request_hangup = AsyncMock()
-
-    grace_entered = asyncio.Event()
-    release_grace = asyncio.Event()
-
-    async def fake_grace():
-        grace_entered.set()
-        await release_grace.wait()
-
-    handler._wait_for_end_call_grace = fake_grace
-
-    graceful = asyncio.create_task(handler.request_hangup(mode=HangupMode.GRACEFUL))
-    await grace_entered.wait()
-    assert handler.hangup_state.closing is True  # flag set BEFORE the grace
-
-    await handler.request_hangup(mode=HangupMode.IMMEDIATE)  # concurrent hangup during the grace
-    handler.lifecycle_manager.request_hangup.assert_not_called()  # did not cut the goodbye short
-
-    release_grace.set()
-    await graceful
-    handler.lifecycle_manager.request_hangup.assert_awaited_once()  # only the graceful one terminates
-
-
-async def test_end_call_grace_waits_min_grace(monkeypatch):
-    handler = _make_lifecycle_handler()
-    handler.turn.caller_speaking = False
-    handler.state.speech.last_speech_end_monotonic = 0  # nobody spoke recently
-    clock = [0.0]
-    monkeypatch.setattr("time.monotonic", lambda: clock[0])
-
-    async def fake_sleep(seconds):
-        clock[0] += seconds
-
-    monkeypatch.setattr("asyncio.sleep", fake_sleep)
-
-    await handler._wait_for_end_call_grace()
-
-    assert clock[0] >= TIMEOUTS.END_CALL_MIN_GRACE
-    assert clock[0] < TIMEOUTS.END_CALL_MAX_WAIT  # returned at min grace, didn't wait out the cap
-
-
-async def test_end_call_grace_caps_when_user_keeps_speaking(monkeypatch):
-    handler = _make_lifecycle_handler()
-    handler.turn.caller_speaking = True  # never stops → must cap at MAX_WAIT
-    clock = [0.0]
-    monkeypatch.setattr("time.monotonic", lambda: clock[0])
-
-    async def fake_sleep(seconds):
-        clock[0] += seconds
-
-    monkeypatch.setattr("asyncio.sleep", fake_sleep)
-
-    await handler._wait_for_end_call_grace()
-
-    assert clock[0] >= TIMEOUTS.END_CALL_MAX_WAIT
-
-
-def test_user_recently_spoke_branches(monkeypatch):
-    handler = _make_lifecycle_handler()
-    clock = [1000.0]
-    monkeypatch.setattr("time.monotonic", lambda: clock[0])
-
-    handler.turn.caller_speaking = True
-    assert handler._user_recently_spoke() is True
-
-    handler.turn.caller_speaking = False
-    handler.state.speech.last_speech_end_monotonic = 0
-    assert handler._user_recently_spoke() is False  # never spoke
-
-    handler.state.speech.last_speech_end_monotonic = clock[0] - 0.1
-    assert handler._user_recently_spoke() is True  # just stopped → still in grace
-
-    handler.state.speech.last_speech_end_monotonic = clock[0] - 999
-    assert handler._user_recently_spoke() is False  # long ago
 
 
 async def test_enforce_max_call_length_terminates_without_recording_the_end(monkeypatch):
@@ -2654,3 +2521,66 @@ async def test_a_receive_after_disconnect_is_still_treated_as_media_loss(caplog)
 
     assert handler.hangup_state.media_lost is True
     assert "Media leg died before attach completed" in caplog.text
+
+
+def _session_service_with(heartbeats: list[object]) -> type:
+    results = list(heartbeats)
+
+    class Service:
+        calls = 0
+
+        def __init__(self, db) -> None:
+            pass
+
+        async def heartbeat(self, call_id):
+            Service.calls += 1
+            outcome = results.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+    return Service
+
+
+@contextlib.asynccontextmanager
+async def _fake_db_context():
+    yield MagicMock()
+
+
+async def test_a_failed_heartbeat_is_retried_quickly_instead_of_waiting_a_full_interval(monkeypatch):
+    handler = make_call_handler()
+    service = _session_service_with([RuntimeError("db down"), RuntimeError("db down"), True, True])
+    monkeypatch.setattr("src.handlers.call.db_context", _fake_db_context)
+    monkeypatch.setattr("src.handlers.call.CallSessionService", service)
+    monkeypatch.setattr("src.handlers.call.HEARTBEAT_INTERVAL_SECONDS", 0.05)
+    monkeypatch.setattr("src.handlers.call.HEARTBEAT_RETRY_SECONDS", 0.001)
+    handler.lifecycle_manager.terminate_call = AsyncMock()
+
+    started = asyncio.get_running_loop().time()
+    loop = asyncio.create_task(handler._session_heartbeat_loop())
+    while service.calls < 3:
+        await asyncio.sleep(0.001)
+    recovered_after = asyncio.get_running_loop().time() - started
+    handler.state.finalized = True
+    loop.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await loop
+
+    assert recovered_after < 0.05 + 0.03
+    assert handler.hangup_state.media_lost is False
+    handler.lifecycle_manager.terminate_call.assert_not_awaited()
+
+
+async def test_a_lost_lease_ends_the_leg_as_media_lost(monkeypatch):
+    handler = make_call_handler()
+    monkeypatch.setattr("src.handlers.call.db_context", _fake_db_context)
+    monkeypatch.setattr("src.handlers.call.CallSessionService", _session_service_with([False]))
+    monkeypatch.setattr("src.handlers.call.HEARTBEAT_INTERVAL_SECONDS", 0.001)
+    handler.lifecycle_manager.terminate_call = AsyncMock()
+    handler.lifecycle_manager.close_connections = AsyncMock()
+
+    await asyncio.wait_for(handler._session_heartbeat_loop(), timeout=1)
+
+    assert handler.hangup_state.media_lost is True
+    handler.lifecycle_manager.terminate_call.assert_awaited_once()
+    handler.lifecycle_manager.close_connections.assert_awaited_once()

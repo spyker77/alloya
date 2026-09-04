@@ -36,8 +36,6 @@
 		onOpenChange?.(value);
 	}
 
-	// Snippets are functions at runtime; strings aren't. We use this to allow
-	// ``description`` to accept either form without a separate prop.
 	function isSnippet(value: string | Snippet | undefined): value is Snippet {
 		return typeof value === 'function';
 	}
@@ -54,7 +52,6 @@
 				className
 			)}
 		>
-			<!-- Header -->
 			{#if showHeader}
 				<div class="mb-4 flex items-start justify-between gap-4">
 					<div class="flex min-w-0 flex-1 items-start gap-2">
@@ -92,10 +89,8 @@
 				<Dialog.Title class="sr-only">{title}</Dialog.Title>
 			{/if}
 
-			<!-- Body -->
 			{@render children()}
 
-			<!-- Footer -->
 			{#if footer}
 				<div class="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-3">
 					{@render footer()}

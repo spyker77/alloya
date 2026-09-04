@@ -6,6 +6,7 @@ from src.handlers.call_helpers.messages import (
     MessageBuilder,
     MessageInput,
     _rewind_offset,
+    caller_transcript_delta,
     caller_turn_placement,
     is_meaningful_transcript,
     revises_last_caller,
@@ -251,3 +252,38 @@ def test_no_builder_leaves_a_non_conversational_line_as_speech():
         message = getattr(MessageBuilder, name)(*args)
         if message.speaker not in conversational:
             assert message.kind is not MessageKindEnum.SPEECH
+
+
+def _caller(text: str) -> MessageInput:
+    return MessageBuilder.caller_message(text)
+
+
+def _assistant(text: str) -> MessageInput:
+    return MessageBuilder.assistant_message(text)
+
+
+def test_a_provider_that_repeats_an_answered_utterance_only_commits_what_is_new():
+    history = [_caller("привет расскажи чем ты можешь помочь"), _assistant("Я могу принимать звонки.")]
+
+    delta = caller_transcript_delta(history, "привет расскажи чем ты можешь помочь а сколько это стоит")
+
+    assert delta == "а сколько это стоит"
+
+
+def test_a_verbatim_repeat_after_our_reply_is_dropped_entirely():
+    history = [_caller("есть партнерская программа"), _assistant("Да, есть.")]
+
+    assert caller_transcript_delta(history, "есть партнерская программа") == ""
+
+
+def test_a_growing_prefix_on_the_open_turn_is_left_to_the_replace_path():
+    history = [_assistant("Здравствуйте!"), _caller("привет")]
+
+    assert caller_transcript_delta(history, "привет как дела") == "привет как дела"
+
+
+def test_an_unrelated_utterance_after_our_reply_is_kept_whole():
+    history = [_caller("сколько стоит"), _assistant("Девять тысяч.")]
+
+    assert caller_transcript_delta(history, "а есть скидки") == "а есть скидки"
+    assert caller_transcript_delta([], "первое слово") == "первое слово"

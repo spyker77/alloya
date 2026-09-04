@@ -21,7 +21,6 @@ class IntegrationCryptoError(Exception):
 
 
 def _aes_key(value: str) -> bytes:
-    # Keys are configured as urlsafe-base64 32-byte secrets; decode to the raw 32 bytes AES-256 needs.
     s = value.strip()
     raw = base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
     if len(raw) != 32:
@@ -75,8 +74,6 @@ class IntegrationCrypto:
         raise IntegrationCryptoError("decryption failed for every known key")
 
     def encrypt_string(self, plaintext: str) -> tuple[bytes, int]:
-        # Wraps single-string payloads (payment tokens) so ciphertext format matches dict credentials —
-        # one encoder, one key-rotation story, one audit surface.
         if not isinstance(plaintext, str):
             raise IntegrationCryptoError("plaintext must be a string")
         return self.encrypt({"_": plaintext})

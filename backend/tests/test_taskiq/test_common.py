@@ -1,9 +1,12 @@
+import ast
 from contextlib import asynccontextmanager
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
 
+import src.taskiq.tasks
 from src.enums.telephony import CallStatusEnum
 from src.taskiq.tasks.call import process_call_task
 from src.taskiq.tasks.campaign import (
@@ -76,3 +79,30 @@ async def test_task_outer_db_exception(db_session, task_fn, task_args, db_module
 
     assert result["status"] == "error"
     assert "DB failure" in result["message"]
+
+
+def hand_rolled_failure_reports() -> list[str]:
+    found = []
+    for path in sorted((Path(src.taskiq.tasks.__file__).parent).glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if "broker.task" not in " ".join(ast.unparse(d) for d in node.decorator_list):
+                continue
+            for block in node.body:
+                if not isinstance(block, ast.Try) or block.finalbody or block.orelse or len(block.handlers) != 1:
+                    continue
+                handler = block.handlers[0]
+                if not (isinstance(handler.type, ast.Name) and handler.type.id == "Exception"):
+                    continue
+                if len(handler.body) != 2:
+                    continue
+                body = ast.unparse(handler).replace('"', "'")
+                if body.count("logger.exception") == 1 and "return {'status': 'error', 'message': str(e)}" in body:
+                    found.append(f"{path.name}:{node.lineno} {node.name}")
+    return found
+
+
+def test_a_task_reports_a_plain_failure_through_the_shared_decorator():
+    assert hand_rolled_failure_reports() == []

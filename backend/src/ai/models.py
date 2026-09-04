@@ -157,8 +157,6 @@ DEFAULT_AGENT_MODEL = "aliceai-llm-flash"
 DEFAULT_TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe"
 STREAMING_STT_MODEL = "speechkit-stt-streaming"
 SYNTHESIS_MODEL = "speechkit-tts-v3"
-# SpeechKit v3 bills per request and starts a new one every 250 characters, so a
-# one-word line costs the same as a 250-character one.
 SYNTHESIS_CHARS_PER_REQUEST = 250
 
 REALTIME_TO_CHAT_MODEL: dict[str, str] = {

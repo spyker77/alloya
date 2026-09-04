@@ -1,21 +1,25 @@
 <script lang="ts">
 	import * as mShared from '$lib/i18n/messages-shared';
+	import { closeSocket, openSocket } from '$lib/utils/socket';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { onMount, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { getPlaygroundWebSocketUrl, getToken, tryRefresh } from '$lib/api/client';
 	import { queueTestCall } from '$lib/api/generated';
+	import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
 	import type { PlaygroundMessage } from '$lib/api/ws-types';
 	import { toast } from 'svelte-sonner';
-	import {
-		APP_SUBPROTOCOL,
-		TOKEN_SUBPROTOCOL_PREFIX,
-		AUDIO_OUTPUT_SAMPLE_RATE,
-		WS_CLOSE_AUTH_FAILED
-	} from '$lib/constants';
+	import { AUDIO_OUTPUT_SAMPLE_RATE, WS_CLOSE_AUTH_FAILED } from '$lib/constants';
 	import { PCMPlayer } from '$lib/utils/pcm-player';
-	import { getErrorMessage, groupPositions, isValidE164, resolveEndState, type CallEndState } from '$lib/utils';
+	import {
+		getErrorMessage,
+		groupPositions,
+		isValidE164,
+		resolveEndState,
+		type CallEndState,
+		resolveTurnPlacement
+	} from '$lib/utils';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
@@ -117,21 +121,25 @@
 		const wsUrl = getPlaygroundWebSocketUrl(assistantId);
 		const token = getToken();
 
-		ws = new WebSocket(wsUrl, token ? [`${TOKEN_SUBPROTOCOL_PREFIX}${token}`, APP_SUBPROTOCOL] : []);
+		ws = openSocket(wsUrl, token);
 
 		ws.onopen = () => {};
 
 		ws.onmessage = (event) => {
-			const data: PlaygroundMessage = JSON.parse(event.data);
-			if (!isConnected && data.type === 'session.started') {
-				isConnecting = false;
-				isConnected = true;
-				authRefreshAttempted = false;
-				startAudioCapture();
+			try {
+				const data: PlaygroundMessage = JSON.parse(event.data);
+				if (!isConnected && data.type === 'session.started') {
+					isConnecting = false;
+					isConnected = true;
+					reachGoal(MetrikaGoal.TestCallStarted);
+					authRefreshAttempted = false;
+					startAudioCapture();
+				}
+				handleMessage(data);
+			} catch (e) {
+				console.error('Failed to parse playground message', e);
 			}
-			handleMessage(data);
 		};
-
 		ws.onerror = () => {
 			isConnecting = false;
 			errorHint = m.playground_connectionerror();
@@ -175,14 +183,8 @@
 		if (ws) {
 			try {
 				ws.send(JSON.stringify({ type: 'end' }));
-			} catch {
-				// Ignore send errors on disconnect.
-			}
-			ws.onopen = null;
-			ws.onmessage = null;
-			ws.onerror = null;
-			ws.onclose = null;
-			ws.close();
+			} catch {}
+			closeSocket(ws, 'User disconnected');
 			ws = null;
 		}
 		isConnected = false;
@@ -217,11 +219,18 @@
 
 			case 'transcript':
 				if (data.speaker && data.text) {
-					const last = transcripts[transcripts.length - 1];
-					if (last?.speaker === data.speaker && last.text === data.text) break;
 					const msg = { speaker: data.speaker, text: data.text };
-					const replace = Boolean(data.replaces_open_turn) && last?.speaker === data.speaker;
-					transcripts = replace ? [...transcripts.slice(0, -1), msg] : [...transcripts, msg];
+					const placement = resolveTurnPlacement(
+						transcripts,
+						{ speaker: data.speaker, content: data.text },
+						Boolean(data.replaces_open_turn),
+						(row) => ({ speaker: row.speaker, content: row.text })
+					);
+					if (placement.action === 'drop') break;
+					transcripts =
+						placement.action === 'replace'
+							? transcripts.map((row, i) => (i === placement.index ? msg : row))
+							: [...transcripts, msg];
 				}
 				break;
 

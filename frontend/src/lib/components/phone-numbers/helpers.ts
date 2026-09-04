@@ -1,3 +1,4 @@
+import { PhoneNumberSource, PhoneNumberStatus } from '$lib/constants';
 import type {
 	PhoneNumberStatusEnum,
 	PhoneNumberSourceEnum,
@@ -8,12 +9,10 @@ import type { BadgeVariant } from '$lib/components/ui/badge';
 import type { IconComponent } from '$lib/types';
 import { LoaderCircle, ShieldCheck } from 'lucide-svelte';
 import { VARIANT_ICONS } from '$lib/components/ui/status-badge';
-import { formatNumber } from '$lib/utils';
+import { isValidE164, formatNumber } from '$lib/utils';
 import * as m from '$lib/i18n/messages-dashboard';
 
 const SIP_URI_PATTERN = /^sips?:[A-Za-z0-9._-]+(:\d{1,5})?$/;
-
-const E164_PATTERN = /^\+[1-9]\d{6,14}$/;
 
 export interface StatusPresentation {
 	variant: BadgeVariant;
@@ -23,16 +22,16 @@ export interface StatusPresentation {
 
 export function statusPresentation(status: PhoneNumberStatusEnum): StatusPresentation {
 	switch (status) {
-		case 'active':
+		case PhoneNumberStatus.ACTIVE:
 			return { variant: 'success', icon: VARIANT_ICONS.success, animated: false };
-		case 'provisioning':
+		case PhoneNumberStatus.PROVISIONING:
 			return { variant: 'secondary', icon: LoaderCircle, animated: true };
-		case 'suspended':
+		case PhoneNumberStatus.SUSPENDED:
 			return { variant: 'warning', icon: VARIANT_ICONS.warning, animated: false };
-		case 'pooled':
-		case 'released':
+		case PhoneNumberStatus.POOLED:
+		case PhoneNumberStatus.RELEASED:
 			return { variant: 'outline', icon: VARIANT_ICONS.outline, animated: false };
-		case 'failed':
+		case PhoneNumberStatus.FAILED:
 			return { variant: 'error', icon: VARIANT_ICONS.error, animated: false };
 		default: {
 			const _exhaustive: never = status;
@@ -43,12 +42,12 @@ export function statusPresentation(status: PhoneNumberStatusEnum): StatusPresent
 }
 
 export function isTransitioning(status: PhoneNumberStatusEnum): boolean {
-	return status === 'provisioning';
+	return status === PhoneNumberStatus.PROVISIONING;
 }
 
 export function canRetest(phone: PhoneNumberResponse): boolean {
-	if (phone.source !== 'byoc_sip') return false;
-	return phone.status === 'active' || phone.status === 'failed';
+	if (phone.source !== PhoneNumberSource.BYOC_SIP) return false;
+	return phone.status === PhoneNumberStatus.ACTIVE || phone.status === PhoneNumberStatus.FAILED;
 }
 
 export function diagnosticReason(phone: PhoneNumberResponse): string | null {
@@ -63,11 +62,11 @@ export function sourceLabel(source: PhoneNumberSourceEnum): {
 	full: string;
 } {
 	switch (source) {
-		case 'byoc_sip':
+		case PhoneNumberSource.BYOC_SIP:
 			return { short: 'SIP', full: m.settings_phonesource_sip_full() };
-		case 'byoc_forwarding':
+		case PhoneNumberSource.BYOC_FORWARDING:
 			return { short: 'Forward', full: m.settings_phonesource_forwarding_full() };
-		case 'provider_rented':
+		case PhoneNumberSource.PROVIDER_RENTED:
 			return { short: m.settings_phonesource_cloud_short(), full: m.settings_phonesource_cloud_full() };
 		default: {
 			const _exhaustive: never = source;
@@ -87,7 +86,7 @@ export function validateSipUri(uri: string): 'empty' | 'malformed' | null {
 export function validateE164(value: string): 'empty' | 'malformed' | null {
 	const trimmed = value.trim();
 	if (!trimmed) return 'empty';
-	if (!E164_PATTERN.test(trimmed)) return 'malformed';
+	if (!isValidE164(trimmed)) return 'malformed';
 	return null;
 }
 
@@ -104,13 +103,12 @@ export function canSubmitByocForm(snapshot: ByocFormSnapshot): boolean {
 	return true;
 }
 
-export function minorToMajor(kopecks: number): string {
+export function formatMinorAsMajor(kopecks: number): string {
 	const rubles = kopecks / 100;
 	const hasFraction = Math.abs(rubles - Math.round(rubles)) > 0.001;
-	return formatNumber(rubles, hasFraction ? 2 : 0); // ru-RU grouping: 10890 → "10 890"
+	return formatNumber(rubles, hasFraction ? 2 : 0);
 }
 
-// "+79001234567" → "+7 900 123-45-67"; passthrough for anything not an 11-digit RU number.
 export function formatRuPhone(e164: string): string {
 	const d = e164.replace(/\D/g, '');
 	if (d.length === 11 && (d[0] === '7' || d[0] === '8')) {
@@ -128,7 +126,7 @@ export interface SignaturePresentation {
 
 export function signaturePresentation(status: CallSignatureStatusEnum): SignaturePresentation {
 	switch (status) {
-		case 'active':
+		case PhoneNumberStatus.ACTIVE:
 			return {
 				variant: 'success',
 				icon: ShieldCheck,
@@ -157,7 +155,7 @@ export function signaturePresentation(status: CallSignatureStatusEnum): Signatur
 
 export function originatingRentedNumber(phones: PhoneNumberResponse[]): string | null {
 	const candidates = phones
-		.filter((p) => p.source === 'provider_rented' && p.status === 'active')
+		.filter((p) => p.source === PhoneNumberSource.PROVIDER_RENTED && p.status === PhoneNumberStatus.ACTIVE)
 		.sort((a, b) => a.created_at.localeCompare(b.created_at));
 	return candidates[0]?.phone_number ?? null;
 }

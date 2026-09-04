@@ -7,6 +7,7 @@ import json
 import subprocess
 import sys
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -31,6 +32,13 @@ TRAILING_SILENCE_S = 1.2  # trailing caller silence that lets server-VAD close a
 BARGE_OBSERVE_S = 4.0  # how long to watch the agent after the caller cuts in
 BARGE_MIN_AUDIBLE_S = 1.5  # skip short clips (the KB filler) — cut into one long enough to still be playing
 NUDGE_WAIT_S = 45.0  # the check-in lands ~SILENCE_TIMEOUT - IDLE_REENGAGE_LEAD after the greeting stops being audible
+
+FLAT_TURN_KEYS = {
+    "reasons": "caller_turns",
+    "rungs": "caller_turn_rungs",
+    "eou_scores": "caller_eou_scores",
+    "resumed_after_commit": "caller_resumed_after_commit",
+}
 
 
 # ── the tape grammar (a caller turn is one of these acts) ───────────────────────────────────────────
@@ -156,6 +164,22 @@ TAPES: list[Tape] = [
         "vs ~0.6s for model audio — that gap is the price of the half-duplex guard. FLAKY BY CONSTRUCTION: the "
         "check-in lands ~2s before the silence hangup, so the observation window can collide with the call "
         "ending (ERROR, or a farewell clip inflating the number). Re-run; treat ERROR as no-reading.",
+    ),
+    Tape(
+        "kb_filler_barge",
+        "injected_barge_overlap_ms",
+        [
+            BargeIn(
+                "Расскажите подробно про все ваши услуги окрашивания и цены на них",
+                "Стоп, подождите, у меня другой вопрос",
+                let_agent_speak_s=0.6,
+                into_injected=True,
+            )
+        ],
+        "cutting into the CONTROL-PLANE answer of a KB question (the «Секунду, уточняю» filler and the off-band "
+        "reply behind it): the caller must stop hearing us within ~0.9s, exactly as for model audio. Measured "
+        "2026-09-02 before the engine barge-in landed: the clip played to its end, no overlap reading at all — "
+        "the manual engine dropped every onset during our own speech. n/a here means the answer came natively.",
     ),
     Tape(
         "kb_reply_latency",
@@ -559,6 +583,14 @@ async def _drive(
                     case "call_ended":
                         rec.append((time.monotonic(), "call_ended"))
                         state["ended"] = True
+                        for key in (
+                            "caller_turns",
+                            "caller_turn_rungs",
+                            "caller_eou_scores",
+                            "caller_resumed_after_commit",
+                        ):
+                            state[key] = m.get(key)
+                        state["turn_latency"] = m.get("turn_latency")
                         return
                     case "error":
                         state["error"] = m.get("message")
@@ -646,6 +678,8 @@ async def _run(
     series: list[int] = []
     rescued = 0
     turns_seen = 0
+    rung_totals: dict[str, Counter[str]] = {key: Counter() for key in ("rungs", "eou_scores", "resumed_after_commit")}
+    inference_runs: list[dict] = []
     for tape in [t for _ in range(repeat) for t in tapes]:
         print(f"\n▶ {tape.label}  ({tape.stresses})", file=sys.stderr)
         try:
@@ -672,6 +706,18 @@ async def _run(
             print(f"  · {len(value or [])} model replies: {value}{flag}  (running n={len(series)})", file=sys.stderr)
         detail = st["error"] or (value if value is not None else "—")
         rows.append((tape.label, metric, verdict, detail))
+        if st.get("caller_turns") is not None:
+            for key in ("rungs", "eou_scores", "resumed_after_commit"):
+                for bucket, count in (st.get(FLAT_TURN_KEYS[key]) or {}).items():
+                    rung_totals[key][bucket] += count
+            print(
+                f"  · caller turns: {st.get('caller_turn_rungs')}  resumed: {st.get('caller_resumed_after_commit')}",
+                file=sys.stderr,
+            )
+        if st.get("turn_latency") and st["turn_latency"].get("turn_count"):
+            inference = st["turn_latency"]["inference"]
+            inference_runs.append(inference)
+            print(f"  · provider inference, speech stop to first audio: {inference}", file=sys.stderr)
 
     print("\n" + "=" * 78)
     print(f"{'tape':<18}{'metric':<28}{'verdict':<8}value")
@@ -679,6 +725,16 @@ async def _run(
     for label, metric, verdict, value in rows:
         print(f"{label:<18}{metric:<28}{verdict:<8}{value}")
     print("=" * 78)
+    if any(rung_totals.values()):
+        commits = sum(rung_totals["rungs"].values())
+        shares = ", ".join(
+            f"{bucket}: {count} ({count / commits:.0%})" for bucket, count in sorted(rung_totals["rungs"].items())
+        )
+        print(f"caller turns committed  n={commits}  {shares}")
+        print(f"  eou scores by rung: {dict(sorted(rung_totals['eou_scores'].items()))}")
+        print(f"  resumed after commit: {dict(sorted(rung_totals['resumed_after_commit'].items()))}")
+    if inference_runs:
+        print(f"provider inference per call, speech stop to first audio, ms: {inference_runs}")
     if series:
         series.sort()
         q = lambda pct: series[min(len(series) - 1, int(len(series) * pct))]

@@ -255,7 +255,6 @@ class CampaignService:
         if not campaign:
             return None
 
-        # Stats include all runs.
         result = await self.db.execute(
             select(
                 func.count(Call.id).label("total_calls"),
@@ -279,7 +278,6 @@ class CampaignService:
         failed_calls = stats.failed_calls or 0
         pending_calls = stats.pending_calls or 0
         total_duration = stats.total_duration or 0
-        # int() drops the Decimal that SQLAlchemy returns for bigint sums.
         total_cost = int(stats.total_cost or 0)
 
         success_rate = (successful_calls / completed_calls * 100) if completed_calls > 0 else 0
@@ -342,7 +340,6 @@ class CampaignService:
         if not campaign or campaign.status != CampaignStatusEnum.RUNNING:
             return False
 
-        # Recurring campaigns run until manually stopped — never auto-complete.
         if campaign.schedule_type == ScheduleTypeEnum.RECURRING:
             return False
 

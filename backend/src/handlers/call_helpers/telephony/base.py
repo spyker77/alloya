@@ -34,9 +34,9 @@ class TelephonyControlClient(Protocol):
 
 @dataclass(frozen=True)
 class InboundCallWebhook:
-    called: str  # E.164 destination number (our DID being dialed)
-    caller: str  # E.164 ANI (originating caller)
-    session_id: str  # Provider-specific carrier session ID (LiveKit room name, …)
+    called: str
+    caller: str
+    session_id: str
 
 
 class TelephonyWebhookAdapter(Protocol):

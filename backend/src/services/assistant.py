@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.ai.agents.specialty_agent import derive_specialty
+from src.enums.assistant import AssistantGuidelineStatusEnum
 from src.enums.telephony import CallStatusEnum, SentimentEnum
 from src.infrastructure.db import get_db
 from src.infrastructure.storage import delete_file, save_file
@@ -17,6 +18,7 @@ from src.models.call import Call
 from src.models.knowledge_document import KnowledgeDocument
 from src.schemas.assistant import (
     AssistantCreate,
+    AssistantGuidelineStatusCounts,
     AssistantLeaderboardEntry,
     AssistantLeaderboardResponse,
     AssistantUpdate,
@@ -38,8 +40,7 @@ logger = logging.getLogger(__name__)
 
 MIN_CALLS_FOR_RANKING = 3
 
-# Avatars render in every list → kept small to save bandwidth.
-MAX_AVATAR_SIZE = 2 * 1024 * 1024  # 2MB
+MAX_AVATAR_SIZE = 2 * 1024 * 1024
 SUPPORTED_AVATAR_MIMES = {
     "image/png": "png",
     "image/jpeg": "jpg",
@@ -95,7 +96,6 @@ def _rank_leaderboard_rows(rows) -> dict:
         if avg_cost is not None and avg_cost > 0 and total >= MIN_CALLS_FOR_RANKING and avg_cost < lowest_cost:
             lowest_cost = avg_cost
             rubles = float(avg_cost) / 100
-            # Russian decimal separator is a comma.
             most_cost_effective = AssistantLeaderboardEntry(
                 **entry_kwargs, value=float(avg_cost), formatted_value=f"{rubles:.2f} ₽".replace(".", ",")
             )
@@ -180,7 +180,7 @@ class AssistantService:
         assistant.knowledge_documents = valid_docs
 
         if to_attach:
-            await self.db.flush()  # ensure M2M edges visible to the background task
+            await self.db.flush()
             try:
                 await attach_documents_to_assistant_task.kiq(str(assistant.id), [str(d.id) for d in to_attach])
             except Exception:
@@ -189,7 +189,6 @@ class AssistantService:
     async def stage_assistant(self, data: AssistantCreate, workspace_id: UUID) -> Assistant:
         knowledge_document_ids = data.knowledge_document_ids
         assistant_data = data.model_dump(exclude={"knowledge_document_ids"})
-        # Coerce UUIDs to str so the JSONB column can serialize cleanly.
         for field_name in ("enabled_integration_connection_ids", "enabled_mcp_connection_ids"):
             if assistant_data.get(field_name) is not None:
                 assistant_data[field_name] = [str(cid) for cid in assistant_data[field_name]]
@@ -218,7 +217,6 @@ class AssistantService:
         knowledge_document_ids = update_data.pop("knowledge_document_ids", None)
         knowledge_docs_was_set = "knowledge_document_ids" in data.model_dump(exclude_unset=True)
 
-        # voice/amplua cross-validation: when only one of them is changing, validate against the existing other.
         if "voice" in update_data or "amplua" in update_data:
             effective_voice = update_data.get("voice", assistant.voice)
             effective_amplua = update_data.get("amplua", assistant.amplua)
@@ -252,7 +250,6 @@ class AssistantService:
 
         has_changes = update_data or knowledge_docs_was_set
         if has_changes:
-            # system_prompt changed → enhanced version is stale.
             if "system_prompt" in update_data:
                 update_data["enhanced_system_prompt"] = None
 
@@ -292,7 +289,6 @@ class AssistantService:
                 logger.exception(f"Failed to delete avatar object for assistant {assistant_id}: {avatar_key}")
 
         if vector_store_id:
-            # Only the store is per-assistant; file_ids stay (other assistants may still link them).
             try:
                 await KnowledgeService(self.db).backend.delete_store(vector_store_id)
             except Exception:
@@ -308,8 +304,6 @@ class AssistantService:
         data: bytes,
         content_type: str,
     ) -> Assistant | None:
-        # content_type is just an early filter; bytes are always re-encoded to WebP
-        # (squared, resized, EXIF stripped) by normalize_avatar.
         assistant = await self.get_assistant_by_id(assistant_id, workspace_id)
         if not assistant:
             return None
@@ -327,7 +321,6 @@ class AssistantService:
         )
         await self.db.commit()
 
-        # Best-effort cleanup; failure leaves an orphan S3 object but the new avatar resolves.
         if previous_key and previous_key != key:
             try:
                 await delete_file(previous_key)
@@ -385,7 +378,6 @@ class AssistantService:
         return await paginate(self.db, query, page=page, page_size=page_size)
 
     async def list_assistant_ids_for_workspace(self, workspace_id: UUID) -> list[UUID]:
-        # Cheap id-only fetch for fan-out paths (sync, broadcast, etc.); avoids loading full ORM rows.
         result = await self.db.execute(select(Assistant.id).where(Assistant.workspace_id == workspace_id))
         return [row[0] for row in result.all()]
 
@@ -395,6 +387,7 @@ class AssistantService:
         workspace_id: UUID,
         page: int,
         page_size: int,
+        status: AssistantGuidelineStatusEnum | None,
     ) -> tuple[list[AssistantGuideline], int]:
         query = (
             select(AssistantGuideline)
@@ -404,7 +397,28 @@ class AssistantService:
             )
             .order_by(AssistantGuideline.created_at.desc(), AssistantGuideline.id.desc())
         )
+        if status is not None:
+            query = query.where(AssistantGuideline.status == status)
         return await paginate(self.db, query, page=page, page_size=page_size)
+
+    async def count_guidelines_by_status(
+        self,
+        assistant_id: UUID,
+        workspace_id: UUID,
+    ) -> AssistantGuidelineStatusCounts:
+        result = await self.db.execute(
+            select(AssistantGuideline.status, func.count())
+            .where(
+                AssistantGuideline.assistant_id == assistant_id,
+                AssistantGuideline.workspace_id == workspace_id,
+            )
+            .group_by(AssistantGuideline.status)
+        )
+        counted = dict(result.all())
+        return AssistantGuidelineStatusCounts(
+            active=counted.get(AssistantGuidelineStatusEnum.ACTIVE, 0),
+            reverted=counted.get(AssistantGuidelineStatusEnum.REVERTED, 0),
+        )
 
     async def check_name_exists(self, name: str, workspace_id: UUID, exclude_assistant_id: UUID | None) -> bool:
         clause = exists().where(Assistant.workspace_id == workspace_id, Assistant.name == name)
@@ -445,7 +459,6 @@ class AssistantService:
         await self.db.flush()
 
         if source.knowledge_documents:
-            # Gives the clone its own VS + attachments; bare M2M rows would mean no KB until next sync.
             await self._sync_knowledge_documents(clone, [d.id for d in source.knowledge_documents], workspace_id)
 
         await self.db.commit()
@@ -453,7 +466,6 @@ class AssistantService:
         return await self.get_assistant_by_id(clone.id, workspace_id)
 
     async def get_leaderboard(self, workspace_id: UUID, days: int) -> AssistantLeaderboardResponse:
-        # days=0 means all time.
         cutoff_date = utcnow() - timedelta(days=days) if days > 0 else None
 
         total_assistants_result = await self.db.execute(

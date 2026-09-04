@@ -20,7 +20,7 @@ e2e_log      = $${TMPDIR:-/tmp}/alloya-e2e-$$$$.log
 # (developer velocity + credits). Run the affected target locally when a change touches its risk surface;
 # use `make e2e-matrix` for cross-cutting telephony/media changes or a release whose delta warrants it.
 E2E_MATRIX_SUITES = e2e-telephony e2e-medialoss e2e-handoff e2e-transfer e2e-escalate e2e-reroute \
-                    e2e-write e2e-stall e2e-barge e2e-webstall e2e-acksilent e2e-playback \
+                    e2e-write e2e-stall e2e-barge e2e-webstall e2e-webbarge e2e-kbrace e2e-acksilent e2e-playback \
                     e2e-chain e2e-live e2e-recording e2e-manualturn e2e-manualhandoff
 # Suites held out of the matrix: they bill real vendor spend.
 E2E_SPEND_SUITES = e2e-kb-grounding e2e-concurrency
@@ -170,6 +170,12 @@ e2e-live:  ## Live-event conformance: a REAL inbound call watched on the dashboa
 
 e2e-webstall:  ## Web-leg stall e2e: drives the real /web-call socket against a provider that answers nothing.
 	FAKE_YANDEX_FAULT=silent E2E_SELECT="e2e and webstall" $(e2e-run)
+
+e2e-kbrace:  ## Knowledge race e2e: the provider narrates a search instead of answering; the caller must hear the KB answer within the dead-air budget.
+	FAKE_YANDEX_FAULT=narrated_search FAKE_YANDEX_SCRIPT="сколько стоит окрашивание в один тон" E2E_SELECT="e2e and kbrace" $(e2e-run)
+
+e2e-webbarge:  ## Web-leg barge-in over an INJECTED clip on the shipped manual engine: the caller's voice must stop our check-in within a second.
+	FAKE_SPEECHKIT_CHUNKS=300 E2E_VAD_ENGINE=manual E2E_SELECT="e2e and webbarge" $(e2e-run)
 
 e2e-acksilent:  ## Ack-then-silent e2e: provider acknowledges the turn then dies; the caller must still be carried.
 	FAKE_YANDEX_SCRIPT=1 FAKE_YANDEX_FAULT=ack_then_silent E2E_SELECT="e2e and acksilent" $(e2e-run)

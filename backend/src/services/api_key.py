@@ -20,9 +20,9 @@ from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
-LAST_USED_THROTTLE = timedelta(minutes=1)  # coalesce last_used_at writes — no UPDATE+COMMIT per request
+LAST_USED_THROTTLE = timedelta(minutes=1)
 
-API_KEY_CACHE_TTL = 300  # 5 minutes
+API_KEY_CACHE_TTL = 300
 API_KEY_CACHE_PREFIX = "api_key:"
 
 
@@ -60,7 +60,7 @@ class APIKeyService:
             key_hash=key_hash,
             key_prefix=key_prefix,
             name=name,
-            role=role,  # least privilege by default: an integration rarely needs to manage billing or members
+            role=role,
             workspace_id=workspace_id,
             created_by_user_id=created_by_user_id,
             expires_at=expires_at,

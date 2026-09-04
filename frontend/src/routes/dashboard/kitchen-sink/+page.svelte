@@ -43,6 +43,7 @@
 	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import { SearchSelect } from '$lib/components/ui/search-select';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
+	import { SectionHeader } from '$lib/components/ui/section-header';
 	import { Select } from '$lib/components/ui/select';
 	import { Slider } from '$lib/components/ui/slider';
 	import { Switch } from '$lib/components/ui/switch';
@@ -293,7 +294,7 @@
 		<Card>
 			<CardContent class="flex flex-wrap items-center gap-3 p-6">
 				<div class="flex flex-col items-center gap-1">
-					<SavingsBadge text="2 месяца бесплатно!" class="inline-flex" />
+					<SavingsBadge text="2 месяца бесплатно" class="inline-flex" />
 					<span class="text-muted-foreground text-[10px]">savings</span>
 				</div>
 				{#each BADGE_VARIANTS as variant (variant)}
@@ -436,6 +437,40 @@
 				</span>
 			</CardContent>
 		</Card>
+	</section>
+
+	<section class="space-y-4">
+		<h2 class="text-xl font-semibold">Section header: one title block, one control slot</h2>
+		<p class="text-muted-foreground text-sm">
+			Every tab that pairs a title with a filter renders this primitive, so sibling tabs keep the same geometry: the
+			text block wraps first, the control keeps its width on desktop and scrolls on narrow screens.
+		</p>
+		<div class="@container space-y-6 rounded-lg border p-4">
+			<SectionHeader title="История обучения" description="Правила, которые ассистент вывел из звонков.">
+				<SegmentedControl
+					segments={[
+						{ id: 'all', label: 'Все' },
+						{ id: 'active', label: 'Действуют' },
+						{ id: 'reverted', label: 'Отменены' }
+					]}
+					value="all"
+					onchange={() => {}}
+				/>
+			</SectionHeader>
+			<SectionHeader
+				title="Аттестация"
+				description="Очень длинное описание, которое переносится на вторую строку и всё равно не сдвигает контрол вниз на широком экране."
+			>
+				<SegmentedControl
+					segments={[
+						{ id: 'week', label: 'Неделя' },
+						{ id: 'month', label: 'Месяц' }
+					]}
+					value="week"
+					onchange={() => {}}
+				/>
+			</SectionHeader>
+		</div>
 	</section>
 
 	<section class="space-y-4">

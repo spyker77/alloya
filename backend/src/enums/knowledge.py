@@ -24,4 +24,4 @@ class KnowledgeSyncStatusEnum(StrEnum):
 
 class KnowledgeBackendEnum(StrEnum):
     VECTOR_STORE = "vector_store"
-    FAKE = "fake"  # for tests
+    FAKE = "fake"

@@ -10,8 +10,6 @@
 		disabled?: boolean;
 		title: string;
 		description?: string;
-		// 'default': `py-4 first:pt-0 last:pb-0` for divide-y groups.
-		// 'compact': zero padding for `space-y-N` groups with smaller text.
 		variant?: 'default' | 'compact';
 		onchange?: (checked: boolean) => void;
 		children?: Snippet;

@@ -23,7 +23,6 @@
 	let sentinelEl = $state<HTMLDivElement>();
 	let showToggle = $state(true);
 
-	// Hide the sticky toggle before it escapes the parent card boundary
 	$effect(() => {
 		const el = sentinelEl;
 		if (!el) return;
@@ -39,7 +38,6 @@
 		return () => observer.disconnect();
 	});
 
-	// Instance-scoped marked — no global mutation
 	const markedInstance = new Marked({ breaks: true, gfm: true });
 
 	const renderedMarkdown = $derived.by(() => {
@@ -50,7 +48,6 @@
 </script>
 
 <div class={cn('relative', className)}>
-	<!-- Sticky toggle — floats in place during page scroll -->
 	<div
 		class="duration-fast pointer-events-none sticky top-4 z-10 -mb-12 flex justify-end transition-opacity"
 		class:opacity-0={!showToggle}
@@ -92,7 +89,6 @@
 		/>
 	{/if}
 
-	<!-- Sentinel for IntersectionObserver — hides toggle before it escapes the card -->
 	<div bind:this={sentinelEl} class="pointer-events-none -mt-px h-px" aria-hidden="true"></div>
 </div>
 

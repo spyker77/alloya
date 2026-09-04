@@ -7,12 +7,17 @@ from src.utils.billing_dates import add_months
 logger = logging.getLogger(__name__)
 
 
-def cycle_start_for(subscription: Subscription, now: datetime) -> datetime:
-    anchor = subscription.usage_cycle_start
+def service_until_for(subscription: Subscription) -> datetime | None:
     service_until = subscription.current_period_end
     for promised_until in (subscription.next_retry_at, subscription.entitlement_hold_until):
         if promised_until is not None and (service_until is None or promised_until > service_until):
             service_until = promised_until
+    return service_until
+
+
+def cycle_start_for(subscription: Subscription, now: datetime) -> datetime:
+    anchor = subscription.usage_cycle_start
+    service_until = service_until_for(subscription)
     months = (now.year - anchor.year) * 12 + now.month - anchor.month
     while months > 0:
         candidate = add_months(subscription.billing_anchor_day, anchor, months)

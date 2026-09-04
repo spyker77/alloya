@@ -1,7 +1,7 @@
 import logging
 from html import escape
 
-from src.enums.notification import NotificationChannelKindEnum
+from src.enums.notification import NotificationChannelKindEnum, NotificationEnrollmentEnum
 from src.infrastructure.email import send_email
 from src.notifications.base import ChannelSpec, NotificationDeliveryError, NotificationPayload
 
@@ -9,7 +9,6 @@ logger = logging.getLogger(__name__)
 
 
 def _render_fallback_html(payload: NotificationPayload) -> str:
-    # UniSender requires HTML — wrap plain text, preserve line breaks, add CTA if link.
     body = escape(payload.body_text).replace("\n", "<br>")
     cta = ""
     if payload.link:
@@ -43,6 +42,6 @@ SPEC = ChannelSpec(
     kind=NotificationChannelKindEnum.EMAIL,
     name_i18n_key="notifications_channel_email_name",
     description_i18n_key="notifications_channel_email_description",
-    requires_enrollment=False,
+    enrollment=NotificationEnrollmentEnum.NONE,
     sender=send,
 )

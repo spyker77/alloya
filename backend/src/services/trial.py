@@ -13,7 +13,6 @@ logger = logging.getLogger(__name__)
 
 
 async def get_trial_summary(workspace_id: UUID) -> dict | None:
-    # used_minutes rounds up so the UI and admit check never disagree at the boundary.
     async with db_context() as db:
         result = await db.execute(
             select(Subscription)

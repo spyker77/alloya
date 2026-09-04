@@ -23,7 +23,6 @@ class InvoiceService:
         self.db = db
 
     async def _generate_invoice_number(self) -> str:
-        # INV-YYYYMM-NNNN. MAX-based sequencing is gap-tolerant (unlike COUNT).
         now = utcnow()
         prefix = f"INV-{now.year}{now.month:02d}-"
 
@@ -55,7 +54,6 @@ class InvoiceService:
         subscription_id: UUID,
         payment_id: UUID | None = None,
     ) -> Invoice:
-        # On concurrent number collision, retries in a SAVEPOINT so the outer txn is unaffected.
         for attempt in range(MAX_NUMBER_RETRIES):
             number = await self._generate_invoice_number()
             invoice = Invoice(
@@ -79,7 +77,6 @@ class InvoiceService:
                     await self.db.flush()
                 return invoice
             except IntegrityError as e:
-                # Only retry on number-uniqueness violations.
                 exc_str = str(e)
                 if "invoices_number_key" not in exc_str and "uq_invoices_number" not in exc_str:
                     raise
@@ -98,7 +95,6 @@ class InvoiceService:
         credit_balance: int,
         billing_interval: BillingIntervalEnum | None = None,
     ) -> Invoice:
-        # Base plan charge only — overages were paid pay-as-you-go from prepaid balance.
         interval = billing_interval or subscription.billing_interval
         plan_price = plan.yearly_price if interval == BillingIntervalEnum.YEARLY else plan.monthly_price
         subtotal = plan_price

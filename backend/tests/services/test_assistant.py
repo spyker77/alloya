@@ -711,13 +711,13 @@ async def test_delete_assistant_drops_yandex_vector_store(
     await knowledge_service.link_document_to_assistant(assistant, doc)
     store_id = assistant.vector_store_id
     assert store_id is not None
-    assert store_id in FakeKnowledgeBackend._attachments
+    assert FakeKnowledgeBackend._store_path(store_id).exists()
 
     assistant_service = AssistantService(db_session)
     await assistant_service.delete_assistant(assistant.id, test_user.workspace_id)
 
     # The store should be gone from the fake backend's state, mirroring Yandex delete_store().
-    assert store_id not in FakeKnowledgeBackend._attachments
+    assert not FakeKnowledgeBackend._store_path(store_id).exists()
 
 
 async def test_sync_knowledge_documents_enqueues_attach_task_and_commits_m2m(

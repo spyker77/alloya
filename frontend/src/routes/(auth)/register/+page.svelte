@@ -25,7 +25,7 @@
 	let confirmPassword = $state('');
 	let pdConsent = $state(false);
 	let marketingConsent = $state(false);
-	let faxNumber = $state(''); // honeypot — bound by HoneypotField
+	let faxNumber = $state('');
 	let renderedAtMs: number | undefined;
 
 	onMount(() => {
@@ -35,13 +35,11 @@
 	const inviteCode = $derived(page.url.searchParams.get('invite'));
 	const referralCode = $derived(page.url.searchParams.get('ref'));
 
-	// Live confirm-password feedback — only meaningful once the user has typed in both.
 	const passwordsMatch = $derived(password.length > 0 && confirmPassword.length > 0 && password === confirmPassword);
 	const passwordsMismatch = $derived(password.length > 0 && confirmPassword.length > 0 && password !== confirmPassword);
 
 	const register = createResource(
 		async () => {
-			// Register with invite code if present - backend handles workspace join atomically.
 			await auth.register({
 				email,
 				password,
@@ -84,7 +82,7 @@
 <CardHeader class="space-y-1 pb-4 text-center">
 	<Logo variant="hero" href="/" />
 
-	<CardTitle class="text-foreground/90 text-xl font-semibold">{m.auth_createaccount()}</CardTitle>
+	<CardTitle level={1} class="text-foreground/90 text-xl font-semibold">{m.auth_createaccount()}</CardTitle>
 	<CardDescription class="text-muted-foreground">
 		{#if inviteCode}
 			{m.auth_registerwithinvite()}

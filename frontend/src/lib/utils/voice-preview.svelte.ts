@@ -14,7 +14,7 @@ export class VoicePreview {
 	readonly #meter = new AmplitudeMeter();
 	#ctx: AudioContext | null = null;
 	#source: AudioBufferSourceNode | null = null;
-	#playToken = 0; // bumped on every stop()/play() so a superseded in-flight request aborts
+	#playToken = 0;
 	#bufferCache = new SvelteMap<string, AudioBuffer>();
 
 	get amplitude(): number {
@@ -31,7 +31,7 @@ export class VoicePreview {
 
 	async play(voice: VoiceType, amplua: YandexAmpluaType, text?: string): Promise<void> {
 		this.stop();
-		const token = this.#playToken; // any later stop()/play() bumps this and aborts us mid-flight
+		const token = this.#playToken;
 		const key = voiceKey(voice, amplua, text);
 		this.errorKey = null;
 		this.loadingKey = key;
@@ -40,7 +40,7 @@ export class VoicePreview {
 			await ctx.resume();
 			if (token !== this.#playToken) return;
 			const audioBuffer = await this.#loadBuffer(key, voice, amplua, text, ctx);
-			if (token !== this.#playToken) return; // a newer voice was clicked while we decoded
+			if (token !== this.#playToken) return;
 
 			const source = ctx.createBufferSource();
 			source.buffer = audioBuffer;
