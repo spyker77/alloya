@@ -6,6 +6,7 @@ import pytest
 from openai import AsyncOpenAI, BadRequestError
 from tests.services._knowledge_contract import CONTRACT
 
+from src.config import CONFIG
 from src.services.knowledge_backends import (
     SEARCH_SNIPPET_BUDGET,
     FakeKnowledgeBackend,
@@ -302,3 +303,74 @@ def test_plain_speech_survives_the_markdown_strip():
 )
 def test_off_band_answers_fail_closed_on_protocol_machinery(text):
     assert clean_spoken_kb_answer(text) == ""
+
+
+@pytest.mark.parametrize(
+    "rendering",
+    [
+        "(пустая строка)",
+        "Пустая строка.",
+        "«пусто»",
+        '""',
+        "—",
+        "Ничего не найдено.",
+        "null",
+        "",
+        "   ",
+        "[пустой ответ]",
+        "\n\u200b",
+        "\u200b\u200c\u200d\u2060\ufeff",
+        "\u2066\u2069",
+        "\u0301\ufe0f",
+        "…",
+        "🙂",
+        "\u200b(пу\u200bстая строка)\ufeff",
+    ],
+)
+def test_a_rendering_of_nothing_found_is_not_an_answer(rendering):
+    assert clean_spoken_kb_answer(rendering) == ""
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Пусто бывает по понедельникам — в остальные дни запись открыта с девяти.",
+        "Ничего не найдено по этому адресу, но филиал на Ленина работает до восьми.",
+        "Женская стрижка — восемьсот рублей.",
+        "0",
+        "15:30",
+        "Приём ведёт И\u0306ван.",
+    ],
+)
+def test_a_real_answer_that_merely_mentions_emptiness_is_kept(answer):
+    assert clean_spoken_kb_answer(answer) == answer
+
+
+def test_invisible_formatting_does_not_change_a_real_answer():
+    assert clean_spoken_kb_answer("\ufeffПриём стоит 2\u2060300 ₽.\u200b") == "Приём стоит 2300 ₽."
+    assert clean_spoken_kb_answer("2\u202f300 ₽") == "2 300 ₽"
+
+
+def test_invisible_formatting_cannot_disguise_protocol_machinery():
+    assert clean_spoken_kb_answer("<tool_\u200bresult>скрытый результат</tool_result>") == ""
+
+
+@pytest.mark.parametrize(
+    "deltas, expected",
+    [
+        (["\n", "\u200b"], None),
+        (["\u2066", "…", "\u2069"], None),
+        (["0"], "0"),
+        (["Приём стоит ", "2\u2060300 ₽.\u200b"], "Приём стоит 2300 ₽."),
+    ],
+)
+async def test_answer_validation_preserves_usage_and_search_contract(kb_answer_server, deltas, expected):
+    requests = kb_answer_server(deltas)
+
+    answer = await VectorStoreBackend().answer("vs-1", "Сколько стоит приём?", "", CONFIG.REALTIME_MODEL, "Правила")
+
+    assert answer.text == expected
+    assert (answer.input_tokens, answer.output_tokens) == (41, 7)
+    assert len(requests) == 1
+    assert requests[0]["tool_choice"] == {"type": "file_search"}
+    assert requests[0]["tools"][0]["vector_store_ids"] == ["vs-1"]

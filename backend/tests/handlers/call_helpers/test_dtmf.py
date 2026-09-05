@@ -22,7 +22,8 @@ def _rig():
     handler.turn = TurnEngine(clock.now)
     handler.state.messages = []
     handler.update_call_messages = AsyncMock()
-    handler._cp_discard_queued_playback = AsyncMock()
+    handler._cp_supersede_playback = AsyncMock()
+    handler._cp_on_caller_speech = MagicMock()
     handler._cp_mark_activity = MagicMock()
     handler._cp_on_caller_turn = MagicMock()
     handler._launch_control_decision = MagicMock()
@@ -82,24 +83,70 @@ async def test_an_empty_buffer_never_flushes():
     assert ws.send.await_args_list == []
 
 
-async def test_the_first_key_silences_the_assistant_and_every_key_counts_as_activity():
+async def test_the_second_key_silences_the_assistant_and_every_key_counts_as_activity():
     dtmf, handler, ws, _clock = _rig()
     handler.turn.response_in_flight = True
 
-    for digit in "12":
-        await dtmf.handle_digit(digit, ws)
+    await dtmf.handle_digit("1", ws)
+    handler._cp_supersede_playback.assert_not_awaited()
+    assert handler.turn.condemn_response is False
 
-    handler._cp_discard_queued_playback.assert_awaited_once()  # typing = acting; the assistant must shut up once
-    assert handler.turn.condemn_response is True  # the STREAMING tail must not keep talking over the keypad
-    assert handler._cp_mark_activity.call_count == 2  # a slow entry must never trip the silence hangup
+    await dtmf.handle_digit("2", ws)
+
+    handler._cp_supersede_playback.assert_awaited_once()
+    handler._cp_on_caller_speech.assert_called_once()
+    assert handler.turn.condemn_response is True
+    assert handler._cp_mark_activity.call_count == 2
 
 
-async def test_typing_when_nothing_is_streaming_condemns_nothing():
-    dtmf, handler, ws, _clock = _rig()
+async def test_one_accidental_keypress_never_cuts_the_answer_and_is_never_read_back():
+    dtmf, handler, ws, clock = _rig()
+    handler.turn.response_in_flight = True
 
     await dtmf.handle_digit("5", ws)
+    clock.advance(DTMF_INTERDIGIT_FLUSH_SECONDS + 1.0)
+    await dtmf.tick(ws)
 
+    handler._cp_supersede_playback.assert_not_awaited()
     assert handler.turn.condemn_response is False
+    handler._cp_on_caller_turn.assert_not_called()
+    assert ws.send.await_args_list == []
+    assert dtmf.buffer == []
+
+
+async def test_a_stray_hash_with_nothing_typed_is_a_complete_no_op():
+    dtmf, handler, ws, _clock = _rig()
+    handler.turn.response_in_flight = True
+
+    await dtmf.handle_digit("#", ws)
+
+    handler._cp_supersede_playback.assert_not_awaited()
+    assert handler.turn.condemn_response is False
+    handler._cp_mark_activity.assert_not_called()
+    assert ws.send.await_args_list == []
+
+
+async def test_a_single_digit_the_caller_terminates_is_a_real_entry():
+    dtmf, handler, ws, _clock = _rig()
+
+    for digit in "1#":
+        await dtmf.handle_digit(digit, ws)
+
+    handler._cp_supersede_playback.assert_awaited_once()
+    handler._cp_on_caller_turn.assert_called_once()
+    assert "1" in handler.update_call_messages.await_args.args[0].content
+
+
+async def test_keys_pressed_while_the_caller_talks_to_a_human_are_ignored():
+    dtmf, handler, ws, _clock = _rig()
+    handler.state.monitoring = True
+
+    for digit in "123#":
+        await dtmf.handle_digit(digit, ws)
+
+    handler._cp_on_caller_turn.assert_not_called()
+    handler._cp_supersede_playback.assert_not_awaited()
+    assert ws.send.await_args_list == []
 
 
 async def test_a_runaway_entry_flushes_at_the_buffer_cap():

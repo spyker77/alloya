@@ -8,6 +8,7 @@ from sqlalchemy import exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ai.agents.kb_qualifier_agent import normalize_knowledge_text
+from src.enums.compliance import ExternalObjectKindEnum
 from src.enums.knowledge import (
     KnowledgeDocumentStatusEnum,
     KnowledgeSyncReasonEnum,
@@ -18,6 +19,7 @@ from src.infrastructure.storage import delete_file, save_file
 from src.models.assistant import Assistant, assistant_knowledge_documents
 from src.models.knowledge_document import KnowledgeDocument
 from src.schemas.knowledge import KnowledgeReindexResult
+from src.services.compliance import defer_external_deletion
 from src.services.knowledge_backends import KnowledgeBackend, get_knowledge_backend
 from src.services.knowledge_extraction import (
     EXTRACTION_DEADLINE,
@@ -42,8 +44,21 @@ SUPPORTED_MIMES = {
 }
 
 
+async def abandon_indexed_file(db: AsyncSession, file_id: str, workspace_id: UUID) -> None:
+    try:
+        await get_knowledge_backend().delete_file(file_id)
+    except Exception as exc:
+        logger.exception(f"Could not delete abandoned knowledge file {file_id}; deferring")
+        await defer_external_deletion(db, ExternalObjectKindEnum.YANDEX_FILE, file_id, workspace_id, exc)
+        await db.commit()
+
+
 class KnowledgeDeletionError(RuntimeError):
-    """The document was not fully removed from every durable copy; retry is safe."""
+    pass
+
+
+class KnowledgeDocumentDisappeared(RuntimeError):
+    pass
 
 
 async def indexable_payload(filename: str, content_type: str, doc_id: UUID, file_data: bytes) -> IndexablePayload:
@@ -117,12 +132,48 @@ class KnowledgeService:
         return await self.linked_assistant_ids(doc)
 
     async def record_indexed(self, doc: KnowledgeDocument, file_id: str) -> None:
+        doc_id, workspace_id = doc.id, doc.workspace_id
         try:
-            doc.vector_store_file_id = file_id
+            await self.db.execute(
+                update(KnowledgeDocument)
+                .where(KnowledgeDocument.id == doc_id, KnowledgeDocument.vector_store_file_id.is_(None))
+                .values(vector_store_file_id=file_id)
+            )
+            current = (
+                await self.db.execute(
+                    select(KnowledgeDocument)
+                    .where(KnowledgeDocument.id == doc_id)
+                    .execution_options(populate_existing=True)
+                )
+            ).scalar_one_or_none()
             await self.db.commit()
         except Exception:
-            await self.backend.delete_file(file_id)
+            await self.db.rollback()
+            stored_id = (
+                await self.db.execute(
+                    select(KnowledgeDocument.vector_store_file_id).where(KnowledgeDocument.id == doc_id)
+                )
+            ).scalar_one_or_none()
+            await self.db.commit()
+            if stored_id != file_id:
+                await abandon_indexed_file(self.db, file_id, workspace_id)
             raise
+        if current is None or current.vector_store_file_id != file_id:
+            await abandon_indexed_file(self.db, file_id, workspace_id)
+        if current is None:
+            raise KnowledgeDocumentDisappeared()
+
+    async def fail_processing(self, document_id: UUID, error: str) -> bool:
+        result = await self.db.execute(
+            update(KnowledgeDocument)
+            .where(
+                KnowledgeDocument.id == document_id,
+                KnowledgeDocument.status == KnowledgeDocumentStatusEnum.PROCESSING,
+            )
+            .values(status=KnowledgeDocumentStatusEnum.FAILED, error_message=error[:500])
+        )
+        await self.db.commit()
+        return result.rowcount == 1
 
     async def _linked_assistant_stores(self, doc: KnowledgeDocument) -> list[tuple[UUID, str | None]]:
         result = await self.db.execute(

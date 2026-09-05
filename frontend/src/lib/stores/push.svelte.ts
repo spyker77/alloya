@@ -58,10 +58,18 @@ async function refreshDevices(): Promise<void> {
 	state.devices = result.items;
 }
 
+let listenersBound = false;
+
+function readPermission(): void {
+	state.permission = 'Notification' in window ? Notification.permission : null;
+}
+
 async function init(): Promise<void> {
 	if (!browser) return;
+	readPermission();
+	if (listenersBound) return;
+	listenersBound = true;
 	state.platform = platformFor(readEnvironment(window));
-	state.permission = 'Notification' in window ? Notification.permission : null;
 	window.addEventListener('beforeinstallprompt', (event) => {
 		event.preventDefault();
 		state.installPrompt = event as InstallPromptEvent;
@@ -74,7 +82,9 @@ async function init(): Promise<void> {
 		if (event.data?.type === 'push-subscription-changed') void resync();
 	});
 	document.addEventListener('visibilitychange', () => {
-		if (document.visibilityState === 'visible') void navigator.clearAppBadge?.();
+		if (document.visibilityState !== 'visible') return;
+		readPermission();
+		void navigator.clearAppBadge?.();
 	});
 	void navigator.clearAppBadge?.();
 }

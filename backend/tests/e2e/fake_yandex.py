@@ -1,16 +1,56 @@
 import asyncio
 import base64
 import os
+import time
 from dataclasses import dataclass
+from pathlib import Path
 
+import numpy as np
 import orjson
 import uvicorn
 import websockets
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
+from tests.e2e.audio import speech_like_pcm
 
 from src.handlers.call_helpers.constants import CALL_VAD_SILENCE_MS
+from src.handlers.call_helpers.lines import IDLE_REENGAGE_LINE
+
+ECHO_WINDOW_S = 2.0
+SPOKEN_LEDGER = os.environ.get("FAKE_SPOKEN_LEDGER", "")
+SYNTHETIC_TONES_HZ = (120.0, 700.0)
+TONE_HALF_WIDTH_HZ = 25.0
+CALLER_RMS_FLOOR = 300.0
+BUFFER_CAP_BYTES = 24000 * 2 * 30
+PROVIDER_RATE = 24000
+
+
+def caller_speech_present(pcm: bytes) -> bool:
+    samples = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype=np.int16).astype(np.float64)
+    if len(samples) < PROVIDER_RATE // 10:
+        return False
+    spectrum = np.abs(np.fft.rfft(samples)) ** 2
+    freqs = np.fft.rfftfreq(len(samples), 1 / PROVIDER_RATE)
+    voice_band = (freqs >= 80) & (freqs <= 3600)
+    synthetic = np.zeros_like(freqs, dtype=bool)
+    for tone in SYNTHETIC_TONES_HZ:
+        synthetic |= np.abs(freqs - tone) <= TONE_HALF_WIDTH_HZ
+    residual_energy = spectrum[voice_band & ~synthetic].sum() / len(samples)
+    residual_rms = np.sqrt(residual_energy / len(samples) * 2) if residual_energy > 0 else 0.0
+    return bool(residual_rms > CALLER_RMS_FLOOR)
+
+
+def spoken_clip_at(now: float, ledger_path: str = SPOKEN_LEDGER) -> str:
+    if not ledger_path or not Path(ledger_path).exists():
+        return ""
+    with Path(ledger_path).open(encoding="utf-8") as f:
+        for line in reversed(f.readlines()):
+            entry = orjson.loads(line)
+            if entry.get("voiced") and entry["at"] <= now <= entry["at"] + entry["seconds"] + ECHO_WINDOW_S:
+                return entry["text"]
+    return ""
+
 
 GREETING_CHUNKS = ("Здравствуйте! ", "Чем могу ", "помочь?")
 GREETING = "".join(GREETING_CHUNKS)
@@ -45,6 +85,7 @@ NAMED_SCRIPTS = {
     "1": [DEFAULT_CALLER_SCRIPT],
     "waiting": [DEFAULT_CALLER_SCRIPT, WAITING_FOLLOWUP],
     "orders": ORDER_TURNS,
+    "echo": [ORDER_TURNS[0], IDLE_REENGAGE_LINE],
 }
 
 
@@ -92,11 +133,13 @@ class FakeYandexRealtime:
         tool_calls: list[ScriptedToolCall] | None = None,
     ) -> None:
         self._buffer_ms = 0.0  # audio received since the last commit, in ms — mirrors the provider
+        self._buffer = bytearray()
         self.host = host
         self.port = port
         self.fault = fault or os.environ.get("FAKE_YANDEX_FAULT", "")
         self.barge = os.environ.get("FAKE_YANDEX_BARGE", "") == "1"
         self.audio_ms = int(os.environ.get("FAKE_YANDEX_AUDIO_MS", "") or 60)
+        self.audible = os.environ.get("FAKE_YANDEX_AUDIO", "silence") == "speech"
         self._barged = False
         self.manual_turns = False
         self._voice_task = None
@@ -105,6 +148,9 @@ class FakeYandexRealtime:
         raw_script = script or os.environ.get("FAKE_YANDEX_SCRIPT", "")
         self.scripts = NAMED_SCRIPTS.get(raw_script, [raw_script] if raw_script else [])
         self._script_idx = 0
+        self._reply_text = ""
+        self._reply_audible_until = 0.0
+        self._reply_audio = b""
         if tool_calls is None:
             tool_calls = parse_tool_calls(os.environ.get("FAKE_YANDEX_TOOL_CALLS", ""))
         self.tool_calls = tool_calls
@@ -152,7 +198,10 @@ class FakeYandexRealtime:
                         await _send(ws, {"type": "session.updated", "session": session})
                     case "input_audio_buffer.append":
                         self.saw_input_audio = True
-                        self._buffer_ms += len(base64.b64decode(msg.get("audio") or "")) / 2 / 24000 * 1000
+                        pcm = base64.b64decode(msg.get("audio") or "")
+                        self._buffer_ms += len(pcm) / 2 / 24000 * 1000
+                        self._buffer += pcm
+                        del self._buffer[:-BUFFER_CAP_BYTES]
                     case "input_audio_buffer.commit" if self.manual_turns:
                         await self._transcribe_committed_turn(ws)
                     case "conversation.item.create":
@@ -171,12 +220,23 @@ class FakeYandexRealtime:
             self._chain_armed = False
         await _send(ws, {"type": "conversation.item.created", "item": item})
 
+    def _own_words_heard(self) -> str:
+        if self.audible and self._reply_text and time.monotonic() <= self._reply_audible_until + ECHO_WINDOW_S:
+            return self._reply_text
+        return spoken_clip_at(time.time())
+
     async def _transcribe_committed_turn(self, ws) -> None:
+        committed = bytes(self._buffer)
+        self._buffer_ms = 0.0
+        self._buffer.clear()
+        own_words = self._own_words_heard()
+        if own_words and not caller_speech_present(committed):
+            await _send(ws, {"type": "conversation.item.input_audio_transcription.completed", "transcript": own_words})
+            return
         if self._script_idx >= len(self.scripts):
             return
         utterance = self.scripts[self._script_idx]
         self._script_idx += 1
-        self._buffer_ms = 0.0
         await _send(ws, {"type": "conversation.item.input_audio_transcription.completed", "transcript": utterance})
 
     async def _maybe_voice_caller(self, ws) -> None:
@@ -239,6 +299,8 @@ class FakeYandexRealtime:
             await self._respond_with_tool_call(ws, rid, scripted)
             return
         chunks = self._answer_chunks() if answering_caller else GREETING_CHUNKS
+        self._reply_text = "".join(chunks)
+        self._reply_audible_until = time.monotonic() + self.audio_ms / 1000
         for chunk in chunks:
             await _send(ws, {"type": "response.output_text.delta", "delta": chunk, "item_id": item, "response_id": rid})
         for i in range(max(1, self.audio_ms // 20)):  # 960 B of PCM16 @ 24 kHz == 20 ms
@@ -246,7 +308,7 @@ class FakeYandexRealtime:
                 ws,
                 {
                     "type": "response.output_audio.delta",
-                    "delta": base64.b64encode(b"\x00" * 960).decode(),
+                    "delta": base64.b64encode(self._reply_frame(i)).decode(),
                     "item_id": item,
                     "response_id": rid,
                 },
@@ -308,6 +370,13 @@ class FakeYandexRealtime:
                 },
             },
         )
+
+    def _reply_frame(self, index: int) -> bytes:
+        if not self.audible:
+            return b"\x00" * 960
+        if index == 0:
+            self._reply_audio = speech_like_pcm(max(20, self.audio_ms), 24000)
+        return self._reply_audio[index * 960 : (index + 1) * 960].ljust(960, b"\x00")
 
     def _answer_chunks(self) -> tuple[str, ...]:
         answered = self._answered

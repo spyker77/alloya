@@ -28,14 +28,23 @@ Regenerate this table from the Makefile's `##` help text when targets change.
 | Target | What it proves |
 | --- | --- |
 | `make e2e-acksilent` | Ack-then-silent e2e: provider acknowledges the turn then dies; the caller must still be carried |
+| `make e2e-backchannel` | Backchannel e2e: a caller hesitates through a 21 s request on the carrier leg; one short «угу» must land at the first unfinished pause after the floor without splitting the turn or delaying the answer. |
+| `make e2e-replyecho` | Reply-echo e2e: the fake model voices its replies on the echoing carrier leg; a silent caller must yield no caller turn and one utterance exactly one — the assistant never answers its own echo. |
+| `make e2e-replyecho-noaec` | Reply-echo e2e with the bridge canceller OFF: proves the engine alone never answers our own echo (onsets inside our playout are provisional, confirmed only by a transcript that is not our words). |
 | `make e2e-barge` | Barge-in e2e: caller interrupts a streaming answer; the transcript must record it as CUT |
 | `make e2e-chain` | Tool-chain e2e: one caller turn, lookup -> our follow-up turn -> the write lands at the vendor |
 | `make e2e-concurrency` | Load probe: `CALL_CONCURRENCY` simultaneous inbound calls; reports which stage sheds them (rooms / ACTIVE sessions / heard / grounded). Live arm — real Yandex. A red result on the local stack measures the RIG (51 RTP ports vs prod's 201); do not read it as prod capacity |
+| `make e2e-echo` | Carrier-echo e2e: the caller's line mirrors our check-in back at 6 dB loss and the provider hears our own words; the clip must play through and we must never answer ourselves. |
+| `make e2e-echotalk` | Carrier talk-over e2e: a caller speaks over our check-in on the echoing line; the clip keeps playing on sound alone, is cut only once their turn is confirmed, and what they said is answered. |
+
+What the fake provider «hears» on a commit: `caller_speech_present` looks at the committed audio — energy outside the fake voices' two tones (120 Hz and 700 Hz) above a floor means a caller spoke. If none did and our own voice was audible (a voiced reply within its playout plus `ECHO_WINDOW_S`, or a clip `fake-speechkit` logged to the shared `FAKE_SPOKEN_LEDGER`), the transcript is our own words — what a real STT would return for an echo. Otherwise the next scripted caller line is consumed.
 | `make e2e-escalate` | Real inbound call escalated to a human: nothing hangs up, the operator leg is recorded |
 | `make e2e-handoff` | Team-handoff e2e: caller routing intent → fake classifier ROUTE → real mid-call swap |
 | `make e2e-kb-grounding` | KB answer quality on the TELEPHONY leg against REAL Yandex (real spend): paired telephony-vs-web, same assistant, same window. The only check that the web-leg KB numbers transfer to a real SIP call |
 | `make e2e-kbrace` | Knowledge race e2e: the provider narrates a search instead of answering; the caller must hear the KB answer within the dead-air budget. |
 | `make e2e-live` | Live-event conformance: a REAL inbound call watched on the dashboard socket — proves Мониторинг is fed |
+| `make e2e-manualturn` | Manual-turn e2e: real caller audio into the room -> bridge APM -> our endpointer -> commit -> answer. |
+| `make e2e-manualhandoff` | Manual-turn routing e2e: real caller audio -> our endpointer -> classifier ROUTE -> specialist. |
 | `make e2e-matrix` | Every fake-stack suite above, sequentially |
 | `make e2e-medialoss` | Media-loss e2e: the bridge is torn out from under a live caller; the call must record MEDIA_LOST, and a real hangup must NOT |
 | `make e2e-playback` | Playback-clock e2e: a LONG answer must not trip the idle check-in while the carrier is still playing it |

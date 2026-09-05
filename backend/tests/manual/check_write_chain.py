@@ -51,6 +51,8 @@ BUSINESS_PROMPT = (
 SYSTEM_PROMPT = assemble_system_prompt(
     BUSINESS_PROMPT,
     has_knowledge_base=False,
+    can_transfer_to_human=True,
+    can_schedule_callback=True,
     mode=PromptModeEnum.VOICE,
     voice=YandexVoiceEnum.MARINA,
     team_members=[],

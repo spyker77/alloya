@@ -20,6 +20,46 @@ def is_meaningful_transcript(text: str) -> bool:
     return any(c.isdigit() for c in text) or sum(c.isalpha() for c in text) >= 2
 
 
+HESITATION_TOKENS = frozenset({"а", "э", "ээ", "эм", "мм", "ну", "вот", "это", "так", "и", "да", "нет", "алло", "ой"})
+SEARCHABLE_QUERY_MIN_TOKENS = 3
+
+
+REPEAT_REQUEST_PATTERN = re.compile(
+    r"повтори|ещ[её]\s+раз|не\s+расслыш|не\s+понял|громче|плохо\s+слышно|\bчто\?|\bа\?", re.IGNORECASE
+)
+REPEAT_MIN_TOKENS = 6
+REPEAT_JACCARD = 0.8
+
+
+HOLD_REQUEST_PATTERN = re.compile(
+    r"секунд|подожд|минут(?:к|оч)|сейчас\s+(?:посмотрю|гляну|проверю|уточню|спрошу|найду)|не\s+вешайте|не\s+кладите",
+    re.IGNORECASE,
+)
+
+
+def asked_to_hold(caller_text: str | None) -> bool:
+    return bool(caller_text) and HOLD_REQUEST_PATTERN.search(caller_text) is not None
+
+
+def asked_to_repeat(caller_text: str | None) -> bool:
+    return bool(caller_text) and REPEAT_REQUEST_PATTERN.search(caller_text) is not None
+
+
+def repeats_our_last_line(streamed: str, last_assistant: str | None) -> bool:
+    if not last_assistant:
+        return False
+    heard = set(_echo_tokens(streamed))
+    if len(heard) < REPEAT_MIN_TOKENS:
+        return False
+    ours = set(_echo_tokens(last_assistant))
+    return len(heard & ours) / len(heard | ours) >= REPEAT_JACCARD
+
+
+def worth_searching(text: str) -> bool:
+    tokens = [t for t in _echo_tokens(text) if t not in HESITATION_TOKENS and (len(t) >= 2 or t.isdigit())]
+    return len(tokens) >= SEARCHABLE_QUERY_MIN_TOKENS
+
+
 def _echo_tokens(text: str) -> list[str]:
     return "".join(c if c.isalnum() or c.isspace() else " " for c in text.lower()).split()
 
@@ -29,6 +69,19 @@ def is_self_echo(transcript: str, spoken: str | None) -> bool:
         return False
     heard = _echo_tokens(transcript)
     return bool(heard) and _echo_tokens(spoken)[: len(heard)] == heard
+
+
+ECHO_OVERLAP_MIN_TOKENS = 3
+
+
+def echoes_our_words(transcript: str, spoken: str | None) -> bool:
+    if not spoken:
+        return False
+    heard = _echo_tokens(transcript)
+    if len(heard) < ECHO_OVERLAP_MIN_TOKENS:
+        return False
+    ours = _echo_tokens(spoken)
+    return any(ours[start : start + len(heard)] == heard for start in range(len(ours) - len(heard) + 1))
 
 
 REVISION_TOKEN_RE = re.compile(r"\w+")

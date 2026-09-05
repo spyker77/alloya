@@ -37,9 +37,6 @@ specialty_agent = Agent(
 
 
 async def derive_specialty(system_prompt: str | None) -> str | None:
-    """One call per assistant SAVE, never per call. The router reads this line for every teammate on every
-    call, so it is bounded; a prompt that opens with tone boilerplate has no zone in its first sentences,
-    which is why this is derived rather than sliced off the front."""
     if not system_prompt or not system_prompt.strip():
         return None
     try:

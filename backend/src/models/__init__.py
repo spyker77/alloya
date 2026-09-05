@@ -11,6 +11,7 @@ from .compliance_audit_event import ComplianceAuditEvent
 from .consent import Consent
 from .conversion_event import ConversionEvent
 from .cost_event import CostEvent
+from .do_not_call import DoNotCallNumber
 from .integration import IntegrationConnection
 from .knowledge_document import KnowledgeDocument
 from .mcp import McpConnection
@@ -41,6 +42,7 @@ __all__ = [
     "Consent",
     "ConversionEvent",
     "CostEvent",
+    "DoNotCallNumber",
     "IntegrationConnection",
     "Invoice",
     "KnowledgeDocument",

@@ -51,6 +51,7 @@ dependencies = [
     "python-docx==1.2.0",
     "onnxruntime==1.29.0",
     "py-vapid==1.9.4",
+    "pywebrtc-audio==0.2.0",
 ]
 
 [dependency-groups]
@@ -112,6 +113,10 @@ markers = [
     "liveevents: e2e subset watching the DASHBOARD live socket during a real inbound call, to prove Мониторинг is fed the frames its store reads; run via `make e2e-live`",
     "manualturn: e2e subset publishing REAL caller audio into the room so the bridge APM, our endpointer and the commit actually run — the only suite that exercises the shipped VAD engine end to end; run via `make e2e-manualturn`",
     "manualhandoff: e2e subset driving a REAL-audio caller turn through the classifier into a team handoff, the only suite that proves routing survives on the shipped VAD engine; run via `make e2e-manualhandoff`",
+    "echo: e2e subset where the carrier leg mirrors our own check-in back as caller speech, to prove the clip plays through and we never answer ourselves; run via `make e2e-echo`",
+    "echotalk: e2e subset where a caller talks over our check-in on the echoing carrier leg, to prove the words heard through our own clip are still committed and answered; run via `make e2e-echotalk`",
+    "backchannel: e2e subset where a caller hesitates through a long request on the carrier leg and must hear exactly one short «угу» aside that never splits the turn; run via `make e2e-backchannel`",
+    "replyecho: e2e subset where the fake model voices its replies on the echoing carrier leg, to prove the assistant never answers its own echo; run via `make e2e-replyecho`",
 ]
 addopts = [
     "-n=auto",

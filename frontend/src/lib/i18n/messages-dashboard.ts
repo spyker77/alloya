@@ -50,10 +50,9 @@ export const assistants_learning_offtitle = (): string => 'Самообучен�
 export const assistants_learning_offdesc = (): string =>
 	'Ассистент не будет предлагать улучшения по итогам звонков. Включите самообучение в профиле — раздел «Дополнительно».';
 export const assistants_learning_offcta = (): string => 'Включить';
-export const assistants_learning_lastchange = (): string => 'Последнее правило';
-export const assistants_learning_nochanges = (): string => 'Ещё не было';
-export const assistants_learning_rules = (p: { count: number }): string =>
-	plural(p.count, { one: 'правило', few: 'правила', many: 'правил', other: 'правил' });
+export const assistants_learning_revert = (): string => 'Отменить правило';
+export const assistants_learning_restore = (): string => 'Вернуть в работу';
+export const assistants_learning_revertfailed = (): string => 'Не удалось изменить правило';
 export const assistants_learning_status_active = (): string => 'Применено';
 export const assistants_learning_status_reverted = (): string => 'Отменено';
 export const assistants_learning_titledesc = (): string => 'Правила, которые ассистент вывел из звонков.';
@@ -865,7 +864,7 @@ export const notifications_channel_telegram_description = (): string =>
 export const notifications_channel_telegram_name = (): string => 'Telegram';
 export const notifications_channel_push_description = (): string =>
 	'Получайте уведомления на телефон и компьютер — о новом звонке за секунды, без личных данных внутри.';
-export const notifications_channel_push_name = (): string => 'Уведомления на устройство';
+export const notifications_channel_push_name = (): string => 'Push-уведомления';
 export const settings_push_blocked = (): string =>
 	'Уведомления запрещены в настройках браузера. Разрешите их для alloya.ru в настройках сайта и вернитесь сюда.';
 export const settings_push_device_on = ({ browser, platform }: { browser: string; platform: string }): string =>
@@ -877,12 +876,12 @@ export const settings_push_install = (): string => 'Установить при�
 export const settings_push_ios_step1 = (): string => 'Нажмите «Поделиться» в Safari';
 export const settings_push_ios_step2 = (): string => 'Выберите «На экран «Домой»» и откройте аллоя с экрана';
 export const settings_push_ios_title = (): string => 'На iPhone уведомления работают из установленного приложения';
-export const settings_push_notconfigured = (): string => 'Уведомления на устройство пока не настроены на сервере.';
+export const settings_push_notconfigured = (): string => 'Push-уведомления пока не настроены на сервере.';
 export const settings_push_remove_device = (): string => 'Отключить';
 export const settings_push_this_device = (): string => 'это устройство';
 export const settings_push_device_lastused = ({ date }: { date: string }): string => `уведомление ${date}`;
 export const settings_push_device_added = ({ date }: { date: string }): string => `подключено ${date}`;
-export const settings_push_unsupported = (): string => 'Этот браузер не поддерживает уведомления на устройство.';
+export const settings_push_unsupported = (): string => 'Этот браузер не поддерживает push-уведомления.';
 export const playground_authexpired = (): string => 'Нужно войти заново';
 export const playground_connecting = (): string => 'Соединяем…';
 export const playground_connectionerror = (): string => 'Не получилось соединиться';

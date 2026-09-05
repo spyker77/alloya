@@ -18,6 +18,87 @@ from src.models.assistant_guideline import AssistantGuideline
 from src.services.assistant import MAX_AVATAR_SIZE, AssistantService
 
 
+@pytest.mark.parametrize("length", [400, 450, 500])
+async def test_history_preserves_long_historical_evidence(
+    test_client,
+    auth_headers,
+    db_session,
+    test_user,
+    create_assistant,
+    length,
+):
+    assistant = await create_assistant()
+    evidence = "а" * length
+    db_session.add(
+        AssistantGuideline(
+            workspace_id=test_user.workspace_id,
+            assistant_id=assistant.id,
+            guideline="Уточняй удобное время звонка",
+            reason="Собеседник был занят",
+            excerpt_turns=[{"speaker": "caller", "text": evidence}],
+        )
+    )
+    await db_session.commit()
+
+    response = await test_client.get(f"/assistants/{assistant.id}/guidelines", headers=auth_headers)
+
+    assert response.status_code == 200
+    assert response.json()["items"][0]["excerpt_turns"] == [{"speaker": "caller", "text": evidence}]
+
+
+async def test_editing_the_base_prompt_keeps_the_learned_rules_applied(
+    test_client,
+    auth_headers,
+    db_session,
+    test_user,
+    create_assistant,
+):
+    assistant = await create_assistant()
+    for text in ("Уточняй удобное время звонка", "Признавай неудобство клиента"):
+        db_session.add(
+            AssistantGuideline(
+                workspace_id=test_user.workspace_id,
+                assistant_id=assistant.id,
+                guideline=text,
+                reason="из звонка",
+                excerpt_turns=[{"speaker": "caller", "text": "…"}],
+            )
+        )
+    await db_session.commit()
+
+    response = await test_client.patch(
+        f"/assistants/{assistant.id}",
+        headers=auth_headers,
+        json={"system_prompt": "Ты — ассистент стоматологии. Записывай пациентов."},
+    )
+
+    assert response.status_code == 200
+    await db_session.refresh(assistant)
+    assert assistant.enhanced_system_prompt is not None
+    assert "Записывай пациентов" in assistant.enhanced_system_prompt
+    assert "Уточняй удобное время звонка" in assistant.enhanced_system_prompt
+    assert "Признавай неудобство клиента" in assistant.enhanced_system_prompt
+
+
+async def test_editing_the_base_prompt_of_an_assistant_with_no_rules_leaves_no_enhanced_prompt(
+    test_client,
+    auth_headers,
+    db_session,
+    create_assistant,
+):
+    assistant = await create_assistant()
+
+    response = await test_client.patch(
+        f"/assistants/{assistant.id}",
+        headers=auth_headers,
+        json={"system_prompt": "Ты — ассистент салона."},
+    )
+
+    assert response.status_code == 200
+    await db_session.refresh(assistant)
+    assert assistant.enhanced_system_prompt is None
+
+
 async def test_create_assistant(test_client, auth_headers, assistant_payload):
     data = assistant_payload(
         first_message="Hello!",
@@ -126,7 +207,7 @@ async def test_list_assistant_guidelines_is_a_newest_first_audit_trail(
         source_call_id=source_call.id,
         guideline="Сначала уточни удобное время разговора.",
         reason="Собеседник несколько раз сказал, что торопится.",
-        transcript_excerpt="Собеседник: Я сейчас очень спешу.",
+        excerpt_turns=[{"speaker": "caller", "text": "Я сейчас очень спешу."}],
         status=AssistantGuidelineStatusEnum.REVERTED,
         created_at=datetime(2026, 8, 1, tzinfo=UTC),
     )
@@ -136,7 +217,10 @@ async def test_list_assistant_guidelines_is_a_newest_first_audit_trail(
         source_call_id=source_call.id,
         guideline="Повтори исправленную дату перед подтверждением.",
         reason="После исправления ассистент подтвердил старую дату.",
-        transcript_excerpt="Собеседник: Нет, всё-таки в понедельник.",
+        excerpt_turns=[
+            {"speaker": "caller", "text": "Нет, всё-таки в понедельник."},
+            {"speaker": "assistant", "text": "Записал на понедельник."},
+        ],
         status=AssistantGuidelineStatusEnum.ACTIVE,
         created_at=datetime(2026, 8, 2, tzinfo=UTC),
     )
@@ -158,7 +242,7 @@ async def test_list_assistant_guidelines_is_a_newest_first_audit_trail(
     assert item["id"] == str(newer.id)
     assert item["guideline"] == newer.guideline
     assert item["reason"] == newer.reason
-    assert item["transcript_excerpt"] == newer.transcript_excerpt
+    assert item["excerpt_turns"] == newer.excerpt_turns
     assert item["status"] == "active"
     assert item["source_call_id"] == str(source_call.id)
     assert datetime.fromisoformat(item["created_at"].replace("Z", "+00:00")) == newer.created_at
@@ -187,7 +271,7 @@ async def test_list_assistant_guidelines_filters_by_status_but_counts_the_whole_
             source_call_id=None,
             guideline=f"Правило {index}.",
             reason="Проверка фильтра.",
-            transcript_excerpt="Собеседник: Проверка.",
+            excerpt_turns=[{"speaker": "caller", "text": "Проверка."}],
             status=guideline_status,
             created_at=datetime(2026, 8, 1 + index, tzinfo=UTC),
         )
@@ -610,12 +694,6 @@ async def test_get_assistant_leaderboard(test_client, auth_headers, create_assis
 
 
 def _make_png(size: tuple[int, int] = (64, 64), color: tuple[int, int, int] = (120, 180, 240)) -> bytes:
-    """Generate a small real PNG so the avatar pipeline can decode it.
-
-    The endpoint now re-encodes uploads through Pillow (resize + WebP +
-    EXIF strip), so tests need bytes that actually decode. Keeping the
-    generator local to this module avoids touching conftest.
-    """
     buf = io.BytesIO()
     Image.new("RGB", size, color).save(buf, format="PNG")
     return buf.getvalue()
@@ -820,3 +898,115 @@ async def test_delete_assistant_cleans_up_avatar(test_client, auth_headers, crea
 
     # S3 object cascaded with the row.
     assert await get_file(key) is None
+
+
+async def test_reverting_a_learned_rule_takes_it_out_of_the_prompt_and_restoring_puts_it_back(
+    test_client,
+    auth_headers,
+    db_session,
+    test_user,
+    create_assistant,
+):
+    assistant = await create_assistant()
+    kept = AssistantGuideline(
+        workspace_id=test_user.workspace_id,
+        assistant_id=assistant.id,
+        guideline="Всегда называй срок доставки",
+        reason="Собеседник переспросил",
+        excerpt_turns=[{"speaker": "caller", "text": "А когда привезёте?"}],
+    )
+    dropped = AssistantGuideline(
+        workspace_id=test_user.workspace_id,
+        assistant_id=assistant.id,
+        guideline="Предлагай доставку курьером",
+        reason="Собеседник отказался",
+        excerpt_turns=[{"speaker": "caller", "text": "Не надо курьера"}],
+    )
+    db_session.add_all([kept, dropped])
+    await db_session.commit()
+
+    reverted = await test_client.patch(
+        f"/assistants/{assistant.id}/guidelines/{dropped.id}",
+        headers=auth_headers,
+        json={"status": AssistantGuidelineStatusEnum.REVERTED},
+    )
+
+    assert reverted.status_code == 200
+    assert reverted.json()["status"] == AssistantGuidelineStatusEnum.REVERTED
+    await db_session.refresh(assistant)
+    assert "Предлагай доставку курьером" not in assistant.enhanced_system_prompt
+    assert "Всегда называй срок доставки" in assistant.enhanced_system_prompt
+
+    restored = await test_client.patch(
+        f"/assistants/{assistant.id}/guidelines/{dropped.id}",
+        headers=auth_headers,
+        json={"status": AssistantGuidelineStatusEnum.ACTIVE},
+    )
+
+    assert restored.status_code == 200
+    await db_session.refresh(assistant)
+    assert "Предлагай доставку курьером" in assistant.enhanced_system_prompt
+
+
+async def test_the_counts_follow_a_reverted_rule_so_the_filter_can_actually_match(
+    test_client,
+    auth_headers,
+    db_session,
+    test_user,
+    create_assistant,
+):
+    assistant = await create_assistant()
+    guideline = AssistantGuideline(
+        workspace_id=test_user.workspace_id,
+        assistant_id=assistant.id,
+        guideline="Уточняй адрес доставки",
+        reason="Собеседник продиктовал улицу без дома",
+        excerpt_turns=[{"speaker": "caller", "text": "Ленина"}],
+    )
+    db_session.add(guideline)
+    await db_session.commit()
+
+    await test_client.patch(
+        f"/assistants/{assistant.id}/guidelines/{guideline.id}",
+        headers=auth_headers,
+        json={"status": AssistantGuidelineStatusEnum.REVERTED},
+    )
+    listed = await test_client.get(
+        f"/assistants/{assistant.id}/guidelines?status={AssistantGuidelineStatusEnum.REVERTED}",
+        headers=auth_headers,
+    )
+
+    assert listed.status_code == 200
+    body = listed.json()
+    assert body["counts"] == {"active": 0, "reverted": 1}
+    assert [item["id"] for item in body["items"]] == [str(guideline.id)]
+
+
+async def test_a_rule_from_another_workspace_is_not_reachable(
+    test_client,
+    auth_headers,
+    db_session,
+    create_assistant,
+    create_test_user,
+):
+    assistant = await create_assistant()
+    stranger = await create_test_user()
+    theirs = AssistantGuideline(
+        workspace_id=stranger.workspace_id,
+        assistant_id=assistant.id,
+        guideline="Чужое правило",
+        reason="Чужой звонок",
+        excerpt_turns=[{"speaker": "caller", "text": "Чужая реплика"}],
+    )
+    db_session.add(theirs)
+    await db_session.commit()
+
+    response = await test_client.patch(
+        f"/assistants/{assistant.id}/guidelines/{theirs.id}",
+        headers=auth_headers,
+        json={"status": AssistantGuidelineStatusEnum.REVERTED},
+    )
+
+    assert response.status_code == 404
+    await db_session.refresh(theirs)
+    assert theirs.status == AssistantGuidelineStatusEnum.ACTIVE

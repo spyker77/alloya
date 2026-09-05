@@ -133,6 +133,12 @@ class SpeakerEnum(StrEnum):
     SYSTEM = "system"
 
 
+class ExcerptSpeakerEnum(StrEnum):
+    CALLER = "caller"
+    ASSISTANT = "assistant"
+    OPERATOR = "operator"
+
+
 class MessageRoleEnum(StrEnum):
     SYSTEM = "system"
     USER = "user"

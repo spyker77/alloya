@@ -18,6 +18,7 @@ from src.models.campaign_attestation import CampaignAttestation
 from src.models.compliance_audit_event import ComplianceAuditEvent
 from src.models.conversion_event import ConversionEvent
 from src.models.cost_event import CostEvent
+from src.models.do_not_call import DoNotCallNumber
 from src.models.integration import IntegrationConnection
 from src.models.knowledge_document import KnowledgeDocument
 from src.models.mcp import McpConnection
@@ -30,6 +31,7 @@ from src.models.workspace_membership import WorkspaceMembership
 from src.models.workspace_membership_event import WorkspaceMembershipEvent
 
 WORKSPACE_SCOPED = (
+    DoNotCallNumber,
     APIKey,
     Assistant,
     AssistantGuideline,
@@ -78,8 +80,6 @@ def current_workspace() -> UUID | None:
 
 @asynccontextmanager
 async def workspace_scope(workspace_id: UUID) -> AsyncIterator[None]:
-    """Confine ORM reads to one workspace for the duration — for surfaces that resolve their
-    caller outside the HTTP dependency chain (WebSockets, MCP)."""
     token = bind_workspace(workspace_id)
     try:
         yield
@@ -89,12 +89,6 @@ async def workspace_scope(workspace_id: UUID) -> AsyncIterator[None]:
 
 @event.listens_for(Session, "do_orm_execute")
 def _scope_to_active_workspace(state) -> None:
-    """Confine every ORM read to the request's workspace.
-
-    Only fires when a request bound one — the scheduled sweeps never do, so they keep their
-    deliberate cross-workspace reach. A request that genuinely needs to cross workspaces opts
-    out with .execution_options(cross_workspace=True).
-    """
     if not state.is_select or state.is_column_load or state.is_relationship_load:
         return
     if state.execution_options.get(CROSS_WORKSPACE):

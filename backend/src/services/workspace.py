@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 
 class MembershipError(Exception):
-    """Base for guarded workspace-membership operations."""
+    pass
 
 
 class CannotModifySelf(MembershipError):

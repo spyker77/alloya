@@ -25,6 +25,7 @@
 		"detect-mirror-drift": "node scripts/detect-mirror-drift.mjs",
 		"detect-unguarded-forms": "node scripts/detect-unguarded-forms.mjs",
 		"audit-site": "node scripts/audit-site.mjs",
+		"check-sources": "node scripts/check-source-links.mjs",
 		"audit-dashboard": "node scripts/audit-dashboard.mjs",
 		"capture-marketing": "node scripts/capture-marketing.mjs",
 		"verify-sync": "node scripts/verify-transcript-sync.mjs",

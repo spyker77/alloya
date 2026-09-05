@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.ai.agents.specialty_agent import derive_specialty
+from src.ai.self_improve import rebuilt_enhanced_prompt
 from src.enums.assistant import AssistantGuidelineStatusEnum
 from src.enums.telephony import CallStatusEnum, SentimentEnum
 from src.infrastructure.db import get_db
@@ -251,7 +252,11 @@ class AssistantService:
         has_changes = update_data or knowledge_docs_was_set
         if has_changes:
             if "system_prompt" in update_data:
-                update_data["enhanced_system_prompt"] = None
+                update_data["enhanced_system_prompt"] = await rebuilt_enhanced_prompt(
+                    self.db,
+                    assistant_id,
+                    update_data["system_prompt"],
+                )
 
             if update_data:
                 await self.db.execute(
@@ -400,6 +405,38 @@ class AssistantService:
         if status is not None:
             query = query.where(AssistantGuideline.status == status)
         return await paginate(self.db, query, page=page, page_size=page_size)
+
+    async def set_guideline_status(
+        self,
+        assistant_id: UUID,
+        guideline_id: UUID,
+        workspace_id: UUID,
+        new_status: AssistantGuidelineStatusEnum,
+    ) -> AssistantGuideline | None:
+        guideline = (
+            await self.db.execute(
+                select(AssistantGuideline).where(
+                    AssistantGuideline.id == guideline_id,
+                    AssistantGuideline.assistant_id == assistant_id,
+                    AssistantGuideline.workspace_id == workspace_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if guideline is None:
+            return None
+        guideline.status = new_status
+        await self.db.flush()
+        assistant_result = await self.db.execute(select(Assistant).where(Assistant.id == assistant_id))
+        assistant = assistant_result.scalar_one_or_none()
+        if assistant is not None:
+            assistant.enhanced_system_prompt = await rebuilt_enhanced_prompt(
+                self.db,
+                assistant_id,
+                assistant.system_prompt,
+            )
+        await self.db.commit()
+        logger.info(f"Guideline {guideline_id} for assistant {assistant_id} set to {new_status.value}")
+        return guideline
 
     async def count_guidelines_by_status(
         self,

@@ -28,6 +28,7 @@ class ControlOutcome:
     reason: str | None = None
     confidence: float | None = None
     dtmf_digits: str = ""
+    failed: bool = False
 
     @property
     def acted(self) -> bool:
@@ -46,13 +47,19 @@ def _format_transcript(messages: list[MessageInput]) -> str:
     )
 
 
-def _stay(usage: RunUsage | None, actions: list[SideActionEnum] | None = None, dtmf_digits: str = "") -> ControlOutcome:
+def _stay(
+    usage: RunUsage | None,
+    actions: list[SideActionEnum] | None = None,
+    dtmf_digits: str = "",
+    failed: bool = False,
+) -> ControlOutcome:
     return ControlOutcome(
         action=ControlAction.STAY,
         target=None,
         usage=usage,
         actions=actions or [],
         dtmf_digits=dtmf_digits,
+        failed=failed,
     )
 
 
@@ -75,18 +82,13 @@ async def decide_action(
     current_specialty: str | None,
     announced_handoff: bool,
 ) -> ControlOutcome:
-    """Unified control-plane decision for the latest caller turn: stay / route / end / escalate.
-
-    Replaces the realtime model's control-flow tools (transfer_to_assistant / end_call / transfer_to_human).
-    Guardrailed and safe-by-default: anything uncertain or unresolvable degrades to STAY. `current_*` lets the
-    router recognise a request already in the active assistant's zone (avoids post-handoff ping-pong)."""
     convo = [m for m in messages if m.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)]
     if not any(m.speaker == SpeakerEnum.CALLER for m in convo):
         return _stay(None)
 
     roster = "\n".join(
         [_roster_line(0, f"{current_name} (сейчас ведёт разговор)", current_specialty)]
-        + [_roster_line(i, t.name, t.specialty) for i, t in enumerate(teammates, 1)]
+        + [_roster_line(i, t.name, t.covers) for i, t in enumerate(teammates, 1)]
     )
     caution = f"{ANNOUNCED_HANDOFF_CAUTION}\n\n" if announced_handoff else ""
     prompt = (
@@ -101,10 +103,10 @@ async def decide_action(
             result = await control_agent.run(prompt)
     except TimeoutError:
         logger.warning(f"Control supervisor timed out after {CONTROL_TIMEOUT}s — staying")
-        return _stay(None)
+        return _stay(None, failed=True)
     except Exception:
         logger.exception("Control supervisor failed — staying")
-        return _stay(None)
+        return _stay(None, failed=True)
     elapsed_ms = (time.monotonic() - started) * 1000
     decision = result.output
     actions = decision.actions

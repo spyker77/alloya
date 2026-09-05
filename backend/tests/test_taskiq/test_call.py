@@ -7,6 +7,7 @@ from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.telephony import CallStatusEnum, PhoneNumberSourceEnum
 from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
 from src.services.call_session import CallSessionService
+from src.services.do_not_call import DO_NOT_CALL_DETAIL, record_do_not_call
 from src.taskiq.tasks.call import BYOC_TRUNK_MISSING_ERROR, _requeue_rate_limited, process_call_task
 
 
@@ -96,6 +97,30 @@ async def test_process_call_task_blocked_when_billing_inactive(
     await db_session.refresh(call)
     assert call.status == CallStatusEnum.CANCELLED
     # The reserved slot is released, not left dangling for the stale-session reaper.
+    assert await active_session_for(db_session, call.id) is None
+
+
+async def test_a_number_that_revoked_consent_is_never_dialled(
+    db_session,
+    test_user,
+    create_call,
+    create_phone_number,
+    clean_global_rate_limit,
+):
+    phone = await create_phone_number()
+    call = await create_call(status=CallStatusEnum.QUEUED, phone_number_id=phone.id)
+    await record_do_not_call(db_session, test_user.workspace_id, call.called_number, call.id, "asked on a call")
+    await db_session.commit()
+    await CallSessionService(db_session).acquire_slot(call.id, phone.id, test_user.workspace_id)
+
+    with patch("src.taskiq.tasks.call._initiate_livekit_call", AsyncMock()) as mock_initiate:
+        result = await process_call_task(str(call.id))
+
+    assert result["status"] == CallStatusEnum.CANCELLED
+    mock_initiate.assert_not_called()
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.CANCELLED
+    assert call.error == DO_NOT_CALL_DETAIL
     assert await active_session_for(db_session, call.id) is None
 
 

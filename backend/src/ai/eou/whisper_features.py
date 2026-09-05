@@ -10,7 +10,6 @@ NORM_VARIANCE_EPS = 1e-7
 
 
 def _hertz_to_mel_slaney(freq: np.ndarray) -> np.ndarray:
-    """Convert frequencies in hertz to mels using the Slaney scale."""
     min_log_hertz = 1000.0
     min_log_mel = 15.0
     logstep = 27.0 / np.log(6.4)
@@ -22,7 +21,6 @@ def _hertz_to_mel_slaney(freq: np.ndarray) -> np.ndarray:
 
 
 def _mel_to_hertz_slaney(mels: np.ndarray) -> np.ndarray:
-    """Convert frequencies in mels to hertz using the Slaney scale."""
     min_log_hertz = 1000.0
     min_log_mel = 15.0
     logstep = np.log(6.4) / 27.0
@@ -40,7 +38,6 @@ def _build_mel_filterbank(
     max_frequency: float,
     sampling_rate: int,
 ) -> np.ndarray:
-    """Build a Slaney-normalized triangular mel filterbank."""
     mel_min = float(_hertz_to_mel_slaney(np.array([min_frequency], dtype=np.float64))[0])
     mel_max = float(_hertz_to_mel_slaney(np.array([max_frequency], dtype=np.float64))[0])
     mel_freqs = np.linspace(mel_min, mel_max, num_mel_filters + 2)
@@ -59,7 +56,6 @@ def _build_mel_filterbank(
 
 
 def _periodic_hann_window(window_length: int) -> np.ndarray:
-    """Return a length-``window_length`` periodic Hann window (matches torch.hann_window)."""
     return np.hanning(window_length + 1)[:-1]
 
 
@@ -74,7 +70,6 @@ MEL_FILTERS = _build_mel_filterbank(
 
 
 def _power_spectrogram(waveform: np.ndarray, window: np.ndarray, frame_length: int, hop_length: int) -> np.ndarray:
-    """Compute a centered power spectrogram (reflect-padded, real-FFT, |.|^2)."""
     pad = frame_length // 2
     padded = np.pad(waveform.astype(np.float64), (pad, pad), mode="reflect")
     win = window.astype(np.float64)

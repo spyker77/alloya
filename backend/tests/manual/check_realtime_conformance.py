@@ -30,6 +30,8 @@ from src.services.knowledge_backends import get_knowledge_backend
 from src.services.plan_catalog import PLAN_NAME_RU
 
 from .eval_voice import _synth, _to_pcm24
+from .probe_yandex_endpointing import _open, _recv_loop, _send, _trim_trailing_silence
+from .probe_yandex_endpointing import _stream as stream_manual_audio
 from .provider_facts import flush_facts, record_fact
 
 URL = f"wss://ai.api.cloud.yandex.net/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{CONFIG.REALTIME_MODEL}/latest"
@@ -620,6 +622,8 @@ def _real_prompt() -> str:
     return assemble_system_prompt(
         user_prompt=raw,
         has_knowledge_base=True,
+        can_transfer_to_human=True,
+        can_schedule_callback=True,
         mode=PromptModeEnum.VOICE,
         voice="lera",
         team_members=None,
@@ -698,7 +702,7 @@ async def check_kb_dead_turn_recovery() -> None:
                             }
                         ).decode()
                     )
-                command = kb_dead_turn_recovery_command() if override else {"type": "response.create"}
+                command = kb_dead_turn_recovery_command(True) if override else {"type": "response.create"}
                 await ws.send(orjson.dumps(command).decode())
                 results[name].append(await _collect_response(ws, 25))
     for name, rows in results.items():
@@ -1239,7 +1243,7 @@ async def check_kb_grounded_recovery() -> None:
     print(f"    retrieved {len(facts)} chars; plan names in retrieval: {[n for n in KB_PLAN_NAMES if n in facts]}")
 
     arms = {
-        "OLD re-drive (ask the model to search again)": (None, kb_dead_turn_recovery_command()),
+        "OLD re-drive (ask the model to search again)": (None, kb_dead_turn_recovery_command(True)),
         "facts as a conversation item + tool_choice none": (
             [_user_item(f"{CONTEXT_PREFIX} факты из базы знаний по вопросу «{KB_PRICE_QUESTION}»:\n{facts}")],
             {
@@ -1398,7 +1402,60 @@ async def check_off_band_context_bridge() -> None:
             print(f"        {sample!r}")
 
 
+async def check_manual_transcript_identity() -> None:
+    pcm = _trim_trailing_silence(_to_pcm24(_synth("На завтра в четыре часа не надо")))
+    outcomes = []
+    for _ in range(2):
+        ws = await _open(None)
+        events = []
+        stop = asyncio.Event()
+        reader = asyncio.create_task(_recv_loop(ws, time.monotonic(), events, stop))
+        try:
+            await _send(ws, {"type": "response.create"})
+            async with asyncio.timeout(10):
+                while not any(kind == "response.done" for _, kind, _ in events):
+                    await asyncio.sleep(0.05)
+            events.clear()
+            for _ in range(2):
+                await stream_manual_audio(ws, pcm)
+                await _send(ws, {"type": "input_audio_buffer.commit"})
+            await asyncio.sleep(4)
+            before = sum(kind == "conversation.item.input_audio_transcription.completed" for _, kind, _ in events)
+            await _send(ws, {"type": "response.create"})
+            async with asyncio.timeout(10):
+                while not any(kind == "response.done" for _, kind, _ in events):
+                    await asyncio.sleep(0.05)
+            acknowledgements = [
+                payload.get("item_id") for _, kind, payload in events if kind == "input_audio_buffer.committed"
+            ]
+            transcripts = [
+                payload
+                for _, kind, payload in events
+                if kind == "conversation.item.input_audio_transcription.completed"
+            ]
+            matched = [ack for ack in acknowledgements if ack and any(t.get("item_id") == ack for t in transcripts)]
+            outcomes.append(
+                {
+                    "before_reply": before,
+                    "ack_ids": acknowledgements,
+                    "transcripts": len(transcripts),
+                    "matched": len(matched),
+                }
+            )
+            print(outcomes[-1])
+        finally:
+            stop.set()
+            await reader
+            await ws.close()
+    record_fact(
+        "manual-transcript-identity",
+        "Can two outstanding manual commits be correlated with their transcripts by acknowledged item IDs?",
+        f"Observed two commits per round: {outcomes}",
+    )
+
+
 GAP_PROBES = {
+    "manual-transcript-identity": check_manual_transcript_identity,
     "dead-turn-shape": check_dead_turn_recovery_shape,
     "kb-empty-text": lambda: check_kb_turn_empty_text(True),
     "nokb-empty-text": lambda: check_kb_turn_empty_text(False),

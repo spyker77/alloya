@@ -25,13 +25,6 @@ class CallSignature:
 
 
 class ExolveBrandedCallApi:
-    """Read-only view of the подписи assigned to our Exolve account.
-
-    Exolve publishes no registration method — базовая подпись is derived by the operator from the
-    account holder's ЕГРЮЛ record and ОКВЭД activity, and расширенная подпись is filed in Exolve's
-    cabinet. So a label can only ever be OBSERVED here, never created or edited.
-    """
-
     def __init__(self, http_client: httpx2.AsyncClient) -> None:
         self._api = ExolveApi(http_client, BRANDED_CALL_BASE_URL)
 

@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { Alert } from '$lib/components/ui/alert';
-	import { Badge } from '$lib/components/ui/badge';
+	import { Alert, alertVariants, type AlertVariant } from '$lib/components/ui/alert';
+	import { Badge, badgeVariants, type BadgeVariant } from '$lib/components/ui/badge';
 	import { CopyButton } from '$lib/components/ui/copy-button';
-	import { Button } from '$lib/components/ui/button';
+	import { Button, buttonVariants, type ButtonSize, type ButtonVariant } from '$lib/components/ui/button';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { ChatBubble } from '$lib/components/ui/chat-bubble';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
@@ -66,6 +66,7 @@
 		TriangleAlert,
 		Trash2
 	} from 'lucide-svelte';
+	import * as m from '$lib/i18n/messages-dashboard';
 	import { browser } from '$app/environment';
 	import {
 		AUDIO_WAV_B64,
@@ -79,9 +80,10 @@
 		TRANSCRIPT
 	} from './fixtures';
 
-	const BADGE_VARIANTS = ['default', 'secondary', 'outline', 'success', 'warning', 'error', 'destructive'] as const;
-	const ALERT_VARIANTS = ['info', 'success', 'warning', 'error', 'neutral'] as const;
-	const BUTTON_VARIANTS = ['default', 'outline', 'ghost', 'destructive'] as const;
+	const BADGE_VARIANTS = Object.keys(badgeVariants.variants.variant) as BadgeVariant[];
+	const ALERT_VARIANTS = Object.keys(alertVariants.variants.variant) as AlertVariant[];
+	const BUTTON_VARIANTS = Object.keys(buttonVariants.variants.variant) as ButtonVariant[];
+	const BUTTON_SIZES = Object.keys(buttonVariants.variants.size) as ButtonSize[];
 
 	const KINDS = Object.entries(STATUS_VARIANTS) as [keyof typeof STATUS_VARIANTS, Record<string, string>][];
 	const UNMAPPED = ['cancelled_subscription', 'provisioning', 'suspended', 'pooled', 'released', 'ready', 'failed'];
@@ -341,7 +343,7 @@
 
 	<section class="space-y-4">
 		<h2 class="text-xl font-semibold">Metric cards, including the states nobody designs</h2>
-		<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+		<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-4">
 			<StatCard title="Обычное значение" icon={Phone}>
 				{#snippet value()}55{/snippet}
 				{#snippet subtitle()}<p class="text-muted-foreground text-xs">За последние 30 дней</p>{/snippet}
@@ -359,7 +361,7 @@
 				{#snippet subtitle()}<p class="text-muted-foreground text-xs">{LONG_RU}</p>{/snippet}
 			</StatCard>
 		</div>
-		<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+		<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-4">
 			<StatCardSkeleton />
 			<StatCard title="Загрузилось" icon={Phone}>
 				{#snippet value()}55{/snippet}
@@ -403,17 +405,27 @@
 		<Card>
 			<CardContent class="space-y-3 p-6">
 				{#each BUTTON_VARIANTS as variant (variant)}
-					<div class="flex flex-wrap items-center gap-3">
-						<span class="text-muted-foreground w-24 text-xs">{variant}</span>
+					<div class="flex flex-col gap-2 @md:flex-row @md:flex-wrap @md:items-center @md:gap-3">
+						<span class="text-muted-foreground text-xs @md:w-24">{variant}</span>
 						<Button {variant}>Обычная</Button>
 						<Button {variant} disabled>Отключена</Button>
-						<Button {variant} disabled>
-							<Spinner />
-							Загрузка
-						</Button>
-						<Button {variant} size="sm">Маленькая</Button>
+						<Button {variant} loading>Загрузка</Button>
 					</div>
 				{/each}
+				<div class="flex flex-col gap-2 border-t pt-3 @md:flex-row @md:flex-wrap @md:items-center @md:gap-3">
+					<span class="text-muted-foreground text-xs @md:w-24">спиннер</span>
+					{#each ['sm', 'md', 'lg'] as const as size (size)}
+						<Spinner {size} />
+					{/each}
+				</div>
+				<div class="flex flex-col gap-2 border-t pt-3 @md:flex-row @md:flex-wrap @md:items-center @md:gap-3">
+					<span class="text-muted-foreground text-xs @md:w-24">размеры</span>
+					{#each BUTTON_SIZES as size (size)}
+						<Button variant="outline" {size} aria-label={size === 'icon' ? 'Позвонить' : undefined}>
+							{#if size === 'icon'}<Phone />{:else}{size}{/if}
+						</Button>
+					{/each}
+				</div>
 			</CardContent>
 		</Card>
 	</section>
@@ -449,9 +461,9 @@
 			<SectionHeader title="История обучения" description="Правила, которые ассистент вывел из звонков.">
 				<SegmentedControl
 					segments={[
-						{ id: 'all', label: 'Все' },
-						{ id: 'active', label: 'Действуют' },
-						{ id: 'reverted', label: 'Отменены' }
+						{ id: 'all', label: `${m.calls_filters_all()} · 22` },
+						{ id: 'active', label: `${m.assistants_learning_status_active()} · 8` },
+						{ id: 'reverted', label: `${m.assistants_learning_status_reverted()} · 14` }
 					]}
 					value="all"
 					onchange={() => {}}
@@ -475,7 +487,7 @@
 
 	<section class="space-y-4">
 		<h2 class="text-xl font-semibold">Waiting and nothing-yet</h2>
-		<div class="grid gap-4 lg:grid-cols-2">
+		<div class="grid gap-4 @4xl:grid-cols-2">
 			<div class="space-y-2">
 				<p class="text-muted-foreground text-xs uppercase">Loading</p>
 				<SkeletonRows rows={2} />
@@ -732,7 +744,7 @@
 
 	<section class="space-y-4">
 		<h2 class="text-xl font-semibold">Call detail, from one canned call</h2>
-		<div class="grid gap-4 lg:grid-cols-2">
+		<div class="grid gap-4 @4xl:grid-cols-2">
 			<Card>
 				<CardHeader><CardTitle>Динамика звонков</CardTitle></CardHeader>
 				<CardContent><CallChart data={CHART_DAYS} /></CardContent>
@@ -742,7 +754,7 @@
 				<SentimentBreakdown sentiment={SENTIMENT} />
 			</div>
 		</div>
-		<div class="grid gap-4 lg:grid-cols-2">
+		<div class="grid gap-4 @4xl:grid-cols-2">
 			<MoodSection points={MOOD_POINTS} sentiment="positive" sentimentScore={0.62} />
 			<Card>
 				<CardHeader><CardTitle>Волна настроения, отдельно</CardTitle></CardHeader>
@@ -759,7 +771,7 @@
 				</MessageList>
 			</CardContent>
 		</Card>
-		<div class="grid gap-4 lg:grid-cols-2">
+		<div class="grid gap-4 @4xl:grid-cols-2">
 			<RecordingSection callId="fixture" peaks={PEAKS} recordingDuration={RECORDING_DURATION} {audioUrl} />
 			<RecordingSection recordingEnabled={false}>
 				{#snippet action()}
@@ -780,7 +792,7 @@
 				</CardContent>
 			</Card>
 		</div>
-		<div class="grid gap-4 lg:grid-cols-2">
+		<div class="grid gap-4 @4xl:grid-cols-2">
 			<RunwayCard runway={RUNWAY} pending={false} blocked={false} blockedKey={null} />
 		</div>
 	</section>

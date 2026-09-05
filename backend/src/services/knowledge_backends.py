@@ -4,6 +4,7 @@ import logging
 import re
 import shutil
 import tempfile
+import unicodedata
 from collections.abc import Iterable
 from pathlib import Path
 from typing import ClassVar, Protocol
@@ -14,7 +15,12 @@ from openai import BadRequestError
 
 from src.ai.models import REALTIME_TO_CHAT_MODEL
 from src.ai.prompt_assembler import KB_DENIAL_PATTERN, kb_synth_prompt
-from src.ai.tool_call_parsing import contains_spoken_json_object, contains_tool_result_tag, heal_excision_seam
+from src.ai.tool_call_parsing import (
+    contains_spoken_json_object,
+    contains_tool_result_tag,
+    has_speakable_content,
+    heal_excision_seam,
+)
 from src.config import CONFIG
 from src.enums.knowledge import KnowledgeBackendEnum
 from src.infrastructure.yandex import get_yandex_vector_store_client
@@ -35,10 +41,21 @@ def strip_spoken_markdown(text: str) -> str:
     return heal_excision_seam(cleaned).strip()
 
 
+NOTHING_FOUND_RENDERINGS = re.compile(
+    r"""^[\s\(\[«"'“„<]*(?:пустая\s+строка|пустой\s+ответ|пусто|нет\s+ответа|ничего\s+не\s+найдено|
+    ничего|empty(?:\s+string)?|none|null|n/a|—|-)?[\s\)\]»"'”“<>.]*$""",
+    re.IGNORECASE | re.VERBOSE,
+)
+
+
 def clean_spoken_kb_answer(text: str) -> str:
+    text = "".join(char for char in text if unicodedata.category(char) != "Cf")
     if contains_spoken_json_object(text) or contains_tool_result_tag(text):
         return ""
-    return strip_spoken_markdown(text)
+    spoken = strip_spoken_markdown(text)
+    if not has_speakable_content(spoken) or NOTHING_FOUND_RENDERINGS.match(spoken):
+        return ""
+    return spoken
 
 
 FILE_SEARCH_MAX_RESULTS = 8

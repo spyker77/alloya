@@ -1,6 +1,7 @@
 from uuid import UUID
 
 from sqlalchemy import Enum, ForeignKey, Index, Text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.enums.assistant import AssistantGuidelineStatusEnum
@@ -13,7 +14,7 @@ class AssistantGuideline(AbstractBase):
 
     guideline: Mapped[str] = mapped_column(Text, nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
-    transcript_excerpt: Mapped[str] = mapped_column(Text, nullable=False)
+    excerpt_turns: Mapped[list[dict]] = mapped_column(JSONB, nullable=False)
 
     status: Mapped[AssistantGuidelineStatusEnum] = mapped_column(
         Enum(AssistantGuidelineStatusEnum, native_enum=False, length=64),

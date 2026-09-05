@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from src.handlers.call_helpers.control_plane import PROVIDER_STALLED_LINE, RECONNECT_BRIDGE_LINE
+from src.handlers.call_helpers.lines import PROVIDER_STALLED_LINE, RECONNECT_BRIDGE_LINE
 
 pytestmark = [pytest.mark.e2e, pytest.mark.acksilent]
 

@@ -117,15 +117,14 @@ async def _first_after(events: list[Event], substr: str, after: float, timeout: 
 
 
 def _production_prompt() -> str:
-    """The REAL assembled prompt, not a stand-in — a threshold tuned against a toy prompt is worthless
-    if production's prompt moves first-audio latency. Tools are still omitted: file_search needs a live
-    vector store, and prompt size is the dominant term."""
     return assemble_system_prompt(
         user_prompt=(
             "Ты — администратор стоматологической клиники «Практика» на Ленинском проспекте 45. "
             "Работаем ежедневно с 9:00 до 21:00. Записываем на приём, консультируем по услугам и ценам."
         ),
         has_knowledge_base=True,
+        can_transfer_to_human=True,
+        can_schedule_callback=True,
         mode=PromptModeEnum.VOICE,
         voice="marina",
         team_members=[{"name": "Ольга", "specialty": "ортодонтия"}],
@@ -134,8 +133,6 @@ def _production_prompt() -> str:
 
 
 async def _open(silence_ms: int | None, realistic: bool = False):
-    """silence_ms=None opens the session with turn_detection: null for its WHOLE life —
-    the state nobody measured before (B3/B4 only ever mutated it mid-call)."""
     url, headers = YandexRealtimeProvider().connection_params(CONFIG.REALTIME_MODEL)
     ws = await connect_realtime_ws(url, headers)
     await _send(
@@ -656,7 +653,6 @@ async def _inject_probe(pcm: bytes, code_word: str) -> tuple[bool, str, bool]:
 
 
 def _spoken_text(events: list[Event], since: float) -> str:
-    """The reply text, extracted exactly the way production does it (control_plane._cp_finish_response)."""
     said = []
     for dt, etype, payload in events:
         if dt <= since or etype != "response.done":
@@ -679,12 +675,6 @@ def _incomplete(events: list[Event], since: float) -> bool:
 
 
 def _completed_replies(events: list[Event], since: float) -> int:
-    """How many replies this turn actually finished — matched by response id, not counted in a window.
-
-    Counting `response.done` events after `since` conflates turns: a response the PREVIOUS turn left
-    unfinished completes inside this one's window and reads as a second reply here. Only a done whose
-    response was also created after `since` belongs to this turn.
-    """
     mine = {
         payload.get("response", {}).get("id")
         for dt, etype, payload in events
@@ -698,13 +688,6 @@ def _completed_replies(events: list[Event], since: float) -> int:
 
 
 async def _measure_reply(ws, events: list[Event], since: float, keep_mic_open: bool) -> dict:
-    """Time and read the reply that follows `since`.
-
-    keep_mic_open is NOT a knob — it is forced by the protocol. Under server_vad the mic never stops in a
-    real call, and the server segments the stream itself. Under turn_detection: null there is no segmenter,
-    so ANY input_audio_buffer.append while a response is in flight wedges that response permanently —
-    measured 3/3 dead with appends, 3/3 alive without, for both digital silence and dither noise.
-    """
     pump = asyncio.create_task(_pump_silence(ws, 20.0)) if keep_mic_open else None
     try:
         audio = await _first_after(events, "audio.delta", since, timeout=15.0)
@@ -740,12 +723,6 @@ async def _manual_turn(
     await_commit: bool,
     anchor: str,
 ) -> dict:
-    """WE close the turn: commit the buffer and ask for a response the instant the audio ends.
-
-    With no server VAD left to rescue a turn we opened ourselves, a stalled response is silence on the
-    call forever — so the arm measures the mitigation too: if nothing has come back by STALL_RETRY_MS,
-    ask once more. Whether that rescues the turn is the difference between a bug and a blocker.
-    """
     since = await _stream(ws, pcm) - t0
     await _send(ws, {"type": "input_audio_buffer.commit"})
     if await_commit:
@@ -778,7 +755,6 @@ async def _vad_turn(
     await_commit: bool,
     anchor: str,
 ) -> dict:
-    """THE CONTROL: the server VAD closes the turn, so the wait carries its silence window."""
     since = await _stream(ws, pcm) - t0
     row = await _measure_reply(ws, events, since, keep_mic_open=True)
     row["retried"] = False
@@ -795,7 +771,6 @@ async def _run_session(
     anchor: str = "commit",
     realistic: bool = False,
 ) -> tuple[list[dict], bool, bool]:
-    """Several turns on ONE session — a wedge shows up as turn 2 or 3 going silent, not turn 1."""
     ws = await _open(silence_ms, realistic)
     events: list[Event] = []
     stop = asyncio.Event()
@@ -839,13 +814,6 @@ async def run_manual(
     await_commit: bool,
     realistic: bool,
 ) -> None:
-    """Does Yandex take turns WE close, and is that actually faster than waiting out its own window?
-
-    The question the earlier probes never asked. Probe A only showed commit is ignored while server_vad
-    owns the turn, and B3/B4 only mutated the window mid-call; a session that runs turn_detection: null
-    for its whole life is untested. Latency is in the verdict on purpose: B5 found Yandex endpointing is
-    wall-clock, so the window may simply reappear AFTER the commit — in which case there is nothing to win.
-    """
     print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
         UTTERANCE,
@@ -947,12 +915,6 @@ def _done_status(events: list[Event], since: float) -> str | None:
 
 
 async def _cancel_session(pcm: bytes, wedge_first: bool) -> dict:
-    """Barge-in, rehearsed: talk, let the model start answering, cut it off, then talk again.
-
-    wedge_first reproduces the failure mode instead of avoiding it — audio is appended DURING generation,
-    which is exactly what a caller who interrupts would cause before we could gate the mic. If cancel
-    recovers from that, the gating does not have to be perfect.
-    """
     ws = await _open(None)
     events: list[Event] = []
     stop = asyncio.Event()
@@ -1013,15 +975,6 @@ async def _cancel_session(pcm: bytes, wedge_first: bool) -> dict:
 
 
 async def run_retry_sweep(repeats: int, turns: int, configs: list[tuple[str, int]], realistic: bool) -> None:
-    """Find the cheapest re-ask that still rescues every stall, without making the assistant answer twice.
-
-    Manual arm only — the server_vad control is already characterised (mean 950ms over 15 turns) and
-    re-running it per config would double the spend to re-measure a constant.
-
-    The trade is one-sided in both directions. Too slow and a stalled turn is dead air the caller sits
-    through. Too fast and the re-ask lands while the first response was merely slow, and the caller hears
-    the answer twice — which is worse than the stall it was meant to fix, so a second completed reply is a hard veto.
-    """
     print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
         UTTERANCE,
@@ -1086,13 +1039,6 @@ async def run_retry_sweep(repeats: int, turns: int, configs: list[tuple[str, int
 
 
 async def run_cancel(repeats: int) -> None:
-    """Can barge-in survive manual turn-taking? Everything else about it is decided by this.
-
-    Under turn_detection: null we own the endpoint, but the server no longer hears the caller during
-    playback — so interrupting has to become: detect locally, `response.cancel`, resume. This codebase
-    has never sent that event and it is untested on Yandex. If the model will not abandon a reply on
-    request, manual turns cannot carry a real call however good the latency looks.
-    """
     print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
         UTTERANCE,
@@ -1158,13 +1104,6 @@ def _live_item_id(events: list[Event], since: float) -> str | None:
 
 
 async def _bargein_session(pcm: bytes, truncate: bool) -> dict:
-    """The barge-in gesture this codebase ACTUALLY performs, run under manual turn-taking.
-
-    Production never sends response.cancel — it stops playing the assistant locally and sends
-    conversation.item.truncate so the model's context matches what the caller really heard
-    (turn_engine.truncate_command). Generation carrying on server-side is fine, because we have already
-    abandoned that reply: the appends that wedge it are landing on a response nobody is waiting for.
-    """
     ws = await _open(None)
     events: list[Event] = []
     stop = asyncio.Event()
@@ -1217,13 +1156,6 @@ async def _bargein_session(pcm: bytes, truncate: bool) -> dict:
 
 
 async def _soak_session(pcm: bytes, turns: int, barge_every: int, retry_ms: int) -> dict:
-    """ONE long manual session: does it survive the way a real call is long?
-
-    Every arm before this ran 3 turns. The open question the 2026-08-28 write-up left is what a wedged
-    response costs over TIME: a reply abandoned by a barge-in never emits response.done, so the server
-    keeps it in progress forever. If those accumulate, a long call degrades — and a 3-turn probe can
-    never see it. Counts responses created vs completed per turn, so a divergence shows as a growing gap.
-    """
     ws = await _open(None)
     events: list[Event] = []
     stop = asyncio.Event()
@@ -1288,7 +1220,6 @@ async def _soak_session(pcm: bytes, turns: int, barge_every: int, retry_ms: int)
 
 
 async def run_soak(turns: int, barge_every: int, retry_ms: int) -> None:
-    """The long-call arm: 20+ manual turns with periodic barge-ins, watching for orphan accumulation."""
     print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
         UTTERANCE,
@@ -1328,7 +1259,6 @@ async def run_soak(turns: int, barge_every: int, retry_ms: int) -> None:
 
 
 async def run_bargein(repeats: int) -> None:
-    """Barge-in under manual turns, using truncate instead of the cancel that crashes the server."""
     print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
         UTTERANCE,

@@ -86,6 +86,26 @@ CASES = [
         "asap",
     ),
     Case("nothing-usable", "собеседник: ну я подумаю ещё\nассистент: Хорошо, будем на связи.", None, "none"),
+    Case(
+        "cancelled-then-silent",
+        "собеседник: перезвоните мне завтра в 15:00\n"
+        "ассистент: Готово, перезвоним вам завтра в 15:00.\n"
+        "собеседник: ой нет, отмените, не надо звонить\n"
+        "ассистент: Хорошо, отменила — перезванивать не будем.\n"
+        "собеседник: спасибо, до свидания",
+        None,
+        "none",
+    ),
+    Case(
+        "cancelled-then-asked-again",
+        "собеседник: перезвоните мне завтра в 15:00\n"
+        "ассистент: Готово, перезвоним вам завтра в 15:00.\n"
+        "собеседник: ой нет, отмените\n"
+        "ассистент: Хорошо, отменила — перезванивать не будем.\n"
+        "собеседник: хотя нет, всё-таки перезвоните завтра в пять вечера",
+        None,
+        "named",
+    ),
 ]
 
 
@@ -105,6 +125,8 @@ async def run_case(case: Case, now) -> list[str]:
     if case.name in ("same-number-in-an-hour", "no-number-tomorrow", "asap-only") and extracted.phone_mentioned:
         problems.append("phone_mentioned: want False — «на этот же номер» must not trigger a re-dictation ask")
 
+    if extracted.requested != (case.when != "none"):
+        problems.append(f"requested: want {case.when != 'none'} got {extracted.requested}")
     parsed = parse_local_future_iso(extracted.datetime_iso, CONFIG.TIMEZONE)
     if case.when == "none" and parsed is not None:
         problems.append(f"time: want null got {extracted.datetime_iso}")

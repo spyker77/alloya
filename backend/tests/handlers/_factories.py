@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 from src.config import CONFIG
+from src.enums.telephony import CallDirectionEnum
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers.caller_vad import CallerVoiceProbe
 from src.handlers.call_helpers.clock import ConversationClock
@@ -29,11 +30,6 @@ from src.handlers.web_call import WebCallHandler, WebCallState
 
 
 def make_telephony_provider() -> MagicMock:
-    """Build one contract-complete transport fake for handler tests.
-
-    Keeping this aligned with ``TelephonyProvider`` prevents a new carrier control
-    message from turning every handler fixture into a subtly different transport.
-    """
     provider = MagicMock(spec=TelephonyProvider)
     provider.stream_id = "MZ_test"
     provider.frames_received = 0
@@ -46,13 +42,6 @@ def make_telephony_provider() -> MagicMock:
 
 
 class DrivenClock(ConversationClock):
-    """A conversation clock tests drive by hand: now() is a dial, wait() advances it and yields once.
-
-    Replaces the global asyncio.sleep/time.monotonic monkeypatch, which did not fake one wait — it
-    disabled every timeout, backoff and playout clock in the code under test at once, including the
-    pacing that two real production incidents lived in.
-    """
-
     def __init__(self) -> None:
         self.time = 0.0
         self.on_wait = None
@@ -76,6 +65,7 @@ def make_call_handler(**overrides) -> CallWebSocketHandler:
     handler.call_id = "test-call"
     handler.call = SimpleNamespace(
         id=uuid4(),
+        direction=CallDirectionEnum.INCOMING,
         workspace_id=None,
         call_variables=None,
         assistant_id=uuid4(),
@@ -88,7 +78,9 @@ def make_call_handler(**overrides) -> CallWebSocketHandler:
         name="Тест",
         specialty=None,
         voice="marina",
+        amplua="friendly",
         workspace_id=None,
+        description=None,
     )
     handler.telephony = make_telephony_provider()
     handler.telephony_control = AsyncMock()
@@ -120,6 +112,7 @@ def make_call_handler(**overrides) -> CallWebSocketHandler:
     handler.recorder = None
     handler.provider_ws = AsyncMock()
     handler.provider_ws.state.name = "OPEN"
+    handler.owning_config = handler.assistant_config
     for name, value in overrides.items():
         setattr(handler, name, value)
     return handler
@@ -136,7 +129,9 @@ def make_web_handler(**overrides) -> WebCallHandler:
         name="Тест",
         specialty=None,
         voice="marina",
+        amplua="friendly",
         workspace_id=None,
+        description=None,
     )
     handler.assistant_id = uuid4()
     handler.websocket = AsyncMock()

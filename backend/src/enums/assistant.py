@@ -30,26 +30,48 @@ class YandexVoiceEnum(StrEnum):
     ANTON = "anton"
 
 
+class VoiceGenderEnum(StrEnum):
+    FEMININE = "feminine"
+    MASCULINE = "masculine"
+
+
+VOICE_GENDERS: dict[str, VoiceGenderEnum] = {
+    YandexVoiceEnum.MARINA: VoiceGenderEnum.FEMININE,
+    YandexVoiceEnum.DASHA: VoiceGenderEnum.FEMININE,
+    YandexVoiceEnum.ALENA: VoiceGenderEnum.FEMININE,
+    YandexVoiceEnum.JANE: VoiceGenderEnum.FEMININE,
+    YandexVoiceEnum.JULIA: VoiceGenderEnum.FEMININE,
+    YandexVoiceEnum.LERA: VoiceGenderEnum.FEMININE,
+    YandexVoiceEnum.MASHA: VoiceGenderEnum.FEMININE,
+    YandexVoiceEnum.OMAZH: VoiceGenderEnum.FEMININE,
+    YandexVoiceEnum.ERMIL: VoiceGenderEnum.MASCULINE,
+    YandexVoiceEnum.ZAHAR: VoiceGenderEnum.MASCULINE,
+    YandexVoiceEnum.ALEXANDER: VoiceGenderEnum.MASCULINE,
+    YandexVoiceEnum.KIRILL: VoiceGenderEnum.MASCULINE,
+    YandexVoiceEnum.ANTON: VoiceGenderEnum.MASCULINE,
+    OpenAIVoiceEnum.CORAL: VoiceGenderEnum.FEMININE,
+    OpenAIVoiceEnum.SAGE: VoiceGenderEnum.FEMININE,
+    OpenAIVoiceEnum.SHIMMER: VoiceGenderEnum.FEMININE,
+    OpenAIVoiceEnum.MARIN: VoiceGenderEnum.FEMININE,
+    OpenAIVoiceEnum.ALLOY: VoiceGenderEnum.MASCULINE,
+    OpenAIVoiceEnum.ASH: VoiceGenderEnum.MASCULINE,
+    OpenAIVoiceEnum.BALLAD: VoiceGenderEnum.MASCULINE,
+    OpenAIVoiceEnum.ECHO: VoiceGenderEnum.MASCULINE,
+    OpenAIVoiceEnum.VERSE: VoiceGenderEnum.MASCULINE,
+    OpenAIVoiceEnum.CEDAR: VoiceGenderEnum.MASCULINE,
+}
+DEFAULT_VOICE_GENDER = VoiceGenderEnum.FEMININE
+
+
+def voice_gender(voice: str) -> VoiceGenderEnum:
+    return VOICE_GENDERS.get(str(voice), DEFAULT_VOICE_GENDER)
+
+
 FEMININE_YANDEX_VOICES: frozenset[YandexVoiceEnum] = frozenset(
-    {
-        YandexVoiceEnum.MARINA,
-        YandexVoiceEnum.DASHA,
-        YandexVoiceEnum.ALENA,
-        YandexVoiceEnum.JANE,
-        YandexVoiceEnum.JULIA,
-        YandexVoiceEnum.LERA,
-        YandexVoiceEnum.MASHA,
-        YandexVoiceEnum.OMAZH,
-    }
+    voice for voice in YandexVoiceEnum if VOICE_GENDERS[voice] is VoiceGenderEnum.FEMININE
 )
 MASCULINE_YANDEX_VOICES: frozenset[YandexVoiceEnum] = frozenset(
-    {
-        YandexVoiceEnum.ERMIL,
-        YandexVoiceEnum.ZAHAR,
-        YandexVoiceEnum.ALEXANDER,
-        YandexVoiceEnum.KIRILL,
-        YandexVoiceEnum.ANTON,
-    }
+    voice for voice in YandexVoiceEnum if VOICE_GENDERS[voice] is VoiceGenderEnum.MASCULINE
 )
 
 

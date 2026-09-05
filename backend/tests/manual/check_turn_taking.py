@@ -588,6 +588,7 @@ async def _drive(
                             "caller_turn_rungs",
                             "caller_eou_scores",
                             "caller_resumed_after_commit",
+                            "backchannels",
                         ):
                             state[key] = m.get(key)
                         state["turn_latency"] = m.get("turn_latency")

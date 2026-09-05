@@ -10,8 +10,8 @@ from src.ai.models import DEFAULT_AGENT_MODEL
 from src.ai.self_improve import (
     MAX_ACTIVE_GUIDELINES,
     REFLECTION_LOCK_TTL,
-    build_enhanced_prompt,
     normalize_guideline,
+    rebuilt_enhanced_prompt,
     run_reflection,
     should_reflect,
 )
@@ -96,6 +96,10 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
         if not assistant or not assistant.self_improve_enabled:
             return {"status": "skipped", "reason": "self_improve_disabled"}
 
+        if len(call.assistant_config_history or []) > 1:
+            logger.info(f"Reflection skipped: call {call_uuid} was handed off, a lesson cannot be attributed")
+            return {"status": "skipped", "reason": "handed_off"}
+
         messages = list(call.messages)
         conversation_messages = [m for m in messages if m.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)]
         if not should_reflect(call.outcome, call.sentiment, call.sentiment_score, len(conversation_messages)):
@@ -177,6 +181,7 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
                 normalized = normalize_guideline(g.guideline)
                 if normalized in existing_normalized:
                     continue
+                excerpt_turns = [turn.model_dump(mode="json") for turn in g.excerpt_turns]
                 db.add(
                     AssistantGuideline(
                         workspace_id=workspace_id,
@@ -184,7 +189,7 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
                         source_call_id=call_uuid,
                         guideline=g.guideline,
                         reason=g.reason,
-                        transcript_excerpt=g.transcript_excerpt,
+                        excerpt_turns=excerpt_turns,
                         status=AssistantGuidelineStatusEnum.ACTIVE,
                     )
                 )
@@ -194,19 +199,10 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
 
             if created_count > 0:
                 assistant_row = (await db.execute(select(Assistant).where(Assistant.id == assistant_id))).scalar_one()
-
-                active_stmt = (
-                    select(AssistantGuideline)
-                    .where(
-                        AssistantGuideline.assistant_id == assistant_id,
-                        AssistantGuideline.status == AssistantGuidelineStatusEnum.ACTIVE,
-                    )
-                    .order_by(AssistantGuideline.created_at)
-                )
-                all_active = list((await db.execute(active_stmt)).scalars().all())
-                assistant_row.enhanced_system_prompt = build_enhanced_prompt(
+                assistant_row.enhanced_system_prompt = await rebuilt_enhanced_prompt(
+                    db,
+                    assistant_id,
                     assistant_row.system_prompt,
-                    [g.guideline for g in all_active],
                 )
 
             await db.commit()

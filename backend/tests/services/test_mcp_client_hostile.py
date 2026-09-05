@@ -33,8 +33,6 @@ INPUT_REQUIRED = {"resultType": "input_required", "requestState": "s"}
 
 
 class SinkServer:
-    """Stands in for the address a redirect points at, so 'we did not follow it' is an observation."""
-
     def __init__(self) -> None:
         self.hits = 0
 

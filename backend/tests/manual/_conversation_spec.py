@@ -459,8 +459,6 @@ async def _setup_assistant(base_url: str, auth: dict, scenario: Scenario) -> str
 
 @dataclass
 class ToolsFired(Evaluator):
-    """Assert expected tools fired and forbidden tools did not (reads the Expect in case metadata)."""
-
     def evaluate(self, ctx: EvaluatorContext) -> dict[str, bool]:
         expect: Expect = ctx.metadata
         fired = set(ctx.output.tools)
@@ -471,8 +469,6 @@ class ToolsFired(Evaluator):
 
 @dataclass
 class Phrases(Evaluator):
-    """Assert required substrings appear and forbidden ones don't (case-insensitive)."""
-
     def evaluate(self, ctx: EvaluatorContext) -> dict[str, bool]:
         expect: Expect = ctx.metadata
         text = ctx.output.assistant_text.lower()
@@ -483,9 +479,6 @@ class Phrases(Evaluator):
 
 @dataclass
 class SpokeAloud(Evaluator):
-    """Assert the assistant actually EMITTED VOICE. A text-only scorer passes a silent call 100% green — perfect
-    transcripts, zero TTS bytes — which for a voice product is the worst failure there is."""
-
     def evaluate(self, ctx: EvaluatorContext) -> dict[str, bool]:
         if not ctx.output.assistant_text:
             return {}  # nothing was said at all — the phrase/tool evaluators own that verdict
@@ -494,8 +487,6 @@ class SpokeAloud(Evaluator):
 
 @dataclass
 class ToolArgs(Evaluator):
-    """Assert a tool fired with expected substrings in its arguments (e.g. a booking datetime)."""
-
     def evaluate(self, ctx: EvaluatorContext) -> dict[str, bool]:
         expect: Expect = ctx.metadata
         out: dict[str, bool] = {}

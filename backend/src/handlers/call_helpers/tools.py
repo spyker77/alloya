@@ -4,7 +4,7 @@ import orjson
 
 from src.ai.tool_definitions import TRANSFER_TO_HUMAN
 from src.enums.telephony import SpeakerEnum
-from src.handlers.call_helpers.control_plane import TRANSFER_NO_ANSWER_LINE, TRANSFER_UNAVAILABLE_LINE
+from src.handlers.call_helpers.lines import TRANSFER_NO_ANSWER_LINE, SpokenLineEnum
 from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.provider import send_tool_response
 from src.handlers.call_helpers.tool_classification import NO_TOOLS, ToolClassification, classify_tools
@@ -139,7 +139,9 @@ class CallToolsExecutor:
                 await self.handler.update_call_messages(
                     MessageBuilder.transfer_failed_message("Перевод недоступен для этого звонка")
                 )
-                await self.handler._cp_play_reengagement(TRANSFER_UNAVAILABLE_LINE)
+                await self.handler._cp_play_reengagement(
+                    self.handler._cp_spoken_line(SpokenLineEnum.TRANSFER_UNAVAILABLE)
+                )
                 await self._send_tool_response(
                     tool_call_id,
                     TRANSFER_TO_HUMAN.name,
@@ -150,7 +152,7 @@ class CallToolsExecutor:
         except Exception as e:
             logger.exception(f"Error transferring call {self.handler.call_id}")
             await self.handler.update_call_messages(MessageBuilder.transfer_failed_message(str(e)))
-            await self.handler._cp_play_reengagement(TRANSFER_UNAVAILABLE_LINE)
+            await self.handler._cp_play_reengagement(self.handler._cp_spoken_line(SpokenLineEnum.TRANSFER_UNAVAILABLE))
             await self._send_tool_response(
                 tool_call_id,
                 TRANSFER_TO_HUMAN.name,

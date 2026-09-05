@@ -14,7 +14,7 @@ from tests.handlers._factories import DrivenClock, make_call_handler, make_telep
 
 from src.ai.agents.control_agent import ControlAction
 from src.ai.control import ControlOutcome
-from src.enums.telephony import SpeakerEnum
+from src.enums.telephony import CallDirectionEnum, SpeakerEnum
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
@@ -188,7 +188,7 @@ def _telephony_handler() -> CallWebSocketHandler:
     h.realtime = YandexRealtimeProvider()
     h.recorder = None
     h.live_manager = None
-    h.call = SimpleNamespace(id="call-1", workspace_id=None)
+    h.call = SimpleNamespace(id="call-1", workspace_id=None, direction=CallDirectionEnum.INCOMING)
     h.assistant_config = _replay_config()
     h._control_task = None
     h._last_control_caller_msg = None

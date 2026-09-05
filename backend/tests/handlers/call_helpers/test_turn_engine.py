@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import orjson
+import pytest
 
 from src.handlers.call_helpers import turn_engine
 from src.handlers.call_helpers.session import BROWSER_BYTES_PER_MS
@@ -151,6 +152,17 @@ FINISHED = "хочу записаться на маникюр"
 def _armed(eng):
     assert eng.on_caller_transcript(FRAGMENT) is True
     return eng
+
+
+PROD_CAP_FRAGMENTS = ["мы занимаемся", "я хотела бы", "у нас", "мне нужно", "это по поводу"]
+
+
+@pytest.mark.parametrize("fragment", PROD_CAP_FRAGMENTS)
+def test_the_prod_cap_fragments_hold_the_reply_instead_of_answering_half_a_sentence(fragment):
+    eng = _engine()
+
+    assert eng.on_caller_transcript(fragment) is True
+    assert eng.patience_active() is True
 
 
 def test_patience_arms_only_for_an_unfinished_turn():

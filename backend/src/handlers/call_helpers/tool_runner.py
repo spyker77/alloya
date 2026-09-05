@@ -9,9 +9,6 @@ TOOL_DRAIN_SECONDS = 25.0
 
 
 class ToolCallRunner:
-    """Runs tool calls off the provider receive loop. Deferral is what lets a call outlive the tool set that
-    authored it, so the generation captured at spawn gates execution: a handoff supersedes it and it is dropped."""
-
     def __init__(
         self,
         dispatch: Callable[[dict], Awaitable[None]],

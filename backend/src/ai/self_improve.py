@@ -1,8 +1,11 @@
 import asyncio
 import logging
 from dataclasses import dataclass
+from uuid import UUID
 
 from pydantic_ai.usage import RunUsage
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ai.agents.dedup_agent import DedupDeps, dedup_agent
 from src.ai.agents.reflection_agent import (
@@ -12,8 +15,9 @@ from src.ai.agents.reflection_agent import (
     ReflectionResult,
     reflection_agent,
 )
-from src.enums.assistant import AgentRoleEnum
+from src.enums.assistant import AgentRoleEnum, AssistantGuidelineStatusEnum
 from src.enums.telephony import CallOutcomeEnum, SentimentEnum
+from src.models.assistant_guideline import AssistantGuideline
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +61,21 @@ def build_enhanced_prompt(base_prompt: str, active_guidelines: list[str]) -> str
         return base_prompt
     lines = "\n".join(f"- {g}" for g in active_guidelines)
     return f"{base_prompt}\n\n## Усвоенные рекомендации\n\n{lines}"
+
+
+async def rebuilt_enhanced_prompt(db: AsyncSession, assistant_id: UUID, system_prompt: str | None) -> str | None:
+    if not system_prompt:
+        return None
+    active = await db.execute(
+        select(AssistantGuideline)
+        .where(
+            AssistantGuideline.assistant_id == assistant_id,
+            AssistantGuideline.status == AssistantGuidelineStatusEnum.ACTIVE,
+        )
+        .order_by(AssistantGuideline.created_at)
+    )
+    guidelines = [row.guideline for row in active.scalars().all()]
+    return build_enhanced_prompt(system_prompt, guidelines) if guidelines else None
 
 
 async def _is_semantic_duplicate(candidate: Guideline, existing_guidelines: list[str]) -> tuple[bool, RunUsage | None]:

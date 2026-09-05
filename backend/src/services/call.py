@@ -149,11 +149,6 @@ class CallService:
         retry_count: int = 0,
         client_reference: str | None = None,
     ) -> Call:
-        """Single layout for an outbound Call row, shared by the dial flow, campaigns, and auto-retry.
-        A future ``scheduled_at`` makes it SCHEDULED (process_scheduled_calls_task fires it later); otherwise
-        QUEUED. Construction only — callers own persistence: immediate dials commit + acquire a slot, while
-        campaign/retry add without one.
-        """
         if schedule_type is None:
             schedule_type = ScheduleTypeEnum.SCHEDULED if scheduled_at else ScheduleTypeEnum.IMMEDIATE
         return Call(
@@ -664,13 +659,16 @@ class CallService:
         teammates = await self._load_teammates(assistant_id, workspace_id)
 
         user_prompt = assistant.enhanced_system_prompt or assistant.system_prompt
+        can_schedule_callback, _ = await can_workspace_make_calls(assistant.workspace_id)
 
         final_prompt = assemble_system_prompt(
             user_prompt,
             has_knowledge_base=len(assistant.knowledge_documents) > 0 and assistant.vector_store_id is not None,
+            can_transfer_to_human=bool(assistant.forward_phone_number),
+            can_schedule_callback=can_schedule_callback,
             mode=PromptModeEnum.VOICE,
             voice=assistant.voice,
-            team_members=[{"name": t.name, "description": t.description} for t in teammates],
+            team_members=[{"name": t.name, "description": t.covers} for t in teammates],
             now=current_business_time(),
         )
 

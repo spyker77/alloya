@@ -3,6 +3,7 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
+from src.ai.control import _roster_line
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import (
     CallDirectionEnum,
@@ -16,6 +17,29 @@ from src.enums.telephony import (
 from src.handlers.call_helpers.telephony.livekit_sip_trunks import outbound_room_name
 from src.models.call import Call
 from src.services.call import CallService
+
+
+async def test_a_teammate_without_a_description_is_still_described_to_the_model(
+    create_assistant,
+    create_team,
+    test_user,
+    db_session,
+):
+    team = await create_team()
+    coordinator = await create_assistant(name="Ресепшн")
+    specialist = await create_assistant(name="Ирина")
+    for assistant in (coordinator, specialist):
+        assistant.team_id = team.id
+    specialist.description = None
+    specialist.specialty = "цены и тарифы"
+    await db_session.commit()
+
+    config = await CallService(db_session).load_assistant_config(coordinator.id, test_user.workspace_id)
+
+    assert config is not None
+    assert "цены и тарифы" in config.system_prompt
+    assert "- **Ирина**\n" not in config.system_prompt
+    assert _roster_line(1, "Ирина", config.teammates[0].covers) == "1. Ирина: цены и тарифы"
 
 
 async def test_get_call_for_workspace(test_call, test_user, db_session):
@@ -249,6 +273,20 @@ async def test_load_assistant_config_with_assistant(create_assistant, test_user,
     assert config.enabled_builtin_tools == ["transfer"]
     assert config.role_type == "sales_agent"
     assert config.transcript_email_recipients == ["admin@example.com"]
+
+
+async def test_a_specialist_with_no_documents_is_told_it_has_no_knowledge_base(
+    create_assistant,
+    test_user,
+    db_session,
+):
+    specialist = await create_assistant(name="Менеджер по лечению")
+    await db_session.commit()
+
+    config = await CallService(db_session).load_assistant_config(specialist.id, test_user.workspace_id)
+
+    assert config is not None
+    assert "поиск по подключённой базе знаний" not in config.system_prompt  # never claims a lookup it cannot do
 
 
 async def test_load_assistant_config_nonexistent_assistant(db_session, test_user):

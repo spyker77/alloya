@@ -53,6 +53,57 @@ def test_a_finished_turn_is_not_delayed(text):
     assert not unfinished_caller_turn(text)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "мы занимаемся",
+        "Мы занимаемся",
+        "я занимаюсь",
+        "наша компания занимается",
+        "мы занимаются",
+        "я хотела бы",
+        "я бы",
+        "у нас",
+        "у меня",
+        "мне нужно",
+        "нам надо",
+        "мне нужен",
+        "мне нужна",
+        "это по поводу",
+        "звоню по поводу",
+        "я по вопросу",
+        "в течение",
+    ],
+)
+def test_an_open_verb_or_headless_phrase_earns_patience(text):
+    assert unfinished_caller_turn(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "созвонимся после",
+        "мне это не нужно",
+        "ремонтом занимаемся",
+        "стоматологией занимаюсь",
+        "этим занимается мастер",
+        "у нас есть места",
+        "мне нужно подумать",
+        "спасибо, всё",
+        "нет, не надо",
+        "я тоже",
+        "хорошо",
+        "у вас есть места",
+        "а чем они занимаются?",
+        "чем она занимается?",
+        "а у вас?",
+        "мне нужно?",
+    ],
+)
+def test_a_closing_phrase_is_still_not_delayed(text):
+    assert not unfinished_caller_turn(text)
+
+
 def test_case_and_punctuation_do_not_hide_the_tail():
     assert unfinished_caller_turn("Мне нужно записаться НА...")
     assert unfinished_caller_turn("я хотел бы, ЭЭ,")

@@ -16,6 +16,7 @@ from src.enums.assistant import (
     YandexAmpluaEnum,
     YandexVoiceEnum,
 )
+from src.enums.telephony import ExcerptSpeakerEnum
 from src.schemas.knowledge import KnowledgeDocumentResponse
 from src.security.phone import E164_PATTERN
 
@@ -205,17 +206,29 @@ class AssistantListResponse(BaseModel):
     page_size: int
 
 
+class GuidelineExcerptResponse(BaseModel):
+    speaker: ExcerptSpeakerEnum
+    text: str
+
+
 class AssistantGuidelineResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
     guideline: str
     reason: str
-    transcript_excerpt: str
+    excerpt_turns: list[GuidelineExcerptResponse]
     status: AssistantGuidelineStatusEnum
     source_call_id: UUID | None
     created_at: datetime
     updated_at: datetime
+
+
+class AssistantGuidelineStatusUpdate(BaseModel):
+    status: AssistantGuidelineStatusEnum = Field(
+        ...,
+        description="ACTIVE returns the rule to the assistant instructions; REVERTED takes it out.",
+    )
 
 
 class AssistantGuidelineStatusCounts(BaseModel):

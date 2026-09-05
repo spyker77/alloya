@@ -30,6 +30,7 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { StatusBadge } from '$lib/components/ui/status-badge';
+	import { StatCard, StatCardSkeleton } from '$lib/components/ui/stat-card';
 	import { Table, TableBody, TableCell, TableHeader, TableRow, SortableTableHead } from '$lib/components/ui/table';
 	import { CallChart } from '$lib/components/ui/chart';
 	import { SentimentBreakdown } from '$lib/components/ui/sentiment-breakdown';
@@ -43,7 +44,20 @@
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { SectionHeader } from '$lib/components/ui/section-header';
 	import { AvatarUpload } from '$lib/components/ui/avatar';
-	import { FlaskConical, Copy, Send, Inbox, Eye, User, ChartColumn, History } from 'lucide-svelte';
+	import {
+		FlaskConical,
+		Copy,
+		Send,
+		Inbox,
+		Eye,
+		User,
+		ChartColumn,
+		History,
+		Phone,
+		CircleCheck,
+		Clock,
+		Smile
+	} from 'lucide-svelte';
 	import {
 		STATUS_PRIORITY,
 		CallDirection,
@@ -572,12 +586,7 @@
 			<div class="space-y-6">
 				<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-4">
 					{#each Array.from({ length: 4 }) as _, i (i)}
-						<Card>
-							<CardContent class="p-6">
-								<div class="skeleton-shimmer h-4 w-20 rounded-sm"></div>
-								<div class="skeleton-shimmer mt-2 h-8 w-16 rounded-sm"></div>
-							</CardContent>
-						</Card>
+						<StatCardSkeleton />
 					{/each}
 				</div>
 				<Card>
@@ -587,6 +596,7 @@
 				</Card>
 			</div>
 		{:else if analyticsSummary}
+			{@const summary = analyticsSummary}
 			<div class="space-y-6">
 				<SectionHeader title={m.assistants_analytics_title()} description={m.assistants_analytics_titledesc()}>
 					<SegmentedControl
@@ -603,48 +613,34 @@
 				</SectionHeader>
 
 				<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-4">
-					<Card>
-						<CardContent class="p-6">
-							<div class="text-muted-foreground text-sm font-medium">{m.dashboard_totalcalls()}</div>
-							<div class="mt-1 text-2xl font-bold">{analyticsSummary.total_calls}</div>
-							<div class="text-muted-foreground mt-1 text-xs">
-								{analyticsSummary.completed_calls}
+					<StatCard title={m.dashboard_totalcalls()} icon={Phone}>
+						{#snippet value()}{summary.total_calls}{/snippet}
+						{#snippet subtitle()}<p class="text-muted-foreground text-xs">
+								{summary.completed_calls}
 								{m.assistants_analytics_completed()}
-							</div>
-						</CardContent>
-					</Card>
-					<Card>
-						<CardContent class="p-6">
-							<div class="text-muted-foreground text-sm font-medium">{m.dashboard_successrate()}</div>
-							<div class="mt-1 text-2xl font-bold {successRateTone}">
-								{analyticsSummary.total_calls === 0 ? '-' : `${formatNumber(analyticsSummary.success_rate, 1)}%`}
-							</div>
-							<div class="text-muted-foreground mt-1 text-xs">
-								{analyticsSummary.error_calls}
+							</p>{/snippet}
+					</StatCard>
+					<StatCard title={m.dashboard_successrate()} icon={CircleCheck}>
+						{#snippet value()}<span class={successRateTone}
+								>{summary.total_calls === 0 ? '-' : `${formatNumber(summary.success_rate, 1)}%`}</span
+							>{/snippet}
+						{#snippet subtitle()}<p class="text-muted-foreground text-xs">
+								{summary.error_calls}
 								{m.assistants_analytics_errors()}
-							</div>
-						</CardContent>
-					</Card>
-					<Card>
-						<CardContent class="p-6">
-							<div class="text-muted-foreground text-sm font-medium">{m.dashboard_totalduration()}</div>
-							<div class="mt-1 text-2xl font-bold">{formatDuration(analyticsSummary.total_duration)}</div>
-							<div class="text-muted-foreground mt-1 text-xs">
-								{m.assistants_analytics_avgduration()}: {formatDuration(Math.round(analyticsSummary.avg_duration))}
-							</div>
-						</CardContent>
-					</Card>
-					<Card>
-						<CardContent class="p-6">
-							<div class="text-muted-foreground text-sm font-medium">{m.assistants_analytics_sentiment()}</div>
-							<div class="mt-1 text-lg font-semibold">
-								{getSentimentLabel(analyticsSummary.sentiment)}
-							</div>
-							<div class="text-muted-foreground mt-1 text-xs">
-								{m.assistants_analytics_analyzed({ count: analyticsSummary.sentiment.total })}
-							</div>
-						</CardContent>
-					</Card>
+							</p>{/snippet}
+					</StatCard>
+					<StatCard title={m.dashboard_totalduration()} icon={Clock}>
+						{#snippet value()}{formatDuration(summary.total_duration)}{/snippet}
+						{#snippet subtitle()}<p class="text-muted-foreground text-xs">
+								{m.assistants_analytics_avgduration()}: {formatDuration(Math.round(summary.avg_duration))}
+							</p>{/snippet}
+					</StatCard>
+					<StatCard title={m.assistants_analytics_sentiment()} icon={Smile}>
+						{#snippet value()}{getSentimentLabel(summary.sentiment)}{/snippet}
+						{#snippet subtitle()}<p class="text-muted-foreground text-xs">
+								{m.assistants_analytics_analyzed({ count: summary.sentiment.total })}
+							</p>{/snippet}
+					</StatCard>
 				</div>
 
 				{#if analyticsCallsData}
@@ -671,13 +667,13 @@
 							<div class="grid gap-4 @xl:grid-cols-2">
 								<div>
 									<div class="text-muted-foreground text-sm">{m.dashboard_totalcost()}</div>
-									<div class="text-2xl font-bold">
+									<div class="text-2xl font-bold tabular-nums">
 										{formatCostMinor(analyticsSummary.total_cost, analyticsSummary.currency)}
 									</div>
 								</div>
 								<div>
 									<div class="text-muted-foreground text-sm">{m.assistants_analytics_avgcostpercall()}</div>
-									<div class="text-2xl font-bold">
+									<div class="text-2xl font-bold tabular-nums">
 										{formatCostMinor(analyticsSummary.avg_cost, analyticsSummary.currency)}
 									</div>
 								</div>

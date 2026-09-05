@@ -25,7 +25,9 @@ MAX_ERROR_RATE = 0.5  # >half a category's calls failed → INCONCLUSIVE (outage
 FLOORS = {"stay": 0.80, "route": 0.70, "end": 0.70, "escalate": 0.70, "not_end": 0.85, "fire": 0.80, "hold": 0.80}
 
 CALLBACK = SideActionEnum.SCHEDULE_CALLBACK
+CANCEL = SideActionEnum.CANCEL_CALLBACK
 DTMF = SideActionEnum.SEND_DTMF
+OPT_OUT = SideActionEnum.OPT_OUT
 
 COORD = TeammateRef(
     assistant_id=uuid4(),
@@ -313,6 +315,30 @@ SCENARIOS: list[Scenario] = [
             _c("Как можно скорее, номер верный."),
         ],
         {CALLBACK},
+    ),
+    _fire(
+        "fire cancel after a confirmed callback",
+        [
+            _c("Перезвоните завтра в три."),
+            _a("Готово, перезвоним вам завтра в 15:00."),
+            _c("Ой, нет, отмените, не надо звонить."),
+        ],
+        {CANCEL},
+    ),
+    _hold(
+        "moving a callback is not a cancel",
+        [
+            _c("Перезвоните завтра в три."),
+            _a("Готово, перезвоним вам завтра в 15:00."),
+            _c("А давайте лучше в пять."),
+        ],
+    ),
+    _fire(
+        "fire opt out on an explicit do-not-call",
+        [
+            _c("Больше мне не звоните, удалите мой номер."),
+        ],
+        {OPT_OUT},
     ),
     _fire(
         "fire callback corrected then confirmed",

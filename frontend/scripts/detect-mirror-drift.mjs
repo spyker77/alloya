@@ -98,10 +98,17 @@ const MIRRORS = [
 			const src = py('src/enums/assistant.py');
 			const lower = (names) => names.map((n) => n.toLowerCase()).sort();
 			const names = (start, end, label, re) => lower(all(between(src, start, end, label), re));
+			const genders = seq(src, 'VOICE_GENDERS: dict', 'VOICE_GENDERS');
+			const byGender = (gender) =>
+				lower(
+					all(genders, /YandexVoiceEnum\.(\w+): VoiceGenderEnum\.(\w+)/g, (m) => m).flatMap((m) =>
+						m[2] === gender ? [m[1]] : []
+					)
+				);
 			return {
 				all: names('class YandexVoiceEnum', '\n\n', 'YandexVoiceEnum', /^\s+(\w+) = "/gm),
-				feminine: lower(all(seq(src, 'FEMININE_YANDEX_VOICES', 'feminine'), /YandexVoiceEnum\.(\w+)/g)),
-				masculine: lower(all(seq(src, 'MASCULINE_YANDEX_VOICES', 'masculine'), /YandexVoiceEnum\.(\w+)/g))
+				feminine: byGender('FEMININE'),
+				masculine: byGender('MASCULINE')
 			};
 		},
 		frontend: () => {

@@ -1,20 +1,43 @@
 import asyncio
+import json
 import os
 import sys
+import time
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import grpc
+from tests.e2e.audio import speech_like_pcm
 from yandex.cloud.ai.stt.v3 import stt_pb2, stt_service_pb2_grpc
 from yandex.cloud.ai.tts.v3 import tts_pb2, tts_service_pb2_grpc
 
 SILENT_FRAME = b"\x00" * 640
+CHUNK_BYTES = len(SILENT_FRAME)
 CHUNK_COUNT = int(os.environ.get("FAKE_SPEECHKIT_CHUNKS", "3"))
+AUDIO_MODE = os.environ.get("FAKE_SPEECHKIT_AUDIO", "silence")
+SPOKEN_LEDGER = os.environ.get("FAKE_SPOKEN_LEDGER", "")
 EXPECTED_AUDIO = SILENT_FRAME * CHUNK_COUNT
+RETRY_AUDIO_CHUNKS = tuple(value.to_bytes(2, "little") * 160 for value in (1000, 2000, 3000))
+DEFAULT_SAMPLE_RATE = 8000
 
 BYTES_BEFORE_PARTIAL = 3200
 BYTES_BEFORE_FINAL = 12800
 PARTIAL_TEXT = "слушаю вас"
 FINAL_TEXT = "слушаю вас внимательно"
+
+
+def requested_sample_rate(request: tts_pb2.UtteranceSynthesisRequest) -> int:
+    rate = request.output_audio_spec.raw_audio.sample_rate_hertz
+    return rate if rate > 0 else DEFAULT_SAMPLE_RATE
+
+
+def synthesized_chunks(request: tts_pb2.UtteranceSynthesisRequest) -> list[bytes]:
+    if AUDIO_MODE != "speech":
+        return [SILENT_FRAME] * CHUNK_COUNT
+    rate = requested_sample_rate(request)
+    total_samples = CHUNK_COUNT * CHUNK_BYTES // 2
+    voice = speech_like_pcm(total_samples * 1000 // rate + 1, rate)[: total_samples * 2]
+    return [voice[i : i + CHUNK_BYTES] for i in range(0, len(voice), CHUNK_BYTES)]
 
 
 class FakeSynthesizer(tts_service_pb2_grpc.SynthesizerServicer):
@@ -23,8 +46,36 @@ class FakeSynthesizer(tts_service_pb2_grpc.SynthesizerServicer):
 
     async def UtteranceSynthesis(self, request, context) -> AsyncIterator[tts_pb2.UtteranceSynthesisResponse]:
         self.requests.append(request)
-        for _ in range(CHUNK_COUNT):
-            yield tts_pb2.UtteranceSynthesisResponse(audio_chunk=tts_pb2.AudioChunk(data=SILENT_FRAME))
+        chunks = synthesized_chunks(request)
+        record_spoken(request, chunks)
+        for chunk in chunks:
+            yield tts_pb2.UtteranceSynthesisResponse(audio_chunk=tts_pb2.AudioChunk(data=chunk))
+
+
+class FaultingSynthesizer(FakeSynthesizer):
+    def __init__(self, fail_after: int, failures: int, code: grpc.StatusCode) -> None:
+        super().__init__()
+        self.fail_after = fail_after
+        self.failures = failures
+        self.code = code
+
+    async def UtteranceSynthesis(self, request, context) -> AsyncIterator[tts_pb2.UtteranceSynthesisResponse]:
+        self.requests.append(request)
+        for index, chunk in enumerate(RETRY_AUDIO_CHUNKS):
+            if len(self.requests) <= self.failures and index == self.fail_after:
+                await context.abort(self.code, "injected synthesis failure")
+            yield tts_pb2.UtteranceSynthesisResponse(audio_chunk=tts_pb2.AudioChunk(data=chunk))
+
+
+def record_spoken(request: tts_pb2.UtteranceSynthesisRequest, chunks: list[bytes]) -> None:
+    if not SPOKEN_LEDGER:
+        return
+    seconds = sum(len(c) for c in chunks) / 2 / requested_sample_rate(request)
+    entry = {"text": request.text, "at": time.time(), "seconds": seconds, "voiced": AUDIO_MODE == "speech"}
+    ledger = Path(SPOKEN_LEDGER)
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    with ledger.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
 def alternative_update(text: str) -> stt_pb2.AlternativeUpdate:
@@ -58,6 +109,9 @@ def build_server(port: int, host: str) -> tuple[grpc.aio.Server, int, FakeSynthe
 
 
 async def serve(port: int, host: str) -> None:
+    if SPOKEN_LEDGER:
+        Path(SPOKEN_LEDGER).parent.mkdir(parents=True, exist_ok=True)
+        Path(SPOKEN_LEDGER).write_text("", encoding="utf-8")
     server, port, _ = build_server(port, host)
     await server.start()
     await server.wait_for_termination()

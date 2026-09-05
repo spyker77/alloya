@@ -21,7 +21,14 @@ from src.ai.models import Unit, price_usage
 from src.config import CONFIG
 from src.enums.assistant import ModelProviderEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.billing import CostCategoryEnum
-from src.enums.telephony import AudioSourceEnum, CallStatusEnum, EndCallReasonEnum, SpeakerEnum, TurnPlacementEnum
+from src.enums.telephony import (
+    AudioSourceEnum,
+    CallDirectionEnum,
+    CallStatusEnum,
+    EndCallReasonEnum,
+    SpeakerEnum,
+    TurnPlacementEnum,
+)
 from src.handlers import call as call_module
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers import clock as clock_module
@@ -29,9 +36,9 @@ from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.compensation import CompensationEnum
 from src.handlers.call_helpers.constants import AUDIO, LIMITS, TIMEOUTS
-from src.handlers.call_helpers.control_plane import IDLE_FAREWELL_LINE, IDLE_REENGAGE_LINE, RECONNECT_BRIDGE_LINE
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.lifecycle import CallLifecycleManager
+from src.handlers.call_helpers.lines import GOODBYE_LINE, IDLE_FAREWELL_LINE, IDLE_REENGAGE_LINE, RECONNECT_BRIDGE_LINE
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.persistence import persist_call_record, terminal_guarded_value
 from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider, get_realtime_provider
@@ -82,10 +89,11 @@ def _make_closing_handler() -> CallWebSocketHandler:
     handler.hangup_state = HangupState()
     handler.provider_ws = AsyncMock()
     handler.recorder = None
-    handler.call = SimpleNamespace(workspace_id=None, call_variables=None)
+    handler.call = SimpleNamespace(workspace_id=None, call_variables=None, direction=CallDirectionEnum.INCOMING)
     handler.assistant_config = SimpleNamespace(
         forward_phone_number="+79991112233",
         teammates=[],
+        voice="marina",
     )
     handler.update_call_messages = AsyncMock()
     handler.update_token_usage = AsyncMock()
@@ -131,8 +139,8 @@ def _make_leak_handler() -> CallWebSocketHandler:
     handler.call_id = "leak-test"
     handler.state = CallState()
     handler.recorder = None
-    handler.call = SimpleNamespace(workspace_id=None, call_variables=None)
-    handler.assistant_config = SimpleNamespace(teammates=[])
+    handler.call = SimpleNamespace(workspace_id=None, call_variables=None, direction=CallDirectionEnum.INCOMING)
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
     handler.tools_executor = CallToolsExecutor(handler)
     handler.tools_executor.tools = ToolClassification(
         frozenset({"transfer_to_assistant", "end_call"}),
@@ -607,8 +615,14 @@ def _make_control_handler() -> CallWebSocketHandler:
         name="Координатор",
         specialty=None,
         description="Принимаю входящие звонки",
+        voice="marina",
     )
-    handler.call = SimpleNamespace(workspace_id=uuid4(), id=uuid4(), call_variables=None)
+    handler.call = SimpleNamespace(
+        workspace_id=uuid4(),
+        id=uuid4(),
+        call_variables=None,
+        direction=CallDirectionEnum.INCOMING,
+    )
     handler.swap_active_assistant = AsyncMock()
     handler.request_hangup = AsyncMock()
     handler.update_call_messages = AsyncMock()
@@ -683,7 +697,7 @@ async def test_control_end_hangs_up_directly_with_a_clean_goodbye():
 
     await handler._apply_control_decision(ControlOutcome(ControlAction.END, None, None))
 
-    handler._cp_play_reengagement.assert_awaited_once_with(control_plane_module.GOODBYE_LINE)
+    handler._cp_play_reengagement.assert_awaited_once_with(GOODBYE_LINE)
     handler._cp_apply_end.assert_awaited_once()
 
 
@@ -1108,8 +1122,8 @@ def _make_lifecycle_handler():
     handler.state = CallState()
     handler.hangup_state = HangupState()
     handler.tasks = TaskState()
-    handler.assistant_config = SimpleNamespace(teammates=[])
-    handler.call = SimpleNamespace(call_sid="CA_test")
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
+    handler.call = SimpleNamespace(call_sid="CA_test", direction=CallDirectionEnum.INCOMING)
     handler.telephony_control = AsyncMock()
     handler.provider_ws = AsyncMock()
     handler.websocket = AsyncMock()
@@ -1364,6 +1378,37 @@ async def test_injected_audio_aborts_when_call_finalized(monkeypatch):
 
     handler.telephony.send_audio.assert_not_awaited()  # a finalize mid-nudge stops the clip immediately
     assert handler._idle_nudge_in_flight is False
+
+
+async def test_post_call_artefacts_go_to_the_assistant_that_answered_not_the_one_that_took_over(monkeypatch):
+    handler = _make_lifecycle_handler()
+    handler.call = SimpleNamespace(
+        id=uuid4(),
+        assistant_id=uuid4(),
+        call_sid="CA_test",
+        direction=CallDirectionEnum.INCOMING,
+        messages=[],
+    )
+    handler.owning_config = SimpleNamespace(
+        transcript_email_recipients=["reception@example.com"],
+        self_improve_enabled=True,
+    )
+    handler.assistant_config = SimpleNamespace(
+        transcript_email_recipients=["irina@example.com"],
+        self_improve_enabled=False,
+    )
+    handler.state.messages = []
+    emails = AsyncMock()
+    reflect = AsyncMock()
+    monkeypatch.setattr("src.handlers.call.send_transcript_email_task.kiq", emails)
+    monkeypatch.setattr("src.handlers.call.reflect_on_call_task.kiq", reflect)
+    monkeypatch.setattr("src.handlers.call.analyze_post_call", AsyncMock(side_effect=RuntimeError("skip")))
+    monkeypatch.setattr("src.handlers.call.persist_call_record", AsyncMock())
+
+    await handler._run_post_call_analysis(EndCallReasonEnum.USER_HANGUP)
+
+    assert emails.await_args.args[1] == ["reception@example.com"]
+    reflect.assert_awaited_once()
 
 
 async def test_enforce_max_call_length_terminates_without_recording_the_end(monkeypatch):
@@ -2064,14 +2109,15 @@ async def test_telephony_reconnect_ends_call_if_reopen_fails(monkeypatch):
     handler.state.messages = []
     handler.hangup_state = HangupState()
     handler.system_message = "BASE"
-    handler.assistant_config = SimpleNamespace(teammates=[])
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
     handler.realtime = _offline_provider()
     handler._cp_play_reengagement = AsyncMock()
     handler.finalize_call_once = AsyncMock()
     handler.provider_ws = AsyncMock()
     handler._cp_push_session_update = AsyncMock()
     monkeypatch.setattr(
-        "src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(side_effect=RuntimeError("no session"))
+        "src.handlers.call_helpers.control_plane.connect_realtime_ws",
+        AsyncMock(side_effect=RuntimeError("no session")),
     )
 
     await handler._cp_reconnect_session()
@@ -2129,7 +2175,7 @@ async def test_telephony_reconnect_ends_gracefully_if_config_send_fails(monkeypa
     handler.state.messages = []
     handler.hangup_state = HangupState()
     handler.system_message = "BASE"
-    handler.assistant_config = SimpleNamespace(teammates=[])
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
     handler.realtime = _offline_provider()
     handler._cp_play_reengagement = AsyncMock()
     handler.finalize_call_once = AsyncMock()

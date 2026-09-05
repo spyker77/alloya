@@ -29,7 +29,6 @@ def _ffmpeg(pcm_s16le: bytes, in_rate: int, out_rate: int) -> bytes:
 
 
 def decode_to_16k(audio_bytes: bytes) -> np.ndarray:
-    """Decode ANY container ffmpeg understands (flac/wav/mp3/...) to mono 16kHz float32 in [-1, 1]."""
     cmd = [
         "ffmpeg",
         "-nostdin",
@@ -54,13 +53,11 @@ def _s16(a: np.ndarray) -> bytes:
 
 
 def degrade_via_8k(a16k: np.ndarray) -> np.ndarray:
-    """Real telephony band-limiting: 16k -> 8k -> 16k."""
     p16 = _ffmpeg(_ffmpeg(_s16(a16k), 16000, 8000), 8000, 16000)
     return np.frombuffer(p16, dtype=np.int16).astype(np.float32) / 32768.0
 
 
 def add_noise(a16k: np.ndarray, snr_db: float) -> np.ndarray:
-    """Add telephony-band (300-3400Hz) gaussian noise at a target SNR."""
     sig_pow = float(np.mean(a16k**2)) + 1e-12
     noise = _RNG.standard_normal(len(a16k)).astype(np.float32)
     cmd = [

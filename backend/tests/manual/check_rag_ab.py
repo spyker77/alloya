@@ -54,6 +54,8 @@ def realtime_system_prompt() -> str:
     return assemble_system_prompt(
         user_prompt=KB_SALON_PROMPT,
         has_knowledge_base=True,
+        can_transfer_to_human=True,
+        can_schedule_callback=True,
         mode=PromptModeEnum.VOICE,
         voice="marina",
         team_members=[],

@@ -2927,6 +2927,78 @@
         }
       }
     },
+    "/api/assistants/{assistant_id}/guidelines/{guideline_id}": {
+      "patch": {
+        "tags": [
+          "assistants"
+        ],
+        "summary": "Update Assistant Guideline",
+        "description": "Отменяет правило самообучения или возвращает его в работу; инструкции ассистента пересобираются сразу.",
+        "operationId": "update_assistant_guideline",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "assistant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Assistant Id"
+            }
+          },
+          {
+            "name": "guideline_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Guideline Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantGuidelineStatusUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantGuidelineResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/assistants/{assistant_id}/clone": {
       "post": {
         "tags": [
@@ -3626,7 +3698,7 @@
           "roles"
         ],
         "summary": "Get Role",
-        "description": "Возвращает детальную конфигурацию роли (промпт, голос, инструменты и т.д.) для использования как шаблон.",
+        "description": "Возвращает детальную конфигурацию роли (инструкции, голос, инструменты и т.д.) для использования как шаблон.",
         "operationId": "get_role",
         "security": [
           {
@@ -8863,9 +8935,12 @@
             "type": "string",
             "title": "Reason"
           },
-          "transcript_excerpt": {
-            "type": "string",
-            "title": "Transcript Excerpt"
+          "excerpt_turns": {
+            "items": {
+              "$ref": "#/components/schemas/GuidelineExcerptResponse"
+            },
+            "type": "array",
+            "title": "Excerpt Turns"
           },
           "status": {
             "$ref": "#/components/schemas/AssistantGuidelineStatusEnum"
@@ -8898,7 +8973,7 @@
           "id",
           "guideline",
           "reason",
-          "transcript_excerpt",
+          "excerpt_turns",
           "status",
           "source_call_id",
           "created_at",
@@ -8931,6 +9006,19 @@
           "reverted"
         ],
         "title": "AssistantGuidelineStatusEnum"
+      },
+      "AssistantGuidelineStatusUpdate": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/AssistantGuidelineStatusEnum",
+            "description": "ACTIVE returns the rule to the assistant instructions; REVERTED takes it out."
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "AssistantGuidelineStatusUpdate"
       },
       "AssistantLeaderboardEntry": {
         "properties": {
@@ -11793,6 +11881,15 @@
         ],
         "title": "ErasureResponse"
       },
+      "ExcerptSpeakerEnum": {
+        "type": "string",
+        "enum": [
+          "caller",
+          "assistant",
+          "operator"
+        ],
+        "title": "ExcerptSpeakerEnum"
+      },
       "ExportCallResponse": {
         "properties": {
           "call_id": {
@@ -12017,6 +12114,23 @@
           "month"
         ],
         "title": "GranularityEnum"
+      },
+      "GuidelineExcerptResponse": {
+        "properties": {
+          "speaker": {
+            "$ref": "#/components/schemas/ExcerptSpeakerEnum"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "speaker",
+          "text"
+        ],
+        "title": "GuidelineExcerptResponse"
       },
       "HTTPValidationError": {
         "properties": {

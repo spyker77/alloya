@@ -3,9 +3,9 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 from src.enums.assistant import BuiltinToolEnum
-from src.enums.telephony import MessageKindEnum
+from src.enums.telephony import CallDirectionEnum, MessageKindEnum
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
-from src.handlers.call_helpers.control_plane import TRANSFER_NO_ANSWER_LINE, TRANSFER_UNAVAILABLE_LINE
+from src.handlers.call_helpers.lines import TRANSFER_NO_ANSWER_LINE, TRANSFER_UNAVAILABLE_LINE, spoken_line
 from src.handlers.call_helpers.telephony.livekit_control import TRANSFER_RING_TIMEOUT, LiveKitControlClient
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tools import CallToolsExecutor
@@ -82,6 +82,7 @@ def _transfer_handler(call_sid: str | None, answers: bool) -> SimpleNamespace:
         update_call_messages=AsyncMock(),
         enter_monitor_mode=AsyncMock(),
         _cp_play_reengagement=AsyncMock(),
+        _cp_spoken_line=lambda kind: spoken_line(kind, CallDirectionEnum.INCOMING, "marina"),
         provider_ws=AsyncMock(),
     )
 

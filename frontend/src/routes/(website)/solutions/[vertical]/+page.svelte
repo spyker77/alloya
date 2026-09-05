@@ -133,6 +133,7 @@
 		<div class="website-container">
 			<IndustryStatBar
 				stats={msgs.stats.map((s) => ({ value: s.value(), label: s.label() }))}
+				source={msgs.statsSource()}
 				sourceLinks={vertical.sourceLinks}
 				class="mx-auto max-w-3xl"
 			/>

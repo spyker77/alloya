@@ -14,7 +14,9 @@ from livekit import api, rtc
 
 from src.config import CONFIG
 from src.handlers.call_helpers.audio_denoise import build_noise_suppressor
+from src.handlers.call_helpers.audio_echo import FarEndReference, build_echo_canceller
 from src.handlers.call_helpers.caller_vad import APM_CHUNK_MS, CallerVad, VadEvent
+from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, ulaw2lin
 from src.handlers.call_helpers.telephony.livekit_backend import livekit_backend_url
 from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
@@ -38,6 +40,9 @@ def rejection_pcm() -> bytes | None:
 
 
 FRAME_MS = 20
+PLAYOUT_QUEUE_MS = 400
+PLAYOUT_WATCH_S = 0.02
+PLAYOUT_TAIL_S = TIMEOUTS.IDLE_ECHO_TAIL
 SIP_WAIT_TIMEOUT = 30.0
 WS_OPEN_TIMEOUT = 10.0
 WS_CLOSE_CALLER_LEFT = 1000
@@ -70,7 +75,7 @@ def _is_sip_participant(p: rtc.RemoteParticipant) -> bool:
 
 
 def start_event(stream_id: str) -> dict:
-    return {"event": "start", "stream_id": stream_id, "voice_events": True}
+    return {"event": "start", "stream_id": stream_id, "voice_events": True, "echo_free_input": False}
 
 
 def mark_name(msg: dict) -> str:
@@ -87,6 +92,10 @@ def voice_event(speaking: bool) -> dict:
 
 def silence_began_event() -> dict:
     return {"event": "voice_pending"}
+
+
+def playout_event(active: bool) -> dict:
+    return {"event": "playout", "active": active}
 
 
 def encode_media_for_ws(pcm_8k: bytes, track: str) -> dict:
@@ -159,7 +168,7 @@ async def run_bridge(
 
     loop = asyncio.get_running_loop()
     room = rtc.Room()
-    source = rtc.AudioSource(SAMPLE_RATE, 1)
+    source = rtc.AudioSource(SAMPLE_RATE, 1, queue_size_ms=PLAYOUT_QUEUE_MS)
     out_track = rtc.LocalAudioTrack.create_audio_track("bridge-audio", source)
     caller_track: asyncio.Future[rtc.RemoteAudioTrack] = loop.create_future()
     operator_track: asyncio.Future[rtc.RemoteAudioTrack] = loop.create_future()
@@ -292,6 +301,8 @@ async def run_bridge(
         stream = rtc.AudioStream(track, sample_rate=SAMPLE_RATE, num_channels=1, frame_size_ms=FRAME_MS)
         await stack.enter_async_context(contextlib.aclosing(stream))
         suppressor = build_noise_suppressor()
+        canceller = build_echo_canceller()
+        far_end = FarEndReference(clock=time.monotonic)
         caller_vad = CallerVad()
         caller_frames = 0
         started_at = time.monotonic()
@@ -300,7 +311,10 @@ async def run_bridge(
             nonlocal caller_frames
             async for ev in stream:
                 caller_frames += 1
-                frame, voiced = suppressor.process_with_voice(bytes(ev.frame.data))
+                near = bytes(ev.frame.data)
+                if canceller is not None:
+                    near = canceller.process(near, far_end.frame_at(time.monotonic()))
+                frame, voiced = suppressor.process_with_voice(near)
                 await ws.send(orjson.dumps(encode_media_for_ws(frame, TRACK_CALLER)).decode())
                 for is_speech in voiced:
                     event = caller_vad.observe(is_speech, APM_CHUNK_MS)
@@ -312,6 +326,8 @@ async def run_bridge(
         async def operator_to_ws() -> None:
             track = await operator_track
             op_stream = rtc.AudioStream(track, sample_rate=SAMPLE_RATE, num_channels=1, frame_size_ms=FRAME_MS)
+            if canceller is not None:
+                canceller.reset()
             async with contextlib.aclosing(op_stream):
                 async for ev in op_stream:
                     await ws.send(orjson.dumps(encode_media_for_ws(bytes(ev.frame.data), TRACK_OPERATOR)).decode())
@@ -328,6 +344,7 @@ async def run_bridge(
                         while not playout.empty():
                             playout.get_nowait()
                         source.clear_queue()
+                        far_end.clear()
                         while not marks.empty():
                             marks.get_nowait()
                     case "reset_vad":
@@ -343,13 +360,35 @@ async def run_bridge(
                                     logger.warning(f"dropping excess outbound DTMF in '{room_name}'")
                                     break
 
+        captured_at = 0.0
+
         async def room_playout() -> None:
+            nonlocal captured_at
             while True:
                 item = await playout.get()
                 if isinstance(item, str):
                     await marks.put(item)
                     continue
+                far_end.record(item, source.queued_duration)
                 await source.capture_frame(rtc.AudioFrame(item, SAMPLE_RATE, 1, len(item) // 2))
+                captured_at = time.monotonic()
+
+        async def playout_watch() -> None:
+            active = False
+            idle_since: float | None = None
+            while True:
+                await asyncio.sleep(PLAYOUT_WATCH_S)
+                now = time.monotonic()
+                if source.queued_duration > 0 or now - captured_at < 2 * PLAYOUT_WATCH_S:
+                    idle_since = None
+                    if not active:
+                        active = True
+                        await ws.send(orjson.dumps(playout_event(True)).decode())
+                elif active:
+                    idle_since = now if idle_since is None else idle_since
+                    if now - idle_since >= PLAYOUT_TAIL_S:
+                        active = False
+                        await ws.send(orjson.dumps(playout_event(False)).decode())
 
         async def echo_marks() -> None:
             while True:
@@ -375,6 +414,7 @@ async def run_bridge(
                 operator_to_ws(),
                 ws_to_room(),
                 room_playout(),
+                playout_watch(),
                 echo_marks(),
                 forward_dtmf(),
                 publish_dtmf(),

@@ -109,6 +109,9 @@ class Config(BaseSettings):
     PRIMARY_CARD_PROVIDER: PaymentProviderEnum = Field(default=PaymentProviderEnum.CLOUDPAYMENTS)
 
     VAD_ENGINE: VadEngineEnum = Field(default=VadEngineEnum.MANUAL)
+    TELEPHONY_ECHO_CANCELLATION: bool = Field(default=True)
+    DEAD_AIR_CUE: bool = Field(default=False)
+    BACKCHANNELS: bool = Field(default=False)
     REALTIME_MODEL: str = Field(default="speech-realtime-260528")
     EOU_MODEL_PATH: str = Field(default="/usr/local/share/alloya/smart-turn-v3.2.onnx")
     EOU_RUNG_THRESHOLDS: tuple[float, ...] = Field(default=(0.99, 0.96))

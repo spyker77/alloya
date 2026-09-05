@@ -4,7 +4,7 @@ import base64
 import orjson
 import pytest
 
-from src.handlers.call_helpers.control_plane import PROVIDER_STALLED_LINE, RECONNECT_BRIDGE_LINE
+from src.handlers.call_helpers.lines import PROVIDER_STALLED_LINE, RECONNECT_BRIDGE_LINE
 
 pytestmark = [pytest.mark.e2e, pytest.mark.webstall]
 
@@ -33,7 +33,4 @@ async def test_a_stalled_provider_on_the_web_leg_never_leaves_the_caller_in_sile
         finally:
             reader.cancel()
 
-    assert any(RECONNECT_BRIDGE_LINE in t or PROVIDER_STALLED_LINE in t for t in heard), (
-        f"a provider that accepts the turn and answers nothing must be escalated on the WEB leg exactly as "
-        f"on telephony — this leg had no real-stack coverage at all. heard: {heard}"
-    )
+    assert any(RECONNECT_BRIDGE_LINE in t or PROVIDER_STALLED_LINE in t for t in heard)

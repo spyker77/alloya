@@ -60,7 +60,6 @@ async def _fetch_erapi() -> float:
 
 
 async def fetch_usd_rate() -> tuple[float, str]:
-    """First sane rate from: ЦБ (official) → ЦБ mirror → er-api. Raises only when every source fails."""
     for name, fetch in (("cbr", _fetch_cbr), ("cbr-mirror", _fetch_cbr_mirror), ("er-api", _fetch_erapi)):
         try:
             rate = await fetch()
@@ -74,7 +73,6 @@ async def fetch_usd_rate() -> tuple[float, str]:
 
 
 async def refresh_usd_rate() -> float:
-    """Fetch and persist the rate. No TTL — the last known rate survives until replaced."""
     rate, source = await fetch_usd_rate()
     payload = orjson.dumps({"rate": rate, "source": source, "fetched_at": utcnow().isoformat()})
     try:
@@ -87,7 +85,6 @@ async def refresh_usd_rate() -> float:
 
 
 async def get_usd_to_rub() -> float:
-    """Stored rate, else live multi-source fetch; raises only when nothing is available — callers skip the event."""
     try:
         async with redis_context() as redis:
             raw = await redis.get(FX_REDIS_KEY)

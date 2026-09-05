@@ -8,7 +8,7 @@ from uuid import UUID
 import httpx2
 import orjson
 from py_vapid import Vapid
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 
 from src.config import CONFIG
 from src.enums.notification import (
@@ -26,6 +26,7 @@ from src.notifications.base import (
     NotificationPayload,
 )
 from src.notifications.push.encryption import encrypt_for_subscription
+from src.utils.ssrf import SafeResolvingTransport, UnsafeUrlError
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -113,9 +114,17 @@ def vapid_headers(endpoint: str) -> dict[str, str]:
     return Vapid.from_string(CONFIG.VAPID_PRIVATE_KEY).sign(claims)
 
 
+@dataclass(frozen=True, slots=True)
+class PushTarget:
+    id: UUID
+    endpoint: str
+    p256dh: str
+    auth: str
+
+
 async def push_to_subscription(
     http: httpx2.AsyncClient,
-    subscription: PushSubscription,
+    subscription: PushTarget,
     message: bytes,
     policy: PushPolicy,
 ) -> int:
@@ -133,6 +142,25 @@ async def push_to_subscription(
     return response.status_code
 
 
+async def load_targets(user_id: UUID) -> list[PushTarget]:
+    async with db_context() as db:
+        rows = (await db.execute(select(PushSubscription).where(PushSubscription.user_id == user_id))).scalars()
+        return [PushTarget(id=row.id, endpoint=row.endpoint, p256dh=row.p256dh, auth=row.auth) for row in rows]
+
+
+async def record_outcomes(delivered: list[UUID], gone: list[UUID]) -> None:
+    if not delivered and not gone:
+        return
+    async with db_context() as db:
+        if delivered:
+            await db.execute(
+                update(PushSubscription).where(PushSubscription.id.in_(delivered)).values(last_used_at=utcnow())
+            )
+        if gone:
+            await db.execute(delete(PushSubscription).where(PushSubscription.id.in_(gone)))
+        await db.commit()
+
+
 async def send(destination: str, payload: NotificationPayload) -> bool:
     if not push_configured():
         raise NotificationConfigError("VAPID keys are not configured")
@@ -142,29 +170,29 @@ async def send(destination: str, payload: NotificationPayload) -> bool:
         raise NotificationDeliveryError("push destination is not a user id") from exc
     policy = PUSH_POLICIES[payload.event]
     message = orjson.dumps(push_message(payload))
-    delivered = 0
-    async with db_context() as db:
-        subscriptions = list(
-            (await db.execute(select(PushSubscription).where(PushSubscription.user_id == user_id))).scalars()
-        )
-        if not subscriptions:
-            raise NotificationDeliveryError("no push subscriptions for this user")
-        async with httpx2.AsyncClient(timeout=PUSH_TIMEOUT_SECONDS) as http:
-            for subscription in subscriptions:
-                try:
-                    status = await push_to_subscription(http, subscription, message, policy)
-                except httpx2.HTTPError as exc:
-                    logger.warning(f"push delivery failed for user {user_id}: {exc}")
-                    continue
-                if status in DELIVERED_STATUSES:
-                    subscription.last_used_at = utcnow()
-                    delivered += 1
-                elif status in GONE_STATUSES:
-                    await db.delete(subscription)
-                else:
-                    logger.warning(f"push service answered {status} for user {user_id}")
-        await db.commit()
-    return delivered > 0
+
+    targets = await load_targets(user_id)
+    if not targets:
+        raise NotificationDeliveryError("no push subscriptions for this user")
+
+    delivered: list[UUID] = []
+    gone: list[UUID] = []
+    async with httpx2.AsyncClient(timeout=PUSH_TIMEOUT_SECONDS, transport=SafeResolvingTransport()) as http:
+        for target in targets:
+            try:
+                status = await push_to_subscription(http, target, message, policy)
+            except (httpx2.HTTPError, UnsafeUrlError, ValueError) as exc:
+                logger.warning(f"push delivery failed for user {user_id}: {exc}")
+                continue
+            if status in DELIVERED_STATUSES:
+                delivered.append(target.id)
+            elif status in GONE_STATUSES:
+                gone.append(target.id)
+            else:
+                logger.warning(f"push service answered {status} for user {user_id}")
+
+    await record_outcomes(delivered, gone)
+    return bool(delivered)
 
 
 SPEC = ChannelSpec(

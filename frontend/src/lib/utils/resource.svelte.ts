@@ -48,6 +48,7 @@ export function createResource<T>(
 	let pendingTimer: ReturnType<typeof setTimeout> | null = null;
 	let runToken = 0;
 	let loadToken = 0;
+	let inFlight: AbortController | null = null;
 
 	function settlePending() {
 		if (pendingTimer !== null) {
@@ -73,6 +74,8 @@ export function createResource<T>(
 			}
 		}
 		const controller = new AbortController();
+		inFlight?.abort();
+		inFlight = controller;
 		let deadline: ReturnType<typeof setTimeout> | null = null;
 		try {
 			const result = await (timeoutMs === null
@@ -89,13 +92,14 @@ export function createResource<T>(
 			if (rt === runToken) data = result;
 			return result;
 		} catch (err) {
-			if (!silent && lt === loadToken) {
+			if (rt === runToken && !silent && lt === loadToken) {
 				error = onError(err);
 				if (options.toast) toast.error(error);
 			}
 			return undefined;
 		} finally {
 			if (deadline !== null) clearTimeout(deadline);
+			if (inFlight === controller) inFlight = null;
 			if (!silent && lt === loadToken) {
 				isLoading = false;
 				settlePending();
@@ -106,6 +110,8 @@ export function createResource<T>(
 	function reset() {
 		runToken++;
 		loadToken++;
+		inFlight?.abort();
+		inFlight = null;
 		data = null;
 		error = '';
 		isLoading = false;

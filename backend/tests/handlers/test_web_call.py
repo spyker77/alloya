@@ -20,7 +20,7 @@ from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers import clock as clock_module
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
-from src.handlers.call_helpers.control_plane import (
+from src.handlers.call_helpers.lines import (
     ESCALATE_UNAVAILABLE_LINE,
     IDLE_FAREWELL_LINE,
     IDLE_REENGAGE_LINE,
@@ -69,7 +69,7 @@ def _make_handler(**overrides) -> WebCallHandler:
     handler._last_control_caller_msg = None
     handler._routed_this_utterance = False
     handler._cp_remedy_attempted = False
-    handler.assistant_config = SimpleNamespace(teammates=[])  # not a supervisor team
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")  # not a supervisor team
     handler.dispatcher = ToolDispatcher(
         ctx=ToolContext(
             assistant_config=handler.assistant_config,
@@ -499,7 +499,7 @@ async def test_web_silence_countdown_starts_when_the_assistant_stops_speaking(mo
 
 async def test_web_silence_monitor_nudges_then_ends_if_unanswered(monkeypatch):
     handler = _make_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[])
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
     handler._cp_play_reengagement = AsyncMock()
     handler._force_end = AsyncMock()
     clock = [0.0]
@@ -815,7 +815,7 @@ async def test_barge_in_truncates_at_playback_time_not_bytes_queued(monkeypatch)
 
 async def test_idle_silence_timeout_ends_session(monkeypatch):
     handler = _make_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[])
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
 
     clock = [0.0]
     monkeypatch.setattr("time.monotonic", lambda: clock[0])
@@ -835,7 +835,7 @@ async def test_idle_silence_timeout_ends_session(monkeypatch):
 
 async def test_silence_monitor_spares_a_caller_still_HEARING_the_answer(monkeypatch):
     handler = _make_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[])
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
     handler._cp_play_reengagement = AsyncMock()
     clock = [0.0]
     monkeypatch.setattr("time.monotonic", lambda: clock[0])
@@ -901,7 +901,7 @@ async def test_model_audio_during_a_nudge_still_holds_the_clock(monkeypatch):
 
 async def test_silence_monitor_spares_speaking_caller(monkeypatch):
     handler = _make_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[])
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
     handler.turn.on_speech_started()  # caller mid-utterance
     clock = [0.0]
     monkeypatch.setattr("time.monotonic", lambda: clock[0])
@@ -1161,6 +1161,7 @@ async def test_end_drains_goodbye_audio_before_call_ended(monkeypatch):
         (
             "assistant_request",
             [
+                "backchannels",
                 "caller_eou_scores",
                 "caller_resumed_after_commit",
                 "caller_turn_rungs",
@@ -1318,7 +1319,7 @@ def test_pending_caller_none_when_assistant_answered_last():
 
 async def test_web_reconnect_resumes_without_regreeting(monkeypatch):
     handler = _make_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[])
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
     handler.system_message = "BASE PROMPT"
     handler.state.messages = [
         MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
@@ -1352,7 +1353,7 @@ async def test_web_reconnect_resumes_without_regreeting(monkeypatch):
 
 async def test_web_reconnect_skips_redrive_when_assistant_answered_last(monkeypatch):
     handler = _make_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[])
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
     handler.system_message = "BASE"
     handler.state.messages = [MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!")]  # nothing pending
     handler._cp_play_reengagement = AsyncMock()
@@ -1403,7 +1404,7 @@ async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monk
 
 async def test_web_reconnect_ends_gracefully_if_config_send_fails(monkeypatch):
     handler = _make_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[])
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
     handler.system_message = "BASE"
     handler.state.messages = []
     handler._cp_play_reengagement = AsyncMock()
@@ -1422,7 +1423,7 @@ async def test_web_reconnect_ends_gracefully_if_config_send_fails(monkeypatch):
 
 async def test_web_reconnect_drops_stale_control_state(monkeypatch):
     handler = _make_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[])
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
     handler.system_message = "BASE"
     handler.state.messages = []
     handler._cp_play_reengagement = AsyncMock()

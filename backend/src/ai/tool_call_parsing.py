@@ -75,7 +75,6 @@ def visible_prefix_len(text: str) -> int:
 
 
 def extract_inline_tool_calls(text: str) -> tuple[str, list[InlineToolCall]]:
-    """Split inline tool-call markers out of assistant text. Returns (visible_text, calls)."""
     if INLINE_TOOL_CALL_MARKER not in text:
         return text, []
 
@@ -269,6 +268,10 @@ def contains_realtime_tool_leak(text: str, known_tool_names: frozenset[str]) -> 
     if "{" not in text and "<" not in text and "[" not in text:
         return False
     return _classify_realtime_leak(text, known_tool_names)[1] is not None
+
+
+def has_speakable_content(text: str) -> bool:
+    return any(char.isalnum() for char in text)
 
 
 JSON_MACHINERY_OPENER = '{"'

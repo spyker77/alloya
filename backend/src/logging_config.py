@@ -48,7 +48,6 @@ class RedactSensitiveQueryParamsFilter(logging.Filter):
 
 
 def setup_logging(log_level: str | None = None) -> None:
-    """Idempotent — first call wins."""
     global _logging_configured
 
     if _logging_configured:

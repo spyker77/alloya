@@ -6,6 +6,8 @@ from sqlalchemy import select, update
 from src.enums.campaign import CampaignStatusEnum, ScheduleTypeEnum
 from src.enums.telephony import CallStatusEnum
 from src.models.call import Call
+from src.services.campaign import CampaignService
+from src.services.do_not_call import record_do_not_call
 from src.services.phone_number import PhoneNumberService
 from src.taskiq.tasks.campaign import (
     check_campaign_completion_task,
@@ -57,6 +59,64 @@ async def test_process_campaign_calls_task_success(db_session, test_user, create
 
     assert result["status"] == "success"
     assert result["calls_created"] == 2
+
+
+async def test_a_campaign_never_dials_a_number_that_revoked_consent(
+    db_session,
+    test_user,
+    create_campaign,
+    create_phone_number,
+):
+    await create_phone_number(phone_number="+74155554444")
+    campaign = await create_campaign(
+        status=CampaignStatusEnum.RUNNING,
+        call_list=[{"phone": "+75551111111"}, {"phone": "+75552222222"}],
+    )
+    await record_do_not_call(db_session, test_user.workspace_id, "+75551111111", None, "asked on a call")
+    await db_session.commit()
+
+    with (
+        patch("src.taskiq.tasks.campaign.is_within_calling_hours", return_value=True),
+        patch("src.services.dial.process_call_task") as mock_call_task,
+    ):
+        mock_call_task.kiq = AsyncMock()
+        result = await process_campaign_calls_task(str(campaign.id))
+
+    assert result["calls_created"] == 1
+    numbers = (await db_session.execute(select(Call.called_number).where(Call.campaign_id == campaign.id))).scalars()
+    assert list(numbers) == ["+75552222222"]
+
+
+async def test_a_recurring_campaign_never_redials_a_number_that_revoked_consent(
+    db_session,
+    test_user,
+    create_campaign,
+    create_phone_number,
+):
+    await create_phone_number(phone_number="+74155555555")
+    campaign = await create_campaign(
+        status=CampaignStatusEnum.RUNNING,
+        call_list=[{"phone": "+75553333333"}, {"phone": "+75554444444"}],
+        schedule_type=ScheduleTypeEnum.RECURRING,
+        cron_expression="* * * * *",
+    )
+    await record_do_not_call(db_session, test_user.workspace_id, "+75553333333", None, "asked on a call")
+    await db_session.commit()
+
+    with (
+        patch("src.taskiq.tasks.campaign.cron_matches_now", return_value=True),
+        patch("src.taskiq.tasks.campaign.is_within_calling_hours", return_value=True),
+        patch.object(CampaignService, "attestation_covers", AsyncMock(return_value=True)),
+        patch("src.services.dial.process_call_task") as mock_call_task,
+    ):
+        mock_call_task.kiq = AsyncMock()
+        await process_recurring_campaigns_task()
+
+    numbers = set(
+        (await db_session.execute(select(Call.called_number).where(Call.campaign_id == campaign.id))).scalars()
+    )
+    assert "+75554444444" in numbers
+    assert "+75553333333" not in numbers
 
 
 async def test_process_campaign_calls_task_outside_calling_hours(

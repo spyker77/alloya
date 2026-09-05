@@ -36,6 +36,8 @@ async def test_prompt_never_promises_a_tool_the_model_is_not_given(assistant_con
     prompt = assemble_system_prompt(
         "Ты — помощник.",
         has_knowledge_base=False,
+        can_transfer_to_human=True,
+        can_schedule_callback=True,
         mode=PromptModeEnum.VOICE,
         voice="marina",
         team_members=None,

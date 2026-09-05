@@ -1,24 +1,3 @@
-"""What does a given VAD window COST? P(a real mid-turn pause >= W) = the false-cutoff rate at window W.
-
-The felt-latency BENEFIT of a shorter window is already measured (probe_yandex_endpointing --sweep: 900ms ->
-~1250ms felt, 700 -> ~840ms, 500 -> ~675ms). This is the other half: how often does that window guillotine a
-caller who was only thinking? A fixed server_vad fires the moment trailing silence exceeds the window, so any
-MID-TURN pause >= W is a false cutoff by construction. That makes the cost side a pure measurement over real
-speech — no EOU model, no live API, no spend.
-
-Method: energy-VAD each real-human clip, collect every silence with speech on BOTH sides (a trailing silence
-can't be a false cutoff), and report the survival curve P(pause >= W) at the candidate windows.
-
-HONEST LIMITS, both of which bias the SAME way (toward UNDER-counting long pauses):
-  - Clips are ~8s windows, so pauses running past the clip edge are censored — the tail is cut off.
-  - Real-human rows are ENGLISH; the RU rows in this eval set are 100% Chirp-3 TTS (TTS pauses are generated,
-    not thought). Pause distributions travel across languages better than semantic endpointing does (Stivers
-    2009: turn gaps vary <250ms across 10 languages), but this is a proxy, not RU ground truth.
-So read the output as a FLOOR on the false-cutoff rate, and as a relative ranking of the candidate windows.
-
-Run: PYTHONPATH=. python -m tests.manual.smart_turn.pause_histogram --data-dir <shards> [--via-8k]
-"""
-
 import argparse
 from pathlib import Path
 
@@ -40,7 +19,6 @@ def _frame_rms(audio: np.ndarray) -> np.ndarray:
 
 
 def internal_pauses_ms(audio: np.ndarray, floor_ratio: float) -> list[int]:
-    """Every silence with speech on BOTH sides. Threshold is per-clip (relative), so gain doesn't skew it."""
     rms = _frame_rms(audio)
     if rms.size == 0:
         return []

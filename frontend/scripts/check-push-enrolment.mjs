@@ -50,7 +50,7 @@ try {
 		.getByRole('tab', { name: 'Уведомления' })
 		.click()
 		.catch(async () => page.getByText('Уведомления', { exact: true }).first().click());
-	await page.getByText('Уведомления на устройство').first().waitFor();
+	await page.getByText('Push-уведомления').first().waitFor();
 
 	const enable = page.getByRole('button', { name: 'Включить на этом устройстве' });
 	await enable.waitFor();

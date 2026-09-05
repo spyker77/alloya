@@ -200,9 +200,6 @@ def _corpus_call(workspace_id, index, summary, assistant_name):
 
 @pytest.fixture
 async def corpus(db_session, test_user, create_test_user):
-    """~110 calls / ~270 messages laid out as a rank ladder, highest first: summary+transcript (0.1216 + 0.0608)
-    > summary only (0.0608 x 2) > one dense message (0.0827) > five thin messages (max 0.0608, sum 0.3040)
-    > assistant name (0.0)."""
     other = await create_test_user()
     ws = test_user.workspace_id
     groups: dict[str, list] = {name: [] for name in CORPUS_GROUPS}

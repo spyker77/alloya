@@ -15,7 +15,7 @@ from src.enums.telephony import CallDirectionEnum, MessageKindEnum
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import LIMITS
-from src.handlers.call_helpers.control_plane import PROVIDER_STALLED_LINE
+from src.handlers.call_helpers.lines import PROVIDER_STALLED_LINE
 from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
 from src.handlers.call_helpers.response_output import TurnVerdictEnum
@@ -71,8 +71,6 @@ def _patch_swap_leaves(monkeypatch):
 
 
 class TeamLeg:
-    """A real handler + a uniform probe over its handoff-facing surfaces, so one spec reads identically on both."""
-
     def __init__(self, name: str, handler) -> None:
         self.name = name
         self.h = handler

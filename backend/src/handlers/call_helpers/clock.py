@@ -3,12 +3,6 @@ import time
 
 
 class ConversationClock:
-    """One definition of "how long has it been quiet" — and of time itself — for every leg and audio path.
-
-    now()/wait() are the handler's single time authority: pacing bugs became testable only once tests could
-    drive this seam instead of monkeypatching asyncio.sleep globally, which disabled every timeout at once.
-    """
-
     def __init__(self) -> None:
         self._last_activity = self.now()
         self._audible_until = float("-inf")

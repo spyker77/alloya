@@ -2,20 +2,26 @@ import asyncio
 import socket
 from itertools import pairwise
 
+import numpy as np
 import orjson
 import pytest
 import websockets
+from tests.e2e.audio import attenuate, mix, rms, speech_like_pcm
 from tests.e2e.fake_yandex import (
     ANSWER,
     ANSWER_CHUNKS,
     DEFAULT_CALLER_SCRIPT,
+    ECHO_WINDOW_S,
     FOLLOWUP_ANSWER_CHUNKS,
     GREETING,
     WAITING_FOLLOWUP,
     FakeYandexRealtime,
     ScriptedToolCall,
+    caller_speech_present,
     parse_tool_calls,
+    spoken_clip_at,
 )
+from tests.e2e.turn_tape import AUDIBLE_RMS
 
 from src.handlers.call_helpers.messages import revises_transcript
 
@@ -280,3 +286,102 @@ def test_a_tool_tape_is_parsed_from_json():
 def test_a_malformed_tool_tape_is_rejected_at_construction(raw, match):
     with pytest.raises(ValueError, match=match):
         parse_tool_calls(raw)
+
+
+def test_the_fake_can_voice_its_replies_so_a_carrier_echo_carries_them_back(monkeypatch):
+    monkeypatch.setenv("FAKE_YANDEX_AUDIO", "speech")
+    voiced = FakeYandexRealtime(port=0)._reply_frame(0)
+    monkeypatch.setenv("FAKE_YANDEX_AUDIO", "silence")
+    silent = FakeYandexRealtime(port=0)._reply_frame(0)
+
+    assert len(voiced) == len(silent) == 960
+    assert rms(voiced) > AUDIBLE_RMS
+    assert silent == b"\x00" * 960
+
+
+def _band_noise(ms: int, level: float, seed: int = 1) -> bytes:
+    n = 24000 * ms // 1000
+    x = np.random.default_rng(seed).normal(0, 1, n)
+    spectrum = np.fft.rfft(x)
+    freqs = np.fft.rfftfreq(n, 1 / 24000)
+    spectrum[(freqs < 300) | (freqs > 3400)] = 0
+    y = np.fft.irfft(spectrum, n)
+    y = y / np.sqrt(np.mean(y**2)) * level
+    return np.clip(y, -32768, 32767).astype(np.int16).tobytes()
+
+
+def test_our_own_synthetic_voice_is_not_caller_speech():
+    assert caller_speech_present(speech_like_pcm(1500, 24000)) is False
+    assert caller_speech_present(attenuate(speech_like_pcm(1500, 24000), 0.5)) is False
+
+
+def test_phase_continuous_reply_frames_are_not_caller_speech():
+    fake = FakeYandexRealtime(port=0)
+    fake.audible = True
+    fake.audio_ms = 1500
+    frames = b"".join(fake._reply_frame(i) for i in range(75))
+    assert caller_speech_present(frames) is False
+
+
+def test_broadband_speech_is_caller_speech_even_over_our_echo():
+    assert caller_speech_present(_band_noise(1500, 1500)) is True
+    assert caller_speech_present(mix(attenuate(speech_like_pcm(1500, 24000), 0.5), _band_noise(1500, 1500))) is True
+
+
+def test_silence_and_faint_residue_are_not_caller_speech():
+    assert caller_speech_present(b"\x00" * 72000) is False
+    assert caller_speech_present(_band_noise(1500, 200)) is False
+
+
+def test_a_spoken_clip_is_heard_through_its_playout_and_the_echo_window(tmp_path):
+    ledger = tmp_path / "spoken.jsonl"
+    ledger.write_text(
+        '{"text": "Вы ещё на связи?", "at": 100.0, "seconds": 12.0, "voiced": true}\n'
+        '{"text": "silent clip", "at": 200.0, "seconds": 3.0, "voiced": false}\n',
+        encoding="utf-8",
+    )
+    assert spoken_clip_at(101.0, str(ledger)) == "Вы ещё на связи?"
+    assert spoken_clip_at(100.0 + 12.0 + ECHO_WINDOW_S, str(ledger)) == "Вы ещё на связи?"
+    assert spoken_clip_at(100.0 + 12.0 + ECHO_WINDOW_S + 0.1, str(ledger)) == ""
+    assert spoken_clip_at(201.0, str(ledger)) == ""
+    assert spoken_clip_at(99.0, str(ledger)) == ""
+    assert spoken_clip_at(101.0, "") == ""
+
+
+class _Sink:
+    def __init__(self) -> None:
+        self.sent: list[dict] = []
+
+    async def send(self, raw: str) -> None:
+        self.sent.append(orjson.loads(raw))
+
+
+async def _committed(fake: FakeYandexRealtime, pcm: bytes) -> list[str]:
+    ws = _Sink()
+    fake._buffer += pcm
+    await fake._transcribe_committed_turn(ws)
+    return [m["transcript"] for m in ws.sent if m["type"] == "conversation.item.input_audio_transcription.completed"]
+
+
+async def test_a_commit_of_our_own_echo_transcribes_as_our_words_and_keeps_the_script():
+    fake = FakeYandexRealtime(port=0, script="orders")
+    fake.audible = True
+    fake._reply_text = "Здравствуйте, чем помочь?"
+    fake._reply_audible_until = float("inf")
+    assert await _committed(fake, attenuate(speech_like_pcm(1500, 24000), 0.5)) == ["Здравствуйте, чем помочь?"]
+    assert fake._script_idx == 0
+
+
+async def test_a_commit_with_the_caller_talking_over_our_echo_consumes_the_script():
+    fake = FakeYandexRealtime(port=0, script="orders")
+    fake.audible = True
+    fake._reply_text = "Здравствуйте, чем помочь?"
+    fake._reply_audible_until = float("inf")
+    heard = mix(attenuate(speech_like_pcm(1500, 24000), 0.5), _band_noise(1500, 1500))
+    assert await _committed(fake, heard) == [fake.scripts[0]]
+    assert fake._script_idx == 1
+
+
+async def test_a_silent_commit_outside_any_echo_window_consumes_the_script():
+    fake = FakeYandexRealtime(port=0, script="orders")
+    assert await _committed(fake, b"\x00" * 72000) == [fake.scripts[0]]

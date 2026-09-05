@@ -16,7 +16,7 @@ from src.ai.prompt_assembler import prepend_handoff_preamble
 from src.config import CONFIG
 from src.enums.assistant import FirstMessageModeEnum
 from src.enums.billing import CostCategoryEnum
-from src.enums.telephony import SpeakerEnum, TurnPlacementEnum
+from src.enums.telephony import CallDirectionEnum, SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers.caller_vad import CallerVoiceProbe
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
@@ -226,6 +226,14 @@ class WebCallHandler(ControlPlaneMixin):
     async def _cp_leg_echo_over_injected_line(self) -> None:
         await self._cp_abort_self_speech()
 
+    @property
+    def _cp_call_direction(self) -> CallDirectionEnum:
+        return CallDirectionEnum.INCOMING
+
+    @property
+    def _cp_leg_echo_free_input(self) -> bool:
+        return True
+
     async def _cp_leg_speech_started(self) -> None:
         self._cp_on_caller_speech()
         for intent in self.turn.on_speech_started():
@@ -334,7 +342,8 @@ class WebCallHandler(ControlPlaneMixin):
         if max_duration <= 0:
             return
         try:
-            await self.clock.wait(max_duration)
+            await self._cp_wait_out_the_call_length_cap(max_duration)
+            await self._cp_speak_max_length_farewell()
             await self._force_end("max_duration")
         except asyncio.CancelledError:
             pass
@@ -516,16 +525,29 @@ class WebCallHandler(ControlPlaneMixin):
     def _cp_vector_store_id(self) -> str | None:
         return self.dispatcher.vector_store_id
 
-    async def _cp_create_callback(self, callback_dt: datetime, notes: str | None, target_number: str | None) -> bool:
-        logger.info(f"Web call {self.session_id} - schedule_callback simulated for {callback_dt:%Y-%m-%d %H:%M}")
-        local_dt = callback_dt.astimezone(ZoneInfo(CONFIG.TIMEZONE))
-        number_note = f" на {target_number}" if target_number else ""
+    async def _cp_drop_callback(self) -> bool:
+        logger.info(f"Web call {self.session_id} - cancel_callback simulated")
         await self.send_to_browser(
             {
                 "type": "test_mode",
-                "message": f"Перезвон{number_note} {local_dt:%d.%m в %H:%M} — в тестовом звонке не создаётся.",
+                "message": "Перезвон отменён — в тестовом звонке он и не создавался.",
             }
         )
+        return True
+
+    async def _cp_create_callback(
+        self,
+        callback_dt: datetime,
+        notes: str | None,
+        target_number: str | None,
+        rescheduling: bool,
+    ) -> bool:
+        logger.info(f"Web call {self.session_id} - schedule_callback simulated for {callback_dt:%Y-%m-%d %H:%M}")
+        local_dt = callback_dt.astimezone(ZoneInfo(CONFIG.TIMEZONE))
+        subject = f"Перезвон на {target_number}" if target_number else "Перезвон"
+        when = f"{local_dt:%d.%m в %H:%M}"
+        booked = f"{subject} перенесён на {when}" if rescheduling else f"{subject} {when}"
+        await self.send_to_browser({"type": "test_mode", "message": f"{booked} — в тестовом звонке не создаётся."})
         return True
 
     async def _cp_send_dtmf_tones(self, digits: str) -> bool:

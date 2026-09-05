@@ -9,7 +9,8 @@ from typing import Any
 import orjson
 from fastapi import WebSocket
 from fastapi.websockets import WebSocketDisconnect
-from sqlalchemy import update
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ai.call_analyst import analyze_post_call
 from src.ai.models import (
@@ -42,12 +43,13 @@ from src.enums.telephony import (
 from src.handlers.call_helpers.audio import CallRecorder
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import AUDIO, LIMITS, TIMEOUTS
-from src.handlers.call_helpers.control_plane import PROVIDER_STALLED_LINE, WHISPER_PREFIX, ControlPlaneMixin
+from src.handlers.call_helpers.control_plane import WHISPER_PREFIX, ControlPlaneMixin
 from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.handover_transcript import HandoverTranscriber
 from src.handlers.call_helpers.latency import CallLatencyObserver
 from src.handlers.call_helpers.lifecycle import CallLifecycleManager
+from src.handlers.call_helpers.lines import PROVIDER_STALLED_LINE
 from src.handlers.call_helpers.messages import (
     MessageBuilder,
     MessageInput,
@@ -73,6 +75,7 @@ from src.handlers.call_helpers.telephony.events import (
     TelephonyDTMFReceived,
     TelephonyMarkReceived,
     TelephonyMediaReceived,
+    TelephonyPlayoutEvent,
     TelephonyStreamStarted,
 )
 from src.handlers.call_helpers.telephony.livekit_bridge import WS_CLOSE_CALLER_LEFT
@@ -85,7 +88,7 @@ from src.handlers.call_helpers.turn_engine import (
     TurnEngine,
     send_truncate,
 )
-from src.infrastructure.db import db_context
+from src.infrastructure.db import db_context, lock_rows
 from src.infrastructure.storage import recording_storage_key, save_file
 from src.infrastructure.transcription import TranscriptUpdate
 from src.models.call import Call
@@ -159,6 +162,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.call = call
         self.websocket = websocket
         self.assistant_config = assistant_config
+        self.owning_config = assistant_config
         self.telephony = telephony
         self.telephony_control = telephony_control
         self.call_session = call_session
@@ -343,6 +347,12 @@ class CallWebSocketHandler(ControlPlaneMixin):
         await self._record_config_segment(target_config, reason, confidence)
         await self.update_call_messages(MessageBuilder.handoff_message(target_config.name))
 
+    def _callback_owner(self) -> tuple[Any, dict | None]:
+        segments = self.call.assistant_config_history or []
+        if not segments:
+            return self.call.assistant_id, self.call.assistant_config
+        return self.active_assistant_id, segments[-1]["config"]
+
     async def _record_config_segment(
         self,
         target_config: AssistantConfig,
@@ -399,6 +409,8 @@ class CallWebSocketHandler(ControlPlaneMixin):
                         await self._handle_dtmf_event(event)
                     case TelephonyCallerVadEvent():
                         await self._cp_caller_vad_event(event.event)
+                    case TelephonyPlayoutEvent():
+                        await self._cp_own_playout(event.active)
 
         except WebSocketDisconnect as disconnect:
             if disconnect.code != WS_CLOSE_CALLER_LEFT:
@@ -448,7 +460,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
     async def _handle_start_event(self, event: TelephonyStreamStarted) -> None:
         self.state.call_start_time = utcnow()
         logger.info(f"Telephony stream started for call {self.call_id}: stream_id={event.stream_id}")
-        await self._cp_negotiate_caller_voice_source(event.voice_events)
+        await self._cp_negotiate_caller_voice_source(event.voice_events, event.echo_free_input)
 
         self.call.status = CallStatusEnum.PROCESSING
         self.call.started_at = self.state.call_start_time
@@ -646,6 +658,14 @@ class CallWebSocketHandler(ControlPlaneMixin):
     async def _cp_leg_echo_over_injected_line(self) -> None:
         self.state.speech.started_count += 1
 
+    @property
+    def _cp_call_direction(self) -> CallDirectionEnum:
+        return self.call.direction
+
+    @property
+    def _cp_leg_echo_free_input(self) -> bool:
+        return False
+
     async def handle_speech_stopped_event(self) -> None:
         now = self.clock.now()
         self.turn.on_speech_stopped()
@@ -728,7 +748,13 @@ class CallWebSocketHandler(ControlPlaneMixin):
         dispatcher = self.tools_executor.dispatcher
         return dispatcher.vector_store_id if dispatcher else None
 
-    async def _cp_create_callback(self, callback_dt: datetime, notes: str | None, target_number: str | None) -> bool:
+    async def _cp_create_callback(
+        self,
+        callback_dt: datetime,
+        notes: str | None,
+        target_number: str | None,
+        rescheduling: bool,
+    ) -> bool:
         try:
             call = self.call
             if call.direction == CallDirectionEnum.INCOMING:
@@ -740,16 +766,20 @@ class CallWebSocketHandler(ControlPlaneMixin):
             variables = dict(call.call_variables or {})
             if notes:
                 variables["callback_notes"] = notes
+            owner_id, owner_config = self._callback_owner()
             async with db_context() as db:
+                if rescheduling and await self._move_scheduled_callback(db, called_number, callback_dt, variables):
+                    logger.info(f"Call {self.call_id} - Callback moved to {callback_dt:%Y-%m-%d %H:%M}")
+                    return True
                 db.add(
                     Call(
                         direction=CallDirectionEnum.OUTGOING,
                         called_number=called_number,
                         outgoing_number=outgoing_number,
                         workspace_id=call.workspace_id,
-                        assistant_id=call.assistant_id,
+                        assistant_id=owner_id,
                         team_id=call.team_id,
-                        assistant_config=call.assistant_config,
+                        assistant_config=owner_config,
                         campaign_id=call.campaign_id,
                         call_variables=variables,
                         parent_call_id=call.id,
@@ -767,6 +797,55 @@ class CallWebSocketHandler(ControlPlaneMixin):
         except Exception:
             logger.exception(f"Call {self.call_id} - Failed to schedule callback")
             return False
+
+    async def _cp_drop_callback(self) -> bool:
+        try:
+            async with db_context() as db:
+                pending = (
+                    await lock_rows(
+                        db,
+                        select(Call).where(
+                            Call.parent_call_id == self.call.id,
+                            Call.status == CallStatusEnum.SCHEDULED,
+                            Call.schedule_type == ScheduleTypeEnum.SCHEDULED,
+                        ),
+                        Call,
+                    )
+                ).scalar_one_or_none()
+                if pending is None:
+                    return False
+                pending.status = CallStatusEnum.CANCELLED
+                await db.commit()
+            return True
+        except Exception:
+            logger.exception(f"Call {self.call_id} - Failed to cancel the scheduled callback")
+            return False
+
+    async def _move_scheduled_callback(
+        self,
+        db: AsyncSession,
+        called_number: str,
+        callback_dt: datetime,
+        variables: dict[str, Any],
+    ) -> bool:
+        pending = (
+            await lock_rows(
+                db,
+                select(Call).where(
+                    Call.parent_call_id == self.call.id,
+                    Call.status == CallStatusEnum.SCHEDULED,
+                    Call.schedule_type == ScheduleTypeEnum.SCHEDULED,
+                ),
+                Call,
+            )
+        ).scalar_one_or_none()
+        if pending is None:
+            return False
+        pending.scheduled_at = callback_dt
+        pending.called_number = called_number
+        pending.call_variables = {**(pending.call_variables or {}), **variables}
+        await db.commit()
+        return True
 
     @property
     def _cp_label(self) -> str:
@@ -1254,14 +1333,14 @@ class CallWebSocketHandler(ControlPlaneMixin):
             logger.warning(f"Failed to persist analysis results for call {self.call_id}", exc_info=True)
 
         try:
-            recipients = self.assistant_config.transcript_email_recipients
+            recipients = self.owning_config.transcript_email_recipients
             if recipients:
                 await send_transcript_email_task.kiq(str(self.call.id), recipients)
                 logger.info(f"Call {self.call_id} - Post-call email queued for {len(recipients)} recipient(s)")
         except Exception:
             logger.warning(f"Failed to dispatch post-call emails for call {self.call_id}", exc_info=True)
 
-        if self.call.assistant_id and self.assistant_config.self_improve_enabled:
+        if self.call.assistant_id and self.owning_config.self_improve_enabled:
             try:
                 await reflect_on_call_task.kiq(str(self.call.id))
             except Exception:

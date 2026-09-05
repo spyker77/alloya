@@ -280,3 +280,31 @@ def test_system_lines_do_not_eat_the_classifier_history():
     with_system = turns[:6] + handoff + turns[6:]  # mid-call, where the slice would keep them
 
     assert _format_transcript(with_system) == _format_transcript(turns)
+
+
+async def test_a_classifier_timeout_is_reported_as_a_failure_not_a_clean_stay(monkeypatch):
+    async def _hang(_prompt):
+        raise TimeoutError
+
+    monkeypatch.setattr("src.ai.control.control_agent.run", _hang)
+
+    caller = [MessageInput(speaker=SpeakerEnum.CALLER, content="а сколько стоит?")]
+
+    outcome = await decide_action(caller, [], "Тест", None, False)
+
+    assert outcome.action is ControlAction.STAY
+    assert outcome.failed is True
+
+
+async def test_a_classifier_crash_is_reported_as_a_failure_not_a_clean_stay(monkeypatch):
+    async def _boom(_prompt):
+        raise RuntimeError("provider exploded")
+
+    monkeypatch.setattr("src.ai.control.control_agent.run", _boom)
+
+    caller = [MessageInput(speaker=SpeakerEnum.CALLER, content="а сколько стоит?")]
+
+    outcome = await decide_action(caller, [], "Тест", None, False)
+
+    assert outcome.action is ControlAction.STAY
+    assert outcome.failed is True

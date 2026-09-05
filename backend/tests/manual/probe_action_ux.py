@@ -2,7 +2,7 @@ import argparse
 import asyncio
 import sys
 
-from src.handlers.call_helpers.control_plane import CALLBACK_UNAVAILABLE_LINE, ESCALATE_LINE
+from src.handlers.call_helpers.lines import CALLBACK_UNAVAILABLE_LINE, ESCALATE_LINE
 
 from ._conversation_spec import Expect, Scenario, _salon_config, _setup_assistant
 from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers

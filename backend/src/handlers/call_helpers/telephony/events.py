@@ -7,6 +7,7 @@ from src.handlers.call_helpers.caller_vad import VadEvent
 class TelephonyStreamStarted:
     stream_id: str
     voice_events: bool = False
+    echo_free_input: bool = False
 
 
 @dataclass(frozen=True)
@@ -31,10 +32,16 @@ class TelephonyCallerVadEvent:
     event: VadEvent
 
 
+@dataclass(frozen=True)
+class TelephonyPlayoutEvent:
+    active: bool
+
+
 type TelephonyEvent = (
     TelephonyStreamStarted
     | TelephonyMediaReceived
     | TelephonyMarkReceived
     | TelephonyDTMFReceived
     | TelephonyCallerVadEvent
+    | TelephonyPlayoutEvent
 )

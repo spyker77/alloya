@@ -34,8 +34,6 @@ def write_key(tool_name: str, arguments: dict[str, Any]) -> str:
 
 @dataclass
 class WriteLedger:
-    """Per-call record of what has already been written to the customer's systems."""
-
     max_writes: int = MAX_WRITES_PER_CALL
     max_unknown: int = MAX_UNKNOWN_CALLS_PER_CALL
     replays: dict[str, str] = field(default_factory=dict)

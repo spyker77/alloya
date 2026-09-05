@@ -151,11 +151,6 @@ async def delete_campaign(campaign_id: UUID, ws: WorkspaceAdmin, campaign_servic
 
 
 async def require_attestation(campaign, campaign_service) -> None:
-    """Единственная точка, где обзвон допускается к запуску.
-
-    Заказчик — оператор персональных данных своей базы, мы — обработчик по поручению. Без
-    действующего подтверждения кампания не стартует: ни через start, ни через rerun.
-    """
     if not await campaign_service.attestation_covers(campaign):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

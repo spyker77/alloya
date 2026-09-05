@@ -85,6 +85,7 @@ def _fake_source() -> MagicMock:
     s.clear_queue = MagicMock()
     s.wait_for_playout = AsyncMock()
     s.aclose = AsyncMock()
+    s.queued_duration = 0.0
     return s
 
 
@@ -157,7 +158,12 @@ async def test_forwards_media_then_releases_every_resource(monkeypatch):
 
     await _run(room, fire_track=True, media_stream=lb.MediaStream(url=_WS_URL, token=_STREAM_TOKEN))
 
-    assert orjson.loads(ws.sent[0]) == {"event": "start", "stream_id": "room-1", "voice_events": True}
+    assert orjson.loads(ws.sent[0]) == {
+        "event": "start",
+        "stream_id": "room-1",
+        "voice_events": True,
+        "echo_free_input": False,
+    }
     assert sum("media" in orjson.loads(s) for s in ws.sent) == 2
     stream.aclose.assert_awaited()
     source.aclose.assert_awaited()

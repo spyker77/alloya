@@ -6,10 +6,14 @@ from src.handlers.call_helpers.messages import (
     MessageBuilder,
     MessageInput,
     _rewind_offset,
+    asked_to_hold,
+    asked_to_repeat,
     caller_transcript_delta,
     caller_turn_placement,
     is_meaningful_transcript,
+    repeats_our_last_line,
     revises_last_caller,
+    worth_searching,
 )
 
 
@@ -287,3 +291,55 @@ def test_an_unrelated_utterance_after_our_reply_is_kept_whole():
 
     assert caller_transcript_delta(history, "а есть скидки") == "а есть скидки"
     assert caller_transcript_delta([], "первое слово") == "первое слово"
+
+
+@pytest.mark.parametrize(
+    ("text", "searchable"),
+    [
+        ("сколько стоит окрашивание в один тон", True),
+        ("а дегенерация", False),
+        ("мы занимаемся", False),
+        ("ну э-э вот", False),
+        ("есть ли у вас парковка", True),
+        ("запись на 15 марта", True),
+    ],
+)
+def test_only_a_real_question_is_worth_a_knowledge_search(text, searchable):
+    assert worth_searching(text) is searchable
+
+
+LINE = "Расскажите подробнее, чем именно занимается ваш бизнес — подскажу, как Аллоя поможет именно вам."
+
+
+@pytest.mark.parametrize(
+    ("streamed", "repeat"),
+    [
+        (LINE, True),
+        ("Не совсем поняла. " + LINE, True),
+        ("Расскажите, чем занимается ваш бизнес, и я подскажу, как Аллоя поможет.", False),
+        ("Понял.", False),
+    ],
+)
+def test_a_reply_is_a_repeat_only_when_it_is_our_previous_sentence_again(streamed, repeat):
+    assert repeats_our_last_line(streamed, LINE) is repeat
+
+
+@pytest.mark.parametrize("caller", ["повторите", "ещё раз, пожалуйста", "что?", "плохо слышно", "не расслышал"])
+def test_a_request_to_repeat_is_recognised(caller):
+    assert asked_to_repeat(caller) is True
+
+
+def test_an_ordinary_line_is_not_a_request_to_repeat():
+    assert asked_to_repeat("хочу записаться на стрижку") is False
+
+
+@pytest.mark.parametrize(
+    "caller", ["секундочку, посмотрю календарь", "подождите, спрошу жену", "сейчас гляну", "не вешайте трубку"]
+)
+def test_a_request_to_wait_is_recognised(caller):
+    assert asked_to_hold(caller) is True
+
+
+@pytest.mark.parametrize("caller", ["хочу записаться на стрижку", "в пять минут шестого", "до свидания"])
+def test_an_ordinary_line_is_not_a_request_to_wait(caller):
+    assert asked_to_hold(caller) is False

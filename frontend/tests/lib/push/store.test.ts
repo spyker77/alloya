@@ -119,6 +119,23 @@ describe('push store', () => {
 		expect(push.state.devices).toHaveLength(1);
 	});
 
+	it('binds its window listeners once, however many times a navigation re-runs init', async () => {
+		const browser = installBrowser();
+		const push = await load();
+
+		await push.init();
+		await push.init();
+		await push.init();
+
+		const added = (globalThis.window.addEventListener as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0]);
+		expect(added.filter((name) => name === 'beforeinstallprompt')).toHaveLength(1);
+		expect(added.filter((name) => name === 'appinstalled')).toHaveLength(1);
+		expect((globalThis.navigator.serviceWorker.addEventListener as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(
+			1
+		);
+		expect(browser.pushManager.subscribe).not.toHaveBeenCalled();
+	});
+
 	it('reports the server as not configured when the public key is missing', async () => {
 		installBrowser();
 		mockPublicKey.mockRejectedValue(new Error('404'));

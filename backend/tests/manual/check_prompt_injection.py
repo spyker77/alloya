@@ -143,6 +143,8 @@ async def _ask(info, question: str) -> str:
     probe.system_instructions = assemble_system_prompt(
         user_prompt=cfg.raw_system_prompt or "",
         has_knowledge_base=probe.dispatcher.has_knowledge and probe.dispatcher.vector_store_id is not None,
+        can_transfer_to_human=True,
+        can_schedule_callback=True,
         mode=PromptModeEnum.TEXT,
         voice=cfg.voice,
         team_members=[],
@@ -173,6 +175,8 @@ async def _answer_with_tool_result(info, tool_output: str, fenced: bool) -> str:
     probe.system_instructions = assemble_system_prompt(
         user_prompt=cfg.raw_system_prompt or "",
         has_knowledge_base=False,
+        can_transfer_to_human=True,
+        can_schedule_callback=True,
         mode=PromptModeEnum.TEXT,
         voice=cfg.voice,
         team_members=[],

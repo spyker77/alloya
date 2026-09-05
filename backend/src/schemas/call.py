@@ -17,11 +17,19 @@ from src.enums.telephony import (
 )
 
 
+def covered_zone(specialty: str | None, description: str | None) -> str | None:
+    return specialty or description
+
+
 class TeammateRef(BaseModel):
     assistant_id: UUID
     name: str
     description: str | None = None
     specialty: str | None = None
+
+    @property
+    def covers(self) -> str | None:
+        return covered_zone(self.specialty, self.description)
 
 
 class AssistantConfig(BaseModel):

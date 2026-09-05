@@ -69,7 +69,9 @@ def build_yandex_session_update(
     }
 
 
-CALLBACK_GREETING = "Здравствуйте! Это {name}, вы просили перезвонить — звоню, как договаривались. Удобно говорить?"
+CALLBACK_GREETING = (
+    "Здравствуйте! Это {name}, ИИ-ассистент — вы просили перезвонить, звоню, как договаривались. Удобно говорить?"
+)
 
 
 def build_opening_line(config, call_variables: dict | None, is_callback: bool) -> str | None:

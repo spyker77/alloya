@@ -11,7 +11,8 @@ from tests.handlers._factories import make_web_handler
 from src.ai.prompt_assembler import KNOWLEDGE_BASE_HINT
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.compensation import CompensationEnum
-from src.handlers.call_helpers.control_plane import LOOKUP_BRIDGE_PATTERN, TOOL_FILLER_LINES
+from src.handlers.call_helpers.control_plane import LOOKUP_BRIDGE_PATTERN
+from src.handlers.call_helpers.lines import TOOL_FILLER_LINES
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.response_output import (
     KB_ALREADY_HEARD_HEADING,
@@ -20,6 +21,7 @@ from src.handlers.call_helpers.response_output import (
     KB_DENIAL_PATTERN,
     KB_GROUNDED_FACTS_HEADING,
     KB_GROUNDED_RECOVERY_INSTRUCTIONS,
+    REPHRASE_INSTRUCTIONS,
     ResponseOutput,
     kb_grounded_recovery_command,
 )
@@ -108,7 +110,7 @@ async def test_an_empty_store_still_lets_the_model_answer_for_itself():
 
     responses = [item for item in _sent(handler) if item.get("type") == "response.create"]
     assert len(responses) == 1
-    assert responses[0]["response"]["instructions"] == KB_DEAD_TURN_RECOVERY_INSTRUCTIONS
+    assert responses[0]["response"]["instructions"].startswith(KB_DEAD_TURN_RECOVERY_INSTRUCTIONS)
 
 
 async def test_a_failing_retrieval_never_leaves_the_turn_silent():
@@ -120,7 +122,7 @@ async def test_a_failing_retrieval_never_leaves_the_turn_silent():
 
     responses = [item for item in _sent(handler) if item.get("type") == "response.create"]
     assert len(responses) == 1
-    assert responses[0]["response"]["instructions"] == KB_DEAD_TURN_RECOVERY_INSTRUCTIONS
+    assert responses[0]["response"]["instructions"].startswith(KB_DEAD_TURN_RECOVERY_INSTRUCTIONS)
 
 
 async def test_an_assistant_without_a_store_is_not_searched():
@@ -129,7 +131,7 @@ async def test_an_assistant_without_a_store_is_not_searched():
 
     backend.assert_not_called()
     responses = [item for item in _sent(handler) if item.get("type") == "response.create"]
-    assert responses[0]["response"]["instructions"] == KB_DEAD_TURN_RECOVERY_INSTRUCTIONS
+    assert responses[0]["response"]["instructions"].startswith(KB_DEAD_TURN_RECOVERY_INSTRUCTIONS)
 
 
 async def test_a_leak_with_no_pending_question_is_not_searched_but_still_recovers():
@@ -138,7 +140,7 @@ async def test_a_leak_with_no_pending_question_is_not_searched_but_still_recover
 
     backend.assert_not_called()
     responses = [item for item in _sent(handler) if item.get("type") == "response.create"]
-    assert responses[0]["response"]["instructions"] == KB_DEAD_TURN_RECOVERY_INSTRUCTIONS
+    assert responses[0]["response"]["instructions"].startswith(KB_DEAD_TURN_RECOVERY_INSTRUCTIONS)
 
 
 def test_the_facts_ride_in_the_instructions_not_a_conversation_item():
@@ -442,8 +444,30 @@ def test_a_generic_clarification_is_suppressed_when_prefetch_already_found_an_an
 def test_a_generic_clarification_is_suppressed_before_slow_prefetch_finishes():
     with _handler() as handler:
         handler._cp_kb_has_an_answer = lambda: False
+        handler._cp_pending_caller_text = lambda: "сколько стоит окрашивание в один тон"
 
         handler._cp_on_text_delta("Я не совсем поняла. Расскажите подробнее.", frozenset())
+
+    assert handler.turn.denial_suppressed is True
+
+
+@pytest.mark.parametrize("garble", ["а дегенерация", "мы занимаемся", "ну э-э", "алло"])
+def test_a_clarification_of_a_fragment_or_a_garble_is_the_right_reply_and_plays(garble):
+    with _handler() as handler:
+        handler._cp_kb_has_an_answer = lambda: False
+        handler._cp_pending_caller_text = lambda: garble
+
+        handler._cp_on_text_delta("Не совсем поняла. Расскажите подробнее, чем занимается ваш бизнес.", frozenset())
+
+    assert handler.turn.denial_suppressed is False
+
+
+def test_a_fact_denial_is_suppressed_even_for_a_short_caller_line():
+    with _handler() as handler:
+        handler._cp_kb_has_an_answer = lambda: False
+        handler._cp_pending_caller_text = lambda: "парковка есть"
+
+        handler._cp_on_text_delta("К сожалению, не подскажу.", frozenset())
 
     assert handler.turn.denial_suppressed is True
 
@@ -881,3 +905,91 @@ async def test_a_stale_fallback_denial_is_never_spoken_into_the_next_turn():
     spoken = [call.args[0] for call in handler._cp_play_reengagement.await_args_list]
     assert any(line in TOOL_FILLER_LINES for line in spoken)
     assert "Не подскажу про шум." not in spoken
+
+
+LAST_LINE = "Расскажите подробнее, чем именно занимается ваш бизнес — подскажу, как Аллоя поможет именно вам."
+
+
+def _said_before(handler, assistant: str, caller: str) -> None:
+    handler.state.messages.append(MessageInput(speaker=SpeakerEnum.ASSISTANT, content=assistant))
+    handler.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content=caller))
+
+
+def test_a_reply_that_repeats_our_previous_sentence_is_held_back_in_the_text_lead():
+    with _handler() as handler:
+        _said_before(handler, LAST_LINE, "а дегенерация")
+
+        handler._cp_on_text_delta("Не совсем поняла. " + LAST_LINE, frozenset())
+
+    assert handler.turn.repeat_suppressed is True
+    assert handler.turn.leak_guard.suppress_audio is True
+    assert handler._cp_compensations[CompensationEnum.REPEAT_SUPPRESSED.value] == 1
+
+
+def test_an_assistant_with_no_knowledge_base_still_stops_itself_repeating_the_last_line():
+    with _handler(store_id=None) as handler:
+        _said_before(handler, LAST_LINE, "а дегенерация")
+
+        handler._cp_on_text_delta("Не совсем поняла. " + LAST_LINE, frozenset())
+
+    assert handler.turn.repeat_suppressed is True
+
+
+def test_an_assistant_with_no_knowledge_base_never_suppresses_a_denial():
+    with _handler(store_id=None) as handler:
+        _said_before(handler, "Чем могу помочь?", "а сколько стоит доставка")
+
+        handler._cp_on_text_delta("К сожалению, у меня нет такой информации.", frozenset())
+
+    assert handler.turn.denial_suppressed is False
+
+
+def test_a_caller_who_asked_us_to_repeat_gets_the_same_words_again():
+    with _handler() as handler:
+        _said_before(handler, LAST_LINE, "повторите, пожалуйста")
+
+        handler._cp_on_text_delta(LAST_LINE, frozenset())
+
+    assert handler.turn.repeat_suppressed is False
+
+
+def test_a_different_sentence_is_never_mistaken_for_a_repeat():
+    with _handler() as handler:
+        _said_before(handler, LAST_LINE, "мы занимаемся")
+
+        handler._cp_on_text_delta(
+            "Понял: занимаетесь ремонтом? Тогда вот что умеет Аллоя для строительных фирм.", frozenset()
+        )
+
+    assert handler.turn.repeat_suppressed is False
+
+
+def test_the_repeat_is_held_back_only_once_per_turn():
+    with _handler() as handler:
+        _said_before(handler, LAST_LINE, "а дегенерация")
+        handler._cp_on_text_delta(LAST_LINE, frozenset())
+        handler.turn.on_response_done()
+        handler.turn.leak_guard.reset()
+
+        handler._cp_on_text_delta(LAST_LINE, frozenset())
+
+    assert handler.turn.repeat_suppressed is False
+
+
+async def test_a_suppressed_repeat_is_replaced_by_a_rephrase_the_caller_actually_hears():
+    spoken = [{"content": [{"type": "output_audio", "transcript": LAST_LINE}]}]
+    with _handler() as handler:
+        _said_before(handler, LAST_LINE, "а дегенерация")
+        handler._cp_on_text_delta(LAST_LINE, frozenset())
+
+        await handler._handle_response_done({"response": {"output": spoken}})
+        await handler._cp_await_tail()
+
+    requested = [
+        orjson.loads(call.args[0])
+        for call in handler.provider_ws.send.call_args_list
+        if orjson.loads(call.args[0]).get("type") == "response.create"
+    ]
+    assert [r for r in requested if REPHRASE_INSTRUCTIONS in r["response"].get("instructions", "")]
+    assert handler._cp_continuation_expected is True
+    assert [m.content for m in handler.state.messages if m.speaker is SpeakerEnum.ASSISTANT] == [LAST_LINE]

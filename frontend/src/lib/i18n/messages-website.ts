@@ -1204,7 +1204,7 @@ export const website_verticals_avtosalony_cta_subtitle = (): string =>
 export const website_verticals_avtosalony_cta_title = (): string => 'Услышьте разницу — за 30 секунд.';
 export const website_verticals_avtosalony_hero_badge = (): string => 'Для автосалонов';
 export const website_verticals_avtosalony_hero_subtitle = (): string =>
-	'В 2025 году продано 1,33 млн новых и 6,24 млн подержанных автомобилей — но ~16% входящих звонков в дилерские центры остаются без ответа. Каждый пропущенный звонок — это потерянный клиент с высоким чеком.';
+	'16% звонков в автобизнесе остаются без ответа, заявка на обратный звонок теряется в 63% случаев — при цене заявки 3 496 ₽. Каждый пропуск — клиент с высоким чеком.';
 export const website_verticals_avtosalony_hero_title = (): string =>
 	'Пропущенный звонок — потерянная продажа автомобиля.';
 export const website_verticals_avtosalony_meta_description = (): string =>
@@ -1213,17 +1213,17 @@ export const website_verticals_avtosalony_meta_title = (): string => 'ИИ-те�
 export const website_verticals_avtosalony_nav_label = (): string => 'Автосалоны';
 export const website_verticals_avtosalony_nav_tagline = (): string => 'Ни один клиент не останется без ответа.';
 export const website_verticals_avtosalony_roles_title = (): string => 'Ассистенты, созданные для вашего автосалона.';
-export const website_verticals_avtosalony_stats_s1 = (): string => '1,33 млн';
+export const website_verticals_avtosalony_stats_s1 = (): string => '16%';
 export const website_verticals_avtosalony_stats_s1label = (): string =>
-	'новых автомобилей продано в России в 2025 году';
-export const website_verticals_avtosalony_stats_s2 = (): string => '~16%';
+	'прямых звонков в автобизнесе остаются без ответа';
+export const website_verticals_avtosalony_stats_s2 = (): string => '63%';
 export const website_verticals_avtosalony_stats_s2label = (): string =>
-	'входящих звонков в автосалоны остаются без ответа по данным коллтрекинга';
-export const website_verticals_avtosalony_stats_s3 = (): string => '6,24 млн';
+	'заявок на обратный звонок в автобизнесе остаются без ответа';
+export const website_verticals_avtosalony_stats_s3 = (): string => '3 496 ₽';
 export const website_verticals_avtosalony_stats_s3label = (): string =>
-	'автомобилей с пробегом перепродано в 2025 году — исторический рекорд рынка';
+	'средняя стоимость одной заявки в автобизнесе, июнь 2025 года';
 export const website_verticals_avtosalony_stats_source = (): string =>
-	'Источники: Автостат 2025 (autostat.ru), Ringostat — аналитика автобизнеса 2024, Автостат — рынок автомобилей с пробегом 2025';
+	'Callibri: 581 449 обращений от 255 компаний автосегмента — салонов, дилеров, сервисов и магазинов запчастей — за июнь 2024 — июнь 2025; отдельной разбивки по дилерским центрам нет. Доля неотвеченных считается по звонкам, отслеженным коллтрекингом, стоимость заявки — за январь — июнь 2025.';
 export const website_verticals_avtosalony_usecases_title = (): string => 'Что аллоя берёт на себя в вашем автосалоне.';
 export const website_verticals_avtosalony_usecases_uc1_description = (): string =>
 	'Клиент звонит узнать цену или наличие — ИИ выясняет бюджет, потребность в кредите или трейд-ин и передаёт горячего клиента в отдел продаж.';
@@ -1268,7 +1268,7 @@ export const website_verticals_avtoservisy_cta_subtitle = (): string =>
 export const website_verticals_avtoservisy_cta_title = (): string => 'Послушайте, как звучит ваш новый администратор.';
 export const website_verticals_avtoservisy_hero_badge = (): string => 'Для независимых автосервисов и СТО';
 export const website_verticals_avtoservisy_hero_subtitle = (): string =>
-	'Рынок автосервиса достиг 1,2 трлн рублей, но спрос на механиков вырос на 189% за год. Более 130 тысяч СТО борются за кадры — и теряют клиентов на пропущенных звонках.';
+	'130 тысяч точек автосервиса делят рынок в 1,2 трлн рублей, и 16% звонков в автобизнесе остаются без ответа. Мастер в яме — трубку берёт аллоя.';
 export const website_verticals_avtoservisy_hero_title = (): string => 'У ваших мастеров руки в масле — не на телефоне.';
 export const website_verticals_avtoservisy_meta_description = (): string =>
 	'ИИ-телефонный ассистент для автосервисов: запись на ТО и ремонт, уведомления о готовности авто, напоминания о сервисе. Соответствует 152-ФЗ.';
@@ -1277,17 +1277,17 @@ export const website_verticals_avtoservisy_meta_title = (): string =>
 export const website_verticals_avtoservisy_nav_label = (): string => 'Автосервисы';
 export const website_verticals_avtoservisy_nav_tagline = (): string => 'Ни один звонок клиента без ответа.';
 export const website_verticals_avtoservisy_roles_title = (): string => 'Ассистенты, созданные для вашего автосервиса.';
-export const website_verticals_avtoservisy_stats_s1 = (): string => '130 200';
+export const website_verticals_avtoservisy_stats_s1 = (): string => '16%';
 export const website_verticals_avtoservisy_stats_s1label = (): string =>
-	'автосервисов и СТО работают в России по данным АВТОСТАТ';
-export const website_verticals_avtoservisy_stats_s2 = (): string => '1,2 трлн ₽';
+	'прямых звонков в автобизнесе остаются без ответа';
+export const website_verticals_avtoservisy_stats_s2 = (): string => '130,2 тыс.';
 export const website_verticals_avtoservisy_stats_s2label = (): string =>
-	'объём рынка автосервисных услуг в России в 2024 году';
-export const website_verticals_avtoservisy_stats_s3 = (): string => '+189%';
+	'точек автосервиса работало в России на конец 2025 года';
+export const website_verticals_avtoservisy_stats_s3 = (): string => '1,2 трлн ₽';
 export const website_verticals_avtoservisy_stats_s3label = (): string =>
-	'рост спроса на автомехаников за год — острейший кадровый дефицит в отрасли';
+	'ёмкость рынка автосервиса в России в 2025 году';
 export const website_verticals_avtoservisy_stats_source = (): string =>
-	'Источники: АВТОСТАТ 2025 — реестр СТО, АВТОСТАТ — рынок автосервиса 2024, Avito Работа / Autonews 2025';
+	'Callibri: автосегмент целиком, включая сервисы, — 581 449 обращений от 255 компаний за июнь 2024 — июнь 2025. АВТОСТАТ: точки обслуживания легковых автомобилей и ёмкость сервисных услуг для них по 69 регионам, только стоимость работ, без запчастей.';
 export const website_verticals_avtoservisy_usecases_title = (): string =>
 	'Что аллоя берёт на себя в вашем автосервисе.';
 export const website_verticals_avtoservisy_usecases_uc1_description = (): string =>
@@ -1335,7 +1335,7 @@ export const website_verticals_byuti_cta_subtitle = (): string =>
 export const website_verticals_byuti_cta_title = (): string => 'Послушайте, как ИИ записывает на маникюр.';
 export const website_verticals_byuti_hero_badge = (): string => 'Для салонов красоты и СПА';
 export const website_verticals_byuti_hero_subtitle = (): string =>
-	'Рынок индустрии красоты в России достиг 273 млрд рублей, при этом почти 10% салонов закрываются ежегодно. Каждый пропущенный звонок — это потерянная запись и шаг к закрытию.';
+	'Оборот салонов вырос до 321,5 млрд рублей, а компании сферы услуг всё так же теряют 16,8% звонков. Пока мастер занят, звонит следующий — и уходит туда, где ответили.';
 export const website_verticals_byuti_hero_title = (): string =>
 	'Пока вы стрижёте — клиенты звонят. И уходят к конкурентам.';
 export const website_verticals_byuti_meta_description = (): string =>
@@ -1345,17 +1345,17 @@ export const website_verticals_byuti_meta_title = (): string =>
 export const website_verticals_byuti_nav_label = (): string => 'Красота';
 export const website_verticals_byuti_nav_tagline = (): string => 'Ни один звонок клиента без ответа.';
 export const website_verticals_byuti_roles_title = (): string => 'Ассистенты, созданные для вашего салона.';
-export const website_verticals_byuti_stats_s1 = (): string => '109 тыс.';
+export const website_verticals_byuti_stats_s1 = (): string => '16,8%';
 export const website_verticals_byuti_stats_s1label = (): string =>
-	'салонов красоты и парикмахерских работают в России в 2024 году';
-export const website_verticals_byuti_stats_s2 = (): string => '273 млрд ₽';
+	'звонков теряют компании сферы услуг — от ремонта до бьюти';
+export const website_verticals_byuti_stats_s2 = (): string => '321,5 млрд ₽';
 export const website_verticals_byuti_stats_s2label = (): string =>
-	'объём рынка бытовых услуг в сфере красоты и ухода в России в 2024 году';
-export const website_verticals_byuti_stats_s3 = (): string => '9,6%';
+	'оборот парикмахерских и косметологических услуг России за 2025 год';
+export const website_verticals_byuti_stats_s3 = (): string => '109 тыс.';
 export const website_verticals_byuti_stats_s3label = (): string =>
-	'салонов красоты закрываются ежегодно — жёсткая конкуренция за каждого клиента';
+	'парикмахерских и салонов красоты работало в России в 2024 году';
 export const website_verticals_byuti_stats_source = (): string =>
-	'Источники: Росстат — «Бытовые услуги» 2024, BusinesStat 2025, Контур.Фокус 2024';
+	'Callibri: 712 000 обращений в компании сферы услуг — ремонт, перевозки, фитнес, туризм, бьюти — за июнь 2024 — июнь 2025; отдельной разбивки по бьюти в исследовании нет. Росстат: оборот парикмахерских и косметологических услуг за 2025 год. BusinesStat: парикмахерские и салоны красоты вместе, данные за 2024 год.';
 export const website_verticals_byuti_usecases_title = (): string => 'Что аллоя берёт на себя в вашем салоне.';
 export const website_verticals_byuti_usecases_uc1_description = (): string =>
 	'Клиент звонит, ИИ-ассистент подбирает удобное время и оформляет запись — без ожидания на линии, без участия администратора.';
@@ -1397,7 +1397,7 @@ export const website_verticals_internetmagaziny_cta_title = (): string =>
 	'Послушайте, как ИИ обрабатывает звонок покупателя.';
 export const website_verticals_internetmagaziny_hero_badge = (): string => 'Для интернет-магазинов';
 export const website_verticals_internetmagaziny_hero_subtitle = (): string =>
-	'Рынок электронной коммерции достиг 11,5 трлн рублей при 8,3 млрд заказов, но стоимость привлечения клиента выросла на 46% за год. ИИ-ассистент снижает нагрузку на контакт-центр и удерживает покупателей.';
+	'Больше половины обращений в интернет-магазин — звонки, и каждый четвёртый остаётся без ответа. аллоя снимает трубку, пока покупатель ещё готов купить.';
 export const website_verticals_internetmagaziny_hero_title = (): string =>
 	'Ваши клиенты не хотят ждать на линии — они хотят знать, где их заказ.';
 export const website_verticals_internetmagaziny_meta_description = (): string =>
@@ -1408,17 +1408,17 @@ export const website_verticals_internetmagaziny_nav_label = (): string => 'Ин�
 export const website_verticals_internetmagaziny_nav_tagline = (): string => 'Ни один вопрос покупателя без ответа.';
 export const website_verticals_internetmagaziny_roles_title = (): string =>
 	'Ассистенты, созданные для вашего интернет-магазина.';
-export const website_verticals_internetmagaziny_stats_s1 = (): string => '11,5 трлн ₽';
+export const website_verticals_internetmagaziny_stats_s1 = (): string => '26%';
 export const website_verticals_internetmagaziny_stats_s1label = (): string =>
-	'объём интернет-торговли в России в 2025 году — рост 28% за год';
-export const website_verticals_internetmagaziny_stats_s2 = (): string => '8,3 млрд';
+	'звонков в региональные интернет-магазины остаются без ответа';
+export const website_verticals_internetmagaziny_stats_s2 = (): string => '11,5 трлн ₽';
 export const website_verticals_internetmagaziny_stats_s2label = (): string =>
-	'онлайн-заказов оформлено в 2025 году — на 24% больше, чем годом ранее';
-export const website_verticals_internetmagaziny_stats_s3 = (): string => '+46%';
+	'объём интернет-торговли в России за 2025 год';
+export const website_verticals_internetmagaziny_stats_s3 = (): string => '+39,8%';
 export const website_verticals_internetmagaziny_stats_s3label = (): string =>
-	'рост стоимости привлечения клиента (CPA) за год — маркетинг дорожает быстрее выручки';
+	'рост стоимости конверсии в e-commerce, I квартал 2026 года';
 export const website_verticals_internetmagaziny_stats_source = (): string =>
-	'Источники: АКИТ 2025, Data Insight 2025, E-Promo / Sostav — стоимость привлечения 2024';
+	'Callibri: 315 000 обращений по 105 региональным интернет-магазинам — без Ozon и Wildberries — за июнь 2024 — июнь 2025. АКИТ: рынок за 2025 год по методологии ассоциации. E-Promo: более 104 тыс. рекламных кампаний, I квартал 2026 к I кварталу 2025, сегмент e-commerce.';
 export const website_verticals_internetmagaziny_usecases_title = (): string =>
 	'Что аллоя берёт на себя в вашем интернет-магазине.';
 export const website_verticals_internetmagaziny_usecases_uc1_description = (): string =>
@@ -1469,68 +1469,70 @@ export const website_verticals_kliniki_cta_subtitle = (): string =>
 export const website_verticals_kliniki_cta_title = (): string => 'Оцените разницу — за 30 секунд.';
 export const website_verticals_kliniki_hero_badge = (): string => 'Для клиник и стоматологий';
 export const website_verticals_kliniki_hero_subtitle = (): string =>
-	'Рынок платной медицины достиг 1,57 трлн рублей, но 17% обращений теряется из-за пропущенных звонков, а дефицит медперсонала превышает 86 000 человек.';
+	'Звонок — главный канал записи: 70,5% обращений в клинику. Каждый пятый остаётся без ответа в пиковые часы. аллоя берёт те звонки, до которых администратор не успевает дойти.';
 export const website_verticals_kliniki_hero_title = (): string =>
-	'Ваши администраторы не справляются с потоком звонков. ИИ — справится.';
+	'Пациент дозванивается с первого раза — даже в пиковый час.';
 export const website_verticals_kliniki_meta_description = (): string =>
-	'Виртуальный администратор для клиники и стоматологии: ИИ записывает на приём 24/7, напоминает о визите и собирает данные пациента. Соответствует 152-ФЗ.';
+	'ИИ-ассистент для клиники и стоматологии: отвечает на звонки пациентов круглосуточно, рассказывает о приёме по вашей базе знаний, принимает просьбу перезвонить и передаёт итог звонка администратору.';
 export const website_verticals_kliniki_meta_title = (): string =>
 	'ИИ-телефонный ассистент для клиник и стоматологий · аллоя';
 export const website_verticals_kliniki_nav_label = (): string => 'Медицина';
-export const website_verticals_kliniki_nav_tagline = (): string => 'Ни один звонок пациента без ответа.';
+export const website_verticals_kliniki_nav_tagline = (): string => 'Пациент дозванивается, даже в пиковый час.';
 export const website_verticals_kliniki_roles_title = (): string => 'Ассистенты, созданные для вашей клиники.';
-export const website_verticals_kliniki_stats_s1 = (): string => '17%';
+export const website_verticals_kliniki_stats_s1 = (): string => '20%';
 export const website_verticals_kliniki_stats_s1label = (): string =>
-	'обращений в частные клиники теряется из-за пропущенных и необработанных звонков';
-export const website_verticals_kliniki_stats_s2 = (): string => '1,57 трлн ₽';
+	'звонков в клинику остаются без ответа — операторская служба не справляется с пиковыми нагрузками';
+export const website_verticals_kliniki_stats_s2 = (): string => '28,5 мин';
 export const website_verticals_kliniki_stats_s2label = (): string =>
-	'объём рынка платных медицинских услуг в России в 2024 году';
-export const website_verticals_kliniki_stats_s3 = (): string => '86 000+';
-export const website_verticals_kliniki_stats_s3label = (): string => 'дефицит врачей и среднего медперсонала в России';
+	'среднее время до ответного звонка по заявке — пациент ждёт 5–10 минут';
+export const website_verticals_kliniki_stats_s3 = (): string => '33 из 100';
+export const website_verticals_kliniki_stats_s3label = (): string =>
+	'стоматологий не перезвонили по заявке с сайта ни разу';
 export const website_verticals_kliniki_stats_source = (): string =>
-	'Источники: Callibri — аналитика медицинских клиник 2024, НРА / Росстат 2024, Минздрав РФ 2025';
-export const website_verticals_kliniki_usecases_title = (): string => 'Что аллоя берёт на себя в вашей клинике.';
+	'Callibri: 605 медицинских компаний, свыше 1,15 млн обращений за июнь 2024 — июнь 2025. OneLink: тайный покупатель, 100 несетевых стоматологий в 10 городах, 2026 год. Это выборки авторов исследований, а не рынок целиком.';
+export const website_verticals_kliniki_usecases_title = (): string => 'Что аллоя берёт на себя на телефоне клиники.';
 export const website_verticals_kliniki_usecases_uc1_description = (): string =>
-	'Пациент звонит — ИИ-ассистент проверяет расписание, подбирает удобное время и записывает на приём. Без ожидания на линии, без участия администратора.';
-export const website_verticals_kliniki_usecases_uc1_f1 = (): string =>
-	'Проверка и бронирование свободных слотов в реальном времени';
-export const website_verticals_kliniki_usecases_uc1_f2 = (): string => 'Подбор врача по специализации и загруженности';
-export const website_verticals_kliniki_usecases_uc1_f3 = (): string => 'Пациент доходит до приёма';
-export const website_verticals_kliniki_usecases_uc1_label = (): string => 'Запись на приём';
-export const website_verticals_kliniki_usecases_uc1_title = (): string => 'Записывайте пациентов — круглосуточно.';
+	'Пациент звонит, когда администратор занят другим пациентом или клиника уже закрыта. аллоя отвечает голосом, выясняет вопрос и передаёт обращение администратору.';
+export const website_verticals_kliniki_usecases_uc1_f1 = (): string => 'Ответ с первой секунды, без ожидания на линии';
+export const website_verticals_kliniki_usecases_uc1_f2 = (): string => 'Ночью, в выходные и в пиковые часы — все сразу';
+export const website_verticals_kliniki_usecases_uc1_f3 = (): string =>
+	'Перевод на администратора, когда пациент просит человека';
+export const website_verticals_kliniki_usecases_uc1_label = (): string => 'Приём звонков';
+export const website_verticals_kliniki_usecases_uc1_title = (): string => 'Отвечайте на каждый звонок — круглосуточно.';
 export const website_verticals_kliniki_usecases_uc2_description = (): string =>
-	'Часы работы, как добраться, подготовка к процедуре — виртуальный администратор мгновенно отвечает на типовые вопросы пациентов.';
+	'Часы работы, адрес, подготовка к процедуре, цены из вашего прайса — ассистент отвечает по загруженной базе знаний клиники, а не по догадкам.';
 export const website_verticals_kliniki_usecases_uc2_f1 = (): string => 'Расписание приёма, адрес и схема проезда';
 export const website_verticals_kliniki_usecases_uc2_f2 = (): string =>
-	'Информация о подготовке к анализам и процедурам';
+	'Подготовка к анализам и процедурам — из ваших документов';
 export const website_verticals_kliniki_usecases_uc2_f3 = (): string =>
-	'Переключение на дежурного врача при экстренных случаях';
+	'Чего нет в базе — честно скажет, а не придумает';
 export const website_verticals_kliniki_usecases_uc2_label = (): string => 'Вопросы пациентов';
 export const website_verticals_kliniki_usecases_uc2_title = (): string => 'Отвечайте на частые вопросы — мгновенно.';
 export const website_verticals_kliniki_usecases_uc3_description = (): string =>
-	'Автоматические звонки напоминают пациентам о визите и сокращают неявки, которые обходятся клиникам в миллионы рублей ежегодно.';
-export const website_verticals_kliniki_usecases_uc3_f1 = (): string => 'Звонки-напоминания за 24 и за 2 часа до приёма';
-export const website_verticals_kliniki_usecases_uc3_f2 = (): string => 'Приём отмен и запись из листа ожидания';
+	'Пациент просит перезвонить — ассистент уточняет удобное время и номер, и система сама ставит звонок в расписание. Напоминания о визите — обзвоном по вашему списку.';
+export const website_verticals_kliniki_usecases_uc3_f1 = (): string => 'Перезвон в согласованное с пациентом время';
+export const website_verticals_kliniki_usecases_uc3_f2 = (): string =>
+	'Обзвон с напоминанием о визите по вашему списку';
 export const website_verticals_kliniki_usecases_uc3_f3 = (): string =>
-	'Мгновенное перераспределение освободившихся слотов';
-export const website_verticals_kliniki_usecases_uc3_label = (): string => 'Напоминания';
+	'«Больше не звоните» — номер исключается из обзвона сразу';
+export const website_verticals_kliniki_usecases_uc3_label = (): string => 'Перезвон и напоминания';
 export const website_verticals_kliniki_usecases_uc3_title = (): string =>
-	'Сокращайте неявки автоматическими напоминаниями.';
+	'Перезванивайте пациентам, не держа это в голове.';
 export const website_verticals_kliniki_usecases_uc4_description = (): string =>
-	'Полис ОМС/ДМС, аллергии, хронические заболевания — ассистент собирает необходимые данные до визита и передаёт врачу.';
-export const website_verticals_kliniki_usecases_uc4_f1 = (): string => 'Сбор данных полиса и паспорта пациента';
+	'После разговора администратор видит расшифровку, краткий итог и то, о чём просил пациент — в кабинете и на почте, а событие можно забрать вебхуком.';
+export const website_verticals_kliniki_usecases_uc4_f1 = (): string => 'Расшифровка и запись разговора';
 export const website_verticals_kliniki_usecases_uc4_f2 = (): string =>
-	'Фиксация симптомов, аллергий и принимаемых препаратов';
+	'Краткий итог: с чем звонил пациент и о чём договорились';
 export const website_verticals_kliniki_usecases_uc4_f3 = (): string =>
-	'Структурированная сводка данных пациента врачу до приёма';
-export const website_verticals_kliniki_usecases_uc4_label = (): string => 'Сбор данных';
-export const website_verticals_kliniki_usecases_uc4_title = (): string => 'Собирайте данные пациентов до визита.';
+	'Уведомление на почту, в Telegram или вебхуком к вам';
+export const website_verticals_kliniki_usecases_uc4_label = (): string => 'Итог звонка';
+export const website_verticals_kliniki_usecases_uc4_title = (): string => 'Получайте итог каждого звонка.';
 export const website_verticals_nedvizhimost_cta_subtitle = (): string =>
 	'Послушайте, как ассистент квалифицирует клиента за 30 секунд. Без контракта. 0 ₽ за внедрение.';
 export const website_verticals_nedvizhimost_cta_title = (): string => 'Превратите входящий звонок в сделку.';
 export const website_verticals_nedvizhimost_hero_badge = (): string => 'Для застройщиков и агентств недвижимости';
 export const website_verticals_nedvizhimost_hero_subtitle = (): string =>
-	'82,5% звонков в отдел продаж не доходят до менеджера, продажи жилья упали на 22%, а 69% новостроек не распродано. ИИ-ассистент квалифицирует каждый звонок и передаёт данные прямо в CRM.';
+	'82,5% звонков в отделы продаж недвижимости остались без ответа, 58% заявок на обратный звонок — необработанными. аллоя квалифицирует каждый звонок и присылает карточку клиента.';
 export const website_verticals_nedvizhimost_hero_title = (): string =>
 	'Не теряйте клиентов — квалифицируйте их с первого звонка.';
 export const website_verticals_nedvizhimost_meta_description = (): string =>
@@ -1544,15 +1546,15 @@ export const website_verticals_nedvizhimost_roles_title = (): string =>
 	'Ассистенты, созданные для вашего отдела продаж.';
 export const website_verticals_nedvizhimost_stats_s1 = (): string => '82,5%';
 export const website_verticals_nedvizhimost_stats_s1label = (): string =>
-	'звонков в отдел продаж недвижимости остаются без ответа по данным коллтрекинга';
-export const website_verticals_nedvizhimost_stats_s2 = (): string => '4,7 трлн ₽';
+	'звонков в отделы продаж недвижимости остались без ответа — 50 534 из 61 229';
+export const website_verticals_nedvizhimost_stats_s2 = (): string => '58%';
 export const website_verticals_nedvizhimost_stats_s2label = (): string =>
-	'продано жилья в 2025 году — на 22% меньше, чем годом ранее. Борьба за каждого покупателя';
-export const website_verticals_nedvizhimost_stats_s3 = (): string => '69%';
+	'заявок на обратный звонок застройщики так и не обработали';
+export const website_verticals_nedvizhimost_stats_s3 = (): string => 'почти втрое';
 export const website_verticals_nedvizhimost_stats_s3label = (): string =>
-	'новостроек в регионах не распродано — срок экспозиции вырос до 2,8 года';
+	'выросла стоимость заявки у застройщиков с января по июнь 2025 года';
 export const website_verticals_nedvizhimost_stats_source = (): string =>
-	'Источники: Callibri — коллтрекинг недвижимости 2024, ДОМ.РФ — итоги рынка жилья 2025, MACON / ЕРЗ.РФ — нераспроданные новостройки 2025';
+	'Callibri: 166 753 обращения по 234 компаниям — застройщики и арендодатели, без крупных федеральных игроков — за июнь 2024 — июнь 2025. Доля неотвеченных считается по 61 229 звонкам, отслеженным коллтрекингом; стоимость заявки — за январь — июнь 2025.';
 export const website_verticals_nedvizhimost_usecases_title = (): string =>
 	'Что аллоя берёт на себя в вашем отделе продаж.';
 export const website_verticals_nedvizhimost_usecases_uc1_description = (): string =>
@@ -1599,9 +1601,9 @@ export const website_verticals_obrazovanie_cta_subtitle = (): string =>
 export const website_verticals_obrazovanie_cta_title = (): string => 'Оцените разницу — за 30 секунд.';
 export const website_verticals_obrazovanie_hero_badge = (): string => 'Для онлайн-школ и инфобизнеса';
 export const website_verticals_obrazovanie_hero_subtitle = (): string =>
-	'Рынок образовательных технологий достиг 149 млрд ₽, но рост замедлился с 32% до 12% за два года, а 8,1 млн студентов выбирают между десятками школ. Голосовой ИИ-ассистент выделит вас среди конкурентов.';
+	'Онлайн учатся 8,1 млн человек, а 58% взрослых планируют учиться в ближайший год. Заявок больше, чем рук в отделе продаж — ученика забирает школа, которая перезвонила первой.';
 export const website_verticals_obrazovanie_hero_title = (): string =>
-	'Ваши менеджеры не успевают обзвонить 1 000 клиентов за час. А аллоя — успевает.';
+	'Менеджеры не успевают перезвонить всем. аллоя — успевает.';
 export const website_verticals_obrazovanie_meta_description = (): string =>
 	'Голосовой ИИ-ассистент для онлайн-образования: квалификация, напоминания о вебинарах и честная обратная связь от студентов. Резюме каждого звонка — в Telegram.';
 export const website_verticals_obrazovanie_meta_title = (): string =>
@@ -1610,17 +1612,15 @@ export const website_verticals_obrazovanie_nav_label = (): string => 'Образ
 export const website_verticals_obrazovanie_nav_tagline = (): string =>
 	'Каждый клиент обработан, каждый студент на связи.';
 export const website_verticals_obrazovanie_roles_title = (): string => 'Ассистенты, созданные для онлайн-образования.';
-export const website_verticals_obrazovanie_stats_s1 = (): string => '149 млрд ₽';
-export const website_verticals_obrazovanie_stats_s1label = (): string =>
-	'объём российского рынка образовательных технологий в 2024 году';
-export const website_verticals_obrazovanie_stats_s2 = (): string => '32% → 12%';
-export const website_verticals_obrazovanie_stats_s2label = (): string =>
-	'темпы роста рынка образовательных технологий замедлились с 32% до 12% за два года — конкуренция обостряется';
-export const website_verticals_obrazovanie_stats_s3 = (): string => '8,1 млн';
+export const website_verticals_obrazovanie_stats_s1 = (): string => '154 млрд ₽';
+export const website_verticals_obrazovanie_stats_s1label = (): string => 'выручка российского edtech-рынка за 2025 год';
+export const website_verticals_obrazovanie_stats_s2 = (): string => '8,1 млн';
+export const website_verticals_obrazovanie_stats_s2label = (): string => 'человек в России учатся онлайн';
+export const website_verticals_obrazovanie_stats_s3 = (): string => '58%';
 export const website_verticals_obrazovanie_stats_s3label = (): string =>
-	'человек обучаются на онлайн-курсах в России — каждый пятый пользователь интернета';
+	'опрошенных планируют учиться в ближайшие 12 месяцев';
 export const website_verticals_obrazovanie_stats_source = (): string =>
-	'Источники: Smart Ranking 2025, Коммерсантъ / Smart Ranking — рост EdTech 2025, Forbes / EdTech Club 2024';
+	'Smart Ranking: выручка edtech-компаний за 2025 год по собственному сбору агентства. Минобрнауки: студенты и слушатели программ повышения квалификации в онлайн-формате. «Нетология»: онлайн-опрос 2 500 взрослых, август 2025.';
 export const website_verticals_obrazovanie_usecases_title = (): string =>
 	'Что аллоя берёт на себя в вашей онлайн-школе.';
 export const website_verticals_obrazovanie_usecases_uc1_description = (): string =>
@@ -1668,26 +1668,26 @@ export const website_verticals_oteli_cta_title = (): string =>
 	'Переведите ресепшн на автопилот — попробуйте прямо сейчас.';
 export const website_verticals_oteli_hero_badge = (): string => 'Для отелей и курортов';
 export const website_verticals_oteli_hero_subtitle = (): string =>
-	'92,8 млн гостей разместились в российских отелях за 2025 год, а рынок вырос до 242 млн ночёвок. Ваш телефон звонит чаще, чем ресепшн успевает отвечать. ИИ-ассистент не пропустит ни одного звонка.';
+	'66% бронирований гости оформляют напрямую, а 91% отельеров работают с дефицитом персонала. аллоя отвечает гостю, пока ресепшн занят заселением.';
 export const website_verticals_oteli_hero_title = (): string =>
-	'92,8 млн гостей в год — и каждый звонит с вопросами. Кто ответит?';
+	'Две трети броней — напрямую. Кто снимет трубку, пока ресепшн занят?';
 export const website_verticals_oteli_meta_description = (): string =>
 	'ИИ-телефонный ассистент для отелей и курортов: принимает брони круглосуточно, отвечает гостям и присылает заявку в Telegram. Ночной звонок не теряется.';
 export const website_verticals_oteli_meta_title = (): string => 'ИИ-телефонный ассистент для отелей и курортов · аллоя';
 export const website_verticals_oteli_nav_label = (): string => 'Отели';
 export const website_verticals_oteli_nav_tagline = (): string => 'Ни один звонок гостя без ответа.';
 export const website_verticals_oteli_roles_title = (): string => 'Ассистенты, созданные для вашего отеля.';
-export const website_verticals_oteli_stats_s1 = (): string => '92,8 млн';
+export const website_verticals_oteli_stats_s1 = (): string => 'до 51,2%';
 export const website_verticals_oteli_stats_s1label = (): string =>
-	'гостей разместились в российских отелях за 2025 год — рост на 4,1% к предыдущему году';
-export const website_verticals_oteli_stats_s2 = (): string => '242 млн';
+	'клиентов не дозванивались до компаний в индустрии туризма в пиковый месяц';
+export const website_verticals_oteli_stats_s2 = (): string => '66%';
 export const website_verticals_oteli_stats_s2label = (): string =>
-	'ночёвок зафиксировано в средствах размещения России — рост на 10% за год';
-export const website_verticals_oteli_stats_s3 = (): string => '1,16 трлн ₽';
+	'бронирований гости оформили напрямую: сайт, соцсети, телефон';
+export const website_verticals_oteli_stats_s3 = (): string => '91%';
 export const website_verticals_oteli_stats_s3label = (): string =>
-	'совокупный доход гостиничного сектора России в 2025 году — рост на 11,7%';
+	'отельеров столкнулись с дефицитом персонала в 2025 году';
 export const website_verticals_oteli_stats_source = (): string =>
-	'Источники: Росстат, данные о гостиничном секторе 2025; Bnovo / BusinesStat, рынок гостиничных услуг 2025';
+	'Calltouch: более 150 сайтов и почти 6 млн обращений в индустрии туризма, пик — июль 2022; отели отдельно не выделены. Институт Гайдара: опрос 2 000 туристов и 600 отельеров по итогам 2025 года. Ventra Go! и «Островок»: онлайн-опрос более 150 отельеров, июль 2025.';
 export const website_verticals_oteli_usecases_title = (): string => 'Что аллоя берёт на себя в вашем отеле.';
 export const website_verticals_oteli_usecases_uc1_description = (): string =>
 	'Гости звонят, чтобы узнать наличие номеров, забронировать или изменить бронирование — ИИ-ассистент обрабатывает запросы днём и ночью.';
@@ -1734,7 +1734,7 @@ export const website_verticals_restorany_cta_title = (): string =>
 	'Послушайте, как аллоя принимает бронь — за 30 секунд.';
 export const website_verticals_restorany_hero_badge = (): string => 'Для ресторанов и доставки';
 export const website_verticals_restorany_hero_subtitle = (): string =>
-	'Рынок общепита достиг 4,29 трлн рублей при 211 тысячах заведений, но 25% из них испытывают острый кадровый дефицит. Хостес не успевает — гости уходят к конкурентам. Есть способ лучше.';
+	'В 42% ресторанов заказ на доставку всё ещё принимают по телефону — на рынке в 4,29 трлн рублей. Хостес не успевает, гости уходят к конкурентам. Есть способ лучше.';
 export const website_verticals_restorany_hero_title = (): string =>
 	'Пятничный вечер не должен звучать короткими гудками.';
 export const website_verticals_restorany_meta_description = (): string =>
@@ -1744,17 +1744,17 @@ export const website_verticals_restorany_meta_title = (): string =>
 export const website_verticals_restorany_nav_label = (): string => 'Рестораны';
 export const website_verticals_restorany_nav_tagline = (): string => 'Ни один звонок гостя без ответа.';
 export const website_verticals_restorany_roles_title = (): string => 'Ассистенты, созданные для вашего ресторана.';
-export const website_verticals_restorany_stats_s1 = (): string => '211 800';
+export const website_verticals_restorany_stats_s1 = (): string => '42%';
 export const website_verticals_restorany_stats_s1label = (): string =>
-	'заведений общепита работает в России по итогам 2025 года';
-export const website_verticals_restorany_stats_s2 = (): string => '25%';
+	'ресторанов принимают заказы на доставку по телефону';
+export const website_verticals_restorany_stats_s2 = (): string => '211,8 тыс.';
 export const website_verticals_restorany_stats_s2label = (): string =>
-	'заведений общепита испытывают кадровый дефицит — не хватает поваров, официантов и хостес';
+	'заведений общепита работало в России на конец 2025 года';
 export const website_verticals_restorany_stats_s3 = (): string => '4,29 трлн ₽';
 export const website_verticals_restorany_stats_s3label = (): string =>
-	'оборот российского рынка кафе и ресторанов в 2025 году';
+	'оборот рынка общественного питания России в 2025 году';
 export const website_verticals_restorany_stats_source = (): string =>
-	'Источники: Контур.Фокус / РИА Новости 2026, Коммерсантъ — кадровый дефицит в HoReCa 2025, BusinesStat / TAdviser 2025';
+	'Data Insight и ФРиО: телефонный опрос более 2 300 ресторанов в городах от 100 тыс. жителей, июль 2025 — доля заведений, а не заказов. «Контур.Фокус»: зарегистрированные юрлица и ИП общепита на конец 2025 года. BusinesStat: оборот всего общепита за 2025 год.';
 export const website_verticals_restorany_usecases_title = (): string => 'Что аллоя берёт на себя в вашем ресторане.';
 export const website_verticals_restorany_usecases_uc1_description = (): string =>
 	'Гости звонят, ИИ-ассистент уточняет дату, время и количество персон, проверяет свободные столы и подтверждает бронь — без ожидания на линии.';

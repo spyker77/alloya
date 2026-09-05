@@ -6,7 +6,7 @@ import httpx2
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from src.enums.notification import NotificationChannelKindEnum, NotificationChannelStatusEnum, NotificationEventEnum
 from src.enums.telephony import CallOutcomeEnum
@@ -21,7 +21,8 @@ from src.notifications.base import (
 from src.notifications.push.channel import OUTCOME_BODIES, PUSH_POLICIES, push_message, send
 from src.notifications.push.encryption import decrypt_as_receiver, encrypt_for_subscription
 from src.notifications.registry import CHANNELS, EVENTS
-from src.services.notification import NotificationService
+from src.services.notification import MAX_PUSH_DEVICES_PER_USER, NotificationService
+from src.utils.ssrf import SafeResolvingTransport
 
 PHONE = "+79161234567"
 SUMMARY = "Иван Петров записался на балаяж в субботу"
@@ -122,6 +123,7 @@ def _mock_push_service(monkeypatch, handler) -> None:
     real_client = httpx2.AsyncClient
 
     def client(**kwargs):
+        assert isinstance(kwargs.pop("transport", None), SafeResolvingTransport)
         return real_client(transport=httpx2.MockTransport(handler), **kwargs)
 
     monkeypatch.setattr("src.notifications.push.channel.httpx2.AsyncClient", client)
@@ -181,6 +183,55 @@ async def test_a_rate_limited_push_service_gets_one_retry_then_the_send_reports_
 
     assert await send(str(test_user.user.id), _personal_payload()) is False
     assert calls == 2
+
+
+async def test_a_push_endpoint_pointing_at_a_private_address_is_never_contacted(db_session, test_user, vapid):
+    await _subscribe(db_session, test_user.user.id, "https://127.0.0.1/push")
+
+    assert await send(str(test_user.user.id), _personal_payload()) is False
+
+    remaining = (await db_session.execute(select(PushSubscription.endpoint))).scalars().all()
+    assert remaining == ["https://127.0.0.1/push"]
+
+
+async def test_one_device_with_an_unusable_key_does_not_stop_the_others(db_session, test_user, vapid, monkeypatch):
+    broken = "https://push.example/broken"
+    healthy = "https://push.example/healthy"
+    await _subscribe(db_session, test_user.user.id, broken)
+    await _subscribe(db_session, test_user.user.id, healthy)
+    await db_session.execute(
+        update(PushSubscription).where(PushSubscription.endpoint == broken).values(p256dh="not-a-key")
+    )
+    await db_session.commit()
+    reached: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        reached.append(str(request.url))
+        return httpx2.Response(201)
+
+    _mock_push_service(monkeypatch, handler)
+
+    assert await send(str(test_user.user.id), _personal_payload()) is True
+    assert reached == [healthy]
+
+
+async def test_a_user_keeps_only_the_newest_devices_up_to_the_cap(db_session, test_user):
+    for i in range(MAX_PUSH_DEVICES_PER_USER + 2):
+        await _subscribe(db_session, test_user.user.id, f"https://push.example/device-{i}")
+
+    endpoints = (
+        (
+            await db_session.execute(
+                select(PushSubscription.endpoint)
+                .where(PushSubscription.user_id == test_user.user.id)
+                .order_by(PushSubscription.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(endpoints) == MAX_PUSH_DEVICES_PER_USER
+    assert endpoints[-1] == f"https://push.example/device-{MAX_PUSH_DEVICES_PER_USER + 1}"
 
 
 async def test_saving_a_subscription_turns_the_channel_on_and_removing_the_last_one_turns_it_off(db_session, test_user):

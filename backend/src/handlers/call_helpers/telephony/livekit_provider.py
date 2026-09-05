@@ -10,6 +10,7 @@ from src.handlers.call_helpers.telephony.events import (
     TelephonyEvent,
     TelephonyMarkReceived,
     TelephonyMediaReceived,
+    TelephonyPlayoutEvent,
     TelephonyStreamStarted,
 )
 
@@ -58,7 +59,11 @@ class LiveKitProvider:
             case "start":
                 self._stream_id = data.get("stream_id", "")
                 self._frame_counter = 0
-                return TelephonyStreamStarted(stream_id=self._stream_id, voice_events=bool(data.get("voice_events")))
+                return TelephonyStreamStarted(
+                    stream_id=self._stream_id,
+                    voice_events=bool(data.get("voice_events")),
+                    echo_free_input=bool(data.get("echo_free_input")),
+                )
             case "mark":
                 return TelephonyMarkReceived(name=data.get("name", ""))
             case "dtmf":
@@ -68,6 +73,8 @@ class LiveKitProvider:
                 return TelephonyCallerVadEvent(VadEvent.SPEECH_STARTED if started else VadEvent.SPEECH_ENDED)
             case "voice_pending":
                 return TelephonyCallerVadEvent(VadEvent.SILENCE_STARTED)
+            case "playout":
+                return TelephonyPlayoutEvent(active=bool(data.get("active")))
             case _:
                 return None
 

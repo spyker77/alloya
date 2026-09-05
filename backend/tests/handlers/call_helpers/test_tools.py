@@ -128,7 +128,7 @@ async def test_cp_create_callback_creates_scheduled_call(db_session, create_call
     handler.call, handler.call_id = parent_call, "test-call-id"
     future = (utcnow() + timedelta(hours=2)).replace(microsecond=0)
 
-    ok = await handler._cp_create_callback(future, notes="follow up on pricing", target_number=None)
+    ok = await handler._cp_create_callback(future, notes="follow up on pricing", target_number=None, rescheduling=False)
 
     assert ok is True
     result = await db_session.execute(select(CallModel).where(CallModel.parent_call_id == parent_call.id))
@@ -157,6 +157,7 @@ async def test_cp_create_callback_swaps_numbers_for_inbound_parent(db_session, c
         (utcnow() + timedelta(hours=1)).replace(microsecond=0),
         notes=None,
         target_number=None,
+        rescheduling=False,
     )
 
     assert ok is True
@@ -182,6 +183,7 @@ async def test_cp_create_callback_dials_the_dictated_number(db_session, create_c
         (utcnow() + timedelta(hours=1)).replace(microsecond=0),
         notes=None,
         target_number="+79535930098",
+        rescheduling=False,
     )
 
     assert ok is True
@@ -189,6 +191,201 @@ async def test_cp_create_callback_dials_the_dictated_number(db_session, create_c
     callback = result.scalar_one()
     assert callback.called_number == "+79535930098"  # the dictated number wins over the current counterpart
     assert callback.outgoing_number == "+70000000001"
+
+
+async def test_a_corrected_time_moves_the_scheduled_callback_instead_of_booking_a_second(
+    db_session,
+    create_call,
+    test_user,
+):
+    parent_call = await create_call(
+        owner=test_user,
+        direction=CallDirectionEnum.OUTGOING,
+        called_number="+70000000002",
+        outgoing_number="+70000000001",
+    )
+    await db_session.commit()
+
+    handler = make_call_handler()
+    handler.call, handler.call_id = parent_call, "test-call-id"
+    first = (utcnow() + timedelta(hours=1)).replace(microsecond=0)
+    moved = (utcnow() + timedelta(hours=3)).replace(microsecond=0)
+
+    assert await handler._cp_create_callback(first, notes=None, target_number=None, rescheduling=False) is True
+    assert await handler._cp_create_callback(moved, notes="ждёт в пять", target_number=None, rescheduling=True) is True
+
+    result = await db_session.execute(select(CallModel).where(CallModel.parent_call_id == parent_call.id))
+    callback = result.scalar_one()
+    assert callback.scheduled_at.replace(tzinfo=None) == moved.replace(tzinfo=None)
+    assert (callback.call_variables or {}).get("callback_notes") == "ждёт в пять"
+
+
+async def test_a_time_only_correction_keeps_the_note_from_the_first_booking(db_session, create_call, test_user):
+    parent_call = await create_call(
+        owner=test_user,
+        direction=CallDirectionEnum.OUTGOING,
+        called_number="+70000000002",
+        outgoing_number="+70000000001",
+    )
+    await db_session.commit()
+
+    handler = make_call_handler()
+    handler.call, handler.call_id = parent_call, "test-call-id"
+    first = (utcnow() + timedelta(hours=1)).replace(microsecond=0)
+    moved = (utcnow() + timedelta(hours=3)).replace(microsecond=0)
+
+    await handler._cp_create_callback(first, notes="спросить Ивана", target_number=None, rescheduling=False)
+    await handler._cp_create_callback(moved, notes=None, target_number=None, rescheduling=True)
+
+    callback = (
+        await db_session.execute(select(CallModel).where(CallModel.parent_call_id == parent_call.id))
+    ).scalar_one()
+    assert callback.scheduled_at.replace(tzinfo=None) == moved.replace(tzinfo=None)
+    assert callback.call_variables["callback_notes"] == "спросить Ивана"
+
+
+async def test_a_corrected_number_moves_the_same_row(db_session, create_call, test_user):
+    parent_call = await create_call(
+        owner=test_user,
+        direction=CallDirectionEnum.OUTGOING,
+        called_number="+70000000002",
+        outgoing_number="+70000000001",
+    )
+    await db_session.commit()
+
+    handler = make_call_handler()
+    handler.call, handler.call_id = parent_call, "test-call-id"
+    when = (utcnow() + timedelta(hours=2)).replace(microsecond=0)
+
+    await handler._cp_create_callback(when, notes=None, target_number="+79535930098", rescheduling=False)
+    booked = (
+        await db_session.execute(select(CallModel).where(CallModel.parent_call_id == parent_call.id))
+    ).scalar_one()
+    await handler._cp_create_callback(when, notes=None, target_number="+79991112233", rescheduling=True)
+
+    moved = (await db_session.execute(select(CallModel).where(CallModel.parent_call_id == parent_call.id))).scalar_one()
+    assert moved.id == booked.id
+    assert moved.called_number == "+79991112233"
+
+
+async def test_a_callback_agreed_after_a_handoff_belongs_to_the_specialist_who_agreed(
+    db_session,
+    create_call,
+    create_assistant,
+    test_user,
+):
+    specialist = await create_assistant(name="Ирина")
+    specialist_id = specialist.id
+    parent_call = await create_call(
+        owner=test_user,
+        direction=CallDirectionEnum.OUTGOING,
+        called_number="+70000000002",
+        outgoing_number="+70000000001",
+    )
+    parent_call.assistant_config_history = [
+        {"assistant_id": str(parent_call.assistant_id), "name": "Ресепшн", "config": {"name": "Ресепшн"}},
+        {"assistant_id": str(specialist_id), "name": "Ирина", "config": {"name": "Ирина"}},
+    ]
+    await db_session.commit()
+
+    handler = make_call_handler()
+    handler.call, handler.call_id = parent_call, "test-call-id"
+    handler.active_assistant_id = specialist_id
+
+    await handler._cp_create_callback(
+        (utcnow() + timedelta(hours=1)).replace(microsecond=0),
+        notes=None,
+        target_number=None,
+        rescheduling=False,
+    )
+
+    callback = (
+        await db_session.execute(select(CallModel).where(CallModel.parent_call_id == parent_call.id))
+    ).scalar_one()
+    assert callback.assistant_id == specialist_id
+    assert callback.assistant_config["name"] == "Ирина"
+
+
+async def test_cancelling_a_callback_marks_the_scheduled_row_cancelled(db_session, create_call, test_user):
+    parent_call = await create_call(
+        owner=test_user,
+        direction=CallDirectionEnum.OUTGOING,
+        called_number="+70000000002",
+        outgoing_number="+70000000001",
+    )
+    await db_session.commit()
+
+    handler = make_call_handler()
+    handler.call, handler.call_id = parent_call, "test-call-id"
+    await handler._cp_create_callback(
+        (utcnow() + timedelta(hours=1)).replace(microsecond=0),
+        notes=None,
+        target_number=None,
+        rescheduling=False,
+    )
+
+    assert await handler._cp_drop_callback() is True
+
+    callback = (
+        await db_session.execute(select(CallModel).where(CallModel.parent_call_id == parent_call.id))
+    ).scalar_one()
+    assert callback.status == CallStatusEnum.CANCELLED
+    assert callback.error is None
+
+
+async def test_cancelling_when_no_callback_is_scheduled_reports_failure(db_session, create_call, test_user):
+    parent_call = await create_call(
+        owner=test_user,
+        direction=CallDirectionEnum.OUTGOING,
+        called_number="+70000000002",
+        outgoing_number="+70000000001",
+    )
+    await db_session.commit()
+
+    handler = make_call_handler()
+    handler.call, handler.call_id = parent_call, "test-call-id"
+
+    assert await handler._cp_drop_callback() is False
+
+
+async def test_a_callback_that_already_left_the_schedule_is_not_moved_but_booked_afresh(
+    db_session,
+    create_call,
+    test_user,
+):
+    parent_call = await create_call(
+        owner=test_user,
+        direction=CallDirectionEnum.OUTGOING,
+        called_number="+70000000002",
+        outgoing_number="+70000000001",
+    )
+    await db_session.commit()
+
+    handler = make_call_handler()
+    handler.call, handler.call_id = parent_call, "test-call-id"
+    await handler._cp_create_callback(
+        (utcnow() + timedelta(hours=1)).replace(microsecond=0),
+        notes=None,
+        target_number=None,
+        rescheduling=False,
+    )
+    booked = (
+        await db_session.execute(select(CallModel).where(CallModel.parent_call_id == parent_call.id))
+    ).scalar_one()
+    booked.status = CallStatusEnum.PROCESSING
+    await db_session.commit()
+
+    await handler._cp_create_callback(
+        (utcnow() + timedelta(hours=4)).replace(microsecond=0),
+        notes=None,
+        target_number=None,
+        rescheduling=True,
+    )
+
+    rows = (
+        (await db_session.execute(select(CallModel).where(CallModel.parent_call_id == parent_call.id))).scalars().all()
+    )
+    assert {row.status for row in rows} == {CallStatusEnum.PROCESSING, CallStatusEnum.SCHEDULED}
 
 
 async def test_successful_transfer_monitors_instead_of_hanging_up(call_tools_executor):

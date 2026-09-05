@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from tests.e2e.fake_yandex import GREETING
 
 from src.enums.telephony import EndCallReasonEnum
-from src.handlers.call_helpers.control_plane import IDLE_REENGAGE_LINE
+from src.handlers.call_helpers.lines import IDLE_REENGAGE_LINE
 from src.infrastructure.db import engine
 from src.models.message import Message
 

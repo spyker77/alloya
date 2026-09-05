@@ -1,18 +1,37 @@
 import array
 import asyncio
+import collections
 import contextlib
+import logging
 import math
 import struct
 import subprocess
+import time
 
 import httpx2
 from livekit import api, rtc
+from tests.e2e.audio import FRAME_MS, SAMPLE_RATE, attenuate, mix, rms, speech_like_pcm
 
 from src.config import CONFIG
 
-SAMPLE_RATE = 8000
-FRAME_MS = 20
+__all__ = [
+    "CARRIER_ECHO_DELAY_MS",
+    "CARRIER_ECHO_GAIN",
+    "SAMPLE_RATE",
+    "decode_to_pcm",
+    "speaking_participant",
+    "speech_like_pcm",
+    "speech_pcm",
+    "tone_pcm",
+]
+
+logger = logging.getLogger(__name__)
+
 SAMPLES_PER_FRAME = SAMPLE_RATE * FRAME_MS // 1000
+FRAME_BYTES = SAMPLES_PER_FRAME * 2
+SILENT_FRAME = b"\x00" * FRAME_BYTES
+CARRIER_ECHO_GAIN = 0.5
+CARRIER_ECHO_DELAY_MS = 120
 
 
 def tone_pcm(seconds: float, hz: int, amplitude: int = 12000) -> bytes:
@@ -20,16 +39,6 @@ def tone_pcm(seconds: float, hz: int, amplitude: int = 12000) -> bytes:
     return b"".join(
         struct.pack("<h", int(amplitude * math.sin(2 * math.pi * hz * n / SAMPLE_RATE))) for n in range(total)
     )
-
-
-def speech_like_pcm(ms: int, sample_rate: int = SAMPLE_RATE) -> bytes:
-    out = bytearray()
-    for i in range(int(sample_rate * ms / 1000)):
-        t = i / sample_rate
-        envelope = 0.5 * (1 + math.sin(2 * math.pi * 5 * t))
-        sample = 6000 * envelope * (math.sin(2 * math.pi * 120 * t) + 0.6 * math.sin(2 * math.pi * 700 * t)) / 2
-        out += struct.pack("<h", max(-32768, min(32767, int(sample))))
-    return bytes(out)
 
 
 def speech_pcm(text: str, sample_rate: int = SAMPLE_RATE) -> bytes:
@@ -103,8 +112,67 @@ def tone_energy_ratio(pcm_bytes: bytes, hz: int, sample_rate: int = SAMPLE_RATE)
     return best
 
 
+class CallerLine:
+    def __init__(self, source: rtc.AudioSource, echo_gain: float, echo_delay_ms: int) -> None:
+        self._source = source
+        self._echo_gain = echo_gain
+        self._echo_delay = echo_delay_ms / 1000
+        self._outgoing: collections.deque[bytes] = collections.deque()
+        self._echo: collections.deque[tuple[float, bytes]] = collections.deque()
+        self._drained = asyncio.Event()
+        self._drained.set()
+        self.heard: list[tuple[float, float]] = []
+        self.echoed_frames = 0
+        self.subscribed_at: float | None = None
+        self.peak_rms = 0.0
+
+    def enqueue(self, pcm: bytes) -> None:
+        for start in range(0, len(pcm) - FRAME_BYTES + 1, FRAME_BYTES):
+            self._outgoing.append(pcm[start : start + FRAME_BYTES])
+        self._drained.clear()
+
+    async def drained(self) -> None:
+        await self._drained.wait()
+
+    def hear(self, pcm: bytes) -> None:
+        now = time.monotonic()
+        level = rms(pcm)
+        self.peak_rms = max(self.peak_rms, level)
+        self.heard.append((now, level))
+        if self._echo_gain > 0:
+            self._echo.append((now + self._echo_delay, attenuate(pcm, self._echo_gain)))
+
+    def describe(self) -> str:
+        return (
+            f"subscribed={self.subscribed_at is not None} heard_frames={len(self.heard)} "
+            f"peak_rms={self.peak_rms:.0f} echoed_frames={self.echoed_frames}"
+        )
+
+    async def pace(self) -> None:
+        next_at = time.monotonic()
+        while True:
+            frame = self._outgoing.popleft() if self._outgoing else SILENT_FRAME
+            if not self._outgoing:
+                self._drained.set()
+            now = time.monotonic()
+            while self._echo and self._echo[0][0] <= now:
+                frame = mix(frame, self._echo.popleft()[1])
+                self.echoed_frames += 1
+            await self._source.capture_frame(rtc.AudioFrame(frame, SAMPLE_RATE, 1, SAMPLES_PER_FRAME))
+            next_at += FRAME_MS / 1000
+            await asyncio.sleep(max(0.0, next_at - time.monotonic()))
+
+
 @contextlib.asynccontextmanager
-async def speaking_participant(livekit_url: str, api_key: str, api_secret: str, room_name: str, identity: str):
+async def speaking_participant(
+    livekit_url: str,
+    api_key: str,
+    api_secret: str,
+    room_name: str,
+    identity: str,
+    echo_gain: float = 0.0,
+    echo_delay_ms: int = 0,
+):
     token = (
         api.AccessToken(api_key, api_secret)
         .with_identity(identity)
@@ -114,31 +182,50 @@ async def speaking_participant(livekit_url: str, api_key: str, api_secret: str, 
     source = rtc.AudioSource(SAMPLE_RATE, 1)
     track = rtc.LocalAudioTrack.create_audio_track(f"{identity}-audio", source)
     room = rtc.Room()
+    line = CallerLine(source, echo_gain, echo_delay_ms)
+    listeners: set[asyncio.Task] = set()
 
-    async def _stream(pcm: bytes) -> None:
-        frame_bytes = SAMPLES_PER_FRAME * 2
-        for start in range(0, len(pcm) - frame_bytes + 1, frame_bytes):
-            chunk = pcm[start : start + frame_bytes]
-            await source.capture_frame(rtc.AudioFrame(chunk, SAMPLE_RATE, 1, SAMPLES_PER_FRAME))
-        await source.wait_for_playout()  # capture_frame only queues; leaving the room here would cut the tail off
+    async def listen(remote: rtc.RemoteAudioTrack) -> None:
+        stream = rtc.AudioStream(remote, sample_rate=SAMPLE_RATE, num_channels=1, frame_size_ms=FRAME_MS)
+        async with contextlib.aclosing(stream):
+            async for event in stream:
+                line.hear(bytes(event.frame.data))
+
+    @room.on("track_subscribed")
+    def _on_track(remote, publication, participant):
+        logger.info(f"{identity}: subscribed to {participant.identity} track kind={remote.kind}")
+        if remote.kind == rtc.TrackKind.KIND_AUDIO and participant.identity != identity:
+            line.subscribed_at = time.monotonic()
+            listeners.add(asyncio.ensure_future(listen(remote)))
 
     async def say(seconds: float, hz: int) -> None:
-        await _stream(tone_pcm(seconds, hz))
+        await say_pcm(tone_pcm(seconds, hz), trailing_silence_s=0.0)
 
     async def say_text(text: str, trailing_silence_s: float = 1.2) -> None:
         await say_pcm(speech_pcm(text), trailing_silence_s)
 
     async def say_pcm(pcm: bytes, trailing_silence_s: float = 1.2) -> None:
-        await _stream(pcm + b"\x00" * int(SAMPLE_RATE * trailing_silence_s) * 2)
+        line.enqueue(pcm + b"\x00" * int(SAMPLE_RATE * trailing_silence_s) * 2)
+        await line.drained()
 
     async with contextlib.AsyncExitStack() as stack:
         stack.push_async_callback(source.aclose)
         stack.push_async_callback(room.disconnect)
-        await room.connect(livekit_url, token, options=rtc.RoomOptions(auto_subscribe=False))
+        await room.connect(livekit_url, token, options=rtc.RoomOptions(auto_subscribe=True))
         await room.local_participant.publish_track(
             track, rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE)
         )
+        pacer = asyncio.ensure_future(line.pace())
+
+        async def stop_tasks() -> None:
+            logger.info(f"{identity}: leaving — {line.describe()}")
+            for task in (pacer, *listeners):
+                task.cancel()
+            await asyncio.gather(pacer, *listeners, return_exceptions=True)
+
+        stack.push_async_callback(stop_tasks)
         await asyncio.sleep(0.5)  # let the publication propagate before the caller starts listening
         say.text = say_text
-        say.pcm = say_pcm  # attribute, not a tuple: 16 existing callers do `as say: await say(...)`
+        say.pcm = say_pcm  # attribute, not a tuple: the existing callers do `as say: await say(...)`
+        say.line = line
         yield say

@@ -43,6 +43,18 @@ def test_role_prompt_has_no_internal_tool_names(role):
     assert not leaked, f"{role.value} prompt leaks internal tool identifier(s): {leaked}"
 
 
+UNTOOLED_ACTION_PROMISES = ("отправлю", "вышлю", "пришлю", "отправь письмо", "отправь на почту", "удалю ваш номер")
+
+
+@pytest.mark.parametrize("role", list(AgentRoleEnum))
+def test_role_prompt_never_promises_an_action_no_tool_performs(role):
+    prompt = ROLE_CONFIGS[role].default_prompt.lower()
+
+    promised = [phrase for phrase in UNTOOLED_ACTION_PROMISES if phrase in prompt]
+
+    assert not promised
+
+
 @pytest.mark.parametrize("role", list(AgentRoleEnum))
 def test_role_first_message_matches_mode(role):
     cfg = ROLE_CONFIGS[role]

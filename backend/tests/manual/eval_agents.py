@@ -978,9 +978,6 @@ def _print_judge_summary() -> None:
 
 
 def _build_model(provider: str, model_id: str):
-    """Model for the chosen provider — used to override the agents under test so we
-    can A/B a candidate against the Yandex production baseline. Google goes through
-    the native GoogleModel (Gemini responseSchema), the rest via the OpenAI-compatible layer."""
     if provider == "google":
         from pydantic_ai.models.google import GoogleModel
         from pydantic_ai.providers.google import GoogleProvider

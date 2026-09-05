@@ -17,7 +17,6 @@ REAL_COMPLETE_SPEECH_S = 3.5
 
 
 def real_complete_speech_pcm() -> bytes:
-    """A real spoken phrase; Smart Turn is semantic, so a synthetic harmonic is not an endpoint oracle."""
     fixture = Path(__file__).parents[1] / "test-audio.mp3"
     return decode_to_pcm(fixture.read_bytes())[: int(SAMPLE_RATE * REAL_COMPLETE_SPEECH_S) * 2]
 

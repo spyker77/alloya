@@ -10,12 +10,14 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 from uuid import UUID, uuid4
 
+import grpc
 import httpx2
 import orjson
 import pytest
 from argon2 import PasswordHasher
 from cryptography.fernet import Fernet
 from httpx2 import ASGITransport, AsyncClient
+from openai import AsyncOpenAI
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 from redis.asyncio import Redis
@@ -23,6 +25,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tenacity import wait_exponential, wait_random_exponential
 from tests._bind_typing import install as install_bind_typing
+from tests.e2e.fake_speechkit import FakeSynthesizer
+from yandex.cloud.ai.tts.v3 import tts_service_pb2_grpc
 
 import src.infrastructure.redis as redis_mod
 import src.security.password as pw_module
@@ -53,6 +57,7 @@ from src.enums.telephony import (
     SentimentEnum,
     TelephonyProviderEnum,
 )
+from src.handlers.call_helpers import cues
 from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import EventDispatcher, OpenAIEventDispatcher
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
@@ -85,6 +90,7 @@ from src.models.campaign_attestation import CampaignAttestation
 from src.models.cost_event import CostEvent
 from src.models.knowledge_document import KnowledgeDocument
 from src.models.message import Message
+from src.models.pending_external_deletion import PendingExternalDeletion
 from src.models.phone_number import PhoneNumber
 from src.models.user import User
 from src.models.workspace import Workspace
@@ -175,10 +181,44 @@ async def _clear_integration_token_cache():
 
 
 @pytest.fixture(autouse=True)
+def _clear_cue_cache():
+    cues._cache.clear()
+    yield
+    cues._cache.clear()
+
+
+@pytest.fixture(autouse=True)
 def _clear_ai_studio_cache():
     get_ai_studio.cache_clear()
     yield
     get_ai_studio.cache_clear()
+
+
+@pytest.fixture
+async def start_synthesizer(monkeypatch):
+    servers = []
+
+    async def start(servicer):
+        server = grpc.aio.server()
+        tts_service_pb2_grpc.add_SynthesizerServicer_to_server(servicer, server)
+        port = server.add_insecure_port("127.0.0.1:0")
+        await server.start()
+        servers.append(server)
+        monkeypatch.setattr(CONFIG, "SPEECHKIT_TTS_ENDPOINT", f"127.0.0.1:{port}")
+        monkeypatch.setattr(CONFIG, "SPEECHKIT_TLS", False)
+        monkeypatch.setattr(CONFIG, "YANDEX_API_KEY", "test-key")
+        get_ai_studio.cache_clear()
+        return servicer
+
+    yield start
+    for server in servers:
+        await server.stop(None)
+    get_ai_studio.cache_clear()
+
+
+@pytest.fixture
+async def synthesizer(start_synthesizer):
+    return await start_synthesizer(FakeSynthesizer())
 
 
 @pytest.fixture(autouse=True)
@@ -908,6 +948,67 @@ async def create_knowledge_document(db_session, test_user):
 @pytest.fixture
 async def test_knowledge_document(create_knowledge_document):
     return await create_knowledge_document()
+
+
+@pytest.fixture
+async def committed_knowledge_document(_override_db, monkeypatch):
+    monkeypatch.setattr("src.infrastructure.db.async_session_maker", async_session_maker)
+    async with async_session_maker() as db:
+        workspace = Workspace(name="Concurrent ingestion", slug=f"ingest-{uuid4().hex}")
+        db.add(workspace)
+        await db.flush()
+        doc = KnowledgeDocument(
+            workspace_id=workspace.id,
+            filename="race.txt",
+            original_filename="race.txt",
+            content_type="text/plain",
+            file_size=4,
+            storage_key="synthetic/race.txt",
+        )
+        db.add(doc)
+        await db.commit()
+        doc_id, workspace_id = doc.id, workspace.id
+    try:
+        yield doc_id, workspace_id
+    finally:
+        async with async_session_maker() as db:
+            await db.execute(
+                delete(PendingExternalDeletion).where(PendingExternalDeletion.workspace_id == workspace_id)
+            )
+            await db.execute(delete(Workspace).where(Workspace.id == workspace_id))
+            await db.commit()
+
+
+@pytest.fixture
+async def kb_answer_server(monkeypatch):
+    clients = []
+
+    def start(deltas: list[str]):
+        requests = []
+
+        def handle(request):
+            if request.url.path.endswith("/search"):
+                return httpx2.Response(200, json={"data": []})
+            requests.append(orjson.loads(request.content))
+            events = [{"type": "response.output_text.delta", "delta": delta} for delta in deltas]
+            events.append(
+                {"type": "response.completed", "response": {"usage": {"input_tokens": 41, "output_tokens": 7}}}
+            )
+            content = b"".join(b"data: " + orjson.dumps(event) + b"\n\n" for event in events)
+            return httpx2.Response(200, content=content, headers={"Content-Type": "text/event-stream"})
+
+        client = AsyncOpenAI(
+            api_key="test-key",
+            base_url="https://stub.invalid/v1",
+            http_client=AsyncClient(transport=httpx2.MockTransport(handle)),
+        )
+        clients.append(client)
+        monkeypatch.setattr("src.services.knowledge_backends.get_yandex_vector_store_client", lambda: client)
+        return requests
+
+    yield start
+    for client in clients:
+        await client.close()
 
 
 @pytest.fixture

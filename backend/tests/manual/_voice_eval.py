@@ -224,7 +224,6 @@ def session_update(instructions: str, vad: dict, tools: list[dict] | None = None
 
 
 async def stream_8k(ws, pcm8k: np.ndarray) -> None:
-    """Stream 8k PCM (resampled to 24k) at real-time pace, then ~1.6 s of trailing silence to close the turn."""
     pcm24 = resample_pcm16(pcm8k.tobytes(), RATE, RT_RATE)
     for i in range(0, len(pcm24), FRAME_BYTES):
         await ws.send(
@@ -242,7 +241,6 @@ async def stream_8k(ws, pcm8k: np.ndarray) -> None:
 async def run_session(
     segments: list[tuple[str, np.ndarray]], vad: dict, instructions: str, tail_wait: float
 ) -> tuple[list, dict]:
-    """Stream labelled 8k segments in order; return (events=[(t,type)], marks={label.start/.end})."""
     events: list[tuple[float, str]] = []
     marks: dict[str, float] = {}
     async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:

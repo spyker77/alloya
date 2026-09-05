@@ -36,6 +36,6 @@ async def list_roles(ws: WorkspaceViewer) -> RolesListResponse:
 
 @router.get("/{role_type}")
 async def get_role(role_type: AgentRoleEnum, ws: WorkspaceViewer) -> RoleDefinitionResponse:
-    """Возвращает детальную конфигурацию роли (промпт, голос, инструменты и т.д.) для использования как шаблон."""
+    """Возвращает детальную конфигурацию роли (инструкции, голос, инструменты и т.д.) для использования как шаблон."""
     config = ROLE_CONFIGS[role_type]
     return _config_to_response(config)

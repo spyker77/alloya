@@ -1,19 +1,154 @@
 import ast
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+import pytest
+from sqlalchemy import select
+
 import src.taskiq.tasks.knowledge as knowledge_task_module
 from src.enums.knowledge import KnowledgeDocumentStatusEnum, KnowledgeSyncStatusEnum
+from src.infrastructure.db import async_session_maker
 from src.infrastructure.storage import save_file
 from src.models.assistant import assistant_knowledge_documents
+from src.models.knowledge_document import KnowledgeDocument
+from src.models.pending_external_deletion import PendingExternalDeletion
 from src.services.knowledge import KnowledgeService
+from src.services.knowledge_backends import get_knowledge_backend
 from src.taskiq.tasks.knowledge import (
     attach_documents_to_assistant_task,
     process_knowledge_document_task,
     sync_knowledge_assistant_task,
 )
+
+
+@pytest.mark.parametrize("loser_fails", [False, True])
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+async def test_racing_ingestion_keeps_one_file_and_cleans_only_the_loser(
+    committed_knowledge_document,
+    monkeypatch,
+    loser_fails,
+    cleanup_fails,
+):
+    doc_id, workspace_id = committed_knowledge_document
+    backend = get_knowledge_backend()
+    both_uploading = asyncio.Barrier(2)
+    winner_finished = asyncio.Event()
+    uploaded, deleted = [], []
+
+    async def upload(filename, data, content_type):
+        position = len(uploaded)
+        file_id = f"race-{doc_id}-{position}"
+        uploaded.append(file_id)
+        await both_uploading.wait()
+        if position:
+            await winner_finished.wait()
+            if loser_fails:
+                uploaded.remove(file_id)
+                raise RuntimeError("upload unavailable")
+        return file_id
+
+    async def remove(file_id):
+        if cleanup_fails:
+            raise RuntimeError("delete unavailable")
+        deleted.append(file_id)
+
+    async def contents(key):
+        return b"body"
+
+    async def process():
+        result = await process_knowledge_document_task(str(doc_id), str(workspace_id))
+        if result["status"] == "success":
+            winner_finished.set()
+        return result
+
+    monkeypatch.setattr(type(backend), "upload_file", staticmethod(upload))
+    monkeypatch.setattr(type(backend), "delete_file", staticmethod(remove))
+    monkeypatch.setattr(knowledge_task_module, "get_file", contents)
+    results = await asyncio.wait_for(asyncio.gather(process(), process()), 5)
+
+    async with async_session_maker() as db:
+        doc = await db.get(KnowledgeDocument, doc_id)
+        assert doc.status is KnowledgeDocumentStatusEnum.READY
+        assert doc.error_message is None
+        assert doc.vector_store_file_id == uploaded[0]
+        pending = list(
+            (
+                await db.execute(
+                    select(PendingExternalDeletion.reference).where(
+                        PendingExternalDeletion.workspace_id == workspace_id
+                    )
+                )
+            ).scalars()
+        )
+    assert sorted(result["status"] for result in results) == (
+        ["error", "success"] if loser_fails else ["success", "success"]
+    )
+    assert set(uploaded) == {doc.vector_store_file_id, *deleted, *pending}
+    assert doc.vector_store_file_id not in deleted + pending
+
+
+async def test_index_adoption_refreshes_a_stale_document_from_another_session(
+    committed_knowledge_document,
+    monkeypatch,
+):
+    doc_id, _ = committed_knowledge_document
+    deleted = []
+
+    async def remove(file_id):
+        deleted.append(file_id)
+
+    monkeypatch.setattr(type(get_knowledge_backend()), "delete_file", staticmethod(remove))
+    async with async_session_maker() as stale, async_session_maker() as winner:
+        stale_doc = await stale.get(KnowledgeDocument, doc_id)
+        winner_doc = await winner.get(KnowledgeDocument, doc_id)
+        await KnowledgeService(winner).record_indexed(winner_doc, "winning-file")
+        assert stale_doc.vector_store_file_id is None
+
+        await KnowledgeService(stale).record_indexed(stale_doc, "losing-file")
+
+        assert stale_doc.vector_store_file_id == "winning-file"
+        assert deleted == ["losing-file"]
+
+
+@pytest.mark.parametrize("committed", [False, True])
+async def test_failed_adoption_commit_never_deletes_a_durable_winner(
+    committed_knowledge_document,
+    monkeypatch,
+    committed,
+):
+    doc_id, _ = committed_knowledge_document
+    deleted = []
+
+    async def remove(file_id):
+        deleted.append(file_id)
+
+    monkeypatch.setattr(type(get_knowledge_backend()), "delete_file", staticmethod(remove))
+    async with async_session_maker() as db:
+        doc = await db.get(KnowledgeDocument, doc_id)
+        commit = db.commit
+        failed = False
+
+        async def fail_once():
+            nonlocal failed
+            if failed:
+                await commit()
+                return
+            failed = True
+            if committed:
+                await commit()
+            raise RuntimeError("lost commit acknowledgement")
+
+        monkeypatch.setattr(db, "commit", fail_once)
+        with pytest.raises(RuntimeError, match="lost commit acknowledgement"):
+            await KnowledgeService(db).record_indexed(doc, "uploaded-file")
+
+    async with async_session_maker() as db:
+        stored = await db.get(KnowledgeDocument, doc_id)
+        assert stored.vector_store_file_id == ("uploaded-file" if committed else None)
+    assert deleted == ([] if committed else ["uploaded-file"])
 
 
 async def test_process_knowledge_document_task_already_ready_is_skipped(
@@ -58,6 +193,48 @@ async def test_process_knowledge_document_task_happy_path(db_session, test_user,
     await db_session.refresh(doc)
     assert doc.status == KnowledgeDocumentStatusEnum.READY
     assert doc.vector_store_file_id is not None
+
+
+async def test_a_document_deleted_mid_upload_takes_its_provider_file_with_it(
+    db_session,
+    test_user,
+    create_knowledge_document,
+    monkeypatch,
+):
+    doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.PROCESSING)
+    doc_id, workspace_id = doc.id, test_user.workspace_id
+    await save_file(doc.storage_key, b"payload", "text/plain")
+    await db_session.commit()
+
+    uploaded: list[str] = []
+    deleted: list[str] = []
+    backend = get_knowledge_backend()
+    real_upload = backend.upload_file
+
+    async def _upload_then_delete_the_row(filename, data, content_type):
+        file_id = await real_upload(filename, data, content_type)
+        uploaded.append(file_id)
+        await db_session.delete(await db_session.get(KnowledgeDocument, doc_id))
+        await db_session.commit()
+        return file_id
+
+    async def _record_delete(file_id):
+        deleted.append(file_id)
+
+    monkeypatch.setattr(type(backend), "upload_file", staticmethod(_upload_then_delete_the_row))
+    monkeypatch.setattr(type(backend), "delete_file", staticmethod(_record_delete))
+    monkeypatch.setattr(knowledge_task_module, "get_knowledge_backend", lambda: backend)
+    monkeypatch.setattr("src.services.knowledge.get_knowledge_backend", lambda: backend)
+
+    @asynccontextmanager
+    async def _scope():
+        yield db_session
+
+    with patch("src.taskiq.tasks.knowledge.db_context", side_effect=_scope):
+        result = await process_knowledge_document_task(str(doc_id), str(workspace_id))
+
+    assert result["status"] == "error"
+    assert uploaded and deleted == uploaded
 
 
 async def test_sync_knowledge_assistant_task_invalid_reason_returns_error(db_session, create_assistant):

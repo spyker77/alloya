@@ -240,7 +240,10 @@ def test_a_callback_call_opens_as_a_return_call_not_a_cold_greeting():
 
     result = build_opening_line(config, None, True)
 
-    assert result == "Здравствуйте! Это аллоя, вы просили перезвонить — звоню, как договаривались. Удобно говорить?"
+    assert (
+        result
+        == "Здравствуйте! Это аллоя, ИИ-ассистент — вы просили перезвонить, звоню, как договаривались. Удобно говорить?"
+    )
 
 
 def test_a_callback_call_keeps_the_recording_consent_prefix():

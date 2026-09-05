@@ -56,15 +56,6 @@ async def send_truncate(ws: Any, intent: TruncateResponse, label: str) -> bool:
 
 
 class TurnEngine:
-    """Pure turn-state machine for the realtime audio loop, shared by every transport.
-
-    Consumes normalized provider events, mutates only its own turn state, and returns intents the host
-    executes. Owns the barge-in / playback-clock / leaked-audio gating that was duplicated — and
-    divergently buggy — across the telephony and browser handlers. No I/O, so it is exhaustively
-    unit-testable; the host's clock is required, so a turn can never age on a different clock than the
-    handler that owns it — a two-clock handler made every quiet-deadline defect invisible to replay tests.
-    """
-
     def __init__(self, clock: Callable[[], float]) -> None:
         self._clock = clock
         self.leak_guard = RealtimeLeakGuard()
@@ -87,6 +78,7 @@ class TurnEngine:
         self.held_commit: CommitText | None = None
         self.condemn_response = False
         self.denial_suppressed = False
+        self.repeat_suppressed = False
 
     def on_text_delta(self, delta: str, tool_names: frozenset[str]) -> list[Intent]:
         self.leak_guard.feed_text_delta(delta, tool_names)
@@ -98,6 +90,10 @@ class TurnEngine:
     def suppress_as_denial(self) -> None:
         self.leak_guard.suppress_audio = True
         self.denial_suppressed = True
+
+    def suppress_as_repeat(self) -> None:
+        self.leak_guard.suppress_audio = True
+        self.repeat_suppressed = True
 
     def is_audio_dropped(self, item_id: str | None) -> bool:
         return self.leak_guard.suppress_audio or (item_id is not None and item_id == self.discarded_item_id)
@@ -259,6 +255,7 @@ class TurnEngine:
         self.audio_forwarded = False
         self.heard_ms = None
         self.denial_suppressed = False
+        self.repeat_suppressed = False
         if not self.still_reaching_the_caller():
             self.last_assistant_item = None
         self.response_in_flight = False

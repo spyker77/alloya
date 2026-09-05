@@ -10,9 +10,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+import grpc
 import orjson
 import pytest
-from tests.handlers._factories import make_call_handler, make_telephony_provider, make_web_handler
+from tests.e2e.fake_speechkit import RETRY_AUDIO_CHUNKS, FaultingSynthesizer
+from tests.handlers._factories import DrivenClock, make_call_handler, make_telephony_provider, make_web_handler
 
 from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.agents.control_agent import ControlAction, SideActionEnum
@@ -21,22 +23,35 @@ from src.enums.assistant import YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.telephony import CallDirectionEnum, SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers import control_plane
 from src.handlers.call_helpers.clock import ConversationClock
-from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
-from src.handlers.call_helpers.control_plane import (
+from src.handlers.call_helpers.compensation import CompensationEnum
+from src.handlers.call_helpers.constants import (
+    CONTROL_OUTAGE_THRESHOLD,
+    LIMITS,
+    MANUAL_PROVISIONAL_WAIT_MS,
+    MAX_LENGTH_WARNING_LEAD,
+    TIMEOUTS,
+)
+from src.handlers.call_helpers.control_plane import WHISPER_PREFIX, callback_scheduled_line
+from src.handlers.call_helpers.events import OpenAIEventDispatcher
+from src.handlers.call_helpers.lines import (
+    CALLBACK_CANCELLED_LINE,
     CALLBACK_CONFIRM_DICTATED_PREFIX,
     CALLBACK_CONFIRM_PREFIX,
+    CALLBACK_FILLER_LINE,
     CALLBACK_INELIGIBLE_LINE,
+    CALLBACK_MOVED_PREFIX,
     CALLBACK_NUMBER_REPEAT_LINE,
     CALLBACK_NUMBER_REPEAT_LINE_DTMF,
     CALLBACK_UNAVAILABLE_LINE,
     GOODBYE_LINE,
     IDLE_FAREWELL_LINE,
     IDLE_REENGAGE_LINE,
-    WHISPER_PREFIX,
-    callback_scheduled_line,
+    MAX_LENGTH_FAREWELL_LINE,
+    MAX_LENGTH_WARNING_LINE,
+    TOOL_FILLER_LINES,
 )
-from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.messages import MessageInput
+from src.handlers.call_helpers.pcm_audio import lin2ulaw
 from src.handlers.call_helpers.readback import READBACK_REQUIRED_MESSAGE
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
 from src.handlers.call_helpers.response_output import (
@@ -49,9 +64,11 @@ from src.handlers.call_helpers.tool_classification import ToolClassification
 from src.handlers.call_helpers.tool_dispatch import FILE_SEARCH_TOOL_NAME
 from src.handlers.call_helpers.tools import CallToolsExecutor
 from src.handlers.web_call import WebCallHandler, WebCallState
+from src.infrastructure.speechkit import synthesize_injected_line
 from src.integrations.base import IntegrationOutcome
 from src.models.call import Call
 from src.schemas.call import TeammateRef
+from src.services.knowledge_backends import VectorStoreBackend
 
 
 @pytest.fixture(autouse=True)
@@ -184,6 +201,17 @@ class ParityLeg:
             )
         return self.h.telephony.send_audio.await_count > 0
 
+    def audio_bytes(self) -> bytes:
+        if self.name == "web":
+            payloads = [
+                call.args[0]["audio"]
+                for call in self.h.send_to_browser.await_args_list
+                if call.args[0].get("type") == "audio"
+            ]
+        else:
+            payloads = [call.args[1] for call in self.h.telephony.send_audio.await_args_list]
+        return b"".join(base64.b64decode(payload) for payload in payloads)
+
     def recovery_fired(self) -> bool:
         return any(
             orjson.loads(c.args[0]).get("type") == "response.create" for c in self.h.provider_ws.send.await_args_list
@@ -191,7 +219,9 @@ class ParityLeg:
 
     def kb_recovery_fired(self) -> bool:
         return any(
-            orjson.loads(c.args[0]).get("response", {}).get("instructions") == KB_DEAD_TURN_RECOVERY_INSTRUCTIONS
+            (orjson.loads(c.args[0]).get("response", {}).get("instructions") or "").startswith(
+                KB_DEAD_TURN_RECOVERY_INSTRUCTIONS
+            )
             for c in self.h.provider_ws.send.await_args_list
         )
 
@@ -203,6 +233,9 @@ class ParityLeg:
 
     async def farewell(self) -> None:
         await self.h._cp_speak_farewell()
+
+    async def max_length_farewell(self) -> None:
+        await self.h._cp_speak_max_length_farewell()
 
     async def stream_provider_audio(self, seconds: float) -> None:
         frames = int(seconds / 0.020)
@@ -381,7 +414,9 @@ def _web_leg() -> ParityLeg:
     h._routed_this_utterance = False
     h._cp_remedy_attempted = False
     h.assistant_config = SimpleNamespace(
+        forward_phone_number=None,
         teammates=[],
+        specialty=None,
         workspace_id=None,
         name="Parity",
         description=None,
@@ -417,7 +452,9 @@ def _telephony_leg() -> ParityLeg:
         called_number="+70000000001",
     )
     h.assistant_config = SimpleNamespace(
+        forward_phone_number=None,
         teammates=[],
+        specialty=None,
         name="Parity",
         description=None,
         voice=YandexVoiceEnum.MARINA,
@@ -464,6 +501,73 @@ async def test_parity_idle_checkin_then_farewell(make_leg):
     assert leg.assistant_lines() == [IDLE_REENGAGE_LINE, IDLE_FAREWELL_LINE]
     assert leg.audio_emitted() is True  # the real _cp_play_pcm ran on this leg
     assert leg.nudge_in_flight is False  # echo guard cleared after each injected clip
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize(
+    "wordless",
+    ["\u200b", "\n\u200b", "\ufeff", "   ", "\u2060", "—", "..."],
+    ids=["zwsp", "newline_zwsp", "bom", "spaces", "word_joiner", "dash", "ellipsis"],
+)
+async def test_parity_a_line_with_nothing_to_say_is_never_synthesized(make_leg, wordless):
+    leg = make_leg()
+
+    spoken = await leg.h._cp_play_reengagement(wordless)
+
+    assert spoken is False
+    assert leg.assistant_lines() == []
+    assert leg.audio_emitted() is False
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_the_caller_is_warned_before_the_call_length_cap_cuts_in(make_leg):
+    leg = make_leg()
+
+    await leg.h._cp_speak_max_length_warning()
+
+    assert leg.assistant_lines() == [MAX_LENGTH_WARNING_LINE]
+    assert leg.audio_emitted() is True
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_the_length_heads_up_waits_for_a_free_floor_then_speaks_once(make_leg):
+    leg = make_leg()
+    leg.set_caller_speaking(True)
+    ticks = []
+
+    async def _wait(seconds):
+        ticks.append(seconds)
+        if len(ticks) == 2:
+            leg.set_caller_speaking(False)
+        await asyncio.sleep(0)
+
+    leg.h.clock.wait = _wait
+    leg.h.clock.now = lambda: 0.0
+
+    await leg.h._cp_wait_out_the_call_length_cap(MAX_LENGTH_WARNING_LEAD + 10)
+
+    assert leg.assistant_lines() == [MAX_LENGTH_WARNING_LINE]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_the_length_heads_up_never_talks_over_a_speaking_caller(make_leg):
+    leg = make_leg()
+    leg.set_caller_speaking(True)
+
+    await leg.h._cp_speak_max_length_warning()
+
+    assert leg.assistant_lines() == []
+    assert leg.audio_emitted() is False
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_the_call_length_cap_is_spoken_before_the_line_is_cut(make_leg):
+    leg = make_leg()
+
+    await leg.max_length_farewell()
+
+    assert leg.assistant_lines() == [MAX_LENGTH_FAREWELL_LINE]
+    assert leg.audio_emitted() is True
 
 
 # 2. echo guard: the assistant's own injected audio echoing back must change NOTHING
@@ -590,6 +694,19 @@ async def test_parity_the_speaking_latch_clears_when_the_caller_stops(make_leg):
     assert leg.caller_speaking is False
 
 
+def _skip_the_grace(leg, then=None):
+    started = leg.h.clock.now()
+    past = started + TIMEOUTS.ACTION_GRACE + MANUAL_PROVISIONAL_WAIT_MS / 1000 + 1
+
+    async def _wait(_seconds):
+        if then is not None:
+            then()
+        leg.h.clock.now = lambda: past
+        await asyncio.sleep(0)
+
+    leg.h.clock.wait = _wait
+
+
 # 4. a clear goodbye ENDS the call: one clean spoken goodbye, then hangup — identical on both legs
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_clear_goodbye_ends_the_call(make_leg):
@@ -606,11 +723,24 @@ async def test_parity_clear_goodbye_ends_the_call(make_leg):
 async def test_parity_goodbye_not_repeated_when_model_already_said_it(make_leg):
     leg = make_leg()
     leg.h.state.last_response_heard = True  # the model already spoke a clean goodbye the caller heard
+    _skip_the_grace(leg)
 
     await leg.apply_end()
 
     assert leg.ended() is True
     assert leg.assistant_lines() == []  # no second injected goodbye → no double
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_an_afterthought_after_the_models_own_goodbye_cancels_the_hangup(make_leg):
+    leg = make_leg()
+    leg.h.state.last_response_heard = True
+    _skip_the_grace(leg, then=lambda: setattr(leg.h, "_cp_caller_turns", leg.h._cp_caller_turns + 1))
+
+    await leg.apply_end()
+
+    assert leg.ended() is False  # «ой, стойте, ещё вопрос» after the model's own goodbye must not be hung up on
+    assert leg.assistant_lines() == []
 
 
 # 5. the extracted response.done control tail resolves a pending decision and applies it — identical on both legs
@@ -653,6 +783,60 @@ async def test_parity_no_phantom_line_when_synth_fails(make_leg, monkeypatch):
 
     assert leg.assistant_lines() == []  # nothing spoken → nothing recorded
     assert leg.audio_emitted() is False
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("failures", [0, 1, 2])
+async def test_parity_partial_synthesis_never_repeats_or_leaks_audio(
+    make_leg,
+    failures,
+    start_synthesizer,
+    monkeypatch,
+):
+    synthesizer = await start_synthesizer(FaultingSynthesizer(1, failures, grpc.StatusCode.UNAVAILABLE))
+    monkeypatch.setattr(control_plane, "synthesize_injected_line", synthesize_injected_line)
+    leg = make_leg()
+
+    await leg.nudge(20, 30)
+
+    expected = b"".join(RETRY_AUDIO_CHUNKS) if failures < 2 else b""
+    assert leg.audio_bytes() == (lin2ulaw(expected) if leg.name == "telephony" else expected)
+    assert leg.assistant_lines() == ([IDLE_REENGAGE_LINE] if failures < 2 else [])
+    assert len(synthesizer.requests) == min(failures + 1, 2)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("answer", ["\n\u200b", "…", "0", "Приём стоит 2300 рублей."])
+async def test_parity_an_invisible_kb_answer_uses_audible_fallback(
+    make_leg,
+    answer,
+    kb_answer_server,
+    start_synthesizer,
+    monkeypatch,
+):
+    synthesizer = await start_synthesizer(FaultingSynthesizer(0, 0, grpc.StatusCode.UNAVAILABLE))
+    requests = kb_answer_server([answer])
+    backend = VectorStoreBackend()
+    monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: backend)
+    monkeypatch.setattr(control_plane, "synthesize_injected_line", synthesize_injected_line)
+    monkeypatch.setattr(control_plane.CostService, "record_cost", AsyncMock())
+    monkeypatch.setattr(control_plane.CostService, "record_chat_completion", AsyncMock())
+    leg = make_leg()
+    leg.h.assistant_config.specialty = "Запись на приём"
+    dispatcher = leg.h.dispatcher if leg.name == "web" else leg.h.tools_executor.dispatcher
+    dispatcher.vector_store_id = "vs-1"
+    leg.h.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content="Сколько стоит приём?"))
+    fallback = "Точно не подскажу. Могу помочь с чем-то ещё?"
+
+    assert await leg.h._cp_replace_suppressed_denial(fallback)
+
+    expected = fallback if answer in {"\n\u200b", "…"} else answer
+    assert len(requests) == 1
+    assert sorted(request.text for request in synthesizer.requests) == sorted([TOOL_FILLER_LINES[0], expected])
+    assert leg.assistant_lines() == [TOOL_FILLER_LINES[0], expected]
+    expected_audio = b"".join(RETRY_AUDIO_CHUNKS) * 2
+    assert leg.audio_bytes() == (lin2ulaw(expected_audio) if leg.name == "telephony" else expected_audio)
+    assert not leg.recovery_fired()
 
 
 # 7. mid-END (drain/hangup), a concurrent silence-timeout farewell must NOT double-goodbye — both legs
@@ -744,7 +928,7 @@ def _attach_callback(leg: ParityLeg, create_ok: bool = True) -> ParityLeg:
 
 
 def _committed_actions(leg: ParityLeg) -> set[SideActionEnum]:
-    return {action for action, _ in leg.h._completed_side_actions}
+    return set(leg.h._completed_side_actions)
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -882,6 +1066,56 @@ async def test_parity_schedule_callback_past_time_is_rejected(monkeypatch, make_
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_schedule_callback_without_a_live_request_books_and_says_nothing(monkeypatch, make_leg):
+    _stub_callback_extract(monkeypatch, ExtractedCallback(requested=False))
+    leg = _attach_callback(make_leg())
+
+    ok = await leg.h._cp_schedule_callback()
+
+    assert ok is False
+    leg.h._cp_create_callback.assert_not_awaited()
+    assert leg.assistant_lines() == []
+    assert SideActionEnum.SCHEDULE_CALLBACK not in _committed_actions(leg)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_an_extraction_inside_the_dead_air_budget_skips_the_filler(monkeypatch, make_leg):
+    _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso="2099-01-02T15:00:00"))
+    leg = _attach_callback(make_leg())
+
+    ok = await leg.h._cp_schedule_callback()
+
+    lines = leg.assistant_lines()
+    assert ok is True and CALLBACK_FILLER_LINE not in lines
+    assert lines[0].startswith(CALLBACK_CONFIRM_PREFIX)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_an_extraction_past_the_dead_air_budget_gets_the_filler_first(monkeypatch, make_leg):
+    released = asyncio.Event()
+
+    async def slow_extract(*_args, **_kwargs):
+        await released.wait()
+        return SimpleNamespace(output=ExtractedCallback(datetime_iso="2099-01-02T15:00:00"), usage=None)
+
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.callback_extract_agent.run", slow_extract)
+    leg = _attach_callback(make_leg())
+    leg.h.clock = DrivenClock()
+
+    scheduling = asyncio.create_task(leg.h._cp_schedule_callback())
+    for _ in range(50):
+        await asyncio.sleep(0)
+        if CALLBACK_FILLER_LINE in leg.assistant_lines():
+            break
+    released.set()
+    ok = await scheduling
+
+    lines = leg.assistant_lines()
+    assert ok is True and lines[0] == CALLBACK_FILLER_LINE
+    assert lines[1].startswith(CALLBACK_CONFIRM_PREFIX)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_schedule_callback_creation_failure_is_not_confirmed(monkeypatch, make_leg):
     _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso="2099-01-02T15:00:00"))
     leg = _attach_callback(make_leg(), create_ok=False)  # the per-leg create failed
@@ -922,10 +1156,17 @@ async def test_parity_schedule_callback_correction_reschedules(monkeypatch, make
 
     await leg.h._cp_schedule_callback()  # first confirmed time
     leg.h._cp_caller_turns += 1  # the correction arrives as a NEW caller turn
-    ok = await leg.h._cp_schedule_callback()  # caller CORRECTED the time → re-create, not drop
+    ok = await leg.h._cp_schedule_callback()
 
     assert ok is True
-    assert leg.h._cp_create_callback.await_count == 2  # the corrected time was actually scheduled
+    first, second = leg.h._cp_create_callback.await_args_list
+    assert first.args[3] is False
+    assert second.args[3] is True
+    confirms = [line for line in leg.assistant_lines() if line.startswith(CALLBACK_CONFIRM_PREFIX)]
+    moves = [line for line in leg.assistant_lines() if line.startswith(CALLBACK_MOVED_PREFIX)]
+    assert len(confirms) == 1
+    assert len(moves) == 1
+    assert "17:00" in moves[0]
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -1614,20 +1855,20 @@ def test_the_caller_hears_the_time_back_so_a_mishearing_is_catchable(
     now = datetime(2026, 8, 21, 10, 0, tzinfo=ZoneInfo("Europe/Moscow"))
     when = (now + timedelta(days=days_ahead)).replace(hour=hour, minute=minute)
 
-    assert callback_scheduled_line(when, now, False) == expected
+    assert callback_scheduled_line(when, now, False, False) == expected
 
 
 def test_an_asap_callback_on_a_dictated_number_says_both():
     now = datetime(2026, 8, 21, 10, 0, tzinfo=ZoneInfo("Europe/Moscow"))
 
-    said = callback_scheduled_line(now + timedelta(minutes=5), now, True)
+    said = callback_scheduled_line(now + timedelta(minutes=5), now, True, False)
 
     assert said == "Готово, перезвоним на продиктованный номер в ближайшие минуты."
 
 
 def test_the_confirmation_never_hides_the_time_behind_a_vague_phrase():
     now = datetime(2026, 8, 21, 10, 0, tzinfo=ZoneInfo("Europe/Moscow"))
-    said = callback_scheduled_line(now + timedelta(days=2, hours=5), now, False)
+    said = callback_scheduled_line(now + timedelta(days=2, hours=5), now, False, False)
 
     assert "назначенное время" not in said  # the caller must be able to catch a misparsed «завтра в три»
     assert "15:00" in said
@@ -1723,3 +1964,73 @@ async def test_parity_an_unread_back_write_whispers_the_values_to_speak(make_leg
     assert injected[0].startswith(WHISPER_PREFIX)
     assert "+79991234567" in injected[0]
     assert "yclients_book_appointment" in injected[0]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_sustained_classifier_outage_is_recorded_not_silent(make_leg, monkeypatch):
+    leg = make_leg()
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.decide_action",
+        AsyncMock(return_value=ControlOutcome(ControlAction.STAY, None, None, failed=True)),
+    )
+
+    for _ in range(CONTROL_OUTAGE_THRESHOLD):
+        await leg.h._run_control([], False)
+
+    assert leg.h._cp_compensations[CompensationEnum.CONTROL_PLANE_OUTAGE.value] == 1
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_one_classifier_hiccup_is_forgiven_after_a_good_decision(make_leg, monkeypatch):
+    leg = make_leg()
+    outcomes = [
+        ControlOutcome(ControlAction.STAY, None, None, failed=True),
+        ControlOutcome(ControlAction.STAY, None, None),
+        ControlOutcome(ControlAction.STAY, None, None, failed=True),
+        ControlOutcome(ControlAction.STAY, None, None, failed=True),
+    ]
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.decide_action", AsyncMock(side_effect=outcomes))
+
+    for _ in outcomes:
+        await leg.h._run_control([], False)
+
+    assert CompensationEnum.CONTROL_PLANE_OUTAGE.value not in (leg.h._cp_compensations or {})
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_cancelled_callback_drops_the_row_and_is_confirmed_as_cancelled(monkeypatch, make_leg):
+    _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso="2099-01-02T15:00:00"))
+    leg = _attach_callback(make_leg())
+    leg.h._cp_drop_callback = AsyncMock(return_value=True)
+    await leg.h._cp_schedule_callback()
+
+    cancelled = await leg.h._cp_cancel_callback()
+
+    assert cancelled is True
+    leg.h._cp_drop_callback.assert_awaited_once()
+    assert leg.assistant_lines()[-1] == CALLBACK_CANCELLED_LINE
+    assert SideActionEnum.SCHEDULE_CALLBACK not in leg.h._completed_side_actions
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_cancelling_a_callback_that_was_never_booked_confirms_nothing(make_leg):
+    leg = _attach_callback(make_leg())
+    leg.h._cp_drop_callback = AsyncMock(return_value=True)
+
+    cancelled = await leg.h._cp_cancel_callback()
+
+    assert cancelled is False
+    leg.h._cp_drop_callback.assert_not_awaited()
+    assert leg.assistant_lines() == []
+
+
+def test_a_moved_callback_is_confirmed_as_moved_not_as_a_fresh_booking():
+    now = datetime(2026, 8, 21, 12, 0, tzinfo=ZoneInfo("Europe/Moscow"))
+    when = now + timedelta(hours=5)
+
+    booked = callback_scheduled_line(when, now, False, False)
+    moved = callback_scheduled_line(when, now, False, True)
+
+    assert booked.startswith(CALLBACK_CONFIRM_PREFIX)
+    assert moved.startswith(CALLBACK_MOVED_PREFIX)
+    assert booked.removeprefix(CALLBACK_CONFIRM_PREFIX) == moved.removeprefix(CALLBACK_MOVED_PREFIX)

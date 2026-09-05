@@ -3,7 +3,7 @@ import asyncio
 import pytest
 from tests.e2e.seed import SPECIALIST_NAME
 
-from src.handlers.call_helpers.control_plane import IDLE_REENGAGE_LINE
+from src.handlers.call_helpers.lines import IDLE_REENGAGE_LINE
 
 pytestmark = [pytest.mark.e2e, pytest.mark.handoff]
 

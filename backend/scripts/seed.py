@@ -127,7 +127,6 @@ def _build_role_based_assistant(
     language: LanguageEnum = LanguageEnum.RU,
     voice: str | None = None,
 ) -> dict:
-    """Build an assistant config from a role, using role defaults."""
     config = ROLE_CONFIGS[role]
     return {
         "name": name,
@@ -597,7 +596,6 @@ TURN_GAP_SECONDS = 1.4
 
 
 def _scenario_timeline(turns: list[dict]) -> tuple[list[int], int]:
-    """Audio offsets per turn + total duration derived from the transcript itself."""
     offsets, t = [], 2.0  # гудок и приветствие
     for turn in turns:
         offsets.append(int(t * 1000))
@@ -619,7 +617,6 @@ _LOOPED_AUDIO_CACHE: dict[int, tuple[bytes, list, float]] = {}
 
 
 def _looped_audio(duration_seconds: int) -> tuple[bytes, list, float] | None:
-    """Loop the sample mp3 to the call's actual duration so player time matches call stats."""
     if not TEST_AUDIO_DATA:
         return None
     if duration_seconds in _LOOPED_AUDIO_CACHE:
@@ -691,10 +688,6 @@ async def _mark_email_verified(session, user: User) -> None:
 
 
 async def ensure_demo_user(session) -> tuple[User, UUID]:
-    """Get or create the demo user through the real signup service.
-
-    Returns (user, workspace_id) — workspace_id comes from the demo user's only membership.
-    """
     result = await session.execute(select(User).where(User.email == "demo@alloya.ru"))
     demo_user = result.scalar_one_or_none()
 
@@ -714,7 +707,6 @@ async def ensure_demo_user(session) -> tuple[User, UUID]:
 
 
 async def seed_assistants(session, workspace_id: str):
-    """Create assistant records for the demo workspace."""
     result = await session.execute(select(Assistant).where(Assistant.workspace_id == workspace_id))
     existing_assistants = list(result.scalars().all())
 
@@ -827,7 +819,6 @@ async def seed_assistants(session, workspace_id: str):
 
 
 def build_assistant_config(assistant: Assistant) -> dict:
-    """Build assistant config snapshot for call records."""
     config = AssistantConfig(
         workspace_id=assistant.workspace_id,
         name=assistant.name,
@@ -854,7 +845,6 @@ async def seed_calls(
     workspace_id: str,
     assistants: list[Assistant],
 ):
-    """Create call records with messages and recordings."""
     result = await session.execute(select(Call).where(Call.workspace_id == workspace_id))
     existing_calls = list(result.scalars().all())
 
@@ -1059,7 +1049,6 @@ async def seed_calls(
 
 
 async def seed_phone_numbers(session, workspace_id: str, assistants: list[Assistant]):
-    """Create default phone number record for the workspace."""
     # Check if phone number already exists.
     result = await session.execute(select(PhoneNumber).where(PhoneNumber.workspace_id == workspace_id))
     existing_phones = list(result.scalars().all())
@@ -1224,7 +1213,6 @@ def knowledge_documents() -> list[tuple[str, str, bytes]]:
 
 
 async def seed_knowledge_documents(session, workspace_id: str) -> None:
-    """Display-only workspace documents: storage + READY rows, never in the vector backend, never attached."""
     result = await session.execute(
         select(KnowledgeDocument.original_filename).where(KnowledgeDocument.workspace_id == workspace_id)
     )
@@ -1259,13 +1247,6 @@ async def seed_knowledge_documents(session, workspace_id: str) -> None:
 
 
 async def seed_campaigns(session, workspace_id: str, assistants: list[Assistant], demo_user_id: UUID):
-    """Create demo campaigns spanning RUNNING, COMPLETED, SCHEDULED, DRAFT.
-
-    The mix is intentional — the campaigns list page reads better when
-    the status badges aren't all the same color. Realistic Russian
-    campaign names + descriptions so the screenshot doesn't betray
-    "demo data" at first glance.
-    """
     result = await session.execute(select(Campaign).where(Campaign.workspace_id == workspace_id))
     if list(result.scalars().all()):
         print("\nCampaigns already exist, skipping creation")
@@ -1364,7 +1345,6 @@ async def seed_campaigns(session, workspace_id: str, assistants: list[Assistant]
 
 
 async def seed_billing_data(session, workspace_id: str) -> None:
-    """Upgrade the demo trial sub to ACTIVE Tree + seed payment methods + history."""
     existing_result = await session.execute(select(Subscription).where(Subscription.workspace_id == workspace_id))
     existing_sub = existing_result.scalar_one_or_none()
     if existing_sub and existing_sub.status == SubscriptionStatusEnum.ACTIVE:
@@ -1454,7 +1434,6 @@ async def seed_billing_data(session, workspace_id: str) -> None:
 
 
 def _pick_team_members(assistants: list[Assistant]) -> list[Assistant]:
-    """Pick up to 3 distinct assistants for a demo team, preferring a support → sales → qualification roster."""
     preferred = [AgentRoleEnum.SUPPORT_AGENT, AgentRoleEnum.SALES_AGENT, AgentRoleEnum.QUALIFICATION_AGENT]
     members: list[Assistant] = []
     used: set = set()
@@ -1473,7 +1452,6 @@ def _pick_team_members(assistants: list[Assistant]) -> list[Assistant]:
 
 
 async def seed_team(session, workspace_id: str, assistants: list[Assistant]) -> tuple[Team | None, list[Assistant]]:
-    """Create one demo team (1:N membership via Assistant.team_id), idempotent."""
     existing = (await session.execute(select(Team).where(Team.workspace_id == workspace_id))).scalars().first()
     if existing:
         members = [a for a in assistants if a.team_id == existing.id]
@@ -1501,7 +1479,6 @@ async def seed_team(session, workspace_id: str, assistants: list[Assistant]) -> 
 
 
 async def seed_extra_teams(session, workspace_id: str, assistants: list[Assistant]) -> None:
-    """Two more teams from still-unassigned assistants so /teams shows real depth (matches the platform shot)."""
     teams = list((await session.execute(select(Team).where(Team.workspace_id == workspace_id))).scalars())
     if len(teams) >= 3:
         print("Extra teams already exist, skipping")
@@ -1527,7 +1504,6 @@ async def seed_extra_teams(session, workspace_id: str, assistants: list[Assistan
 
 
 async def seed_team_call(session, workspace_id: str, team: Team | None, members: list[Assistant]) -> None:
-    """Create one completed team-handoff call so the call-detail config timeline is demoable, idempotent."""
     if team is None or len(members) < 2:
         return
     if (await session.execute(select(Call).where(Call.team_id == team.id))).scalars().first():
@@ -1595,7 +1571,6 @@ async def seed_team_call(session, workspace_id: str, team: Team | None, members:
 
 
 async def seed_database() -> None:
-    """Main seeding orchestration function."""
     try:
         await init_storage()
 

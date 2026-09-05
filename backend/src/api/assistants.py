@@ -12,6 +12,8 @@ from src.schemas.assistant import (
     AssistantConfigurationError,
     AssistantCreate,
     AssistantGuidelineListResponse,
+    AssistantGuidelineResponse,
+    AssistantGuidelineStatusUpdate,
     AssistantLeaderboardResponse,
     AssistantListResponse,
     AssistantResponse,
@@ -136,12 +138,46 @@ async def list_assistant_guidelines(
     )
     counts = await assistant_service.count_guidelines_by_status(assistant_id, ws.workspace_id)
     return AssistantGuidelineListResponse(
-        items=guidelines,
+        items=[
+            AssistantGuidelineResponse(
+                id=guideline.id,
+                guideline=guideline.guideline,
+                reason=guideline.reason,
+                excerpt_turns=guideline.excerpt_turns,
+                status=guideline.status,
+                source_call_id=guideline.source_call_id,
+                created_at=guideline.created_at,
+                updated_at=guideline.updated_at,
+            )
+            for guideline in guidelines
+        ],
         total=total,
         page=page,
         page_size=page_size,
         counts=counts,
     )
+
+
+@router.patch("/{assistant_id}/guidelines/{guideline_id}")
+async def update_assistant_guideline(
+    assistant_id: UUID,
+    guideline_id: UUID,
+    data: AssistantGuidelineStatusUpdate,
+    ws: WorkspaceMember,
+    assistant_service: AssistantSvc,
+) -> AssistantGuidelineResponse:
+    """Отменяет правило самообучения или возвращает его в работу; инструкции ассистента пересобираются сразу."""
+    if not await assistant_service.exists_in_workspace(assistant_id, ws.workspace_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ассистент не найден")
+    guideline = await assistant_service.set_guideline_status(
+        assistant_id,
+        guideline_id,
+        ws.workspace_id,
+        data.status,
+    )
+    if guideline is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Правило не найдено")
+    return guideline
 
 
 @router.patch("/{assistant_id}")

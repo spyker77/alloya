@@ -45,10 +45,12 @@ from src.services.dial import (
     BillingNotAllowed,
     ClientReferenceConflict,
     DestinationBlocked,
+    DoNotCall,
     NoPhoneNumber,
     enqueue_call_or_discard,
     place_outbound_call,
 )
+from src.services.do_not_call import DO_NOT_CALL_DETAIL
 from src.services.live import publish_whisper
 
 logger = logging.getLogger(__name__)
@@ -143,6 +145,8 @@ async def queue_dial_request(dial_request: DialRequest, ws: VerifiedMember, db: 
             else "Звонки на этот номер не поддерживаются"
         )
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail) from e
+    except DoNotCall as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=DO_NOT_CALL_DETAIL) from e
     except AssistantNotFound as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"Ассистент {dial_request.assistant_id} не найден"

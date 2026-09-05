@@ -7,6 +7,7 @@ SCAN_ROOT = "src"
 SKIP_DIRS = frozenset({"__pycache__"})
 MIN_EXPECTED_LINES = 15
 SPOKEN_SUFFIXES = ("_LINE", "_LINES", "_CONFIRM_PREFIX")
+SPOKEN_MODULES = ("handlers/call_helpers/lines.py", "handlers/call_helpers/cues.py")
 
 BANNED = (
     ("за обращение", "госуслуги register — a salon says «спасибо за звонок»"),
@@ -23,14 +24,15 @@ BANNED = (
 )
 
 
-def spoken_constants(tree: ast.Module) -> list[tuple[str, int, str]]:
+def spoken_constants(tree: ast.Module, every_constant: bool) -> list[tuple[str, int, str]]:
     return [
         (node.targets[0].id, node.lineno, text)
         for node in tree.body
         if isinstance(node, ast.Assign)
         and len(node.targets) == 1
         and isinstance(node.targets[0], ast.Name)
-        and node.targets[0].id.endswith(SPOKEN_SUFFIXES)
+        and node.targets[0].id.isupper()
+        and (every_constant or node.targets[0].id.endswith(SPOKEN_SUFFIXES))
         for text in literal_strings(node.value)
     ]
 
@@ -98,7 +100,7 @@ def violations_in(path: pathlib.Path, root: pathlib.Path) -> tuple[list[str], in
     except SyntaxError as exc:
         return [f"{path.relative_to(root)}: cannot parse — {exc}"], 0
     found: list[str] = []
-    constants = spoken_constants(tree)
+    constants = spoken_constants(tree, str(path).endswith(SPOKEN_MODULES))
     for name, lineno, text in constants:
         lowered = text.lower()
         for word, why in BANNED:

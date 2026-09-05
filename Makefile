@@ -3,8 +3,10 @@ lint_cmd = uv run --project backend ruff check backend --config backend/pyprojec
 lang_cmd = uv run --project backend python backend/scripts/detect_english_model_strings.py
 stale_cmd = uv run --project backend python backend/scripts/detect_stale_harness_calls.py
 tail_cmd = uv run --project backend python backend/scripts/detect_unreachable_module_tail.py
+matrix_cmd = uv run --project backend python backend/scripts/check_behaviour_matrix.py
 voice_cmd = uv run --project backend python backend/scripts/detect_caller_facing_jargon.py
 error_copy_cmd = uv run --project backend python backend/scripts/detect_http_error_copy.py
+docstring_cmd = uv run --project backend python backend/scripts/detect_private_docstrings.py
 shell_cmd = bash -n deploy/livekit/*.sh
 dc       = docker compose
 
@@ -21,7 +23,7 @@ e2e_log      = $${TMPDIR:-/tmp}/alloya-e2e-$$$$.log
 # use `make e2e-matrix` for cross-cutting telephony/media changes or a release whose delta warrants it.
 E2E_MATRIX_SUITES = e2e-telephony e2e-medialoss e2e-handoff e2e-transfer e2e-escalate e2e-reroute \
                     e2e-write e2e-stall e2e-barge e2e-webstall e2e-webbarge e2e-kbrace e2e-acksilent e2e-playback \
-                    e2e-chain e2e-live e2e-recording e2e-manualturn e2e-manualhandoff
+                    e2e-chain e2e-live e2e-recording e2e-manualturn e2e-manualhandoff e2e-echo e2e-echotalk e2e-backchannel e2e-replyecho e2e-replyecho-noaec
 # Suites held out of the matrix: they bill real vendor spend.
 E2E_SPEND_SUITES = e2e-kb-grounding e2e-concurrency
 
@@ -67,6 +69,8 @@ backend-lint:  ## Ruff format check + lint check + model-facing language check
 	$(tail_cmd)
 	$(voice_cmd)
 	$(error_copy_cmd)
+	$(docstring_cmd)
+	$(matrix_cmd)
 	$(shell_cmd)
 
 backend-fix:  ## Ruff format + lint --fix
@@ -79,6 +83,10 @@ backend-test:  ## Full backend test suite (compose stack)
 	if grep -q 'PYTEST_EXIT=0' $(test_log); then status=0; else \
 		status=1; grep -q 'PYTEST_EXIT=' $(test_log) || echo 'FAILED: pytest reported no verdict — the suite never ran'; fi; \
 	exit $$status
+
+caller-actors:  ## Synthesize caller-side rig fixtures with the Gemini TTS caller actor (director's notes in backend/tests/manual/synthesize_caller_actor.py); needs GOOGLE_API_KEY. Use ONLY=id to pick one.
+	uv run --project backend --with google-genai python backend/tests/manual/synthesize_caller_actor.py $(if $(ONLY),--only $(ONLY),)
+
 
 backend-purge-test:  ## Tear down test stack + remove its images
 	$(dc) -f compose.test.yml down -v --rmi all
@@ -205,6 +213,28 @@ e2e-chain:  ## Tool-chain e2e: one caller turn, lookup -> our follow-up turn -> 
 e2e-manualturn:  ## Manual-turn e2e: real caller audio into the room -> bridge APM -> our endpointer -> commit -> answer.
 	FAKE_YANDEX_SCRIPT=orders E2E_VAD_ENGINE=manual \
 	E2E_SELECT="e2e and manualturn" $(e2e-run)
+
+e2e-echo:  ## Carrier-echo e2e: the caller's line mirrors our check-in back at 6 dB loss and the provider hears our own words; the clip must play through and we must never answer ourselves.
+	FAKE_YANDEX_SCRIPT=echo FAKE_YANDEX_AUDIO=speech FAKE_YANDEX_AUDIO_MS=1500 FAKE_SPEECHKIT_CHUNKS=300 FAKE_SPEECHKIT_AUDIO=speech E2E_VAD_ENGINE=manual \
+	E2E_SELECT="e2e and echo" $(e2e-run)
+
+e2e-echotalk:  ## Carrier talk-over e2e: a caller speaks over our check-in on the echoing line; what they said must still be committed and answered.
+	FAKE_YANDEX_SCRIPT=orders FAKE_YANDEX_AUDIO=speech FAKE_YANDEX_AUDIO_MS=1500 FAKE_SPEECHKIT_CHUNKS=300 FAKE_SPEECHKIT_AUDIO=speech E2E_VAD_ENGINE=manual \
+	E2E_SELECT="e2e and echotalk" $(e2e-run)
+
+e2e-backchannel:  ## Backchannel e2e: a caller hesitates through a 21 s request on the carrier leg; one short «угу» must land at the first unfinished pause after the floor without splitting the turn or delaying the answer.
+	FAKE_YANDEX_SCRIPT=orders FAKE_YANDEX_AUDIO=speech FAKE_YANDEX_AUDIO_MS=1500 FAKE_SPEECHKIT_CHUNKS=20 FAKE_SPEECHKIT_AUDIO=speech E2E_VAD_ENGINE=manual E2E_BACKCHANNELS=true \
+	E2E_SELECT="e2e and backchannel" $(e2e-run)
+
+e2e-replyecho:  ## Reply-echo e2e: the fake model voices its replies on the echoing carrier leg; a silent caller must yield no caller turn and one utterance exactly one — the assistant never answers its own echo.
+	FAKE_YANDEX_SCRIPT=orders FAKE_YANDEX_AUDIO=speech FAKE_YANDEX_AUDIO_MS=1500 E2E_VAD_ENGINE=manual \
+	E2E_SELECT="e2e and replyecho" $(e2e-run)
+
+e2e-replyecho-noaec:  ## Reply-echo e2e with the bridge canceller OFF: proves the engine alone never answers our own echo (onsets inside our playout are provisional, confirmed only by a transcript that is not our words).
+	FAKE_YANDEX_SCRIPT=orders FAKE_YANDEX_AUDIO=speech FAKE_YANDEX_AUDIO_MS=1500 E2E_VAD_ENGINE=manual E2E_ECHO_CANCELLATION=false \
+	E2E_SELECT="e2e and replyecho" $(e2e-run)
+
+
 
 e2e-manualhandoff:  ## Manual-turn routing e2e: real caller audio -> our endpointer -> classifier ROUTE -> specialist.
 	FAKE_YANDEX_SCRIPT=1 FAKE_CLASSIFIER_ACTION=route E2E_VAD_ENGINE=manual \

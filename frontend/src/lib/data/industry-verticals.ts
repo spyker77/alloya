@@ -42,16 +42,16 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 		comparisonCount: 3,
 		sourceLinks: [
 			{
-				name: 'Росстат — Бытовые услуги 2024',
-				url: 'https://rosstat.gov.ru/statistics/price'
+				name: 'Callibri — «Как обрабатывают лиды на B2C рынке» (12.09.2025)',
+				url: 'https://callibri.ru/blog/issledovanie-klientskih-obrashchenij-rynka-uslug-b2c-2025'
 			},
 			{
-				name: 'BusinesStat — Рынок салонов красоты 2025',
-				url: 'https://businesstat.ru/russia/services/beauty_salons/'
+				name: '«Коммерсантъ» по данным Росстата — «Красоте урезали бюджет» (27.02.2026)',
+				url: 'https://www.kommersant.ru/doc/8476333'
 			},
 			{
-				name: 'Контур.Фокус — Аналитика бизнеса 2024',
-				url: 'https://focus.kontur.ru/site/stats'
+				name: 'BusinesStat на РБК Магазин исследований — парикмахерские и салоны красоты (01.09.2025)',
+				url: 'https://marketing.rbc.ru/articles/16029/'
 			}
 		],
 		lossCalc: {
@@ -71,16 +71,12 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 		comparisonCount: 3,
 		sourceLinks: [
 			{
-				name: 'Callibri — Аналитика медицинских клиник 2024',
-				url: 'https://callibri.ru/blog/analitika-klinik'
+				name: 'Callibri — «Как обрабатывают лиды на рынке медицины» (18.09.2025)',
+				url: 'https://callibri.ru/blog/issledovanie-klientskih-obrashchenij-rynka-mediciny-2025'
 			},
 			{
-				name: 'НРА / Росстат — Рынок платных медуслуг 2024',
-				url: 'https://rosstat.gov.ru/statistics/health'
-			},
-			{
-				name: 'Минздрав РФ — Кадровый дефицит 2025',
-				url: 'https://minzdrav.gov.ru/'
+				name: 'OneLink для Callibri — «Как клиники работают с заявками» (02.07.2026)',
+				url: 'https://callibri.ru/blog/kak-kliniki-rabotayut-s-zayavkami'
 			}
 		],
 		lossCalc: {
@@ -100,16 +96,8 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 		comparisonCount: 3,
 		sourceLinks: [
 			{
-				name: 'Автостат — Продажи новых автомобилей 2025',
-				url: 'https://www.autostat.ru/tags/1/'
-			},
-			{
-				name: 'Ringostat — Аналитика автобизнеса 2024',
-				url: 'https://ringostat.com/blog/'
-			},
-			{
-				name: 'Автостат — Рынок автомобилей с пробегом 2025',
-				url: 'https://www.autostat.ru/tags/19/'
+				name: 'Callibri — «Как обрабатывают лиды на рынке автобизнеса» (16.09.2025)',
+				url: 'https://callibri.ru/blog/issledovanie-klientskih-obrashchenij-rynka-avtobiznesa-2025'
 			}
 		],
 		lossCalc: {
@@ -129,16 +117,16 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 		comparisonCount: 3,
 		sourceLinks: [
 			{
-				name: 'АВТОСТАТ — Реестр СТО 2025',
-				url: 'https://www.autostat.ru/tags/25/'
+				name: 'Callibri — «Как обрабатывают лиды на рынке автобизнеса» (16.09.2025)',
+				url: 'https://callibri.ru/blog/issledovanie-klientskih-obrashchenij-rynka-avtobiznesa-2025'
 			},
 			{
-				name: 'АВТОСТАТ — Рынок автосервиса 2024',
-				url: 'https://www.autostat.ru/infographics/'
+				name: 'АВТОСТАТ — число точек автосервиса (29.12.2025)',
+				url: 'https://www.autostat.ru/infographics/61553/'
 			},
 			{
-				name: 'Avito Работа / Autonews — Спрос на механиков 2025',
-				url: 'https://www.autonews.ru/news/'
+				name: 'АВТОСТАТ — ёмкость рынка автосервиса (12.01.2026)',
+				url: 'https://www.autostat.ru/infographics/61565/'
 			}
 		],
 		lossCalc: {
@@ -158,16 +146,16 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 		comparisonCount: 3,
 		sourceLinks: [
 			{
-				name: 'Росстат — Гостиничный сектор 2025',
-				url: 'https://rosstat.gov.ru/statistics/turizm'
+				name: 'Calltouch — дозваниваемость в индустрии туризма (04.05.2023)',
+				url: 'https://www.calltouch.ru/blog/v-sfere-turizma-do-51-klientov-ne-dozvanivayutsya-do-kompanij-issledovanie-calltouch/'
 			},
 			{
-				name: 'Bnovo / BusinesStat — Рынок гостиничных услуг 2025',
-				url: 'https://bnovo.ru/blog/hotel-market-in-russia-grew-to-242-million-nights/'
+				name: 'Profi.Travel по данным Института Гайдара — каналы бронирования (13.02.2026)',
+				url: 'https://profi.travel/news/64140/details'
 			},
 			{
-				name: 'Коммерсантъ — Прогноз гостиничного рынка 2026',
-				url: 'https://www.kommersant.ru/doc/8379325'
+				name: '«Ведомости» — дефицит кадров у отельеров (05.08.2025)',
+				url: 'https://www.vedomosti.ru/society/news/2025/08/05/1129407-s-defitsitom-kadrov'
 			}
 		],
 		lossCalc: {
@@ -187,16 +175,16 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 		comparisonCount: 3,
 		sourceLinks: [
 			{
-				name: 'Контур.Фокус / РИА Новости — Общепит 2026',
-				url: 'https://ria.ru/economy/'
+				name: 'Data Insight и ФРиО — доставка из ресторанов (03.09.2025)',
+				url: 'https://datainsight.ru/DI_Restaurant_Delivery_2025'
 			},
 			{
-				name: 'Коммерсантъ — Кадровый дефицит в HoReCa 2025',
-				url: 'https://www.kommersant.ru/theme/3295'
+				name: 'РИА Новости по данным «Контур.Фокуса» — число заведений общепита (20.01.2026)',
+				url: 'https://ria.ru/20260120/obschepit-2069036986.html'
 			},
 			{
-				name: 'BusinesStat / TAdviser — Рынок общепита 2025',
-				url: 'https://www.tadviser.ru/index.php/Статья:Общественное_питание_(рынок_России)'
+				name: 'BusinesStat на РБК Магазин исследований — оборот общепита (03.02.2026)',
+				url: 'https://marketing.rbc.ru/articles/16377/'
 			}
 		],
 		lossCalc: {
@@ -216,16 +204,16 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 		comparisonCount: 3,
 		sourceLinks: [
 			{
-				name: 'Smart Ranking — EdTech рынок 2025',
-				url: 'https://smartranking.ru/'
+				name: 'Smart Ranking — «Edtech-рынок вырос в 2025 году на 12%» (04.02.2026)',
+				url: 'https://smartranking.ru/ru/analytics/edtechs/edtech-rynok-vyros-v-2025-godu-na-12/'
 			},
 			{
-				name: 'Коммерсантъ / Smart Ranking — Рост EdTech',
-				url: 'https://www.kommersant.ru/theme/3087'
+				name: '«СенатИнформ» по данным Минобрнауки — сколько людей учатся онлайн (23.06.2025)',
+				url: 'https://senatinform.ru/news/rynok_onlayn_obrazovaniya_vyros_v_10_raz_za_pyat_let/'
 			},
 			{
-				name: 'Forbes / EdTech Club — Онлайн-образование 2024',
-				url: 'https://www.forbes.ru/education'
+				name: 'РБК Тренды по опросу «Нетологии» — намерение учиться (24.11.2025)',
+				url: 'https://trends.rbc.ru/trends/education/692412399a79474b2d95a90f'
 			}
 		],
 		lossCalc: {
@@ -245,16 +233,8 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 		comparisonCount: 3,
 		sourceLinks: [
 			{
-				name: 'Callibri — Коллтрекинг недвижимости 2024',
-				url: 'https://callibri.ru/blog/analitika-nedvizhimosti'
-			},
-			{
-				name: 'ДОМ.РФ — Итоги рынка жилья 2025',
-				url: 'https://domrf.ru/analytics/'
-			},
-			{
-				name: 'MACON / ЕРЗ.РФ — Нераспроданные новостройки 2025',
-				url: 'https://erz.ru/news'
+				name: 'Callibri — «Как обрабатывают лиды на рынке недвижимости» (23.09.2025)',
+				url: 'https://callibri.ru/blog/issledovanie-klientskih-obrashcheniy-rynka-nedvizhimosti-2025'
 			}
 		],
 		lossCalc: {
@@ -274,16 +254,16 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 		comparisonCount: 3,
 		sourceLinks: [
 			{
-				name: 'АКИТ — Интернет-торговля 2025',
-				url: 'https://akit.ru/analytics'
+				name: 'Callibri — «Как обрабатывают заявки в региональном e-commerce» (29.09.2025)',
+				url: 'https://callibri.ru/blog/issledovanie-klientskih-obrashcheniy-regionalnogo-rynka-e-commerce-2025'
 			},
 			{
-				name: 'Data Insight — E-commerce 2025',
-				url: 'https://datainsight.ru/ecommerce'
+				name: 'АКИТ — итоги интернет-торговли за 2025 год (19.02.2026)',
+				url: 'https://akit.ru/news/11-5-trln-rublej-akit-podvela-itogi-internet-torgovli-za-2025-god'
 			},
 			{
-				name: 'E-Promo / Sostav — Стоимость привлечения 2024',
-				url: 'https://www.sostav.ru/publication/'
+				name: 'Retail.ru по данным E-Promo — стоимость конверсии в e-commerce (02.06.2026)',
+				url: 'https://www.retail.ru/news/stoimost-konversii-vyrosla-na-26-a-cpa-v-e-commerce-pochti-na-40-sostoyanie-rekl-2-iyunya-2026-278412/'
 			}
 		],
 		lossCalc: {

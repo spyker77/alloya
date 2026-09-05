@@ -17,7 +17,12 @@ def _sine_pcm8k(ms: int = 200, freq: int = 300) -> bytes:
 
 
 def test_start_event_shape():
-    assert lb.start_event("room-1") == {"event": "start", "stream_id": "room-1", "voice_events": True}
+    assert lb.start_event("room-1") == {
+        "event": "start",
+        "stream_id": "room-1",
+        "voice_events": True,
+        "echo_free_input": False,
+    }
 
 
 def test_mark_echo_is_flat_name():

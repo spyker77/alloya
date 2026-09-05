@@ -16,6 +16,7 @@ from src.security.destination_filter import looks_like_bad_destination
 from src.services.call import CallService
 from src.services.campaign import CampaignService
 from src.services.dial import enqueue_paced_call
+from src.services.do_not_call import is_do_not_call
 from src.services.phone_number import PhoneNumberService
 from src.services.webhook import kick_webhook_dispatch
 from src.taskiq import broker
@@ -169,6 +170,9 @@ async def process_recurring_campaigns_task() -> dict[str, Any]:
                         logger.warning(f"Campaign {campaign.id}: skipping blocked destination {phone_number}")
                         continue
 
+                    if await is_do_not_call(db, campaign.workspace_id, phone_number):
+                        logger.info(f"Campaign {campaign.id}: {phone_number} asked not to be called; skipped")
+                        continue
                     call = CallService.build_outbound_call(
                         called_number=phone_number,
                         outgoing_number=phone_record.phone_number,
@@ -293,6 +297,9 @@ async def process_campaign_calls_task(campaign_id: str) -> dict[str, Any]:
                     continue
 
                 scheduled_at = campaign.scheduled_at if campaign.schedule_type == ScheduleTypeEnum.SCHEDULED else None
+                if await is_do_not_call(db, campaign.workspace_id, phone_number):
+                    logger.info(f"Campaign {campaign.id}: {phone_number} asked not to be called; skipped")
+                    continue
                 call = CallService.build_outbound_call(
                     called_number=phone_number,
                     outgoing_number=phone_record.phone_number,

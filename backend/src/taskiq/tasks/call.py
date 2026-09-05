@@ -24,6 +24,7 @@ from src.models.phone_number import PhoneNumber
 from src.services.billing import can_workspace_make_calls
 from src.services.call_session import CallSessionService
 from src.services.call_state import claim_call_for_dialing
+from src.services.do_not_call import DO_NOT_CALL_DETAIL, number_opted_out
 from src.services.phone_number import is_platform_number
 from src.taskiq import broker
 
@@ -91,6 +92,8 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
         workspace_id = call.workspace_id
 
     allowed, billing_reason = await can_workspace_make_calls(workspace_id)
+    if allowed and await number_opted_out(workspace_id, called_number):
+        allowed, billing_reason = False, DO_NOT_CALL_DETAIL
     if not allowed:
         logger.warning(f"Call {job_id} not placed — billing not allowed: {billing_reason}")
         async with db_context() as db:

@@ -135,3 +135,18 @@ async def test_demo_assistant_greeting_self_heals_on_boot(db_session):
 
     await db_session.refresh(assistant)
     assert assistant.first_message == DEMO_ASSISTANT_FIRST_MESSAGE
+
+
+def test_the_clinic_vertical_keeps_its_medical_boundary():
+    clinics = VERTICAL_CONTEXT["clinics"]
+
+    assert "только врач" in clinics
+    assert "запис" in clinics
+
+
+def test_no_vertical_promises_a_medical_or_legal_judgement():
+    forbidden = ("поставим диагноз", "назначим лечение", "дозировк", "гарантируем результат")
+
+    named = {v: [f for f in forbidden if f in text] for v, text in VERTICAL_CONTEXT.items()}
+
+    assert not {v: hits for v, hits in named.items() if hits}

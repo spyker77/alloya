@@ -37,7 +37,6 @@ def _resolve(node: Path, segments: list[str]) -> bool:
 
 
 def declared_link_helpers() -> set[str]:
-    """Every Config member that builds a link on PUBLIC_BASE_URL, directly or through another one."""
     tree = ast.parse(Path(inspect.getfile(config)).resolve().read_text(encoding="utf-8"))
     definitions = {node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
     found: set[str] = set()
@@ -57,7 +56,6 @@ def declared_link_helpers() -> set[str]:
 
 
 def emitted_page_paths() -> dict[str, str]:
-    """Each helper called with placeholder arguments, so the path it emits can be resolved."""
     found = {}
     for name in declared_link_helpers():
         member = getattr(type(CONFIG), name, None)

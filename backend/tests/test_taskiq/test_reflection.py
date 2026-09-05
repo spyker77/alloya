@@ -4,11 +4,12 @@ from uuid import uuid4
 
 import openpyxl
 import pytest
+from sqlalchemy import select
 
-from src.ai.agents.reflection_agent import Guideline, ReflectionResult
+from src.ai.agents.reflection_agent import ExcerptTurn, Guideline, ReflectionResult
 from src.ai.self_improve import MAX_ACTIVE_GUIDELINES, ReflectionRunResult
 from src.enums.assistant import AssistantGuidelineStatusEnum
-from src.enums.telephony import CallOutcomeEnum, SentimentEnum, SpeakerEnum
+from src.enums.telephony import CallOutcomeEnum, ExcerptSpeakerEnum, SentimentEnum, SpeakerEnum
 from src.models.assistant_guideline import AssistantGuideline
 from src.models.message import Message
 from src.taskiq.tasks.reflection import MAX_KNOWLEDGE_CHARS, _knowledge_excerpt, reflect_on_call_task
@@ -18,7 +19,7 @@ def _make_guideline(text: str = "Подтверди номер телефона 
     return Guideline(
         guideline=text,
         reason="Клиент был расстроен, что номер не уточнили.",
-        transcript_excerpt="Собеседник: Вы мой номер даже не записали! Ассистент: ...",
+        excerpt_turns=[ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Вы мой номер даже не записали!")],
     )
 
 
@@ -39,6 +40,24 @@ async def _add_conversation(db_session, call_id):
             sequence=1,
         )
     )
+
+
+async def test_a_handed_off_call_teaches_nobody_rather_than_teaching_the_wrong_assistant(
+    db_session,
+    create_assistant,
+    create_call,
+):
+    assistant = await create_assistant(self_improve_enabled=True)
+    call = await create_call(assistant_id=assistant.id)
+    call.assistant_config_history = [
+        {"assistant_id": str(assistant.id), "name": "Ресепшн", "config": {}},
+        {"assistant_id": str(uuid4()), "name": "Ирина", "config": {}},
+    ]
+    await db_session.commit()
+
+    result = await reflect_on_call_task(str(call.id))
+
+    assert result["reason"] == "handed_off"
 
 
 async def test_reflect_creates_guidelines_on_learnable_call(db_session, test_user, create_assistant, create_call):
@@ -67,6 +86,10 @@ async def test_reflect_creates_guidelines_on_learnable_call(db_session, test_use
 
     assert result["status"] == "completed"
     assert result["guidelines_created"] == 1
+    learned = (
+        await db_session.execute(select(AssistantGuideline).where(AssistantGuideline.source_call_id == call.id))
+    ).scalar_one()
+    assert learned.excerpt_turns == [{"speaker": "caller", "text": "Вы мой номер даже не записали!"}]
 
 
 async def test_reflect_skips_when_self_improve_disabled(db_session, test_user, create_assistant, create_call):
@@ -122,7 +145,7 @@ async def test_reflect_deduplicates_against_existing_guidelines(db_session, test
         assistant_id=assistant.id,
         guideline="Подтверди номер телефона перед завершением звонка",
         reason="Ранее распознанный паттерн.",
-        transcript_excerpt="Собеседник: ... Ассистент: ...",
+        excerpt_turns=[{"speaker": "caller", "text": "Вы мой номер даже не записали!"}],
         status=AssistantGuidelineStatusEnum.ACTIVE,
     )
     db_session.add(existing)
@@ -164,7 +187,7 @@ async def test_reflect_skips_when_at_capacity(db_session, test_user, create_assi
                 assistant_id=assistant.id,
                 guideline=f"Existing guideline number {i} with enough length.",
                 reason="Pre-existing.",
-                transcript_excerpt="Собеседник: ... Ассистент: ...",
+                excerpt_turns=[{"speaker": "caller", "text": "Вы мой номер даже не записали!"}],
                 status=AssistantGuidelineStatusEnum.ACTIVE,
             )
         )

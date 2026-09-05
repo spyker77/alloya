@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 
 ENROLLMENT_TOKEN_TTL = timedelta(minutes=15)
 ENROLLMENT_TOKEN_BYTES = 24
+MAX_PUSH_DEVICES_PER_USER = 10
 
 DEEP_LINK_TEMPLATES: dict[NotificationChannelKindEnum, str] = {
     NotificationChannelKindEnum.TELEGRAM: "https://t.me/{username}?start={token}",
@@ -186,8 +187,27 @@ class NotificationService:
         binding.destination = str(user_id)
         binding.verified_at = utcnow()
         binding.last_error = None
+        await self.db.flush()
+        await self._drop_oldest_devices_over_cap(user_id)
         await self.db.commit()
         return subscription
+
+    async def _drop_oldest_devices_over_cap(self, user_id: UUID) -> None:
+        rows = (
+            (
+                await self.db.execute(
+                    select(PushSubscription.id)
+                    .where(PushSubscription.user_id == user_id)
+                    .order_by(PushSubscription.created_at.desc())
+                    .offset(MAX_PUSH_DEVICES_PER_USER)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if rows:
+            logger.info(f"Dropping {len(rows)} push device(s) over the cap for user {user_id}")
+            await self.db.execute(delete(PushSubscription).where(PushSubscription.id.in_(rows)))
 
     async def remove_push_subscription(self, user_id: UUID, endpoint: str) -> bool:
         result = await self.db.execute(

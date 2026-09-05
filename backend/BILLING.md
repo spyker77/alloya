@@ -1,7 +1,7 @@
 # Billing model
 
-The one spec for how money moves in alloya. Reconstructed from code (July 2026); file:line references are the
-source of truth — when they drift, fix the code or this doc, not your memory.
+The one spec for how money moves in alloya. Reconstructed from code (July 2026); the file:symbol references
+are the source of truth — when they drift, fix the code or this doc, not your memory.
 
 ## Mental model
 
@@ -156,8 +156,9 @@ nothing to `credit_balance`. To fund the wallet you top up *after* converting (t
    **or** `credit_balance > 0`, unless the **spend cap** is hit (`billing.py`).
 2. Cost: `calculate_call_billing` (`billing.py`) — bundle minutes are free; overage = `billable_seconds *
    price_per_extra_minute // 60`. Billing reads the **uncapped** bundle so the cap never inflates a call's cost.
-3. Settle: `_bill_and_settle` (`handlers/call.py`) → `debit_balance` subtracts the overage from `credit_balance`
-   and adds it to `cycle_debit_minor` (`billing.py`).
+3. Settle: `_bill_and_settle` (`handlers/call.py`) → `settle_call_usage` (`services/billing.py`) →
+   `apply_balance_delta` (`services/ledger.py`) with `BalanceReasonEnum.CALL_CHARGE`, which moves
+   `cycle_debit_minor` because that reason is in `CAPPED_SPEND_REASONS`.
 
 4. Recovery: settlement is **atomic** — `settle_call_usage` prices and debits together, and is idempotent
    (an existing `CUSTOMER_CALL_CHARGE` `CostEvent` for the call short-circuits it), so a retry can never
@@ -302,22 +303,22 @@ omitted them showed a 70% margin that was never real.
 3. **Spend cap is total-spend, and it now gates new rentals — consistently.** Rentals debit
    `cycle_debit_minor`, so they consume the cap and can trip it (blocking calls at zero *call* spend), and
    `can_workspace_rent_phones` (`billing.py`) checks `_spend_cap_exceeded` before a purchase
-   (`phone_number.py:542`). Rental *renewals* stay exempt on purpose: blocking one suspends a number the
+   (`phone_number.py:rent_phone_number`). Rental *renewals* stay exempt on purpose: blocking one suspends a number the
    customer already owns. An earlier revision of this file said the purchase path ignored the cap; it does not.
 4. **PAST_DUE does not freeze the usage cycle.** A retry or unresolved-charge hold is a service promise.
    While that promise is live, `cycle_debit_minor` and `cycle_bundle_seconds_used` roll on the normal monthly
    anchor, so a dunning window that crosses the boundary receives the next cycle's bundle and spend ceiling.
    Without a paid period or explicit promise, an old period never manufactures a refill.
-5. **Oferta §6.7 (3-day suspension floor) — MET on the renewal sweep; the other two dunning paths are
-   silent.** The clause: suspend for non-payment "не ранее чем через 3 календарных дня" after a debt notice.
-   The floor is measured from the NOTICE, and `_walk_retry_ladder` sends `BILLING_PAST_DUE` on the **first**
-   decline while `is_paid_through` is still true — so the notice lands days before the status flips. That is
-   the renewal sweep only: `BILLING_PAST_DUE` is dispatched from three sites, all in `subscription_renewal.py`.
-   A decline that arrives as a `PAYMENT_FAILED` webhook (`payment_settlement.py`) or is discovered by
-   `payment_reconciler.py` walks the same ladder through `advance_dunning` and moves the subscription to
-   PAST_DUE **without notifying the customer** — so on those paths the clock the clause measures never
-   starts. Both call `advance_dunning` (`services/billing.py`), which is where a notice belongs; it needs a
-   first-decline gate so a four-rung ladder does not send four emails. Simulated over the real `[1,3,5,7]` ladder with
+5. **Oferta §6.7 (3-day suspension floor) — MET on every dunning path.** The clause: suspend for
+   non-payment "не ранее чем через 3 календарных дня" after a debt notice. The floor is measured from the
+   NOTICE, and `_walk_retry_ladder` sends `BILLING_PAST_DUE` on the **first** decline while `is_paid_through`
+   is still true — so the notice lands days before the status flips. `BILLING_PAST_DUE` is dispatched from
+   four sites: three in `subscription_renewal.py` for the sweep, and `notify_dunning_started`
+   (`services/billing_notifications.py`) for the other two, reached from the `PAYMENT_FAILED` webhook
+   (`payment_settlement.py`) and from `payment_reconciler.py`. Exactly one notice per entry into PAST_DUE:
+   `advance_dunning` (`services/billing.py`) returns a `DunningStep` whose `owes_a_notice` is
+   `entered_past_due and retry_scheduled`, and `transition` (`services/subscription_state.py`) returns False
+   on a same-status write, so a four-rung ladder cannot send four emails. Simulated over the real `[1,3,5,7]` ladder with
    a declining card and a **zero** wallet: notice on day 0, then each scheduled retry keeps the bundle live;
    suspension/cancellation lands only after the complete ladder (about 16 days). The regression derives its
    horizon from `RETRY_DELAYS_DAYS`, so tuning the ladder cannot silently invalidate the legal-floor check.
@@ -332,7 +333,7 @@ omitted them showed a 70% margin that was never real.
    live debt: pro-rata amount = `prorate_amount` over the unused period (the same helper plan changes use),
    paid out through `record_refund`.
 7. **Renewal due-date guard (shipped).** `process_subscription_renewal` re-checks `is_renewal_due(sub, now)` — the same
-   fact the sweep enqueued on, keyed on the shared `RENEWAL_DUE_LEAD` constant (`services/billing.py`) — right after
+   fact the sweep enqueued on, keyed on the shared `RENEWAL_DUE_LEAD` constant (`models/billing.py`) — right after
    the `FOR UPDATE` load, and skips (`not_due`) when the period is not actually near. Because a successful renewal (or
    an interval upgrade) advances `current_period_end` a full period out, a redelivered task or a stale enqueue re-reads
    not-due and skips instead of advancing + debiting a second time. This closed the credit-covered-renewal redelivery

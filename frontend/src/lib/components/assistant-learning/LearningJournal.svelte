@@ -4,7 +4,7 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { tick, untrack } from 'svelte';
-	import { listAssistantGuidelines } from '$lib/api/generated';
+	import { listAssistantGuidelines, updateAssistantGuideline } from '$lib/api/generated';
 	import type {
 		AssistantGuidelineResponse,
 		AssistantGuidelineStatusCounts,
@@ -15,12 +15,12 @@
 	import { Button } from '$lib/components/ui/button';
 	import { EmptyState } from '$lib/components/ui/empty-state';
 	import { Pagination } from '$lib/components/ui/pagination';
-	import { StatCard, StatCardSkeleton } from '$lib/components/ui/stat-card';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { Select } from '$lib/components/ui/select';
 	import { SectionHeader } from '$lib/components/ui/section-header';
-	import { ArrowRight, CalendarClock, ChevronDown, CircleCheck, History, Undo2 } from 'lucide-svelte';
-	import { formatDate, formatDateShort } from '$lib/utils';
+	import { ChatBubble } from '$lib/components/ui/chat-bubble';
+	import { ArrowRight, ChevronDown, History, RotateCcw, Undo2 } from 'lucide-svelte';
+	import { formatDate, formatDateShort, getErrorMessage, groupPositions, speakerRole } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { daysBetween, groupByDay } from '$lib/utils/learning-journal';
 
@@ -42,15 +42,15 @@
 	let requestedPage = $state(1);
 	let filter: Filter = $state('all');
 	let expanded: string[] = $state([]);
+	let pendingStatus = $state<{ id: string; next: AssistantGuidelineStatusEnum } | null>(null);
 	let section = $state<HTMLDivElement>();
-	let latestCreatedAt = $state<string | null>(null);
 
 	const totalPages = $derived(Math.max(1, Math.ceil(total / PAGE_SIZE)));
 	const groups = $derived(groupByDay(guidelines));
 	const journalSize = $derived(counts.active + counts.reverted);
 
 	const fetchPage = createResource(
-		async () => {
+		async (signal) => {
 			const wantedPage = requestedPage;
 			const wantedFilter = filter;
 			const result = await listAssistantGuidelines({
@@ -60,17 +60,15 @@
 					page_size: PAGE_SIZE,
 					...(wantedFilter !== 'all' && { status: wantedFilter })
 				},
+				signal,
 				throwOnError: true
 			});
-			if (wantedFilter !== filter) return;
+			if (signal.aborted) return;
 			guidelines = result.items;
 			total = result.total;
 			counts = result.counts;
 			page = wantedPage;
 			loaded = true;
-			if (wantedFilter === 'all' && wantedPage === 1) {
-				latestCreatedAt = result.items[0]?.created_at ?? null;
-			}
 		},
 		{ onError: () => m.errors_loadingdata(), toast: true }
 	);
@@ -78,9 +76,39 @@
 	$effect(() => {
 		void assistantId;
 		untrack(() => {
+			filter = 'all';
+			page = 1;
+			requestedPage = 1;
+			expanded = [];
 			void fetchPage.run();
 		});
 	});
+
+	const setStatus = createResource(
+		async () => {
+			const target = pendingStatus;
+			if (!target) return;
+			await updateAssistantGuideline({
+				path: { assistant_id: assistantId, guideline_id: target.id },
+				body: { status: target.next },
+				throwOnError: true
+			});
+			await fetchPage.run();
+		},
+		{ onError: (err) => getErrorMessage(err, m.assistants_learning_revertfailed()), toast: true }
+	);
+
+	async function toggleStatus(guideline: AssistantGuidelineResponse) {
+		pendingStatus = {
+			id: guideline.id,
+			next:
+				guideline.status === AssistantGuidelineStatus.ACTIVE
+					? AssistantGuidelineStatus.REVERTED
+					: AssistantGuidelineStatus.ACTIVE
+		};
+		await setStatus.run();
+		pendingStatus = null;
+	}
 
 	async function goToPage(target: number) {
 		if (target === page) return;
@@ -131,19 +159,14 @@
 	}
 
 	const segments = $derived([
-		{ id: 'all', label: m.calls_filters_all() },
-		{ id: 'active', label: m.assistants_learning_status_active() },
-		{ id: 'reverted', label: m.assistants_learning_status_reverted() }
+		{ id: 'all', label: `${m.calls_filters_all()} · ${journalSize}` },
+		{ id: 'active', label: `${m.assistants_learning_status_active()} · ${counts.active}` },
+		{ id: 'reverted', label: `${m.assistants_learning_status_reverted()} · ${counts.reverted}` }
 	]);
 </script>
 
 {#if fetchPage.isLoading && !loaded}
 	<div class="space-y-6">
-		<div class="grid gap-4 @xl:grid-cols-3">
-			{#each Array.from({ length: 3 }) as _, i (i)}
-				<StatCardSkeleton />
-			{/each}
-		</div>
 		{#each Array.from({ length: 3 }) as _, i (i)}
 			<Card>
 				<CardContent class="space-y-3 p-5">
@@ -186,29 +209,6 @@
 				/>
 			</div>
 		</SectionHeader>
-
-		<div class="grid gap-4 @xl:grid-cols-3">
-			<StatCard title={m.assistants_learning_status_active()} icon={CircleCheck}>
-				{#snippet value()}<span class="text-success-700">{counts.active}</span>{/snippet}
-				{#snippet subtitle()}<p class="text-muted-foreground text-xs">
-						{m.assistants_learning_rules({ count: counts.active })}
-					</p>{/snippet}
-			</StatCard>
-			<StatCard title={m.assistants_learning_status_reverted()} icon={Undo2}>
-				{#snippet value()}{counts.reverted}{/snippet}
-				{#snippet subtitle()}<p class="text-muted-foreground text-xs">
-						{m.assistants_learning_rules({ count: counts.reverted })}
-					</p>{/snippet}
-			</StatCard>
-			<StatCard title={m.assistants_learning_lastchange()} icon={CalendarClock}>
-				{#snippet value()}{latestCreatedAt
-						? dayLabel(new Date(latestCreatedAt))
-						: m.assistants_learning_nochanges()}{/snippet}
-				{#snippet subtitle()}<p class="text-muted-foreground text-xs">
-						{latestCreatedAt ? formatDate(latestCreatedAt, 'short') : m.assistants_learning_rules({ count: 0 })}
-					</p>{/snippet}
-			</StatCard>
-		</div>
 
 		{#if guidelines.length === 0}
 			<p class="text-muted-foreground text-sm">{m.assistants_learning_emptyfiltered()}</p>
@@ -253,22 +253,46 @@
 										</button>
 										<CardContent class="p-5 pt-0">
 											{#if isOpen}
+												{@const positions = groupPositions(guideline.excerpt_turns, (turn) => turn.speaker)}
 												<div class="space-y-4">
 													<p class="text-muted-foreground text-sm leading-relaxed">{guideline.reason}</p>
-													<blockquote
-														class="border-border text-muted-foreground border-l-2 pl-3 text-sm leading-relaxed whitespace-pre-line"
-													>
-														{guideline.transcript_excerpt}
-													</blockquote>
-													{#if guideline.source_call_id}
-														<a
-															href={`/dashboard/calls/${guideline.source_call_id}`}
-															class="text-primary duration-fast inline-flex items-center gap-1.5 text-sm font-medium transition-colors hover:underline"
+													<div class="space-y-1">
+														{#each guideline.excerpt_turns as turn, i (i)}
+															<ChatBubble
+																content={turn.text}
+																role={speakerRole(turn.speaker)}
+																isFirstInGroup={positions[i].isFirstInGroup}
+																isLastInGroup={positions[i].isLastInGroup}
+																class={positions[i].isFirstInGroup && i !== 0 ? 'mt-3' : ''}
+															/>
+														{/each}
+													</div>
+													<div class="flex flex-wrap items-center gap-3">
+														{#if guideline.source_call_id}
+															<a
+																href={`/dashboard/calls/${guideline.source_call_id}`}
+																class="text-primary duration-fast inline-flex items-center gap-1.5 text-sm font-medium transition-colors hover:underline"
+															>
+																{m.assistants_learning_call()}
+																<ArrowRight class="h-4 w-4" aria-hidden="true" />
+															</a>
+														{/if}
+														<Button
+															class="ml-auto"
+															variant="outline"
+															size="sm"
+															loading={setStatus.isLoading && pendingStatus?.id === guideline.id}
+															onclick={() => toggleStatus(guideline)}
 														>
-															{m.assistants_learning_call()}
-															<ArrowRight class="h-4 w-4" aria-hidden="true" />
-														</a>
-													{/if}
+															{#if guideline.status === AssistantGuidelineStatus.ACTIVE}
+																<Undo2 class="h-4 w-4" aria-hidden="true" />
+																{m.assistants_learning_revert()}
+															{:else}
+																<RotateCcw class="h-4 w-4" aria-hidden="true" />
+																{m.assistants_learning_restore()}
+															{/if}
+														</Button>
+													</div>
 												</div>
 											{/if}
 										</CardContent>

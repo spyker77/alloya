@@ -10,7 +10,7 @@ from src.infrastructure.storage import get_file
 from src.models.assistant import Assistant
 from src.models.knowledge_document import KnowledgeDocument
 from src.schemas.live_events import LiveDocumentFailedEvent, LiveDocumentReadyEvent
-from src.services.knowledge import KnowledgeService, indexable_payload
+from src.services.knowledge import KnowledgeService, abandon_indexed_file, indexable_payload
 from src.services.knowledge_backends import get_knowledge_backend
 from src.services.live import publish_workspace_event
 from src.taskiq import broker
@@ -45,18 +45,14 @@ async def process_knowledge_document_task(document_id: str, workspace_id: str) -
     file_data = await get_file(storage_key)
     if not file_data:
         async with db_context() as db:
-            result = await db.execute(select(KnowledgeDocument).where(KnowledgeDocument.id == doc_id))
-            doc = result.scalar_one_or_none()
-            if doc:
-                doc.status = KnowledgeDocumentStatusEnum.FAILED
-                doc.error_message = "Файл не найден в хранилище"
-                await db.commit()
+            await KnowledgeService(db).fail_processing(doc_id, "Файл не найден в хранилище")
         return {"status": "error", "message": "Файл не найден в хранилище"}
 
+    uploaded_here: str | None = None
     try:
         if not indexed_file_id:
             payload = await indexable_payload(filename, content_type, doc_id, file_data)
-            indexed_file_id = await get_knowledge_backend().upload_file(
+            indexed_file_id = uploaded_here = await get_knowledge_backend().upload_file(
                 payload.filename,
                 payload.data,
                 payload.content_type,
@@ -66,12 +62,17 @@ async def process_knowledge_document_task(document_id: str, workspace_id: str) -
             result = await db.execute(select(KnowledgeDocument).where(KnowledgeDocument.id == doc_id))
             doc = result.scalar_one_or_none()
             if not doc:
+                await db.commit()
+                if uploaded_here:
+                    await abandon_indexed_file(db, uploaded_here, ws_id)
                 return {"status": "error", "message": "Document disappeared"}
             service = KnowledgeService(db)
-            if doc.vector_store_file_id != indexed_file_id:
+            if uploaded_here:
+                uploaded_here = None
                 await service.record_indexed(doc, indexed_file_id)
             assistant_ids_to_attach = await service.linked_assistant_ids(doc)
             doc.status = KnowledgeDocumentStatusEnum.READY
+            doc.error_message = None
             await db.commit()
 
         for assistant_id in assistant_ids_to_attach:
@@ -84,14 +85,11 @@ async def process_knowledge_document_task(document_id: str, workspace_id: str) -
 
         try:
             async with db_context() as db:
-                result = await db.execute(select(KnowledgeDocument).where(KnowledgeDocument.id == doc_id))
-                doc = result.scalar_one_or_none()
-                if doc:
-                    doc.status = KnowledgeDocumentStatusEnum.FAILED
-                    doc.error_message = str(e)[:500]
-                await db.commit()
+                failed = await KnowledgeService(db).fail_processing(doc_id, str(e))
+                if uploaded_here:
+                    await abandon_indexed_file(db, uploaded_here, ws_id)
 
-                if original_filename:
+                if failed and original_filename:
                     await publish_workspace_event(
                         ws_id,
                         LiveDocumentFailedEvent(

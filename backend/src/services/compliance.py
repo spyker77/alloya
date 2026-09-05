@@ -6,7 +6,7 @@ from datetime import timedelta
 from uuid import UUID
 
 from fastapi import Depends
-from sqlalchemy import and_, delete, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -21,6 +21,7 @@ from src.models.assistant import Assistant
 from src.models.call import Call
 from src.models.campaign import Campaign
 from src.models.compliance_audit_event import ComplianceAuditEvent
+from src.models.do_not_call import DoNotCallNumber
 from src.models.knowledge_document import KnowledgeDocument
 from src.models.pending_external_deletion import PendingExternalDeletion
 from src.models.workspace import Workspace
@@ -57,6 +58,7 @@ class ErasureResult:
     recordings_deleted: int = 0
     recordings_deferred: int = 0
     campaigns_scrubbed: int = 0
+    do_not_call_retained: int = 0
 
 
 @dataclass(frozen=True)
@@ -185,6 +187,7 @@ class ComplianceService:
 
         if not call_ids:
             result.campaigns_scrubbed = await self._scrub_campaigns(phone, workspace_id)
+            result.do_not_call_retained = await self._count_do_not_call(phone, workspace_id)
             await self.db.commit()
             return result
 
@@ -203,6 +206,7 @@ class ComplianceService:
         result.calls_deleted = len(call_ids)
 
         result.campaigns_scrubbed = await self._scrub_campaigns(phone, workspace_id)
+        result.do_not_call_retained = await self._count_do_not_call(phone, workspace_id)
 
         await self.db.commit()
 
@@ -214,6 +218,17 @@ class ComplianceService:
         )
 
         return result
+
+    async def _count_do_not_call(self, phone: str, workspace_id: UUID) -> int:
+        result = await self.db.execute(
+            select(func.count())
+            .select_from(DoNotCallNumber)
+            .where(
+                DoNotCallNumber.workspace_id == workspace_id,
+                DoNotCallNumber.phone == normalize_to_e164(phone),
+            )
+        )
+        return result.scalar_one()
 
     async def _scrub_campaigns(self, phone: str, workspace_id: UUID) -> int:
         campaigns_result = await self.db.execute(select(Campaign).where(Campaign.workspace_id == workspace_id))

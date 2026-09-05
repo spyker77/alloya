@@ -5,7 +5,7 @@ from pydantic import ValidationError
 from pydantic_ai.usage import RunUsage
 
 from src.ai.agents.dedup_agent import DedupVerdict, dedup_agent
-from src.ai.agents.reflection_agent import Guideline, ReflectionResult, reflection_agent
+from src.ai.agents.reflection_agent import ExcerptTurn, Guideline, ReflectionResult, reflection_agent
 from src.ai.self_improve import (
     MAX_ACTIVE_GUIDELINES,
     build_enhanced_prompt,
@@ -15,7 +15,7 @@ from src.ai.self_improve import (
     should_reflect,
 )
 from src.enums.assistant import AgentRoleEnum
-from src.enums.telephony import CallOutcomeEnum, SentimentEnum
+from src.enums.telephony import CallOutcomeEnum, ExcerptSpeakerEnum, SentimentEnum
 
 
 def test_should_reflect_skips_when_no_conversation():
@@ -103,7 +103,7 @@ def _make_guideline(text: str) -> Guideline:
     return Guideline(
         guideline=text,
         reason="Объяснение причины рекомендации для теста.",
-        transcript_excerpt="Реплика собеседника и ответ ассистента.",
+        excerpt_turns=[ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Реплика собеседника.")],
     )
 
 
@@ -237,7 +237,10 @@ def test_a_guideline_cannot_be_returned_without_the_misstep_that_earned_it():
     lesson = Guideline(
         guideline="Уточняй у собеседника удобное время до конца разговора.",
         reason="Ассистент закончил, не назначив время.",
-        transcript_excerpt="— Когда можно прийти? — Я передам ваш запрос.",
+        excerpt_turns=[
+            ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Когда можно прийти?"),
+            ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Я передам ваш запрос."),
+        ],
     )
     assert ReflectionResult().guidelines == []  # the empty answer stays trivially available
     assert ReflectionResult(lapse="Я передам ваш запрос.", guidelines=[lesson]).guidelines == [lesson]

@@ -3,7 +3,6 @@ import contextlib
 import logging
 
 from src.handlers.call_helpers.constants import TIMEOUTS
-from src.handlers.call_helpers.control_plane import MAX_LENGTH_FAREWELL_LINE
 from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.session import TELEPHONY_BYTES_PER_MS
 
@@ -100,13 +99,12 @@ class CallLifecycleManager:
 
     async def enforce_max_call_length(self, max_seconds: int):
         try:
-            await self.handler.clock.wait(max_seconds)
+            await self.handler._cp_wait_out_the_call_length_cap(max_seconds)
 
             if not self.handler.state.finalized:
                 logger.info(f"Maximum call length reached for call {self.handler.call_id}")
                 await self.handler.update_call_messages(MessageBuilder.max_length_reached_message())
-                with contextlib.suppress(Exception):
-                    await self.handler._cp_play_reengagement(MAX_LENGTH_FAREWELL_LINE)
+                await self.handler._cp_speak_max_length_farewell()
                 await self.terminate_call()
                 await self.close_connections()
         except Exception:

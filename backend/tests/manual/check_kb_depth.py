@@ -13,7 +13,7 @@ from pathlib import Path
 
 import websockets
 
-from src.handlers.call_helpers.control_plane import CALLBACK_FILLER_LINE, TOOL_FILLER_LINES
+from src.handlers.call_helpers.lines import CALLBACK_FILLER_LINE, TOOL_FILLER_LINES
 from src.handlers.call_helpers.response_output import CUT_MARKER
 
 from ._conversation_spec import (
