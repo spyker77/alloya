@@ -1,7 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-shared';
 	import { Button } from '$lib/components/ui/button';
-	import { TriangleAlert } from 'lucide-svelte';
+	import { TriangleAlert } from '@lucide/svelte';
 	import type { IconComponent } from '$lib/types';
 
 	interface Props {

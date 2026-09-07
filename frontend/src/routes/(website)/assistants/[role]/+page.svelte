@@ -5,7 +5,7 @@
 	import { websiteRoleMessages } from '$lib/i18n/lookups-website';
 
 	import { page } from '$app/state';
-	import { CircleCheck } from 'lucide-svelte';
+	import { CircleCheck } from '@lucide/svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';
 	import CtaSection from '$lib/components/website/CtaSection.svelte';

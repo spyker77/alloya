@@ -62,7 +62,7 @@ export const RUNWAY: Runway = {
 	balanceMinor: 250_000,
 	overageRateMinor: 1100,
 	periodEnd: '2026-09-05T00:00:00Z',
-	bundleExhausted: false,
+	bundleAvailable: true,
 	balanceLow: false,
 	pastDue: false,
 	monthlyBurnMinor: 3_300_000,

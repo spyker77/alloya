@@ -184,6 +184,9 @@ class CloudPaymentsProvider:
         return self._parse_transaction_model(model)
 
     async def verify_webhook(self, body: bytes, headers: dict[str, str]) -> WebhookEvent | None:
+        if not CONFIG.CLOUDPAYMENTS_API_SECRET:
+            logger.error("CloudPayments webhook refused: API secret is not configured, nothing can be verified")
+            return None
         expected_hmac = headers.get("Content-HMAC") or headers.get("content-hmac")
         if not expected_hmac:
             logger.warning("CloudPayments webhook missing Content-HMAC header")

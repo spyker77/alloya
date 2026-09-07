@@ -38,7 +38,7 @@
 		CircleCheck,
 		ChartColumn,
 		CircleX
-	} from 'lucide-svelte';
+	} from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { CheckboxRow } from '$lib/components/ui/checkbox-row';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';

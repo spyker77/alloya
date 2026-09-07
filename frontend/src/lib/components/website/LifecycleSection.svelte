@@ -1,6 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
-	import { UserPlus, Rocket, Activity, TrendingUp } from 'lucide-svelte';
+	import { UserPlus, Rocket, Activity, TrendingUp } from '@lucide/svelte';
 	import Section from './Section.svelte';
 	import SectionHeading from './SectionHeading.svelte';
 	import ScrollSteps from './ScrollSteps.svelte';

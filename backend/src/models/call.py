@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import Computed, DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import Computed, DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text, Uuid
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, backref, mapped_column, relationship
 
@@ -50,6 +50,9 @@ class Call(AbstractBase):
     duration: Mapped[int] = mapped_column(Integer, default=0)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    billing_plan_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    billing_cycle_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    billing_included_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     end_call_reason: Mapped[EndCallReasonEnum | None] = mapped_column(
         Enum(EndCallReasonEnum, native_enum=False, length=64),
         nullable=True,

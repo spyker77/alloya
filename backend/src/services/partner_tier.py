@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 from src.enums.partner import PartnerTierEnum
+from src.models.financial_archive import FinancialArchive
 from src.models.workspace import Workspace
 
 
@@ -127,6 +128,6 @@ def tier_standing(
     )
 
 
-def hold_tier(workspace: Workspace, standing: TierStanding) -> None:
-    workspace.partner_tier = standing.tier
-    workspace.partner_tier_below_since = standing.below_since
+def hold_tier(partner: Workspace | FinancialArchive, standing: TierStanding) -> None:
+    partner.partner_tier = standing.tier
+    partner.partner_tier_below_since = standing.below_since

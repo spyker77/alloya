@@ -52,6 +52,7 @@ from src.handlers.call_helpers.state import (
 )
 from src.handlers.call_helpers.telephony.events import TelephonyMediaReceived
 from src.handlers.call_helpers.telephony.livekit_bridge import WS_CLOSE_MEDIA_LOST
+from src.handlers.call_helpers.telephony.livekit_provider import LiveKitProvider
 from src.handlers.call_helpers.tool_classification import ToolClassification
 from src.handlers.call_helpers.tools import CallToolsExecutor
 from src.infrastructure.db import db_context
@@ -1778,6 +1779,71 @@ async def test_persist_call_record_immune_to_generated_search_vector(create_call
     async with db_context() as db:
         row = (await db.execute(select(Call).where(Call.id == call.id))).scalars().first()
     assert row.duration == 42 and row.status == CallStatusEnum.COMPLETED
+
+
+async def test_provider_start_waits_for_persisted_call_billing_terms(
+    create_call,
+    create_subscription,
+    db_session,
+    fresh_session_db,
+    monkeypatch,
+):
+    sub = await create_subscription(cycle_bundle_seconds_used=59_940)
+    queued_at = utcnow() - timedelta(days=3)
+    call = await create_call(created_at=queued_at, status=CallStatusEnum.PROCESSING)
+    await db_session.commit()
+    handler = make_call_handler(call=call, call_id=str(call.id), provider_ws=None, telephony=LiveKitProvider())
+    handler.websocket.receive_text = AsyncMock(
+        return_value=orjson.dumps({"event": "start", "stream_id": "billing-start", "voice_events": True}).decode()
+    )
+    handler.finalize_call_with_error = AsyncMock()
+    observed = []
+
+    async def connect_after_capture(url, headers):
+        async with db_context() as db:
+            persisted = (await db.execute(select(Call).where(Call.id == call.id))).scalar_one()
+            observed.append((persisted.billing_plan_id, persisted.billing_included_seconds, persisted.started_at))
+        raise RuntimeError("Provider unavailable after billing capture")
+
+    monkeypatch.setattr(call_module, "connect_realtime_ws", connect_after_capture)
+    monkeypatch.setattr(call_module, "publish_workspace_event", AsyncMock())
+    monkeypatch.setattr(call_module, "kick_webhook_dispatch", AsyncMock())
+    try:
+        await handler.handle_call()
+    finally:
+        handler.tasks.cancel_all()
+
+    assert len(observed) == 1
+    plan_id, included, started_at = observed[0]
+    assert plan_id == sub.plan_id
+    assert included == 60_000
+    assert started_at == handler.state.call_start_time
+    assert started_at > queued_at + timedelta(days=2)
+    handler.websocket.send_json.assert_not_awaited()
+
+
+async def test_failed_billing_capture_never_opens_the_voice_provider(create_call, db_session, monkeypatch):
+    call = await create_call()
+    await db_session.commit()
+    handler = make_call_handler(call=call, call_id=str(call.id), provider_ws=None, telephony=LiveKitProvider())
+    handler.websocket.receive_text = AsyncMock(
+        return_value=orjson.dumps({"event": "start", "stream_id": "billing-failed", "voice_events": True}).decode()
+    )
+    handler.finalize_call_with_error = AsyncMock()
+    provider = AsyncMock()
+    monkeypatch.setattr(call_module, "connect_realtime_ws", provider)
+    monkeypatch.setattr(
+        call_module,
+        "capture_call_billing",
+        AsyncMock(side_effect=RuntimeError("database unavailable")),
+    )
+    try:
+        await handler.handle_call()
+    finally:
+        handler.tasks.cancel_all()
+
+    provider.assert_not_awaited()
+    handler.websocket.send_json.assert_not_awaited()
 
 
 def test_the_terminal_guard_binds_through_the_column_type_not_a_bare_string():

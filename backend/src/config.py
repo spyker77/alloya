@@ -202,6 +202,10 @@ class Config(BaseSettings):
         return f"{self.PUBLIC_BASE_URL.rstrip('/')}/dashboard/settings?tab=partner"
 
     @property
+    def NUMBERS_URL(self) -> str:
+        return f"{self.PUBLIC_BASE_URL.rstrip('/')}/dashboard/numbers"
+
+    @property
     def CALLS_URL(self) -> str:
         return f"{self.PUBLIC_BASE_URL.rstrip('/')}/dashboard/calls"
 

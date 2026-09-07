@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from src.config import CONFIG
 from src.dependencies import (
     AssistantSvc,
+    Db,
     PhoneNumberSvc,
     VerifiedMember,
     WorkspaceAdmin,
@@ -189,9 +190,9 @@ async def call_signature(ws: WorkspaceViewer) -> CallSignatureResponse | None:
 
 
 @router.get("/balance-runway")
-async def balance_runway(ws: WorkspaceViewer) -> BalanceRunwayResponse:
+async def balance_runway(ws: WorkspaceViewer, db: Db) -> BalanceRunwayResponse:
     """Возвращает текущий баланс, ежемесячный расход на номера и оценочный остаток ресурса."""
-    runway = await compute_balance_runway(ws.workspace_id)
+    runway = await compute_balance_runway(db, ws.workspace_id)
     return BalanceRunwayResponse(
         balance_minor=runway.balance_minor,
         monthly_burn_minor=runway.monthly_burn_minor,

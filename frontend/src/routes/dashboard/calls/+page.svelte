@@ -56,7 +56,7 @@
 		Smile,
 		Frown,
 		Meh
-	} from 'lucide-svelte';
+	} from '@lucide/svelte';
 	import {
 		applySortDirection,
 		blockedDestinationReason,

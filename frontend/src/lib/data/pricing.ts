@@ -21,7 +21,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
 	{
 		key: 'tree',
 		monthlyPrice: 29_900,
-		yearlyPrice: 299_000,
+		yearlyPrice: 298_800,
 		includedMinutes: 3_000,
 		overageRate: 11,
 		popular: true

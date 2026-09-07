@@ -9,7 +9,7 @@ import {
 	GraduationCap,
 	Building2,
 	ShoppingCart
-} from 'lucide-svelte';
+} from '@lucide/svelte';
 import type { VerticalLossConfig } from './loss-calculator';
 
 export interface SourceLink {

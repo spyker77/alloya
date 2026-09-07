@@ -55,16 +55,38 @@ function makeTrial(overrides: Partial<TrialSummaryResponse> = {}): TrialSummaryR
 
 describe('deriveRunway', () => {
 	it('returns null with neither a trial nor a subscription', () => {
-		expect(deriveRunway({ trial: null, subscription: null, cycleSecondsUsed: 0, monthlyBurnMinor: 0 })).toBeNull();
+		expect(
+			deriveRunway({
+				trial: null,
+				subscription: null,
+				cycleSecondsUsed: 0,
+				includedSecondsRemaining: 30000,
+				monthlyBurnMinor: 0
+			})
+		).toBeNull();
 	});
 
 	it('returns null for a subscription that is neither active, past due, nor trialing', () => {
 		const subscription = makeSubscription({ status: SubscriptionStatus.CANCELLED });
-		expect(deriveRunway({ trial: null, subscription, cycleSecondsUsed: 0, monthlyBurnMinor: 0 })).toBeNull();
+		expect(
+			deriveRunway({
+				trial: null,
+				subscription,
+				cycleSecondsUsed: 0,
+				includedSecondsRemaining: 30000,
+				monthlyBurnMinor: 0
+			})
+		).toBeNull();
 	});
 
 	it('reports the trial straight from the summary', () => {
-		const runway = deriveRunway({ trial: makeTrial(), subscription: null, cycleSecondsUsed: 0, monthlyBurnMinor: 0 });
+		const runway = deriveRunway({
+			trial: makeTrial(),
+			subscription: null,
+			cycleSecondsUsed: 0,
+			includedSecondsRemaining: 30000,
+			monthlyBurnMinor: 0
+		});
 
 		expect(runway).toMatchObject({
 			kind: 'trial',
@@ -78,30 +100,49 @@ describe('deriveRunway', () => {
 
 	it('denies overage on trial so a balance cannot extend it', () => {
 		const subscription = makeSubscription({ status: SubscriptionStatus.TRIALING, credit_balance: 500000 });
-		const runway = deriveRunway({ trial: makeTrial(), subscription, cycleSecondsUsed: 0, monthlyBurnMinor: 0 });
+		const runway = deriveRunway({
+			trial: makeTrial(),
+			subscription,
+			cycleSecondsUsed: 0,
+			includedSecondsRemaining: 30000,
+			monthlyBurnMinor: 0
+		});
 
 		expect(runway?.overageRateMinor).toBe(0);
 	});
 
 	it('marks an exhausted trial at cap with an empty bar', () => {
 		const trial = makeTrial({ used_minutes: 60, remaining_minutes: 0, at_cap: true });
-		const runway = deriveRunway({ trial, subscription: null, cycleSecondsUsed: 0, monthlyBurnMinor: 0 });
+		const runway = deriveRunway({
+			trial,
+			subscription: null,
+			cycleSecondsUsed: 0,
+			includedSecondsRemaining: 30000,
+			monthlyBurnMinor: 0
+		});
 
-		expect(runway).toMatchObject({ kind: 'trial', bundleExhausted: true, remainingPct: 0 });
+		expect(runway).toMatchObject({ kind: 'trial', bundleAvailable: false, remainingPct: 0 });
 	});
 
 	it('prefers the trial when a trialing subscription is also present', () => {
 		const subscription = makeSubscription({ status: SubscriptionStatus.TRIALING });
-		expect(deriveRunway({ trial: makeTrial(), subscription, cycleSecondsUsed: 0, monthlyBurnMinor: 0 })?.kind).toBe(
-			'trial'
-		);
+		expect(
+			deriveRunway({
+				trial: makeTrial(),
+				subscription,
+				cycleSecondsUsed: 0,
+				includedSecondsRemaining: 30000,
+				monthlyBurnMinor: 0
+			})?.kind
+		).toBe('trial');
 	});
 
-	it('computes remaining bundle minutes for a paid plan', () => {
+	it('reads remaining bundle minutes from the server entitlement', () => {
 		const runway = deriveRunway({
 			trial: null,
 			subscription: makeSubscription(),
 			cycleSecondsUsed: 10_920,
+			includedSecondsRemaining: 19080,
 			monthlyBurnMinor: 0
 		});
 
@@ -110,7 +151,7 @@ describe('deriveRunway', () => {
 			includedMinutes: 500,
 			usedMinutes: 182,
 			remainingMinutes: 318,
-			bundleExhausted: false
+			bundleAvailable: true
 		});
 	});
 
@@ -119,6 +160,7 @@ describe('deriveRunway', () => {
 			trial: null,
 			subscription: makeSubscription(),
 			cycleSecondsUsed: 61,
+			includedSecondsRemaining: 29939,
 			monthlyBurnMinor: 0
 		});
 
@@ -128,21 +170,68 @@ describe('deriveRunway', () => {
 
 	it('still reports a runway while past due', () => {
 		const subscription = makeSubscription({ status: SubscriptionStatus.PAST_DUE });
-		expect(deriveRunway({ trial: null, subscription, cycleSecondsUsed: 60, monthlyBurnMinor: 0 })?.kind).toBe('plan');
+		expect(
+			deriveRunway({
+				trial: null,
+				subscription,
+				cycleSecondsUsed: 60,
+				includedSecondsRemaining: 29940,
+				monthlyBurnMinor: 0
+			})?.kind
+		).toBe('plan');
 	});
 
-	it('flags past due from the status so the balance, not the bundle, becomes the binding quantity', () => {
+	it('preserves promised bundle minutes while past due with an empty wallet', () => {
 		const subscription = makeSubscription({ status: SubscriptionStatus.PAST_DUE, credit_balance: 0 });
-		const runway = deriveRunway({ trial: null, subscription, cycleSecondsUsed: 0, monthlyBurnMinor: 0 });
+		const runway = deriveRunway({
+			trial: null,
+			subscription,
+			cycleSecondsUsed: 0,
+			includedSecondsRemaining: 30000,
+			monthlyBurnMinor: 0
+		});
 
 		expect(runway?.pastDue).toBe(true);
-		expect(runway?.bundleExhausted).toBe(false);
+		expect(runway?.bundleAvailable).toBe(true);
 		expect(runway?.remainingMinutes).toBeGreaterThan(0);
 	});
 
+	it.each([0, 120000])('does not resurrect an expired bundle from unused counters with wallet %i', (creditBalance) => {
+		const runway = deriveRunway({
+			trial: null,
+			subscription: makeSubscription({ credit_balance: creditBalance }),
+			cycleSecondsUsed: 5460,
+			includedSecondsRemaining: 0,
+			monthlyBurnMinor: 0
+		});
+
+		expect(runway).toMatchObject({ remainingMinutes: 0, remainingPct: 0, bundleAvailable: false });
+	});
+
+	it.each([SubscriptionStatus.ACTIVE, SubscriptionStatus.PAST_DUE])(
+		'keeps server-promised allowance for %s without interpreting the period date',
+		(status) => {
+			const runway = deriveRunway({
+				trial: null,
+				subscription: makeSubscription({ status, current_period_end: '2020-01-01T00:00:00Z', credit_balance: 0 }),
+				cycleSecondsUsed: 5460,
+				includedSecondsRemaining: 6000,
+				monthlyBurnMinor: 0
+			});
+
+			expect(runway).toMatchObject({ remainingMinutes: 100, remainingPct: 20, bundleAvailable: true });
+		}
+	);
+
 	it('carries no verdict about whether calls are allowed', () => {
 		const subscription = makeSubscription({ status: SubscriptionStatus.PAST_DUE, credit_balance: 0 });
-		const runway = deriveRunway({ trial: null, subscription, cycleSecondsUsed: 0, monthlyBurnMinor: 0 });
+		const runway = deriveRunway({
+			trial: null,
+			subscription,
+			cycleSecondsUsed: 0,
+			includedSecondsRemaining: 30000,
+			monthlyBurnMinor: 0
+		});
 
 		expect(runway).not.toHaveProperty('atCap');
 		expect(runway).not.toHaveProperty('admits');
@@ -151,30 +240,68 @@ describe('deriveRunway', () => {
 
 	it('never marks an active subscription past due', () => {
 		const subscription = makeSubscription({ credit_balance: 0 });
-		expect(deriveRunway({ trial: null, subscription, cycleSecondsUsed: 0, monthlyBurnMinor: 0 })?.pastDue).toBe(false);
+		expect(
+			deriveRunway({
+				trial: null,
+				subscription,
+				cycleSecondsUsed: 0,
+				includedSecondsRemaining: 30000,
+				monthlyBurnMinor: 0
+			})?.pastDue
+		).toBe(false);
 	});
 
 	it('exhausts the bundle on the seconds boundary, not the rounded minute', () => {
 		const subscription = makeSubscription();
-		const justUnder = deriveRunway({ trial: null, subscription, cycleSecondsUsed: 29_999, monthlyBurnMinor: 0 });
-		const exactly = deriveRunway({ trial: null, subscription, cycleSecondsUsed: 30_000, monthlyBurnMinor: 0 });
+		const justUnder = deriveRunway({
+			trial: null,
+			subscription,
+			cycleSecondsUsed: 29_999,
+			includedSecondsRemaining: 1,
+			monthlyBurnMinor: 0
+		});
+		const exactly = deriveRunway({
+			trial: null,
+			subscription,
+			cycleSecondsUsed: 30_000,
+			includedSecondsRemaining: 0,
+			monthlyBurnMinor: 0
+		});
 
-		expect(justUnder?.bundleExhausted).toBe(false);
-		expect(exactly?.bundleExhausted).toBe(true);
+		expect(justUnder?.bundleAvailable).toBe(true);
+		expect(exactly?.bundleAvailable).toBe(false);
 	});
 
 	it('is at cap once the bundle is drained and the balance is gone', () => {
 		const subscription = makeSubscription({ credit_balance: 0 });
-		const runway = deriveRunway({ trial: null, subscription, cycleSecondsUsed: 30_000, monthlyBurnMinor: 0 });
+		const runway = deriveRunway({
+			trial: null,
+			subscription,
+			cycleSecondsUsed: 30_000,
+			includedSecondsRemaining: 0,
+			monthlyBurnMinor: 0
+		});
 
-		expect(runway).toMatchObject({ bundleExhausted: true, remainingMinutes: 0, remainingPct: 0 });
+		expect(runway).toMatchObject({ bundleAvailable: false, remainingMinutes: 0, remainingPct: 0 });
 	});
 
 	it('flags a low balance only once the bundle is drained', () => {
 		const subscription = makeSubscription({ credit_balance: LOW_BALANCE_THRESHOLD_MINOR - 1 });
 
-		const withBundleLeft = deriveRunway({ trial: null, subscription, cycleSecondsUsed: 60, monthlyBurnMinor: 0 });
-		const withBundleGone = deriveRunway({ trial: null, subscription, cycleSecondsUsed: 30_000, monthlyBurnMinor: 0 });
+		const withBundleLeft = deriveRunway({
+			trial: null,
+			subscription,
+			cycleSecondsUsed: 60,
+			includedSecondsRemaining: 29940,
+			monthlyBurnMinor: 0
+		});
+		const withBundleGone = deriveRunway({
+			trial: null,
+			subscription,
+			cycleSecondsUsed: 30_000,
+			includedSecondsRemaining: 0,
+			monthlyBurnMinor: 0
+		});
 
 		expect(withBundleLeft?.balanceLow).toBe(false);
 		expect(withBundleGone?.balanceLow).toBe(true);
@@ -182,16 +309,28 @@ describe('deriveRunway', () => {
 
 	it('does not call a balance low when it sits on the threshold', () => {
 		const subscription = makeSubscription({ credit_balance: LOW_BALANCE_THRESHOLD_MINOR });
-		expect(deriveRunway({ trial: null, subscription, cycleSecondsUsed: 30_000, monthlyBurnMinor: 0 })?.balanceLow).toBe(
-			false
-		);
+		expect(
+			deriveRunway({
+				trial: null,
+				subscription,
+				cycleSecondsUsed: 30_000,
+				includedSecondsRemaining: 0,
+				monthlyBurnMinor: 0
+			})?.balanceLow
+		).toBe(false);
 	});
 
 	it('never divides by zero on a plan with no included minutes', () => {
 		const subscription = makeSubscription({ plan: makePlan({ included_minutes: 0 }) });
-		const runway = deriveRunway({ trial: null, subscription, cycleSecondsUsed: 600, monthlyBurnMinor: 0 });
+		const runway = deriveRunway({
+			trial: null,
+			subscription,
+			cycleSecondsUsed: 600,
+			includedSecondsRemaining: 0,
+			monthlyBurnMinor: 0
+		});
 
-		expect(runway).toMatchObject({ remainingPct: 0, bundleExhausted: false });
+		expect(runway).toMatchObject({ remainingPct: 0, bundleAvailable: false });
 	});
 
 	it('clamps an overrun to zero remaining rather than a negative bar', () => {
@@ -199,6 +338,7 @@ describe('deriveRunway', () => {
 			trial: null,
 			subscription: makeSubscription(),
 			cycleSecondsUsed: 60_000,
+			includedSecondsRemaining: 0,
 			monthlyBurnMinor: 0
 		});
 
@@ -209,29 +349,53 @@ describe('deriveRunway', () => {
 	// Rented numbers are suspended when the balance cannot cover the next monthly debit, whatever the minutes.
 	it('flags rental risk while the bundle is still full', () => {
 		const subscription = makeSubscription({ credit_balance: 0 });
-		const runway = deriveRunway({ trial: null, subscription, cycleSecondsUsed: 0, monthlyBurnMinor: 21_000 });
+		const runway = deriveRunway({
+			trial: null,
+			subscription,
+			cycleSecondsUsed: 0,
+			includedSecondsRemaining: 30000,
+			monthlyBurnMinor: 21_000
+		});
 
-		expect(runway).toMatchObject({ bundleExhausted: false, balanceLow: false, rentalAtRisk: true });
+		expect(runway).toMatchObject({ bundleAvailable: true, balanceLow: false, rentalAtRisk: true });
 	});
 
 	it('does not flag rental risk when the balance covers the burn', () => {
 		const subscription = makeSubscription({ credit_balance: 21_000 });
 		expect(
-			deriveRunway({ trial: null, subscription, cycleSecondsUsed: 0, monthlyBurnMinor: 21_000 })?.rentalAtRisk
+			deriveRunway({
+				trial: null,
+				subscription,
+				cycleSecondsUsed: 0,
+				includedSecondsRemaining: 30000,
+				monthlyBurnMinor: 21_000
+			})?.rentalAtRisk
 		).toBe(false);
 	});
 
 	it('does not flag rental risk when nothing is rented', () => {
 		const subscription = makeSubscription({ credit_balance: 0 });
-		expect(deriveRunway({ trial: null, subscription, cycleSecondsUsed: 0, monthlyBurnMinor: 0 })?.rentalAtRisk).toBe(
-			false
-		);
+		expect(
+			deriveRunway({
+				trial: null,
+				subscription,
+				cycleSecondsUsed: 0,
+				includedSecondsRemaining: 30000,
+				monthlyBurnMinor: 0
+			})?.rentalAtRisk
+		).toBe(false);
 	});
 
 	it('flags rental risk on trial too', () => {
 		const subscription = makeSubscription({ status: SubscriptionStatus.TRIALING, credit_balance: 0 });
 		expect(
-			deriveRunway({ trial: makeTrial(), subscription, cycleSecondsUsed: 0, monthlyBurnMinor: 21_000 })?.rentalAtRisk
+			deriveRunway({
+				trial: makeTrial(),
+				subscription,
+				cycleSecondsUsed: 0,
+				includedSecondsRemaining: 30000,
+				monthlyBurnMinor: 21_000
+			})?.rentalAtRisk
 		).toBe(true);
 	});
 

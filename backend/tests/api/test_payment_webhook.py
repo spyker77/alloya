@@ -1,12 +1,102 @@
 import hashlib
 import hmac
 from base64 import b64encode
+from unittest.mock import AsyncMock, Mock
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import orjson
+import pytest
+from sqlalchemy.exc import IntegrityError
 
+from src.api.payment_webhook import router
 from src.enums.billing import BillingIntervalEnum, LegalEntityProfileStatusEnum, PaymentProviderEnum, PaymentStatusEnum
 from src.enums.common import CurrencyEnum
+from src.infrastructure.payments.base import PAYMENT_WEBHOOK_PATHS, WebhookEvent, WebhookEventType, payment_webhook_url
+from src.infrastructure.payments.factory import create_payment_provider
+from src.main import app
+from src.services.payment import PaymentService
+
+
+def test_every_payment_provider_has_a_webhook_path():
+    assert set(PAYMENT_WEBHOOK_PATHS) == set(PaymentProviderEnum)
+
+
+@pytest.mark.parametrize(
+    "provider,expected_path",
+    [
+        (PaymentProviderEnum.CLOUDPAYMENTS, "/api/webhook/payment/cloudpayments"),
+        (PaymentProviderEnum.BEPAID, "/api/webhook/payment/bepaid"),
+        (PaymentProviderEnum.TBANK_BUSINESS, "/api/webhook/payment/tbank"),
+        (PaymentProviderEnum.TOCHKA_BUSINESS, "/api/webhook/payment/tochka"),
+    ],
+)
+async def test_generated_webhook_url_resolves_and_dispatches_to_its_provider(
+    root_test_client,
+    db_session,
+    create_payment,
+    monkeypatch,
+    provider,
+    expected_path,
+):
+    monkeypatch.setattr("src.infrastructure.payments.base.CONFIG.DOMAIN", "payments.example.test")
+    url = urlsplit(payment_webhook_url(provider))
+    assert (url.scheme, url.netloc, url.path) == ("https", "payments.example.test", expected_path)
+    matches = [route for route in router.routes if route.path == url.path.removeprefix("/api")]
+    assert len(matches) == 1
+    assert matches[0].methods == {"POST"}
+    assert str(app.url_path_for(matches[0].name)) == url.path
+
+    payment = await create_payment(payment_provider=provider, provider_transaction_id=f"route-{provider.value}")
+    event = WebhookEvent(
+        event_type=WebhookEventType.PAYMENT_FAILED,
+        provider_transaction_id=payment.provider_transaction_id,
+        amount=payment.amount,
+        currency=payment.currency.value,
+    )
+    adapter = create_payment_provider(provider)
+    verify = AsyncMock(return_value=event)
+    factory = Mock(return_value=adapter)
+    monkeypatch.setattr(adapter, "verify_webhook", verify)
+    monkeypatch.setattr("src.api.payment_webhook.create_payment_provider", factory)
+    for _ in range(2):
+        response = await root_test_client.post(url.path, content=b"provider-payload")
+        assert response.status_code == 200
+        if provider == PaymentProviderEnum.CLOUDPAYMENTS:
+            assert response.json() == {"code": 0}
+        else:
+            assert response.text == ""
+    await db_session.refresh(payment)
+    assert payment.status == PaymentStatusEnum.FAILED
+    assert factory.call_count == verify.await_count == 2
+    assert all(call.args == (provider,) for call in factory.call_args_list)
+    assert all(call.args[0] == b"provider-payload" for call in verify.await_args_list)
+
+
+@pytest.mark.parametrize("provider", list(PaymentProviderEnum))
+async def test_unexpected_integrity_error_is_retryable_not_acknowledged_as_duplicate(
+    root_test_client,
+    monkeypatch,
+    provider,
+):
+    event = WebhookEvent(
+        event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+        provider_transaction_id="integrity-failure",
+        amount=100_000,
+        currency="RUB",
+    )
+    adapter = create_payment_provider(provider)
+    monkeypatch.setattr(adapter, "verify_webhook", AsyncMock(return_value=event))
+    monkeypatch.setattr("src.api.payment_webhook.create_payment_provider", Mock(return_value=adapter))
+    settle = AsyncMock(side_effect=IntegrityError("INSERT financial_row", {}, ValueError("unexpected_constraint")))
+    monkeypatch.setattr(PaymentService, "process_payment_webhook", settle)
+
+    response = await root_test_client.post(urlsplit(payment_webhook_url(provider)).path, content=b"provider-payload")
+
+    assert response.status_code == 500
+    assert response.json()["error"]["message"] == "processing_error"
+    assert "unexpected_constraint" not in response.text
+    settle.assert_awaited_once_with(event, provider)
 
 
 async def test_cloudpayments_valid_webhook_returns_code_0(
@@ -210,11 +300,13 @@ async def test_tbank_valid_webhook_marks_payment_succeeded(
         plan_id=plan.id,
         billing_interval=BillingIntervalEnum.MONTHLY,
         description="Test T-Bank webhook",
+        provider_data={"invoice_number": customer_facing_invoice_number},
     )
 
     profile = await create_legal_entity_profile(
         status=LegalEntityProfileStatusEnum.INVOICED,
         invoice_number=customer_facing_invoice_number,
+        invoiced_via=PaymentProviderEnum.TBANK_BUSINESS,
     )
 
     # Real T-API InvoicePaidEvent payload — exactly two fields per the schema.

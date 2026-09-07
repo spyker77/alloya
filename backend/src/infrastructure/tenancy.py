@@ -19,6 +19,7 @@ from src.models.compliance_audit_event import ComplianceAuditEvent
 from src.models.conversion_event import ConversionEvent
 from src.models.cost_event import CostEvent
 from src.models.do_not_call import DoNotCallNumber
+from src.models.financial_archive import FinancialArchive
 from src.models.integration import IntegrationConnection
 from src.models.knowledge_document import KnowledgeDocument
 from src.models.mcp import McpConnection
@@ -43,6 +44,7 @@ WORKSPACE_SCOPED = (
     ComplianceAuditEvent,
     ConversionEvent,
     CostEvent,
+    FinancialArchive,
     IntegrationConnection,
     Invoice,
     KnowledgeDocument,

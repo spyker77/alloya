@@ -37,6 +37,12 @@ class CostEvent(AbstractBase):
             unique=True,
             postgresql_where="category = 'telephony_transfer' AND call_id IS NOT NULL",
         ),
+        Index(
+            "uq_cost_events_telephony_marking",
+            "call_id",
+            unique=True,
+            postgresql_where="category = 'telephony_marking' AND call_id IS NOT NULL",
+        ),
     )
 
     category: Mapped[str] = mapped_column(String(50), nullable=False, index=True)

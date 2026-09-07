@@ -1,10 +1,10 @@
 import logging
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
-from sqlalchemy.exc import IntegrityError
 
 from src.dependencies import PaymentSvc
 from src.enums.billing import PaymentProviderEnum
+from src.infrastructure.payments.base import PAYMENT_WEBHOOK_PATHS
 from src.infrastructure.payments.factory import create_payment_provider
 
 logger = logging.getLogger(__name__)
@@ -28,33 +28,39 @@ async def _process_provider_webhook(
 
     try:
         await payment_service.process_payment_webhook(event, provider_enum)
-    except IntegrityError:
-        logger.warning(f"Integrity error processing {provider_enum.value} webhook (likely duplicate), ignoring")
     except Exception as e:
         logger.exception(f"Error processing {provider_enum.value} webhook")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="processing_error") from e
 
 
-@router.post("/cloudpayments")
+@router.post(PAYMENT_WEBHOOK_PATHS[PaymentProviderEnum.CLOUDPAYMENTS])
 async def handle_cloudpayments_webhook(request: Request, payment_service: PaymentSvc) -> Response:
     """Принимает уведомление об оплате от CloudPayments и обновляет статус платежа. При успехе зачисляет средства на баланс."""
     await _process_provider_webhook(request, PaymentProviderEnum.CLOUDPAYMENTS, payment_service)
     return Response(content='{"code":0}', media_type="application/json")
 
 
-@router.post("/bepaid", status_code=status.HTTP_200_OK, response_class=Response)
+@router.post(PAYMENT_WEBHOOK_PATHS[PaymentProviderEnum.BEPAID], status_code=status.HTTP_200_OK, response_class=Response)
 async def handle_bepaid_webhook(request: Request, payment_service: PaymentSvc) -> None:
     """Принимает уведомление об оплате от bePaid и обновляет статус платежа. При успехе зачисляет средства на баланс."""
     await _process_provider_webhook(request, PaymentProviderEnum.BEPAID, payment_service)
 
 
-@router.post("/tbank", status_code=status.HTTP_200_OK, response_class=Response)
+@router.post(
+    PAYMENT_WEBHOOK_PATHS[PaymentProviderEnum.TBANK_BUSINESS],
+    status_code=status.HTTP_200_OK,
+    response_class=Response,
+)
 async def handle_tbank_webhook(request: Request, payment_service: PaymentSvc) -> None:
     """Принимает уведомление об оплате по счёту от Т-Банка и обновляет статус платежа. При успехе зачисляет средства на баланс."""
     await _process_provider_webhook(request, PaymentProviderEnum.TBANK_BUSINESS, payment_service)
 
 
-@router.post("/tochka", status_code=status.HTTP_200_OK, response_class=Response)
+@router.post(
+    PAYMENT_WEBHOOK_PATHS[PaymentProviderEnum.TOCHKA_BUSINESS],
+    status_code=status.HTTP_200_OK,
+    response_class=Response,
+)
 async def handle_tochka_webhook(request: Request, payment_service: PaymentSvc) -> None:
     """Принимает уведомление об оплате по счёту от банка «Точка» и обновляет статус платежа. При успехе зачисляет средства на баланс."""
     await _process_provider_webhook(request, PaymentProviderEnum.TOCHKA_BUSINESS, payment_service)

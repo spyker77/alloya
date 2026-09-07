@@ -10,7 +10,7 @@ import {
 	Plug,
 	Plus,
 	Users
-} from 'lucide-svelte';
+} from '@lucide/svelte';
 
 import * as mDashboard from '$lib/i18n/messages-dashboard';
 import * as mShared from '$lib/i18n/messages-shared';

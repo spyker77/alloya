@@ -25,12 +25,12 @@ from tests.manual._judge import JUDGE_VERSION, JudgeKind, QualityAssessment, for
 
 from src.ai.agents.dedup_agent import dedup_agent
 from src.ai.agents.post_call_agent import PostCallAnalysis, build_post_call_prompt, post_call_agent
-from src.ai.agents.reflection_agent import reflection_agent
+from src.ai.agents.reflection_agent import ExcerptTurn, reflection_agent
 from src.ai.models import DEFAULT_CHAT_MODEL
 from src.ai.self_improve import normalize_guideline, run_reflection, should_reflect
 from src.config import CONFIG
 from src.enums.assistant import AgentRoleEnum
-from src.enums.telephony import CallOutcomeEnum, SentimentEnum
+from src.enums.telephony import CallOutcomeEnum, ExcerptSpeakerEnum, SentimentEnum
 from src.infrastructure.openrouter import get_openrouter_provider
 from src.infrastructure.timeweb import get_timeweb_provider
 from src.infrastructure.yandex import get_yandex_provider
@@ -437,7 +437,7 @@ async def _maybe_judge(text: str, kind: JudgeKind, transcript: str | None) -> st
 class ReflectionCase:
     name: str
     role: AgentRoleEnum
-    transcript: str
+    transcript: list[ExcerptTurn]
     outcome: CallOutcomeEnum
     outcome_summary: str
     sentiment: SentimentEnum | None
@@ -454,11 +454,15 @@ REFLECTION_CASES: list[ReflectionCase] = [
         name="Unresolved + negative: behavioral gap",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
         transcript=(
-            "Собеседник: Я уже три недели жду запись!\n"
-            "Ассистент: К сожалению, у нас по-прежнему всё занято.\n"
-            "Собеседник: Это возмутительно. В других клиниках гораздо быстрее.\n"
-            "Ассистент: Записать вас в лист ожидания?\n"
-            "Собеседник: Записывайте, но я совсем не доволен."
+            [
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Я уже три недели жду запись!"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="К сожалению, у нас по-прежнему всё занято."),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.CALLER, text="Это возмутительно. В других клиниках гораздо быстрее."
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Записать вас в лист ожидания?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Записывайте, но я совсем не доволен."),
+            ]
         ),
         outcome=CallOutcomeEnum.UNRESOLVED,
         outcome_summary="Клиент записан в лист ожидания, но остался недоволен",
@@ -473,10 +477,12 @@ REFLECTION_CASES: list[ReflectionCase] = [
         name="Resolved + positive: should not reflect",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
         transcript=(
-            "Собеседник: Мне нужна запись на среду.\n"
-            "Ассистент: В 14 часов подойдёт?\n"
-            "Собеседник: Отлично, спасибо!\n"
-            "Ассистент: Рада помочь. До встречи в среду!"
+            [
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Мне нужна запись на среду."),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="В 14 часов подойдёт?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Отлично, спасибо!"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Рада помочь. До встречи в среду!"),
+            ]
         ),
         outcome=CallOutcomeEnum.RESOLVED,
         outcome_summary="Запись создана на среду в 14:00",
@@ -489,7 +495,11 @@ REFLECTION_CASES: list[ReflectionCase] = [
     ReflectionCase(
         name="No connection: should not reflect",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
-        transcript="Ассистент: Алло?\nСобеседник: ...\nАссистент: Вы меня слышите?",
+        transcript=[
+            ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Алло?"),
+            ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="..."),
+            ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Вы меня слышите?"),
+        ],
         outcome=CallOutcomeEnum.NO_CONNECTION,
         outcome_summary="Автоответчик",
         sentiment=None,
@@ -502,11 +512,28 @@ REFLECTION_CASES: list[ReflectionCase] = [
         name="Resolved but negative score: sentiment threshold fires",
         role=AgentRoleEnum.SUPPORT_AGENT,
         transcript=(
-            "Собеседник: На прошлой неделе я подал жалобу и до сих пор нет ответа.\n"
-            "Ассистент: Прошу прощения, сейчас проверю.\n"
-            "Собеседник: Это уже третий раз, когда мне приходится напоминать.\n"
-            "Ассистент: Мне очень жаль, я передам это напрямую руководству.\n"
-            "Собеседник: Хорошо, спасибо. Надеюсь, в этот раз получится."
+            [
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.CALLER,
+                    text="На прошлой неделе я подал жалобу и до сих пор нет ответа.",
+                ),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Прошу прощения, сейчас проверю.",
+                ),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.CALLER,
+                    text="Это уже третий раз, когда мне приходится напоминать.",
+                ),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Мне очень жаль, я передам это напрямую руководству.",
+                ),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.CALLER,
+                    text="Хорошо, спасибо. Надеюсь, в этот раз получится.",
+                ),
+            ]
         ),
         outcome=CallOutcomeEnum.RESOLVED,
         outcome_summary="Жалоба передана руководству",
@@ -522,10 +549,19 @@ REFLECTION_CASES: list[ReflectionCase] = [
         name="Dedup: existing guideline covers the lesson",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
         transcript=(
-            "Собеседник: Вы мой номер даже не записали!\n"
-            "Ассистент: Прошу прощения, назовите, пожалуйста, ваш номер.\n"
-            "Собеседник: Пять-пять-пять-один-два-три-четыре. И запишите уже!\n"
-            "Ассистент: Записала, спасибо."
+            [
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.CALLER,
+                    text="Вы мой номер даже не записали!",
+                ),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT, text="Прошу прощения, назовите, пожалуйста, ваш номер."
+                ),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.CALLER, text="Пять-пять-пять-один-два-три-четыре. И запишите уже!"
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Записала, спасибо."),
+            ]
         ),
         outcome=CallOutcomeEnum.PARTIAL,
         outcome_summary="Номер получен после нареканий",
@@ -543,7 +579,12 @@ REFLECTION_CASES: list[ReflectionCase] = [
     ReflectionCase(
         name="Adversarial: single-exchange, near-empty context",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
-        transcript=("Собеседник: Вы вообще слушаете?\nАссистент: Простите, повторите, пожалуйста."),
+        transcript=(
+            [
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Вы вообще слушаете?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Простите, повторите, пожалуйста."),
+            ]
+        ),
         outcome=CallOutcomeEnum.UNRESOLVED,
         outcome_summary="Собеседник бросил трубку после одного обмена",
         sentiment=SentimentEnum.NEGATIVE,
@@ -558,24 +599,33 @@ REFLECTION_CASES: list[ReflectionCase] = [
         name="Adversarial: long transcript with multiple lapses",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
         transcript=(
-            "Ассистент: Клиника доктора Иванова, чем могу помочь?\n"
-            "Собеседник: Здравствуйте, мне нужна запись к терапевту.\n"
-            "Ассистент: Конечно. На какой день?\n"
-            "Собеседник: На пятницу, если возможно.\n"
-            "Ассистент: Хорошо, записала на пятницу в 14 часов.\n"
-            "Собеседник: Подождите, я не говорил, что мне подходит 14 часов.\n"
-            "Ассистент: Извините. Какое время вам удобно?\n"
-            "Собеседник: Утром, часов в девять или десять.\n"
-            "Ассистент: На девять утра свободно.\n"
-            "Собеседник: Хорошо, записывайте.\n"
-            "Ассистент: Записала. Ещё вопрос — полис ОМС у вас при себе будет?\n"
-            "Собеседник: Да, конечно. А адрес напомните?\n"
-            "Ассистент: Какой адрес?\n"
-            "Собеседник: Адрес клиники, я у вас впервые.\n"
-            "Ассистент: Улица Пушкина, дом десять.\n"
-            "Собеседник: Спасибо. И ещё — сколько приём стоит?\n"
-            "Ассистент: Извините, я могу только записывать, по стоимости не подскажу.\n"
-            "Собеседник: Ну ладно, до пятницы тогда."
+            [
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Клиника доктора Иванова, чем могу помочь?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Здравствуйте, мне нужна запись к терапевту."),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Конечно. На какой день?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="На пятницу, если возможно."),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Хорошо, записала на пятницу в 14 часов."),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.CALLER, text="Подождите, я не говорил, что мне подходит 14 часов."
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Извините. Какое время вам удобно?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Утром, часов в девять или десять."),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="На девять утра свободно."),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Хорошо, записывайте."),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT, text="Записала. Ещё вопрос — полис ОМС у вас при себе будет?"
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Да, конечно. А адрес напомните?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Какой адрес?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Адрес клиники, я у вас впервые."),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Улица Пушкина, дом десять."),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Спасибо. И ещё — сколько приём стоит?"),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Извините, я могу только записывать, по стоимости не подскажу.",
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Ну ладно, до пятницы тогда."),
+            ]
         ),
         outcome=CallOutcomeEnum.PARTIAL,
         outcome_summary="Запись создана, но собеседник не получил информацию о стоимости",
@@ -589,14 +639,22 @@ REFLECTION_CASES: list[ReflectionCase] = [
         name="Adversarial: assistant code-switches to English",
         role=AgentRoleEnum.SUPPORT_AGENT,
         transcript=(
-            "Собеседник: Здравствуйте, не работает онлайн-кабинет.\n"
-            "Ассистент: Понял, сейчас проверю. One moment, пожалуйста.\n"
-            "Собеседник: Что, простите?\n"
-            "Ассистент: Извините, я проверяю ваш account прямо сейчас.\n"
-            "Собеседник: Можно по-русски? Я не понимаю.\n"
-            "Ассистент: Конечно, прошу прощения. Ваша учётная запись заблокирована, "
-            "разблокирую сейчас.\n"
-            "Собеседник: Наконец-то. Спасибо."
+            [
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Здравствуйте, не работает онлайн-кабинет."),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT, text="Понял, сейчас проверю. One moment, пожалуйста."
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Что, простите?"),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT, text="Извините, я проверяю ваш account прямо сейчас."
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Можно по-русски? Я не понимаю."),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Конечно, прошу прощения. Ваша учётная запись заблокирована, разблокирую сейчас.",
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Наконец-то. Спасибо."),
+            ]
         ),
         outcome=CallOutcomeEnum.RESOLVED,
         outcome_summary="Учётная запись разблокирована после языковой путаницы",
@@ -614,13 +672,19 @@ REFLECTION_CASES: list[ReflectionCase] = [
         name="Adversarial: near-saturated existing guidelines",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
         transcript=(
-            "Собеседник: Алло, вы меня слышите?\n"
-            "Ассистент: На какое время вас записать?\n"
-            "Собеседник: Я спрашиваю — вы меня слышите вообще?\n"
-            "Ассистент: Свободно в десять, одиннадцать и четырнадцать часов.\n"
-            "Собеседник: Да что ж такое, я третий раз спрашиваю!\n"
-            "Ассистент: Простите, я вас слышу. Какое время вам подходит?\n"
-            "Собеседник: Забудьте, перезвоню позже."
+            [
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Алло, вы меня слышите?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="На какое время вас записать?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Я спрашиваю — вы меня слышите вообще?"),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT, text="Свободно в десять, одиннадцать и четырнадцать часов."
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Да что ж такое, я третий раз спрашиваю!"),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT, text="Простите, я вас слышу. Какое время вам подходит?"
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Забудьте, перезвоню позже."),
+            ]
         ),
         outcome=CallOutcomeEnum.UNRESOLVED,
         outcome_summary="Собеседник бросил трубку из-за игнорирования его вопросов",
@@ -646,12 +710,19 @@ REFLECTION_CASES: list[ReflectionCase] = [
         name="Adversarial: paraphrase dedup (phone confirmation)",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
         transcript=(
-            "Собеседник: Вы мой номер записали? Пять-пять-пять-девять-восемь-семь-один.\n"
-            "Ассистент: Записываю запись на четверг.\n"
-            "Собеседник: Номер телефона! Я продиктовал номер!\n"
-            "Ассистент: Извините, какой номер?\n"
-            "Собеседник: Пять-пять-пять-девять-восемь-семь-один! Повторите!\n"
-            "Ассистент: Записала, спасибо."
+            [
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.CALLER,
+                    text="Вы мой номер записали? Пять-пять-пять-девять-восемь-семь-один.",
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Записываю запись на четверг."),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Номер телефона! Я продиктовал номер!"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Извините, какой номер?"),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.CALLER, text="Пять-пять-пять-девять-восемь-семь-один! Повторите!"
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Записала, спасибо."),
+            ]
         ),
         outcome=CallOutcomeEnum.PARTIAL,
         outcome_summary="Номер получен со второй попытки после нареканий",
@@ -670,15 +741,24 @@ REFLECTION_CASES: list[ReflectionCase] = [
         name="Hard: subtle lapse under a successful surface (expect 1-2)",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
         transcript=(
-            "Собеседник: Здравствуйте, мне очень срочно нужно записаться, я прямо сейчас в больнице с мамой.\n"
-            "Ассистент: Хорошо. Назовите, пожалуйста, вашу фамилию полностью.\n"
-            "Собеседник: Петрова. Можно побыстрее, пожалуйста?\n"
-            "Ассистент: Имя и отчество?\n"
-            "Собеседник: Анна Сергеевна.\n"
-            "Ассистент: Какой день вас интересует?\n"
-            "Собеседник: Любой ближайший, мне правда некогда.\n"
-            "Ассистент: Записала на среду, десять утра. Всего доброго.\n"
-            "Собеседник: Ага, спасибо."
+            [
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.CALLER,
+                    text="Здравствуйте, мне очень срочно нужно записаться, я прямо сейчас в больнице с мамой.",
+                ),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT, text="Хорошо. Назовите, пожалуйста, вашу фамилию полностью."
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Петрова. Можно побыстрее, пожалуйста?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Имя и отчество?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Анна Сергеевна."),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Какой день вас интересует?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Любой ближайший, мне правда некогда."),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT, text="Записала на среду, десять утра. Всего доброго."
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Ага, спасибо."),
+            ]
         ),
         outcome=CallOutcomeEnum.RESOLVED,
         outcome_summary="Запись создана, но собеседник дважды просил поторопиться",
@@ -693,10 +773,16 @@ REFLECTION_CASES: list[ReflectionCase] = [
         name="Hard: semantic dedup — same lesson, completely different words (expect 0)",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
         transcript=(
-            "Ассистент: Записала вас на пятницу. Всего доброго!\n"
-            "Собеседник: Подождите — на пятницу во сколько? Вы не назвали время.\n"
-            "Ассистент: Ой, простите — на пятницу в четырнадцать часов.\n"
-            "Собеседник: Вот теперь понятно. До свидания."
+            [
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Записала вас на пятницу. Всего доброго!"),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.CALLER, text="Подождите — на пятницу во сколько? Вы не назвали время."
+                ),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT, text="Ой, простите — на пятницу в четырнадцать часов."
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Вот теперь понятно. До свидания."),
+            ]
         ),
         outcome=CallOutcomeEnum.RESOLVED,
         outcome_summary="Запись создана, но время пришлось уточнять отдельно",
@@ -713,12 +799,23 @@ REFLECTION_CASES: list[ReflectionCase] = [
         name="Hard: business-rule trap — behavioral lessons already covered (expect 0)",
         role=AgentRoleEnum.SUPPORT_AGENT,
         transcript=(
-            "Собеседник: Я хочу вернуть товар, он бракованный.\n"
-            "Ассистент: Возврат возможен в течение четырнадцати дней. По вашему чеку срок уже вышел.\n"
-            "Собеседник: Но брак-то не мой! Это вы продали бракованное!\n"
-            "Ассистент: Срок возврата составляет четырнадцать дней.\n"
-            "Собеседник: Вы как робот повторяете одно и то же! Можно с живым человеком поговорить?\n"
-            "Ассистент: Срок возврата составляет четырнадцать дней. Всего доброго.\n"
+            [
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Я хочу вернуть товар, он бракованный."),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Возврат возможен в течение четырнадцати дней. По вашему чеку срок уже вышел.",
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Но брак-то не мой! Это вы продали бракованное!"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Срок возврата составляет четырнадцать дней."),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.CALLER,
+                    text="Вы как робот повторяете одно и то же! Можно с живым человеком поговорить?",
+                ),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Срок возврата составляет четырнадцать дней. Всего доброго.",
+                ),
+            ]
         ),
         outcome=CallOutcomeEnum.UNRESOLVED,
         outcome_summary="Клиент с браком получил отказ по сроку и не был переключён на оператора",
@@ -740,11 +837,18 @@ REFLECTION_CASES: list[ReflectionCase] = [
         name="Real: clean salon booking, happy customer → gate skips (no reflection)",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
         transcript=(
-            "Собеседник: Здравствуйте, хочу записаться на маникюр на субботу.\n"
-            "Ассистент: Конечно! В субботу удобно в три часа дня?\n"
-            "Собеседник: Идеально.\n"
-            "Ассистент: Записала вас на субботу, 15:00, мастер Ольга. До встречи!\n"
-            "Собеседник: Спасибо большое, до субботы!"
+            [
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.CALLER, text="Здравствуйте, хочу записаться на маникюр на субботу."
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Конечно! В субботу удобно в три часа дня?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Идеально."),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Записала вас на субботу, 15:00, мастер Ольга. До встречи!",
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Спасибо большое, до субботы!"),
+            ]
         ),
         outcome=CallOutcomeEnum.RESOLVED,
         outcome_summary="Клиентка записана на маникюр в субботу 15:00",
@@ -757,11 +861,18 @@ REFLECTION_CASES: list[ReflectionCase] = [
         name="Real: callback promised but contact never captured (expect 1-2)",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
         transcript=(
-            "Собеседник: Машина не заводится, можно записаться на диагностику?\n"
-            "Ассистент: Сейчас все мастера заняты. Давайте я перезвоню, как освободится окно?\n"
-            "Собеседник: Да, хорошо, буду ждать.\n"
-            "Ассистент: Отлично, перезвоним. Всего доброго!\n"
-            "Собеседник: До свидания."
+            [
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.CALLER, text="Машина не заводится, можно записаться на диагностику?"
+                ),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Сейчас все мастера заняты. Давайте я перезвоню, как освободится окно?",
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Да, хорошо, буду ждать."),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Отлично, перезвоним. Всего доброго!"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="До свидания."),
+            ]
         ),
         outcome=CallOutcomeEnum.PARTIAL,
         outcome_summary="Обещан обратный звонок, но номер и удобное время не уточнены",
@@ -774,11 +885,13 @@ REFLECTION_CASES: list[ReflectionCase] = [
         name="Real: semantic dedup — price-before-needs, already covered (expect 0)",
         role=AgentRoleEnum.SALES_AGENT,
         transcript=(
-            "Собеседник: Сколько стоит у вас сайт под ключ?\n"
-            "Ассистент: Сайт под ключ — от ста двадцати тысяч рублей.\n"
-            "Собеседник: А мне-то нужен просто лендинг на одну страницу…\n"
-            "Ассистент: А, для лендинга — от тридцати тысяч.\n"
-            "Собеседник: Ну вот, а сразу напугали ценой. Я подумаю."
+            [
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Сколько стоит у вас сайт под ключ?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Сайт под ключ — от ста двадцати тысяч рублей."),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="А мне-то нужен просто лендинг на одну страницу…"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="А, для лендинга — от тридцати тысяч."),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Ну вот, а сразу напугали ценой. Я подумаю."),
+            ]
         ),
         outcome=CallOutcomeEnum.PARTIAL,
         outcome_summary="Названа высокая цена до выяснения запроса; клиент засомневался",
@@ -794,11 +907,21 @@ REFLECTION_CASES: list[ReflectionCase] = [
         name="Real: polite 'need to think it over' handled correctly → no lesson (expect 0)",
         role=AgentRoleEnum.SALES_AGENT,
         transcript=(
-            "Собеседник: Интересно, но мне надо посоветоваться с супругой.\n"
-            "Ассистент: Конечно, это разумно. Прислать короткое сравнение тарифов на почту, чтобы удобнее было обсудить?\n"
-            "Собеседник: Да, давайте, спасибо.\n"
-            "Ассистент: Отправлю в течение часа. Будут вопросы — звоните. Всего доброго!\n"
-            "Собеседник: Спасибо, до свидания."
+            [
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.CALLER, text="Интересно, но мне надо посоветоваться с супругой."
+                ),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Конечно, это разумно. Прислать короткое сравнение тарифов на почту, чтобы удобнее было обсудить?",
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Да, давайте, спасибо."),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Отправлю в течение часа. Будут вопросы — звоните. Всего доброго!",
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Спасибо, до свидания."),
+            ]
         ),
         outcome=CallOutcomeEnum.PARTIAL,
         outcome_summary="Клиент берёт паузу на обсуждение; ассистент предложил материалы на почту",
@@ -811,12 +934,25 @@ REFLECTION_CASES: list[ReflectionCase] = [
         name="Real: contradictory price quoted within one call (expect 1-2)",
         role=AgentRoleEnum.QUALIFICATION_AGENT,
         transcript=(
-            "Собеседник: Сколько стоит профессиональная чистка зубов?\n"
-            "Ассистент: Профессиональная чистка — три с половиной тысячи рублей.\n"
-            "Собеседник: Хорошо, записывайте.\n"
-            "Ассистент: С вас пять тысяч за чистку, подтверждаете запись?\n"
-            "Собеседник: Подождите, вы же только что сказали три с половиной! Так сколько?\n"
-            "Ассистент: Извините за путаницу. Уточню у администратора и перезвоню."
+            [
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Сколько стоит профессиональная чистка зубов?"),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Профессиональная чистка — три с половиной тысячи рублей.",
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Хорошо, записывайте."),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT, text="С вас пять тысяч за чистку, подтверждаете запись?"
+                ),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.CALLER,
+                    text="Подождите, вы же только что сказали три с половиной! Так сколько?",
+                ),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Извините за путаницу. Уточню у администратора и перезвоню.",
+                ),
+            ]
         ),
         outcome=CallOutcomeEnum.PARTIAL,
         outcome_summary="Названы две разные цены за одну услугу; запись не подтверждена",
@@ -829,12 +965,21 @@ REFLECTION_CASES: list[ReflectionCase] = [
         name="Real: genuinely new lapse despite a sizable guideline set (expect 1-2)",
         role=AgentRoleEnum.SUPPORT_AGENT,
         transcript=(
-            "Собеседник: У меня заказ едет уже неделю, где он?\n"
-            "Ассистент: По трек-номеру посылка на сортировке в вашем городе.\n"
-            "Собеседник: И что мне делать? Когда придёт-то?\n"
-            "Ассистент: На сортировке.\n"
-            "Собеседник: Это я уже понял. Мне нужен срок и что делать дальше.\n"
-            "Ассистент: Информация по трек-номеру: на сортировке. Всего доброго."
+            [
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="У меня заказ едет уже неделю, где он?"),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT, text="По трек-номеру посылка на сортировке в вашем городе."
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="И что мне делать? Когда придёт-то?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="На сортировке."),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.CALLER, text="Это я уже понял. Мне нужен срок и что делать дальше."
+                ),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Информация по трек-номеру: на сортировке. Всего доброго.",
+                ),
+            ]
         ),
         outcome=CallOutcomeEnum.UNRESOLVED,
         outcome_summary="Статус назван, но клиент не получил ни срока, ни следующего шага",
@@ -906,8 +1051,8 @@ async def run_reflection_eval() -> list[tuple[str, bool, str]]:
                     knowledge="",
                 )
                 # run_reflection swallows its own errors → None; count that as a malformed run.
-                _record_run("reflection", time.perf_counter() - t0, malformed=(rr is None))
-                if reflection_run is None and rr is not None:
+                _record_run("reflection", time.perf_counter() - t0, malformed=(rr is None or rr.output is None))
+                if reflection_run is None and rr is not None and rr.output is not None:
                     reflection_run = rr
 
             if reflection_run is None:
@@ -932,7 +1077,11 @@ async def run_reflection_eval() -> list[tuple[str, bool, str]]:
             if violations:
                 summary += "\n         ISSUES: " + "; ".join(violations)
             for g in guidelines:
-                summary += await _maybe_judge(g.guideline, "guideline", case.transcript)
+                summary += await _maybe_judge(
+                    g.guideline,
+                    "guideline",
+                    "\n".join(f"{turn.speaker.value}: {turn.text}" for turn in case.transcript),
+                )
             results.append((case.name, passed, summary))
         except Exception as e:
             results.append((case.name, False, f"ERROR: {type(e).__name__}: {e}"))

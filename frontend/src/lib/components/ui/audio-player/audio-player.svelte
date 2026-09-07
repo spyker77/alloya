@@ -4,7 +4,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { getCallRecording } from '$lib/api/generated';
 	import { AUDIO_SKIP_SECONDS } from '$lib/constants';
-	import { CircleAlert, Rewind, FastForward, Play, Pause } from 'lucide-svelte';
+	import { CircleAlert, Rewind, FastForward, Play, Pause } from '@lucide/svelte';
 
 	interface Props {
 		callId?: string;

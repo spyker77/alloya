@@ -3,7 +3,7 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import type { HandoverVariant } from '$lib/utils/conversation';
-	import { PhoneForwarded, PhoneMissed, Users } from 'lucide-svelte';
+	import { PhoneForwarded, PhoneMissed, Users } from '@lucide/svelte';
 
 	let {
 		variant,

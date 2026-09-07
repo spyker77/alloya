@@ -33,7 +33,7 @@
 	import { ChatBubble } from '$lib/components/ui/chat-bubble';
 	import { MoodSection } from '$lib/components/ui/mood-section';
 	import { SummarySection } from '$lib/components/ui/summary-section';
-	import { PhoneCall, CircleAlert, MessageSquare, X } from 'lucide-svelte';
+	import { PhoneCall, CircleAlert, MessageSquare, X } from '@lucide/svelte';
 	import { slide } from 'svelte/transition';
 	import { cubicOut } from 'svelte/easing';
 	import { buildMoodSyncData, groupPositions } from '$lib/utils';

@@ -80,6 +80,10 @@ class PaymentResponse(BaseModel):
 
     id: UUID
     amount: int
+    received_amount: int | None
+    refunded_amount: int
+    wallet_credit_minor: int
+    reconciliation_required: bool
     currency: CurrencyEnum
     status: PaymentStatusEnum
     description: str | None
@@ -88,6 +92,7 @@ class PaymentResponse(BaseModel):
     paid_at: datetime | None
     workspace_id: UUID
     subscription_id: UUID | None
+    plan_id: UUID | None
     created_at: datetime
 
 
@@ -186,6 +191,7 @@ class TrialSummaryResponse(BaseModel):
 class BillingOverviewResponse(BaseModel):
     subscription: SubscriptionWithPlanResponse | None
     recent_payments: list[PaymentResponse]
+    included_seconds_remaining: int
     trial: TrialSummaryResponse | None = None
     cycle_billed_minor: int = 0
     cycle_seconds_used: int = 0
@@ -195,4 +201,11 @@ class BillingOverviewResponse(BaseModel):
     renewal_price_minor: int = 0
     renewal_credit_minor: int = 0
     autopay_enabled: bool = False
+    can_change_plan: bool
+    can_subscribe: bool
+    can_cancel: bool
+    can_resume: bool
+    usage_cycle_end: datetime | None
     card_provider: PaymentProviderEnum
+    wire_invoice_term_days: int
+    access_terminates_at: datetime | None

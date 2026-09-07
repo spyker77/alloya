@@ -10,7 +10,7 @@
 	import { cn } from '$lib/utils';
 	import { onMount } from 'svelte';
 	import { Popover } from 'bits-ui';
-	import { ChevronDown } from 'lucide-svelte';
+	import { ChevronDown } from '@lucide/svelte';
 	import { ThemeIcon } from '$lib/components/ui/theme';
 	import { Logo } from '$lib/components/ui/logo';
 	import { Button } from '$lib/components/ui/button';

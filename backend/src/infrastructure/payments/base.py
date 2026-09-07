@@ -28,8 +28,16 @@ class WebhookEventType(StrEnum):
     REFUND = "payment.refund"
 
 
+PAYMENT_WEBHOOK_PATHS: dict[PaymentProviderEnum, str] = {
+    PaymentProviderEnum.CLOUDPAYMENTS: "/cloudpayments",
+    PaymentProviderEnum.BEPAID: "/bepaid",
+    PaymentProviderEnum.TBANK_BUSINESS: "/tbank",
+    PaymentProviderEnum.TOCHKA_BUSINESS: "/tochka",
+}
+
+
 def payment_webhook_url(provider: PaymentProviderEnum) -> str:
-    return f"https://{CONFIG.DOMAIN}/api/webhook/payment/{provider.value}"
+    return f"https://{CONFIG.DOMAIN}/api/webhook/payment{PAYMENT_WEBHOOK_PATHS[provider]}"
 
 
 retry_transient = retry(

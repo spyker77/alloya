@@ -107,7 +107,7 @@ def test_the_demo_kb_yearly_discount_matches_the_catalog_math():
     flat = re.sub(r"\s+", " ", DEMO_KB.read_text(encoding="utf-8"))
     for spec in PLAN_CATALOG:
         if spec.is_active:
-            assert spec.yearly_price == spec.monthly_price * 10
+            assert spec.yearly_price <= spec.monthly_price * 10
     assert "2 месяца бесплатно" in flat
 
 

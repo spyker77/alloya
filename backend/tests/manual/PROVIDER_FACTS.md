@@ -1,7 +1,8 @@
-# Measured Yandex realtime behaviour
+# Provider evidence: live probes and primary contracts
 
-Every row was produced by a probe in `check_realtime_conformance.py` and written here by that probe.
-Re-derive any row with `make manual M=check_realtime_conformance ARGS="gaps <probe>"`.
+Rows prefixed `contract-` are dated checks of linked primary documentation, not live observations.
+Other rows were produced by `check_realtime_conformance.py`; re-derive them with
+`make manual M=check_realtime_conformance ARGS="gaps <probe>"`.
 
 **A row is evidence, not doctrine.** It records what the provider did on the date shown. Yandex ships
 changes we are not told about, so an answer older than a couple of months is a hypothesis again — re-run
@@ -11,7 +12,8 @@ comment and cost a full day of misdirected debugging.
 
 <!-- probe-verdicts:start -->
 | probe | question | answer | measured |
-|---|---|---|---|
+| --- | --- | --- | --- |
+| `contract-tochka-incoming-payment` | Which fields identify a received bank transfer and its recipient? | [Official incomingPayment contract and JWT example](https://developers.tochka.com/docs/tochka-api/opisanie-metodov/vebhuki/incomingPayment): `paymentId` identifies the physical bank payment, not our invoice; `SideRecipient.amount/currency/account/bankCode` describe the credited side, and `customerCode` identifies the bank customer. Our order correlation remains the invoice reference in `purpose`. Nested fields only; no primary evidence for a flat amount fallback. Verified with exact-decimal and same-key/wrong-recipient tests in `test_tochka_business_provider.py`, not a live payment | 2026-09-06 (contract) |
 | `dead-turn-shape` | Does the dead-turn recovery payload (response.create WITH instructions) actually produce a reply? | response.create WITH instructions 4/4; response.create BARE 4/4 | 2026-08-07 |
 | `eou-classifier` | Is SpeechKit STT v3's eou_classifier a semantic endpointer? | ⚠ NO — a timer: fires on 100% of complete AND 100% of mid-phrase clips; floor ~1.1s, slower than our 900ms window | 2026-08-30 |
 | `kb-empty-text` | Does a KB-backed turn with file_search draw an empty response? | 0/8 produced no audio | 2026-08-07 |

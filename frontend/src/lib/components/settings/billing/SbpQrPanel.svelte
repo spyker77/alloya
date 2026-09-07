@@ -3,13 +3,13 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { Button } from '$lib/components/ui/button';
-	import { Smartphone } from 'lucide-svelte';
-	import { formatCostMajor, minorToMajor } from '$lib/utils';
+	import { Smartphone } from '@lucide/svelte';
+	import { formatCostMinor } from '$lib/utils';
 	import { CopyButton } from '$lib/components/ui/copy-button';
-	import { REGION } from '$lib/region';
 
 	interface Props {
 		amount: number;
+		currency: string;
 		qrId: string;
 		deeplink: string;
 		qrDataUrl: string;
@@ -17,7 +17,7 @@
 		onClose: () => void;
 	}
 
-	let { amount, qrId, deeplink, qrDataUrl, instructions, onClose }: Props = $props();
+	let { amount, currency, qrId, deeplink, qrDataUrl, instructions, onClose }: Props = $props();
 </script>
 
 <div class="space-y-5">
@@ -31,7 +31,7 @@
 		/>
 		<div class="text-center">
 			<div class="text-foreground text-2xl font-bold">
-				{formatCostMajor(minorToMajor(amount), REGION.DEFAULT_CURRENCY, 0)}
+				{formatCostMinor(amount, currency, 2)}
 			</div>
 			<div class="text-muted-foreground text-xs tabular-nums">
 				{m.settings_sbp_qr_id_label()}: {qrId.slice(0, 13)}…

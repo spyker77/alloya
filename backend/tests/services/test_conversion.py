@@ -321,14 +321,17 @@ async def test_metrica_authorization_header(db_session, monkeypatch):
 async def test_on_payment_credited_emits_paid_conversion(db_session):
     ws = await _make_workspace(db_session, {"ym_client_id": "CID"})
     await db_session.commit()
-    await on_payment_credited(ws.id)
-    assert await _count_events(db_session, ws.id) == 1
+    await on_payment_credited(ws.id, 99_000)
+    conversion = (
+        await db_session.execute(select(ConversionEvent).where(ConversionEvent.workspace_id == ws.id))
+    ).scalar_one()
+    assert conversion.price_minor == 99_000
 
 
 async def test_on_payment_credited_skips_organic_workspace(db_session):
     ws = await _make_workspace(db_session, attribution=None)  # organic
     await db_session.commit()
-    await on_payment_credited(ws.id)
+    await on_payment_credited(ws.id, 99_000)
     assert await _count_events(db_session, ws.id) == 0  # nothing to attribute
 
 
@@ -340,7 +343,7 @@ async def test_on_payment_credited_non_fatal_if_emit_raises(db_session, monkeypa
     ws = await _make_workspace(db_session, {"ym_client_id": "CID"})
     await db_session.commit()
     with caplog.at_level("ERROR"):
-        await on_payment_credited(ws.id)  # must not raise
+        await on_payment_credited(ws.id, 99_000)
     assert any("paid conversion" in r.message for r in caplog.records)
 
 

@@ -11,7 +11,7 @@
 	import type { AssistantCreate, RoleDefinitionResponse as RoleDefinition, BuiltinToolEnum } from '$lib/api/generated';
 
 	import { toast } from 'svelte-sonner';
-	import { Check } from 'lucide-svelte';
+	import { Check } from '@lucide/svelte';
 	import { getRoleByBackendKey } from '$lib/data/assistant-roles';
 	import { Button } from '$lib/components/ui/button';
 	import { Spinner } from '$lib/components/ui/spinner';

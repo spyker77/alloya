@@ -10,24 +10,28 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
-	import { FileText } from 'lucide-svelte';
-	import { formatCostMinor, getErrorMessage } from '$lib/utils';
+	import { FileText } from '@lucide/svelte';
+	import { currencySymbol, formatCostMinor, formatPriceMinor, getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import SbpQrPanel from './SbpQrPanel.svelte';
 	import QRCode from 'qrcode';
+	import { REGION } from '$lib/region';
+	import { moneyInputMinor } from './helpers';
 
 	interface Props {
 		open: boolean;
 		cardProvider: PaymentProviderEnum;
+		currency: string;
 		onReload: () => Promise<void> | void;
 	}
 
-	let { open = $bindable(), cardProvider, onReload }: Props = $props();
+	let { open = $bindable(), cardProvider, currency, onReload }: Props = $props();
 
-	const TOPUP_PRESETS_KOPECKS = [300_000, 1_000_000, 3_000_000, 10_000_000] as const;
+	const TOPUP_PRESETS_MINOR = [300_000, 1_000_000, 3_000_000, 10_000_000] as const;
 	type TopupMethod = 'card' | 'sbp' | 'invoice';
 
-	let topupAmountKopecks = $state<number>(TOPUP_PRESETS_KOPECKS[1]);
+	let topupDraft = $state<string | number>(TOPUP_PRESETS_MINOR[1] / 100);
+	let topupAmountMinor = $derived(moneyInputMinor(topupDraft));
 	let method = $state<TopupMethod>('card');
 	let sbpResult = $state<SbpPaymentResponse | null>(null);
 	let sbpQrDataUrl = $state<string | null>(null);
@@ -44,6 +48,9 @@
 		sbp: m.billing_topup_sbp_description,
 		invoice: m.billing_topup_invoice_description
 	};
+	const methods = $derived(
+		Object.entries(METHOD_LABELS).filter(([id]) => REGION.COUNTRY_CODE === 'RU' || id === 'card')
+	);
 
 	function resetResults() {
 		sbpResult = null;
@@ -59,11 +66,12 @@
 
 	const topup = createResource(
 		async () => {
+			if (topupAmountMinor === null) return;
 			if (method === 'card') {
 				const origin = window.location.origin;
 				const resp = await topupBalance({
 					body: {
-						amount: topupAmountKopecks,
+						amount: topupAmountMinor,
 						payment_provider: cardProvider,
 						success_url: `${origin}/dashboard/settings?tab=billing&topup=success`,
 						fail_url: `${origin}/dashboard/settings?tab=billing&topup=fail`
@@ -79,7 +87,7 @@
 				return;
 			}
 			if (method === 'sbp') {
-				const result = await topupBySbp({ body: { amount: topupAmountKopecks }, throwOnError: true });
+				const result = await topupBySbp({ body: { amount: topupAmountMinor }, throwOnError: true });
 				const qrDataUrl = await QRCode.toDataURL(result.deeplink, {
 					margin: 1,
 					width: 320,
@@ -90,13 +98,13 @@
 				sbpResult = result;
 				return;
 			}
-			const invoice = await topupByInvoice({ body: { amount: topupAmountKopecks }, throwOnError: true });
+			const invoice = await topupByInvoice({ body: { amount: topupAmountMinor }, throwOnError: true });
 			if (!open) return;
 			invoiceResult = invoice;
 		},
 		{
 			onError: (err) => {
-				const message = getErrorMessage(err, m.common_saved());
+				const message = getErrorMessage(err, m.errors_generic());
 				toast.error(message);
 				return message;
 			}
@@ -104,8 +112,8 @@
 	);
 
 	function submitTopup() {
-		if (!topupAmountKopecks || topupAmountKopecks < 10_000) {
-			toast.error(m.billing_topup_min_amount());
+		if (topupAmountMinor === null || topupAmountMinor < 10_000) {
+			toast.error(m.billing_topup_min_amount({ amount: formatPriceMinor(10_000, currency) }));
 			return;
 		}
 		void topup.run();
@@ -128,6 +136,7 @@
 	{#if sbpResult && sbpQrDataUrl}
 		<SbpQrPanel
 			amount={sbpResult.amount}
+			{currency}
 			qrId={sbpResult.qr_id}
 			deeplink={sbpResult.deeplink}
 			qrDataUrl={sbpQrDataUrl}
@@ -143,7 +152,7 @@
 						{m.billing_topup_invoice_issued({ number: invoiceResult.invoice_number ?? '—' })}
 					</div>
 					<div class="text-foreground mt-1 text-2xl font-bold">
-						{formatCostMinor(invoiceResult.amount, 'RUB', 0)}
+						{formatCostMinor(invoiceResult.amount, currency, 2)}
 					</div>
 				</div>
 			</div>
@@ -163,37 +172,30 @@
 		</div>
 	{:else}
 		<div class="space-y-4">
-			<SegmentedControl
-				segments={Object.entries(METHOD_LABELS).map(([id, label]) => ({ id, label: label() }))}
-				value={method}
-				onchange={(id) => (method = id as TopupMethod)}
-			/>
+			{#if methods.length > 1}
+				<SegmentedControl
+					segments={methods.map(([id, label]) => ({ id, label: label() }))}
+					value={method}
+					onchange={(id) => (method = id as TopupMethod)}
+				/>
+			{/if}
 
 			<p class="text-muted-foreground min-h-10 text-sm">{METHOD_DESCRIPTIONS[method]()}</p>
 
 			<div class="grid grid-cols-2 gap-2">
-				{#each TOPUP_PRESETS_KOPECKS as preset (preset)}
+				{#each TOPUP_PRESETS_MINOR as preset (preset)}
 					<Button
-						variant={topupAmountKopecks === preset ? 'default' : 'outline'}
-						onclick={() => (topupAmountKopecks = preset)}
+						variant={topupAmountMinor === preset ? 'default' : 'outline'}
+						onclick={() => (topupDraft = preset / 100)}
 					>
-						{formatCostMinor(preset, 'RUB', 0)}
+						{formatPriceMinor(preset, currency)}
 					</Button>
 				{/each}
 			</div>
 
 			<div>
-				<Label for="topup-custom">{m.billing_topup_custom()} (₽)</Label>
-				<Input
-					id="topup-custom"
-					type="number"
-					min="100"
-					value={Math.floor(topupAmountKopecks / 100)}
-					oninput={(e) => {
-						const v = parseInt((e.target as HTMLInputElement).value || '0', 10);
-						topupAmountKopecks = v > 0 ? v * 100 : 0;
-					}}
-				/>
+				<Label for="topup-custom">{m.billing_topup_custom()} ({currencySymbol(currency)})</Label>
+				<Input id="topup-custom" type="number" min="100" step="0.01" bind:value={topupDraft} />
 			</div>
 
 			<div class="flex justify-end gap-2">

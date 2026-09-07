@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import * as m from '$lib/i18n/messages-website';
 
-	import { Mail, Building2, Hash, BadgeCheck, Send, CircleCheck } from 'lucide-svelte';
+	import { Mail, Building2, Hash, BadgeCheck, Send, CircleCheck } from '@lucide/svelte';
 	import TelegramIcon from '$lib/components/icons/TelegramIcon.svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import PageHero from '$lib/components/website/PageHero.svelte';

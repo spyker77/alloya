@@ -12,7 +12,7 @@
 	import { SOLUTIONS_NAV_GROUPS } from '$lib/data/solutions-nav';
 	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
 	import { BottomTabBar } from '$lib/components/ui/bottom-tab-bar';
-	import { House, Layers, Briefcase, Users, CreditCard, LayoutDashboard, LogIn } from 'lucide-svelte';
+	import { House, Layers, Briefcase, Users, CreditCard, LayoutDashboard, LogIn } from '@lucide/svelte';
 	import { ThemeIcon, ThemeLabel } from '$lib/components/ui/theme';
 	import { LEGAL } from '$lib/legal';
 	import { BRAND, CONTACTS } from '$lib/identity';

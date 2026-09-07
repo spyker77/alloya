@@ -20,7 +20,7 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { createFilteredList } from '$lib/utils/filtered-list.svelte';
 	import { getErrorMessage } from '$lib/utils';
-	import { Plus, UsersRound } from 'lucide-svelte';
+	import { Plus, UsersRound } from '@lucide/svelte';
 
 	let { data } = $props();
 

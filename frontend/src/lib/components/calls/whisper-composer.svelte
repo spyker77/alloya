@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { SendHorizontal } from 'lucide-svelte';
+	import { SendHorizontal } from '@lucide/svelte';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };

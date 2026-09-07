@@ -11,7 +11,7 @@
 	import { callCounterparty } from '$lib/utils';
 	import { theme } from '$lib/stores/theme.svelte';
 	import { auth } from '$lib/stores/auth.svelte';
-	import { Search, Users, Phone, LogOut, ArrowRight } from 'lucide-svelte';
+	import { Search, Users, Phone, LogOut, ArrowRight } from '@lucide/svelte';
 	import { ThemeIcon } from '$lib/components/ui/theme';
 
 	import { resolveLabel, isToggleShortcut, type CommandItem } from './helpers';

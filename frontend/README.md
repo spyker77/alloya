@@ -8,7 +8,7 @@ SvelteKit frontend for the Alloya platform.
 - **Tailwind CSS v4**
 - **TypeScript**
 - **bits-ui v2** for headless UI primitives
-- **lucide-svelte** for icons
+- **@lucide/svelte** for icons
 - **svelte-sonner** for toasts
 - **Plain TypeScript i18n module** (`src/lib/i18n/`) — single Russian locale with `Intl.PluralRules`-backed plural handling. No compile step, no runtime library.
 

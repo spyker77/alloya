@@ -58,8 +58,16 @@
 		RotateCcw,
 		Pencil,
 		Trash2
-	} from 'lucide-svelte';
-	import { applySortDirection, formatDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
+	} from '@lucide/svelte';
+	import {
+		applySortDirection,
+		formatCostMinor,
+		formatDate,
+		getErrorMessage,
+		toggleSort,
+		type SortDirection
+	} from '$lib/utils';
+	import { REGION } from '$lib/region';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { LoadError } from '$lib/components/ui/load-error';
 	import AddNumberWizard from './AddNumberWizard.svelte';
@@ -339,6 +347,19 @@
 	}
 </script>
 
+{#snippet rentalDetails(phone: PhoneNumber)}
+	{#if phone.source === PhoneNumberSource.PROVIDER_RENTED || phone.source === PhoneNumberSource.BYOC_FORWARDING}
+		<div class="text-muted-foreground mt-2 space-y-1 font-sans text-xs" data-testid="phone-rental-details">
+			<p>{m.numbers_rental_fee({ amount: formatCostMinor(phone.monthly_fee_minor, REGION.DEFAULT_CURRENCY, 2) })}</p>
+			{#if phone.status === PhoneNumberStatus.SUSPENDED && phone.suspended_until}
+				<p class="text-warning-700">{m.numbers_rental_recover_until({ date: formatDate(phone.suspended_until) })}</p>
+			{:else if phone.status === PhoneNumberStatus.ACTIVE && phone.next_charged_at}
+				<p>{m.numbers_rental_next_charge({ date: formatDate(phone.next_charged_at) })}</p>
+			{/if}
+		</div>
+	{/if}
+{/snippet}
+
 {#if phoneNumbers.length > 0}
 	<div class="grid gap-4 @xl:grid-cols-3">
 		<StatCard title={m.numbers_stat_total()} icon={Hash}>
@@ -368,20 +389,20 @@
 	<div class="grid grid-cols-1 gap-3 md:hidden">
 		{#each phoneNumbers as phone (phone.id)}
 			{@const reason = diagnosticReason(phone)}
-			<Card>
+			<Card data-testid="phone-mobile-card">
 				<CardContent class="p-4">
-					<div class="flex items-start justify-between gap-3">
-						<div class="min-w-0 flex-1">
+					<div class="flex flex-wrap items-start justify-between gap-3">
+						<div class="min-w-0 flex-1 basis-48">
 							{#if phone.source === PhoneNumberSource.BYOC_FORWARDING && phone.marketed_number}
-								<p class="truncate font-mono font-medium">{phone.marketed_number}</p>
-								<p class="text-muted-foreground mt-0.5 truncate font-mono text-xs">
+								<p class="font-mono font-medium">{phone.marketed_number}</p>
+								<p class="text-muted-foreground mt-0.5 font-mono text-xs">
 									{m.settings_phonefwd_via({ receiver: phone.phone_number })}
 								</p>
 							{:else}
-								<p class="truncate font-mono font-medium">{phone.phone_number}</p>
+								<p class="font-mono font-medium">{phone.phone_number}</p>
 							{/if}
 							{#if phone.friendly_name}
-								<p class="text-muted-foreground mt-0.5 text-sm">{phone.friendly_name}</p>
+								<p class="text-muted-foreground mt-0.5 text-sm break-words">{phone.friendly_name}</p>
 							{/if}
 							<div class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
 								<span class="text-muted-foreground inline-flex items-center gap-1">
@@ -403,6 +424,7 @@
 						</div>
 						<PhoneStatusBadge status={phone.status} />
 					</div>
+					{@render rentalDetails(phone)}
 
 					{#if phone.status === PhoneNumberStatus.FAILED && reason}
 						<div
@@ -418,7 +440,7 @@
 						<p class="text-muted-foreground mt-3 text-xs">{lastTestedLabel(phone)}</p>
 					{/if}
 
-					<div class="mt-3 grid grid-cols-2 gap-2 border-t pt-3">
+					<div class="mt-3 flex flex-wrap items-center gap-2 border-t pt-3" data-testid="phone-mobile-actions">
 						{#if canRetest(phone)}
 							<Button
 								variant="outline"
@@ -475,6 +497,7 @@
 							</Button>
 						{/if}
 						<RowActions
+							class="ml-auto"
 							actions={[
 								{ label: m.common_edit(), icon: Pencil, onclick: () => openEditPhoneNumber(phone) },
 								{
@@ -545,6 +568,7 @@
 								{#if phone.friendly_name}
 									<div class="text-muted-foreground mt-0.5 font-sans text-xs">{phone.friendly_name}</div>
 								{/if}
+								{@render rentalDetails(phone)}
 							</TableCell>
 							<TableCell>
 								<span

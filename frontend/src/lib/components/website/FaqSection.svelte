@@ -2,7 +2,7 @@
 	import * as m from '$lib/i18n/messages-website';
 	import { PRICING_FAQ_KEYS, faqItems } from '$lib/i18n/lookups-website';
 	import { Accordion } from 'bits-ui';
-	import { ChevronDown } from 'lucide-svelte';
+	import { ChevronDown } from '@lucide/svelte';
 	import Section from './Section.svelte';
 	import SectionHeading from './SectionHeading.svelte';
 

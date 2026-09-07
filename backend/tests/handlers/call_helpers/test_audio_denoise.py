@@ -152,8 +152,16 @@ def test_the_speech_verdict_carries_information_rather_than_a_constant():
     assert not any(voiced_on_silence)
 
 
-def test_process_is_unchanged_for_the_server_vad_path():
-    plain, with_voice = build_noise_suppressor(), build_noise_suppressor()
+def test_process_is_the_voice_path_minus_its_verdicts(monkeypatch):
+    suppressor = build_noise_suppressor()
     frame = b"\x11\x00" * int(AUDIO.SAMPLE_RATE * 20 / 1000)
+    seen: list[bytes] = []
 
-    assert plain.process(frame) == with_voice.process_with_voice(frame)[0]
+    def voice_path(pcm8k: bytes) -> tuple[bytes, list[bool]]:
+        seen.append(pcm8k)
+        return b"denoised", [True, False]
+
+    monkeypatch.setattr(suppressor, "process_with_voice", voice_path)
+
+    assert suppressor.process(frame) == b"denoised"
+    assert seen == [frame]

@@ -1,8 +1,8 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
 	import { pricingTierMessages } from '$lib/i18n/lookups-website';
-	import { cn, formatCostMajor, formatNumber } from '$lib/utils';
-	import { CircleCheck } from 'lucide-svelte';
+	import { cn, formatNumber, formatPriceMajor } from '$lib/utils';
+	import { CircleCheck } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
 	import type { PricingTierKey } from '$lib/data/pricing';
 
@@ -33,7 +33,7 @@
 
 <div
 	class={cn(
-		'glass shadow-soft-lg duration-slow relative flex flex-col rounded-2xl p-6 text-left transition-[box-shadow,border-color,opacity] sm:p-8',
+		'glass shadow-soft-lg duration-slow @container relative flex min-w-0 flex-col rounded-2xl p-6 text-left transition-[box-shadow,border-color,opacity] sm:p-8',
 		highlighted && 'glow-border'
 	)}
 >
@@ -43,9 +43,13 @@
 	</div>
 	<p class="text-muted-foreground mt-1 text-sm">{msgs?.desc() ?? ''}</p>
 
-	<div class="mt-6">
-		<span class="text-foreground text-4xl font-extrabold tracking-tight">{formatCostMajor(price, currency, 0)}</span>
-		<span class="text-muted-foreground text-sm font-medium">{m.website_pricing_tier_per_month()}</span>
+	<div class="mt-6 space-y-1">
+		<span class="text-foreground block text-3xl font-extrabold tracking-tight @xs:text-4xl">
+			{formatPriceMajor(price, currency)}
+		</span>
+		<span class="text-muted-foreground block text-sm font-medium whitespace-nowrap"
+			>{m.website_pricing_tier_per_month()}</span
+		>
 	</div>
 
 	<div class="mt-6">
@@ -63,7 +67,7 @@
 		<li class="flex items-center gap-2">
 			<CircleCheck class="text-success-700 h-4 w-4 shrink-0" aria-hidden="true" />
 			<span>
-				<strong class="text-foreground">{formatCostMajor(overageRatePerMinute, currency)}</strong>
+				<strong class="text-foreground">{formatPriceMajor(overageRatePerMinute, currency)}</strong>
 				{m.website_pricing_tier_overage()}
 			</span>
 		</li>

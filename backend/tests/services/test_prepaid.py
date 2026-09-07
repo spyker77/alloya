@@ -17,8 +17,9 @@ from src.infrastructure.payments.base import CardProvider, CheckoutResult, Webho
 from src.models.balance_entry import BalanceEntry
 from src.models.billing import Payment, Subscription
 from src.services.billing import (
-    calculate_call_billing,
+    CallUsage,
     can_workspace_make_calls,
+    price_running_total,
     renewal_credit_applied,
     renewal_price,
 )
@@ -208,7 +209,7 @@ async def test_a_pending_topup_invoice_never_answers_a_subscription_request(
         {"Data": {"documentId": "doc-scope"}, "Links": {}, "Meta": {}},
     )
     await create_legal_entity_profile(status=LegalEntityProfileStatusEnum.INVOICED)
-    await create_subscription(status=SubscriptionStatusEnum.PAST_DUE)
+    await create_subscription(status=SubscriptionStatusEnum.PAST_DUE, current_period_end=utcnow() - timedelta(days=3))
     await db_session.commit()
 
     service = PaymentService(db_session)
@@ -363,14 +364,15 @@ async def test_renewal_preview_card_partial_credit_splits(
     assert renewal_credit_applied(sub) == test_billing_plan.monthly_price // 3
 
 
-async def test_admit_allows_when_bundle_has_space(test_user, create_subscription, create_call):
+async def test_admit_allows_when_bundle_has_space(db_session, test_user, create_subscription, create_call):
     await create_subscription()  # default plan: 1000 included min.
     await create_call(duration=1200)  # 20 min used, way under cap.
-    allowed, _ = await can_workspace_make_calls(test_user.workspace_id)
+    allowed, _ = await can_workspace_make_calls(db_session, test_user.workspace_id)
     assert allowed is True
 
 
 async def test_admit_blocks_when_bundle_exhausted_and_balance_zero(
+    db_session,
     test_user,
     create_subscription,
     create_billing_plan,
@@ -382,12 +384,13 @@ async def test_admit_blocks_when_bundle_exhausted_and_balance_zero(
     )
     await create_subscription(plan=tight_plan, cycle_bundle_seconds_used=600)  # bundle spent, balance 0
 
-    allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
+    allowed, reason = await can_workspace_make_calls(db_session, test_user.workspace_id)
     assert allowed is False
     assert "пополните баланс" in reason.lower()
 
 
 async def test_admit_allows_when_bundle_exhausted_but_balance_funded(
+    db_session,
     test_user,
     create_subscription,
     create_billing_plan,
@@ -400,11 +403,13 @@ async def test_admit_allows_when_bundle_exhausted_but_balance_funded(
     )
     await create_subscription(plan=tight_plan, credit_balance=100_000)
     await create_call(duration=600)
-    allowed, _ = await can_workspace_make_calls(test_user.workspace_id)
+    allowed, _ = await can_workspace_make_calls(db_session, test_user.workspace_id)
     assert allowed is True
 
 
-async def test_admit_blocks_at_spend_cap_even_with_balance(test_user, create_subscription, create_billing_plan):
+async def test_admit_blocks_at_spend_cap_even_with_balance(
+    db_session, test_user, create_subscription, create_billing_plan
+):
     plan = await create_billing_plan(
         slug=f"cap-{uuid4().hex[:8]}",
         included_minutes=10,
@@ -412,12 +417,13 @@ async def test_admit_blocks_at_spend_cap_even_with_balance(test_user, create_sub
     )
     await create_subscription(plan=plan, credit_balance=1_000_000, spend_cap=5_000, cycle_debit_minor=5_000)
 
-    allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
+    allowed, reason = await can_workspace_make_calls(db_session, test_user.workspace_id)
     assert allowed is False
     assert "лимит расходов" in reason.lower()
 
 
 async def test_exhausted_trial_is_blocked_even_holding_a_balance(
+    db_session,
     test_user,
     create_subscription,
     create_billing_plan,
@@ -430,13 +436,14 @@ async def test_exhausted_trial_is_blocked_even_holding_a_balance(
         cycle_bundle_seconds_used=600,  # the 10 trial minutes are spent
     )
 
-    allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
+    allowed, reason = await can_workspace_make_calls(db_session, test_user.workspace_id)
 
     assert allowed is False
     assert "пробн" in reason.lower()
 
 
 async def test_trialing_exhausted_without_balance_is_blocked(
+    db_session,
     test_user,
     create_subscription,
     create_billing_plan,
@@ -448,16 +455,17 @@ async def test_trialing_exhausted_without_balance_is_blocked(
         credit_balance=0,
         cycle_bundle_seconds_used=600,
     )
-    allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
+    allowed, reason = await can_workspace_make_calls(db_session, test_user.workspace_id)
     assert allowed is False
     assert "пробн" in reason.lower()
 
 
 async def test_lapsed_period_grants_no_bundle_and_prices_every_second(
+    db_session,
     test_user,
     create_subscription,
     create_billing_plan,
-    create_call,
+    create_billable_call,
 ):
     plan = await create_billing_plan(
         slug=f"lapsed-{uuid4().hex[:8]}",
@@ -471,14 +479,16 @@ async def test_lapsed_period_grants_no_bundle_and_prices_every_second(
         current_period_end=utcnow() - timedelta(days=30),
     )
 
-    allowed, _ = await can_workspace_make_calls(test_user.workspace_id)
+    allowed, _ = await can_workspace_make_calls(db_session, test_user.workspace_id)
     assert allowed is True, "their own prepaid balance is still their money"
 
-    cost = await calculate_call_billing(test_user.workspace_id, 600)
+    call = await create_billable_call(600)
+    cost = await price_running_total(CallUsage(call.workspace_id, call.id, 600))
     assert cost == 12_000, "an unpaid period grants no bundle — every second is overage, so the balance drains"
 
 
 async def test_lapsed_period_with_no_balance_is_blocked(
+    db_session,
     test_user,
     create_subscription,
     create_billing_plan,
@@ -491,16 +501,18 @@ async def test_lapsed_period_with_no_balance_is_blocked(
         current_period_end=utcnow() - timedelta(days=30),
     )
 
-    allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
+    allowed, reason = await can_workspace_make_calls(db_session, test_user.workspace_id)
 
     assert allowed is False
     assert "не поступила" in reason.lower()
 
 
 async def test_active_subscription_within_its_period_keeps_its_bundle(
+    db_session,
     test_user,
     create_subscription,
     create_billing_plan,
+    create_billable_call,
 ):
     # The guard against over-tightening: a paying customer mid-period must be admitted on the bundle they bought.
     plan = await create_billing_plan(slug=f"paid-{uuid4().hex[:8]}", included_minutes=1000, price_per_extra_minute=1200)
@@ -511,10 +523,13 @@ async def test_active_subscription_within_its_period_keeps_its_bundle(
         current_period_end=utcnow() + timedelta(days=15),
     )
 
-    allowed, _ = await can_workspace_make_calls(test_user.workspace_id)
+    allowed, _ = await can_workspace_make_calls(db_session, test_user.workspace_id)
 
     assert allowed is True
-    assert await calculate_call_billing(test_user.workspace_id, 600) == 0, "in-bundle minutes are not overage"
+    call = await create_billable_call(600)
+    assert await price_running_total(CallUsage(call.workspace_id, call.id, 600)) == 0, (
+        "in-bundle minutes are not overage"
+    )
 
 
 @pytest.mark.parametrize("provider", [PaymentProviderEnum.TBANK_BUSINESS, PaymentProviderEnum.TOCHKA_BUSINESS])

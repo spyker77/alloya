@@ -51,11 +51,17 @@ async def test_a_signed_sbp_webhook_settles_the_period_it_paid_for(
     )
 
     token = jwt_lib.encode(
-        {"webhookType": "incomingSbpB2BPayment", "qrcId": "qrc-money-path", "amount": "9900.00"},
+        {
+            "webhookType": "incomingSbpB2BPayment",
+            "qrcId": "qrc-money-path",
+            "amount": "9900.00",
+            "customerCode": "300000092",
+        },
         private_pem,
         "RS256",
     )
     event = await TochkaBusinessProvider().verify_webhook(token.encode(), {})
+    assert event is not None
 
     await PaymentService(db_session).process_payment_webhook(event, PaymentProviderEnum.TOCHKA_BUSINESS)
 

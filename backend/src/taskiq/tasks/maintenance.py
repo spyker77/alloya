@@ -19,6 +19,7 @@ from src.models.call_session import CallSession
 from src.models.knowledge_document import KnowledgeDocument
 from src.services.call_session import CallSessionService
 from src.services.compliance import retry_pending_external_deletions
+from src.services.financial_retention import FinancialRetentionService
 from src.services.knowledge import KnowledgeService
 from src.services.retention import RetentionService
 from src.services.telephony_cost import TelephonyCostReconciler
@@ -203,6 +204,13 @@ async def purge_demo_calls_task() -> dict[str, Any]:
         except Exception as e:
             logger.exception("Error purging demo calls")
             return {"status": "error", "message": str(e)}
+
+
+@broker.task(schedule=[{"cron": "0 4 * * *"}])
+@report_failures
+async def purge_closed_financial_archives_task() -> dict[str, Any]:
+    async with db_context() as db:
+        return await FinancialRetentionService(db).purge_closed_archives(utcnow())
 
 
 @broker.task(schedule=[{"cron": "*/15 * * * *"}])

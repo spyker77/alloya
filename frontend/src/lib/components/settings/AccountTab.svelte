@@ -23,7 +23,7 @@
 	import { Field } from '$lib/components/ui/field';
 	import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Alert } from '$lib/components/ui/alert';
-	import { Download } from 'lucide-svelte';
+	import { Download } from '@lucide/svelte';
 	import { downloadJson, formatDateISO, getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 

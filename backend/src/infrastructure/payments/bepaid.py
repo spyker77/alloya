@@ -202,6 +202,9 @@ class BePaidProvider:
 
     @staticmethod
     def _verify_auth(headers: dict[str, str]) -> bool:
+        if not CONFIG.BEPAID_SHOP_ID or not CONFIG.BEPAID_SECRET_KEY:
+            logger.error("bePaid webhook refused: shop credentials are not configured, nothing can be verified")
+            return False
         auth = headers.get("authorization") or headers.get("Authorization") or ""
         if not auth.startswith("Basic "):
             return False

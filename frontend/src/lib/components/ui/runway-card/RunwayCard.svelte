@@ -5,7 +5,7 @@
 	import type { Runway } from '$lib/utils';
 	import { Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
-	import { Gauge, Hourglass, Wallet } from 'lucide-svelte';
+	import { Gauge, Hourglass, Wallet } from '@lucide/svelte';
 	import { formatCostMinor, formatNumber } from '$lib/utils';
 	import { translateKey } from '$lib/i18n/lookups-dashboard';
 	import { REGION } from '$lib/region';
@@ -23,7 +23,7 @@
 
 	const view = $derived.by(() => {
 		if (!runway) return null;
-		const onBalance = runway.kind === 'plan' && (runway.bundleExhausted || runway.pastDue);
+		const onBalance = runway.kind === 'plan' && !runway.bundleAvailable;
 
 		const base = onBalance
 			? {
@@ -49,7 +49,12 @@
 			};
 		}
 		if (runway.pastDue) {
-			return { ...base, caption: m.dashboard_runway_past_due_balance(), tone: 'warning', cta: true };
+			return {
+				...base,
+				caption: onBalance ? m.dashboard_runway_past_due_balance() : m.dashboard_runway_past_due_minutes(),
+				tone: 'warning',
+				cta: true
+			};
 		}
 		if (onBalance && runway.balanceLow) {
 			return { ...base, caption: m.dashboard_runway_balance_low(), tone: 'warning', cta: true };

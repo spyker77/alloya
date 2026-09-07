@@ -1,24 +1,43 @@
+from datetime import datetime
+from uuid import UUID
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.enums.billing import (
     BalanceReasonEnum,
+    BillingIntervalEnum,
+    PaymentStatusEnum,
     SubscriptionStatusEnum,
 )
 from src.infrastructure.db import lock_rows
 from src.models.billing import BillingPlan, Invoice, Payment, Subscription
+from src.services.call_billing import checkpoint_usage_cycle
 from src.services.invoice import InvoiceService
 from src.services.ledger import apply_balance_delta
 from src.services.phone_number import PhoneNumberService
 from src.services.subscription_period import renew_period
 from src.services.subscription_state import transition
+from src.utils.billing_dates import next_billing_date
+from src.utils.time_utils import utcnow
 
 CREDIT_APPLIED_KEY = "credit_applied"
 CREDIT_REFUNDED_KEY = "credit_refunded"
+SUPERSEDED_REASON = "superseded_by_settlement"
 
 
 def credit_reserved_for(payment: Payment) -> int:
-    return int((payment.provider_data or {}).get(CREDIT_APPLIED_KEY) or 0)
+    data = payment.provider_data or {}
+    return 0 if data.get(CREDIT_REFUNDED_KEY) else int(data.get(CREDIT_APPLIED_KEY) or 0)
+
+
+def renewal_bounds(subscription: Subscription, interval: BillingIntervalEnum) -> tuple[datetime, datetime]:
+    starts_at = subscription.current_period_end or subscription.current_period_start
+    ends_at = next_billing_date(subscription.billing_anchor_day, starts_at, interval)
+    now = utcnow()
+    while ends_at <= now:
+        ends_at = next_billing_date(subscription.billing_anchor_day, ends_at, interval)
+    return starts_at, ends_at
 
 
 async def reserve_renewal_credit(
@@ -34,7 +53,11 @@ async def reserve_renewal_credit(
         BalanceReasonEnum.RENEWAL_CHARGE,
         {"subscription_id": str(subscription.id), "payment_id": str(payment.id)},
     )
-    payment.provider_data = {**(payment.provider_data or {}), CREDIT_APPLIED_KEY: applied}
+    payment.provider_data = {
+        **(payment.provider_data or {}),
+        CREDIT_APPLIED_KEY: applied,
+        CREDIT_REFUNDED_KEY: False,
+    }
     return applied
 
 
@@ -61,12 +84,35 @@ async def refund_reserved_credit(db: AsyncSession, payment: Payment) -> int:
     return reserved
 
 
+async def supersede_pending_renewals(
+    db: AsyncSession,
+    subscription: Subscription,
+    period_start: datetime,
+    funding_payment_id: UUID | None,
+) -> list[Payment]:
+    query = select(Payment).where(
+        Payment.subscription_id == subscription.id,
+        Payment.plan_id.is_not(None),
+        Payment.status == PaymentStatusEnum.PENDING,
+        Payment.service_period_start == period_start,
+    )
+    if funding_payment_id is not None:
+        query = query.where(Payment.id != funding_payment_id)
+    superseded = list((await lock_rows(db, query)).scalars().all())
+    for stale in superseded:
+        stale.status = PaymentStatusEnum.FAILED
+        stale.provider_data = {**(stale.provider_data or {}), "reconcile_reason": SUPERSEDED_REASON}
+        await refund_reserved_credit(db, stale)
+    return superseded
+
+
 async def settle_renewal_payment(
     db: AsyncSession,
     payment: Payment,
     subscription: Subscription,
     plan: BillingPlan,
 ) -> Invoice:
+    await checkpoint_usage_cycle(db, subscription)
     credit_applied = credit_reserved_for(payment)
     interval = payment.billing_interval or subscription.billing_interval
     subscription.plan_id = payment.plan_id or subscription.plan_id
@@ -77,6 +123,11 @@ async def settle_renewal_payment(
     subscription.cancelled_at = None
     transition(subscription, SubscriptionStatusEnum.ACTIVE, "renewal payment settled")
     period_start, period_end = renew_period(subscription, interval)
+    subscription.funding_payment_id = payment.id
+    payment.service_period_start = period_start
+    payment.service_period_end = period_end
+    await supersede_pending_renewals(db, subscription, period_start, payment.id)
+    await PhoneNumberService(db).revive_suspended_phones(subscription.workspace_id)
     return await InvoiceService(db).create_period_invoice(
         subscription=subscription,
         plan=plan,
@@ -94,8 +145,11 @@ async def settle_renewal_from_credit(
     plan: BillingPlan,
     credit_applied: int,
 ) -> Invoice:
+    await checkpoint_usage_cycle(db, subscription)
     transition(subscription, SubscriptionStatusEnum.ACTIVE, "renewed from credit balance")
     period_start, period_end = renew_period(subscription, subscription.billing_interval)
+    subscription.funding_payment_id = None
+    await supersede_pending_renewals(db, subscription, period_start, None)
     invoice = await InvoiceService(db).create_period_invoice(
         subscription=subscription,
         plan=plan,
@@ -112,4 +166,5 @@ async def settle_renewal_from_credit(
             BalanceReasonEnum.RENEWAL_CHARGE,
             {"subscription_id": str(subscription.id)},
         )
+    await PhoneNumberService(db).revive_suspended_phones(subscription.workspace_id)
     return invoice

@@ -5,7 +5,7 @@
 	import { NoticeBanner } from '$lib/components/ui/notice-banner';
 	import { Button } from '$lib/components/ui/button';
 	import { Spinner } from '$lib/components/ui/spinner';
-	import { Mail } from 'lucide-svelte';
+	import { Mail } from '@lucide/svelte';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { getErrorMessage } from '$lib/utils';
 	import { needsEmailVerification } from './helpers';

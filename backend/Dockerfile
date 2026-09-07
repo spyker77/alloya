@@ -1,11 +1,11 @@
-FROM python:3.14-slim AS builder
+FROM python:3.14.7-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
-COPY --from=ghcr.io/astral-sh/uv:0.12.5 /uv /bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.12.10 /uv /bin/uv
 
 COPY pyproject.toml uv.lock ./
 
@@ -20,9 +20,9 @@ ADD --checksum=sha256:${EOU_MODEL_SHA256} \
 
 RUN chmod 0644 /usr/local/share/alloya/smart-turn-v3.2.onnx
 
-FROM mwader/static-ffmpeg:9.0 AS ffmpeg
+FROM mwader/static-ffmpeg:9.0.1 AS ffmpeg
 
-FROM python:3.14-slim AS runner
+FROM python:3.14.7-slim AS runner
 
 ARG APP_VERSION=0.0.0-dev
 ENV DEBIAN_FRONTEND=noninteractive \

@@ -26,6 +26,7 @@ from src.services.compliance import (
     lock_workspaces_for_deletion,
     purge_workspace_external_data,
 )
+from src.services.financial_retention import stage_financial_archive
 from src.services.phone_number import PhoneNumberService
 from src.utils.legal_forms import LEGAL_FORM_COUNTRY, derive_tax_id_kind
 from src.utils.time_utils import utcnow
@@ -230,6 +231,7 @@ class WorkspaceService:
             await self.db.rollback()
             raise
         await PhoneNumberService(self.db).release_workspace_rented_phones(workspace_id)
+        await stage_financial_archive(self.db, workspaces[0], utcnow())
         await self.db.execute(delete(Workspace).where(Workspace.id == workspace_id))
         await self.db.commit()
 

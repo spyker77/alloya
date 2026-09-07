@@ -123,6 +123,8 @@ MUST_REACH_THE_CUSTOMER_IMMEDIATELY = {
     NotificationEventEnum.BILLING_CANCELLED,
     NotificationEventEnum.BALANCE_LOW,
     NotificationEventEnum.PARTNER_TIER_PROMOTED,
+    NotificationEventEnum.PHONE_SUSPENDED,
+    NotificationEventEnum.PHONE_RELEASED,
 }
 
 

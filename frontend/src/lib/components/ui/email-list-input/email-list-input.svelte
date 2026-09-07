@@ -4,7 +4,7 @@
 	const m = { ...mShared, ...mDashboard };
 	import { Button } from '$lib/components/ui/button';
 	import { EmailInput } from '$lib/components/ui/email-input';
-	import { Plus, X } from 'lucide-svelte';
+	import { Plus, X } from '@lucide/svelte';
 
 	interface Props {
 		emails: string[];

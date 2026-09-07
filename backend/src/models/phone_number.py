@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Integer, LargeBinary, String
+from sqlalchemy import DateTime, Enum, ForeignKey, Integer, LargeBinary, String, Uuid
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -54,6 +54,8 @@ class PhoneNumber(AbstractBase):
     status_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
     pooled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     monthly_fee_minor: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    rental_reservation_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    rental_anchor_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
     next_charged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_charged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     suspended_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

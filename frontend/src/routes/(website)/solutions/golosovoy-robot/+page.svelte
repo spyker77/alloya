@@ -4,7 +4,7 @@
 	import { page } from '$app/state';
 
 	import { buildFaqJsonLd } from '$lib/seo';
-	import { Bot, Gift, MessageCircleQuestionMark, RefreshCw, Server, Shield, Sparkles, Volume2 } from 'lucide-svelte';
+	import { Bot, Gift, MessageCircleQuestionMark, RefreshCw, Server, Shield, Sparkles, Volume2 } from '@lucide/svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
 	import Section from '$lib/components/website/Section.svelte';

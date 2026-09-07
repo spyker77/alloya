@@ -25,7 +25,7 @@
 	import { FilterBar } from '$lib/components/ui/filter-bar';
 	import { Alert } from '$lib/components/ui/alert';
 	import { createFilteredList } from '$lib/utils/filtered-list.svelte';
-	import { Plus, Megaphone, ChevronRight } from 'lucide-svelte';
+	import { Plus, Megaphone, ChevronRight } from '@lucide/svelte';
 
 	let { data } = $props();
 	let campaigns: Campaign[] = $derived(data.campaigns);

@@ -2,7 +2,7 @@
 	import { page } from '$app/state';
 	import * as m from '$lib/i18n/messages-website';
 
-	import { ExternalLink } from 'lucide-svelte';
+	import { ExternalLink } from '@lucide/svelte';
 	import PageMeta from './PageMeta.svelte';
 	import PageHero from './PageHero.svelte';
 	import Section from './Section.svelte';

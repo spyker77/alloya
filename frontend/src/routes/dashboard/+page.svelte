@@ -45,7 +45,7 @@
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { TitleFlourish } from '$lib/utils/title-flourish.svelte';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
-	import { ArrowRight, Phone, CircleCheck, Clock, Users, Send, Inbox, TriangleAlert } from 'lucide-svelte';
+	import { ArrowRight, Phone, CircleCheck, Clock, Users, Send, Inbox, TriangleAlert } from '@lucide/svelte';
 
 	let { data } = $props();
 
@@ -201,6 +201,7 @@
 			trial: trial.state.summary,
 			subscription: billingOverview.data?.subscription ?? null,
 			cycleSecondsUsed: billingOverview.data?.cycle_seconds_used ?? 0,
+			includedSecondsRemaining: billingOverview.data?.included_seconds_remaining ?? 0,
 			monthlyBurnMinor: billingOverview.data?.monthly_burn_minor ?? 0
 		})
 	);

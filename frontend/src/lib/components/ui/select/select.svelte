@@ -2,7 +2,7 @@
 	import { Select } from 'bits-ui';
 	import { cn } from '$lib/utils';
 	import { inputVariants } from '$lib/components/ui/control-variants';
-	import { Check, ChevronDown } from 'lucide-svelte';
+	import { Check, ChevronDown } from '@lucide/svelte';
 
 	interface SelectOption {
 		value: string;

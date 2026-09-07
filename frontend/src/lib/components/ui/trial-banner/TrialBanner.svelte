@@ -3,7 +3,7 @@
 	import { trial } from '$lib/stores/trial.svelte';
 	import { NoticeBanner } from '$lib/components/ui/notice-banner';
 	import { Button } from '$lib/components/ui/button';
-	import { TriangleAlert, CircleAlert } from 'lucide-svelte';
+	import { TriangleAlert, CircleAlert } from '@lucide/svelte';
 	import { storage } from '$lib/utils/storage';
 
 	const NUDGE_THRESHOLD = 0.8;

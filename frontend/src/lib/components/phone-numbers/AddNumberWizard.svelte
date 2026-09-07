@@ -5,7 +5,7 @@
 	import type { AssistantResponse as Assistant, PhoneNumberResponse as PhoneNumber } from '$lib/api/generated';
 	import type { IconComponent } from '$lib/types';
 	import { Dialog } from '$lib/components/ui/dialog';
-	import { ArrowRight, ChevronLeft, Radio, PhoneForwarded, Cable } from 'lucide-svelte';
+	import { ArrowRight, ChevronLeft, Radio, PhoneForwarded, Cable } from '@lucide/svelte';
 	import RentalDialog from './RentalDialog.svelte';
 	import ByocForwardingDialog from './ByocForwardingDialog.svelte';
 	import ByocSipDialog from './ByocSipDialog.svelte';

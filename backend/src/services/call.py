@@ -359,7 +359,7 @@ class CallService:
                 error_message="Сервис недоступен. Пожалуйста, попробуйте позже.",
             )
 
-        allowed, block_reason = await can_workspace_make_calls(phone_record.workspace_id)
+        allowed, block_reason = await can_workspace_make_calls(self.db, phone_record.workspace_id)
         if not allowed:
             await self.record_rejected_call(
                 called_number=called_number,
@@ -659,7 +659,7 @@ class CallService:
         teammates = await self._load_teammates(assistant_id, workspace_id)
 
         user_prompt = assistant.enhanced_system_prompt or assistant.system_prompt
-        can_schedule_callback, _ = await can_workspace_make_calls(assistant.workspace_id)
+        can_schedule_callback, _ = await can_workspace_make_calls(self.db, assistant.workspace_id)
 
         final_prompt = assemble_system_prompt(
             user_prompt,

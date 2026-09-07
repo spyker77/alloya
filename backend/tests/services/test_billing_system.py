@@ -34,7 +34,7 @@ from src.services.payment_errors import (
 )
 from src.services.payment_plan_change import compute_plan_change_quote
 from src.services.subscription_renewal import process_subscription_renewal
-from src.services.usage_cycle import bundle_seconds_used
+from src.services.usage_cycle import bundle_seconds_used, debit_minor
 from src.taskiq.tasks.billing import (
     check_subscription_renewals_task,
     process_subscription_renewal_task,
@@ -282,7 +282,7 @@ async def test_renewal_leaves_a_paid_through_card_subscription_active(
 
     await db_session.refresh(sub)
     assert sub.status == SubscriptionStatusEnum.ACTIVE, "a customer paid through today was cut off"
-    assert await can_workspace_make_calls(test_user.workspace_id) == (True, "")
+    assert await can_workspace_make_calls(db_session, test_user.workspace_id) == (True, "")
 
 
 async def test_renewal_marks_past_due_once_the_period_lapses_past_grace(
@@ -398,6 +398,7 @@ async def test_webhook_success_resets_retry_state(
         status=SubscriptionStatusEnum.PAST_DUE,
         retry_count=3,
         next_retry_at=utcnow() + timedelta(days=5),
+        current_period_end=utcnow() - timedelta(days=1),
     )
     await create_payment(
         provider_transaction_id="txn-wh-reset",
@@ -424,14 +425,14 @@ async def test_webhook_success_resets_retry_state(
     assert updated.next_retry_at is None
 
 
-async def test_paid_subscription_allows_calls(test_user, create_subscription):
+async def test_paid_subscription_allows_calls(db_session, test_user, create_subscription):
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE)
-    allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
+    allowed, reason = await can_workspace_make_calls(db_session, test_user.workspace_id)
     assert allowed is True
     assert reason == ""
 
 
-async def test_past_due_without_balance_cannot_call(test_user, create_subscription):
+async def test_past_due_without_balance_cannot_call(db_session, test_user, create_subscription):
     expired_at = utcnow() - timedelta(days=2)
     await create_subscription(
         status=SubscriptionStatusEnum.PAST_DUE,
@@ -441,30 +442,31 @@ async def test_past_due_without_balance_cannot_call(test_user, create_subscripti
         next_retry_at=None,
     )
 
-    allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
+    allowed, reason = await can_workspace_make_calls(db_session, test_user.workspace_id)
 
     assert allowed is False
     assert "не поступила" in reason.lower()
 
 
-async def test_fresh_signup_gets_trialing_subscription_and_can_call(test_user):
-    allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
+async def test_fresh_signup_gets_trialing_subscription_and_can_call(db_session, test_user):
+    allowed, reason = await can_workspace_make_calls(db_session, test_user.workspace_id)
     assert allowed is True, reason
 
 
 async def test_workspace_with_no_subscription_blocked(test_user, db_session):
     await db_session.execute(delete(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
     await db_session.commit()
-    allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
+    allowed, reason = await can_workspace_make_calls(db_session, test_user.workspace_id)
     assert allowed is False
     assert "нет активной подписки" in reason.lower()
 
 
-async def test_db_error_blocks_call(test_user):
-    with patch("src.services.billing.db_context", side_effect=RuntimeError("db down")):
-        allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
-    assert allowed is False
-    assert "временно недоступна" in reason.lower()
+async def test_db_error_is_not_a_billing_denial(db_session, test_user):
+    with (
+        patch.object(db_session, "execute", side_effect=RuntimeError("db down")),
+        pytest.raises(RuntimeError, match="db down"),
+    ):
+        await can_workspace_make_calls(db_session, test_user.workspace_id)
 
 
 # Edge cases and integration scenarios
@@ -881,7 +883,7 @@ async def test_paid_upgrade_debits_balance_and_keeps_period(
     invoice = (await db_session.execute(select(Invoice).where(Invoice.subscription_id == sub.id))).scalar_one()
     assert invoice.total == 0
     assert invoice.credit_applied == result.credit_applied + result.amount_charged
-    assert any(item["description"] == "Credit applied from balance" for item in invoice.line_items)
+    assert any(item["description"] == "Оплачено с баланса" for item in invoice.line_items)
     assert invoice.status == InvoiceStatusEnum.FINALIZED
 
 
@@ -1134,7 +1136,7 @@ async def test_invoice_number_collision_retries(db_session, test_user, create_bi
             raise IntegrityError(
                 "INSERT INTO invoices",
                 {},
-                Exception('duplicate key value violates unique constraint "uq_invoices_number"'),
+                Exception('duplicate key value violates unique constraint "ix_invoices_number"'),
             )
         return await _orig_flush(*args, **kwargs)
 
@@ -1172,7 +1174,7 @@ async def test_invoice_number_collision_exhausts_retries(
         raise IntegrityError(
             "INSERT INTO invoices",
             {},
-            Exception('duplicate key value violates unique constraint "uq_invoices_number"'),
+            Exception('duplicate key value violates unique constraint "ix_invoices_number"'),
         )
 
     with (
@@ -1527,3 +1529,39 @@ async def test_flipping_the_billing_interval_does_not_hand_out_a_fresh_bundle(
     updated = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
 
     assert updated.cycle_bundle_seconds_used == plan.included_minutes * 60
+
+
+@pytest.mark.parametrize("interval", list(BillingIntervalEnum))
+async def test_prepaying_renewal_preserves_usage_until_the_actual_boundary(
+    db_session,
+    create_subscription,
+    test_billing_plan,
+    interval,
+):
+    boundary = datetime(2027, 9, 7, tzinfo=UTC)
+    now = boundary - timedelta(hours=12)
+    with time_machine.travel(now, tick=False):
+        sub = await create_subscription(
+            billing_interval=interval,
+            billing_anchor_day=7,
+            usage_anchor_day=7,
+            current_period_start=add_months(7, boundary, -12 if interval == BillingIntervalEnum.YEARLY else -1),
+            current_period_end=boundary,
+            usage_cycle_start=add_months(7, boundary, -1),
+            cycle_bundle_seconds_used=54_000,
+            cycle_debit_minor=75_000,
+            credit_balance=20_000_000,
+        )
+        original_cycle = sub.usage_cycle_start
+        result = await process_subscription_renewal(str(sub.id))
+        await db_session.refresh(sub)
+
+        assert result["status"] == "renewed"
+        assert sub.current_period_start == boundary
+        assert sub.current_period_end > boundary
+        assert sub.usage_cycle_start == original_cycle
+        assert bundle_seconds_used(sub, now) == 54_000
+        assert debit_minor(sub, now) == 75_000
+
+    assert bundle_seconds_used(sub, boundary) == 0
+    assert debit_minor(sub, boundary) == 0

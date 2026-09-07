@@ -13,7 +13,6 @@ from src.enums.billing import (
     PlanChangeDirectionEnum,
     SubscriptionStatusEnum,
 )
-from src.infrastructure.db import lock_rows
 from src.models.billing import BillingPlan, Payment, Subscription
 from src.schemas.billing import (
     ChangePlanResponse,
@@ -21,7 +20,9 @@ from src.schemas.billing import (
     PlanChangePreviewResponse,
     SubscriptionResponse,
 )
-from src.services.billing import is_paid_through
+from src.services.billing import has_paid_coverage
+from src.services.call_billing import rebase_bundle_usage
+from src.services.financial_lock import lock_workspace_subscription
 from src.services.invoice import InvoiceService
 from src.services.ledger import apply_balance_delta
 from src.services.payment_errors import (
@@ -33,15 +34,11 @@ from src.services.payment_errors import (
     SamePlanSelected,
     SubscriptionNotCancelling,
 )
+from src.services.payment_lifetime import pending_can_still_settle
 from src.services.phone_number import PhoneNumberService, publish_phone_statuses
+from src.services.subscription_cancel import cancel_subscription
 from src.services.subscription_period import retime_period
-from src.services.usage_cycle import (
-    bundle_seconds_used,
-    cycle_end_for,
-    cycle_start_for,
-    restart_bundle_cycle,
-    roll_usage_cycle,
-)
+from src.services.usage_cycle import bundle_seconds_used, cycle_end_for, cycle_start_for
 from src.utils.billing_dates import prorate_amount
 from src.utils.time_utils import utcnow
 
@@ -124,13 +121,7 @@ def elapsed_share_of_bundle_delta(
 
 class PlanChangeMixin:
     async def set_spend_cap(self, workspace_id: UUID, spend_cap: int | None) -> Subscription | None:
-        result = await lock_rows(
-            self.db,
-            select(Subscription)
-            .options(selectinload(Subscription.plan))
-            .where(Subscription.workspace_id == workspace_id),
-        )
-        subscription = result.scalar_one_or_none()
+        subscription = await lock_workspace_subscription(self.db, workspace_id)
         if not subscription:
             return None
         subscription.spend_cap = spend_cap
@@ -138,35 +129,29 @@ class PlanChangeMixin:
         return subscription
 
     async def cancel_subscription(self, workspace_id: UUID) -> Subscription | None:
-        result = await lock_rows(
-            self.db,
-            select(Subscription)
-            .options(selectinload(Subscription.plan))
-            .where(Subscription.workspace_id == workspace_id),
-        )
-        subscription = result.scalar_one_or_none()
+        subscription = await lock_workspace_subscription(self.db, workspace_id)
         if not subscription:
             return None
 
-        subscription.cancel_at_period_end = True
-        subscription.cancelled_at = utcnow()
+        released = []
+        if subscription.status in (SubscriptionStatusEnum.ACTIVE, SubscriptionStatusEnum.PAST_DUE):
+            if has_paid_coverage(subscription, utcnow()):
+                subscription.cancel_at_period_end = True
+                subscription.cancelled_at = utcnow()
+            else:
+                released = await cancel_subscription(self.db, subscription, "customer cancelled unpaid subscription")
         await self.db.commit()
+        await publish_phone_statuses(workspace_id, released)
 
         return subscription
 
     async def resume_subscription(self, workspace_id: UUID) -> Subscription | None:
-        result = await lock_rows(
-            self.db,
-            select(Subscription)
-            .options(selectinload(Subscription.plan))
-            .where(Subscription.workspace_id == workspace_id),
-        )
-        subscription = result.scalar_one_or_none()
+        subscription = await lock_workspace_subscription(self.db, workspace_id)
         if not subscription:
             return None
         if not subscription.cancel_at_period_end or subscription.status != SubscriptionStatusEnum.ACTIVE:
             raise SubscriptionNotCancelling()
-        if not is_paid_through(subscription):
+        if not has_paid_coverage(subscription, utcnow()):
             raise PaidPeriodEnded()
 
         subscription.cancel_at_period_end = False
@@ -175,7 +160,7 @@ class PlanChangeMixin:
 
         return subscription
 
-    async def _refuse_plan_change_with_renewal_in_flight(self, subscription: Subscription) -> None:
+    async def has_pending_renewal(self, subscription: Subscription) -> bool:
         pending = (
             await self.db.execute(
                 select(Payment.id).where(
@@ -183,11 +168,11 @@ class PlanChangeMixin:
                     Payment.plan_id.isnot(None),
                     Payment.status == PaymentStatusEnum.PENDING,
                     Payment.created_at >= subscription.current_period_start,
+                    pending_can_still_settle(utcnow()),
                 )
             )
         ).first()
-        if pending is not None:
-            raise RenewalPaymentPending()
+        return pending is not None
 
     async def change_plan(
         self,
@@ -197,17 +182,14 @@ class PlanChangeMixin:
     ) -> ChangePlanResponse:
         now = utcnow()
 
-        result = await lock_rows(
-            self.db,
-            select(Subscription)
-            .options(selectinload(Subscription.plan))
-            .where(Subscription.workspace_id == workspace_id, Subscription.status == SubscriptionStatusEnum.ACTIVE),
-        )
-        subscription = result.scalar_one_or_none()
-        if not subscription:
+        subscription = await lock_workspace_subscription(self.db, workspace_id)
+        if not subscription or subscription.status != SubscriptionStatusEnum.ACTIVE:
             raise ActiveSubscriptionNotFound()
 
-        await self._refuse_plan_change_with_renewal_in_flight(subscription)
+        if not has_paid_coverage(subscription, now):
+            raise PaidPeriodEnded()
+        if await self.has_pending_renewal(subscription):
+            raise RenewalPaymentPending()
 
         old_plan = subscription.plan
         if old_plan.id == new_plan_id and subscription.billing_interval == billing_interval:
@@ -215,7 +197,7 @@ class PlanChangeMixin:
 
         new_plan_result = await self.db.execute(select(BillingPlan).where(BillingPlan.id == new_plan_id))
         new_plan = new_plan_result.scalar_one_or_none()
-        if not new_plan or not new_plan.is_active:
+        if not new_plan or not new_plan.is_active or new_plan.currency != old_plan.currency:
             raise PlanChangeTargetUnavailable()
 
         quote = compute_plan_change_quote(subscription, old_plan, new_plan, billing_interval, now)
@@ -236,7 +218,10 @@ class PlanChangeMixin:
                 subscription,
                 -net_charge,
                 BalanceReasonEnum.PLAN_CHANGE_CHARGE,
-                {"plan_id": str(new_plan_id)},
+                {
+                    "plan_id": str(new_plan_id),
+                    "payment_id": str(subscription.funding_payment_id) if subscription.funding_payment_id else None,
+                },
             )
             balance_applied = net_charge
 
@@ -246,17 +231,18 @@ class PlanChangeMixin:
                 subscription,
                 net_credit,
                 BalanceReasonEnum.PLAN_CHANGE_CREDIT,
-                {"plan_id": str(new_plan_id)},
+                {
+                    "plan_id": str(new_plan_id),
+                    "payment_id": str(subscription.funding_payment_id) if subscription.funding_payment_id else None,
+                },
             )
 
         bundle_used = elapsed_share_of_bundle_delta(subscription, old_plan, new_plan, now)
+        await rebase_bundle_usage(self.db, subscription, bundle_used)
         if starts_new_period:
             subscription.billing_anchor_day = now.day
+            subscription.funding_payment_id = None
             retime_period(subscription, now, billing_interval)
-            restart_bundle_cycle(subscription, now)
-        else:
-            roll_usage_cycle(subscription, now)
-        subscription.cycle_bundle_seconds_used = bundle_used
         subscription.plan_id = new_plan_id
         subscription.billing_interval = billing_interval
         subscription.cancel_at_period_end = False
@@ -286,9 +272,9 @@ class PlanChangeMixin:
             credit_applied=credit_for_remaining,
             amount_charged=net_charge,
             message=(
-                f"Upgraded to {new_plan.name}. {net_charge} kopecks debited from balance."
+                "Тариф изменён, доплата списана с баланса"
                 if net_charge > 0
-                else f"Changed to {new_plan.name}. {net_credit} kopecks credited to your balance."
+                else "Тариф изменён, разница зачислена на баланс"
             ),
         )
 
@@ -309,10 +295,14 @@ class PlanChangeMixin:
         subscription = result.scalar_one_or_none()
         if not subscription:
             raise ActiveSubscriptionNotFound()
+        if not has_paid_coverage(subscription, utcnow()):
+            raise PaidPeriodEnded()
+        if await self.has_pending_renewal(subscription):
+            raise RenewalPaymentPending()
 
         new_plan_result = await self.db.execute(select(BillingPlan).where(BillingPlan.id == new_plan_id))
         new_plan = new_plan_result.scalar_one_or_none()
-        if not new_plan or not new_plan.is_active:
+        if not new_plan or not new_plan.is_active or new_plan.currency != subscription.plan.currency:
             raise PlanChangeTargetUnavailable()
 
         quote = compute_plan_change_quote(subscription, subscription.plan, new_plan, billing_interval, utcnow())

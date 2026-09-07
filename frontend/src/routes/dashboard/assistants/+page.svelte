@@ -59,7 +59,7 @@
 		Mic,
 		Globe,
 		MessageSquare
-	} from 'lucide-svelte';
+	} from '@lucide/svelte';
 
 	let { data } = $props();
 

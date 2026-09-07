@@ -1888,7 +1888,8 @@ class ControlPlaneMixin(ABC):
         if not transcript:
             return False
         self._cp_callback_attempt_turn = self._cp_caller_turns
-        allowed, reason = await can_workspace_make_calls(self.assistant_config.workspace_id)
+        async with db_context() as db:
+            allowed, reason = await can_workspace_make_calls(db, self.assistant_config.workspace_id)
         if not allowed:
             logger.warning(f"{self._cp_label} - callback refused, workspace cannot place calls: {reason}")
             return await self._cp_play_reengagement(CALLBACK_INELIGIBLE_LINE)

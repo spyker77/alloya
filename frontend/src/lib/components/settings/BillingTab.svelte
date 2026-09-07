@@ -11,9 +11,10 @@
 	import { LoadError } from '$lib/components/ui/load-error';
 	import { deriveRunway, formatDateShort, getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
+	import { REGION } from '$lib/region';
 	import BalanceCard from './billing/BalanceCard.svelte';
 	import BillingStatusBanner from './billing/BillingStatusBanner.svelte';
-	import { hasLapsed, paysByWire } from './billing/helpers';
+	import { paysByWire } from './billing/helpers';
 	import ChangePlanDialog from './billing/ChangePlanDialog.svelte';
 	import CurrentPlanCard from './billing/CurrentPlanCard.svelte';
 	import LegalEntityProfileCard from './billing/LegalEntityProfileCard.svelte';
@@ -30,7 +31,8 @@
 	let showChangePlanDialog = $state(false);
 
 	function handlePlanAction(): void {
-		if (hasLapsed(subscription?.status)) {
+		if (!billing.data) return;
+		if (!billing.data.can_change_plan) {
 			handleResubscribe();
 			return;
 		}
@@ -47,6 +49,7 @@
 
 	let subscription = $derived(billing.data?.subscription ?? null);
 	let plan = $derived(subscription?.plan ?? null);
+	let currency = $derived(plan?.currency ?? REGION.DEFAULT_CURRENCY);
 	let recentPayments = $derived(billing.data?.recent_payments ?? []);
 	let trialSummary = $derived(billing.data?.trial ?? null);
 
@@ -55,6 +58,7 @@
 			trial: trialSummary,
 			subscription,
 			cycleSecondsUsed: billing.data?.cycle_seconds_used ?? 0,
+			includedSecondsRemaining: billing.data?.included_seconds_remaining ?? 0,
 			monthlyBurnMinor: billing.data?.monthly_burn_minor ?? 0
 		})
 	);
@@ -102,9 +106,15 @@
 				<LoadError onRetry={() => billing.run()} />
 			</CardContent>
 		</Card>
+	{:else if !billing.data}
+		<Card>
+			<CardContent class="flex items-center justify-center py-12">
+				<Spinner size="lg" />
+			</CardContent>
+		</Card>
 	{:else}
 		<BillingStatusBanner
-			overview={billing.data ?? null}
+			overview={billing.data}
 			{runway}
 			onTopupClick={() => (showTopupDialog = true)}
 			onResubscribeClick={handleResubscribe}
@@ -118,7 +128,12 @@
 			renewalPriceMinor={billing.data?.renewal_price_minor ?? 0}
 			renewalCreditMinor={billing.data?.renewal_credit_minor ?? 0}
 			autopayEnabled={billing.data?.autopay_enabled ?? false}
-			blocked={billing.data?.calls_admitted === false}
+			wireInvoiceTermDays={billing.data.wire_invoice_term_days}
+			canChangePlan={billing.data.can_change_plan}
+			canSubscribe={billing.data.can_subscribe}
+			canCancel={billing.data.can_cancel}
+			canResume={billing.data.can_resume}
+			usageCycleEnd={billing.data.usage_cycle_end}
 			isLoading={billing.isLoading}
 			isResuming={resume.isLoading}
 			onCancelClick={openCancelDialog}
@@ -133,47 +148,55 @@
 			onTopupClick={() => (showTopupDialog = true)}
 		/>
 
-		<LegalEntityProfileCard onBillingChanged={billing.refresh} />
+		<LegalEntityProfileCard canSubscribe={billing.data.can_subscribe} onBillingChanged={billing.refresh} />
 
 		<PaymentHistoryCard {recentPayments} isLoading={billing.isLoading} />
 	{/if}
 </div>
 
-<TopupDialog
-	bind:open={showTopupDialog}
-	cardProvider={billing.data?.card_provider ?? 'cloudpayments'}
-	onReload={billing.refresh}
-/>
+{#if billing.data}
+	<TopupDialog
+		bind:open={showTopupDialog}
+		{currency}
+		cardProvider={billing.data.card_provider}
+		onReload={billing.refresh}
+	/>
 
-<ChangePlanDialog
-	bind:open={showChangePlanDialog}
-	currentPlanId={plan?.id ?? null}
-	currentBillingInterval={subscription?.billing_interval ?? null}
-	subscriptionStatus={subscription?.status ?? null}
-	cardProvider={billing.data?.card_provider ?? 'cloudpayments'}
-	onChanged={billing.refresh}
-/>
+	<ChangePlanDialog
+		bind:open={showChangePlanDialog}
+		currentPlan={plan}
+		currentBillingInterval={subscription?.billing_interval ?? null}
+		subscriptionStatus={subscription?.status ?? null}
+		cancelAtPeriodEnd={subscription?.cancel_at_period_end ?? false}
+		canChangePlan={billing.data.can_change_plan}
+		cardProvider={billing.data.card_provider}
+		onChanged={billing.refresh}
+	/>
 
-<Dialog bind:open={showCancelDialog} title={m.settings_cancelsubscription()}>
-	<div class="space-y-4">
-		<p class="text-muted-foreground text-sm">{m.settings_confirmcancelsubscription()}</p>
-		<p class="text-muted-foreground text-sm">
-			{#if subscription?.current_period_end}
-				{m.settings_cancel_option_period_end_desc({
-					date: formatDateShort(subscription.current_period_end, true)
-				})}
-			{:else}
-				{m.settings_cancel_option_period_end_desc_nodate()}
+	<Dialog bind:open={showCancelDialog} title={m.settings_cancelsubscription()}>
+		<div class="space-y-4">
+			<p class="text-muted-foreground text-sm">{m.settings_confirmcancelsubscription()}</p>
+			<p class="text-muted-foreground text-sm">
+				{#if subscription?.current_period_end && new Date(subscription.current_period_end) > new Date()}
+					{m.settings_cancel_option_period_end_desc({
+						date: formatDateShort(subscription.current_period_end, true)
+					})}
+				{:else}
+					{m.settings_cancel_option_period_end_desc_nodate()}
+				{/if}
+			</p>
+			{#if (billing.data?.monthly_burn_minor ?? 0) > 0}
+				<p class="text-warning-700 text-sm">{m.settings_cancel_releases_numbers()}</p>
 			{/if}
-		</p>
-	</div>
-	{#snippet footer()}
-		<Button variant="outline" onclick={() => (showCancelDialog = false)} disabled={cancel.isLoading}>
-			{m.common_cancel()}
-		</Button>
-		<Button variant="destructive" onclick={() => cancel.run()} disabled={cancel.isLoading}>
-			{#if cancel.isLoading}<Spinner size="sm" class="mr-2" />{/if}
-			{m.settings_cancel_confirm_action()}
-		</Button>
-	{/snippet}
-</Dialog>
+		</div>
+		{#snippet footer()}
+			<Button variant="outline" onclick={() => (showCancelDialog = false)} disabled={cancel.isLoading}>
+				{m.common_cancel()}
+			</Button>
+			<Button variant="destructive" onclick={() => cancel.run()} disabled={cancel.isLoading}>
+				{#if cancel.isLoading}<Spinner size="sm" class="mr-2" />{/if}
+				{m.settings_cancel_confirm_action()}
+			</Button>
+		{/snippet}
+	</Dialog>
+{/if}

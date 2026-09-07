@@ -14,7 +14,7 @@ from src.services.phone_number import PhoneNumberService
 async def test_compute_balance_runway_no_phones(db_session, test_user, create_subscription):
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=50_000)
 
-    runway = await compute_balance_runway(test_user.workspace_id)
+    runway = await compute_balance_runway(db_session, test_user.workspace_id)
 
     assert runway.balance_minor == 50_000
     assert runway.monthly_burn_minor == 0
@@ -54,7 +54,7 @@ async def test_compute_balance_runway_sums_active_rented_only(
         monthly_fee_minor=50_000,
     )
 
-    runway = await compute_balance_runway(test_user.workspace_id)
+    runway = await compute_balance_runway(db_session, test_user.workspace_id)
 
     assert runway.balance_minor == 100_000
     assert runway.monthly_burn_minor == 30_000
@@ -66,7 +66,7 @@ async def test_compute_balance_runway_sums_active_rented_only(
     "status, expected",
     [
         (SubscriptionStatusEnum.ACTIVE, True),
-        (SubscriptionStatusEnum.PAST_DUE, True),
+        (SubscriptionStatusEnum.PAST_DUE, False),
         (SubscriptionStatusEnum.TRIALING, False),
         (SubscriptionStatusEnum.CANCELLED, False),
     ],

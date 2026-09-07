@@ -23,6 +23,9 @@ class SubscriptionStatusEnum(StrEnum):
 
 class EntitlementHoldReasonEnum(StrEnum):
     CHARGE_OUTCOME_UNKNOWN = "charge_outcome_unknown"
+    CARD_RETRY = "card_retry"
+    PROVIDER_RETRY = "provider_retry"
+    INVOICE_TERM = "invoice_term"
 
 
 class PaymentStatusEnum(StrEnum):
@@ -81,6 +84,7 @@ class BalanceReasonEnum(StrEnum):
     TOPUP = "topup"
     PLAN_CHANGE_CHARGE = "plan_change_charge"
     PLAN_CHANGE_CREDIT = "plan_change_credit"
+    PLAN_CHANGE_REFUND = "plan_change_refund"
     RENEWAL_CHARGE = "renewal_charge"
     RENEWAL_CHARGE_REFUND = "renewal_charge_refund"
     CALL_CHARGE = "call_charge"
@@ -98,6 +102,7 @@ class CostCategoryEnum(StrEnum):
     HANDOVER_TRANSCRIPTION = "handover_transcription"
     TELEPHONY_VOICE = "telephony_voice"
     TELEPHONY_TRANSFER = "telephony_transfer"
+    TELEPHONY_MARKING = "telephony_marking"
     TELEPHONY_SMS = "telephony_sms"
     PHONE_NUMBER_RENTAL = "phone_number_rental"
     PLAYGROUND = "playground"
@@ -121,6 +126,7 @@ VENDOR_SPEND_CATEGORIES = frozenset(
         CostCategoryEnum.HANDOVER_TRANSCRIPTION,
         CostCategoryEnum.TELEPHONY_VOICE,
         CostCategoryEnum.TELEPHONY_TRANSFER,
+        CostCategoryEnum.TELEPHONY_MARKING,
         CostCategoryEnum.TELEPHONY_SMS,
         CostCategoryEnum.PHONE_NUMBER_RENTAL,
         CostCategoryEnum.PLAYGROUND,

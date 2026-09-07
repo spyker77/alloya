@@ -14,7 +14,7 @@
 	import HoneypotField from '$lib/components/HoneypotField.svelte';
 	import { CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Logo } from '$lib/components/ui/logo';
-	import { UserPlus, Check, X } from 'lucide-svelte';
+	import { UserPlus, Check, X } from '@lucide/svelte';
 	import { onMount } from 'svelte';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { getErrorMessage } from '$lib/utils';

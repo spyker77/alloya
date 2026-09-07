@@ -4,7 +4,7 @@
 	import { Sentiment } from '$lib/constants';
 	import { MoodWave } from '$lib/components/ui/mood-wave';
 	import { Badge } from '$lib/components/ui/badge';
-	import { Activity, Smile, Frown, Meh } from 'lucide-svelte';
+	import { Activity, Smile, Frown, Meh } from '@lucide/svelte';
 	import type { MoodPointResponse as MoodPoint } from '$lib/api/generated';
 
 	interface Props {

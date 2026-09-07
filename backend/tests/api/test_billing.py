@@ -1,14 +1,46 @@
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
+import time_machine
+from pydantic import ValidationError
 from sqlalchemy import delete
 
-from src.enums.billing import InvoiceStatusEnum, PaymentStatusEnum
+from src.enums.billing import (
+    BillingIntervalEnum,
+    EntitlementHoldReasonEnum,
+    InvoiceStatusEnum,
+    PaymentStatusEnum,
+    SubscriptionStatusEnum,
+)
 from src.enums.common import CurrencyEnum, WorkspaceRoleEnum
 from src.infrastructure.payments.base import CardProvider, CheckoutResult
 from src.models.billing import Invoice, Subscription
+from src.schemas.billing import BillingOverviewResponse
 from src.utils.time_utils import utcnow
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "included_seconds_remaining",
+        "can_change_plan",
+        "can_subscribe",
+        "can_cancel",
+        "can_resume",
+        "usage_cycle_end",
+    ],
+)
+async def test_billing_overview_requires_explicit_policy(test_client, auth_headers, field):
+    response = await test_client.get("/billing/overview", headers=auth_headers)
+    assert response.status_code == 200
+    data = response.json()
+    BillingOverviewResponse.model_validate(data)
+    del data[field]
+    with pytest.raises(ValidationError) as caught:
+        BillingOverviewResponse.model_validate(data)
+    assert caught.value.errors()[0]["loc"] == (field,)
 
 
 async def test_list_plans_returns_active(test_client, create_billing_plan, auth_headers):
@@ -80,11 +112,11 @@ async def test_cancel_no_subscription(test_client, auth_headers, test_user, db_s
     assert response.status_code == 404
 
 
-async def test_cancel_trialing_subscription_flips_cancel_at_period_end(test_client, auth_headers):
+async def test_cancel_trialing_subscription_does_not_schedule_a_paid_cancellation(test_client, auth_headers):
     response = await test_client.post("/billing/cancel", headers=auth_headers)
     assert response.status_code == 200
     data = response.json()
-    assert data["cancel_at_period_end"] is True
+    assert data["cancel_at_period_end"] is False
 
 
 async def test_cancel_requires_owner(test_client, create_auth_headers, create_billing_plan, create_subscription):
@@ -161,6 +193,133 @@ async def test_overview_requires_owner(test_client, create_auth_headers):
     member_headers = await create_auth_headers(workspace_role=WorkspaceRoleEnum.MEMBER)
     response = await test_client.get("/billing/overview", headers=member_headers)
     assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "state,paid_hours,retry_hours,hold_hours,hold_reason,capped,remaining,admitted",
+    [
+        (SubscriptionStatusEnum.ACTIVE, 24, None, None, None, False, 59_400, True),
+        (SubscriptionStatusEnum.ACTIVE, -48, None, None, None, False, 0, False),
+        (SubscriptionStatusEnum.ACTIVE, -12, None, None, None, False, 59_400, True),
+        (SubscriptionStatusEnum.PAST_DUE, -48, 24, 24, EntitlementHoldReasonEnum.CARD_RETRY, False, 59_400, True),
+        (SubscriptionStatusEnum.PAST_DUE, -48, 24, None, None, False, 0, False),
+        (
+            SubscriptionStatusEnum.ACTIVE,
+            -48,
+            None,
+            24,
+            EntitlementHoldReasonEnum.CHARGE_OUTCOME_UNKNOWN,
+            False,
+            59_400,
+            True,
+        ),
+        (
+            SubscriptionStatusEnum.ACTIVE,
+            -48,
+            None,
+            -1,
+            EntitlementHoldReasonEnum.CHARGE_OUTCOME_UNKNOWN,
+            False,
+            0,
+            False,
+        ),
+        (SubscriptionStatusEnum.ACTIVE, 24, None, None, None, True, 59_400, False),
+        (SubscriptionStatusEnum.CANCELLED, 24, None, None, None, False, 0, False),
+    ],
+)
+async def test_overview_reports_entitled_minutes_independently_of_call_admission(
+    test_client,
+    auth_headers_for,
+    test_user,
+    db_session,
+    create_subscription,
+    state,
+    paid_hours,
+    retry_hours,
+    hold_hours,
+    hold_reason,
+    capped,
+    remaining,
+    admitted,
+):
+    now = datetime(2027, 9, 15, 12, tzinfo=UTC)
+    with time_machine.travel(now, tick=False):
+        await create_subscription(
+            status=state,
+            current_period_start=datetime(2027, 9, 1, tzinfo=UTC),
+            current_period_end=now + timedelta(hours=paid_hours),
+            billing_anchor_day=1,
+            usage_anchor_day=1,
+            usage_cycle_start=datetime(2027, 9, 1, tzinfo=UTC),
+            cycle_bundle_seconds_used=600,
+            cycle_debit_minor=1_000 if capped else 0,
+            spend_cap=1_000 if capped else None,
+            credit_balance=0,
+            next_retry_at=now + timedelta(hours=retry_hours) if retry_hours is not None else None,
+            entitlement_hold_until=now + timedelta(hours=hold_hours) if hold_hours is not None else None,
+            entitlement_hold_reason=hold_reason,
+        )
+        await db_session.commit()
+        response = await test_client.get("/billing/overview", headers=auth_headers_for(test_user))
+    assert response.status_code == 200
+    assert response.json()["included_seconds_remaining"] == remaining
+    assert response.json()["calls_admitted"] is admitted
+
+
+@pytest.mark.parametrize(
+    "status,paid_days,cancelling,pending,actions",
+    [
+        (SubscriptionStatusEnum.ACTIVE, 10, False, False, (True, False, True, False)),
+        (SubscriptionStatusEnum.ACTIVE, 10, True, False, (True, False, False, True)),
+        (SubscriptionStatusEnum.ACTIVE, 10, False, True, (False, False, True, False)),
+        (SubscriptionStatusEnum.ACTIVE, -1, False, False, (False, True, True, False)),
+        (SubscriptionStatusEnum.PAST_DUE, -1, False, False, (False, True, True, False)),
+        (SubscriptionStatusEnum.PAST_DUE, -1, False, True, (False, False, True, False)),
+        (SubscriptionStatusEnum.PAST_DUE, 10, False, False, (False, False, True, False)),
+        (SubscriptionStatusEnum.CANCELLED, -1, False, False, (False, True, False, False)),
+    ],
+)
+async def test_overview_actions_and_plan_preview_follow_paid_coverage_not_access_grace(
+    test_client,
+    auth_headers,
+    db_session,
+    create_subscription,
+    create_payment,
+    create_billing_plan,
+    status,
+    paid_days,
+    cancelling,
+    pending,
+    actions,
+):
+    sub = await create_subscription(
+        status=status,
+        current_period_end=utcnow() + timedelta(days=paid_days),
+        next_retry_at=utcnow() + timedelta(days=14),
+        entitlement_hold_until=utcnow() + timedelta(days=14),
+        entitlement_hold_reason=EntitlementHoldReasonEnum.CARD_RETRY,
+        cancel_at_period_end=cancelling,
+    )
+    if pending:
+        await create_payment(
+            subscription_id=sub.id,
+            plan_id=sub.plan_id,
+            billing_interval=BillingIntervalEnum.MONTHLY,
+        )
+    target = await create_billing_plan()
+    await db_session.commit()
+
+    overview = await test_client.get("/billing/overview", headers=auth_headers)
+    assert overview.status_code == 200
+    data = overview.json()
+    keys = ("can_change_plan", "can_subscribe", "can_cancel", "can_resume")
+    assert tuple(data[key] for key in keys) == actions
+    preview = await test_client.post(
+        "/billing/change-plan/preview",
+        headers=auth_headers,
+        json={"new_plan_id": str(target.id), "billing_interval": BillingIntervalEnum.MONTHLY.value},
+    )
+    assert preview.status_code == (200 if actions[0] else 400)
 
 
 async def test_subscribe_success(test_client, auth_headers, create_billing_plan):

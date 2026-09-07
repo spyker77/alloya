@@ -7,7 +7,7 @@ import type {
 } from '$lib/api/generated';
 import type { BadgeVariant } from '$lib/components/ui/badge';
 import type { IconComponent } from '$lib/types';
-import { LoaderCircle, ShieldCheck } from 'lucide-svelte';
+import { LoaderCircle, ShieldCheck } from '@lucide/svelte';
 import { VARIANT_ICONS } from '$lib/components/ui/status-badge';
 import { isValidE164, formatNumber } from '$lib/utils';
 import * as m from '$lib/i18n/messages-dashboard';

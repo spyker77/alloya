@@ -11,13 +11,14 @@
 	import { SubscriptionStatus } from '$lib/constants';
 	import { Label } from '$lib/components/ui/label';
 	import { SwitchRow } from '$lib/components/ui/switch-row';
-	import { CreditCard } from 'lucide-svelte';
-	import { formatCostMinor, getErrorMessage, minorToMajor } from '$lib/utils';
+	import { CreditCard } from '@lucide/svelte';
+	import { currencySymbol, formatCostMinor, getErrorMessage, minorToMajor } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { unsavedChanges } from '$lib/stores/unsaved-changes.svelte';
 	import { REGION } from '$lib/region';
+	import { moneyInputMinor } from './helpers';
 
-	function minorToRublesString(minor: number | null | undefined): string {
+	function minorToMajorString(minor: number | null | undefined): string {
 		return minor !== null && minor !== undefined ? minorToMajor(minor).toString() : '';
 	}
 
@@ -32,17 +33,13 @@
 
 	let creditBalance = $derived(subscription?.credit_balance ?? 0);
 	let canTopup = $derived(
-		subscription !== null && subscription !== undefined && subscription.status !== SubscriptionStatus.TRIALING
+		subscription !== null &&
+			subscription !== undefined &&
+			subscription.status !== SubscriptionStatus.TRIALING &&
+			subscription.status !== SubscriptionStatus.CANCELLED
 	);
 
-	const currencySymbol =
-		new Intl.NumberFormat(undefined, {
-			style: 'currency',
-			currency: REGION.DEFAULT_CURRENCY,
-			currencyDisplay: 'narrowSymbol'
-		})
-			.formatToParts(0)
-			.find((p) => p.type === 'currency')?.value ?? REGION.DEFAULT_CURRENCY;
+	const currency = $derived(subscription?.plan?.currency ?? REGION.DEFAULT_CURRENCY);
 
 	let runway = $state<BalanceRunwayResponse | null>(null);
 	$effect(() => {
@@ -51,6 +48,10 @@
 	});
 
 	async function loadRunway() {
+		if (!subscription) {
+			runway = null;
+			return;
+		}
 		try {
 			runway = await balanceRunway({ throwOnError: true });
 		} catch {
@@ -60,18 +61,19 @@
 
 	let spendCapEnabled = $state(false);
 
-	let spendCapDraftRubles = $state<string>('');
+	let spendCapDraftMajor = $state<string | number | null>('');
+	let spendCapMinor = $derived(moneyInputMinor(spendCapDraftMajor));
 
 	let persistedSpendCapEnabled = $derived(subscription?.spend_cap !== null && subscription?.spend_cap !== undefined);
-	let persistedSpendCapRubles = $derived(minorToRublesString(subscription?.spend_cap));
+	let persistedSpendCapMajor = $derived(minorToMajorString(subscription?.spend_cap));
 
 	$effect(() => {
 		spendCapEnabled = persistedSpendCapEnabled;
-		spendCapDraftRubles = persistedSpendCapRubles;
+		spendCapDraftMajor = persistedSpendCapMajor;
 	});
 
 	let spendCapDirty = $derived(
-		spendCapEnabled !== persistedSpendCapEnabled || (spendCapEnabled && spendCapDraftRubles !== persistedSpendCapRubles)
+		spendCapEnabled !== persistedSpendCapEnabled || (spendCapEnabled && spendCapMinor !== subscription?.spend_cap)
 	);
 
 	$effect(() => {
@@ -79,14 +81,10 @@
 		return () => unsavedChanges.set('billing-balance', false);
 	});
 
-	function isPositiveInteger(value: number): boolean {
-		return Number.isFinite(value) && Number.isInteger(value) && value > 0;
-	}
-
 	const spendCapSave = createResource(
 		async () => {
 			await setSpendCap({
-				body: { spend_cap: spendCapEnabled ? Number(spendCapDraftRubles) * 100 : null },
+				body: { spend_cap: spendCapEnabled ? spendCapMinor : null },
 				throwOnError: true
 			});
 			await onReload();
@@ -103,8 +101,8 @@
 	);
 
 	function saveSpendCap() {
-		const rubles = Number(spendCapDraftRubles);
-		if (spendCapEnabled && !isPositiveInteger(rubles)) {
+		if (!subscription) return;
+		if (spendCapEnabled && (spendCapMinor === null || spendCapMinor <= 0)) {
 			toast.error(m.billing_spend_cap_invalid());
 			return;
 		}
@@ -129,7 +127,7 @@
 		<div class="space-y-6">
 			<div class="space-y-1.5">
 				<p class="text-3xl font-bold">
-					{formatCostMinor(creditBalance, REGION.DEFAULT_CURRENCY, 2)}
+					{formatCostMinor(creditBalance, currency, 2)}
 				</p>
 			</div>
 
@@ -139,7 +137,7 @@
 						<span class="text-muted-foreground">{m.billing_balance_burn_label()}</span>
 						<span class="font-medium">
 							{m.billing_balance_burn_value({
-								amount: formatCostMinor(runway.monthly_burn_minor, REGION.DEFAULT_CURRENCY, 0)
+								amount: formatCostMinor(runway.monthly_burn_minor, currency, 2)
 							})}
 						</span>
 					</div>
@@ -152,34 +150,37 @@
 							{m.billing_balance_runway_days({ days: runway.days_remaining })}
 						</div>
 					{/if}
+					<p class="text-muted-foreground mt-2 text-xs">{m.billing_balance_runway_scope()}</p>
 				</div>
 			{/if}
 
-			<div id="billing-spend-cap" class="border-border/60 space-y-3 border-t pt-4">
-				<SwitchRow
-					variant="compact"
-					bind:checked={spendCapEnabled}
-					disabled={spendCapSave.isLoading}
-					title={m.billing_spend_cap_title()}
-					description={m.billing_spend_cap_description()}
-				/>
-				<div>
-					<Label for="spend-cap-input">{m.billing_spend_cap_amount()} ({currencySymbol})</Label>
-					<Input
-						id="spend-cap-input"
-						type="number"
-						min="0"
-						step="1"
-						disabled={!spendCapEnabled}
-						bind:value={spendCapDraftRubles}
+			{#if subscription}
+				<div id="billing-spend-cap" class="border-border/60 space-y-3 border-t pt-4">
+					<SwitchRow
+						variant="compact"
+						bind:checked={spendCapEnabled}
+						disabled={spendCapSave.isLoading}
+						title={m.billing_spend_cap_title()}
+						description={m.billing_spend_cap_description()}
 					/>
+					<div>
+						<Label for="spend-cap-input">{m.billing_spend_cap_amount()} ({currencySymbol(currency)})</Label>
+						<Input
+							id="spend-cap-input"
+							type="number"
+							min="0.01"
+							step="0.01"
+							disabled={!spendCapEnabled}
+							bind:value={spendCapDraftMajor}
+						/>
+					</div>
+					{#if spendCapDirty}
+						<Button disabled={spendCapSave.isLoading} onclick={saveSpendCap}>
+							{m.billing_spend_cap_save()}
+						</Button>
+					{/if}
 				</div>
-				{#if spendCapDirty}
-					<Button disabled={spendCapSave.isLoading} onclick={saveSpendCap}>
-						{m.billing_spend_cap_save()}
-					</Button>
-				{/if}
-			</div>
+			{/if}
 		</div>
 	</CardContent>
 </Card>

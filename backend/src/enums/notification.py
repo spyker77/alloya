@@ -34,4 +34,6 @@ class NotificationEventEnum(StrEnum):
     BILLING_PAST_DUE = "billing_past_due"
     BILLING_CANCELLED = "billing_cancelled"
     BALANCE_LOW = "balance_low"
+    PHONE_SUSPENDED = "phone_suspended"
+    PHONE_RELEASED = "phone_released"
     PARTNER_TIER_PROMOTED = "partner_tier_promoted"

@@ -64,8 +64,8 @@ async def billing_violations(db: AsyncSession, workspace_id: UUID) -> list[Viola
         bundle_left = subscription.plan.included_minutes * 60 - bundle_seconds_used(subscription, utcnow())
         out_of_everything = bundle_left <= 0 and subscription.credit_balance <= 0
         capped = subscription.spend_cap is not None and debit_minor(subscription, utcnow()) >= subscription.spend_cap
-        promised_until = subscription.next_retry_at
-        still_owed_service = is_paid_through(subscription) or (promised_until is not None and promised_until > utcnow())
+        promised_until = subscription.entitlement_hold_until
+        still_owed_service = is_paid_through(subscription)
         if still_owed_service and not entitlement.admits and not out_of_everything and not capped:
             found.append(
                 Violation(

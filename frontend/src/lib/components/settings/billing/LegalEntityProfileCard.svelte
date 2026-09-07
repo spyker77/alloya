@@ -18,7 +18,7 @@
 	import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import RequestInvoiceDialog from './RequestInvoiceDialog.svelte';
 	import SbpPaymentDialog from './SbpPaymentDialog.svelte';
-	import { Download, FileText, Zap } from 'lucide-svelte';
+	import { Download, FileText, Zap } from '@lucide/svelte';
 	import { EmailInput } from '$lib/components/ui/email-input';
 	import { Input } from '$lib/components/ui/input';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
@@ -33,11 +33,12 @@
 	import { legalFormLabel } from '$lib/i18n/lookups-dashboard';
 
 	interface Props {
+		canSubscribe: boolean;
 		onProfileChange?: (profile: LegalEntityProfile | null) => void;
 		onBillingChanged?: () => Promise<void> | void;
 	}
 
-	let { onProfileChange, onBillingChanged }: Props = $props();
+	let { canSubscribe, onProfileChange, onBillingChanged }: Props = $props();
 
 	const country = REGION.COUNTRY_CODE as CountryCodeEnum;
 	const isRuProfile = country === 'RU';
@@ -256,7 +257,7 @@
 				</div>
 				<CardDescription>{m.settings_legal_profile_description()}</CardDescription>
 			</div>
-			{#if isOwner}
+			{#if isOwner && isRuProfile && canSubscribe}
 				<div class="flex flex-wrap gap-2">
 					<Button
 						type="button"
@@ -460,7 +461,7 @@
 						<div class="text-muted-foreground mt-2 text-xs">
 							{isPaid ? m.settings_legal_invoice_paid_message() : m.settings_legal_invoice_pending_message()}
 						</div>
-						{#if isInvoiced && legalProfile.invoice_pdf_url}
+						{#if legalProfile.invoice_pdf_url}
 							<a
 								href={legalProfile.invoice_pdf_url}
 								target="_blank"

@@ -28,8 +28,9 @@
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { LoadError } from '$lib/components/ui/load-error';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
+	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
 	import { STARTER_BONUS_PCT } from '$lib/data/partner-tiers';
-	import { Award, Download, Receipt, TrendingUp, Users } from 'lucide-svelte';
+	import { Award, Download, Receipt, TrendingUp, Users } from '@lucide/svelte';
 
 	const load = createResource(() => getPartnerStats({ throwOnError: true }), {
 		immediate: true,
@@ -89,10 +90,10 @@
 			let comparison = 0;
 			switch (statementSortColumn) {
 				case 'period':
-					comparison = a.period_start.localeCompare(b.period_start);
+					comparison = a.period_key.localeCompare(b.period_key);
 					break;
 				case 'amount':
-					comparison = a.gross_commission - b.gross_commission;
+					comparison = a.payable_minor - b.payable_minor;
 					break;
 				case 'status':
 					comparison = (a.paid_at ?? '').localeCompare(b.paid_at ?? '');
@@ -116,8 +117,12 @@
 			? Math.min(100, Math.round((acc.active_mrr / acc.next_threshold) * 100))
 			: 100;
 
-	const periodLabel = (iso: string): string =>
-		parseUTCDate(iso).toLocaleDateString(getLocale(), { month: 'long', year: 'numeric' });
+	const periodLabel = (key: string): string =>
+		new Date(`${key}-01T00:00:00Z`).toLocaleDateString(getLocale(), {
+			month: 'long',
+			year: 'numeric',
+			timeZone: 'UTC'
+		});
 
 	const periodDayLabel = (iso: string): string =>
 		parseUTCDate(iso).toLocaleDateString(getLocale(), { day: 'numeric', month: 'long', year: 'numeric' });
@@ -141,7 +146,7 @@
 			m.partner_col_paiddate()
 		];
 		const rows = stats.statements.map((s) => [
-			s.period_start.slice(0, 7),
+			s.period_key,
 			s.currency,
 			moneyCsv(s.gross_commission),
 			moneyCsv(s.carry_in_minor),
@@ -165,9 +170,29 @@
 			moneyCsv(c.month_spend),
 			moneyCsv(c.commission)
 		]);
-		downloadCsv(`alloya-partner-statement-${s.period_start.slice(0, 7)}-${s.currency}.csv`, headers, rows);
+		downloadCsv(`alloya-partner-statement-${s.period_key}-${s.currency}.csv`, headers, rows);
 	}
 </script>
+
+{#snippet statementAmount(statement: PartnerStatementOut)}
+	<div class="space-y-1 tabular-nums">
+		<p class="font-medium">{formatCostMinor(statement.payable_minor, statement.currency, 2)}</p>
+		{#if statement.carry_in_minor !== 0}
+			<p class="text-muted-foreground text-xs font-normal whitespace-normal">
+				{m.partner_carry_breakdown({
+					gross: formatCostMinor(statement.gross_commission, statement.currency, 2),
+					carry: formatCostMinor(Math.abs(statement.carry_in_minor), statement.currency, 2)
+				})}
+			</p>
+		{/if}
+	</div>
+{/snippet}
+
+{#snippet statementStatus(statement: PartnerStatementOut)}
+	<Badge variant={statement.status === 'paid' ? 'success' : 'secondary'}>
+		{statement.status === 'paid' ? m.partner_status_paid() : m.partner_status_confirmed()}
+	</Badge>
+{/snippet}
 
 {#if stats}
 	<div class="space-y-6">
@@ -204,7 +229,7 @@
 									</Badge>
 								</p>
 								<p class="text-muted-foreground mt-2 text-xs">
-									{m.partner_leveltoregain(formatCostMinor(acc.retain_threshold, acc.currency, 0))}
+									{m.partner_leveltoregain(formatCostMinor(acc.retain_threshold, acc.currency, 2))}
 								</p>
 							{:else if acc.next_threshold !== null}
 								<div class="mt-2 space-y-1">
@@ -224,7 +249,7 @@
 										</p>
 									{:else}
 										<p class="text-muted-foreground text-xs">
-											{formatCostMinor(acc.next_threshold - acc.active_mrr, acc.currency, 0)}
+											{formatCostMinor(acc.next_threshold - acc.active_mrr, acc.currency, 2)}
 											{m.partner_tonexttier()}
 										</p>
 									{/if}
@@ -235,7 +260,7 @@
 						{/snippet}
 					</StatCard>
 					<StatCard title={m.partner_accrued()} icon={TrendingUp}>
-						{#snippet value()}{formatCostMinor(acc.gross_commission, acc.currency, 0)}{/snippet}
+						{#snippet value()}{formatCostMinor(acc.gross_commission, acc.currency, 2)}{/snippet}
 						{#snippet subtitle()}<p class="text-muted-foreground mt-1 text-xs">
 								{m.partner_accrued_estimate()}
 							</p>{/snippet}
@@ -251,55 +276,103 @@
 						{#if acc.customers.length === 0}
 							<SectionEmpty icon={Users} title={m.partner_nocustomers()} />
 						{:else}
-							<Table>
-								<TableHeader>
-									<TableRow>
-										<SortableTableHead
-											column="customer"
-											label={m.partner_col_customer()}
-											sortColumn={customerSortColumn}
-											sortDirection={customerSortDirection}
-											ontoggle={handleCustomerSort}
-										/>
-										<SortableTableHead
-											class="text-right"
-											column="share"
-											label={m.partner_col_share()}
-											sortColumn={customerSortColumn}
-											sortDirection={customerSortDirection}
-											ontoggle={handleCustomerSort}
-										/>
-										<SortableTableHead
-											class="text-right"
-											column="spend"
-											label={m.partner_col_spend()}
-											sortColumn={customerSortColumn}
-											sortDirection={customerSortDirection}
-											ontoggle={handleCustomerSort}
-										/>
-										<SortableTableHead
-											class="text-right"
-											column="commission"
-											label={m.partner_col_commission()}
-											sortColumn={customerSortColumn}
-											sortDirection={customerSortDirection}
-											ontoggle={handleCustomerSort}
-										/>
-									</TableRow>
-								</TableHeader>
-								<TableBody>
-									{#each sortedCustomers(acc.customers) as c (c.label)}
-										<TableRow>
-											<TableCell>{c.label}</TableCell>
-											<TableCell class="text-right">{Math.round(c.share * 100)}%</TableCell>
-											<TableCell class="text-right">{formatCostMinor(c.month_spend, acc.currency, 0)}</TableCell>
-											<TableCell class="text-right font-medium"
-												>{formatCostMinor(c.commission, acc.currency, 0)}</TableCell
-											>
-										</TableRow>
+							<div class="md:hidden" data-testid="partner-mobile-customers">
+								<MobileSortSelector
+									options={[
+										{ column: 'default', direction: 'asc', label: m.common_default() },
+										{ column: 'customer', direction: 'asc', label: m.partner_col_customer() + ' ↑' },
+										{ column: 'customer', direction: 'desc', label: m.partner_col_customer() + ' ↓' },
+										{ column: 'share', direction: 'desc', label: m.partner_col_share() + ' ↓' },
+										{ column: 'share', direction: 'asc', label: m.partner_col_share() + ' ↑' },
+										{ column: 'spend', direction: 'desc', label: m.partner_col_spend() + ' ↓' },
+										{ column: 'spend', direction: 'asc', label: m.partner_col_spend() + ' ↑' },
+										{ column: 'commission', direction: 'desc', label: m.partner_col_commission() + ' ↓' },
+										{ column: 'commission', direction: 'asc', label: m.partner_col_commission() + ' ↑' }
+									]}
+									sortColumn={customerSortColumn}
+									sortDirection={customerSortDirection}
+									onSortChange={(column, direction) => {
+										customerSortColumn = column === 'default' ? null : (column as CustomerSortColumn);
+										customerSortDirection = direction;
+									}}
+								/>
+								<div class="grid grid-cols-1 gap-3">
+									{#each sortedCustomers(acc.customers) as customer (customer.label)}
+										<Card data-testid="partner-customer-card">
+											<CardContent class="space-y-3 p-4">
+												<p class="font-medium break-words">{customer.label}</p>
+												<dl class="space-y-2 text-sm">
+													<div class="flex flex-wrap justify-between gap-x-3 gap-y-1">
+														<dt class="text-muted-foreground">{m.partner_col_share()}</dt>
+														<dd class="tabular-nums">{Math.round(customer.share * 100)}%</dd>
+													</div>
+													<div class="flex flex-wrap justify-between gap-x-3 gap-y-1">
+														<dt class="text-muted-foreground">{m.partner_col_spend()}</dt>
+														<dd class="tabular-nums">{formatCostMinor(customer.month_spend, acc.currency, 2)}</dd>
+													</div>
+													<div class="flex flex-wrap justify-between gap-x-3 gap-y-1">
+														<dt class="text-muted-foreground">{m.partner_col_commission()}</dt>
+														<dd class="font-medium tabular-nums">
+															{formatCostMinor(customer.commission, acc.currency, 2)}
+														</dd>
+													</div>
+												</dl>
+											</CardContent>
+										</Card>
 									{/each}
-								</TableBody>
-							</Table>
+								</div>
+							</div>
+							<div class="hidden md:block">
+								<Table>
+									<TableHeader>
+										<TableRow>
+											<SortableTableHead
+												column="customer"
+												label={m.partner_col_customer()}
+												sortColumn={customerSortColumn}
+												sortDirection={customerSortDirection}
+												ontoggle={handleCustomerSort}
+											/>
+											<SortableTableHead
+												class="text-right"
+												column="share"
+												label={m.partner_col_share()}
+												sortColumn={customerSortColumn}
+												sortDirection={customerSortDirection}
+												ontoggle={handleCustomerSort}
+											/>
+											<SortableTableHead
+												class="text-right"
+												column="spend"
+												label={m.partner_col_spend()}
+												sortColumn={customerSortColumn}
+												sortDirection={customerSortDirection}
+												ontoggle={handleCustomerSort}
+											/>
+											<SortableTableHead
+												class="text-right"
+												column="commission"
+												label={m.partner_col_commission()}
+												sortColumn={customerSortColumn}
+												sortDirection={customerSortDirection}
+												ontoggle={handleCustomerSort}
+											/>
+										</TableRow>
+									</TableHeader>
+									<TableBody>
+										{#each sortedCustomers(acc.customers) as c (c.label)}
+											<TableRow>
+												<TableCell>{c.label}</TableCell>
+												<TableCell class="text-right">{Math.round(c.share * 100)}%</TableCell>
+												<TableCell class="text-right">{formatCostMinor(c.month_spend, acc.currency, 2)}</TableCell>
+												<TableCell class="text-right font-medium"
+													>{formatCostMinor(c.commission, acc.currency, 2)}</TableCell
+												>
+											</TableRow>
+										{/each}
+									</TableBody>
+								</Table>
+							</div>
 						{/if}
 					</CardContent>
 				</Card>
@@ -322,71 +395,108 @@
 				{#if stats.statements.length === 0}
 					<SectionEmpty icon={Receipt} title={m.partner_nostatements()} />
 				{:else}
-					<Table>
-						<TableHeader>
-							<TableRow>
-								<SortableTableHead
-									column="period"
-									label={m.partner_col_period()}
-									sortColumn={statementSortColumn}
-									sortDirection={statementSortDirection}
-									ontoggle={handleStatementSort}
-								/>
-								<SortableTableHead
-									class="text-right"
-									column="amount"
-									label={m.partner_col_amount()}
-									sortColumn={statementSortColumn}
-									sortDirection={statementSortDirection}
-									ontoggle={handleStatementSort}
-								/>
-								<SortableTableHead
-									class="text-right"
-									column="status"
-									label={m.partner_col_status()}
-									sortColumn={statementSortColumn}
-									sortDirection={statementSortDirection}
-									ontoggle={handleStatementSort}
-								/>
-								<TableHead></TableHead>
-							</TableRow>
-						</TableHeader>
-						<TableBody>
-							{#each sortedStatements as s (s.period_start + s.currency)}
-								<TableRow>
-									<TableCell class="capitalize">{periodLabel(s.period_start)}</TableCell>
-									<TableCell class="text-right font-medium">
-										{formatCostMinor(s.payable_minor, s.currency, 0)}
-										{#if s.carry_in_minor !== 0}
-											<div class="text-muted-foreground text-xs font-normal whitespace-nowrap">
-												{m.partner_carry_breakdown({
-													gross: formatCostMinor(s.gross_commission, s.currency, 0),
-													carry: formatCostMinor(Math.abs(s.carry_in_minor), s.currency, 0)
-												})}
-											</div>
-										{/if}
-									</TableCell>
-									<TableCell class="text-right">
-										<Badge variant={s.status === 'paid' ? 'success' : 'secondary'}>
-											{s.status === 'paid' ? m.partner_status_paid() : m.partner_status_confirmed()}
-										</Badge>
-									</TableCell>
-									<TableCell class="text-right">
-										{#if s.customers.length > 0}
+					<div class="md:hidden" data-testid="partner-mobile-statements">
+						<MobileSortSelector
+							options={[
+								{ column: 'default', direction: 'asc', label: m.common_default() },
+								{ column: 'period', direction: 'desc', label: m.partner_col_period() + ' ↓' },
+								{ column: 'period', direction: 'asc', label: m.partner_col_period() + ' ↑' },
+								{ column: 'amount', direction: 'desc', label: m.partner_col_payable() + ' ↓' },
+								{ column: 'amount', direction: 'asc', label: m.partner_col_payable() + ' ↑' },
+								{ column: 'status', direction: 'asc', label: m.partner_col_status() + ' ↑' },
+								{ column: 'status', direction: 'desc', label: m.partner_col_status() + ' ↓' }
+							]}
+							sortColumn={statementSortColumn}
+							sortDirection={statementSortDirection}
+							onSortChange={(column, direction) => {
+								statementSortColumn = column === 'default' ? null : (column as StatementSortColumn);
+								statementSortDirection = direction;
+							}}
+						/>
+						<div class="grid grid-cols-1 gap-3">
+							{#each sortedStatements as statement (statement.period_key + statement.currency)}
+								<Card data-testid="partner-statement-card">
+									<CardContent class="space-y-3 p-4">
+										<div class="flex flex-wrap items-start justify-between gap-2">
+											<p class="font-medium capitalize">{periodLabel(statement.period_key)}</p>
+											{@render statementStatus(statement)}
+										</div>
+										<div class="space-y-1 text-sm">
+											<p class="text-muted-foreground">{m.partner_col_payable()}</p>
+											{@render statementAmount(statement)}
+										</div>
+										{#if statement.customers.length > 0}
 											<Button
-												variant="ghost"
-												size="icon"
-												title={m.partner_downloadcsv()}
-												onclick={() => downloadStatementItems(s)}
+												variant="outline"
+												size="sm"
+												class="w-full"
+												onclick={() => downloadStatementItems(statement)}
 											>
-												<Download class="h-4 w-4" />
+												<Download class="mr-2 h-4 w-4" />{m.partner_downloadcsv()}
 											</Button>
 										{/if}
-									</TableCell>
-								</TableRow>
+									</CardContent>
+								</Card>
 							{/each}
-						</TableBody>
-					</Table>
+						</div>
+					</div>
+					<div class="hidden md:block">
+						<Table>
+							<TableHeader>
+								<TableRow>
+									<SortableTableHead
+										column="period"
+										label={m.partner_col_period()}
+										sortColumn={statementSortColumn}
+										sortDirection={statementSortDirection}
+										ontoggle={handleStatementSort}
+									/>
+									<SortableTableHead
+										class="text-right"
+										column="amount"
+										label={m.partner_col_amount()}
+										sortColumn={statementSortColumn}
+										sortDirection={statementSortDirection}
+										ontoggle={handleStatementSort}
+									/>
+									<SortableTableHead
+										class="text-right"
+										column="status"
+										label={m.partner_col_status()}
+										sortColumn={statementSortColumn}
+										sortDirection={statementSortDirection}
+										ontoggle={handleStatementSort}
+									/>
+									<TableHead></TableHead>
+								</TableRow>
+							</TableHeader>
+							<TableBody>
+								{#each sortedStatements as s (s.period_start + s.currency)}
+									<TableRow>
+										<TableCell class="capitalize">{periodLabel(s.period_key)}</TableCell>
+										<TableCell class="text-right font-medium">
+											{@render statementAmount(s)}
+										</TableCell>
+										<TableCell class="text-right">
+											{@render statementStatus(s)}
+										</TableCell>
+										<TableCell class="text-right">
+											{#if s.customers.length > 0}
+												<Button
+													variant="ghost"
+													size="icon"
+													title={m.partner_downloadcsv()}
+													onclick={() => downloadStatementItems(s)}
+												>
+													<Download class="h-4 w-4" />
+												</Button>
+											{/if}
+										</TableCell>
+									</TableRow>
+								{/each}
+							</TableBody>
+						</Table>
+					</div>
 				{/if}
 			</CardContent>
 		</Card>

@@ -57,7 +57,7 @@
 		CircleCheck,
 		Clock,
 		Smile
-	} from 'lucide-svelte';
+	} from '@lucide/svelte';
 	import {
 		STATUS_PRIORITY,
 		CallDirection,
@@ -533,7 +533,9 @@
 					bind:selectedMcpConnectionIds
 					selectedRoleKey={assistant?.role_type}
 					disabled={saveAction.isLoading}
-					hiredAtLabel={assistant ? m.assistants_detail_hired({ date: formatDate(assistant.created_at) }) : undefined}
+					hiredAtLabel={assistant
+						? m.assistants_detail_hired({ date: formatDate(assistant.created_at, 'date') })
+						: undefined}
 					{profileSlot}
 				/>
 

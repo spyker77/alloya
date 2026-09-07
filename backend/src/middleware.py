@@ -18,6 +18,7 @@ from src.services.numbers import (
     UnsupportedCountryError,
 )
 from src.services.payment_errors import PaymentRequestError
+from src.services.workspace import WorkspaceNotFound
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +88,10 @@ def setup_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(PaymentRequestError)
     async def payment_request_error_handler(request: Request, exc: PaymentRequestError) -> JSONResponse:
         return error_response(status.HTTP_400_BAD_REQUEST, exc.detail)
+
+    @app.exception_handler(WorkspaceNotFound)
+    async def workspace_not_found_handler(request: Request, exc: WorkspaceNotFound) -> JSONResponse:
+        return error_response(status.HTTP_404_NOT_FOUND, "Рабочее пространство не найдено")
 
     @app.exception_handler(UnsupportedCountryError)
     async def unsupported_country_handler(request: Request, exc: UnsupportedCountryError) -> JSONResponse:

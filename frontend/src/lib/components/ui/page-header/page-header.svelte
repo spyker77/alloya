@@ -2,7 +2,7 @@
 	import * as m from '$lib/i18n/messages-shared';
 	import { cn } from '$lib/utils';
 	import { Button } from '$lib/components/ui/button';
-	import { ChevronLeft } from 'lucide-svelte';
+	import { ChevronLeft } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
 
 	interface Props {

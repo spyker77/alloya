@@ -5,7 +5,7 @@
 	import { page } from '$app/state';
 	import { buildFaqJsonLd, buildHowToJsonLd } from '$lib/seo';
 	import { createCopyFeedback } from '$lib/utils/copy-feedback.svelte';
-	import { Check, Copy, Gift, Hash, PhoneCall, PhoneForwarded, Server, Shield, Sparkles } from 'lucide-svelte';
+	import { Check, Copy, Gift, Hash, PhoneCall, PhoneForwarded, Server, Shield, Sparkles } from '@lucide/svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
 	import Section from '$lib/components/website/Section.svelte';

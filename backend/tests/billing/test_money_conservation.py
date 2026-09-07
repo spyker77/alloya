@@ -39,17 +39,28 @@ def test_only_the_ledger_primitive_moves_the_spend_counter():
 
 async def test_a_refunded_downgrade_leaves_no_minted_credit(db_session, create_payment, create_subscription):
     sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE)
-    await apply_balance_delta(db_session, sub, 80_000, BalanceReasonEnum.PLAN_CHANGE_CREDIT)
-    await create_payment(
+    payment = await create_payment(
         provider_transaction_id="txn-downgrade-refund",
         amount=100_000,
         plan_id=sub.plan_id,
         payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
         status=PaymentStatusEnum.SUCCEEDED,
     )
+    await apply_balance_delta(
+        db_session,
+        sub,
+        80_000,
+        BalanceReasonEnum.PLAN_CHANGE_CREDIT,
+        {"payment_id": str(payment.id)},
+    )
     await db_session.flush()
 
-    await PaymentService(db_session).record_refund("txn-downgrade-refund", 100_000)
+    await PaymentService(db_session).record_refund(
+        PaymentProviderEnum.CLOUDPAYMENTS,
+        "txn-downgrade-refund",
+        100_000,
+        "downgrade-refund",
+    )
 
     updated = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
     assert updated.credit_balance == 0
@@ -67,7 +78,12 @@ async def test_a_plan_refund_never_touches_unrelated_topup_money(db_session, cre
     )
     await db_session.flush()
 
-    await PaymentService(db_session).record_refund("txn-plan-no-mint", 100_000)
+    await PaymentService(db_session).record_refund(
+        PaymentProviderEnum.CLOUDPAYMENTS,
+        "txn-plan-no-mint",
+        100_000,
+        "no-mint-refund",
+    )
 
     updated = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
     assert updated.credit_balance == 130_000
@@ -80,17 +96,28 @@ async def test_a_plan_refund_reclaims_exactly_what_the_downgrade_minted(
 ):
     sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE)
     await apply_balance_delta(db_session, sub, 30_000, BalanceReasonEnum.TOPUP)
-    await apply_balance_delta(db_session, sub, 80_000, BalanceReasonEnum.PLAN_CHANGE_CREDIT)
-    await create_payment(
+    payment = await create_payment(
         provider_transaction_id="txn-plan-minted",
         amount=100_000,
         plan_id=sub.plan_id,
         payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
         status=PaymentStatusEnum.SUCCEEDED,
     )
+    await apply_balance_delta(
+        db_session,
+        sub,
+        80_000,
+        BalanceReasonEnum.PLAN_CHANGE_CREDIT,
+        {"payment_id": str(payment.id)},
+    )
     await db_session.flush()
 
-    await PaymentService(db_session).record_refund("txn-plan-minted", 100_000)
+    await PaymentService(db_session).record_refund(
+        PaymentProviderEnum.CLOUDPAYMENTS,
+        "txn-plan-minted",
+        100_000,
+        "minted-refund",
+    )
 
     updated = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
     assert updated.credit_balance == 30_000
@@ -103,19 +130,27 @@ async def test_two_plan_refunds_cannot_claw_the_same_minted_credit_twice(
 ):
     sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE)
     await apply_balance_delta(db_session, sub, 50_000, BalanceReasonEnum.TOPUP)
-    await apply_balance_delta(db_session, sub, 20_000, BalanceReasonEnum.PLAN_CHANGE_CREDIT)
+    payments = []
     for txn in ("txn-claw-1", "txn-claw-2"):
-        await create_payment(
+        payment = await create_payment(
             provider_transaction_id=txn,
             amount=40_000,
             plan_id=sub.plan_id,
             payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
             status=PaymentStatusEnum.SUCCEEDED,
         )
+        payments.append(payment)
+    await apply_balance_delta(
+        db_session,
+        sub,
+        20_000,
+        BalanceReasonEnum.PLAN_CHANGE_CREDIT,
+        {"payment_id": str(payments[0].id)},
+    )
     await db_session.flush()
 
-    await PaymentService(db_session).record_refund("txn-claw-1", 40_000)
-    await PaymentService(db_session).record_refund("txn-claw-2", 40_000)
+    await PaymentService(db_session).record_refund(PaymentProviderEnum.CLOUDPAYMENTS, "txn-claw-1", 40_000, "claw-1")
+    await PaymentService(db_session).record_refund(PaymentProviderEnum.CLOUDPAYMENTS, "txn-claw-2", 40_000, "claw-2")
 
     updated = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
     assert updated.credit_balance == 50_000
@@ -132,7 +167,7 @@ async def test_a_refund_cannot_be_outrun_by_spending_the_credit(db_session, crea
     )
     await db_session.flush()
 
-    await PaymentService(db_session).record_refund("txn-outrun", 100_000)
+    await PaymentService(db_session).record_refund(PaymentProviderEnum.CLOUDPAYMENTS, "txn-outrun", 100_000, "outrun")
 
     updated = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
     assert updated.credit_balance == 0

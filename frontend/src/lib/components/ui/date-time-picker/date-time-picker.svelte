@@ -5,7 +5,7 @@
 	import type { DateValue } from '@internationalized/date';
 	import { cn } from '$lib/utils';
 	import { inputVariants } from '$lib/components/ui/control-variants';
-	import { CalendarIcon, ChevronLeft, ChevronRight } from 'lucide-svelte';
+	import { CalendarIcon, ChevronLeft, ChevronRight } from '@lucide/svelte';
 
 	interface Props {
 		value?: string;

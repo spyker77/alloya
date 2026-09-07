@@ -3,10 +3,12 @@ import inspect
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 import src.models
+from src.enums.common import CountryCodeEnum, CurrencyEnum
 from src.infrastructure.tenancy import (
     CROSS_WORKSPACE,
     WORKSPACE_SCOPED,
@@ -14,7 +16,10 @@ from src.infrastructure.tenancy import (
     release_workspace,
 )
 from src.models.call import Call
+from src.models.financial_archive import FinancialArchive
 from src.models.workspace import Workspace
+from src.services.financial_retention import financial_retention_deadline
+from src.utils.time_utils import utcnow
 
 
 def models_with_workspace_id() -> set[str]:
@@ -37,6 +42,29 @@ def test_every_tenant_table_is_declared_scoped():
 
     assert models_with_workspace_id()
     assert declared == models_with_workspace_id()
+
+
+@pytest.mark.parametrize("reader", ["own", "other", "unbound"])
+async def test_archived_finances_keep_their_tenant_boundary(db_session, reader):
+    workspace_id = uuid4()
+    now = utcnow()
+    archive = FinancialArchive(
+        workspace_id=workspace_id,
+        country_code=CountryCodeEnum.RU,
+        currency=CurrencyEnum.RUB,
+        closed_at=now,
+        retain_until=financial_retention_deadline(now, CountryCodeEnum.RU),
+        wallet_balance_minor=12_345,
+    )
+    db_session.add(archive)
+    await db_session.commit()
+    token = bind_workspace(workspace_id if reader == "own" else uuid4()) if reader != "unbound" else None
+    try:
+        visible = list(await db_session.scalars(select(FinancialArchive).where(FinancialArchive.id == archive.id)))
+    finally:
+        if token is not None:
+            release_workspace(token)
+    assert [row.id for row in visible] == ([] if reader == "other" else [archive.id])
 
 
 async def test_a_bound_request_cannot_read_another_workspaces_row(db_session, create_call, test_user):

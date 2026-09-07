@@ -1,23 +1,25 @@
+import asyncio
 import logging
 from pathlib import PurePosixPath
 from typing import Any
 from uuid import UUID
 
+from redis.exceptions import LockNotOwnedError
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from src.ai.agents.reflection_agent import ExcerptTurn
 from src.ai.models import DEFAULT_AGENT_MODEL
 from src.ai.self_improve import (
+    KNOWLEDGE_TIMEOUT,
     MAX_ACTIVE_GUIDELINES,
     REFLECTION_LOCK_TTL,
-    normalize_guideline,
-    rebuilt_enhanced_prompt,
     run_reflection,
     should_reflect,
 )
 from src.enums.assistant import AssistantGuidelineStatusEnum
 from src.enums.billing import CostCategoryEnum
-from src.enums.telephony import SpeakerEnum
+from src.enums.telephony import ExcerptSpeakerEnum, MessageKindEnum, SpeakerEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.redis import redis_context
 from src.infrastructure.storage import get_file
@@ -36,17 +38,17 @@ logger = logging.getLogger(__name__)
 MAX_KNOWLEDGE_CHARS = 30_000
 
 
-def _format_transcript(messages: list[Message]) -> str:
-    lines: list[str] = []
-    for m in messages:
-        if m.speaker == SpeakerEnum.CALLER:
-            lines.append(f"Собеседник: {m.content}")
-        elif m.speaker == SpeakerEnum.ASSISTANT:
-            lines.append(f"Ассистент: {m.content}")
-    return "\n".join(lines)
+def _conversation_turns(messages: list[Message]) -> list[ExcerptTurn]:
+    return [
+        ExcerptTurn(speaker=ExcerptSpeakerEnum(message.speaker.value), text=message.content)
+        for message in messages
+        if message.kind == MessageKindEnum.SPEECH
+        and message.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)
+        and message.content.strip()
+    ]
 
 
-async def _knowledge_excerpt(storage_keys: list[str]) -> str:
+async def _knowledge_excerpt(storage_keys: list[str]) -> str | None:
     parts: list[str] = []
     total = 0
     for key in storage_keys:
@@ -56,16 +58,16 @@ async def _knowledge_excerpt(storage_keys: list[str]) -> str:
             raw = await get_file(key)
         except Exception:
             logger.warning(f"Reflection: could not read knowledge {key}")
-            continue
+            return None
         if not raw:
-            continue
+            return None
         try:
             decoded = raw.decode("utf-8")
         except UnicodeDecodeError:
             decoded = (await extract_off_loop(PurePosixPath(key).name, raw)).text
             if decoded is None:
                 logger.warning(f"Reflection: knowledge {key} is neither text nor extractable; no facts from it")
-                continue
+                return None
         text = decoded[: MAX_KNOWLEDGE_CHARS - total]
         parts.append(text)
         total += len(text)
@@ -74,6 +76,8 @@ async def _knowledge_excerpt(storage_keys: list[str]) -> str:
 
 @broker.task
 async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
+    from src.services.assistant import AssistantService  # noqa: PLC0415
+
     call_uuid = UUID(call_id)
 
     async with db_context() as db:
@@ -81,7 +85,6 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
             select(Call)
             .options(
                 selectinload(Call.messages),
-                selectinload(Call.assistant).selectinload(Assistant.guidelines),
                 selectinload(Call.assistant).selectinload(Assistant.knowledge_documents),
             )
             .where(Call.id == call_uuid)
@@ -101,11 +104,20 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
             return {"status": "skipped", "reason": "handed_off"}
 
         messages = list(call.messages)
-        conversation_messages = [m for m in messages if m.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)]
-        if not should_reflect(call.outcome, call.sentiment, call.sentiment_score, len(conversation_messages)):
+        transcript = _conversation_turns(messages)
+        if not should_reflect(call.outcome, call.sentiment, call.sentiment_score, len(transcript)):
             return {"status": "skipped", "reason": "not_learnable"}
 
-        existing_active = [g.guideline for g in assistant.guidelines if g.status == AssistantGuidelineStatusEnum.ACTIVE]
+        existing_active = list(
+            await db.scalars(
+                select(AssistantGuideline.guideline)
+                .where(
+                    AssistantGuideline.assistant_id == assistant.id,
+                    AssistantGuideline.status == AssistantGuidelineStatusEnum.ACTIVE,
+                )
+                .order_by(AssistantGuideline.created_at, AssistantGuideline.id)
+            )
+        )
         if len(existing_active) >= MAX_ACTIVE_GUIDELINES:
             return {"status": "skipped", "reason": "capacity_reached"}
 
@@ -113,7 +125,6 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
         assistant_id = assistant.id
         role = assistant.role_type
         config = ROLE_CONFIGS[role]
-        transcript = _format_transcript(messages)
         outcome = call.outcome
         if outcome is None:
             return {"status": "skipped", "reason": "no_outcome"}
@@ -125,90 +136,67 @@ async def reflect_on_call_task(call_id: str) -> dict[str, Any]:
 
     lock_key = f"self_improve:lock:{assistant_id}"
     async with redis_context() as redis:
-        acquired = await redis.set(lock_key, "1", ex=REFLECTION_LOCK_TTL, nx=True)
+        lock = redis.lock(lock_key, timeout=REFLECTION_LOCK_TTL, blocking=False, thread_local=False)
+        acquired = await lock.acquire()
         if not acquired:
             return {"status": "skipped", "reason": "lock_held"}
 
-    try:
-        knowledge = await _knowledge_excerpt(knowledge_keys)
-        reflection = await run_reflection(
-            role=role,
-            role_name=config.name,
-            transcript=transcript,
-            outcome=outcome,
-            outcome_summary=outcome_summary,
-            sentiment=sentiment,
-            sentiment_score=sentiment_score,
-            existing_guidelines=existing_active,
-            knowledge=knowledge,
-        )
+        try:
+            try:
+                async with asyncio.timeout(KNOWLEDGE_TIMEOUT):
+                    knowledge = await _knowledge_excerpt(knowledge_keys)
+            except TimeoutError:
+                knowledge = None
+            if knowledge is None:
+                return {"status": "failed", "reason": "knowledge_unavailable"}
+            reflection = await run_reflection(
+                role=role,
+                role_name=config.name,
+                transcript=transcript,
+                outcome=outcome,
+                outcome_summary=outcome_summary,
+                sentiment=sentiment,
+                sentiment_score=sentiment_score,
+                existing_guidelines=existing_active,
+                knowledge=knowledge,
+            )
 
-        if reflection is None:
-            return {"status": "failed", "reason": "reflection_error"}
+            if reflection is None:
+                return {"status": "failed", "reason": "reflection_error"}
 
-        for usage, category in (
-            (reflection.reflection_usage, CostCategoryEnum.SELF_LEARNING),
-            (reflection.dedup_usage, CostCategoryEnum.SELF_LEARNING_DEDUP),
-        ):
-            if usage:
-                await CostService.record_chat_completion(
+            for usage, category in (
+                (reflection.reflection_usage, CostCategoryEnum.SELF_LEARNING),
+                (reflection.dedup_usage, CostCategoryEnum.SELF_LEARNING_DEDUP),
+            ):
+                if usage:
+                    await CostService.record_chat_completion(
+                        workspace_id,
+                        call_uuid,
+                        category,
+                        DEFAULT_AGENT_MODEL,
+                        usage.input_tokens,
+                        usage.output_tokens,
+                        cached_tokens=usage.cache_read_tokens,
+                    )
+
+            if reflection.output is None:
+                return {"status": "failed", "reason": "verification_error"}
+            if not reflection.output.guidelines:
+                return {"status": "completed", "guidelines_created": 0}
+
+            async with db_context() as db:
+                created_count = await AssistantService(db).apply_guidelines(
+                    assistant_id,
                     workspace_id,
                     call_uuid,
-                    category,
-                    DEFAULT_AGENT_MODEL,
-                    usage.input_tokens,
-                    usage.output_tokens,
-                    cached_tokens=usage.cache_read_tokens,
+                    reflection.output,
+                    transcript,
                 )
 
-        new_guidelines = list(reflection.output.guidelines)
-        if not new_guidelines:
-            return {"status": "completed", "guidelines_created": 0}
-
-        created_count = 0
-        async with db_context() as db:
-            existing_stmt = select(AssistantGuideline).where(
-                AssistantGuideline.assistant_id == assistant_id,
-                AssistantGuideline.status == AssistantGuidelineStatusEnum.ACTIVE,
-            )
-            existing_rows = list((await db.execute(existing_stmt)).scalars().all())
-            existing_normalized = {normalize_guideline(g.guideline) for g in existing_rows}
-            remaining_slots = MAX_ACTIVE_GUIDELINES - len(existing_rows)
-
-            for g in new_guidelines:
-                if remaining_slots <= 0:
-                    break
-                normalized = normalize_guideline(g.guideline)
-                if normalized in existing_normalized:
-                    continue
-                excerpt_turns = [turn.model_dump(mode="json") for turn in g.excerpt_turns]
-                db.add(
-                    AssistantGuideline(
-                        workspace_id=workspace_id,
-                        assistant_id=assistant_id,
-                        source_call_id=call_uuid,
-                        guideline=g.guideline,
-                        reason=g.reason,
-                        excerpt_turns=excerpt_turns,
-                        status=AssistantGuidelineStatusEnum.ACTIVE,
-                    )
-                )
-                existing_normalized.add(normalized)
-                created_count += 1
-                remaining_slots -= 1
-
-            if created_count > 0:
-                assistant_row = (await db.execute(select(Assistant).where(Assistant.id == assistant_id))).scalar_one()
-                assistant_row.enhanced_system_prompt = await rebuilt_enhanced_prompt(
-                    db,
-                    assistant_id,
-                    assistant_row.system_prompt,
-                )
-
-            await db.commit()
-
-        logger.info(f"Reflection for call {call_uuid} → {created_count} new guideline(s)")
-        return {"status": "completed", "guidelines_created": created_count}
-    finally:
-        async with redis_context() as redis:
-            await redis.delete(lock_key)
+            logger.info(f"Reflection for call {call_uuid} → {created_count} new guideline(s)")
+            return {"status": "completed", "guidelines_created": created_count}
+        finally:
+            try:
+                await lock.release()
+            except LockNotOwnedError:
+                logger.info(f"Reflection lease expired for assistant {assistant_id}")

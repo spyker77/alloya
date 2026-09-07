@@ -22,7 +22,7 @@
 	import { Select } from '$lib/components/ui/select';
 	import { SearchSelect } from '$lib/components/ui/search-select';
 	import { Spinner } from '$lib/components/ui/spinner';
-	import { Check, RefreshCw, Radio } from 'lucide-svelte';
+	import { Check, RefreshCw, Radio } from '@lucide/svelte';
 	import { formatRuPhone, formatMinorAsMajor } from './helpers';
 
 	interface Props {

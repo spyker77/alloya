@@ -20,6 +20,7 @@ RENTAL_CLOCK_FIELD = "next_charged_at"
 DUNNING_ANCHOR_FIELD = "next_retry_at"
 DUNNING_PROGRESS_FIELD = "dunning_attempts"
 PARTNER_TIER_FIELDS = ("partner_tier", "partner_tier_below_since")
+PARTNER_CLOSE_FIELD = "partner_closed_through"
 PLAN_MODEL = "BillingPlan"
 SUBSCRIPTION_STATUS_ENUM = "SubscriptionStatusEnum"
 SUBSCRIPTION_MODEL = "Subscription"
@@ -173,6 +174,10 @@ def dunning_anchor_write_sites() -> list[Site]:
 
 def partner_tier_write_sites() -> list[Site]:
     return [site for field in PARTNER_TIER_FIELDS for site in _writes_to(field, skip=skips_nothing)]
+
+
+def partner_close_write_sites() -> list[Site]:
+    return _writes_to(PARTNER_CLOSE_FIELD, skip=skips_nothing)
 
 
 def usage_cycle_write_sites() -> list[Site]:

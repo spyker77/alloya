@@ -30,7 +30,7 @@
 	import { CopyButton } from '$lib/components/ui/copy-button';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { LoadError } from '$lib/components/ui/load-error';
-	import { Plus, KeyRound, CircleCheck, RotateCcw, Trash2, X } from 'lucide-svelte';
+	import { Plus, KeyRound, CircleCheck, RotateCcw, Trash2, X } from '@lucide/svelte';
 
 	let apiKeys = $state<ApiKey[]>([]);
 

@@ -20,7 +20,7 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { BottomTabBar } from '$lib/components/ui/bottom-tab-bar';
-	import { CircleUser, Search, WifiOff } from 'lucide-svelte';
+	import { CircleUser, Search, WifiOff } from '@lucide/svelte';
 	import { ThemeIcon, ThemeLabel } from '$lib/components/ui/theme';
 	import { Logo } from '$lib/components/ui/logo';
 	import { CommandPalette, openCommandPalette } from '$lib/components/ui/command-palette';

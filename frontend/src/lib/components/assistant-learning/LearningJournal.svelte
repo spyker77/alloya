@@ -19,8 +19,8 @@
 	import { Select } from '$lib/components/ui/select';
 	import { SectionHeader } from '$lib/components/ui/section-header';
 	import { ChatBubble } from '$lib/components/ui/chat-bubble';
-	import { ArrowRight, ChevronDown, History, RotateCcw, Undo2 } from 'lucide-svelte';
-	import { formatDate, formatDateShort, getErrorMessage, groupPositions, speakerRole } from '$lib/utils';
+	import { ArrowRight, ChevronDown, History, RotateCcw, Undo2 } from '@lucide/svelte';
+	import { formatDateShort, formatTime, getErrorMessage, groupPositions, speakerRole } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { daysBetween, groupByDay } from '$lib/utils/learning-journal';
 
@@ -237,8 +237,7 @@
 											<CardContent class="space-y-3 p-5">
 												<div class="flex flex-wrap items-center justify-between gap-2">
 													<Badge variant={statusVariant(guideline.status)}>{statusLabel(guideline.status)}</Badge>
-													<span class="text-muted-foreground text-xs">{formatDate(guideline.created_at, 'medium')}</span
-													>
+													<span class="text-muted-foreground text-xs">{formatTime(guideline.created_at)}</span>
 												</div>
 												<div class="flex items-start justify-between gap-3">
 													<p class="text-base leading-relaxed font-medium">{guideline.guideline}</p>

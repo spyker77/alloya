@@ -2,6 +2,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from pydantic import ValidationError
+from pydantic_ai.messages import ModelResponse, ToolCallPart
+from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.usage import RunUsage
 
 from src.ai.agents.dedup_agent import DedupVerdict, dedup_agent
@@ -103,7 +105,7 @@ def _make_guideline(text: str) -> Guideline:
     return Guideline(
         guideline=text,
         reason="Объяснение причины рекомендации для теста.",
-        excerpt_turns=[ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Реплика собеседника.")],
+        excerpt_turn_indices=[1, 2],
     )
 
 
@@ -164,7 +166,10 @@ async def _run_reflection(existing_guidelines: list[str], knowledge: str = ""):
     return await run_reflection(
         role=AgentRoleEnum.APPOINTMENT_AGENT,
         role_name="Агент записи",
-        transcript="Собеседник: Здравствуйте.\nАссистент: Чем помочь?",
+        transcript=[
+            ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Здравствуйте."),
+            ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Чем помочь?"),
+        ],
         outcome=CallOutcomeEnum.PARTIAL,
         outcome_summary="Звонок с прогрессом",
         sentiment=SentimentEnum.NEGATIVE,
@@ -174,9 +179,9 @@ async def _run_reflection(existing_guidelines: list[str], knowledge: str = ""):
     )
 
 
-def _reflection_run(lapse: str | None, guidelines, input_tokens: int):
+def _reflection_run(lapse_turn: int | None, guidelines, input_tokens: int):
     run = MagicMock()
-    run.output = ReflectionResult(lapse=lapse, guidelines=guidelines)
+    run.output = ReflectionResult(lapse_turn=lapse_turn, guidelines=guidelines)
     run.usage = RunUsage(input_tokens=input_tokens, output_tokens=10)
     return run
 
@@ -192,7 +197,7 @@ async def test_run_reflection_assembles_result_with_separate_usages(monkeypatch)
     candidate = _make_guideline("Признай спешку собеседника, прежде чем продолжать по скрипту")
     reflection_result = MagicMock()
     reflection_result.output = ReflectionResult(
-        lapse="Не могу сказать, свяжитесь с нами позже.",
+        lapse_turn=2,
         guidelines=[candidate],
     )
     reflection_result.usage = RunUsage(input_tokens=500, output_tokens=120)
@@ -216,7 +221,7 @@ async def test_run_reflection_skips_dedup_without_existing_guidelines(monkeypatc
     candidate = _make_guideline("Признай спешку собеседника, прежде чем продолжать по скрипту")
     reflection_result = MagicMock()
     reflection_result.output = ReflectionResult(
-        lapse="Не могу сказать, свяжитесь с нами позже.",
+        lapse_turn=2,
         guidelines=[candidate],
     )
     reflection_result.usage = RunUsage(input_tokens=500, output_tokens=120)
@@ -237,13 +242,10 @@ def test_a_guideline_cannot_be_returned_without_the_misstep_that_earned_it():
     lesson = Guideline(
         guideline="Уточняй у собеседника удобное время до конца разговора.",
         reason="Ассистент закончил, не назначив время.",
-        excerpt_turns=[
-            ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Когда можно прийти?"),
-            ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Я передам ваш запрос."),
-        ],
+        excerpt_turn_indices=[1, 2],
     )
     assert ReflectionResult().guidelines == []  # the empty answer stays trivially available
-    assert ReflectionResult(lapse="Я передам ваш запрос.", guidelines=[lesson]).guidelines == [lesson]
+    assert ReflectionResult(lapse_turn=2, guidelines=[lesson]).guidelines == [lesson]
 
     with pytest.raises(ValidationError):
         ReflectionResult(guidelines=[lesson])
@@ -251,8 +253,8 @@ def test_a_guideline_cannot_be_returned_without_the_misstep_that_earned_it():
 
 async def test_grounded_pass_runs_only_after_the_blind_gate_finds_a_lesson(monkeypatch):
     candidate = _make_guideline("Не называй услуг, которых нет в базе знаний")
-    gate = _reflection_run("Да, делаем ботокс для волос.", [candidate], input_tokens=500)
-    grounded = _reflection_run("Да, делаем ботокс для волос.", [candidate], input_tokens=700)
+    gate = _reflection_run(2, [candidate], input_tokens=500)
+    grounded = _reflection_run(2, [candidate], input_tokens=700)
     agent_spy = AsyncMock(side_effect=[gate, grounded])
     monkeypatch.setattr(reflection_agent, "run", agent_spy)
 
@@ -277,9 +279,9 @@ async def test_clean_gate_skips_the_grounded_pass(monkeypatch):
     assert run.reflection_usage.input_tokens == 500
 
 
-async def test_failed_grounded_pass_falls_back_to_the_gate_verdict(monkeypatch):
+async def test_failed_grounded_pass_rejects_the_lesson_and_retains_known_usage(monkeypatch):
     candidate = _make_guideline("Не называй услуг, которых нет в базе знаний")
-    gate = _reflection_run("Да, делаем ботокс для волос.", [candidate], input_tokens=500)
+    gate = _reflection_run(2, [candidate], input_tokens=500)
     agent_spy = AsyncMock(side_effect=[gate, TimeoutError()])
     monkeypatch.setattr(reflection_agent, "run", agent_spy)
 
@@ -287,5 +289,77 @@ async def test_failed_grounded_pass_falls_back_to_the_gate_verdict(monkeypatch):
 
     assert run is not None
     assert agent_spy.await_count == 2
-    assert run.output.guidelines == [candidate]
+    assert run.output is None
     assert run.reflection_usage.input_tokens == 500
+
+
+async def test_grounded_pass_can_veto_a_blind_lesson(monkeypatch):
+    candidate = _make_guideline("Не называй услуг, которых нет в базе знаний")
+    monkeypatch.setattr(
+        reflection_agent,
+        "run",
+        AsyncMock(side_effect=[_reflection_run(2, [candidate], 500), _reflection_run(None, [], 700)]),
+    )
+
+    run = await _run_reflection([], knowledge="Компания действительно оказывает названную услугу")
+
+    assert run.output.guidelines == []
+    assert run.reflection_usage.input_tokens == 1200
+
+
+@pytest.mark.parametrize(
+    "lapse_turn,indices",
+    [
+        (1, [1, 2]),
+        (3, [2, 3]),
+        (2, [1]),
+        (2, [2, 1]),
+        (2, [1, 3]),
+        (2, [2, 2]),
+        (2, [0, 1, 2]),
+        (True, [1, 2]),
+        (2, [1, "2"]),
+    ],
+)
+async def test_model_cannot_invent_or_relabel_its_evidence(lapse_turn, indices):
+    def reply(messages, info):
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    tool_name=info.output_tools[0].name,
+                    args={
+                        "lapse_turn": lapse_turn,
+                        "guidelines": [
+                            {
+                                "guideline": "Переформулируй вопрос, если собеседник его не понял",
+                                "reason": "Собеседник не понял заданный вопрос",
+                                "excerpt_turn_indices": indices,
+                            }
+                        ],
+                    },
+                )
+            ]
+        )
+
+    with reflection_agent.override(model=FunctionModel(reply)):
+        assert await _run_reflection([]) is None
+
+
+async def test_real_output_validator_accepts_source_references():
+    def reply(messages, info):
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    tool_name=info.output_tools[0].name,
+                    args=ReflectionResult(
+                        lapse_turn=2,
+                        guidelines=[_make_guideline("Переформулируй вопрос, если собеседник его не понял")],
+                    ).model_dump(),
+                )
+            ]
+        )
+
+    with reflection_agent.override(model=FunctionModel(reply)):
+        result = await _run_reflection([])
+    assert result is not None
+    assert result.output.guidelines[0].excerpt_turn_indices == [1, 2]

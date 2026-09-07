@@ -91,7 +91,8 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
         phone_trunk_id = call.phone_number.sip_provider_resource_id if call.phone_number else None
         workspace_id = call.workspace_id
 
-    allowed, billing_reason = await can_workspace_make_calls(workspace_id)
+    async with db_context() as db:
+        allowed, billing_reason = await can_workspace_make_calls(db, workspace_id)
     if allowed and await number_opted_out(workspace_id, called_number):
         allowed, billing_reason = False, DO_NOT_CALL_DETAIL
     if not allowed:

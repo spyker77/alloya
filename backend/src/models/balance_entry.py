@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import BigInteger, Enum, ForeignKey
+from sqlalchemy import BigInteger, Enum, Uuid
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -26,14 +26,13 @@ class BalanceEntry(AbstractBase):
     )
     shortfall_minor: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     detail: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
-
     workspace_id: Mapped[UUID] = mapped_column(
-        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        Uuid(as_uuid=True),
         nullable=False,
         index=True,
     )
     subscription_id: Mapped[UUID] = mapped_column(
-        ForeignKey("subscriptions.id", ondelete="CASCADE"),
+        Uuid(as_uuid=True),
         nullable=False,
         index=True,
     )

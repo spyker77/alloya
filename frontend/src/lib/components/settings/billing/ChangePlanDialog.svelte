@@ -4,12 +4,8 @@
 	const m = { ...mShared, ...mDashboard };
 	import { changePlan, listPlans, previewChangePlan, subscribe } from '$lib/api/generated';
 	import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
-	import type {
-		BillingPlanResponse,
-		BillingIntervalEnum,
-		PaymentProviderEnum,
-		PlanChangePreviewResponse
-	} from '$lib/api/generated';
+	import { untrack } from 'svelte';
+	import type { BillingPlanResponse, BillingIntervalEnum, PaymentProviderEnum } from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
 	import { SavingsBadge } from '$lib/components/ui/savings-badge';
 	import { Badge } from '$lib/components/ui/badge';
@@ -17,32 +13,37 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { Spinner } from '$lib/components/ui/spinner';
-	import { formatCostMajor, getErrorMessage, minorToMajor } from '$lib/utils';
+	import { formatCostMinor, formatPriceMinor, getErrorMessage, minorToMajor, monthlyEquivalentMinor } from '$lib/utils';
+	import { createResource } from '$lib/utils/resource.svelte';
 	import { BillingInterval, PlanChangeDirection, SubscriptionStatus } from '$lib/constants';
-	import { needsCheckout as lacksActiveSubscription } from './helpers';
+	import { monthlyEquivalentLabel, planPeriodPrice, planPriceLabel } from './helpers';
 	import { pricingTierMessages } from '$lib/i18n/lookups-website';
 	import type { PricingTierKey } from '$lib/data/pricing';
 	import TierCard from '$lib/components/website/TierCard.svelte';
 
 	interface Props {
 		open: boolean;
-		currentPlanId: string | null;
+		currentPlan: BillingPlanResponse | null;
 		currentBillingInterval: BillingIntervalEnum | null;
-		subscriptionStatus?: string | null;
+		subscriptionStatus: string | null;
+		cancelAtPeriodEnd: boolean;
+		canChangePlan: boolean;
 		cardProvider: PaymentProviderEnum;
 		onChanged: () => Promise<void> | void;
 	}
 
 	let {
 		open = $bindable(),
-		currentPlanId,
+		currentPlan,
 		currentBillingInterval,
-		subscriptionStatus = null,
+		subscriptionStatus,
+		cancelAtPeriodEnd,
+		canChangePlan,
 		cardProvider,
 		onChanged
 	}: Props = $props();
 
-	const needsCheckout = $derived(lacksActiveSubscription(subscriptionStatus));
+	const needsCheckout = $derived(!canChangePlan);
 	const isTrial = $derived(subscriptionStatus === SubscriptionStatus.TRIALING);
 
 	let plans = $state<BillingPlanResponse[]>([]);
@@ -50,8 +51,18 @@
 	let billingInterval = $state<BillingIntervalEnum>('monthly');
 	let submittingPlanId = $state<string | null>(null);
 	let pendingPlan = $state<BillingPlanResponse | null>(null);
-	let preview = $state<PlanChangePreviewResponse | null>(null);
-	let previewLoading = $state(false);
+	const previewBody = $derived(
+		pendingPlan && !needsCheckout ? { new_plan_id: pendingPlan.id, billing_interval: billingInterval } : null
+	);
+	const previewRequest = createResource(
+		async (signal) => {
+			if (!previewBody) return null;
+			return previewChangePlan({ body: previewBody, signal, throwOnError: true });
+		},
+		{ toast: true }
+	);
+	const preview = $derived(previewRequest.data);
+	const previewLoading = $derived(previewRequest.isLoading);
 
 	let plansAttempted = $state(false);
 
@@ -77,23 +88,12 @@
 	}
 
 	function priceForInterval(plan: BillingPlanResponse): number {
-		return billingInterval === BillingInterval.YEARLY ? plan.yearly_price / 12 : plan.monthly_price;
+		return billingInterval === BillingInterval.YEARLY ? monthlyEquivalentMinor(plan.yearly_price) : plan.monthly_price;
 	}
 
 	function isCurrent(plan: BillingPlanResponse): boolean {
 		if (needsCheckout) return false;
-		return plan.id === currentPlanId && billingInterval === currentBillingInterval;
-	}
-
-	function formatPriceWithInterval(plan: BillingPlanResponse): string {
-		const priceLabel = formatCostMajor(minorToMajor(priceForInterval(plan)), plan.currency, 0);
-		return `${priceLabel}${m.settings_permonth()}`;
-	}
-
-	function formatCheckoutCharge(plan: BillingPlanResponse): string {
-		const total = billingInterval === BillingInterval.YEARLY ? plan.yearly_price : plan.monthly_price;
-		const suffix = billingInterval === BillingInterval.YEARLY ? m.settings_peryear() : m.settings_permonth();
-		return `${formatCostMajor(minorToMajor(total), plan.currency, 0)}${suffix}`;
+		return plan.id === currentPlan?.id && billingInterval === currentBillingInterval;
 	}
 
 	function tierDisplayName(plan: BillingPlanResponse): string {
@@ -101,38 +101,18 @@
 		return msgs?.name() ?? plan.name;
 	}
 
-	let currentPlan = $derived(plans.find((p) => p.id === currentPlanId) ?? null);
-
 	$effect(() => {
-		if (!pendingPlan || needsCheckout) {
-			preview = null;
-			previewLoading = false;
-			return;
-		}
-		const planId = pendingPlan.id;
-		const interval = billingInterval;
-		previewLoading = true;
-		preview = null;
-		previewChangePlan({
-			body: { new_plan_id: planId, billing_interval: interval },
-			throwOnError: true
-		})
-			.then((res) => {
-				if (pendingPlan?.id === planId && billingInterval === interval) preview = res;
-			})
-			.catch((err) => {
-				if (pendingPlan?.id === planId && billingInterval === interval)
-					toast.error(getErrorMessage(err, m.errors_generic()));
-			})
-			.finally(() => {
-				if (pendingPlan?.id === planId && billingInterval === interval) previewLoading = false;
-			});
+		const requested = previewBody;
+		untrack(() => {
+			if (requested) void previewRequest.run();
+		});
+		return () => previewRequest.reset();
 	});
 
 	let previewAmount = $derived(
-		preview ? formatCostMajor(minorToMajor(preview.net_charge || preview.net_credit), preview.currency, 0) : ''
+		preview ? formatCostMinor(preview.net_charge || preview.net_credit, preview.currency, 2) : ''
 	);
-	let previewShortfall = $derived(preview ? formatCostMajor(minorToMajor(preview.shortfall), preview.currency, 0) : '');
+	let previewShortfall = $derived(preview ? formatCostMinor(preview.shortfall, preview.currency, 2) : '');
 
 	let dialogTitle = $derived(
 		pendingPlan
@@ -204,13 +184,13 @@
 	{#if pendingPlan}
 		<div class="space-y-4">
 			<div class="bg-muted/30 divide-border/40 divide-y rounded-xl">
-				{#if currentPlan && !needsCheckout}
+				{#if currentPlan && currentBillingInterval && !needsCheckout}
 					<div class="flex items-center justify-between gap-3 p-3">
 						<span class="text-muted-foreground text-xs tracking-wide uppercase">
 							{m.settings_changeplan_current_label()}
 						</span>
-						<span class="text-muted-foreground text-sm line-through">
-							{tierDisplayName(currentPlan)} — {formatPriceWithInterval(currentPlan)}
+						<span class="text-muted-foreground text-right text-sm">
+							{tierDisplayName(currentPlan)} — {planPriceLabel(currentPlan, currentBillingInterval)}
 						</span>
 					</div>
 				{/if}
@@ -218,13 +198,45 @@
 					<span class="text-primary text-xs font-semibold tracking-wide uppercase">
 						{m.settings_changeplan_new_label()}
 					</span>
-					<span class="text-foreground text-sm font-semibold">
-						{tierDisplayName(pendingPlan)} — {needsCheckout
-							? formatCheckoutCharge(pendingPlan)
-							: formatPriceWithInterval(pendingPlan)}
-					</span>
+					<div class="text-right">
+						<p class="text-foreground text-sm font-semibold">
+							{tierDisplayName(pendingPlan)} — {planPriceLabel(pendingPlan, billingInterval)}
+						</p>
+						{#if billingInterval === BillingInterval.YEARLY}
+							<p class="text-muted-foreground mt-1 text-xs">
+								{monthlyEquivalentLabel(pendingPlan)}
+							</p>
+						{/if}
+					</div>
 				</div>
 			</div>
+			{#if preview}
+				<dl class="space-y-2 text-sm" data-testid="plan-change-quote">
+					<div class="flex justify-between gap-3">
+						<dt class="text-muted-foreground">
+							{preview.interval_changed
+								? m.settings_changeplan_quote_new_period()
+								: m.settings_changeplan_quote_service()}
+						</dt>
+						<dd class="text-right tabular-nums">{formatCostMinor(preview.new_prorated_cost, preview.currency, 2)}</dd>
+					</div>
+					<div class="flex justify-between gap-3">
+						<dt class="text-muted-foreground">{m.settings_changeplan_quote_credit()}</dt>
+						<dd class="text-right tabular-nums">
+							{formatCostMinor(preview.credit_for_remaining, preview.currency, 2)}
+						</dd>
+					</div>
+					<div class="border-border/60 flex justify-between gap-3 border-t pt-2 font-medium">
+						<dt>{preview.net_credit > 0 ? m.settings_changeplan_quote_refill() : m.settings_changeplan_quote_due()}</dt>
+						<dd class="text-right tabular-nums">{previewAmount}</dd>
+					</div>
+				</dl>
+			{/if}
+			{#if cancelAtPeriodEnd && !needsCheckout}
+				<p class="text-warning-700 text-sm" data-testid="plan-change-resumes-renewal">
+					{m.settings_changeplan_resumes_renewal()}
+				</p>
+			{/if}
 			{#if needsCheckout}
 				<p class="text-muted-foreground text-sm">
 					{isTrial ? m.settings_changeplan_narrative_trial() : m.settings_changeplan_narrative_lapsed()}
@@ -253,9 +265,9 @@
 	{:else}
 		<div class="space-y-4">
 			<div class="flex flex-col items-center gap-3">
-				<div class="grid w-full max-w-2xl grid-cols-[1fr_auto_1fr] items-center gap-3">
-					<div aria-hidden="true"></div>
+				<div class="grid w-full max-w-2xl grid-cols-1 items-center gap-3 sm:grid-cols-[1fr_auto_1fr]">
 					<SegmentedControl
+						class="sm:col-start-2"
 						segments={[
 							{ id: 'monthly', label: m.website_pricing_toggle_monthly() },
 							{ id: 'yearly', label: m.website_pricing_toggle_annual() }
@@ -276,7 +288,7 @@
 					<Spinner size="lg" />
 				</div>
 			{:else}
-				<div class="mx-auto mt-4 grid max-w-5xl grid-cols-1 gap-6 md:grid-cols-3">
+				<div class="mx-auto mt-4 grid max-w-5xl grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))] gap-6">
 					{#each plans as plan (plan.id)}
 						{@const current = isCurrent(plan)}
 						<TierCard
@@ -293,6 +305,13 @@
 								{/if}
 							{/snippet}
 							{#snippet action()}
+								{#if billingInterval === BillingInterval.YEARLY}
+									<p class="text-muted-foreground mb-3 text-center text-xs">
+										{m.website_pricing_tier_annual_total({
+											amount: formatPriceMinor(plan.yearly_price, plan.currency)
+										})}
+									</p>
+								{/if}
 								<Button
 									class="w-full"
 									variant={current ? 'outline' : 'default'}
@@ -320,7 +339,11 @@
 					(!needsCheckout && (previewLoading || preview === null || preview.requires_topup))}
 			>
 				{#if submittingPlanId}<Spinner size="sm" class="mr-2" />{/if}
-				{m.common_confirm()}
+				{needsCheckout && pendingPlan
+					? m.settings_changeplan_pay({
+							amount: formatCostMinor(planPeriodPrice(pendingPlan, billingInterval), pendingPlan.currency, 2)
+						})
+					: m.common_confirm()}
 			</Button>
 		{/if}
 	{/snippet}

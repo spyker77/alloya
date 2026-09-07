@@ -9,7 +9,7 @@ import {
 	ThumbsUp,
 	Headphones,
 	CircleCheckBig
-} from 'lucide-svelte';
+} from '@lucide/svelte';
 
 export interface AssistantRole {
 	slug: string;

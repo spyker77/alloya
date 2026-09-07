@@ -1,36 +1,35 @@
 import asyncio
 import logging
 from dataclasses import dataclass
-from uuid import UUID
 
+import orjson
 from pydantic_ai.usage import RunUsage
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ai.agents.dedup_agent import DedupDeps, dedup_agent
 from src.ai.agents.reflection_agent import (
     MAX_ACTIVE_GUIDELINES,  # noqa: F401 — re-exported for task module convenience
+    ExcerptTurn,
     Guideline,
     ReflectionDeps,
     ReflectionResult,
     reflection_agent,
 )
-from src.enums.assistant import AgentRoleEnum, AssistantGuidelineStatusEnum
+from src.enums.assistant import AgentRoleEnum
 from src.enums.telephony import CallOutcomeEnum, SentimentEnum
-from src.models.assistant_guideline import AssistantGuideline
 
 logger = logging.getLogger(__name__)
 
 REFLECTION_TIMEOUT = 30.0
 DEDUP_TIMEOUT = 15.0
-REFLECTION_LOCK_TTL = 60
+KNOWLEDGE_TIMEOUT = 30.0
+REFLECTION_LOCK_TTL = 120
 
 NEGATIVE_SENTIMENT_SCORE_THRESHOLD = -0.3
 
 
 @dataclass(frozen=True)
 class ReflectionRunResult:
-    output: ReflectionResult
+    output: ReflectionResult | None
     reflection_usage: RunUsage | None
     dedup_usage: RunUsage | None
 
@@ -61,21 +60,6 @@ def build_enhanced_prompt(base_prompt: str, active_guidelines: list[str]) -> str
         return base_prompt
     lines = "\n".join(f"- {g}" for g in active_guidelines)
     return f"{base_prompt}\n\n## Усвоенные рекомендации\n\n{lines}"
-
-
-async def rebuilt_enhanced_prompt(db: AsyncSession, assistant_id: UUID, system_prompt: str | None) -> str | None:
-    if not system_prompt:
-        return None
-    active = await db.execute(
-        select(AssistantGuideline)
-        .where(
-            AssistantGuideline.assistant_id == assistant_id,
-            AssistantGuideline.status == AssistantGuidelineStatusEnum.ACTIVE,
-        )
-        .order_by(AssistantGuideline.created_at)
-    )
-    guidelines = [row.guideline for row in active.scalars().all()]
-    return build_enhanced_prompt(system_prompt, guidelines) if guidelines else None
 
 
 async def _is_semantic_duplicate(candidate: Guideline, existing_guidelines: list[str]) -> tuple[bool, RunUsage | None]:
@@ -120,7 +104,7 @@ async def filter_semantic_duplicates(
 async def run_reflection(
     role: AgentRoleEnum,
     role_name: str,
-    transcript: str,
+    transcript: list[ExcerptTurn],
     outcome: CallOutcomeEnum,
     outcome_summary: str | None,
     sentiment: SentimentEnum | None,
@@ -138,13 +122,17 @@ async def run_reflection(
             sentiment_score=sentiment_score,
             existing_guidelines=existing_guidelines,
             knowledge=kb,
+            transcript=transcript,
         )
 
     async def _pass(kb: str):
         try:
             async with asyncio.timeout(REFLECTION_TIMEOUT):
                 return await reflection_agent.run(
-                    f"Проанализируй расшифровку этого звонка:\n\n{transcript}",
+                    "Проанализируй расшифровку этого звонка (JSON, номера реплик начинаются с 1):\n\n"
+                    + orjson.dumps(
+                        [{"turn": index, **turn.model_dump(mode="json")} for index, turn in enumerate(transcript, 1)]
+                    ).decode(),
                     deps=_deps(kb),
                 )
         except TimeoutError:
@@ -162,14 +150,15 @@ async def run_reflection(
     usage = gate.usage
     if knowledge.strip() and gate.output.guidelines:
         grounded = await _pass(knowledge)
-        if grounded is not None and grounded.output.guidelines:
-            result = grounded
-            usage = gate.usage + grounded.usage if gate.usage and grounded.usage else (grounded.usage or gate.usage)
+        if grounded is None:
+            return ReflectionRunResult(output=None, reflection_usage=usage, dedup_usage=None)
+        result = grounded
+        usage = gate.usage + grounded.usage if gate.usage and grounded.usage else (grounded.usage or gate.usage)
 
     filtered, dedup_usage = await filter_semantic_duplicates(result.output.guidelines, existing_guidelines)
 
     return ReflectionRunResult(
-        output=ReflectionResult(lapse=result.output.lapse, guidelines=filtered),
+        output=ReflectionResult(lapse_turn=result.output.lapse_turn, guidelines=filtered),
         reflection_usage=usage,
         dedup_usage=dedup_usage,
     )

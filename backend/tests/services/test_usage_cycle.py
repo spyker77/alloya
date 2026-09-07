@@ -4,15 +4,15 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from src.enums.billing import BillingIntervalEnum
+from src.enums.billing import BillingIntervalEnum, EntitlementHoldReasonEnum
 from src.models.billing import Subscription
 from src.services.usage_cycle import (
     bundle_seconds_used,
     cycle_end_for,
     cycle_start_for,
     debit_minor,
-    restart_bundle_cycle,
     roll_usage_cycle,
+    start_usage_cycle,
 )
 from src.utils.billing_dates import add_months
 
@@ -130,18 +130,32 @@ def test_the_cycle_never_starts_before_its_own_anchor(anchor_day, cycle_day, off
 
 
 @pytest.mark.parametrize("new_anchor", [1, 15, 28])
-def test_a_moved_anchor_takes_effect_only_through_an_explicit_restart(new_anchor):
+def test_reanchoring_payment_does_not_change_the_existing_usage_anniversary(new_anchor):
     subscription = _sub(BillingIntervalEnum.YEARLY)
     subscription.usage_cycle_start = datetime(2026, 1, 31, tzinfo=UTC)
-    subscription.billing_anchor_day = new_anchor
+    subscription.billing_anchor_day = 31
     subscription.cycle_debit_minor = 42_000
     now = datetime(2026, 2, 1, tzinfo=UTC)
 
-    restart_bundle_cycle(subscription, now)
+    roll_usage_cycle(subscription, now)
+    subscription.billing_anchor_day = new_anchor
 
-    assert cycle_start_for(subscription, now) == now
-    assert cycle_end_for(subscription, now) == add_months(new_anchor, now, 1)
+    assert cycle_start_for(subscription, now) == subscription.usage_cycle_start
+    assert cycle_end_for(subscription, now) == datetime(2026, 2, 28, tzinfo=UTC)
     assert subscription.cycle_debit_minor == 42_000
+
+
+def test_a_new_service_grant_explicitly_starts_a_new_usage_anniversary():
+    subscription = _sub(BillingIntervalEnum.YEARLY, used=10_000, debited=42_000)
+    at = datetime(2027, 4, 7, tzinfo=UTC)
+
+    start_usage_cycle(subscription, at)
+
+    assert subscription.usage_anchor_day == 7
+    assert subscription.usage_cycle_start == at
+    assert cycle_end_for(subscription, at) == add_months(7, at, 1)
+    assert subscription.cycle_bundle_seconds_used == 0
+    assert subscription.cycle_debit_minor == 0
 
 
 def test_a_trial_bundle_is_one_shot_and_never_refills():
@@ -165,7 +179,8 @@ def test_a_period_nobody_renewed_never_refills_the_bundle():
 def test_a_promised_dunning_window_can_open_the_next_monthly_usage_cycle():
     subscription = _sub(BillingIntervalEnum.MONTHLY, used=30_000, debited=5_000)
     subscription.current_period_end = datetime(2027, 4, 15, tzinfo=UTC)
-    subscription.next_retry_at = datetime(2027, 4, 30, tzinfo=UTC)
+    subscription.entitlement_hold_until = datetime(2027, 4, 30, tzinfo=UTC)
+    subscription.entitlement_hold_reason = EntitlementHoldReasonEnum.CARD_RETRY
 
     rolled = roll_usage_cycle(subscription, datetime(2027, 4, 16, tzinfo=UTC))
 

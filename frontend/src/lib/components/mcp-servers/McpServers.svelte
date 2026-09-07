@@ -35,7 +35,7 @@
 	import { applySortDirection, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { LoadError } from '$lib/components/ui/load-error';
-	import { Server, Pencil, Trash2 } from 'lucide-svelte';
+	import { Server, Pencil, Trash2 } from '@lucide/svelte';
 
 	interface Props {
 		showAddDialog?: boolean;

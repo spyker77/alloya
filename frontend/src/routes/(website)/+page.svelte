@@ -2,7 +2,17 @@
 	import * as m from '$lib/i18n/messages-website';
 
 	import { Button } from '$lib/components/ui/button';
-	import { Brain, UsersRound, Shield, Headphones, AudioLines, ArrowRight, Server, Sparkles, Gift } from 'lucide-svelte';
+	import {
+		Brain,
+		UsersRound,
+		Shield,
+		Headphones,
+		AudioLines,
+		ArrowRight,
+		Server,
+		Sparkles,
+		Gift
+	} from '@lucide/svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import Section from '$lib/components/website/Section.svelte';
 	import SectionHeading from '$lib/components/website/SectionHeading.svelte';

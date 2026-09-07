@@ -21,8 +21,10 @@ from openai import AsyncOpenAI
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 from redis.asyncio import Redis
-from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import Sequence, delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
+from sqlalchemy.schema import CreateSchema, DropSchema
 from tenacity import wait_exponential, wait_random_exponential
 from tests._bind_typing import install as install_bind_typing
 from tests.e2e.fake_speechkit import FakeSynthesizer
@@ -31,6 +33,7 @@ from yandex.cloud.ai.tts.v3 import tts_service_pb2_grpc
 import src.infrastructure.redis as redis_mod
 import src.security.password as pw_module
 from src.ai.agents.control_agent import control_agent
+from src.ai.agents.reflection_agent import ExcerptTurn
 from src.ai.tool_definitions import ToolDefinition
 from src.config import CONFIG
 from src.enums.assistant import FirstMessageModeEnum, VadEngineEnum, YandexVoiceEnum
@@ -52,9 +55,12 @@ from src.enums.telephony import (
     CallDirectionEnum,
     CallSessionStatusEnum,
     CallStatusEnum,
+    ExcerptSpeakerEnum,
+    MessageKindEnum,
     PhoneNumberSourceEnum,
     PhoneNumberStatusEnum,
     SentimentEnum,
+    SpeakerEnum,
     TelephonyProviderEnum,
 )
 from src.handlers.call_helpers import cues
@@ -81,6 +87,8 @@ from src.integrations.base import (
 )
 from src.integrations.crypto import get_default_crypto
 from src.main import app
+from src.models._base import Base
+from src.models.assistant import Assistant
 from src.models.balance_entry import BalanceEntry
 from src.models.billing import BillingPlan, LegalEntityProfile, Payment, Subscription
 from src.models.call import Call
@@ -103,6 +111,7 @@ from src.security.auth import ActiveWorkspace, AuthContext
 from src.security.jwt import create_access_token
 from src.services.api_key import APIKeyService
 from src.services.assistant import AssistantService
+from src.services.billing import capture_call_billing
 from src.services.campaign import CONSENT_ATTESTATION_VERSION, contact_digest
 from src.services.fx import FX_REDIS_KEY
 from src.services.health import HealthService
@@ -365,8 +374,10 @@ class CommittedBillingWorld:
                 workspace_id=self.workspace_id,
                 currency=CurrencyEnum.RUB,
                 duration=duration,
+                started_at=utcnow(),
             )
             session.add(call)
+            await capture_call_billing(session, call, call.started_at)
             await session.commit()
             return call.id
 
@@ -382,8 +393,36 @@ class CommittedBillingWorld:
 
 
 @pytest.fixture
-async def committed_billing_world(_override_db, monkeypatch):
-    monkeypatch.setattr("src.infrastructure.db.async_session_maker", async_session_maker)
+async def committed_billing_database(_override_db, monkeypatch, request):
+    schema = f"billing_{uuid4().hex}"
+    schema_ddl_lock = select(func.pg_advisory_xact_lock(func.hashtext("committed_billing_schema_ddl")))
+    isolated_engine = create_async_engine(
+        CONFIG.DATABASE_URL,
+        connect_args={"server_settings": {"search_path": schema}},
+        **getattr(request, "param", {"poolclass": NullPool}),
+    )
+    install_bind_typing(isolated_engine)
+    previous_bind = async_session_maker.kw["bind"]
+    try:
+        async with isolated_engine.begin() as connection:
+            await connection.execute(schema_ddl_lock)
+            await connection.execute(CreateSchema(schema))
+            await connection.run_sync(Base.metadata.create_all)
+            await connection.run_sync(Sequence("payment_order_reference_seq", start=1_000_000_000_000).create)
+        async_session_maker.configure(bind=isolated_engine)
+        monkeypatch.setattr("src.infrastructure.db.async_session_maker", async_session_maker)
+        monkeypatch.delitem(app.dependency_overrides, get_db)
+        yield isolated_engine
+    finally:
+        async_session_maker.configure(bind=previous_bind)
+        await isolated_engine.dispose()
+        async with engine.begin() as connection:
+            await connection.execute(schema_ddl_lock)
+            await connection.execute(DropSchema(schema, cascade=True))
+
+
+@pytest.fixture
+async def committed_billing_world(committed_billing_database):
     now = utcnow()
     anchor_day = now.day
     async with async_session_maker() as session:
@@ -431,10 +470,84 @@ async def committed_billing_world(_override_db, monkeypatch):
 
     yield world
 
+
+@pytest.fixture
+async def committed_billing_assistant(committed_billing_world, assistant_create_factory):
+    payload = assistant_create_factory()
     async with async_session_maker() as session:
-        await session.execute(delete(Workspace).where(Workspace.id == world.workspace_id))
-        await session.execute(delete(BillingPlan).where(BillingPlan.id == world.plan_id))
+        assistant = Assistant(
+            workspace_id=committed_billing_world.workspace_id,
+            **payload.model_dump(exclude={"knowledge_document_ids"}),
+        )
+        session.add(assistant)
         await session.commit()
+        return assistant
+
+
+@pytest.fixture
+async def committed_assistant_documents(committed_billing_assistant):
+    workspace_id = committed_billing_assistant.workspace_id
+    async with async_session_maker() as session:
+        documents = [
+            KnowledgeDocument(
+                workspace_id=workspace_id,
+                filename=f"assistant-update-{index}.txt",
+                original_filename=f"assistant-update-{index}.txt",
+                content_type="text/plain",
+                file_size=10,
+                storage_key=f"synthetic/assistant-update/{workspace_id}/{index}.txt",
+                status=KnowledgeDocumentStatusEnum.READY,
+            )
+            for index in range(2)
+        ]
+        session.add_all(documents)
+        await session.commit()
+        return documents
+
+
+@pytest.fixture
+def assistant_update_provider_mocks(monkeypatch):
+    specialty = AsyncMock(return_value="Запись на приём")
+    attach = AsyncMock()
+    monkeypatch.setattr("src.services.assistant.derive_specialty", specialty)
+    monkeypatch.setattr("src.services.assistant.attach_documents_to_assistant_task.kiq", attach)
+    return specialty, attach
+
+
+@pytest.fixture
+async def committed_learning_calls(committed_billing_assistant):
+    assistant = committed_billing_assistant
+    transcript = [
+        ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Не поняла вопрос, объясните иначе"),
+        ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Я уже спросила, отвечайте на вопрос"),
+    ]
+    async with async_session_maker() as session:
+        row = await session.get(Assistant, assistant.id)
+        row.self_improve_enabled = True
+        row.system_prompt = "Помоги собеседнику записаться"
+        calls = []
+        for _ in range(4):
+            call = Call(
+                workspace_id=assistant.workspace_id,
+                assistant_id=assistant.id,
+                called_number="+79991234567",
+                outgoing_number="+79997654321",
+            )
+            session.add(call)
+            await session.flush()
+            session.add_all(
+                Message(
+                    call_id=call.id,
+                    speaker=SpeakerEnum(turn.speaker.value),
+                    content=turn.text,
+                    kind=MessageKindEnum.SPEECH,
+                    sequence=index,
+                )
+                for index, turn in enumerate(transcript)
+            )
+            calls.append(call)
+        await session.commit()
+    return calls, transcript
 
 
 @pytest.fixture
@@ -741,6 +854,17 @@ async def create_call(db_session, test_user):
             call.recording_key = recording_key
             await db_session.commit()
 
+        return call
+
+    return _create
+
+
+@pytest.fixture
+async def create_billable_call(db_session, create_call):
+    async def _create(duration: int) -> Call:
+        call = await create_call(status=CallStatusEnum.PROCESSING, started_at=utcnow(), duration=duration)
+        await capture_call_billing(db_session, call, call.started_at)
+        await db_session.commit()
         return call
 
     return _create

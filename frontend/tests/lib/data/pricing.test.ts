@@ -47,6 +47,7 @@ describe('PRICING_TIERS', () => {
 	it('yearly price provides a discount vs 12x monthly', () => {
 		for (const tier of PRICING_TIERS) {
 			expect(tier.yearlyPrice).toBeLessThan(tier.monthlyPrice * 12);
+			expect(tier.yearlyPrice).toBeLessThanOrEqual(tier.monthlyPrice * 10);
 		}
 	});
 
@@ -65,7 +66,7 @@ describe('PRICING_TIERS', () => {
 
 		const tree = PRICING_TIERS[1];
 		expect(tree.monthlyPrice).toBe(29_900);
-		expect(tree.yearlyPrice).toBe(299_000);
+		expect(tree.yearlyPrice).toBe(298_800);
 		expect(tree.includedMinutes).toBe(3_000);
 		expect(tree.overageRate).toBe(11);
 

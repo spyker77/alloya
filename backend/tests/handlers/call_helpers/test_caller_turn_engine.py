@@ -883,111 +883,137 @@ EVENTS = {
     "tick": lambda e: e.tick(),
 }
 
+SEQUENCES = list(product(sorted(EVENTS), repeat=3))
 
-@pytest.mark.parametrize("echo_free", [True, False])
-@pytest.mark.parametrize("sequence", list(product(sorted(EVENTS), repeat=3)))
-def test_a_resume_is_only_ever_blamed_on_a_commit_that_actually_happened(sequence, echo_free):
-    clock = FakeClock()
-    e = engine(clock, echo_free_input=echo_free)
-    commits = 0
 
-    for name in sequence:
-        emitted = EVENTS[name](e) or []
-        commits += len(take(emitted, CommitCallerTurn))
-        for resumed in take(emitted, CallerResumedAfterCommit):
-            assert commits > 0
-            assert 0 <= resumed.after_ms <= MANUAL_RESUME_AFTER_COMMIT_MS
-        clock.advance_ms(120)
+def violations(check, *args) -> list[tuple[str, ...]]:
+    failed = []
+    for sequence in SEQUENCES:
+        try:
+            check(sequence, *args)
+        except AssertionError:
+            failed.append(sequence)
+    return failed
 
 
 @pytest.mark.parametrize("echo_free", [True, False])
-@pytest.mark.parametrize("sequence", list(product(sorted(EVENTS), repeat=3)))
-def test_a_turn_can_only_ever_be_committed_out_of_the_endpointing_state(sequence, echo_free):
-    clock = FakeClock()
-    e = engine(clock, echo_free_input=echo_free)
+def test_a_resume_is_only_ever_blamed_on_a_commit_that_actually_happened(echo_free):
+    def check(sequence, echo_free):
+        clock = FakeClock()
+        e = engine(clock, echo_free_input=echo_free)
+        commits = 0
 
-    for name in sequence:
-        before = e.state
-        emitted = EVENTS[name](e) or []
-        clock.advance_ms(120)
-        if take(emitted, CommitCallerTurn):
-            assert before is CallerTurnState.ENDPOINTING or name == "voice_ended"
-            assert before is not CallerTurnState.SELF_SPEAKING
-            assert before is not CallerTurnState.AWAITING_REPLY
-            assert before is not CallerTurnState.LISTENING
+        for name in sequence:
+            emitted = EVENTS[name](e) or []
+            commits += len(take(emitted, CommitCallerTurn))
+            for resumed in take(emitted, CallerResumedAfterCommit):
+                assert commits > 0
+                assert 0 <= resumed.after_ms <= MANUAL_RESUME_AFTER_COMMIT_MS
+            clock.advance_ms(120)
 
-
-@pytest.mark.parametrize("echo_free", [True, False])
-@pytest.mark.parametrize("sequence", list(product(sorted(EVENTS), repeat=3)))
-def test_every_commit_carries_the_latency_mark_that_makes_it_observable(sequence, echo_free):
-    e = engine(echo_free_input=echo_free)
-
-    for name in sequence:
-        emitted = EVENTS[name](e) or []
-        if take(emitted, CommitCallerTurn):
-            assert kinds(emitted).index(MarkSpeechStopped) < kinds(emitted).index(CommitCallerTurn)
+    assert violations(check, echo_free) == []
 
 
 @pytest.mark.parametrize("echo_free", [True, False])
-@pytest.mark.parametrize("sequence", list(product(sorted(EVENTS), repeat=3)))
-def test_no_event_sequence_commits_the_same_turn_twice(sequence, echo_free):
-    e = engine(echo_free_input=echo_free)
-    commits = 0
+def test_a_turn_can_only_ever_be_committed_out_of_the_endpointing_state(echo_free):
+    def check(sequence, echo_free):
+        clock = FakeClock()
+        e = engine(clock, echo_free_input=echo_free)
 
-    for name in sequence:
-        emitted = EVENTS[name](e) or []
-        if name == "voice_ended" and e.state is CallerTurnState.ENDPOINTING:
-            commits = 0
-        commits += len(take(emitted, CommitCallerTurn))
-        assert commits <= 1
+        for name in sequence:
+            before = e.state
+            emitted = EVENTS[name](e) or []
+            clock.advance_ms(120)
+            if take(emitted, CommitCallerTurn):
+                assert before is CallerTurnState.ENDPOINTING or name == "voice_ended"
+                assert before is not CallerTurnState.SELF_SPEAKING
+                assert before is not CallerTurnState.AWAITING_REPLY
+                assert before is not CallerTurnState.LISTENING
 
-
-@pytest.mark.parametrize("echo_free", [True, False])
-@pytest.mark.parametrize("sequence", list(product(sorted(EVENTS), repeat=3)))
-def test_a_backchannel_is_an_aside_that_never_moves_the_turn(sequence, echo_free):
-    clock = FakeClock()
-    e = engine(clock, echo_free_input=echo_free)
-
-    for name in sequence:
-        before = (e.state, e.provisional_pending, e.score_in_flight)
-        emitted = EVENTS[name](e) or []
-        clock.advance_ms(BACKCHANNEL_MIN_FLOOR_MS)
-        if take(emitted, PlayBackchannel):
-            assert before[0] in (CallerTurnState.SPEAKING, CallerTurnState.ENDPOINTING)
-            assert (e.state, e.provisional_pending, e.score_in_flight) == (before[0], False, None)
-            assert take(emitted, CommitCallerTurn) == []
-            assert take(emitted, RequestReply) == []
+    assert violations(check, echo_free) == []
 
 
 @pytest.mark.parametrize("echo_free", [True, False])
-@pytest.mark.parametrize("sequence", list(product(sorted(EVENTS), repeat=3)))
-def test_a_reply_is_requested_exactly_once_per_turn_and_never_for_an_unconfirmed_one(sequence, echo_free):
-    e = engine(echo_free_input=echo_free)
+def test_every_commit_carries_the_latency_mark_that_makes_it_observable(echo_free):
+    def check(sequence, echo_free):
+        e = engine(echo_free_input=echo_free)
 
-    for name in sequence:
-        emitted = EVENTS[name](e) or []
-        commits = take(emitted, CommitCallerTurn)
-        replies = [r for r in take(emitted, RequestReply) if r.kind is ReplyKindEnum.TURN]
-        if commits and commits[0].provisional:
-            assert replies == []
-            assert not echo_free
-        elif commits:
-            assert len(replies) == 1
-        if take(emitted, ConfirmCallerTurn):
-            assert len(replies) == 1
-        if echo_free:
-            assert e.provisional_pending is False
+        for name in sequence:
+            emitted = EVENTS[name](e) or []
+            if take(emitted, CommitCallerTurn):
+                assert kinds(emitted).index(MarkSpeechStopped) < kinds(emitted).index(CommitCallerTurn)
+
+    assert violations(check, echo_free) == []
 
 
 @pytest.mark.parametrize("echo_free", [True, False])
-@pytest.mark.parametrize("sequence", list(product(sorted(EVENTS), repeat=3)))
-def test_provider_audio_is_only_ever_emitted_by_the_ingest_path(sequence, echo_free):
-    e = engine(echo_free_input=echo_free)
+def test_no_event_sequence_commits_the_same_turn_twice(echo_free):
+    def check(sequence, echo_free):
+        e = engine(echo_free_input=echo_free)
+        commits = 0
 
-    for name in sequence:
-        emitted = EVENTS[name](e) or []
-        if name != "audio":
-            assert take(emitted, ForwardCallerAudio) == []
+        for name in sequence:
+            emitted = EVENTS[name](e) or []
+            if name == "voice_ended" and e.state is CallerTurnState.ENDPOINTING:
+                commits = 0
+            commits += len(take(emitted, CommitCallerTurn))
+            assert commits <= 1
+
+    assert violations(check, echo_free) == []
+
+
+@pytest.mark.parametrize("echo_free", [True, False])
+def test_a_backchannel_is_an_aside_that_never_moves_the_turn(echo_free):
+    def check(sequence, echo_free):
+        clock = FakeClock()
+        e = engine(clock, echo_free_input=echo_free)
+
+        for name in sequence:
+            before = (e.state, e.provisional_pending, e.score_in_flight)
+            emitted = EVENTS[name](e) or []
+            clock.advance_ms(BACKCHANNEL_MIN_FLOOR_MS)
+            if take(emitted, PlayBackchannel):
+                assert before[0] in (CallerTurnState.SPEAKING, CallerTurnState.ENDPOINTING)
+                assert (e.state, e.provisional_pending, e.score_in_flight) == (before[0], False, None)
+                assert take(emitted, CommitCallerTurn) == []
+                assert take(emitted, RequestReply) == []
+
+    assert violations(check, echo_free) == []
+
+
+@pytest.mark.parametrize("echo_free", [True, False])
+def test_a_reply_is_requested_exactly_once_per_turn_and_never_for_an_unconfirmed_one(echo_free):
+    def check(sequence, echo_free):
+        e = engine(echo_free_input=echo_free)
+
+        for name in sequence:
+            emitted = EVENTS[name](e) or []
+            commits = take(emitted, CommitCallerTurn)
+            replies = [r for r in take(emitted, RequestReply) if r.kind is ReplyKindEnum.TURN]
+            if commits and commits[0].provisional:
+                assert replies == []
+                assert not echo_free
+            elif commits:
+                assert len(replies) == 1
+            if take(emitted, ConfirmCallerTurn):
+                assert len(replies) == 1
+            if echo_free:
+                assert e.provisional_pending is False
+
+    assert violations(check, echo_free) == []
+
+
+@pytest.mark.parametrize("echo_free", [True, False])
+def test_provider_audio_is_only_ever_emitted_by_the_ingest_path(echo_free):
+    def check(sequence, echo_free):
+        e = engine(echo_free_input=echo_free)
+
+        for name in sequence:
+            emitted = EVENTS[name](e) or []
+            if name != "audio":
+                assert take(emitted, ForwardCallerAudio) == []
+
+    assert violations(check, echo_free) == []
 
 
 def test_the_engines_scoring_window_matches_the_model_it_feeds():
@@ -1248,34 +1274,38 @@ def test_a_turn_already_open_when_our_playout_starts_stays_the_caller_s_and_is_a
     assert take(committed, RequestReply)
 
 
-@pytest.mark.parametrize("sequence", list(product(sorted(EVENTS), repeat=3)))
-def test_on_a_carrier_leg_endpointing_is_only_ever_left_by_an_onset_or_a_commit(sequence):
-    clock = FakeClock()
-    e = engine(clock, echo_free_input=False)
+def test_on_a_carrier_leg_endpointing_is_only_ever_left_by_an_onset_or_a_commit():
+    def check(sequence):
+        clock = FakeClock()
+        e = engine(clock, echo_free_input=False)
 
-    for name in sequence:
-        before = e.state
-        emitted = EVENTS[name](e) or []
-        if before is CallerTurnState.ENDPOINTING and name != "voice_started":
-            assert e.state is CallerTurnState.ENDPOINTING or take(emitted, CommitCallerTurn)
-        clock.advance_ms(120)
+        for name in sequence:
+            before = e.state
+            emitted = EVENTS[name](e) or []
+            if before is CallerTurnState.ENDPOINTING and name != "voice_started":
+                assert e.state is CallerTurnState.ENDPOINTING or take(emitted, CommitCallerTurn)
+            clock.advance_ms(120)
+
+    assert violations(check) == []
 
 
 @pytest.mark.parametrize("echo_free", [True, False])
-@pytest.mark.parametrize("sequence", list(product(sorted(EVENTS), repeat=3)))
-def test_a_reask_never_follows_a_reply_request_within_the_reask_window(sequence, echo_free):
-    clock = FakeClock()
-    e = engine(clock, echo_free_input=echo_free)
-    last_turn_request: float | None = None
+def test_a_reask_never_follows_a_reply_request_within_the_reask_window(echo_free):
+    def check(sequence, echo_free):
+        clock = FakeClock()
+        e = engine(clock, echo_free_input=echo_free)
+        last_turn_request: float | None = None
 
-    for name in sequence:
-        emitted = EVENTS[name](e) or []
-        for request in take(emitted, RequestReply):
-            if request.kind is ReplyKindEnum.TURN:
-                last_turn_request = clock()
-            elif last_turn_request is not None:
-                assert (clock() - last_turn_request) * 1000 >= MANUAL_REASK_AFTER_MS
-        clock.advance_ms(200)
+        for name in sequence:
+            emitted = EVENTS[name](e) or []
+            for request in take(emitted, RequestReply):
+                if request.kind is ReplyKindEnum.TURN:
+                    last_turn_request = clock()
+                elif last_turn_request is not None:
+                    assert (clock() - last_turn_request) * 1000 >= MANUAL_REASK_AFTER_MS
+            clock.advance_ms(200)
+
+    assert violations(check, echo_free) == []
 
 
 def test_the_end_of_our_playout_frees_the_engine_even_while_an_echo_turn_awaits_its_transcript():

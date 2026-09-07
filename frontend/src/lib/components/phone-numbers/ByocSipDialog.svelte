@@ -18,7 +18,7 @@
 	import { Select } from '$lib/components/ui/select';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { DisclosureButton } from '$lib/components/ui/disclosure-button';
-	import { Cable, ShieldCheck } from 'lucide-svelte';
+	import { Cable, ShieldCheck } from '@lucide/svelte';
 	import { canSubmitByocForm, validateE164, validateSipUri } from './helpers';
 
 	interface Props {

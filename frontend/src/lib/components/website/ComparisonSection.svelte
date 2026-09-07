@@ -1,6 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
-	import { CircleAlert, CircleCheck, CircleX } from 'lucide-svelte';
+	import { CircleAlert, CircleCheck, CircleX } from '@lucide/svelte';
 	import SectionHeading from './SectionHeading.svelte';
 
 	type Verdict = 'win' | 'loss' | 'caveat';

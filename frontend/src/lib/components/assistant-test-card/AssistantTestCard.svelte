@@ -29,7 +29,7 @@
 	import { MessageList } from '$lib/components/ui/message-list';
 	import { ChatBubble } from '$lib/components/ui/chat-bubble';
 	import { Alert } from '$lib/components/ui/alert';
-	import { Phone, Mic, Globe, CircleAlert, CircleCheck, ArrowRightLeft } from 'lucide-svelte';
+	import { Phone, Mic, Globe, CircleAlert, CircleCheck, ArrowRightLeft } from '@lucide/svelte';
 
 	interface Props {
 		assistantId: string;

@@ -1,7 +1,7 @@
 import os
 from functools import cache
 
-import httpx
+import httpx2
 from openai import AsyncOpenAI
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.providers.openai import OpenAIProvider
@@ -10,7 +10,7 @@ from src.ai.models import DEFAULT_AGENT_MODEL
 from src.config import CONFIG
 from src.infrastructure.timeweb import get_timeweb_provider
 
-YANDEX_TIMEOUT = httpx.Timeout(connect=5.0, read=30.0, write=30.0, pool=5.0)
+YANDEX_TIMEOUT = httpx2.Timeout(connect=5.0, read=30.0, write=30.0, pool=5.0)
 YANDEX_MAX_RETRIES = 0
 
 TIMEWEB_PROVIDER = "timeweb"

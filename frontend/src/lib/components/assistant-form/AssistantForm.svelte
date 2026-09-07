@@ -48,7 +48,7 @@
 	import { DEFAULT_VOICE, type VoiceType } from '$lib/constants';
 	import { toggleBuiltinTool } from './helpers';
 	import { isValidE164 } from '$lib/utils';
-	import { Plus, FileText, ChevronDown, Plug, Server } from 'lucide-svelte';
+	import { Plus, FileText, ChevronDown, Plug, Server } from '@lucide/svelte';
 
 	let {
 		name = $bindable(''),

@@ -34,6 +34,7 @@ class Workspace(AbstractBase):
         nullable=True,
     )
     partner_tier_below_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    partner_closed_through: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     partner_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("workspaces.id", ondelete="SET NULL"),
@@ -108,20 +109,6 @@ class Workspace(AbstractBase):
         "Subscription",
         back_populates="workspace",
         uselist=False,
-        cascade="save-update, merge",
-        passive_deletes="all",
-        lazy="raise",
-    )
-    payments: Mapped[list["Payment"]] = relationship(
-        "Payment",
-        back_populates="workspace",
-        cascade="save-update, merge",
-        passive_deletes="all",
-        lazy="raise",
-    )
-    invoices: Mapped[list["Invoice"]] = relationship(
-        "Invoice",
-        back_populates="workspace",
         cascade="save-update, merge",
         passive_deletes="all",
         lazy="raise",

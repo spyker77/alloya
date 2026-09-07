@@ -31,6 +31,7 @@ from src.services.compliance import (
     purge_workspace_external_data,
 )
 from src.services.consent import CURRENT_CONSENT_VERSION
+from src.services.financial_retention import stage_financial_archive
 from src.services.partner import start_starter_bonus_window
 from src.services.phone_number import PhoneNumberService
 from src.services.workspace import LastOwnerError, WorkspaceService
@@ -273,6 +274,8 @@ class UserService:
 
         for workspace_id in workspaces_to_delete:
             await phone_service.release_workspace_rented_phones(workspace_id)
+        for workspace in workspaces:
+            await stage_financial_archive(self.db, workspace, utcnow())
         WorkspaceService(self.db).stage_account_departure(memberships, user_id)
         await self.db.delete(user)
         for workspace in workspaces:

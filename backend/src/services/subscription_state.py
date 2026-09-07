@@ -49,6 +49,9 @@ def transition(subscription: Subscription, to_status: SubscriptionStatusEnum, re
 
 RETRY_DELAYS_DAYS = [1, 3, 5, 7]
 UNRESOLVED_CHARGE_HOLD = timedelta(days=7)
+PROVIDER_OUTAGE_RECHECK = timedelta(days=7)
+TERMINATION_FLOOR = timedelta(days=60)
+SUSPENSION_RECHECK = timedelta(days=7)
 
 
 def hold_until(subscription: Subscription, when: datetime | None) -> None:
@@ -69,14 +72,20 @@ def schedule_dunning_retry(subscription: Subscription) -> bool:
     subscription.dunning_attempts += 1
     if subscription.dunning_attempts > len(RETRY_DELAYS_DAYS):
         return False
-    hold_until(subscription, utcnow() + timedelta(days=RETRY_DELAYS_DAYS[subscription.dunning_attempts - 1]))
+    retry_at = utcnow() + timedelta(days=RETRY_DELAYS_DAYS[subscription.dunning_attempts - 1])
+    hold_until(subscription, retry_at)
+    hold_entitlement(subscription, retry_at, EntitlementHoldReasonEnum.CARD_RETRY)
     return True
 
 
 def note_unpaid_invoice(subscription: Subscription, grace: timedelta) -> None:
+    first_invoice = subscription.dunning_attempts == 0
     subscription.dunning_attempts += 1
     subscription.retry_count = 0
-    hold_until(subscription, utcnow() + grace)
+    due = utcnow() + grace
+    hold_until(subscription, due)
+    if first_invoice:
+        hold_entitlement(subscription, due, EntitlementHoldReasonEnum.INVOICE_TERM)
 
 
 def schedule_wire_invoice_retry(subscription: Subscription) -> bool:
@@ -91,9 +100,42 @@ def schedule_provider_retry(subscription: Subscription) -> bool:
     subscription.retry_count += 1
     if subscription.retry_count > len(RETRY_DELAYS_DAYS):
         return False
-    hold_until(subscription, utcnow() + timedelta(days=RETRY_DELAYS_DAYS[subscription.retry_count - 1]))
+    retry_at = utcnow() + timedelta(days=RETRY_DELAYS_DAYS[subscription.retry_count - 1])
+    hold_until(subscription, retry_at)
+    hold_entitlement(subscription, retry_at, EntitlementHoldReasonEnum.PROVIDER_RETRY)
     return True
+
+
+def park_for_provider_recheck(subscription: Subscription) -> datetime:
+    recheck_at = utcnow() + PROVIDER_OUTAGE_RECHECK
+    hold_until(subscription, recheck_at)
+    return recheck_at
 
 
 def dunning_exhausted(subscription: Subscription) -> bool:
     return subscription.dunning_attempts >= len(RETRY_DELAYS_DAYS)
+
+
+def termination_at(subscription: Subscription) -> datetime | None:
+    if subscription.access_suspended_at is None:
+        return None
+    return subscription.access_suspended_at + TERMINATION_FLOOR
+
+
+def termination_due(subscription: Subscription, now: datetime) -> bool:
+    deadline = termination_at(subscription)
+    return deadline is not None and now > deadline
+
+
+def suspend_access(subscription: Subscription, now: datetime) -> tuple[datetime, bool]:
+    newly = subscription.access_suspended_at is None
+    if newly:
+        subscription.access_suspended_at = now
+    clear_entitlement_hold(subscription)
+    deadline = termination_at(subscription)
+    hold_until(subscription, min(now + SUSPENSION_RECHECK, deadline + timedelta(minutes=1)))
+    return deadline, newly
+
+
+def restore_access(subscription: Subscription) -> None:
+    subscription.access_suspended_at = None

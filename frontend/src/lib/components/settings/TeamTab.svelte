@@ -45,7 +45,7 @@
 	import { createCopyFeedback } from '$lib/utils/copy-feedback.svelte';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { LoadError } from '$lib/components/ui/load-error';
-	import { Users, UserPlus, Plus, Check, Copy, Trash2 } from 'lucide-svelte';
+	import { Users, UserPlus, Plus, Check, Copy, Trash2 } from '@lucide/svelte';
 
 	let {
 		currentUser,

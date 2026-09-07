@@ -49,7 +49,6 @@ from src.services.workspace import (
     MembershipNotFound,
     RoleAssignmentForbidden,
     WorkspaceMemberView,
-    WorkspaceNotFound,
 )
 from src.taskiq.tasks.email import send_invitation_email_task, send_invoice_request_notification_task
 
@@ -311,8 +310,6 @@ async def upsert_legal_entity_profile(
             workspace_id=ws.workspace_id,
             data=data.model_dump(),
         )
-    except WorkspaceNotFound as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Рабочее пространство не найдено") from exc
     except LegalFormCountryMismatch as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -385,7 +382,7 @@ async def request_invoice(
 @router.post("/request-sbp-payment")
 async def request_sbp_payment(
     data: SbpPaymentRequest,
-    ws: WorkspaceOwner,
+    ws: VerifiedOwner,
     payment_service: PaymentSvc,
 ) -> SbpPaymentResponse:
     """Возвращает ссылку и QR-код СБП для мгновенной оплаты подписки. 503, если оплата через СБП временно недоступна."""

@@ -2,7 +2,7 @@
 	import * as m from '$lib/i18n/messages-website';
 
 	import { page } from '$app/state';
-	import { Banknote, FileText, Handshake } from 'lucide-svelte';
+	import { Banknote, FileText, Handshake } from '@lucide/svelte';
 	import { LEGAL } from '$lib/legal';
 	import { BRAND, CONTACTS } from '$lib/identity';
 	import { buildFaqJsonLd } from '$lib/seo';

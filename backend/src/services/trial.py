@@ -1,30 +1,16 @@
 import logging
-from uuid import UUID
-
-from sqlalchemy import select
-from sqlalchemy.orm import selectinload
 
 from src.enums.billing import SubscriptionStatusEnum
-from src.infrastructure.db import db_context
 from src.models.billing import Subscription
-from src.services.billing import get_cycle_usage_seconds
+from src.services.usage_cycle import bundle_seconds_used
+from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
 
-async def get_trial_summary(workspace_id: UUID) -> dict | None:
-    async with db_context() as db:
-        result = await db.execute(
-            select(Subscription)
-            .options(selectinload(Subscription.plan))
-            .where(
-                Subscription.workspace_id == workspace_id,
-                Subscription.status == SubscriptionStatusEnum.TRIALING,
-            )
-        )
-        sub = result.scalar_one_or_none()
-        if not sub:
-            return None
+def get_trial_summary(sub: Subscription | None) -> dict | None:
+    if sub is None or sub.status != SubscriptionStatusEnum.TRIALING:
+        return None
 
     plan = sub.plan
     if plan is None:
@@ -37,7 +23,16 @@ async def get_trial_summary(workspace_id: UUID) -> dict | None:
             "at_cap": True,
         }
 
-    used_seconds = await get_cycle_usage_seconds(sub)
+    if not sub.trial_granted:
+        return {
+            "plan_name": plan.name,
+            "included_minutes": 0,
+            "used_minutes": 0,
+            "remaining_minutes": 0,
+            "at_cap": True,
+        }
+
+    used_seconds = bundle_seconds_used(sub, utcnow())
     included_seconds = plan.included_minutes * 60
     used_minutes = (used_seconds + 59) // 60
     remaining_minutes = max(0, plan.included_minutes - used_minutes)

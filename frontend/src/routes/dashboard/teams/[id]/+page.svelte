@@ -15,7 +15,7 @@
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { TeamForm } from '$lib/components/team-form';
 	import { AssistantTestCard } from '$lib/components/assistant-test-card';
-	import { Copy, FlaskConical } from 'lucide-svelte';
+	import { Copy, FlaskConical } from '@lucide/svelte';
 	import { getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { trackUnsaved } from '$lib/stores/unsaved-changes.svelte';

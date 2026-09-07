@@ -1,7 +1,8 @@
 import argparse
+import json
 import math
 import sys
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 
 from src.ai.models import (
     DEFAULT_AGENT_MODEL,
@@ -13,14 +14,14 @@ from src.ai.models import (
     price_usage,
 )
 from src.config import CONFIG
+from src.enums.billing import BillingIntervalEnum
 from src.enums.common import CurrencyEnum
-from src.services.exolve_pricing import exolve_call_cost_rub
+from src.services.exolve_pricing import EXOLVE_MARKING_RUB_PER_ATTEMPT, exolve_call_cost_rub
 from src.services.plan_catalog import PLAN_CATALOG, PlanSpec
 
 
 def assert_rub_only() -> None:
-    # A USD-priced default model would silently break the "everything is RUB" invariant above.
-    for model in (CONFIG.REALTIME_MODEL, DEFAULT_AGENT_MODEL):
+    for model in (CONFIG.REALTIME_MODEL, DEFAULT_AGENT_MODEL, STREAMING_STT_MODEL, SYNTHESIS_MODEL):
         if MODEL_REGISTRY[model].currency is not CurrencyEnum.RUB:
             raise RuntimeError(f"{model} is not RUB-priced; this simulator's no-FX invariant no longer holds")
 
@@ -29,17 +30,15 @@ assert_rub_only()
 
 YANDEX_PRICING_URL = "https://aistudio.yandex.ru/docs/ru/ai-studio/pricing"
 SPEECHKIT_PRICING_URL = "https://aistudio.yandex.ru/docs/ru/speechkit/pricing"
-EXOLVE_VOICE_URL = "https://exolve.ru/tariffs/voice/"
-EXOLVE_NUMBERS_URL = "https://exolve.ru/tariffs/phones/"
-EXOLVE_VOIP_TARIFF_URL = "https://exolve.ru/uploads/VOIP_Exolve_01_01_2026_ea93fe2f76.pdf"
+EXOLVE_VOICE_URL = "https://community.exolve.ru/tariffs/api/voice/"
+EXOLVE_NUMBERS_URL = "https://community.exolve.ru/tariffs/api/phones/"
+EXOLVE_VOIP_TARIFF_URL = "https://community.exolve.ru/uploads/VOIP_Exolve_01_01_2026_ea93fe2f76.pdf"
 TIMEWEB_SERVERS_URL = "https://timeweb.cloud/services/cloud-servers"
+RATE_CHECKED_ON = "2026-09-06"
 
-# Sample numbers used only to reach the right branch of the production rate table.
 MOBILE_SAMPLE_NUMBER = "+79001234567"
 MOSCOW_SAMPLE_NUMBER = "+74951234567"
 
-# Yandex TTS v3 bills per request, one unit per 250 characters — read from the production
-# registry so the model and the meter can never quote different prices.
 SPEECHKIT_RUB_PER_REQUEST = MODEL_REGISTRY[SYNTHESIS_MODEL].rates[Unit.SYNTHESIS_REQUEST]
 SPEECHKIT_CHARS_PER_UNIT = SYNTHESIS_CHARS_PER_REQUEST
 STT_BLOCK_SECONDS = 15
@@ -60,8 +59,7 @@ def registry_rate(model_id: str, unit: Unit) -> float:
     return MODEL_REGISTRY[model_id].rates[unit]
 
 
-# Every rate below was read off the vendor's own price page today and matched against the constant we ship.
-VERIFIED_RATES: tuple[Rate, ...] = (
+PRICING_INPUTS: tuple[Rate, ...] = (
     Rate(
         "Streaming STT (per leg)",
         registry_rate(STREAMING_STT_MODEL, Unit.INPUT_AUDIO_SECOND),
@@ -148,17 +146,17 @@ VERIFIED_RATES: tuple[Rate, ...] = (
         f"{EXOLVE_NUMBERS_URL} — «Без категории … Стоимость подключения 990 ₽ с НДС»",
     ),
     Rate(
-        "Exolve inbound to 8-800",
+        "Exolve inbound to 8-800/8-804",
         3.05,
         "₽/min",
         f"{EXOLVE_VOICE_URL} — «Входящие вызовы на номера 8-800 … 3,05 ₽ с учётом НДС». "
-        "This is the ONLY inbound per-minute price Exolve publishes; we rent городские/мобильные DIDs.",
+        "The separate 8-804 rate is also 3,05 ₽; neither establishes a standard DID inbound tariff.",
     ),
     Rate(
         "LiveKit media-edge VM",
         LIVEKIT_VM_RUB_MONTHLY,
         "₽/month",
-        f"{TIMEWEB_SERVERS_URL} — «Cloud MSK 50 … 1 062 ₽/мес» (2 vCPU / 4 ГБ / 50 ГБ NVMe)",
+        f"{TIMEWEB_SERVERS_URL} — historical 1 062 ₽/month budget, not a current verified quote",
     ),
 )
 
@@ -171,30 +169,42 @@ class Assumptions:
 
     control_runs_per_caller_turn: float
 
-    # Yandex: «Кеширование … не гарантируется». False = price every prefix at full input rate.
     prompt_cache_works: bool
 
     barge_in_waste_fraction: float
 
-    # SpeechKit lines the control plane speaks per call (goodbye is near-universal; KB/callback add more).
     tts_requests_per_call: float
 
     tts_chars_per_line: float
 
-    # Post-call agents. Fraud is unconditional; reflection is behind self_improve_enabled.
     reflection_enabled: bool
 
     acquiring_fee_pct: float
 
-    # Обязательная маркировка звонков: billed per outbound DIAL, unanswered attempts included,
-    # so the per-connected-call cost is the dial fee divided by the answer rate.
     markirovka_rub_per_dial: float
 
     outbound_answer_rate: float
 
-    inbound_rub_per_minute: float
+    inbound_rub_per_minute: float | None
 
-    # UNVERIFIED — nothing in the repo prices any of this. See print_founder_inputs() for the spec list.
+    outbound_rub_per_minute: float | None
+
+    kb_searches_per_caller_turn: float
+
+    kb_compensations_per_caller_turn: float
+
+    partner_pct: float
+
+    partner_bonus_pct: float
+
+    billing_interval: BillingIntervalEnum
+
+    rub_to_currency: float
+
+    number_cost_rub_monthly: float
+
+    number_revenue_monthly: float
+
     platform_infra_rub_monthly: float
 
     storage_rub_per_call_minute: float
@@ -204,24 +214,33 @@ def central_assumptions() -> Assumptions:
     return Assumptions(
         chars_per_token=3.4,
         system_prompt_chars=12_000,
-        control_runs_per_caller_turn=1.12,
-        prompt_cache_works=True,
+        control_runs_per_caller_turn=1.70,
+        prompt_cache_works=False,
         barge_in_waste_fraction=0.08,
         tts_requests_per_call=2.0,
         tts_chars_per_line=180.0,
         reflection_enabled=True,
         acquiring_fee_pct=3.0,
-        markirovka_rub_per_dial=0.30,
+        markirovka_rub_per_dial=EXOLVE_MARKING_RUB_PER_ATTEMPT,
         outbound_answer_rate=0.40,
-        inbound_rub_per_minute=0.0,
+        inbound_rub_per_minute=None,
+        outbound_rub_per_minute=exolve_call_cost_rub(MOBILE_SAMPLE_NUMBER, 60),
+        kb_searches_per_caller_turn=0.5,
+        kb_compensations_per_caller_turn=0.33,
+        partner_pct=0.0,
+        partner_bonus_pct=0.0,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        rub_to_currency=1.0,
+        number_cost_rub_monthly=210.0,
+        number_revenue_monthly=210.0,
         platform_infra_rub_monthly=30_000.0,
         storage_rub_per_call_minute=0.02,
     )
 
 
-def optimistic_assumptions() -> Assumptions:
+def optimistic_assumptions(assume: Assumptions) -> Assumptions:
     return replace(
-        central_assumptions(),
+        assume,
         chars_per_token=4.0,
         system_prompt_chars=9_000,
         control_runs_per_caller_turn=1.0,
@@ -230,18 +249,14 @@ def optimistic_assumptions() -> Assumptions:
         tts_requests_per_call=1.0,
         tts_chars_per_line=120.0,
         reflection_enabled=False,
-        acquiring_fee_pct=1.5,
-        markirovka_rub_per_dial=0.30,
-        outbound_answer_rate=0.70,
-        inbound_rub_per_minute=0.0,
         platform_infra_rub_monthly=20_000.0,
         storage_rub_per_call_minute=0.01,
     )
 
 
-def pessimistic_assumptions() -> Assumptions:
+def pessimistic_assumptions(assume: Assumptions) -> Assumptions:
     return replace(
-        central_assumptions(),
+        assume,
         chars_per_token=2.8,
         system_prompt_chars=16_000,
         control_runs_per_caller_turn=2.5,
@@ -250,10 +265,6 @@ def pessimistic_assumptions() -> Assumptions:
         tts_requests_per_call=4.0,
         tts_chars_per_line=400.0,
         reflection_enabled=True,
-        acquiring_fee_pct=4.0,
-        markirovka_rub_per_dial=0.30,
-        outbound_answer_rate=0.25,
-        inbound_rub_per_minute=0.50,
         platform_infra_rub_monthly=45_000.0,
         storage_rub_per_call_minute=0.05,
     )
@@ -275,7 +286,6 @@ class CallShape:
         return self.duration_seconds - self.operator_seconds
 
 
-# Three shapes, not one average — off-band cost is per-call and per-turn, so shape dominates ₽/min.
 CALL_SHAPES: tuple[CallShape, ...] = (
     CallShape("Wrong number (45s)", 45.0, 2, 0.45, 60, 110, True),
     CallShape("Booking (3 min)", 180.0, 12, 0.45, 90, 180, True),
@@ -287,11 +297,11 @@ CALL_SHAPES: tuple[CallShape, ...] = (
 @dataclass(frozen=True)
 class AgentSpec:
     label: str
-    instruction_chars: int  # literal prompt text measured in src/ai/agents/*.py
-    schema_chars: int  # pydantic-ai forces the output schema into every request
-    fixed_extra_chars: int  # user-prompt boilerplate
-    transcript_turns: int  # 0 = whole transcript
-    includes_system_prompt: bool  # post_call_agent's user prompt carries the live assistant prompt verbatim
+    instruction_chars: int
+    schema_chars: int
+    fixed_extra_chars: int
+    transcript_turns: int
+    includes_system_prompt: bool
     output_tokens_base: int
     output_tokens_per_caller_turn: float
 
@@ -307,7 +317,6 @@ def tokens(chars: float, assume: Assumptions) -> float:
 
 
 def transcript_chars(shape: CallShape, turns: int) -> float:
-    # A "turn" here is one caller utterance plus the assistant reply it triggers.
     per_turn = shape.caller_chars_per_turn + shape.assistant_chars_per_turn
     used = shape.caller_turns if turns == 0 else min(turns, shape.caller_turns)
     return used * per_turn
@@ -326,7 +335,6 @@ def agent_call_rub(spec: AgentSpec, shape: CallShape, assume: Assumptions) -> fl
 
 
 def realtime_text_rub(shape: CallShape, assume: Assumptions) -> float:
-    # Each turn re-sends system prompt + full history + the new caller line; the prefix is cache-eligible.
     turns = max(1, shape.caller_turns)
     system = tokens(assume.system_prompt_chars, assume)
     caller = tokens(shape.caller_chars_per_turn, assume)
@@ -346,11 +354,15 @@ def realtime_text_rub(shape: CallShape, assume: Assumptions) -> float:
     )
 
 
-def telephony_rub(shape: CallShape, assume: Assumptions) -> float:
-    if shape.outbound_mobile:
-        # The production rate table, called exactly as the reconciler calls it (per-minute, ceiling).
-        return exolve_call_cost_rub(MOBILE_SAMPLE_NUMBER, int(shape.duration_seconds))
-    return (shape.duration_seconds / 60.0) * assume.inbound_rub_per_minute
+def telephony_rub(shape: CallShape, assume: Assumptions) -> float | None:
+    rate = assume.outbound_rub_per_minute if shape.outbound_mobile else assume.inbound_rub_per_minute
+    if rate is None or (shape.operator_seconds > 0 and assume.outbound_rub_per_minute is None):
+        return None
+    caller = math.ceil(shape.duration_seconds / 60.0) * rate
+    operator = (
+        math.ceil(shape.operator_seconds / 60.0) * assume.outbound_rub_per_minute if shape.operator_seconds else 0
+    )
+    return caller + operator
 
 
 @dataclass(frozen=True)
@@ -362,12 +374,13 @@ class CallCost:
     control_plane: float
     post_call: float
     speechkit_tts: float
-    telephony: float
+    telephony: float | None
     storage: float
     markirovka: float
+    knowledge: float
     transcription: float = 0.0
 
-    def components(self) -> tuple[tuple[str, float], ...]:
+    def components(self) -> tuple[tuple[str, float | None], ...]:
         return (
             ("Post-transfer transcription (2 legs)", self.transcription),
             ("Realtime audio in (whole call)", self.audio_in),
@@ -376,20 +389,28 @@ class CallCost:
             ("Control-plane classifier", self.control_plane),
             ("Post-call agents", self.post_call),
             ("SpeechKit TTS", self.speechkit_tts),
-            ("Telephony (Exolve)", self.telephony),
+            ("Caller/operator carrier legs", self.telephony),
             ("Маркировка (÷ answer rate)", self.markirovka),
+            ("KB search + compensation", self.knowledge),
             ("Recording storage", self.storage),
         )
 
-    def total(self) -> float:
-        return sum(value for _, value in self.components())
+    def known_subtotal(self) -> float:
+        return sum(value for _, value in self.components() if value is not None)
 
-    def per_minute(self) -> float:
-        return self.total() / (self.shape.duration_seconds / 60.0)
+    def total(self) -> float | None:
+        return self.known_subtotal() if self.telephony is not None else None
+
+    def per_minute(self) -> float | None:
+        total = self.total()
+        return total / (self.shape.duration_seconds / 60.0) if total is not None else None
 
 
 def compute_call_cost(shape: CallShape, assume: Assumptions) -> CallCost:
-    # add_input_audio (call.py:358) meters EVERY frame we forward — silence and assistant speech included.
+    if not 0 < assume.outbound_answer_rate <= 1:
+        raise ValueError("Answer rate must be in (0, 1]")
+    if not 0 <= shape.operator_seconds <= shape.duration_seconds or shape.duration_seconds <= 0:
+        raise ValueError("Call duration must be positive and cover its operator leg")
     audio_in = shape.ai_seconds * registry_rate(CONFIG.REALTIME_MODEL, Unit.INPUT_AUDIO_SECOND)
     spoken = shape.ai_seconds * shape.assistant_talk_fraction * (1 + assume.barge_in_waste_fraction)
     audio_out = spoken * registry_rate(CONFIG.REALTIME_MODEL, Unit.OUTPUT_AUDIO_SECOND)
@@ -423,7 +444,21 @@ def compute_call_cost(shape: CallShape, assume: Assumptions) -> CallCost:
         speechkit_tts=tts,
         telephony=telephony_rub(shape, assume),
         storage=(shape.duration_seconds / 60.0) * assume.storage_rub_per_call_minute,
-        markirovka=(assume.markirovka_rub_per_dial / assume.outbound_answer_rate if shape.outbound_mobile else 0.0),
+        markirovka=(assume.markirovka_rub_per_dial / assume.outbound_answer_rate if shape.outbound_mobile else 0.0)
+        + (assume.markirovka_rub_per_dial if shape.operator_seconds else 0.0),
+        knowledge=shape.caller_turns
+        * (
+            assume.kb_searches_per_caller_turn * registry_rate(DEFAULT_AGENT_MODEL, Unit.FILE_SEARCH_REQUEST)
+            + assume.kb_compensations_per_caller_turn
+            * price_usage(
+                DEFAULT_AGENT_MODEL,
+                {
+                    Unit.FILE_SEARCH_REQUEST: 1,
+                    Unit.INPUT_TEXT_TOKEN: 2_000,
+                    Unit.OUTPUT_TEXT_TOKEN: 150,
+                },
+            )
+        ),
         transcription=transcription,
     )
 
@@ -431,27 +466,43 @@ def compute_call_cost(shape: CallShape, assume: Assumptions) -> CallCost:
 @dataclass(frozen=True)
 class PlanMonth:
     plan_name: str
-    included_minutes: int
+    currency: CurrencyEnum
+    month_index: int
     minutes_used: float
-    calls: float
-    subscription_rub: float
-    overage_rub: float
-    acquiring_rub: float
-    variable_rub: float
-    fixed_rub: float
+    recognized_revenue: float
+    cash_received: float
+    acquiring: float
+    acquiring_cash: float
+    partner: float
+    partner_cash: float
+    variable: float | None
+    known_variable: float
+    fixed: float
+    deferred_subscription_revenue: float
 
-    def revenue(self) -> float:
-        return self.subscription_rub + self.overage_rub
+    def contribution(self) -> float | None:
+        if self.variable is None:
+            return None
+        return self.recognized_revenue - self.acquiring - self.partner - self.variable - self.fixed
 
-    def gross_profit(self) -> float:
-        return self.revenue() - self.acquiring_rub - self.variable_rub - self.fixed_rub
+    def margin_pct(self) -> float | None:
+        contribution = self.contribution()
+        return (
+            100 * contribution / self.recognized_revenue
+            if contribution is not None and self.recognized_revenue
+            else None
+        )
 
-    def gross_margin_pct(self) -> float:
-        return 100.0 * self.gross_profit() / self.revenue() if self.revenue() else 0.0
+    def cash_after_costs(self) -> float | None:
+        if self.variable is None:
+            return None
+        return self.cash_received - self.acquiring_cash - self.partner_cash - self.variable - self.fixed
 
 
 def fixed_monthly_rub(assume: Assumptions, customers: int) -> float:
-    return (LIVEKIT_VM_RUB_MONTHLY + assume.platform_infra_rub_monthly) / max(1, customers)
+    if customers <= 0:
+        raise ValueError("Customer count must be positive")
+    return (LIVEKIT_VM_RUB_MONTHLY + assume.platform_infra_rub_monthly) / customers
 
 
 def compute_plan_month(
@@ -460,235 +511,366 @@ def compute_plan_month(
     assume: Assumptions,
     minutes: float,
     customers: int,
+    month_index: int,
 ) -> PlanMonth:
+    if minutes < 0 or not 0 <= month_index < 12 or assume.rub_to_currency <= 0:
+        raise ValueError("Invalid usage, month or reporting exchange rate")
+    if plan.currency is CurrencyEnum.RUB and assume.rub_to_currency != 1:
+        raise ValueError("A RUB tariff requires RUB costs; conversion must be one")
+    if not 0 <= assume.partner_pct + assume.partner_bonus_pct <= 100 or not 0 <= assume.acquiring_fee_pct <= 100:
+        raise ValueError("Invalid commercial percentages")
     cost = compute_call_cost(shape, assume)
-    duration_min = shape.duration_seconds / 60.0
-    calls = minutes / duration_min
-    subscription = plan.monthly_price / 100.0
-    overage = max(0.0, minutes - plan.included_minutes) * (plan.price_per_extra_minute / 100.0)
-    revenue = subscription + overage
+    calls = minutes / (shape.duration_seconds / 60)
+    annual = assume.billing_interval is BillingIntervalEnum.YEARLY
+    subscription = plan.yearly_price / 1200 if annual else plan.monthly_price / 100
+    subscription_cash = plan.yearly_price / 100 if annual and month_index == 0 else 0 if annual else subscription
+    overage = max(0, minutes - plan.included_minutes) * plan.price_per_extra_minute / 100
+    receipts = overage + assume.number_revenue_monthly
+    rate_now = (assume.partner_pct + (assume.partner_bonus_pct if month_index < 3 else 0)) / 100
+    prepaid_rate = (assume.partner_pct + assume.partner_bonus_pct) / 100
+    subscription_partner = subscription * (prepaid_rate if annual else rate_now)
+    partner_cash = subscription_cash * (prepaid_rate if annual else rate_now) + receipts * rate_now
+    known_variable = calls * cost.known_subtotal() * assume.rub_to_currency
+    known_variable += assume.number_cost_rub_monthly * assume.rub_to_currency
     return PlanMonth(
         plan_name=plan.name,
-        included_minutes=plan.included_minutes,
+        currency=plan.currency,
+        month_index=month_index,
         minutes_used=minutes,
-        calls=calls,
-        subscription_rub=subscription,
-        overage_rub=overage,
-        acquiring_rub=revenue * assume.acquiring_fee_pct / 100.0,
-        variable_rub=calls * cost.total(),
-        fixed_rub=fixed_monthly_rub(assume, customers),
+        recognized_revenue=subscription + receipts,
+        cash_received=subscription_cash + receipts,
+        acquiring=(subscription + receipts) * assume.acquiring_fee_pct / 100,
+        acquiring_cash=(subscription_cash + receipts) * assume.acquiring_fee_pct / 100,
+        partner=subscription_partner + receipts * rate_now,
+        partner_cash=partner_cash,
+        variable=known_variable if cost.total() is not None else None,
+        known_variable=known_variable,
+        fixed=fixed_monthly_rub(assume, customers) * assume.rub_to_currency,
+        deferred_subscription_revenue=subscription * (11 - month_index) if annual else 0,
     )
 
 
-def breakeven_minutes(plan: PlanSpec, shape: CallShape, assume: Assumptions, customers: int) -> float:
-    # Minutes at which this plan stops making money. Negative = it never does within the modelled regime.
-    cost_per_min = compute_call_cost(shape, assume).per_minute()
-    keep = 1.0 - assume.acquiring_fee_pct / 100.0
-    fixed = fixed_monthly_rub(assume, customers)
-    at_zero = plan.monthly_price / 100.0 * keep - fixed
-    at_ceiling = at_zero - plan.included_minutes * cost_per_min
-    marginal = plan.price_per_extra_minute / 100.0 * keep - cost_per_min
+@dataclass(frozen=True)
+class UsageBreakpoints:
+    first_loss_minutes: float | None
+    recovery_minutes: float | None
+    marginal_contribution_per_minute: float
+    profitable_at_zero: bool
+
+
+def usage_breakpoints(plan: PlanSpec, shape: CallShape, assume: Assumptions, customers: int) -> UsageBreakpoints | None:
+    per_minute = compute_call_cost(shape, assume).per_minute()
+    if per_minute is None:
+        return None
+    per_minute *= assume.rub_to_currency
+    at_zero = compute_plan_month(plan, shape, assume, 0, customers, 0).contribution()
+    at_bundle = at_zero - plan.included_minutes * per_minute
+    keep = 1 - (assume.acquiring_fee_pct + assume.partner_pct + assume.partner_bonus_pct) / 100
+    marginal = plan.price_per_extra_minute / 100 * keep - per_minute
+    first_loss = None
+    recovery = None
     if at_zero <= 0:
-        return 0.0  # the subscription cannot even carry its share of fixed cost
-    if at_ceiling < 0:
-        return at_zero / cost_per_min
-    if marginal >= 0:
-        return -1.0  # profitable through the bundle and on every overage minute
-    return plan.included_minutes + at_ceiling / -marginal
-
-
-def rub(amount: float) -> str:
-    return f"{amount:,.2f}".replace(",", " ") + " ₽"
+        first_loss = 0.0
+    elif at_bundle < 0:
+        first_loss = at_zero / per_minute
+    elif marginal < 0:
+        first_loss = plan.included_minutes + at_bundle / -marginal
+    if at_bundle < 0 and marginal > 0:
+        recovery = plan.included_minutes + -at_bundle / marginal
+    return UsageBreakpoints(first_loss, recovery, marginal, at_zero > 0)
 
 
 def active_plans() -> tuple[PlanSpec, ...]:
-    return tuple(p for p in PLAN_CATALOG if p.is_active)
+    return tuple(plan for plan in PLAN_CATALOG if plan.is_active)
+
+
+def money(amount: float | None, currency: CurrencyEnum) -> str:
+    return "UNKNOWN" if amount is None else f"{amount:,.2f} {currency.value}"
 
 
 def print_rates() -> None:
-    print("\n=== Verified rates (vendor price page read today; RUB incl. VAT) ===\n")
-    for rate in VERIFIED_RATES:
-        print(f"  {rate.label:34s} {rate.value:>10.4f} {rate.unit:<12s}")
-        print(f"  {'':34s} {rate.source}")
+    print(f"\n=== Pricing inputs; official Yandex/Exolve pages checked {RATE_CHECKED_ON} ===")
+    for rate in PRICING_INPUTS:
+        print(f"  {rate.label}: {rate.value:.6f} {rate.unit} — {rate.source}")
     print(
-        "\n  VAT: «Все цены в рублях и тенге указаны с НДС» — "
-        f"{YANDEX_PRICING_URL}; Exolve tables say «с учётом НДС».\n"
-        "  We invoice Без НДС (УСН), so input VAT is not reclaimable — these gross prices are the cash cost.\n"
-        "  RU standard VAT rose 20% → 22% on 2026-01-01 (ФЗ 425-ФЗ); vendor gross prices already reflect it."
+        "Registry prices are usage estimates, not reconciled invoices. Regional Yandex billing accounts can have "
+        "their own price lists: RUB-to-local conversion models a shared RUB-billed account only. "
+        "The VM price is a historical budget input, not a current supplier quote. "
+        "Vendor gross prices are retained; no recoverable VAT or startup tax status is assumed."
     )
 
 
-def print_founder_inputs(assume: Assumptions) -> None:
-    print("\n=== UNVERIFIED inputs — founder must confirm before this goes in a deck ===\n")
-    rows = (
-        ("chars per Yandex token (RU)", f"{assume.chars_per_token}", "free to pin: TokenizerService не тарифицируется"),
-        ("assistant system prompt chars", f"{assume.system_prompt_chars}", "7 844 static in prompt_assembler + owner"),
-        (
-            "control runs / caller turn",
-            f"{assume.control_runs_per_caller_turn}",
-            "MEASURED prod 2026-08-16: 1.12 recorded/turn (n=11 calls, 5.09 turns avg)",
-        ),
-        ("Yandex prompt cache works", f"{assume.prompt_cache_works}", "«Кеширование … не гарантируется»"),
-        ("barge-in wasted output audio", f"{assume.barge_in_waste_fraction}", "metered before the discard check"),
-        ("SpeechKit lines / call", f"{assume.tts_requests_per_call}", "NOT recorded by CostService at all"),
-        ("SpeechKit chars / line", f"{assume.tts_chars_per_line}", "TTS v3 bills 1 unit per 250 chars"),
-        (
-            "acquiring fee %",
-            f"{assume.acquiring_fee_pct}",
-            "CP has no rate card — read the LK contract; wire/СБП B2B ≈ 0, blend scales with card share",
-        ),
-        ("маркировка ₽/dial", f"{assume.markirovka_rub_per_dial}", "billed per ATTEMPT — unanswered dials included"),
-        ("outbound answer rate", f"{assume.outbound_answer_rate}", "divides the dial fee into per-connected-call cost"),
-        ("fiscalization ₽/чек", "n/a", "Cloud Чеки fee unknown until enabled in the CP cabinet — NOT modelled"),
-        ("inbound ₽/min", f"{assume.inbound_rub_per_minute}", "Exolve publishes only 8-800 (3,05 ₽/мин)"),
-        ("platform infra ₽/month", f"{assume.platform_infra_rub_monthly}", "k8s + PG + Valkey + S3 + LB + obs"),
-        ("recording storage ₽/call-min", f"{assume.storage_rub_per_call_minute}", "purge job unimplemented"),
-    )
-    for label, value, note in rows:
-        print(f"  {label:32s} {value:>10s}   {note}")
+def print_inputs(assume: Assumptions) -> None:
+    print("\n=== Scenario assumptions, not measured cohort facts ===")
+    print(json.dumps(asdict(assume), ensure_ascii=False, indent=2))
     print(
-        "\n  Infra spec awaiting a price: Timeweb Managed K8s control plane; node pool 2×(2 vCPU/8 GB);\n"
-        "  observability node 2 vCPU/4 GB + 10 GiB PVC; Load Balancer; Container Registry; managed\n"
-        "  PostgreSQL; managed Valkey; two S3 buckets. Only the LiveKit VM (1 062 ₽/мес) is priced."
+        "Inbound standard-DID tariff is UNKNOWN unless supplied. Numeric inbound scenarios are hypotheses, not bounds "
+        "on a provider invoice. Answer rate allocates the marking fee across connected calls; zero answers require "
+        "the separate attempt-only budget below. The RU marking reference is the published mobile maximum 0.30 RUB; "
+        "VympelCom is 0.2928. Explicit scenario rates override that reference; optional MAV/authorized-call charges "
+        "may be additional. "
+        "Carrier rounding and the outbound sub-3s exemption still need contract verification. "
+        "Control cadence, prompt sizes, cached tokens, KB rates, storage and infra are scenario inputs. "
+        "A transfer includes a second carrier leg, two-leg STT and one connected-transfer marking estimate; "
+        "failed transfer attempts are not observed."
     )
 
 
-def print_call_costs(assume: Assumptions) -> None:
-    print("\n=== Per-call cost by shape (central assumptions) ===\n")
-    header = f"  {'Component':34s}" + "".join(f"{s.name:>22s}" for s in CALL_SHAPES)
-    print(header)
-    print("  " + "-" * (len(header) - 2))
-    costs = [compute_call_cost(s, assume) for s in CALL_SHAPES]
-    labels = [label for label, _ in costs[0].components()]
-    for index, label in enumerate(labels):
-        line = f"  {label:34s}"
-        for cost in costs:
-            value = cost.components()[index][1]
-            line += f"{rub(value):>16s}{100 * value / cost.total():>6.0f}%"
-        print(line)
-    total_line = f"  {'TOTAL':34s}"
-    minute_line = f"  {'  → per minute':34s}"
-    turns_line = f"  {'  → caller turns':34s}"
-    for cost in costs:
-        total_line += f"{rub(cost.total()):>16s}{'':>6s}"
-        minute_line += f"{rub(cost.per_minute()):>16s}{'':>6s}"
-        turns_line += f"{cost.shape.caller_turns:>16d}{'':>6s}"
-    print("  " + "-" * (len(header) - 2))
-    print(total_line)
-    print(minute_line)
-    print(turns_line)
-
-
-def print_cost_band() -> None:
-    print("\n=== Per-call cost range (optimistic ↔ pessimistic on the unverified inputs) ===\n")
-    print(f"  {'Shape':22s}{'Optimistic':>14s}{'Central':>14s}{'Pessimistic':>14s}{'₽/min range':>24s}")
-    print("  " + "-" * 86)
+def print_calls(assume: Assumptions) -> None:
+    print("\n=== Outbound shape estimates using RUB-equivalent vendor inputs ===")
     for shape in CALL_SHAPES:
-        low = compute_call_cost(shape, optimistic_assumptions())
-        mid = compute_call_cost(shape, central_assumptions())
-        high = compute_call_cost(shape, pessimistic_assumptions())
-        band = f"{low.per_minute():.2f} – {high.per_minute():.2f} ₽"
-        print(f"  {shape.name:22s}{rub(low.total()):>14s}{rub(mid.total()):>14s}{rub(high.total()):>14s}{band:>24s}")
-
-
-def print_plan_table(shape: CallShape, absorption: float, customers: int) -> None:
-    print(
-        f"\n=== Monthly economics per customer — {shape.name}, "
-        f"{absorption:.0f}% of bundle used, fixed cost split {customers} ways ===\n"
-    )
-    header = (
-        f"  {'Plan':8s}{'Incl.':>8s}{'Used':>9s}{'Calls':>8s}{'Revenue':>13s}"
-        f"{'Acquiring':>12s}{'Variable':>13s}{'Fixed':>11s}{'Gross':>13s}{'Margin band':>20s}"
-    )
-    print(header)
-    print("  " + "-" * (len(header) - 2))
-    for plan in active_plans():
-        minutes = plan.included_minutes * absorption / 100.0
-        mid = compute_plan_month(plan, shape, central_assumptions(), minutes, customers)
-        low = compute_plan_month(plan, shape, pessimistic_assumptions(), minutes, customers)
-        high = compute_plan_month(plan, shape, optimistic_assumptions(), minutes, customers)
-        band = f"{low.gross_margin_pct():.0f}% – {high.gross_margin_pct():.0f}%"
+        cost = compute_call_cost(shape, assume)
         print(
-            f"  {plan.name:8s}{plan.included_minutes:>8,d}{minutes:>9,.0f}{mid.calls:>8,.0f}"
-            f"{rub(mid.revenue()):>13s}{rub(mid.acquiring_rub):>12s}{rub(mid.variable_rub):>13s}"
-            f"{rub(mid.fixed_rub):>11s}{rub(mid.gross_profit()):>13s}{band:>20s}"
+            f"  {shape.name}: {money(cost.total(), CurrencyEnum.RUB)}, per minute {money(cost.per_minute(), CurrencyEnum.RUB)}"
         )
-    print("\n  Margin band = pessimistic ↔ optimistic inputs; the central column is the point estimate.")
-    print("\n  Margins above are DIRECT-customer figures. Partner share is lifetime % of revenue, so a")
-    print("  partner-attributed customer loses exactly that many points:")
-    for plan in active_plans():
-        minutes = plan.included_minutes * absorption / 100.0
-        mid = compute_plan_month(plan, shape, central_assumptions(), minutes, customers)
-        direct = mid.gross_margin_pct()
-        tiers = " · ".join(f"{tier}%: {direct - tier:.0f}%" for tier in (10, 20, 30))
-        print(f"    {plan.name:8s} direct {direct:.0f}%  →  {tiers}")
+        for label, value in cost.components():
+            print(f"    {label}: {money(value, CurrencyEnum.RUB)}")
+        low = compute_call_cost(shape, optimistic_assumptions(assume)).per_minute()
+        high = compute_call_cost(shape, pessimistic_assumptions(assume)).per_minute()
+        print(
+            f"    AI/usage scenario band, not confidence interval: {money(low, CurrencyEnum.RUB)} to {money(high, CurrencyEnum.RUB)}/min"
+        )
 
 
-def print_breakeven(customers: int) -> None:
-    print(f"\n=== Break-even minutes (plan starts losing money above this), fixed split {customers} ways ===\n")
-    header = f"  {'Plan':8s}{'Included':>10s}" + "".join(f"{s.name:>22s}" for s in CALL_SHAPES)
-    print(header)
-    print("  " + "-" * (len(header) - 2))
-    for plan in active_plans():
-        line = f"  {plan.name:8s}{plan.included_minutes:>10,d}"
-        for shape in CALL_SHAPES:
-            value = breakeven_minutes(plan, shape, central_assumptions(), customers)
-            line += f"{'never' if value < 0 else f'{value:,.0f} min':>22s}"
-        print(line)
-    print("\n  'never' = profitable through the bundle AND on every marginal overage minute.")
+def print_plan_table(
+    plans: tuple[PlanSpec, ...], shape: CallShape, assume: Assumptions, absorption: float, customers: int
+) -> None:
+    print(
+        f"\n=== {assume.billing_interval.value}, utilization {absorption:g}%, "
+        f"partner {assume.partner_pct:g}% + initial {assume.partner_bonus_pct:g}pp, {customers} customers ==="
+    )
+    for plan in plans:
+        month = compute_plan_month(plan, shape, assume, plan.included_minutes * absorption / 100, customers, 0)
+        print(
+            f"  {plan.name}: recognized {money(month.recognized_revenue, plan.currency)}, "
+            f"cash received {money(month.cash_received, plan.currency)}, "
+            f"provider cost {money(month.variable, plan.currency)}, payment fee {money(month.acquiring, plan.currency)}, "
+            f"partner {money(month.partner, plan.currency)}, fixed {money(month.fixed, plan.currency)}, "
+            f"contribution {money(month.contribution(), plan.currency)}"
+        )
+        if month.variable is None:
+            print(f"    Known variable subtotal {money(month.known_variable, plan.currency)}; full margin suppressed")
+        print(
+            f"    Unrecognized prepaid service after month 1: {money(month.deferred_subscription_revenue, plan.currency)}"
+        )
 
 
-def print_fixed_sensitivity(shape: CallShape) -> None:
-    print(f"\n=== Fixed-cost amortisation sensitivity — {shape.name} at 100% bundle use ===\n")
-    counts = (10, 25, 50, 100, 250, 500)
-    header = f"  {'Plan':8s}" + "".join(f"{f'{c} cust':>13s}" for c in counts)
-    print(header)
-    print("  " + "-" * (len(header) - 2))
-    assume = central_assumptions()
-    for plan in active_plans():
-        line = f"  {plan.name:8s}"
-        for count in counts:
-            month = compute_plan_month(plan, shape, assume, float(plan.included_minutes), count)
-            line += f"{month.gross_margin_pct():>12.1f}%"
-        print(line)
+def print_sensitivity(plans: tuple[PlanSpec, ...], shape: CallShape, assume: Assumptions, customers: int) -> None:
+    print("\n=== Utilization / annual / partner sensitivity ===")
+    for interval in BillingIntervalEnum:
+        for share in (0, 10, 20, 30):
+            scenario = replace(assume, billing_interval=interval, partner_pct=share)
+            for absorption in (25, 50, 100, 130):
+                print_plan_table(plans, shape, scenario, absorption, customers)
+    print("\n=== Answer-rate sensitivity, 1,000 original outbound attempts ===")
+    outbound = replace(shape, outbound_mobile=True)
+    for answer_rate in (0, 0.1, 0.25, 0.5, 1.0):
+        marking = 1000 * assume.markirovka_rub_per_dial
+        connected = 1000 * answer_rate
+        per_connected = marking / connected if connected else None
+        scenario = replace(assume, outbound_answer_rate=answer_rate or 1)
+        cost = compute_call_cost(outbound, scenario)
+        total = connected * cost.total() if cost.total() is not None else None
+        if answer_rate == 0:
+            total = marking
+        print(
+            f"  answer={answer_rate:.0%}: connected={connected:g}, marking={marking:.2f} RUB, "
+            f"marking/connected={money(per_connected, CurrencyEnum.RUB)}, "
+            f"known modeled attempt budget={money(total, CurrencyEnum.RUB)}"
+        )
+    print("\n=== Standard-DID inbound tariff hypotheses, first-month contribution ===")
+    inbound = replace(shape, outbound_mobile=False)
+    for rate in (None, 0, 0.5, 1.76, 3.05):
+        for plan in plans:
+            month = compute_plan_month(
+                plan, inbound, replace(assume, inbound_rub_per_minute=rate), plan.included_minutes, customers, 0
+            )
+            print(f"  {plan.name} inbound={rate}: {money(month.contribution(), plan.currency)}")
+    print("\n=== Fixed-cost amortization, selected scenario at full bundle ===")
+    for count in (10, 25, 50, 100, 250):
+        for plan in plans:
+            month = compute_plan_month(plan, shape, assume, plan.included_minutes, count, 0)
+            print(f"  {plan.name} customers={count}: {money(month.contribution(), plan.currency)}")
 
 
-def print_leaks() -> None:
-    print("\n=== Cost paths the product does not bill or record ===\n")
-    for line in (
-        "Realtime tools     native file_search is resolved SERVER-SIDE: the realtime socket emits no tool-token field and no file_search_call event, so the 0.3 RUB/search is real cash we CANNOT observe — reconcile from Yandex billing, not from CostEvents",
-        "Cancelled control  LATENT not active: measured 2026-08-16 on a real call, 23 dispatched / 0 superseded / 23 recorded (classifier ~800ms vs STT increments 3-30s apart). Fires only if the classifier ever slows past the STT cadence, and would be invisible in CostEvents by construction",
-        "Playground         web_call.py:557 records cost with call_id=None and never debits the customer",
-        "Partial debit      billing.py accepts min(balance, cost) and writes off the rest silently",
-        "PHONE_NUMBER_RENTAL CostEvents carry the amount CHARGED to the customer, not what Exolve billed us",
-    ):
-        print(f"  {line}")
+def print_annual(
+    plans: tuple[PlanSpec, ...],
+    shape: CallShape,
+    assume: Assumptions,
+    customers: int,
+    absorption: float,
+) -> None:
+    print("\n=== Annual first-year cash versus recognized service ===")
+    annual = replace(assume, billing_interval=BillingIntervalEnum.YEARLY)
+    for plan in plans:
+        months = [
+            compute_plan_month(plan, shape, annual, plan.included_minutes * absorption / 100, customers, i)
+            for i in range(12)
+        ]
+        first, last = months[0], months[-1]
+        year_contribution = (
+            sum(month.contribution() for month in months)
+            if all(month.contribution() is not None for month in months)
+            else None
+        )
+        year_cash = (
+            sum(month.cash_after_costs() for month in months)
+            if all(month.cash_after_costs() is not None for month in months)
+            else None
+        )
+        print(
+            f"  {plan.name}: month-1 cash after costs {money(first.cash_after_costs(), plan.currency)}, "
+            f"month-1 recognized contribution {money(first.contribution(), plan.currency)}, "
+            f"12-month contribution {money(year_contribution, plan.currency)}, "
+            f"12-month cash after costs {money(year_cash, plan.currency)}, "
+            f"remaining deferred revenue {money(last.deferred_subscription_revenue, plan.currency)}"
+        )
+
+
+def print_breakpoints(plans: tuple[PlanSpec, ...], shape: CallShape, assume: Assumptions, customers: int) -> None:
+    print("\n=== Usage breakpoints under the selected first-month scenario ===")
+    for plan in plans:
+        result = usage_breakpoints(plan, shape, assume, customers)
+        print(f"  {plan.name}: {asdict(result) if result else 'UNKNOWN: carrier tariff missing'}")
+    print("None means no crossing in this linear scenario, not unlimited real-world profitability.")
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="alloya unit economics — per-call and per-customer, in RUB.")
-    parser.add_argument("--absorption", type=float, default=100.0, help="%% of bundle minutes consumed")
-    parser.add_argument("--customers", type=int, default=50, help="paying customers to amortise fixed cost over")
-    parser.add_argument("--shape", type=int, default=1, help="call shape index for the monthly tables (0-2)")
-    parser.add_argument("--rates-only", action="store_true", help="print rate provenance and exit")
+    parser = argparse.ArgumentParser(
+        description="Offline unit economics: estimates, coverage and cash/recognition, never customer pricing."
+    )
+    parser.add_argument("--absorption", type=float, default=100.0)
+    parser.add_argument("--customers", type=int, default=50)
+    parser.add_argument("--shape", type=int, choices=range(len(CALL_SHAPES)), default=1)
+    parser.add_argument("--inbound", action="store_true")
+    parser.add_argument("--inbound-rub-per-minute", type=float)
+    parser.add_argument("--outbound-rub-per-minute", type=float)
+    parser.add_argument("--answer-rate", type=float, default=0.40)
+    parser.add_argument("--marking-rub-per-attempt", type=float)
+    parser.add_argument("--partner-pct", type=float, default=0)
+    parser.add_argument("--partner-bonus-pct", type=float, default=0)
+    parser.add_argument("--payment-fee-pct", type=float)
+    parser.add_argument(
+        "--interval", type=BillingIntervalEnum, choices=list(BillingIntervalEnum), default=BillingIntervalEnum.MONTHLY
+    )
+    parser.add_argument(
+        "--currency",
+        type=CurrencyEnum,
+        choices=(CurrencyEnum.RUB, CurrencyEnum.BYN, CurrencyEnum.KZT),
+        default=CurrencyEnum.RUB,
+    )
+    parser.add_argument("--rub-to-currency", type=float)
+    parser.add_argument("--regional-plan", nargs=4, type=float, metavar=("MONTHLY", "YEARLY", "MINUTES", "OVERAGE"))
+    parser.add_argument("--number-cost-rub", type=float)
+    parser.add_argument("--number-revenue", type=float)
+    parser.add_argument("--rates-only", action="store_true")
+    parser.add_argument("--sensitivity", action="store_true")
     return parser
 
 
 def main(argv: list[str] | None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.absorption < 0 or args.customers <= 0 or not 0 < args.answer_rate <= 1:
+        parser.error("Usage must be nonnegative; customers positive; answer rate in (0,1]")
+    if any(
+        value is not None and (not math.isfinite(value) or value < 0)
+        for value in (
+            args.absorption,
+            args.rub_to_currency,
+            args.partner_pct,
+            args.partner_bonus_pct,
+            args.payment_fee_pct,
+            args.inbound_rub_per_minute,
+            args.outbound_rub_per_minute,
+            args.marking_rub_per_attempt,
+            args.number_cost_rub,
+            args.number_revenue,
+        )
+    ):
+        parser.error("Rates and amounts must be finite and nonnegative")
+    if args.partner_pct + args.partner_bonus_pct > 100 or (
+        args.payment_fee_pct is not None and args.payment_fee_pct > 100
+    ):
+        parser.error("Commercial percentages cannot exceed 100")
+    if args.currency is not CurrencyEnum.RUB and any(
+        value is None
+        for value in (
+            args.regional_plan,
+            args.rub_to_currency,
+            args.outbound_rub_per_minute,
+            args.marking_rub_per_attempt,
+            args.payment_fee_pct,
+            args.number_cost_rub,
+            args.number_revenue,
+        )
+    ):
+        parser.error(
+            "BYN/KZT require explicit --regional-plan, --rub-to-currency, --outbound-rub-per-minute, "
+            "--marking-rub-per-attempt, --payment-fee-pct, --number-cost-rub and --number-revenue; no RU tariff reuse"
+        )
+    fx = args.rub_to_currency if args.rub_to_currency is not None else 1
+    if fx <= 0 or (args.currency is CurrencyEnum.RUB and fx != 1):
+        parser.error("Positive explicit conversion required; RUB conversion must equal one")
+    plans = active_plans()
+    if args.regional_plan is not None:
+        monthly, yearly, minutes, overage = args.regional_plan
+        if any(not math.isfinite(value) or value < 0 for value in args.regional_plan) or minutes != int(minutes):
+            parser.error("Regional tariff amounts must be finite/nonnegative and minutes integral")
+        plans = (
+            replace(
+                plans[0],
+                name="Explicit scenario",
+                currency=args.currency,
+                monthly_price=round(monthly * 100),
+                yearly_price=round(yearly * 100),
+                included_minutes=int(minutes),
+                price_per_extra_minute=round(overage * 100),
+            ),
+        )
+    baseline = central_assumptions()
+    assume = replace(
+        baseline,
+        inbound_rub_per_minute=args.inbound_rub_per_minute,
+        outbound_rub_per_minute=args.outbound_rub_per_minute
+        if args.outbound_rub_per_minute is not None
+        else baseline.outbound_rub_per_minute,
+        outbound_answer_rate=args.answer_rate,
+        markirovka_rub_per_dial=args.marking_rub_per_attempt
+        if args.marking_rub_per_attempt is not None
+        else baseline.markirovka_rub_per_dial,
+        acquiring_fee_pct=args.payment_fee_pct if args.payment_fee_pct is not None else baseline.acquiring_fee_pct,
+        partner_pct=args.partner_pct,
+        partner_bonus_pct=args.partner_bonus_pct,
+        billing_interval=args.interval,
+        rub_to_currency=fx,
+        number_cost_rub_monthly=args.number_cost_rub
+        if args.number_cost_rub is not None
+        else baseline.number_cost_rub_monthly,
+        number_revenue_monthly=args.number_revenue
+        if args.number_revenue is not None
+        else baseline.number_revenue_monthly,
+    )
     print_rates()
     if args.rates_only:
         return 0
-    assume = central_assumptions()
-    print_founder_inputs(assume)
-    print_call_costs(assume)
-    print_cost_band()
-    shape = CALL_SHAPES[max(0, min(args.shape, len(CALL_SHAPES) - 1))]
-    print_plan_table(shape, args.absorption, args.customers)
-    print_plan_table(shape, 130.0, args.customers)
-    print_breakeven(args.customers)
-    print_fixed_sensitivity(shape)
-    print_leaks()
+    print_inputs(assume)
+    print_calls(assume)
+    shape = replace(CALL_SHAPES[args.shape], outbound_mobile=not args.inbound)
+    print_plan_table(plans, shape, assume, args.absorption, args.customers)
+    print_annual(plans, shape, assume, args.customers, args.absorption)
+    print_breakpoints(plans, shape, assume, args.customers)
+    if args.sensitivity:
+        print_sensitivity(plans, shape, assume, args.customers)
+    print(
+        "\nDecision limits: these are contribution scenarios, NOT net profit, accounting statements or proof of product-market fit. "
+        "Refund timing, fiscalization, taxes, pooled number inventory, setup, support, CAC and optional carrier services "
+        "need actual cohort inputs. Partner terms are cash-based; this model allocates an annual acquisition/partner cost "
+        "across 12 service months for comparison, not for statutory accounting. Wallet topups are assumed to cover usage "
+        "and rental in the same month, without carryover or payout lag. The initial bonus is approximated as 3 months; "
+        "actual 90-day dates/refunds are owned by the billing services. Validate carrier and Yandex invoices, a fee/receipt "
+        "round trip and measured customer utilization before changing the flat offer or presenting investor margins."
+    )
     return 0
 
 

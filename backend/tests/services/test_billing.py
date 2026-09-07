@@ -1,28 +1,36 @@
 import asyncio
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
+import time_machine
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import joinedload
 from tests.billing._spec import report, usage_cycle_write_sites
 
 from src.ai.models import Unit, price_usage
-from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
+from src.enums.billing import BalanceReasonEnum, BillingIntervalEnum, CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.numbers.exolve_rental_manager import MINOR_UNITS_PER_MAJOR, _major_to_minor
+from src.models.balance_entry import BalanceEntry
 from src.models.billing import Subscription
 from src.models.cost_event import CostEvent
+from src.models.usage_cycle import SubscriptionUsageCycle
 from src.services.billing import (
     CallUsage,
     _calculate_plan_cost,
-    calculate_call_billing,
+    capture_call_billing,
+    price_running_total,
     resolve_entitlement,
     settle_call_usage,
 )
+from src.services.call_billing import checkpoint_usage_cycle, rebase_bundle_usage
 from src.services.cost_tracking import CostService
+from src.services.financial_lock import lock_workspace_subscription
+from src.services.ledger import apply_balance_delta
+from src.services.subscription_state import transition
 from src.utils.time_utils import utcnow
 
 # Mirrors TEST_USD_TO_RUB seeded into Redis by the autouse _seed_fx_rate fixture in conftest.
@@ -227,47 +235,52 @@ async def test_record_external_usd_error_logged_not_raised(monkeypatch, test_use
     assert any("Failed to record" in r.message for r in caplog.records)
 
 
-async def test_call_billing_trial_no_usage_is_free(test_user):
-    cost = await calculate_call_billing(test_user.workspace_id, 60)
+async def test_call_billing_trial_no_usage_is_free(create_billable_call):
+    call = await create_billable_call(60)
+    cost = await price_running_total(CallUsage(call.workspace_id, call.id, 60))
     assert cost == 0
 
 
-async def test_call_billing_trial_overage_is_zero_kopecks(create_subscription, test_user):
+async def test_call_billing_trial_usage_within_bundle_is_free(create_subscription, create_billable_call):
     await create_subscription(status=SubscriptionStatusEnum.TRIALING, cycle_bundle_seconds_used=2700)
-    cost = await calculate_call_billing(test_user.workspace_id, 600)
+    call = await create_billable_call(600)
+    cost = await price_running_total(CallUsage(call.workspace_id, call.id, 600))
     assert cost == 0
 
 
-async def test_call_billing_paid_plan_partial_overage(create_subscription, test_user):
+async def test_call_billing_paid_plan_partial_overage(create_subscription, create_billable_call):
     await create_subscription(cycle_bundle_seconds_used=59_000)  # 1000 min = 60_000s; 1000s of included remain.
-    cost = await calculate_call_billing(test_user.workspace_id, 1_500)
+    call = await create_billable_call(1_500)
+    cost = await price_running_total(CallUsage(call.workspace_id, call.id, 1_500))
     # billable = 1500 - 1000 = 500s; cost = 500 * 1200 // 60 = 10_000 kopecks.
     assert cost == 10_000
 
 
-async def test_call_billing_past_the_bundle_charges_only_the_call(create_subscription, test_user):
+async def test_call_billing_past_the_bundle_charges_only_the_call(create_subscription, create_billable_call):
     await create_subscription(cycle_bundle_seconds_used=60_100, credit_balance=100_000)
 
-    cost = await calculate_call_billing(test_user.workspace_id, 600)
+    call = await create_billable_call(600)
+    cost = await price_running_total(CallUsage(call.workspace_id, call.id, 600))
 
     assert cost == 600 * 1200 // 60
 
 
-async def test_call_billing_zero_duration(test_user):
-    cost = await calculate_call_billing(test_user.workspace_id, 0)
+async def test_call_billing_zero_duration():
+    cost = await price_running_total(CallUsage(uuid4(), uuid4(), 0))
     assert cost == 0
 
 
-async def test_call_billing_negative_duration(test_user):
-    cost = await calculate_call_billing(test_user.workspace_id, -10)
+async def test_call_billing_negative_duration():
+    cost = await price_running_total(CallUsage(uuid4(), uuid4(), -10))
     assert cost == 0
 
 
-async def test_call_billing_no_subscription_charges_zero(test_user, db_session):
+async def test_call_billing_no_subscription_charges_zero(test_user, db_session, create_call):
     await db_session.execute(delete(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
     await db_session.commit()
     # No subscription is a data-integrity anomaly — bill 0 (customer-favorable), not a flat rate.
-    cost = await calculate_call_billing(test_user.workspace_id, 60)
+    call = await create_call()
+    cost = await price_running_total(CallUsage(call.workspace_id, call.id, 60))
     assert cost == 0
 
 
@@ -304,38 +317,32 @@ def test_calculate_plan_cost(billable_seconds, price_per_extra_minute_minor, exp
     assert result == expected
 
 
-async def test_plan_billing_all_included(create_subscription, test_user):
+async def test_plan_billing_all_included(create_subscription, create_billable_call):
     await create_subscription()
-    cost = await calculate_call_billing(test_user.workspace_id, 300)
+    call = await create_billable_call(300)
+    cost = await price_running_total(CallUsage(call.workspace_id, call.id, 300))
     assert cost == 0
 
 
-async def test_plan_billing_all_included_max(create_subscription, test_user):
+async def test_plan_billing_all_included_max(create_subscription, create_billable_call):
     await create_subscription()
     # 1,000 included minutes = 60,000 seconds.
-    cost = await calculate_call_billing(test_user.workspace_id, 60_000)
+    call = await create_billable_call(60_000)
+    cost = await price_running_total(CallUsage(call.workspace_id, call.id, 60_000))
     assert cost == 0
 
 
-async def test_plan_billing_partial_overage(create_subscription, test_user):
-    await create_subscription(cycle_bundle_seconds_used=59_000)
-
-    # New call: 1,500s → 1,000s free + 500s billed at 1,200 kopecks/min.
-    cost = await calculate_call_billing(test_user.workspace_id, 1_500)
-    # billable = 1500 - 1000 = 500s; cost = 500 * 1200 // 60 = 10_000 kopecks (= 100 RUB).
-    assert cost == 10_000
-
-
-async def test_plan_billing_full_overage(create_subscription, test_user):
-    await create_subscription(cycle_bundle_seconds_used=60_000)
+async def test_plan_billing_full_overage(create_subscription, create_billable_call):
+    await create_subscription(cycle_bundle_seconds_used=60_000, credit_balance=100_000)
 
     # New call: 120s, all billed at 1,200 kopecks/min.
-    cost = await calculate_call_billing(test_user.workspace_id, 120)
+    call = await create_billable_call(120)
+    cost = await price_running_total(CallUsage(call.workspace_id, call.id, 120))
     # billable = 120s; cost = 120 * 1200 // 60 = 2400 kopecks (= 24 RUB).
     assert cost == 2400
 
 
-async def test_plan_billing_period_scoping(create_subscription, create_call, test_user):
+async def test_plan_billing_period_scoping(create_subscription, create_call, create_billable_call):
     now = utcnow()
     # A fresh period starts with the counter at zero, whatever calls exist in the table.
     await create_subscription(
@@ -344,11 +351,12 @@ async def test_plan_billing_period_scoping(create_subscription, create_call, tes
     )
     await create_call(duration=59_000, created_at=now - timedelta(days=2))
 
-    cost = await calculate_call_billing(test_user.workspace_id, 300)
+    call = await create_billable_call(300)
+    cost = await price_running_total(CallUsage(call.workspace_id, call.id, 300))
     assert cost == 0
 
 
-async def test_plan_billing_different_rate(create_billing_plan, create_subscription, test_user):
+async def test_plan_billing_different_rate(create_billing_plan, create_subscription, create_billable_call):
     now = utcnow()
     oasis_plan = await create_billing_plan(
         name="Oasis",
@@ -368,14 +376,19 @@ async def test_plan_billing_different_rate(create_billing_plan, create_subscript
         current_period_start=now - timedelta(days=1),
         current_period_end=now + timedelta(days=29),
         cycle_bundle_seconds_used=6_000,  # all included (100 min) already settled
+        credit_balance=100_000,
     )
 
     # New call: 60s at 800 kopecks/min → 60 * 800 // 60 = 800 kopecks (= 8 RUB).
-    cost = await calculate_call_billing(test_user.workspace_id, 60)
+    call = await create_billable_call(60)
+    cost = await price_running_total(CallUsage(call.workspace_id, call.id, 60))
     assert cost == 800
 
 
-async def test_plan_billing_past_due_keeps_its_bundle_during_promised_service(create_subscription, test_user):
+async def test_plan_billing_past_due_keeps_its_bundle_during_promised_service(
+    create_subscription,
+    create_billable_call,
+):
     now = utcnow()
     await create_subscription(
         status=SubscriptionStatusEnum.PAST_DUE,
@@ -384,37 +397,23 @@ async def test_plan_billing_past_due_keeps_its_bundle_during_promised_service(cr
         credit_balance=100_000,
     )
 
-    cost = await calculate_call_billing(test_user.workspace_id, 300)
+    call = await create_billable_call(300)
+    cost = await price_running_total(CallUsage(call.workspace_id, call.id, 300))
 
     assert cost == 0
 
 
-async def test_the_running_total_prices_a_cancelled_subscription_the_way_settlement_will(
+async def test_running_total_keeps_captured_bundle_after_cancellation(
+    db_session,
     create_subscription,
-    test_user,
+    create_billable_call,
 ):
-    now = utcnow()
-    await create_subscription(
-        status=SubscriptionStatusEnum.CANCELLED,
-        current_period_start=now - timedelta(days=31),
-        current_period_end=now - timedelta(days=1),
-        cancelled_at=now - timedelta(days=1),
-    )
+    subscription = await create_subscription()
+    call = await create_billable_call(60)
+    transition(subscription, SubscriptionStatusEnum.CANCELLED, "cancelled after capture")
+    await db_session.commit()
 
-    cost = await calculate_call_billing(test_user.workspace_id, 60)
-    assert cost > 0
-
-
-async def test_the_running_total_prices_a_long_expired_subscription_too(create_subscription, test_user):
-    now = utcnow()
-    await create_subscription(
-        status=SubscriptionStatusEnum.CANCELLED,
-        current_period_start=now - timedelta(days=60),
-        current_period_end=now - timedelta(days=30),
-    )
-
-    cost = await calculate_call_billing(test_user.workspace_id, 60)
-    assert cost > 0
+    assert await price_running_total(CallUsage(call.workspace_id, call.id, 60)) == 0
 
 
 @pytest.mark.parametrize(
@@ -541,7 +540,7 @@ async def test_no_cap_admits_regardless_of_spend(create_subscription, db_session
     assert (await resolve_entitlement(sub)).admits is True
 
 
-async def test_spend_cap_does_not_alter_billing(create_subscription, create_call, test_user, test_billing_plan):
+async def test_spend_cap_does_not_alter_billing(create_subscription, create_billable_call):
     now = utcnow()
     await create_subscription(
         current_period_start=now - timedelta(days=1),
@@ -549,7 +548,8 @@ async def test_spend_cap_does_not_alter_billing(create_subscription, create_call
         spend_cap=1,  # already exceeded by any spend
         cycle_debit_minor=1_000_000,
     )
-    cost = await calculate_call_billing(test_user.workspace_id, 60)  # well within included minutes
+    call = await create_billable_call(60)
+    cost = await price_running_total(CallUsage(call.workspace_id, call.id, 60))
 
     assert cost == 0  # bundle discount preserved; the cap did not force full-rate billing
 
@@ -730,3 +730,182 @@ async def test_a_short_wallet_reports_what_was_taken_not_what_was_asked(committe
         )
     )
     assert replay == billed
+    assert await settle_call_usage(CallUsage(committed_billing_world.workspace_id, call_id, 0)) == billed
+
+
+async def test_duplicate_settlement_returns_the_committed_winner(committed_billing_world, monkeypatch):
+    world = committed_billing_world
+    async with db_context() as db:
+        await db.execute(
+            update(Subscription)
+            .where(Subscription.id == world.subscription_id)
+            .values(cycle_bundle_seconds_used=59_940)
+        )
+        await db.commit()
+    call_id = await world.add_completed_call(duration=60)
+    arrived = 0
+    both_ready = asyncio.Event()
+
+    async def contend(db, workspace_id):
+        nonlocal arrived
+        arrived += 1
+        if arrived == 2:
+            both_ready.set()
+        await asyncio.wait_for(both_ready.wait(), timeout=5)
+        return await lock_workspace_subscription(db, workspace_id)
+
+    monkeypatch.setattr("src.services.billing.lock_workspace_subscription", contend)
+    usage = CallUsage(world.workspace_id, call_id, 60)
+    amounts = await asyncio.wait_for(asyncio.gather(settle_call_usage(usage), settle_call_usage(usage)), timeout=10)
+
+    charges = [e for e in await world.cost_events() if e.category == CostCategoryEnum.CUSTOMER_CALL_CHARGE.value]
+    assert len(charges) == 1
+    assert amounts == [charges[0].amount_minor, charges[0].amount_minor] == [0, 0]
+    assert (await world.subscription()).cycle_bundle_seconds_used == 60_000
+
+
+@pytest.mark.parametrize("currency", [CurrencyEnum.RUB, CurrencyEnum.BYN, CurrencyEnum.KZT])
+async def test_late_call_uses_original_cycle_without_consuming_new_allowance_or_cap(
+    db_session,
+    create_subscription,
+    create_billing_plan,
+    create_call,
+    test_user,
+    currency,
+):
+    start = datetime(2027, 8, 1, tzinfo=UTC)
+    called_at = datetime(2027, 8, 31, 23, 59, tzinfo=UTC)
+    retry_at = datetime(2027, 9, 1, 0, 1, tzinfo=UTC)
+    with time_machine.travel(called_at, tick=False):
+        plan = await create_billing_plan(currency=currency, included_minutes=1_000, price_per_extra_minute=1_200)
+        sub = await create_subscription(
+            plan=plan,
+            billing_interval=BillingIntervalEnum.YEARLY,
+            billing_anchor_day=1,
+            usage_anchor_day=1,
+            current_period_start=start,
+            current_period_end=datetime(2028, 8, 1, tzinfo=UTC),
+            cycle_bundle_seconds_used=60_000,
+            cycle_debit_minor=9_000,
+            credit_balance=100_000,
+        )
+        call = await create_call(started_at=called_at, ended_at=called_at + timedelta(seconds=60), duration=60)
+        await capture_call_billing(db_session, call, called_at)
+        await db_session.commit()
+
+    with time_machine.travel(retry_at, tick=False):
+        await apply_balance_delta(db_session, sub, -5_000, BalanceReasonEnum.PHONE_RENTAL, None)
+        await db_session.commit()
+        billed = await settle_call_usage(CallUsage(test_user.workspace_id, call.id, 60))
+        await db_session.refresh(sub)
+
+    old_cycle = (
+        await db_session.execute(
+            select(SubscriptionUsageCycle).where(
+                SubscriptionUsageCycle.subscription_id == sub.id,
+                SubscriptionUsageCycle.starts_at == start,
+            )
+        )
+    ).scalar_one()
+    charge = (
+        await db_session.execute(
+            select(CostEvent).where(
+                CostEvent.call_id == call.id, CostEvent.category == CostCategoryEnum.CUSTOMER_CALL_CHARGE.value
+            )
+        )
+    ).scalar_one()
+    assert billed == 1_200
+    assert old_cycle.bundle_seconds_used == 60_000
+    assert old_cycle.debit_minor == 10_200
+    assert sub.credit_balance == 93_800
+    assert sub.cycle_bundle_seconds_used == 0
+    assert sub.cycle_debit_minor == 5_000
+    assert charge.currency == currency
+    entry = (
+        await db_session.execute(
+            select(BalanceEntry).where(
+                BalanceEntry.subscription_id == sub.id,
+                BalanceEntry.reason == BalanceReasonEnum.CALL_CHARGE,
+            )
+        )
+    ).scalar_one()
+    assert entry.currency == currency
+
+
+async def test_a_call_keeps_its_original_rate_and_shared_allowance_through_plan_change(
+    db_session,
+    create_subscription,
+    create_billing_plan,
+    create_call,
+    test_user,
+):
+    old_plan = await create_billing_plan(included_minutes=1_000, price_per_extra_minute=1_200)
+    new_plan = await create_billing_plan(included_minutes=2_000, price_per_extra_minute=600)
+    sub = await create_subscription(plan=old_plan, credit_balance=100_000, cycle_bundle_seconds_used=59_940)
+    first = await create_call(started_at=utcnow(), duration=120)
+    await capture_call_billing(db_session, first, first.started_at)
+    await rebase_bundle_usage(db_session, sub, 89_940)
+    sub.plan_id = new_plan.id
+    await db_session.flush()
+    second = await create_call(started_at=utcnow(), duration=120)
+    await capture_call_billing(db_session, second, second.started_at)
+    await db_session.commit()
+
+    quoted = await price_running_total(CallUsage(test_user.workspace_id, first.id, 120))
+    first_bill = await settle_call_usage(CallUsage(test_user.workspace_id, first.id, 120))
+    second_bill = await settle_call_usage(CallUsage(test_user.workspace_id, second.id, 120))
+    await db_session.refresh(sub)
+
+    assert first.billing_included_seconds == 60_000
+    assert second.billing_included_seconds == 90_000
+    assert first_bill == 1_200
+    assert quoted == first_bill
+    assert second_bill == 0
+    assert sub.cycle_bundle_seconds_used == 90_120
+
+
+async def test_unknown_legacy_terms_are_visible_and_never_spend_todays_bundle(
+    db_session,
+    create_subscription,
+    create_call,
+    test_user,
+):
+    sub = await create_subscription(credit_balance=100_000, cycle_bundle_seconds_used=10_000)
+    call = await create_call(started_at=utcnow() - timedelta(days=40), duration=600)
+    await db_session.commit()
+
+    assert await settle_call_usage(CallUsage(test_user.workspace_id, call.id, 600)) == 0
+    await db_session.refresh(sub)
+    event = (
+        await db_session.execute(
+            select(CostEvent).where(
+                CostEvent.call_id == call.id, CostEvent.category == CostCategoryEnum.CUSTOMER_CALL_CHARGE.value
+            )
+        )
+    ).scalar_one()
+    assert event.detail["waiver_reason"] == "missing_billing_terms"
+    assert sub.credit_balance == 100_000
+    assert sub.cycle_bundle_seconds_used == 10_000
+
+
+async def test_checkpoint_reconciles_direct_cycle_writes_without_counting_rebase_as_consumption(
+    db_session,
+    create_subscription,
+):
+    sub = await create_subscription(cycle_bundle_seconds_used=10_000, cycle_debit_minor=1_000)
+    await rebase_bundle_usage(db_session, sub, 40_000)
+    await db_session.commit()
+    await db_session.execute(
+        update(Subscription)
+        .where(Subscription.id == sub.id)
+        .values(cycle_bundle_seconds_used=40_060, cycle_debit_minor=2_200)
+    )
+    await db_session.commit()
+    await db_session.refresh(sub)
+
+    cycle = await checkpoint_usage_cycle(db_session, sub)
+    await db_session.commit()
+
+    assert cycle.bundle_seconds_used == 10_060
+    assert cycle.bundle_adjustment_seconds == 30_000
+    assert cycle.debit_minor == 2_200

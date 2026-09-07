@@ -11,7 +11,7 @@
 		Megaphone,
 		ShieldCheck,
 		Users
-	} from 'lucide-svelte';
+	} from '@lucide/svelte';
 
 	import { PLATFORM_FAQ_KEYS, faqItems, faqEntryMessages } from '$lib/i18n/lookups-website';
 	import { buildFaqJsonLd } from '$lib/seo';

@@ -49,13 +49,14 @@ async def web_call_websocket(websocket: WebSocket, assistant_id: UUID = Query(..
     try:
         async with db_context() as db:
             config = await CallService(db).load_assistant_config(assistant_id, auth.workspace.workspace_id)
+            if config:
+                allowed, billing_reason = await can_workspace_make_calls(db, auth.workspace.workspace_id)
 
         if not config:
             await websocket.send_json({"type": "error", "message": "Ассистент не найден"})
             await reject_websocket(websocket, WebSocketCloseEnum.NOT_FOUND)
             return
 
-        allowed, billing_reason = await can_workspace_make_calls(auth.workspace.workspace_id)
         if not allowed:
             logger.info(f"Playground blocked for workspace {auth.workspace.workspace_id}: {billing_reason}")
             await websocket.send_json(
@@ -77,10 +78,17 @@ async def web_call_websocket(websocket: WebSocket, assistant_id: UUID = Query(..
 
     except WebSocketDisconnect:
         logger.info("Web call WebSocket disconnected")
-    except Exception as e:
+    except Exception:
         logger.exception("Error in web call WebSocket")
         with suppress(Exception):
-            await websocket.send_json({"type": "error", "message": str(e)})
+            await websocket.send_json(
+                {
+                    "type": "error",
+                    "message": "Звонок прерван из-за технической ошибки. Попробуйте ещё раз",
+                }
+            )
+        with suppress(Exception):
+            await reject_websocket(websocket, WebSocketCloseEnum.INTERNAL_ERROR)
     finally:
         release_workspace(workspace_token)
         with suppress(Exception):

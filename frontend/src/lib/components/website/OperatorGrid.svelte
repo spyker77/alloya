@@ -1,7 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
 
-	import { Ellipsis } from 'lucide-svelte';
+	import { Ellipsis } from '@lucide/svelte';
 	import TileCard from './TileCard.svelte';
 	import type { ForwardingOperator } from '$lib/data/forwarding-operators';
 

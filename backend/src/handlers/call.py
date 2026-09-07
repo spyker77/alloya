@@ -106,7 +106,13 @@ from src.schemas.live_events import (
     LiveTranscriptUpdateEvent,
     LiveWhisperSentEvent,
 )
-from src.services.billing import SETTLEMENT_FAILED_KEY, CallUsage, price_running_total, settle_call_usage
+from src.services.billing import (
+    SETTLEMENT_FAILED_KEY,
+    CallUsage,
+    capture_call_billing,
+    price_running_total,
+    settle_call_usage,
+)
 from src.services.call_session import HEARTBEAT_INTERVAL_SECONDS, HEARTBEAT_RETRY_SECONDS, CallSessionService
 from src.services.conversion import emit_attributed_conversion
 from src.services.cost_tracking import CostService
@@ -235,6 +241,10 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.tasks.session_heartbeat = asyncio.create_task(self._session_heartbeat_loop())
 
         try:
+            event = self.telephony.parse_event(await self.websocket.receive_text())
+            if not isinstance(event, TelephonyStreamStarted):
+                raise ValueError("Media stream must begin with its start frame")
+            await self._handle_start_event(event)
             ws_url, ws_headers = self.realtime.connection_params(CONFIG.REALTIME_MODEL)
             self.provider_ws = await connect_realtime_ws(ws_url, ws_headers)
             provider_pump = asyncio.create_task(self.receive_from_provider())
@@ -458,13 +468,17 @@ class CallWebSocketHandler(ControlPlaneMixin):
         await self._mirror_pcm(event.audio_payload, AudioSourceEnum.CALLER)
 
     async def _handle_start_event(self, event: TelephonyStreamStarted) -> None:
+        if self.state.call_start_time is not None:
+            return
         self.state.call_start_time = utcnow()
         logger.info(f"Telephony stream started for call {self.call_id}: stream_id={event.stream_id}")
-        await self._cp_negotiate_caller_voice_source(event.voice_events, event.echo_free_input)
-
         self.call.status = CallStatusEnum.PROCESSING
         self.call.started_at = self.state.call_start_time
+        async with db_context() as db:
+            await capture_call_billing(db, self.call, self.state.call_start_time)
+            await db.commit()
         await persist_call_record(self.call)
+        await self._cp_negotiate_caller_voice_source(event.voice_events, event.echo_free_input)
         await kick_webhook_dispatch()
 
         try:
@@ -729,7 +743,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             self.state.last_running_cost_monotonic = now_mono
             try:
                 elapsed = (utcnow() - self.state.call_start_time).total_seconds() if self.state.call_start_time else 0
-                running_cost = await price_running_total(self.call.workspace_id, int(elapsed))
+                running_cost = await price_running_total(self._usage(int(elapsed)))
                 await publish_workspace_event(
                     self.call.workspace_id,
                     LiveCallStatusUpdateEvent(

@@ -80,11 +80,62 @@ which only resolves inside compose. One-liner: `export DATABASE_URL="$(grep -h '
 | `probe_mcp_team` | MCP tools reaching a team assistant end to end. | **blocked**: same |
 | `bench_frame_processing` | The 20 ms audio-frame CPU budget. | free |
 | `bench_voice_amplua` | `VOICE_AMPLUA_COMPATIBILITY` vs the live provider — catches voice-enum rot. | real SpeechKit |
-| `sim_unit_economics` | RUB unit economics + the import-time no-FX invariant. | free |
+| `sim_unit_economics` | Offline cost coverage, utilization/answer-rate sensitivity, partner-adjusted contribution and annual cash versus service recognition; explicit BYN/KZT scenarios. | free |
 
 `provider_facts` is not a harness — it is the writer behind [`PROVIDER_FACTS.md`](PROVIDER_FACTS.md), where the
 `check_realtime_conformance gaps` probes record what Yandex actually did and when. Read that file before asserting
 provider behaviour anywhere.
+
+## Unit economics: scenario evidence, not an investor margin claim
+
+`sim_unit_economics` is offline: it makes no calls, queries no customer data and changes no prices.
+It reuses the model registry, carrier estimator and catalog. Official Yandex/Exolve prices were checked on
+2026-09-06; the output names the sources and separates tariff estimates from contract-dependent assumptions.
+The VM budget is historical, not a fresh supplier quote. Rates must be rechecked before commercial use.
+
+```bash
+make manual M=sim_unit_economics ARGS="--partner-pct 20 --partner-bonus-pct 10 --interval yearly --sensitivity"
+make manual M=sim_unit_economics ARGS="--inbound --absorption 50"
+make manual M=sim_unit_economics ARGS="--inbound --inbound-rub-per-minute 0.5 --partner-pct 30"
+```
+
+An omitted standard-DID inbound rate is **unknown**, not zero. The simulator suppresses full contribution
+and break-even results on that path; a supplied zero is an explicit hypothesis, not a claim that inbound is free.
+Answer-rate sensitivity includes unanswered initiation fees and an all-unanswered budget. Transfers include
+both carrier legs. Native search and managed compensation are separate costs. Token/cadence/cache/KB assumptions
+are not calibrated production distributions; sensitivity outputs are not statistical confidence intervals.
+
+Annual reports distinguish cash collection, monthly service revenue, remaining prepaid service and the
+full twelve-month delivery cost. Partner and acquiring costs are allocated across those months for comparison;
+the actual partner payout still follows cash-based agreement terms. Wallet topups are assumed to cover usage
+and rental in the same month, without carryover or payout lag. The initial 90-day bonus is approximated as
+three months in this offline model. Number-rental revenue and supplier cost are explicit independent inputs.
+Setup, fiscalization, taxes, refunds, idle number inventory, support and acquisition costs remain outside the
+reported contribution: none can be silently read as zero in an investment model.
+
+BYN/KZT scenarios require `--regional-plan MONTHLY YEARLY MINUTES OVERAGE`, `--rub-to-currency`,
+`--outbound-rub-per-minute`, `--marking-rub-per-attempt`, `--payment-fee-pct`, `--number-cost-rub` and
+`--number-revenue`. Tariff amounts are in the named local currency; provider inputs are RUB-equivalent.
+This models a shared RUB-billed Yandex account converted into the local reporting currency, **not** Yandex's
+local contract prices. Enter local carrier/payment costs from that deployment's actual contract, including
+`--marking-rub-per-attempt`, `--payment-fee-pct`, `--number-cost-rub` and `--number-revenue`.
+bePaid/TipTopPay availability does not establish their fees or that the RU carrier tariff applies there.
+
+Production telemetry has the same boundary: `CostService.vendor_spend_by_category` returns one `VendorSpend`
+per category/currency, with estimated, unknown and unclassified-event counts. Rental groups have
+`amount_minor=None` and retain their signed recorded total separately as `proxy_amount_minor`: wallet-driven
+billing cadence is not a supplier invoice, and a zero net proxy does not establish free rental.
+A zero-amount row with
+`cost_known=false` is an unpriced verdict, never `reconciled_zero=true`; it keeps unknown inbound calls from
+starving the sweep while preserving the coverage gap. The legacy `reconciled_zero` flag denotes only the
+estimator's zero verdict, **not reconciliation to an invoice**. Pre-change rows remain unclassified, not upgraded
+to audited actuals. Carrier/FX pricing changes do not retroactively rewrite existing estimates.
+
+The marking estimate covers original initiated outbound calls with a recorded SID, including unanswered calls.
+Carrier acceptance followed by failed SID persistence, failed transfer attempts, MAV and other optional charges
+need provider-invoice reconciliation; neither the telemetry nor this simulator claims complete spend coverage.
+Before a pricing pivot: reconcile one invoice per rail/direction, measure cohort usage/retention and support,
+then compare monthly/annual and direct/partner contribution without changing the accessible flat offer by guesswork.
 
 ## Presets worth keeping
 

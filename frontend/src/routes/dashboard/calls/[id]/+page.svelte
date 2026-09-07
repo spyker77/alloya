@@ -77,7 +77,7 @@
 		Clock,
 		MessageSquare,
 		Headphones
-	} from 'lucide-svelte';
+	} from '@lucide/svelte';
 	import { AudioListenStore } from '$lib/stores/audio-listen.svelte';
 
 	let call: Call | null = $state(null);

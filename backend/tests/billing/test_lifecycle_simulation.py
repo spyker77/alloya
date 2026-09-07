@@ -11,6 +11,7 @@ from sqlalchemy.orm import joinedload
 
 from src.enums.billing import (
     BillingIntervalEnum,
+    EntitlementHoldReasonEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
@@ -347,6 +348,8 @@ async def test_the_invariant_catches_a_customer_promised_time_but_refused_servic
         credit_balance=0,
         current_period_end=utcnow() - timedelta(days=3),
         next_retry_at=utcnow() + timedelta(days=11),
+        entitlement_hold_until=utcnow() + timedelta(days=11),
+        entitlement_hold_reason=EntitlementHoldReasonEnum.INVOICE_TERM,
         cycle_bundle_seconds_used=10**9,
     )
     await db_session.commit()
@@ -366,6 +369,8 @@ async def test_a_cycle_rolled_inside_a_promised_dunning_window_is_not_a_refill_v
         status=SubscriptionStatusEnum.PAST_DUE,
         current_period_end=period_end,
         next_retry_at=utcnow() + timedelta(days=6),
+        entitlement_hold_until=utcnow() + timedelta(days=6),
+        entitlement_hold_reason=EntitlementHoldReasonEnum.CARD_RETRY,
         usage_cycle_start=period_end,
     )
     await db_session.commit()

@@ -1,5 +1,5 @@
 import { CallStatus, CampaignStatus, KnowledgeDocumentStatus, PaymentStatus, SubscriptionStatus } from '$lib/constants';
-import { Circle, CircleCheck, CircleDashed, CircleX, TriangleAlert } from 'lucide-svelte';
+import { Circle, CircleCheck, CircleDashed, CircleX, TriangleAlert } from '@lucide/svelte';
 import type { IconComponent } from '$lib/types';
 import * as m from '$lib/i18n/messages-dashboard';
 import {

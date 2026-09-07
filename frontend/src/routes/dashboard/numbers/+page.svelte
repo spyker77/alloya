@@ -8,7 +8,7 @@
 	import { PageHeader } from '$lib/components/ui/page-header';
 	import { Button } from '$lib/components/ui/button';
 	import { PhoneNumbers } from '$lib/components/phone-numbers';
-	import { Plus } from 'lucide-svelte';
+	import { Plus } from '@lucide/svelte';
 
 	let { data } = $props();
 

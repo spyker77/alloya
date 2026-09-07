@@ -7,9 +7,10 @@ TABLE_START = "<!-- probe-verdicts:start -->"
 TABLE_END = "<!-- probe-verdicts:end -->"
 
 HEADER = (
-    "# Measured Yandex realtime behaviour\n\n"
-    "Every row was produced by a probe in `check_realtime_conformance.py` and written here by that probe.\n"
-    'Re-derive any row with `make manual M=check_realtime_conformance ARGS="gaps <probe>"`.\n\n'
+    "# Provider evidence: live probes and primary contracts\n\n"
+    "Rows prefixed `contract-` are dated checks of linked primary documentation, not live observations.\n"
+    "Other rows were produced by `check_realtime_conformance.py`; re-derive them with\n"
+    '`make manual M=check_realtime_conformance ARGS="gaps <probe>"`.\n\n'
     "**A row is evidence, not doctrine.** It records what the provider did on the date shown. Yandex ships\n"
     "changes we are not told about, so an answer older than a couple of months is a hypothesis again — re-run\n"
     "the probe before building on it. Never state provider behaviour in a comment or doc without a row here to\n"

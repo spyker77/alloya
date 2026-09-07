@@ -7,7 +7,7 @@
 	import { Label } from '$lib/components/ui/label';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { Avatar } from '$lib/components/ui/avatar';
-	import { Check, UsersRound } from 'lucide-svelte';
+	import { Check, UsersRound } from '@lucide/svelte';
 	import type { AssistantResponse } from '$lib/api/generated';
 
 	interface Props {

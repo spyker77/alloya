@@ -6,6 +6,18 @@ export function minorToMajor(amount: number): number {
 	return amount / 100;
 }
 
+export function currencySymbol(currency: string): string {
+	return (
+		new Intl.NumberFormat(getLocale(), {
+			style: 'currency',
+			currency,
+			currencyDisplay: 'narrowSymbol'
+		})
+			.formatToParts(0)
+			.find((part) => part.type === 'currency')?.value ?? currency
+	);
+}
+
 export function formatCostMajor(
 	amount: number | null | undefined,
 	currency: string = 'RUB',
@@ -26,6 +38,24 @@ export function formatCostMinor(
 ): string {
 	const major = minorAmount === null || minorAmount === undefined ? undefined : minorToMajor(minorAmount);
 	return formatCostMajor(major, currency, fractionDigits);
+}
+
+export function formatPriceMajor(amount: number | null | undefined, currency: string = 'RUB'): string {
+	const value = amount ?? 0;
+	return formatCostMajor(value, currency, Number.isInteger(value) ? 0 : 2);
+}
+
+export function formatPriceMinor(minorAmount: number | null | undefined, currency: string = 'RUB'): string {
+	const major = minorAmount === null || minorAmount === undefined ? undefined : minorToMajor(minorAmount);
+	return formatPriceMajor(major, currency);
+}
+
+export function monthlyEquivalentMajor(yearlyMajor: number): number {
+	return yearlyMajor / 12;
+}
+
+export function monthlyEquivalentMinor(yearlyMinor: number): number {
+	return yearlyMinor / 12;
 }
 
 export function formatNumber(value: number | null | undefined, fractionDigits?: number): string {
@@ -63,17 +93,22 @@ export function parseUTCDate(dateString: string): Date {
 	return new Date(dateString);
 }
 
-export type DateFormatStyle = 'short' | 'medium' | 'long' | 'full' | 'precise';
+export type DateFormatStyle = 'date' | 'short' | 'medium' | 'long' | 'full' | 'precise';
 
 const DATE_FORMAT_OPTIONS: Record<DateFormatStyle, Intl.DateTimeFormatOptions> = {
+	date: {
+		month: 'long',
+		day: 'numeric',
+		year: 'numeric'
+	},
 	short: {
-		month: 'short',
+		month: 'long',
 		day: 'numeric',
 		hour: '2-digit',
 		minute: '2-digit'
 	},
 	medium: {
-		month: 'short',
+		month: 'long',
 		day: 'numeric',
 		year: 'numeric',
 		hour: '2-digit',
@@ -81,7 +116,7 @@ const DATE_FORMAT_OPTIONS: Record<DateFormatStyle, Intl.DateTimeFormatOptions> =
 	},
 	long: {
 		weekday: 'short',
-		month: 'short',
+		month: 'long',
 		day: 'numeric',
 		year: 'numeric',
 		hour: '2-digit',
@@ -98,7 +133,7 @@ const DATE_FORMAT_OPTIONS: Record<DateFormatStyle, Intl.DateTimeFormatOptions> =
 		second: '2-digit'
 	},
 	precise: {
-		month: 'short',
+		month: 'long',
 		day: 'numeric',
 		year: 'numeric',
 		hour: '2-digit',
@@ -108,9 +143,20 @@ const DATE_FORMAT_OPTIONS: Record<DateFormatStyle, Intl.DateTimeFormatOptions> =
 	}
 };
 
+export function withoutYearSuffix(value: string): string {
+	return value.replace(/\s?г\.$/, '');
+}
+
 export function formatDate(dateString: string, style: DateFormatStyle = 'medium'): string {
-	const options = DATE_FORMAT_OPTIONS[style];
-	return parseUTCDate(dateString).toLocaleDateString(getLocale(), options);
+	const { hour, minute, second, fractionalSecondDigits, ...dateOptions } = DATE_FORMAT_OPTIONS[style];
+	const date = parseUTCDate(dateString);
+	const day = withoutYearSuffix(date.toLocaleDateString(getLocale(), dateOptions));
+	if (hour === undefined) return day;
+	return `${day}, ${date.toLocaleTimeString(getLocale(), { hour, minute, second, fractionalSecondDigits })}`;
+}
+
+export function formatTime(dateString: string): string {
+	return parseUTCDate(dateString).toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit' });
 }
 
 export function formatDateISO(date: Date | string): string {
@@ -127,11 +173,13 @@ export function todayLocalISO(daysAgo = 0): string {
 }
 
 export function formatDateShort(dateString: string, includeYear = false): string {
-	return parseUTCDate(dateString).toLocaleDateString(getLocale(), {
-		day: 'numeric',
-		month: 'short',
-		...(includeYear && { year: 'numeric' })
-	});
+	return withoutYearSuffix(
+		parseUTCDate(dateString).toLocaleDateString(getLocale(), {
+			day: 'numeric',
+			month: 'long',
+			...(includeYear && { year: 'numeric' })
+		})
+	);
 }
 
 export function formatChartLabel(dateString: string, granularity: ChartGranularity, totalBars = 0): string {

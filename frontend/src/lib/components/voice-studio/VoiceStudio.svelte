@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	import { Pencil, Play } from 'lucide-svelte';
+	import { Pencil, Play } from '@lucide/svelte';
 	import { VoiceOrb } from '$lib/components/ui/voice-orb';
 	import { Equalizer } from '$lib/components/ui/equalizer';
 	import { Spinner } from '$lib/components/ui/spinner';

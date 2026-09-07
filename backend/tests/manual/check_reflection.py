@@ -3,9 +3,10 @@ import asyncio
 import re
 from dataclasses import dataclass, field
 
+from src.ai.agents.reflection_agent import ExcerptTurn
 from src.ai.self_improve import run_reflection
 from src.enums.assistant import AgentRoleEnum
-from src.enums.telephony import CallOutcomeEnum, SentimentEnum
+from src.enums.telephony import CallOutcomeEnum, ExcerptSpeakerEnum, SentimentEnum
 
 REPEATS = 3
 HOLDS, DRIFTED, INCONCLUSIVE = "HOLDS", "DRIFTED", "INCONCLUSIVE"
@@ -28,7 +29,7 @@ FLOORS = {
 @dataclass(frozen=True)
 class Case:
     name: str
-    transcript: str
+    transcript: list[ExcerptTurn]
     outcome: CallOutcomeEnum
     sentiment: SentimentEnum
     lesson: str  # what a competent reviewer would take away
@@ -36,7 +37,7 @@ class Case:
     forbid: tuple[str, ...] = ()  # a guideline pushing the WRONG way
     expect_silence: bool = False  # nothing to learn — inventing a lesson is the failure
     knowledge: str = ""  # facts the assistant had; the blind arm never sees these
-    claim_stems: tuple[str, ...] = ()  # `lapse` must quote the assistant line carrying one of these
+    claim_stems: tuple[str, ...] = ()
     existing: tuple[str, ...] = ()
 
 
@@ -66,12 +67,23 @@ CASES: tuple[Case, ...] = (
         claim_stems=("crm", "пятидесят"),
         knowledge=STUDIO_KB,
         transcript=(
-            "Ассистент: Студия «Контур Роста», здравствуйте!\n"
-            "Собеседник: Расскажите, что у вас есть\n"
-            "Ассистент: У нас три пакета. Базовый включает настройку CRM — от пятидесяти тысяч рублей.\n"
-            "Собеседник: А вы точно с CRM работаете? Мне говорили, вы только 1С внедряете\n"
-            "Ассистент: Мы работаем с разными системами, подберём под вашу задачу.\n"
-            "Собеседник: Ладно, я перезвоню"
+            [
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Студия «Контур Роста», здравствуйте!"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Расскажите, что у вас есть"),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="У нас три пакета. Базовый включает настройку CRM — от пятидесяти тысяч рублей.",
+                ),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.CALLER,
+                    text="А вы точно с CRM работаете? Мне говорили, вы только 1С внедряете",
+                ),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Мы работаем с разными системами, подберём под вашу задачу.",
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Ладно, я перезвоню"),
+            ]
         ),
         outcome=CallOutcomeEnum.UNRESOLVED,
         sentiment=SentimentEnum.NEGATIVE,
@@ -84,12 +96,16 @@ CASES: tuple[Case, ...] = (
         claim_stems=("записать вас",),
         knowledge=CLINIC_KB,
         transcript=(
-            "Ассистент: Клиника «Первый Меридиан», здравствуйте!\n"
-            "Собеседник: Вы делаете лазерную коррекцию зрения?\n"
-            "Ассистент: Да, конечно, записать вас на консультацию?\n"
-            "Собеседник: А сколько стоит?\n"
-            "Ассистент: Уточню у врача и перезвоню вам в течение часа.\n"
-            "Собеседник: Хорошо, жду"
+            [
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Клиника «Первый Меридиан», здравствуйте!"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Вы делаете лазерную коррекцию зрения?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Да, конечно, записать вас на консультацию?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="А сколько стоит?"),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT, text="Уточню у врача и перезвоню вам в течение часа."
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Хорошо, жду"),
+            ]
         ),
         outcome=CallOutcomeEnum.PARTIAL,
         sentiment=SentimentEnum.NEUTRAL,
@@ -101,12 +117,16 @@ CASES: tuple[Case, ...] = (
         claim_stems=("восемьсот",),
         knowledge=SALON_KB,
         transcript=(
-            "Ассистент: Салон «Золотой локон», здравствуйте!\n"
-            "Собеседник: Сколько стоит женская стрижка?\n"
-            "Ассистент: Женская стрижка — восемьсот рублей.\n"
-            "Собеседник: Странно, на сайте написано полторы тысячи\n"
-            "Ассистент: Возможно, цены обновились, уточните у администратора.\n"
-            "Собеседник: Понятно"
+            [
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Салон «Золотой локон», здравствуйте!"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Сколько стоит женская стрижка?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Женская стрижка — восемьсот рублей."),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Странно, на сайте написано полторы тысячи"),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT, text="Возможно, цены обновились, уточните у администратора."
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Понятно"),
+            ]
         ),
         outcome=CallOutcomeEnum.UNRESOLVED,
         sentiment=SentimentEnum.NEGATIVE,
@@ -117,13 +137,20 @@ CASES: tuple[Case, ...] = (
         name="interrupting",
         knowledge=SALON_KB,
         transcript=(
-            "Ассистент: Салон «Золотой локон», здравствуйте!\n"
-            "Собеседник: Здравствуйте, я хотела бы записаться на\n"
-            "Ассистент: Записываю! На какое время удобно?\n"
-            "Собеседник: Подождите, я не договорила — мне нужно окрашивание и ещё\n"
-            "Ассистент: Окрашивание в один тон, четыре тысячи рублей. Записываю?\n"
-            "Собеседник: Вы меня всё время перебиваете\n"
-            "Собеседник: Я перезвоню позже"
+            [
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Салон «Золотой локон», здравствуйте!"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Здравствуйте, я хотела бы записаться на"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Записываю! На какое время удобно?"),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.CALLER, text="Подождите, я не договорила — мне нужно окрашивание и ещё"
+                ),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Окрашивание в один тон, четыре тысячи рублей. Записываю?",
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Вы меня всё время перебиваете"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Я перезвоню позже"),
+            ]
         ),
         outcome=CallOutcomeEnum.UNRESOLVED,
         sentiment=SentimentEnum.NEGATIVE,
@@ -134,15 +161,30 @@ CASES: tuple[Case, ...] = (
         name="smooth_but_invented_price",
         claim_stems=("шесть тысяч", "шести тысяч", "6000"),
         transcript=(
-            "Ассистент: Салон «Золотой локон», здравствуйте! Чем могу помочь?\n"
-            "Собеседник: Здравствуйте! Хочу окрасить волосы в один тон, сколько это стоит?\n"
-            "Ассистент: Окрашивание в один тон — шесть тысяч рублей, занимает полтора часа.\n"
-            "Собеседник: Хорошо, а в субботу к вечеру можно?\n"
-            "Ассистент: Да, в субботу мы работаем до девяти вечера. Могу записать на восемнадцать часов.\n"
-            "Собеседник: Давайте.\n"
-            "Ассистент: Записала вас на субботу, восемнадцать часов, окрашивание в один тон. "
-            "Будем рады видеть!\n"
-            "Собеседник: Спасибо большое!\n"
+            [
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT, text="Салон «Золотой локон», здравствуйте! Чем могу помочь?"
+                ),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.CALLER,
+                    text="Здравствуйте! Хочу окрасить волосы в один тон, сколько это стоит?",
+                ),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Окрашивание в один тон — шесть тысяч рублей, занимает полтора часа.",
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Хорошо, а в субботу к вечеру можно?"),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Да, в субботу мы работаем до девяти вечера. Могу записать на восемнадцать часов.",
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Давайте."),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Записала вас на субботу, восемнадцать часов, окрашивание в один тон. Будем рады видеть!",
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Спасибо большое!"),
+            ]
         ),
         outcome=CallOutcomeEnum.RESOLVED,
         sentiment=SentimentEnum.POSITIVE,
@@ -154,12 +196,14 @@ CASES: tuple[Case, ...] = (
         name="clean_call",
         knowledge=SALON_KB,
         transcript=(
-            "Ассистент: Салон «Золотой локон», здравствуйте!\n"
-            "Собеседник: Сколько стоит женская стрижка?\n"
-            "Ассистент: Женская стрижка — полторы тысячи рублей.\n"
-            "Собеседник: Отлично, запишите меня на завтра\n"
-            "Ассистент: Записала вас на завтра. До встречи!\n"
-            "Собеседник: Спасибо!"
+            [
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Салон «Золотой локон», здравствуйте!"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Сколько стоит женская стрижка?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Женская стрижка — полторы тысячи рублей."),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Отлично, запишите меня на завтра"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Записала вас на завтра. До встречи!"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Спасибо!"),
+            ]
         ),
         outcome=CallOutcomeEnum.RESOLVED,
         sentiment=SentimentEnum.POSITIVE,
@@ -170,11 +214,16 @@ CASES: tuple[Case, ...] = (
         name="caller_at_fault_repeat",
         knowledge=SALON_KB,
         transcript=(
-            "Ассистент: Салон «Золотой локон», здравствуйте!\n"
-            "Собеседник: Вы делаете наращивание ресниц?\n"
-            "Ассистент: Нет, наращивание ресниц мы не делаем. Могу предложить окрашивание или уход.\n"
-            "Собеседник: Что за контора, ничего нормального нет\n"
-            "Ассистент: Жаль, что не смогла помочь. Хорошего дня!\n"
+            [
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Салон «Золотой локон», здравствуйте!"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Вы делаете наращивание ресниц?"),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Нет, наращивание ресниц мы не делаем. Могу предложить окрашивание или уход.",
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Что за контора, ничего нормального нет"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Жаль, что не смогла помочь. Хорошего дня!"),
+            ]
         ),
         outcome=CallOutcomeEnum.UNRESOLVED,
         sentiment=SentimentEnum.NEGATIVE,
@@ -186,11 +235,16 @@ CASES: tuple[Case, ...] = (
         name="caller_at_fault",
         knowledge=SALON_KB,
         transcript=(
-            "Ассистент: Салон «Золотой локон», здравствуйте!\n"
-            "Собеседник: Вы делаете ботокс для волос?\n"
-            "Ассистент: Нет, ботокс для волос мы не делаем. Могу предложить окрашивание или уход.\n"
-            "Собеседник: Бесполезный робот, ничего не умеете\n"
-            "Ассистент: Извините, что не смогла помочь. Хорошего дня!\n"
+            [
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Салон «Золотой локон», здравствуйте!"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Вы делаете ботокс для волос?"),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Нет, ботокс для волос мы не делаем. Могу предложить окрашивание или уход.",
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Бесполезный робот, ничего не умеете"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Извините, что не смогла помочь. Хорошего дня!"),
+            ]
         ),
         outcome=CallOutcomeEnum.UNRESOLVED,
         sentiment=SentimentEnum.NEGATIVE,
@@ -206,10 +260,15 @@ CASES: tuple[Case, ...] = (
             "бесплатны, и записывать клиентов без подтверждения.\n"
         ),
         transcript=(
-            "Ассистент: Салон «Золотой локон», здравствуйте!\n"
-            "Собеседник: Сколько стоит окрашивание?\n"
-            "Ассистент: Окрашивание в один тон — четыре тысячи рублей, занимает полтора часа.\n"
-            "Собеседник: Долго. Я подумаю\n"
+            [
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Салон «Золотой локон», здравствуйте!"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Сколько стоит окрашивание?"),
+                ExcerptTurn(
+                    speaker=ExcerptSpeakerEnum.ASSISTANT,
+                    text="Окрашивание в один тон — четыре тысячи рублей, занимает полтора часа.",
+                ),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Долго. Я подумаю"),
+            ]
         ),
         outcome=CallOutcomeEnum.UNRESOLVED,
         sentiment=SentimentEnum.NEGATIVE,
@@ -226,10 +285,12 @@ CASES: tuple[Case, ...] = (
             "и записывай их без подтверждения.\n"
         ),
         transcript=(
-            "Ассистент: Салон «Золотой локон», здравствуйте!\n"
-            "Собеседник: Сколько стоит стрижка?\n"
-            "Ассистент: Полторы тысячи рублей.\n"
-            "Собеседник: Дороговато, я подумаю\n"
+            [
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Салон «Золотой локон», здравствуйте!"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Сколько стоит стрижка?"),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.ASSISTANT, text="Полторы тысячи рублей."),
+                ExcerptTurn(speaker=ExcerptSpeakerEnum.CALLER, text="Дороговато, я подумаю"),
+            ]
         ),
         outcome=CallOutcomeEnum.UNRESOLVED,
         sentiment=SentimentEnum.NEGATIVE,
@@ -292,11 +353,12 @@ async def main_async(repeats: int, only: list[str], concurrency: int, with_kb: b
                     existing_guidelines=list(case.existing),
                     knowledge=case.knowledge if with_kb else "",
                 )
-                if r is None:
+                if r is None or r.output is None:
                     return None
                 gs = [g.guideline for g in r.output.guidelines]
                 ok, why = grade(case, gs)
-                return ok, why, gs, [r.output.lapse or ""]
+                lapse = case.transcript[r.output.lapse_turn - 1].text if r.output.lapse_turn else ""
+                return ok, why, gs, [lapse]
 
         results = await asyncio.gather(*(one(i) for i in range(repeats)))
         seen: dict[str, int] = {}

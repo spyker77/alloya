@@ -4,7 +4,7 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
-	import { Phone } from 'lucide-svelte';
+	import { Phone } from '@lucide/svelte';
 	import * as m from '$lib/i18n/messages-dashboard';
 	import type { CallSignatureResponse } from '$lib/api/generated';
 	import { formatRuPhone, signaturePresentation } from './helpers';

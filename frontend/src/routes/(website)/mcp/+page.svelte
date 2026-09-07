@@ -16,7 +16,7 @@
 		Hash,
 		Terminal,
 		ArrowRight
-	} from 'lucide-svelte';
+	} from '@lucide/svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import PageHero from '$lib/components/website/PageHero.svelte';
 	import Section from '$lib/components/website/Section.svelte';

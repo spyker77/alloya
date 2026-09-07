@@ -20,7 +20,7 @@
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { Input } from '$lib/components/ui/input';
 	import { Alert } from '$lib/components/ui/alert';
-	import { ExternalLink, Plus, Unplug } from 'lucide-svelte';
+	import { ExternalLink, Plus, Unplug } from '@lucide/svelte';
 	import { getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';

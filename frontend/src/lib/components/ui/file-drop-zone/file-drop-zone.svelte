@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { cn } from '$lib/utils';
 	import { Spinner } from '$lib/components/ui/spinner';
-	import { Upload } from 'lucide-svelte';
+	import { Upload } from '@lucide/svelte';
 	import { validateFiles, type FileRejectionReason } from './file-drop-zone-helpers';
 
 	interface Props {

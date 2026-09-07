@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Checkbox } from 'bits-ui';
-	import { Check } from 'lucide-svelte';
+	import { Check } from '@lucide/svelte';
 	import { cn } from '$lib/utils';
 
 	interface Props {

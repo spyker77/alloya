@@ -4,9 +4,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.enums.billing import BalanceReasonEnum
-from src.infrastructure.db import lock_rows
 from src.models.balance_entry import BalanceEntry
 from src.models.billing import Subscription
+from src.models.usage_cycle import SubscriptionUsageCycle
+from src.services.call_billing import checkpoint_usage_cycle
+from src.services.financial_lock import lock_workspace_subscription
 from src.services.usage_cycle import roll_usage_cycle
 from src.utils.time_utils import utcnow
 
@@ -26,20 +28,58 @@ async def apply_balance_delta(
     reason: BalanceReasonEnum,
     detail: dict | None = None,
 ) -> int:
+    return await _apply_balance_delta(db, subscription, delta_minor, reason, detail, None)
+
+
+async def apply_call_charge(
+    db: AsyncSession,
+    subscription: Subscription,
+    amount_minor: int,
+    cycle: SubscriptionUsageCycle,
+    detail: dict,
+) -> int:
+    return await apply_cycle_balance_delta(
+        db,
+        subscription,
+        -amount_minor,
+        BalanceReasonEnum.CALL_CHARGE,
+        cycle,
+        detail,
+    )
+
+
+async def apply_cycle_balance_delta(
+    db: AsyncSession,
+    subscription: Subscription,
+    delta_minor: int,
+    reason: BalanceReasonEnum,
+    cycle: SubscriptionUsageCycle,
+    detail: dict,
+) -> int:
+    if cycle.subscription_id != subscription.id:
+        raise ValueError("balance_cycle_subscription_mismatch")
+    return await _apply_balance_delta(db, subscription, delta_minor, reason, detail, cycle)
+
+
+async def _apply_balance_delta(
+    db: AsyncSession,
+    subscription: Subscription,
+    delta_minor: int,
+    reason: BalanceReasonEnum,
+    detail: dict | None,
+    cycle: SubscriptionUsageCycle | None,
+) -> int:
     if delta_minor == 0:
         return 0
 
-    roll_usage_cycle(subscription, utcnow())
-    await db.flush()
-    balance, cycle_debit = (
-        await lock_rows(
-            db,
-            select(
-                Subscription.credit_balance,
-                Subscription.cycle_debit_minor,
-            ).where(Subscription.id == subscription.id),
-        )
-    ).one()
+    subscription = await lock_workspace_subscription(db, subscription.workspace_id)
+    if subscription is None:
+        raise RuntimeError("Cannot change a wallet without a subscription")
+    current_cycle = await checkpoint_usage_cycle(db, subscription)
+    if roll_usage_cycle(subscription, utcnow()):
+        current_cycle = await checkpoint_usage_cycle(db, subscription)
+    spending_cycle = cycle if cycle is not None else current_cycle
+    balance = subscription.credit_balance
 
     applied = delta_minor
     shortfall = 0
@@ -49,7 +89,10 @@ async def apply_balance_delta(
 
     subscription.credit_balance = balance + applied
     if reason in CAPPED_SPEND_REASONS:
-        subscription.cycle_debit_minor = cycle_debit - applied
+        detail = {**(detail or {}), "usage_cycle_start": spending_cycle.starts_at.isoformat()}
+        spending_cycle.debit_minor -= applied
+        if spending_cycle.starts_at == subscription.usage_cycle_start:
+            subscription.cycle_debit_minor = spending_cycle.debit_minor
     db.add(
         BalanceEntry(
             workspace_id=subscription.workspace_id,
@@ -57,6 +100,7 @@ async def apply_balance_delta(
             delta_minor=applied,
             balance_after=subscription.credit_balance,
             reason=reason,
+            currency=subscription.plan.currency,
             shortfall_minor=shortfall,
             detail=detail,
         )

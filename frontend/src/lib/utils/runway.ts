@@ -7,6 +7,7 @@ export interface RunwayInput {
 	trial: TrialSummaryResponse | null;
 	subscription: SubscriptionWithPlanResponse | null;
 	cycleSecondsUsed: number;
+	includedSecondsRemaining: number;
 	monthlyBurnMinor: number;
 }
 
@@ -21,7 +22,7 @@ export interface Runway {
 	balanceMinor: number;
 	overageRateMinor: number;
 	periodEnd: string | null;
-	bundleExhausted: boolean;
+	bundleAvailable: boolean;
 	balanceLow: boolean;
 	pastDue: boolean;
 	monthlyBurnMinor: number;
@@ -34,7 +35,7 @@ function remainingPercent(remaining: number, included: number): number {
 }
 
 export function deriveRunway(input: RunwayInput): Runway | null {
-	const { trial, subscription, cycleSecondsUsed, monthlyBurnMinor } = input;
+	const { trial, subscription, cycleSecondsUsed, includedSecondsRemaining, monthlyBurnMinor } = input;
 	const rentalAtRisk = monthlyBurnMinor > 0 && (subscription?.credit_balance ?? 0) < monthlyBurnMinor;
 
 	if (trial) {
@@ -49,7 +50,7 @@ export function deriveRunway(input: RunwayInput): Runway | null {
 			balanceMinor: subscription?.credit_balance ?? 0,
 			overageRateMinor: 0,
 			periodEnd: null,
-			bundleExhausted: trial.at_cap,
+			bundleAvailable: !trial.at_cap,
 			balanceLow: false,
 			pastDue: false,
 			monthlyBurnMinor,
@@ -64,10 +65,9 @@ export function deriveRunway(input: RunwayInput): Runway | null {
 
 	const plan = subscription.plan;
 	const includedMinutes = plan?.included_minutes ?? 0;
-	const includedSeconds = includedMinutes * 60;
-	const bundleExhausted = includedSeconds > 0 && cycleSecondsUsed >= includedSeconds;
+	const bundleAvailable = includedSecondsRemaining > 0;
 	const usedMinutes = Math.ceil(cycleSecondsUsed / 60);
-	const remainingMinutes = Math.max(0, includedMinutes - usedMinutes);
+	const remainingMinutes = Math.max(0, Math.floor(includedSecondsRemaining / 60));
 	const balanceMinor = subscription.credit_balance;
 
 	return {
@@ -81,8 +81,8 @@ export function deriveRunway(input: RunwayInput): Runway | null {
 		balanceMinor,
 		overageRateMinor: plan?.price_per_extra_minute ?? 0,
 		periodEnd: subscription.current_period_end,
-		bundleExhausted,
-		balanceLow: bundleExhausted && balanceMinor > 0 && balanceMinor < LOW_BALANCE_THRESHOLD_MINOR,
+		bundleAvailable,
+		balanceLow: !bundleAvailable && balanceMinor > 0 && balanceMinor < LOW_BALANCE_THRESHOLD_MINOR,
 		pastDue: subscription.status === SubscriptionStatus.PAST_DUE,
 		monthlyBurnMinor,
 		rentalAtRisk

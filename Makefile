@@ -78,8 +78,9 @@ backend-fix:  ## Ruff format + lint --fix
 	$(lint_cmd) --fix --no-cache
 
 backend-test:  ## Full backend test suite (compose stack)
-	trap 'rm -f $(test_log); $(dc) -p $(test_project) -f compose.test.yml down -v' EXIT INT TERM; \
-	HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -p $(test_project) -f compose.test.yml up --build --abort-on-container-exit --exit-code-from backend-test 2>&1 | tee $(test_log); \
+	trap 'status=$$?; if [ $$status -eq 0 ]; then rm -f $(test_log); $(dc) -p $(test_project) -f compose.test.yml down -v; else echo "Test stack $(test_project) and log $(test_log) preserved for diagnosis"; fi' EXIT; \
+	trap 'exit 130' INT; trap 'exit 143' TERM; \
+	HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -p $(test_project) -f compose.test.yml run --build --rm backend-test 2>&1 | tee $(test_log); \
 	if grep -q 'PYTEST_EXIT=0' $(test_log); then status=0; else \
 		status=1; grep -q 'PYTEST_EXIT=' $(test_log) || echo 'FAILED: pytest reported no verdict — the suite never ran'; fi; \
 	exit $$status
@@ -252,7 +253,7 @@ frontend-generate:  ## Generate openapi-ts SDK from frontend/openapi.json
 	cd frontend && npm run generate:api
 
 frontend-relock:  ## Regenerate package-lock.json inside a clean Node container
-	cd frontend && docker run --rm -v "$$PWD":/app -w /app node:24.14.1-alpine npm install --package-lock-only
+	cd frontend && docker run --rm -v "$$PWD":/app -w /app node:24.20.0-alpine npm install --package-lock-only
 
 frontend-dev:  ## Vite dev server
 	cd frontend && npm run dev
@@ -331,7 +332,7 @@ manual-measured:  ## Run a harness IN the stack and report its compensation rate
 seed:  ## Seed demo data into the running stack
 	$(dc) exec backend python -m scripts.seed
 
-record-refund:  ## Record a manual wire refund (legal/wire-refund-runbook.md) — ARGS="--provider-txn X --amount N"
+record-refund:  ## Record a completed bank refund — ARGS="--provider tochka_business --provider-txn X --refund-id R --amount N"
 	$(dc) exec backend python -m scripts.record_refund $(ARGS)
 
 openapi_export = cd backend && uv run python -m scripts.export_openapi

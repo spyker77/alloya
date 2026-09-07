@@ -8,10 +8,10 @@
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
 	import { Spinner } from '$lib/components/ui/spinner';
-	import { ArrowLeftRight, CreditCard, ExternalLink, Sparkles } from 'lucide-svelte';
-	import { formatCostMajor, formatCostMinor, formatDateShort, formatNumber, minorToMajor } from '$lib/utils';
-	import { BillingInterval, SubscriptionStatus } from '$lib/constants';
-	import { hasLapsed as isLapsed } from './helpers';
+	import { ArrowLeftRight, ArrowRight, CreditCard, Sparkles } from '@lucide/svelte';
+	import { formatDateShort, formatNumber, formatPriceMinor } from '$lib/utils';
+	import { SubscriptionStatus } from '$lib/constants';
+	import { paysByWire, planPriceLabel, recoveryActionLabel } from './helpers';
 	import { pricingTierMessages } from '$lib/i18n/lookups-website';
 	import type { PricingTierKey } from '$lib/data/pricing';
 
@@ -20,12 +20,17 @@
 		plan: BillingPlanResponse | null;
 		trialSummary: TrialSummaryResponse | null;
 		runway: Runway | null;
-		blocked: boolean;
+		canChangePlan: boolean;
+		canSubscribe: boolean;
+		canCancel: boolean;
+		canResume: boolean;
+		usageCycleEnd: string | null;
 		isLoading: boolean;
 		isResuming: boolean;
 		renewalPriceMinor: number;
 		renewalCreditMinor: number;
 		autopayEnabled: boolean;
+		wireInvoiceTermDays: number;
 		onCancelClick: () => void;
 		onResumeClick: () => void;
 		onChangePlanClick: () => void;
@@ -36,12 +41,17 @@
 		plan,
 		trialSummary,
 		runway,
-		blocked,
+		canChangePlan,
+		canSubscribe,
+		canCancel,
+		canResume,
+		usageCycleEnd,
 		isLoading,
 		isResuming,
 		renewalPriceMinor,
 		renewalCreditMinor,
 		autopayEnabled,
+		wireInvoiceTermDays,
 		onCancelClick,
 		onResumeClick,
 		onChangePlanClick
@@ -49,17 +59,12 @@
 
 	let isOnTrial = $derived(subscription?.status === SubscriptionStatus.TRIALING);
 
-	let hasLapsed = $derived(isLapsed(subscription?.status));
-	let canChangePlan = $derived(
-		subscription?.status === SubscriptionStatus.ACTIVE || hasLapsed || (isOnTrial && trialSummary !== null)
-	);
-	let showChangePlanAction = $derived(
-		!isLoading && subscription !== null && canChangePlan && (plan !== null || isOnTrial || hasLapsed)
-	);
+	let needsPayment = $derived(canSubscribe && !canChangePlan && !isOnTrial);
+	let showChangePlanAction = $derived(!isLoading && subscription !== null && (canChangePlan || canSubscribe));
 
-	let isYearly = $derived(subscription?.billing_interval === BillingInterval.YEARLY);
 	let renewsOn = $derived(
 		subscription?.current_period_end &&
+			subscription.status !== SubscriptionStatus.CANCELLED &&
 			!subscription.cancel_at_period_end &&
 			new Date(subscription.current_period_end) > new Date()
 			? subscription.current_period_end
@@ -67,17 +72,21 @@
 	);
 	let planRunway = $derived(runway?.kind === 'plan' ? runway : null);
 	let renewalSplit = $derived.by(() => {
-		if (!renewsOn || renewalPriceMinor <= 0) return null;
+		if (!renewsOn || !plan || renewalPriceMinor <= 0) return null;
 		if (renewalCreditMinor >= renewalPriceMinor)
-			return m.billing_renewal_from_balance({ amount: formatCostMinor(renewalPriceMinor, 'RUB', 0) });
-		if (!autopayEnabled) return null;
+			return m.billing_renewal_from_balance({ amount: formatPriceMinor(renewalPriceMinor, plan.currency) });
+		if (paysByWire(subscription?.payment_provider))
+			return m.billing_renewal_by_invoice({ date: formatDateShort(renewsOn, true), days: wireInvoiceTermDays });
+		if (!autopayEnabled)
+			return m.billing_renewal_no_autopay({
+				amount: formatPriceMinor(renewalPriceMinor - renewalCreditMinor, plan.currency),
+				date: formatDateShort(renewsOn, true)
+			});
 		if (renewalCreditMinor <= 0)
-			return m.billing_renewal_from_card({ amount: formatCostMinor(renewalPriceMinor, 'RUB', 0) });
-		const balanceRubles = Math.round(renewalCreditMinor / 100);
-		const priceRubles = Math.round(renewalPriceMinor / 100);
+			return m.billing_renewal_from_card({ amount: formatPriceMinor(renewalPriceMinor, plan.currency) });
 		return m.billing_renewal_split({
-			balance: formatCostMinor(balanceRubles * 100, 'RUB', 0),
-			card: formatCostMinor((priceRubles - balanceRubles) * 100, 'RUB', 0)
+			balance: formatPriceMinor(renewalCreditMinor, plan.currency),
+			card: formatPriceMinor(renewalPriceMinor - renewalCreditMinor, plan.currency)
 		});
 	});
 </script>
@@ -93,10 +102,10 @@
 			<CardDescription>{m.settings_currentplandesc()}</CardDescription>
 		</div>
 		{#if showChangePlanAction}
-			<Button variant={hasLapsed ? 'default' : 'outline'} onclick={onChangePlanClick} data-testid="plan-action">
-				{#if hasLapsed}
+			<Button variant={needsPayment ? 'default' : 'outline'} onclick={onChangePlanClick} data-testid="plan-action">
+				{#if needsPayment}
 					<CreditCard class="mr-2 h-4 w-4" />
-					{m.settings_resubscribe()}
+					{recoveryActionLabel(subscription?.status)}
 				{:else}
 					<ArrowLeftRight class="mr-2 h-4 w-4" />
 					{m.settings_changeplan()}
@@ -136,26 +145,32 @@
 						<h3 class="text-xl font-bold">
 							{pricingTierMessages(plan.tier as PricingTierKey)?.name() ?? plan.name}
 						</h3>
-						{#if blocked && subscription.status === SubscriptionStatus.ACTIVE}
-							<Badge variant="warning">{m.settings_awaiting_payment()}</Badge>
-						{:else}
-							<StatusBadge kind="subscription" status={subscription.status} />
-						{/if}
+						<StatusBadge kind="subscription" status={subscription.status} />
 						{#if subscription.cancel_at_period_end}
 							<Badge variant="warning">{m.settings_cancelatperiodend()}</Badge>
 						{/if}
 					</div>
 					<p class="text-muted-foreground text-sm">
-						{formatCostMajor(
-							minorToMajor(isYearly ? plan.yearly_price : plan.monthly_price),
-							plan.currency,
-							0
-						)}{isYearly ? m.settings_peryear() : m.settings_permonth()}{#if renewsOn}
-							{` · ${m.settings_renews_on({ date: formatDateShort(renewsOn, true) })}`}
+						{planPriceLabel(plan, subscription.billing_interval)}{#if renewsOn}
+							&nbsp;· <span class="whitespace-nowrap"
+								>{m.settings_renews_on({ date: formatDateShort(renewsOn, true) })}</span
+							>
+						{:else if subscription.current_period_end}
+							&nbsp;· <span class="whitespace-nowrap"
+								>{m.settings_period_ends_on({ date: formatDateShort(subscription.current_period_end, true) })}</span
+							>
 						{/if}
 					</p>
 					{#if renewalSplit}
-						<p class="text-muted-foreground mt-0.5 text-xs">{renewalSplit}</p>
+						<p
+							class="mt-0.5 text-xs {!autopayEnabled &&
+							!paysByWire(subscription?.payment_provider) &&
+							renewalCreditMinor < renewalPriceMinor
+								? 'text-warning-700'
+								: 'text-muted-foreground'}"
+						>
+							{renewalSplit}
+						</p>
 					{/if}
 				</div>
 
@@ -163,9 +178,14 @@
 					{#if planRunway}
 						<div class="bg-muted/30 rounded-xl p-4">
 							<p class="text-muted-foreground text-xs">{m.settings_plan_remaining()}</p>
-							<p class="mt-1 text-lg font-semibold" class:text-error-700={planRunway.bundleExhausted}>
+							<p class="mt-1 text-lg font-semibold" class:text-error-700={!planRunway.bundleAvailable}>
 								{formatNumber(planRunway.remainingMinutes)}
 							</p>
+							{#if usageCycleEnd}
+								<p class="text-muted-foreground mt-1 text-xs">
+									{m.billing_usage_cycle_ends_on({ date: formatDateShort(usageCycleEnd, true) })}
+								</p>
+							{/if}
 						</div>
 					{/if}
 					<div class="bg-muted/30 rounded-xl p-4">
@@ -175,12 +195,12 @@
 					<div class="bg-muted/30 rounded-xl p-4">
 						<p class="text-muted-foreground text-xs">{m.settings_overagerate()}</p>
 						<p class="mt-1 text-lg font-semibold">
-							{formatCostMajor(minorToMajor(plan.price_per_extra_minute), plan.currency)}{m.settings_perminute()}
+							{formatPriceMinor(plan.price_per_extra_minute, plan.currency)}{m.settings_perminute()}
 						</p>
 					</div>
 				</div>
 
-				{#if subscription.status === SubscriptionStatus.ACTIVE && !subscription.cancel_at_period_end}
+				{#if canCancel}
 					<div class="border-border/60 border-t pt-3 text-right">
 						<button
 							type="button"
@@ -190,7 +210,7 @@
 							{m.settings_cancelsubscription()}
 						</button>
 					</div>
-				{:else if subscription.status === SubscriptionStatus.ACTIVE && subscription.cancel_at_period_end}
+				{:else if canResume}
 					<div class="border-border/60 border-t pt-3 text-right">
 						<Button variant="outline" size="sm" onclick={onResumeClick} disabled={isResuming}>
 							{#if isResuming}<Spinner size="sm" class="mr-2" />{/if}
@@ -201,9 +221,9 @@
 			</div>
 		{:else}
 			<SectionEmpty icon={Sparkles} title={m.settings_nosubscription()} description={m.settings_nosubscriptiondesc()}>
-				<Button variant="default" class="mt-4" href="/pricing" target="_blank" rel="noopener noreferrer">
-					<ExternalLink class="mr-2 h-4 w-4" />
+				<Button variant="default" class="mt-4" href="/pricing">
 					{m.settings_viewpricing()}
+					<ArrowRight class="ml-2 h-4 w-4" />
 				</Button>
 			</SectionEmpty>
 		{/if}

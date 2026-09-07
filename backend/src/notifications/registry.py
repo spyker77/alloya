@@ -30,6 +30,8 @@ EVENTS: dict[NotificationEventEnum, EventSpec] = {
         EventSpec(NotificationEventEnum.BILLING_PAST_DUE, _TRANSACTIONAL),
         EventSpec(NotificationEventEnum.BILLING_CANCELLED, _TRANSACTIONAL),
         EventSpec(NotificationEventEnum.BALANCE_LOW, _TRANSACTIONAL),
+        EventSpec(NotificationEventEnum.PHONE_SUSPENDED, _TRANSACTIONAL),
+        EventSpec(NotificationEventEnum.PHONE_RELEASED, _TRANSACTIONAL),
         EventSpec(NotificationEventEnum.PARTNER_TIER_PROMOTED, _TRANSACTIONAL),
     )
 }

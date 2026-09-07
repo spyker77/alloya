@@ -412,12 +412,17 @@ async def test_the_reconciler_refunds_a_crashed_attach_without_calling_exolve(
 ):
     subscription = await create_subscription(credit_balance=200_000)
     phone_id = uuid4()
+    reservation_id = uuid4()
     await apply_balance_delta(
         db_session,
         subscription,
         -ATTACH_TOTAL_MINOR,
         BalanceReasonEnum.PHONE_RENTAL,
-        {"workspace_id": str(test_user.workspace_id)},
+        {
+            "workspace_id": str(test_user.workspace_id),
+            "phone_id": str(phone_id),
+            "rental_reservation_id": str(reservation_id),
+        },
     )
     record_rental_cost(
         db_session,
@@ -430,6 +435,7 @@ async def test_the_reconciler_refunds_a_crashed_attach_without_calling_exolve(
     db_session.add(
         PhoneNumber(
             id=phone_id,
+            rental_reservation_id=reservation_id,
             phone_number=f"P-{phone_id.hex[:18]}",
             workspace_id=test_user.workspace_id,
             provider=TelephonyProviderEnum.LIVEKIT,

@@ -12,6 +12,7 @@
 	import PlanPickerList from './PlanPickerList.svelte';
 	import SbpQrPanel from './SbpQrPanel.svelte';
 	import QRCode from 'qrcode';
+	import { REGION } from '$lib/region';
 
 	interface Props {
 		open: boolean;
@@ -99,6 +100,7 @@
 	{:else if dialogState === 'show_qr' && qrDataUrl && qrPaymentResult}
 		<SbpQrPanel
 			amount={qrPaymentResult.amount}
+			currency={REGION.DEFAULT_CURRENCY}
 			qrId={qrPaymentResult.qr_id}
 			deeplink={qrPaymentResult.deeplink}
 			{qrDataUrl}

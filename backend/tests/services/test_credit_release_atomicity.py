@@ -1,4 +1,5 @@
 from datetime import timedelta
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
@@ -6,6 +7,7 @@ from taskiq.decor import AsyncTaskiqDecoratedTask
 from tests.conftest import FakeRentalManager
 
 from src.enums.billing import (
+    BalanceReasonEnum,
     BillingIntervalEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
@@ -15,6 +17,7 @@ from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.payments.base import WebhookEvent
 from src.models.billing import Subscription
 from src.models.phone_number import PhoneNumber
+from src.services.ledger import apply_balance_delta
 from src.services.payment import PaymentService
 from src.services.phone_number import PhoneNumberService
 from src.services.subscription_renewal import process_subscription_renewal
@@ -144,7 +147,7 @@ async def test_provisional_attach_compensation_revives_suspended_phone(
     patched_rental_manager,
     broker_down,
 ):
-    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=0)
+    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=50_000)
     stuck = await create_phone_number(
         phone_number="+74950000604",
         source=PhoneNumberSourceEnum.PROVIDER_RENTED,
@@ -152,13 +155,20 @@ async def test_provisional_attach_compensation_revives_suspended_phone(
         monthly_fee_minor=50_000,
         country_code="RU",
         sip_provider_resource_id=None,
+        rental_reservation_id=uuid4(),
     )
     phone = await _suspended_phone(create_phone_number, "+74950000605")
-    await db_session.commit()
-
-    await PhoneNumberService(db_session)._compensate_provisional_attach(
-        stuck.id, test_user.workspace_id, 50_000, "exolve_ru"
+    await apply_balance_delta(
+        db_session,
+        sub,
+        -50_000,
+        BalanceReasonEnum.PHONE_RENTAL,
+        {"phone_id": str(stuck.id), "rental_reservation_id": str(stuck.rental_reservation_id)},
     )
+    await db_session.commit()
+    assert sub.credit_balance == 0
+
+    await PhoneNumberService(db_session)._compensate_provisional_attach(stuck.id, test_user.workspace_id, "exolve_ru")
 
     await db_session.refresh(phone)
     assert phone.status == PhoneNumberStatusEnum.ACTIVE
@@ -203,6 +213,8 @@ async def test_full_plan_refund_releases_phones_without_the_broker(
         plan_id=sub.plan_id,
         payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
         status=PaymentStatusEnum.SUCCEEDED,
+        service_period_start=sub.current_period_start,
+        service_period_end=sub.current_period_end,
     )
     phone = await create_phone_number(
         phone_number="+74950000607",
@@ -212,7 +224,12 @@ async def test_full_plan_refund_releases_phones_without_the_broker(
     )
     await db_session.commit()
 
-    await PaymentService(db_session).record_refund("txn-atomic-refund-1", 100_000)
+    await PaymentService(db_session).record_refund(
+        PaymentProviderEnum.CLOUDPAYMENTS,
+        "txn-atomic-refund-1",
+        100_000,
+        "atomic-refund",
+    )
 
     await db_session.refresh(sub)
     await db_session.refresh(phone)
@@ -228,7 +245,7 @@ async def test_compensating_a_failed_attach_revives_in_the_same_transaction(
     patched_rental_manager,
     broker_down,
 ):
-    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=0)
+    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=50_000)
     suspended = await _suspended_phone(create_phone_number, "+74950000621")
     provisional = await create_phone_number(
         phone_number="+74950000622",
@@ -237,11 +254,22 @@ async def test_compensating_a_failed_attach_revives_in_the_same_transaction(
         monthly_fee_minor=50_000,
         country_code="RU",
         sip_provider_resource_id="exolve-provisional",
+        rental_reservation_id=uuid4(),
+    )
+    await apply_balance_delta(
+        db_session,
+        sub,
+        -50_000,
+        BalanceReasonEnum.PHONE_RENTAL,
+        {"phone_id": str(provisional.id), "rental_reservation_id": str(provisional.rental_reservation_id)},
     )
     await db_session.commit()
+    assert sub.credit_balance == 0
 
     await PhoneNumberService(db_session)._compensate_provisional_attach(
-        provisional.id, test_user.workspace_id, 50_000, "exolve"
+        provisional.id,
+        test_user.workspace_id,
+        "exolve",
     )
 
     await db_session.refresh(suspended)

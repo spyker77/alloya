@@ -8,8 +8,9 @@
 	import { toast } from 'svelte-sonner';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { Spinner } from '$lib/components/ui/spinner';
-	import { Check } from 'lucide-svelte';
-	import { cn, formatCostMajor, getErrorMessage, minorToMajor } from '$lib/utils';
+	import { Check } from '@lucide/svelte';
+	import { cn, getErrorMessage } from '$lib/utils';
+	import { monthlyEquivalentLabel, planPriceLabel } from './helpers';
 	import { pricingTierMessages } from '$lib/i18n/lookups-website';
 	import type { PricingTierKey } from '$lib/data/pricing';
 
@@ -51,11 +52,6 @@
 	function tierDisplayName(plan: BillingPlanResponse): string {
 		return pricingTierMessages(plan.tier as PricingTierKey)?.name() ?? plan.name;
 	}
-
-	function priceLabel(plan: BillingPlanResponse): string {
-		const minor = billingInterval === BillingInterval.YEARLY ? plan.yearly_price / 12 : plan.monthly_price;
-		return `${formatCostMajor(minorToMajor(minor), plan.currency, 0)}${m.settings_permonth()}`;
-	}
 </script>
 
 <div class="space-y-5">
@@ -86,7 +82,12 @@
 				>
 					<div>
 						<div class="text-foreground font-semibold">{tierDisplayName(plan)}</div>
-						<div class="text-muted-foreground text-xs">{priceLabel(plan)}</div>
+						<div class="text-muted-foreground text-xs">{planPriceLabel(plan, billingInterval)}</div>
+						{#if billingInterval === BillingInterval.YEARLY}
+							<div class="text-muted-foreground mt-1 text-xs">
+								{monthlyEquivalentLabel(plan)}
+							</div>
+						{/if}
 					</div>
 					{#if selected}
 						<Check class="text-primary h-4 w-4" aria-hidden="true" />

@@ -33,6 +33,10 @@ class CheckoutProviderError(PaymentRequestError):
     detail = "Не удалось создать платёж. Повторите попытку"
 
 
+class PaymentSetupPending(PaymentRequestError):
+    detail = "Платёж ещё создаётся. Повторите попытку через несколько секунд"
+
+
 class TooManyPendingWirePayments(PaymentRequestError):
     detail = (
         "Слишком много неоплаченных счетов и QR-кодов. Оплатите один из выставленных "

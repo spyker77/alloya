@@ -11,16 +11,20 @@ from src.enums.common import CurrencyEnum
 from src.enums.notification import NotificationEventEnum
 from src.enums.telephony import BILLABLE_RENTED_SOURCES, PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.handlers.call_helpers.telephony.livekit_sip_trunks import LiveKitSipTrunkManager
-from src.infrastructure.db import db_context, lock_and_refresh, lock_rows
+from src.infrastructure.db import db_context, lock_and_refresh
+from src.infrastructure.email import send_email
 from src.infrastructure.numbers.factory import rental_cost_source_for
 from src.models.balance_entry import BalanceEntry
-from src.models.billing import RENEWAL_DUE_LEAD, Subscription, mark_low_balance_alert
-from src.models.cost_event import CostEvent
+from src.models.billing import RENEWAL_DUE_LEAD, Payment, Subscription, mark_low_balance_alert
 from src.models.phone_number import PhoneNumber
 from src.models.workspace import Workspace
+from src.services.billing import rental_renewal_allowed
 from src.services.billing_invariants import billing_violations
+from src.services.billing_notifications import notify_phone_released, notify_phone_suspended
 from src.services.conversion import upload_pending_conversions
 from src.services.cost_tracking import record_rental_cost
+from src.services.financial_lock import lock_workspace_subscription
+from src.services.financial_review import collect_financial_review, render_financial_review
 from src.services.fx import refresh_usd_rate
 from src.services.ledger import apply_balance_delta
 from src.services.live import publish_phone_status_changed
@@ -28,6 +32,7 @@ from src.services.partner import PartnerService
 from src.services.phone_number import PhoneNumberService, publish_phone_statuses
 from src.services.phone_number_state import set_phone_status
 from src.services.rental_period import schedule_next_rental_charge
+from src.services.subscription_state import termination_at
 from src.services.workspace import get_workspace_owner
 from src.taskiq import broker
 from src.taskiq.task_guard import report_failures
@@ -65,7 +70,12 @@ async def close_partner_statements_task() -> dict[str, Any]:
     async with db_context() as db:
         partner_ids = list(
             (
-                await db.execute(select(Workspace.partner_id).where(Workspace.partner_id.is_not(None)).distinct())
+                await db.execute(
+                    select(Workspace.partner_id)
+                    .where(Workspace.partner_id.is_not(None))
+                    .union(select(Payment.partner_workspace_id).where(Payment.partner_workspace_id.is_not(None)))
+                    .execution_options(cross_workspace=True)
+                )
             ).scalars()
         )
 
@@ -147,12 +157,19 @@ async def retry_past_due_subscriptions_task() -> dict[str, Any]:
 async def process_phone_renewal_task(phone_id: str) -> dict[str, Any]:
     pid = UUID(phone_id)
     suspended_workspace_id: UUID | None = None
+    suspension_notice: tuple[UUID | None, str, int, CurrencyEnum, bool] | None = None
     low_balance_workspace_id: UUID | None = None
 
     async with db_context() as db:
-        phone_result = await lock_rows(db, select(PhoneNumber).where(PhoneNumber.id == pid))
+        workspace_id = (
+            await db.execute(select(PhoneNumber.workspace_id).where(PhoneNumber.id == pid))
+        ).scalar_one_or_none()
+        if workspace_id is None:
+            return {"status": "skipped"}
+        subscription = await lock_workspace_subscription(db, workspace_id)
+        phone_result = await lock_and_refresh(db, select(PhoneNumber).where(PhoneNumber.id == pid))
         phone = phone_result.scalar_one_or_none()
-        if phone is None or phone.source not in BILLABLE_RENTED_SOURCES:
+        if phone is None or phone.workspace_id != workspace_id or phone.source not in BILLABLE_RENTED_SOURCES:
             return {"status": "skipped"}
         if phone.status != PhoneNumberStatusEnum.ACTIVE:
             return {"status": "skipped", "reason": phone.status.value}
@@ -165,12 +182,15 @@ async def process_phone_renewal_task(phone_id: str) -> dict[str, Any]:
         workspace_id = phone.workspace_id
         fee = phone.monthly_fee_minor
 
-        sub_result = await lock_rows(db, select(Subscription).where(Subscription.workspace_id == workspace_id))
-        subscription = sub_result.scalar_one_or_none()
-
-        if subscription is None or subscription.credit_balance < fee:
-            set_phone_status(phone, PhoneNumberStatusEnum.SUSPENDED, "недостаточно средств для продления")
-            phone.suspended_until = utcnow() + timedelta(days=PHONE_SUSPEND_GRACE_DAYS)
+        if not rental_renewal_allowed(subscription) or subscription.credit_balance < fee:
+            unpaid_subscription = not rental_renewal_allowed(subscription)
+            reason = "подписка не действует" if unpaid_subscription else "недостаточно средств для продления"
+            set_phone_status(phone, PhoneNumberStatusEnum.SUSPENDED, reason)
+            deadline = termination_at(subscription) if subscription is not None else None
+            phone.suspended_until = deadline or utcnow() + timedelta(days=PHONE_SUSPEND_GRACE_DAYS)
+            owner = await get_workspace_owner(db, workspace_id)
+            currency = subscription.plan.currency if subscription is not None else CONFIG.DEFAULT_CURRENCY
+            suspension_notice = (owner.id if owner else None, phone.phone_number, fee, currency, unpaid_subscription)
             await db.commit()
             suspended_workspace_id = workspace_id
         else:
@@ -195,7 +215,11 @@ async def process_phone_renewal_task(phone_id: str) -> dict[str, Any]:
 
     if suspended_workspace_id is not None:
         await publish_phone_status_changed(suspended_workspace_id, pid, PhoneNumberStatusEnum.SUSPENDED)
-        logger.info(f"Phone {pid} suspended — insufficient balance")
+        owner_id, number, fee, currency, unpaid_subscription = suspension_notice
+        await notify_phone_suspended(owner_id, number, fee, currency, PHONE_SUSPEND_GRACE_DAYS, unpaid_subscription)
+        logger.info(
+            f"Phone {pid} suspended — {'subscription inactive' if unpaid_subscription else 'insufficient balance'}"
+        )
         return {"status": "suspended"}
     return {"status": "renewed"}
 
@@ -252,8 +276,14 @@ async def notify_low_balance_task(workspace_id: str) -> dict[str, Any]:
 async def release_expired_suspended_phones_task() -> dict[str, Any]:
     async with db_context() as db:
         released = await PhoneNumberService(db).release_expired_suspended_phones()
-    logger.info(f"Released {released} expired-suspended phones")
-    return {"status": "success", "released": released}
+        owners = {
+            workspace_id: await get_workspace_owner(db, workspace_id) for workspace_id in {wid for wid, _ in released}
+        }
+    for workspace_id, number in released:
+        owner = owners.get(workspace_id)
+        await notify_phone_released(owner.id if owner else None, number, PHONE_SUSPEND_GRACE_DAYS)
+    logger.info(f"Released {len(released)} expired-suspended phones")
+    return {"status": "success", "released": len(released)}
 
 
 @broker.task(schedule=[{"cron": "45 * * * *"}])
@@ -274,6 +304,9 @@ async def release_unreleased_cancelled_phones_task() -> dict[str, Any]:
     released_total = 0
     for workspace_id in workspace_ids:
         async with db_context() as db:
+            subscription = await lock_workspace_subscription(db, workspace_id)
+            if subscription is None or subscription.status != SubscriptionStatusEnum.CANCELLED:
+                continue
             released = await PhoneNumberService(db).release_workspace_rented_phones(workspace_id)
             await db.commit()
         await publish_phone_statuses(workspace_id, released)
@@ -302,6 +335,20 @@ async def check_billing_invariants_task() -> dict[str, Any]:
                 f"Billing invariant broken for workspace {workspace_id} — {violation.invariant}: {violation.detail}"
             )
     return {"status": "success", "workspaces": len(workspace_ids), "violations": breaches}
+
+
+@broker.task(schedule=[{"cron": "45 6 * * *"}])
+@report_failures
+async def financial_review_digest_task() -> dict[str, Any]:
+    now = utcnow()
+    async with db_context() as db:
+        review = await collect_financial_review(db, now)
+    if not review.sections:
+        return {"status": "success", "open_items": 0, "sections": 0, "sent": False}
+    subject, html = render_financial_review(review, now)
+    sent = await send_email(to=CONFIG.EMAIL_OPS, subject=subject, html=html)
+    logger.warning(f"Financial review digest: {review.open_items} open items across {len(review.sections)} sections")
+    return {"status": "success", "open_items": review.open_items, "sections": len(review.sections), "sent": sent}
 
 
 @broker.task(schedule=[{"cron": "30 5 * * *"}])
@@ -357,51 +404,26 @@ async def reconcile_provisioning_phones_task() -> dict[str, Any]:
         stuck = list(result.scalars().all())
         service = PhoneNumberService(db)
         for phone in stuck:
-            refund_event = await db.execute(
-                select(CostEvent).where(
-                    CostEvent.workspace_id == phone.workspace_id,
-                    CostEvent.detail["phone_id"].astext == str(phone.id),
-                    CostEvent.detail["reason"].astext == "rental_attach_provisional",
-                )
-            )
-            event = refund_event.scalar_one_or_none()
-            refund_minor = event.amount_minor if event is not None else 0
             cost_source = rental_cost_source_for(phone.country_code)
             if phone.sip_provider_resource_id:
+                workspace_id = phone.workspace_id
+                if workspace_id is None:
+                    continue
+                await lock_workspace_subscription(db, workspace_id)
                 locked = (
                     await lock_and_refresh(db, select(PhoneNumber).where(PhoneNumber.id == phone.id))
                 ).scalar_one_or_none()
-                if locked is None or locked.status != PhoneNumberStatusEnum.PROVISIONING:
+                if (
+                    locked is None
+                    or locked.workspace_id != workspace_id
+                    or locked.status != PhoneNumberStatusEnum.PROVISIONING
+                ):
                     await db.commit()
                     continue
-                workspace_id = phone.workspace_id
-                subscription = (
-                    await lock_rows(db, select(Subscription).where(Subscription.workspace_id == workspace_id))
-                ).scalar_one_or_none()
-                if subscription is not None and refund_minor:
-                    await apply_balance_delta(
-                        db,
-                        subscription,
-                        refund_minor,
-                        BalanceReasonEnum.PHONE_RENTAL_REFUND,
-                        {"phone_id": str(phone.id)},
-                    )
-                    record_rental_cost(
-                        db,
-                        workspace_id,
-                        phone.id,
-                        -refund_minor,
-                        "rental_attach_compensation",
-                        cost_source,
-                    )
-                phone.phone_number = f"+{phone.sip_provider_resource_id}"
-                service.pool_rented_phone(phone)
-                revived = await service.revive_suspended_phones(workspace_id) if refund_minor else []
-                await db.commit()
-                await publish_phone_statuses(workspace_id, revived)
+                await service._compensate_provisional_attach(phone.id, workspace_id, cost_source)
                 pooled += 1
                 continue
-            await service._compensate_provisional_attach(phone.id, phone.workspace_id, refund_minor, cost_source)
+            await service._compensate_provisional_attach(phone.id, phone.workspace_id, cost_source)
             compensated += 1
         sip_failed = 0
         sip_stuck = (

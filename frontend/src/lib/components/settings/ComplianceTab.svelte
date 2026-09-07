@@ -17,7 +17,7 @@
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { Alert } from '$lib/components/ui/alert';
-	import { Download, Trash2 } from 'lucide-svelte';
+	import { Download, Trash2 } from '@lucide/svelte';
 
 	let phoneNumber = $state('');
 	let phoneError = $state('');

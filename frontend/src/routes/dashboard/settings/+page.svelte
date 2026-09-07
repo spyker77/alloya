@@ -19,7 +19,7 @@
 	import { Dialog } from '$lib/components/ui/dialog';
 	import { TabNavigation } from '$lib/components/ui/tab-navigation';
 	import { Alert } from '$lib/components/ui/alert';
-	import { LogOut, User, Users, CreditCard, KeyRound, ShieldCheck, Bell, Handshake } from 'lucide-svelte';
+	import { LogOut, User, Users, CreditCard, KeyRound, ShieldCheck, Bell, Handshake } from '@lucide/svelte';
 	import {
 		AccountTab,
 		TeamTab,
@@ -66,8 +66,9 @@
 
 	$effect(() => {
 		const param = page.url.searchParams.get('tab');
-		const target: Tab = param && VALID_TABS.includes(param as Tab) ? (param as Tab) : 'account';
-		if (target !== activeTab) activeTab = target;
+		const requested: Tab = param && VALID_TABS.includes(param as Tab) ? (param as Tab) : 'account';
+		const target = requested === 'billing' && currentUser && !isOwner ? 'account' : requested;
+		activeTab = target;
 	});
 
 	function switchTab(tab: Tab) {
@@ -88,7 +89,7 @@
 		} else {
 			url.searchParams.set('tab', tab);
 		}
-		goto(url.toString(), { replaceState: true, noScroll: true });
+		void goto(url.toString(), { replaceState: true, noScroll: true, keepFocus: true });
 	}
 
 	let showUnsavedDialog = $state(false);
@@ -158,7 +159,7 @@
 			{ id: 'notifications', label: m.settings_notifications(), icon: Bell },
 			{ id: 'team', label: m.settings_team(), icon: Users },
 			{ id: 'partner', label: m.settings_partner(), icon: Handshake, hidden: !isAdmin },
-			{ id: 'billing', label: m.settings_billing(), icon: CreditCard, hidden: !isAdmin },
+			{ id: 'billing', label: m.settings_billing(), icon: CreditCard, hidden: !isOwner },
 			{ id: 'apikeys', label: m.settings_apikeys(), icon: KeyRound, hidden: !isAdmin },
 			{ id: 'compliance', label: m.settings_compliance(), icon: ShieldCheck, hidden: !isAdmin }
 		]}
@@ -186,7 +187,7 @@
 		<ApiKeysTab />
 	{/if}
 
-	{#if activeTab === 'billing' && isAdmin}
+	{#if activeTab === 'billing' && isOwner}
 		<BillingTab />
 	{/if}
 

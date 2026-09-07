@@ -1,11 +1,12 @@
 import logging
 import secrets
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends
-from sqlalchemy import and_, case, false, func, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import CONFIG
@@ -15,10 +16,12 @@ from src.enums.notification import NotificationEventEnum
 from src.enums.partner import PartnerStatementStatusEnum, PartnerTierEnum
 from src.infrastructure.db import get_db, lock_and_refresh
 from src.models.billing import Payment, PaymentRefund
-from src.models.partner import PartnerStatement, carry_out_minor, payable_minor
+from src.models.financial_archive import FinancialArchive
+from src.models.partner import PartnerCommissionAllocation, PartnerStatement, carry_out_minor, payable_minor
 from src.models.workspace import Workspace
 from src.schemas.partner import PartnerAccrued, PartnerCustomer, PartnerStatementOut, PartnerStatsResponse
 from src.services.billing_notifications import notify_billing_event
+from src.services.financial_retention import refresh_archive_obligations
 from src.services.partner_tier import (
     ACTIVE_MRR_WINDOW_DAYS,
     COMMISSION_SCHEDULES,
@@ -35,6 +38,8 @@ from src.services.partner_tier import (
     tier_standing,
     tier_terms,
 )
+from src.services.payment_metadata import PARTNER_ATTRIBUTION_CAPTURED_KEY
+from src.services.payment_receipts import received_amount_expression
 from src.services.workspace import get_workspace_owner
 from src.utils.time_utils import utcnow
 
@@ -49,6 +54,37 @@ MAX_CATCHUP_MONTHS = 36
 CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 
 
+@dataclass(frozen=True)
+class PartnerPeriod:
+    accrued: list[PartnerAccrued]
+    standing: TierStanding
+    allocations: list[PartnerCommissionAllocation]
+    unresolved_payment_ids: list[UUID]
+
+
+class PartnerReconciliationRequired(Exception):
+    pass
+
+
+def attributed_to_partner(partner_workspace_id: UUID):
+    return or_(
+        Payment.partner_workspace_id == partner_workspace_id,
+        and_(
+            Payment.partner_workspace_id.is_(None),
+            Payment.provider_data[PARTNER_ATTRIBUTION_CAPTURED_KEY].as_boolean().is_not(True),
+            Workspace.partner_id == partner_workspace_id,
+            Payment.currency == Workspace.billing_currency,
+        ),
+    )
+
+
+def refunded_commission(allocation: PartnerCommissionAllocation, refunded_minor: int) -> int:
+    if allocation.basis_minor == 0:
+        return 0
+    refunded = min(allocation.basis_minor, max(0, refunded_minor - allocation.refunded_before_close_minor))
+    return (allocation.commission_minor * refunded * 2 + allocation.basis_minor) // (allocation.basis_minor * 2)
+
+
 class PartnerService:
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -59,25 +95,20 @@ class PartnerService:
 
     async def _compute_period(
         self,
-        workspace: Workspace,
+        partner_workspace_id: UUID,
+        partner: Workspace | FinancialArchive,
         period_start: datetime,
         period_end: datetime,
         as_of: datetime,
         qualified_at: datetime,
-    ) -> tuple[list[PartnerAccrued], TierStanding]:
-        bonus_window = self._bonus_window(workspace)
+    ) -> PartnerPeriod:
+        bonus_window = self._bonus_window(partner)
         since_90d = qualified_at - timedelta(days=ACTIVE_MRR_WINDOW_DAYS)
         since_30d = qualified_at - timedelta(days=30)
         live_since_90d = as_of - timedelta(days=ACTIVE_MRR_WINDOW_DAYS)
         live_since_30d = as_of - timedelta(days=30)
 
-        ok = and_(Payment.status == PaymentStatusEnum.SUCCEEDED, Payment.currency == Workspace.billing_currency)
-        in_period = and_(ok, Payment.paid_at >= period_start, Payment.paid_at < period_end)
-        in_bonus = (
-            and_(in_period, Payment.paid_at >= bonus_window[0], Payment.paid_at < bonus_window[1])
-            if bonus_window
-            else false()
-        )
+        ok = Payment.status == PaymentStatusEnum.SUCCEEDED
 
         def refunded_before(cutoff: datetime):
             return func.coalesce(
@@ -87,48 +118,20 @@ class PartnerService:
         refunds = (
             select(
                 PaymentRefund.payment_id.label("payment_id"),
-                refunded_before(period_end).label("through_period_end"),
                 refunded_before(qualified_at).label("through_qualified_at"),
                 refunded_before(as_of).label("through_as_of"),
-                func.coalesce(
-                    func.sum(
-                        case(
-                            (
-                                and_(
-                                    PaymentRefund.created_at >= period_start,
-                                    PaymentRefund.created_at < period_end,
-                                ),
-                                PaymentRefund.amount_minor,
-                            ),
-                            else_=0,
-                        )
-                    ),
-                    0,
-                ).label("inside_period"),
             )
             .group_by(PaymentRefund.payment_id)
             .subquery()
         )
-        clawed_back = and_(
-            Payment.status == PaymentStatusEnum.SUCCEEDED,
-            Payment.currency == Workspace.billing_currency,
-            Payment.paid_at < period_start,
-        )
-        net = Payment.amount - func.coalesce(refunds.c.through_period_end, 0)
-        net_qualified = Payment.amount - func.coalesce(refunds.c.through_qualified_at, 0)
-        net_live = Payment.amount - func.coalesce(refunds.c.through_as_of, 0)
-        reversed_in_period = func.coalesce(refunds.c.inside_period, 0)
+        received = received_amount_expression()
+        net_qualified = func.greatest(0, received - func.coalesce(refunds.c.through_qualified_at, 0))
+        net_live = func.greatest(0, received - func.coalesce(refunds.c.through_as_of, 0))
         rows = (
             await self.db.execute(
                 select(
-                    Workspace.id,
-                    Workspace.created_at,
-                    Workspace.billing_currency,
-                    func.coalesce(func.sum(case((in_period, net), else_=0)), 0).label("spend"),
-                    func.coalesce(func.sum(case((in_bonus, net), else_=0)), 0).label("bonus_spend"),
-                    func.coalesce(func.sum(case((clawed_back, reversed_in_period), else_=0)), 0).label(
-                        "reversed_spend"
-                    ),
+                    Payment.workspace_id.label("id"),
+                    Payment.currency.label("billing_currency"),
                     func.coalesce(
                         func.sum(
                             case(
@@ -154,26 +157,26 @@ class PartnerService:
                         "live_last_paid"
                     ),
                 )
-                .select_from(Workspace)
-                .outerjoin(Payment, Payment.workspace_id == Workspace.id)
+                .select_from(Payment)
+                .outerjoin(Workspace, Payment.workspace_id == Workspace.id)
                 .outerjoin(refunds, refunds.c.payment_id == Payment.id)
-                .where(Workspace.partner_id == workspace.id)
-                .group_by(Workspace.id, Workspace.created_at, Workspace.billing_currency)
+                .where(attributed_to_partner(partner_workspace_id))
+                .group_by(Payment.workspace_id, Payment.currency)
                 .execution_options(cross_workspace=True)
             )
         ).all()
 
-        by_currency: dict[CurrencyEnum, list] = {}
+        by_currency: dict[CurrencyEnum, set[UUID]] = {}
         for r in rows:
-            by_currency.setdefault(r.billing_currency, []).append(r)
+            by_currency.setdefault(r.billing_currency, set()).add(r.id)
 
         qualifying_mrr = sum(r.rev90 for r in rows if r.last_paid is not None and r.last_paid >= since_30d) // 3
         active_mrr = (
             sum(r.live_rev90 for r in rows if r.live_last_paid is not None and r.live_last_paid >= live_since_30d) // 3
         )
         standing = tier_standing(
-            workspace.partner_tier,
-            workspace.partner_tier_below_since,
+            partner.partner_tier,
+            partner.partner_tier_below_since,
             qualifying_mrr,
             period_start,
             CONFIG.TIMEZONE,
@@ -183,20 +186,39 @@ class PartnerService:
         bonus_pct = schedule_in_force(period_start).starter_bonus_pct
         bonus_open = bonus_eligible and bonus_window[0] <= as_of < bonus_window[1]
 
+        allocations = await self._payment_allocations(
+            partner_workspace_id,
+            period_start,
+            period_end,
+            as_of,
+            pct,
+            bonus_pct,
+            bonus_window if bonus_eligible else None,
+        )
+        reversals, unresolved = await self._refund_reversals(partner_workspace_id, period_start, period_end, as_of)
+        allocations_by_customer: dict[tuple[UUID, CurrencyEnum], list[PartnerCommissionAllocation]] = {}
+        for allocation in allocations:
+            allocations_by_customer.setdefault((allocation.customer_workspace_id, allocation.currency), []).append(
+                allocation
+            )
+        for customer_id, currency in (*reversals, *unresolved.values()):
+            by_currency.setdefault(currency, set()).add(customer_id)
+
         result: list[PartnerAccrued] = []
         for currency, crows in by_currency.items():
             customers: list[PartnerCustomer] = []
             gross = 0
-            for r in crows:
-                bonus_spend = r.bonus_spend if bonus_eligible else 0
-                commission = commission_on(bonus_spend, pct + bonus_pct) + commission_on(r.spend - bonus_spend, pct)
-                commission -= commission_on(r.reversed_spend, pct)
+            for customer_id in sorted(crows):
+                key = (customer_id, currency)
+                earned = allocations_by_customer.get(key, [])
+                spend = sum(a.basis_minor for a in earned)
+                commission = sum(a.commission_minor for a in earned) - reversals.get(key, 0)
                 gross += commission
-                if r.spend > 0 or r.reversed_spend > 0:
+                if earned or key in reversals:
                     customers.append(
                         PartnerCustomer(
-                            label=f"Клиент {r.id.hex[:6].upper()}",
-                            month_spend=r.spend,
+                            label=f"Клиент {customer_id.hex[:6].upper()}",
+                            month_spend=spend,
                             share=pct / 100,
                             commission=commission,
                         )
@@ -214,21 +236,162 @@ class PartnerService:
                     gross_commission=gross,
                     bonus_expires_at=bonus_window[1] if bonus_open else None,
                     customers=customers,
+                    unresolved_refunds=sum(currency == payment_currency for _, payment_currency in unresolved.values()),
                 )
             )
         result.sort(key=lambda a: a.gross_commission, reverse=True)
-        return result, standing
+        return PartnerPeriod(result, standing, allocations, list(unresolved))
+
+    async def _payment_allocations(
+        self,
+        partner_workspace_id: UUID,
+        period_start: datetime,
+        period_end: datetime,
+        as_of: datetime,
+        pct: int,
+        bonus_pct: int,
+        bonus_window: tuple[datetime, datetime] | None,
+    ) -> list[PartnerCommissionAllocation]:
+        refunded = (
+            select(PaymentRefund.payment_id, func.sum(PaymentRefund.amount_minor).label("amount"))
+            .where(PaymentRefund.created_at < period_end, PaymentRefund.created_at <= as_of)
+            .group_by(PaymentRefund.payment_id)
+            .subquery()
+        )
+        payments = (
+            await self.db.execute(
+                select(
+                    Payment.id,
+                    Payment.workspace_id,
+                    Payment.paid_at,
+                    Payment.currency,
+                    received_amount_expression().label("received"),
+                    func.coalesce(refunded.c.amount, 0).label("refunded"),
+                )
+                .outerjoin(Workspace, Workspace.id == Payment.workspace_id)
+                .outerjoin(refunded, refunded.c.payment_id == Payment.id)
+                .where(
+                    attributed_to_partner(partner_workspace_id),
+                    Payment.status == PaymentStatusEnum.SUCCEEDED,
+                    Payment.paid_at >= period_start,
+                    Payment.paid_at < period_end,
+                    Payment.paid_at <= as_of,
+                )
+                .order_by(Payment.paid_at, Payment.id)
+                .execution_options(cross_workspace=True)
+            )
+        ).all()
+        bases: dict[tuple[UUID, CurrencyEnum, int], int] = {}
+        allocations = []
+        for payment in payments:
+            rate = pct + (bonus_pct if bonus_window and bonus_window[0] <= payment.paid_at < bonus_window[1] else 0)
+            basis = max(0, payment.received - payment.refunded)
+            key = (payment.workspace_id, payment.currency, rate)
+            preceding = bases.get(key, 0)
+            allocations.append(
+                PartnerCommissionAllocation(
+                    payment_id=payment.id,
+                    customer_workspace_id=payment.workspace_id,
+                    currency=payment.currency,
+                    basis_minor=basis,
+                    refunded_before_close_minor=payment.refunded,
+                    rate_percent=rate,
+                    commission_minor=commission_on(preceding + basis, rate) - commission_on(preceding, rate),
+                )
+            )
+            bases[key] = preceding + basis
+        return allocations
+
+    async def _refund_reversals(
+        self, partner_workspace_id: UUID, period_start: datetime, period_end: datetime, as_of: datetime
+    ) -> tuple[dict[tuple[UUID, CurrencyEnum], int], dict[UUID, tuple[UUID, CurrencyEnum]]]:
+        closed_through = (
+            select(func.max(PartnerStatement.period_end))
+            .where(PartnerStatement.partner_workspace_id == partner_workspace_id)
+            .scalar_subquery()
+        )
+        refunds = (
+            select(
+                PaymentRefund.payment_id,
+                func.sum(PaymentRefund.amount_minor).label("through_end"),
+                func.sum(case((PaymentRefund.created_at < period_start, PaymentRefund.amount_minor), else_=0)).label(
+                    "before_start"
+                ),
+            )
+            .where(PaymentRefund.created_at < period_end, PaymentRefund.created_at <= as_of)
+            .group_by(PaymentRefund.payment_id)
+            .having(
+                func.max(PaymentRefund.created_at)
+                >= func.least(period_start, func.coalesce(closed_through, period_start))
+            )
+            .subquery()
+        )
+        rows = (
+            await self.db.execute(
+                select(
+                    Payment.id,
+                    Payment.workspace_id,
+                    Payment.currency,
+                    PartnerCommissionAllocation,
+                    refunds.c.through_end,
+                    refunds.c.before_start,
+                )
+                .select_from(Payment)
+                .join(refunds, refunds.c.payment_id == Payment.id)
+                .outerjoin(Workspace, Workspace.id == Payment.workspace_id)
+                .outerjoin(PartnerCommissionAllocation, PartnerCommissionAllocation.payment_id == Payment.id)
+                .outerjoin(PartnerStatement, PartnerStatement.id == PartnerCommissionAllocation.statement_id)
+                .where(
+                    Payment.status == PaymentStatusEnum.SUCCEEDED,
+                    Payment.paid_at < period_start,
+                    or_(
+                        PartnerStatement.partner_workspace_id == partner_workspace_id,
+                        and_(
+                            PartnerCommissionAllocation.id.is_(None),
+                            attributed_to_partner(partner_workspace_id),
+                        ),
+                    ),
+                )
+                .execution_options(cross_workspace=True)
+            )
+        ).all()
+        reversals: dict[tuple[UUID, CurrencyEnum], int] = {}
+        unresolved = {}
+        for payment_id, customer_id, currency, allocation, through_end, before_start in rows:
+            if allocation is None:
+                unresolved[payment_id] = (customer_id, currency)
+                continue
+            if through_end == before_start:
+                continue
+            customer_id = allocation.customer_workspace_id
+            reversal = refunded_commission(allocation, through_end) - refunded_commission(allocation, before_start)
+            key = (customer_id, allocation.currency)
+            reversals[key] = reversals.get(key, 0) + reversal
+        return reversals, unresolved
 
     @staticmethod
-    def _bonus_window(workspace: Workspace) -> tuple[datetime, datetime] | None:
-        if workspace.partner_enrolled_at is None:
+    def _bonus_window(partner: Workspace | FinancialArchive) -> tuple[datetime, datetime] | None:
+        if partner.partner_enrolled_at is None:
             return None
-        return (workspace.partner_enrolled_at, workspace.partner_enrolled_at + timedelta(days=STARTER_BONUS_DAYS))
+        return (partner.partner_enrolled_at, partner.partner_enrolled_at + timedelta(days=STARTER_BONUS_DAYS))
+
+    async def _lock_partner(self, partner_workspace_id: UUID) -> Workspace | FinancialArchive | None:
+        await self.db.flush()
+        workspace = (
+            await lock_and_refresh(self.db, select(Workspace).where(Workspace.id == partner_workspace_id))
+        ).scalar_one_or_none()
+        if workspace is not None:
+            return workspace
+        return (
+            await lock_and_refresh(
+                self.db, select(FinancialArchive).where(FinancialArchive.workspace_id == partner_workspace_id)
+            )
+        ).scalar_one_or_none()
 
     async def close_prior_month(self, partner_workspace_id: UUID) -> int:
         now = utcnow()
-        workspace = await self.db.get(Workspace, partner_workspace_id)
-        if workspace is None:
+        partner = await self._lock_partner(partner_workspace_id)
+        if partner is None:
             return 0
         tz = CONFIG.TIMEZONE
         target = month_start(now, tz)
@@ -239,15 +402,16 @@ class PartnerService:
                 )
             )
         ).scalar_one_or_none()
-        if latest_end is not None:
-            cursor = month_start(latest_end, tz)
+        closed_boundaries = [value for value in (partner.partner_closed_through, latest_end) if value is not None]
+        if closed_boundaries:
+            cursor = max(closed_boundaries)
         else:
             earliest_paid = (
                 await self.db.execute(
                     select(func.min(Payment.paid_at))
                     .select_from(Payment)
-                    .join(Workspace, Payment.workspace_id == Workspace.id)
-                    .where(Workspace.partner_id == partner_workspace_id, Payment.paid_at.is_not(None))
+                    .outerjoin(Workspace, Payment.workspace_id == Workspace.id)
+                    .where(attributed_to_partner(partner_workspace_id), Payment.paid_at.is_not(None))
                     .execution_options(cross_workspace=True)
                 )
             ).scalar_one_or_none()
@@ -255,14 +419,18 @@ class PartnerService:
                 return 0
             cursor = month_start(earliest_paid, tz)
 
-        tier_before = workspace.partner_tier
+        tier_before = partner.partner_tier
         created = 0
         for _ in range(MAX_CATCHUP_MONTHS):
             if cursor >= target:
                 break
-            created += await self._close_one_month(workspace, cursor, add_months(cursor, 1, tz), now)
+            created += await self._close_one_month(partner_workspace_id, cursor, add_months(cursor, 1, tz), now)
             cursor = add_months(cursor, 1, tz)
-        await self._notify_if_promoted(workspace, tier_before, now)
+        workspace = (
+            await self.db.execute(select(Workspace).where(Workspace.id == partner_workspace_id))
+        ).scalar_one_or_none()
+        if workspace is not None:
+            await self._notify_if_promoted(workspace, tier_before, now)
         return created
 
     async def _notify_if_promoted(
@@ -305,17 +473,22 @@ class PartnerService:
 
     async def _close_one_month(
         self,
-        workspace: Workspace,
+        partner_workspace_id: UUID,
         period_start: datetime,
         period_end: datetime,
         now: datetime,
     ) -> int:
+        partner = await self._lock_partner(partner_workspace_id)
+        if partner is None:
+            return 0
+        if partner.partner_closed_through is not None and period_end <= partner.partner_closed_through:
+            return 0
         already_frozen = (
             await self.db.execute(
                 select(func.count())
                 .select_from(PartnerStatement)
                 .where(
-                    PartnerStatement.partner_workspace_id == workspace.id,
+                    PartnerStatement.partner_workspace_id == partner_workspace_id,
                     PartnerStatement.period_start == period_start,
                 )
             )
@@ -323,24 +496,24 @@ class PartnerService:
         if already_frozen:
             return 0
 
-        period, standing = await self._compute_period(
-            workspace,
+        period = await self._compute_period(
+            partner_workspace_id,
+            partner,
             period_start,
             period_end,
             as_of=period_end,
             qualified_at=period_start,
         )
-        hold_tier(workspace, standing)
-        new = [a for a in period if a.gross_commission != 0]
-        if not new:
-            await self.db.commit()
-            return 0
-
+        if period.unresolved_payment_ids:
+            raise PartnerReconciliationRequired(tuple(period.unresolved_payment_ids))
+        hold_tier(partner, period.standing)
+        partner.partner_closed_through = period_end
+        new = [a for a in period.accrued if a.customers]
         for acc in new:
             currency = CurrencyEnum(acc.currency)
-            carry_in = await self._outstanding_carry(workspace.id, currency, period_start)
+            carry_in = await self._outstanding_carry(partner_workspace_id, currency, period_start)
             statement = PartnerStatement(
-                partner_workspace_id=workspace.id,
+                partner_workspace_id=partner_workspace_id,
                 period_start=period_start,
                 period_end=period_end,
                 currency=currency,
@@ -356,14 +529,14 @@ class PartnerService:
                 statement.paid_at = now
                 statement.paid_amount = 0
             self.db.add(statement)
-        try:
-            await self.db.commit()
-        except IntegrityError:
-            await self.db.rollback()
-            logger.info(
-                f"Skipping duplicate close for partner {workspace.id} period {period_start:%Y-%m} — concurrent win"
-            )
-            return 0
+            await self.db.flush()
+            for allocation in period.allocations:
+                if allocation.currency == currency:
+                    allocation.statement_id = statement.id
+                    self.db.add(allocation)
+        if new and isinstance(partner, FinancialArchive):
+            await refresh_archive_obligations(self.db, partner_workspace_id, now)
+        await self.db.commit()
         return len(new)
 
     async def _ensure_enrolled(self, workspace: Workspace) -> None:
@@ -389,13 +562,15 @@ class PartnerService:
         tz = CONFIG.TIMEZONE
         current_start = month_start(now, tz)
         bonus_window = self._bonus_window(workspace)
-        accrued, standing = await self._compute_period(
+        period = await self._compute_period(
+            partner_workspace_id,
             workspace,
             current_start,
             add_months(current_start, 1, tz),
             as_of=now,
             qualified_at=current_start,
         )
+        accrued, standing = period.accrued, period.standing
         if not accrued:
             bonus_open = (
                 standing.tier in STARTER_BONUS_TIERS
@@ -436,6 +611,7 @@ class PartnerService:
             statements=[
                 PartnerStatementOut(
                     period_start=s.period_start,
+                    period_key=s.period_start.astimezone(ZoneInfo(CONFIG.TIMEZONE)).strftime("%Y-%m"),
                     currency=s.currency.value,
                     tier=s.tier,
                     gross_commission=s.gross_commission,

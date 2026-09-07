@@ -49,9 +49,11 @@ from src.models.workspace_membership import WorkspaceMembership
 from src.schemas.call import AssistantConfig
 from src.schemas.role_config import ROLE_CONFIGS
 from src.services.campaign import CampaignService
+from src.services.invoice import InvoiceService
 from src.services.ledger import apply_balance_delta
 from src.services.payment import PaymentService
 from src.services.user import UserService
+from src.utils.billing_dates import add_months
 from src.utils.time_utils import utcnow
 
 
@@ -1368,60 +1370,82 @@ async def seed_billing_data(session, workspace_id: str) -> None:
     )
     now = subscription.current_period_start
 
-    payments = [
-        # Current month — succeeded
-        Payment(
+    period_start, period_end = subscription.current_period_start, subscription.current_period_end
+    previous_start = add_months(subscription.billing_anchor_day, period_start, -1)
+    older_start = add_months(subscription.billing_anchor_day, period_start, -2)
+    older_end = previous_start
+    price = tree_plan.monthly_price
+
+    def plan_payment(suffix: str, description: str, paid_at, service_start, service_end, status):
+        return Payment(
             workspace_id=workspace_id,
             subscription_id=subscription.id,
-            amount=tree_plan.monthly_price,
+            plan_id=tree_plan.id,
+            billing_interval=BillingIntervalEnum.MONTHLY,
+            amount=price,
+            received_amount=price if status is PaymentStatusEnum.SUCCEEDED else None,
             currency=CurrencyEnum.RUB,
-            status=PaymentStatusEnum.SUCCEEDED,
+            status=status,
             payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
-            provider_transaction_id=f"cp-txn-demo-{now.strftime('%Y%m')}",
-            description=f"Tree plan — {now.strftime('%B %Y')}",
-            paid_at=now - timedelta(days=2),
+            provider_transaction_id=f"cp-txn-demo-{suffix}",
+            description=description,
+            paid_at=paid_at,
+            service_period_start=service_start if status is PaymentStatusEnum.SUCCEEDED else None,
+            service_period_end=service_end if status is PaymentStatusEnum.SUCCEEDED else None,
+        )
+
+    funded = [
+        plan_payment(
+            now.strftime("%Y%m"),
+            f"Tree plan — {now.strftime('%B %Y')}",
+            period_start,
+            period_start,
+            period_end,
+            PaymentStatusEnum.SUCCEEDED,
         ),
-        # Last month — succeeded
-        Payment(
-            workspace_id=workspace_id,
-            subscription_id=subscription.id,
-            amount=tree_plan.monthly_price,
-            currency=CurrencyEnum.RUB,
-            status=PaymentStatusEnum.SUCCEEDED,
-            payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
-            provider_transaction_id=f"cp-txn-demo-{(now - timedelta(days=35)).strftime('%Y%m')}",
-            description=f"Tree plan — {(now - timedelta(days=35)).strftime('%B %Y')}",
-            paid_at=now - timedelta(days=32),
+        plan_payment(
+            previous_start.strftime("%Y%m"),
+            f"Tree plan — {previous_start.strftime('%B %Y')}",
+            previous_start,
+            previous_start,
+            period_start,
+            PaymentStatusEnum.SUCCEEDED,
         ),
-        # 3 months ago — failed (retry succeeded after)
-        Payment(
-            workspace_id=workspace_id,
-            subscription_id=subscription.id,
-            amount=tree_plan.monthly_price,
-            currency=CurrencyEnum.RUB,
-            status=PaymentStatusEnum.FAILED,
-            payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
-            provider_transaction_id=f"cp-txn-demo-fail-{(now - timedelta(days=95)).strftime('%Y%m')}",
-            description=f"Tree plan — {(now - timedelta(days=95)).strftime('%B %Y')} (declined)",
-        ),
-        # 3 months ago — succeeded (retry)
-        Payment(
-            workspace_id=workspace_id,
-            subscription_id=subscription.id,
-            amount=tree_plan.monthly_price,
-            currency=CurrencyEnum.RUB,
-            status=PaymentStatusEnum.SUCCEEDED,
-            payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
-            provider_transaction_id=f"cp-txn-demo-retry-{(now - timedelta(days=95)).strftime('%Y%m')}",
-            description=f"Tree plan — {(now - timedelta(days=95)).strftime('%B %Y')} (retry)",
-            paid_at=now - timedelta(days=94),
+        plan_payment(
+            f"retry-{older_start.strftime('%Y%m')}",
+            f"Tree plan — {older_start.strftime('%B %Y')} (retry)",
+            older_start + timedelta(days=1),
+            older_start,
+            older_end,
+            PaymentStatusEnum.SUCCEEDED,
         ),
     ]
-    session.add_all(payments)
+    declined = plan_payment(
+        f"fail-{older_start.strftime('%Y%m')}",
+        f"Tree plan — {older_start.strftime('%B %Y')} (declined)",
+        None,
+        older_start,
+        older_end,
+        PaymentStatusEnum.FAILED,
+    )
+    session.add_all([*funded, declined])
+    await session.flush()
+    subscription.funding_payment_id = funded[0].id
+    invoices = InvoiceService(session)
+    for payment in funded:
+        await invoices.create_period_invoice(
+            subscription=subscription,
+            plan=tree_plan,
+            period_start=payment.service_period_start,
+            period_end=payment.service_period_end,
+            payment_id=payment.id,
+            credit_balance=0,
+            billing_interval=BillingIntervalEnum.MONTHLY,
+        )
 
     await session.commit()
     print("  ✓ Created subscription (Tree plan, active)")
-    print(f"  ✓ Created {len(payments)} payment history records")
+    print(f"  ✓ Created {len(funded) + 1} payment history records with invoices")
 
     await apply_balance_delta(
         db=session,

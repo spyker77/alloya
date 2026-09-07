@@ -3,11 +3,11 @@
 	import type { BillingOverviewResponse } from '$lib/api/generated';
 	import { NoticeBanner } from '$lib/components/ui/notice-banner';
 	import { Button } from '$lib/components/ui/button';
-	import { TriangleAlert, CircleAlert } from 'lucide-svelte';
-	import type { Runway } from '$lib/utils';
+	import { TriangleAlert, CircleAlert } from '@lucide/svelte';
+	import { formatDateShort, type Runway } from '$lib/utils';
 	import { SubscriptionStatus } from '$lib/constants';
 	import { translateKey } from '$lib/i18n/lookups-dashboard';
-	import { hasLapsed } from './helpers';
+	import { recoveryActionLabel } from './helpers';
 
 	interface Props {
 		overview: BillingOverviewResponse | null;
@@ -19,9 +19,14 @@
 	let { overview, runway, onTopupClick, onResubscribeClick }: Props = $props();
 
 	type Kind =
-		'past_due' | 'cancelled' | 'spend_cap' | 'bundle_exhausted' | 'payment_pending' | 'blocked' | 'balance_low';
-
-	const hasBalance = $derived((overview?.subscription?.credit_balance ?? 0) > 0);
+		| 'past_due'
+		| 'grace'
+		| 'cancelled'
+		| 'spend_cap'
+		| 'bundle_exhausted'
+		| 'payment_pending'
+		| 'blocked'
+		| 'balance_low';
 
 	const banner = $derived.by<Kind | null>(() => {
 		const sub = overview?.subscription;
@@ -46,7 +51,7 @@
 			}
 		}
 
-		if (sub.status === SubscriptionStatus.PAST_DUE) return 'past_due';
+		if (sub.status === SubscriptionStatus.PAST_DUE && overview?.calls_admitted === true) return 'grace';
 		if (runway?.kind !== 'plan') return null;
 		if (runway.balanceLow) return 'balance_low';
 		return null;
@@ -55,28 +60,40 @@
 	const view = $derived.by(() => {
 		if (!banner) return null;
 		switch (banner) {
-			case 'past_due':
+			case 'grace':
 				return {
-					variant: hasBalance ? 'warning' : 'error',
-					icon: hasBalance ? TriangleAlert : CircleAlert,
+					variant: 'warning',
+					icon: TriangleAlert,
 					heading: m.billing_banner_past_due_heading(),
-					body: hasBalance ? m.billing_banner_past_due_body_balance() : m.billing_banner_past_due_body(),
-					action: hasLapsed(overview?.subscription?.status) ? 'resubscribe' : 'topup'
+					body: m.billing_banner_grace_body(),
+					action: overview?.can_subscribe ? 'resubscribe' : 'none'
 				} as const;
-			case 'cancelled':
+			case SubscriptionStatus.PAST_DUE:
+				return {
+					variant: 'error',
+					icon: CircleAlert,
+					heading: m.billing_banner_past_due_heading(),
+					body: overview?.access_terminates_at
+						? m.billing_banner_past_due_terminates({ date: formatDateShort(overview.access_terminates_at, true) })
+						: m.billing_banner_past_due_body(),
+					action: overview?.can_subscribe ? 'resubscribe' : 'none'
+				} as const;
+			case SubscriptionStatus.CANCELLED:
 				return {
 					variant: 'error',
 					icon: CircleAlert,
 					heading: m.billing_banner_cancelled_heading(),
 					body: m.billing_banner_cancelled_body(),
-					action: 'resubscribe'
+					action: overview?.can_subscribe ? 'resubscribe' : 'none'
 				} as const;
 			case 'spend_cap':
 				return {
 					variant: 'error',
 					icon: CircleAlert,
 					heading: m.billing_banner_spend_cap_heading(),
-					body: m.billing_banner_spend_cap_body(),
+					body: overview?.usage_cycle_end
+						? m.billing_banner_spend_cap_until({ date: formatDateShort(overview.usage_cycle_end, true) })
+						: m.billing_banner_spend_cap_body(),
 					action: 'adjust_cap'
 				} as const;
 			case 'bundle_exhausted':
@@ -126,7 +143,7 @@
 					</Button>
 				{:else if view.action === 'resubscribe'}
 					<Button variant="default" size="sm" onclick={onResubscribeClick} data-testid="billing-status-banner-cta">
-						{m.billing_banner_cta_resubscribe()}
+						{recoveryActionLabel(overview?.subscription?.status)}
 					</Button>
 				{:else if view.action !== 'none'}
 					<Button

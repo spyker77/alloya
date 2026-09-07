@@ -3,6 +3,7 @@ import logging
 import re
 import time
 from datetime import timedelta
+from decimal import Decimal, DecimalException
 from enum import StrEnum
 from typing import Any
 
@@ -279,7 +280,23 @@ class TochkaBusinessProvider:
             return None
 
         webhook_type = payload.get("webhookType")
+        if webhook_type in ("incomingPayment", "incomingSbpB2BPayment") and (
+            not CONFIG.TOCHKA_BUSINESS_CUSTOMER_CODE
+            or payload.get("customerCode") != CONFIG.TOCHKA_BUSINESS_CUSTOMER_CODE
+        ):
+            logger.warning("Tochka webhook: recipient customer does not match this deployment")
+            return None
         if webhook_type == "incomingPayment":
+            recipient = payload.get("SideRecipient")
+            if (
+                not isinstance(recipient, dict)
+                or not CONFIG.TOCHKA_BUSINESS_ACCOUNT_NUMBER
+                or not CONFIG.TOCHKA_BUSINESS_BIC
+                or recipient.get("account") != CONFIG.TOCHKA_BUSINESS_ACCOUNT_NUMBER
+                or recipient.get("bankCode") != CONFIG.TOCHKA_BUSINESS_BIC
+            ):
+                logger.warning("Tochka incomingPayment: recipient account does not match this deployment")
+                return None
             return _wire_payment_event(payload)
         if webhook_type == "incomingSbpB2BPayment":
             return _sbp_b2b_payment_event(payload)
@@ -309,10 +326,23 @@ def invoice_status_to_event(status: str, document_id: str) -> WebhookEvent:
 
 
 def _extract_invoice_number(purpose: str) -> str | None:
-    if not purpose:
+    if not isinstance(purpose, str) or not purpose:
         return None
     match = INVOICE_NUMBER_RE.search(purpose)
     return match.group(1) if match else None
+
+
+def _receipt_amount_minor(raw: object) -> int | None:
+    try:
+        amount = Decimal(str(raw))
+        if not amount.is_finite() or amount <= 0 or amount != amount.quantize(Decimal("0.01")):
+            return None
+        minor = amount * 100
+        if minor > 2**63 - 1:
+            return None
+        return int(minor)
+    except DecimalException:
+        return None
 
 
 def _wire_payment_event(payload: dict[str, Any]) -> WebhookEvent | None:
@@ -322,19 +352,31 @@ def _wire_payment_event(payload: dict[str, Any]) -> WebhookEvent | None:
         logger.warning(f"Tochka incomingPayment: no invoice_number in purpose={purpose!r} — cannot correlate")
         return None
 
-    try:
-        amount_rubles = float(payload.get("amount") or 0)
-    except TypeError, ValueError:
-        amount_rubles = 0.0
+    recipient = payload.get("SideRecipient")
+    if not isinstance(recipient, dict):
+        logger.warning("Tochka incomingPayment: missing recipient fields")
+        return None
+    amount = _receipt_amount_minor(recipient.get("amount"))
+    currency = recipient.get("currency")
+    receipt_id = payload.get("paymentId")
+    if (
+        amount is None
+        or not isinstance(currency, str)
+        or not re.fullmatch(r"[A-Z]{3}", currency.upper())
+        or not isinstance(receipt_id, str)
+        or not receipt_id.strip()
+    ):
+        logger.warning("Tochka incomingPayment: invalid receipt amount, currency or identity")
+        return None
 
     return WebhookEvent(
         event_type=WebhookEventType.PAYMENT_SUCCEEDED,
         provider_transaction_id=invoice_number,
-        amount=round(amount_rubles * 100),
-        currency=(payload.get("currency") or "RUB").upper(),
+        amount=amount,
+        currency=currency.upper(),
         metadata={
             "invoice_number": invoice_number,
-            "payment_id": payload.get("paymentId"),
+            "provider_receipt_id": receipt_id,
             "purpose": purpose[:500],
             "channel": PaymentChannelEnum.WIRE,
             "document_number": payload.get("documentNumber"),

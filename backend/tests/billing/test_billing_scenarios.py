@@ -1,4 +1,5 @@
 import inspect
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -17,7 +18,7 @@ from src.enums.notification import NotificationEventEnum
 from src.infrastructure.payments.base import WebhookEvent, WebhookEventType
 from src.models.billing import Subscription
 from src.services import subscription_cancel
-from src.services.billing import CallUsage, settle_call_usage
+from src.services.billing import CallUsage, capture_call_billing, settle_call_usage
 from src.services.ledger import apply_balance_delta
 from src.services.payment import PaymentService
 from src.services.payment_errors import ActiveSubscriptionExists, PaymentRequestError
@@ -99,7 +100,7 @@ def _failed_event(transaction_id: str):
     ids=lambda s: s.value,
 )
 async def test_a_lapsed_customer_can_still_start_a_checkout(db_session, create_subscription, test_user, lapsed):
-    sub = await create_subscription(status=lapsed)
+    sub = await create_subscription(status=lapsed, current_period_end=utcnow() - timedelta(days=3))
 
     with pytest.raises(PaymentRequestError) as refused:
         await PaymentService(db_session).create_checkout(
@@ -202,8 +203,10 @@ async def test_a_call_delivered_before_cancellation_is_still_billed(
     create_subscription,
     create_call,
 ):
-    await create_subscription(status=SubscriptionStatusEnum.CANCELLED, credit_balance=5_000_000)
-    call = await create_call()
+    sub = await create_subscription(credit_balance=5_000_000, cycle_bundle_seconds_used=60_000)
+    call = await create_call(started_at=utcnow())
+    await capture_call_billing(db_session, call, call.started_at)
+    transition(sub, SubscriptionStatusEnum.CANCELLED, "cancelled after call started")
     await db_session.commit()
 
     charged = await settle_call_usage(CallUsage(workspace_id=test_user.workspace_id, call_id=call.id, seconds=600))

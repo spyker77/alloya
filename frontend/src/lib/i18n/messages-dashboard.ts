@@ -255,15 +255,17 @@ export const audioplayer_skipforward = (): string => 'Вперёд на 10 се�
 export const billing_balance_burn_label = (): string => 'Списание за активные номера';
 export const billing_balance_burn_value = (p: { amount: string | number }): string => `${p.amount}/мес`;
 export const billing_balance_description = (): string =>
-	'Списывается за минуты сверх включённых и аренду номеров, оплата проходит на стороне CloudPayments.';
+	'Общий баланс для минут сверх включённых, аренды номеров, смены тарифа и продления подписки.';
 export const billing_balance_empty_with_burn = (): string => 'Баланс пуст — пополните, иначе номера приостановятся.';
 export const billing_balance_runway_days = (p: { days: number }): string =>
 	plural(p.days, {
-		one: `Хватит примерно на ${p.days} день при текущем расходе`,
-		few: `Хватит примерно на ${p.days} дня при текущем расходе`,
-		many: `Хватит примерно на ${p.days} дней при текущем расходе`,
-		other: `Хватит примерно на ${p.days} дня при текущем расходе`
+		one: `Примерно ${p.days} день аренды номеров`,
+		few: `Примерно ${p.days} дня аренды номеров`,
+		many: `Примерно ${p.days} дней аренды номеров`,
+		other: `Примерно ${p.days} дня аренды номеров`
 	});
+export const billing_balance_runway_scope = (): string =>
+	'Оценка только для аренды номеров. Звонки и продление подписки тоже расходуют этот баланс и сократят срок.';
 export const billing_balance_title = (): string => 'Баланс';
 export const billing_balance_topup = (): string => 'Пополнить';
 export const billing_banner_balance_low_body = (): string => 'Пополните, чтобы не прерывать звонки.';
@@ -288,23 +290,28 @@ export const billing_banner_cancelled_body = (): string =>
 export const billing_banner_cancelled_heading = (): string => 'Подписка отменена';
 export const billing_banner_cta_adjust_cap = (): string => 'Изменить лимит';
 export const billing_banner_cta_topup = (): string => 'Пополнить';
-export const billing_banner_cta_resubscribe = (): string => 'Оплатить подписку';
 export const billing_return_topup_success = (): string => 'Платёж принят. Баланс обновится в течение минуты.';
-export const billing_return_topup_fail = (): string => 'Платёж не прошёл. Деньги не списаны — попробуйте ещё раз.';
+export const billing_return_topup_fail = (): string =>
+	'Оплата не завершена. Прежде чем платить снова, проверьте историю платежей — списание может появиться с задержкой.';
 export const billing_return_checkout_success = (): string => 'Оплата принята. Тариф активируется в течение минуты.';
-export const billing_return_checkout_fail = (): string => 'Оплата не прошла. Деньги не списаны — попробуйте ещё раз.';
+export const billing_return_checkout_fail = (): string =>
+	'Оплата не завершена. Прежде чем платить снова, проверьте историю платежей — списание может появиться с задержкой.';
+export const billing_banner_past_due_terminates = (p: { date: string }): string =>
+	`Новые звонки остановлены, номера приостановлены. Оплатите подписку до ${p.date} — иначе она будет завершена, а номера отключены.`;
 export const billing_banner_past_due_body = (): string =>
-	'Звонки и аренда номеров остановлены, пока не поступит оплата за новый период.';
-export const billing_banner_past_due_body_balance = (): string =>
-	'Пока подписка не оплачена, звонки идут с баланса, а аренда номеров недоступна.';
+	'Новые звонки остановлены. Оплатите подписку, чтобы продолжить.';
+export const billing_banner_grace_body = (): string =>
+	'Оплата за новый период ещё не поступила. Звонки пока работают — завершите оплату, чтобы они не остановились.';
 export const billing_banner_past_due_heading = (): string => 'Подписка не продлена';
 export const billing_banner_spend_cap_body = (): string =>
-	'Звонки приостановлены до начала следующего месяца или увеличения лимита.';
+	'Звонки приостановлены: месячный лимит расходов исчерпан. Увеличьте лимит или дождитесь его обновления.';
+export const billing_banner_spend_cap_until = (p: { date: string }): string =>
+	`Звонки приостановлены: лимит расходов исчерпан. Он обновится ${p.date} — чтобы продолжить раньше, увеличьте лимит.`;
 export const billing_banner_spend_cap_heading = (): string => 'Достигнут лимит расходов';
 export const billing_spend_cap_amount = (): string => 'Лимит в месяц';
 export const billing_spend_cap_description = (): string =>
 	'Останавливать новые звонки, когда расходы за месяц (звонки и аренда номеров) достигнут лимита.';
-export const billing_spend_cap_invalid = (): string => 'Укажите лимит целым числом больше нуля.';
+export const billing_spend_cap_invalid = (): string => 'Укажите сумму больше нуля с точностью до копеек.';
 export const billing_spend_cap_save = (): string => 'Сохранить';
 export const billing_spend_cap_title = (): string => 'Лимит расходов';
 export const billing_status_active = (): string => 'Активен';
@@ -318,11 +325,13 @@ export const billing_topup_cancel = (): string => 'Отмена';
 export const billing_topup_custom = (): string => 'Другая сумма';
 export const billing_topup_description = (): string =>
 	'Деньги зачисляются на баланс сразу после оплаты. Это разовое списание — без автоплатежей.';
-export const billing_topup_min_amount = (): string => 'Минимальная сумма пополнения — 100 ₽.';
+export const billing_topup_min_amount = (p: { amount: string }): string =>
+	`Укажите сумму от ${p.amount} с точностью до копеек.`;
 export const billing_topup_no_redirect = (): string =>
-	'Не удалось перейти к оплате — платёж не прошёл. Попробуйте ещё раз.';
+	'Не удалось открыть страницу оплаты. Прежде чем пробовать снова, проверьте историю платежей.';
 export const billing_topup_submit = (): string => 'Оплатить';
 export const billing_topup_title = (): string => 'Пополнить баланс';
+export const billing_usage_cycle_ends_on = (p: { date: string }): string => `Текущий расчётный цикл — до ${p.date}`;
 export const billing_topup_method_card = (): string => 'Картой';
 export const billing_topup_method_sbp = (): string => 'СБП';
 export const billing_topup_method_invoice = (): string => 'По счёту';
@@ -341,6 +350,15 @@ export const billing_renewal_split = (p: { balance: string; card: string }): str
 	`Спишется ${p.balance} с баланса + ${p.card} картой`;
 export const billing_renewal_from_balance = (p: { amount: string }): string => `Спишется с баланса: ${p.amount}`;
 export const billing_renewal_from_card = (p: { amount: string }): string => `Спишется с карты: ${p.amount}`;
+export const billing_renewal_no_autopay = (p: { amount: string; date: string }): string =>
+	`Карта не привязана — продление спишется с баланса. Пополните его ещё на ${p.amount} до ${p.date}, чтобы звонки не остановились.`;
+export const billing_renewal_by_invoice = (p: { date: string; days: number }): string =>
+	plural(p.days, {
+		one: `Счёт на продление придёт на почту накануне ${p.date}. На оплату — ${p.days} календарный день.`,
+		few: `Счёт на продление придёт на почту накануне ${p.date}. На оплату — ${p.days} календарных дня.`,
+		many: `Счёт на продление придёт на почту накануне ${p.date}. На оплату — ${p.days} календарных дней.`,
+		other: `Счёт на продление придёт на почту накануне ${p.date}. На оплату — ${p.days} календарных дня.`
+	});
 export const billing_downgrade_bundle_hint = (): string =>
 	'Минуты, израсходованные в текущем периоде, останутся учтёнными. Если их больше нового пакета, дальнейшие звонки до конца периода пойдут по стоимости сверх пакета.';
 export const calls_calldetails = (): string => 'О звонке';
@@ -692,11 +710,12 @@ export const dashboard_runway_title_balance = (): string => 'Баланс';
 export const dashboard_runway_minutes_value = (p: { minutes: string }): string => `${p.minutes} мин`;
 export const dashboard_runway_ok = (): string => 'Можно звонить';
 export const dashboard_runway_low = (): string => 'Минуты заканчиваются';
-export const dashboard_runway_on_balance = (): string => 'Пакет израсходован, звонки идут с баланса';
+export const dashboard_runway_on_balance = (): string => 'Звонки оплачиваются с баланса';
 export const dashboard_runway_balance_low = (): string => 'Баланс заканчивается — звонки скоро остановятся';
 export const dashboard_runway_rental_at_risk = (): string => 'Баланса не хватит на аренду номеров';
 export const dashboard_runway_blocked = (): string => 'Звонки остановлены — пополните баланс';
 export const dashboard_runway_past_due_balance = (): string => 'Подписка не продлена — звонки идут с баланса';
+export const dashboard_runway_past_due_minutes = (): string => 'Продление ожидает оплаты — пакет минут пока доступен';
 export const dashboard_runway_bar_a11y = (p: { remaining: string; included: string }): string =>
 	`Осталось ${p.remaining} из ${p.included} минут`;
 export const dashboard_runway_topup_cta = (): string => 'Пополнить баланс';
@@ -926,9 +945,9 @@ export const settings_apikeystitle = (): string => 'API-ключи';
 export const settings_billing = (): string => 'Оплата';
 export const settings_cancel_confirm_action = (): string => 'Подтвердить отмену';
 export const settings_cancel_option_period_end_desc = (p: { date: string | number }): string =>
-	`Подписка останется активной до ${p.date} — вы сможете использовать её без ограничений.`;
+	`Автопродление отключится. До ${p.date} сохраняются условия тарифа, включённые минуты и лимит расходов.`;
 export const settings_cancel_option_period_end_desc_nodate = (): string =>
-	'Подписка останется активной до конца текущего расчётного периода.';
+	'Новых продлений не будет. Оплаченные суммы не возвращаются автоматически — возврат можно запросить по условиям оферты.';
 export const settings_cancelatperiodend = (): string => 'Отмена в конце расчётного периода';
 export const settings_cancelsubscription = (): string => 'Отменить подписку';
 export const settings_cancelsubscription_success = (): string => 'Подписка отменена';
@@ -938,17 +957,25 @@ export const settings_changeplan_confirm_title = (): string => 'Подтверд
 export const settings_changeplan_current = (): string => 'Текущий';
 export const settings_changeplan_current_label = (): string => 'Сейчас';
 export const settings_changeplan_description = (): string =>
-	'Выберите новый тариф. При повышении разница спишется сразу, при понижении — зачислится на баланс для следующего продления.';
+	'Выберите новый тариф. При повышении разница спишется сразу, при понижении — зачислится на общий баланс.';
 export const settings_changeplan_narrative_trial = (): string =>
 	'После подтверждения вы перейдёте на страницу оплаты. Тариф активируется сразу после списания.';
 export const settings_changeplan_narrative_lapsed = (): string =>
-	'Подписка сейчас не активна. Выберите тариф и оплатите — доступ вернётся сразу после списания.';
+	'После подтверждения откроется страница оплаты. Подписка обновится, как только платёж пройдёт.';
+export const settings_changeplan_monthly_equivalent = (p: { amount: string }): string =>
+	`В среднем ${p.amount}/мес при оплате за год`;
+export const settings_changeplan_pay = (p: { amount: string }): string => `Оплатить ${p.amount}`;
+export const settings_changeplan_quote_credit = (): string => 'Зачёт неиспользованного периода';
+export const settings_changeplan_quote_due = (): string => 'С баланса сейчас';
+export const settings_changeplan_quote_new_period = (): string => 'Стоимость нового периода';
+export const settings_changeplan_quote_refill = (): string => 'На баланс сейчас';
+export const settings_changeplan_quote_service = (): string => 'Стоимость нового тарифа до конца периода';
 export const settings_changeplan_preview_failed = (): string => 'Не удалось рассчитать сумму. Выберите тариф ещё раз.';
 export const settings_changeplan_preview_loading = (): string => 'Считаем сумму…';
 export const settings_changeplan_preview_debit = (p: { amount: string | number }): string =>
 	`Спишется ${p.amount} с баланса рабочего пространства.`;
 export const settings_changeplan_preview_credit = (p: { amount: string | number }): string =>
-	`${p.amount} зачислится на баланс для следующего продления.`;
+	`${p.amount} зачислится на общий баланс.`;
 export const settings_changeplan_preview_shortfall = (p: { amount: string | number }): string =>
 	`Недостаточно средств — не хватает ${p.amount}. Пополните баланс и повторите.`;
 export const settings_changeplan_new_label = (): string => 'Новый';
@@ -956,7 +983,12 @@ export const settings_changeplan_no_redirect = (): string => 'Не удалос�
 export const settings_changeplan_select = (): string => 'Перейти';
 export const settings_changeplan_success = (): string => 'Тариф изменён';
 export const settings_changeplan_title = (): string => 'Сменить тариф';
-export const settings_resubscribe = (): string => 'Возобновить подписку';
+export const settings_pay_subscription = (): string => 'Оплатить подписку';
+export const settings_subscribe_again = (): string => 'Оформить подписку';
+export const settings_changeplan_resumes_renewal = (): string =>
+	'Смена тарифа возобновит подписку: автопродление снова включится.';
+export const settings_cancel_releases_numbers = (): string =>
+	'Арендованные номера отключатся вместе с подпиской — вернуть их будет нельзя.';
 export const settings_resubscribe_title = (): string => 'Возобновить подписку';
 export const settings_resubscribe_description = (): string =>
 	'Выберите тариф и оплатите — звонки и аренда номеров возобновятся сразу после списания.';
@@ -1103,9 +1135,9 @@ export const settings_legal_invoice_select_plan_description = (): string =>
 	'Счёт будет выставлен на годовую или месячную подписку. После оплаты подписка активируется автоматически.';
 export const settings_legal_invoice_number_label = (): string => 'Номер счёта';
 export const settings_legal_invoice_paid_message = (): string =>
-	'Счёт оплачен — подписка активна. Документы первичного учёта приходят на электронный адрес, указанный в реквизитах.';
+	'Счёт оплачен. Текущее состояние подписки показано выше.';
 export const settings_legal_invoice_pending_message = (): string =>
-	'Счёт выставлен. Оплатите его с расчётного счёта — подписка активируется автоматически после поступления средств.';
+	'Счёт выставлен для оплаты с расчётного счёта. Поступления и зачисления на баланс — в истории платежей ниже.';
 export const settings_legal_invoice_download_pdf = (): string => 'Скачать PDF-счёт';
 export const settings_sbp_dialog_title = (): string => 'Оплата через СБП за секунды';
 export const settings_sbp_select_plan_description = (): string =>
@@ -1197,7 +1229,13 @@ export const settings_paymentstatus = (): string => 'Статус';
 export const settings_perminute = (): string => '/мин';
 export const settings_permonth = (): string => '/мес';
 export const settings_plan_remaining = (): string => 'Осталось минут';
-export const settings_awaiting_payment = (): string => 'Ожидает оплаты';
+export const settings_payment_balance_credit = (p: { amount: string }): string => `Зачислено на баланс: ${p.amount}`;
+export const settings_payment_requested = (p: { amount: string }): string => `Сумма к оплате: ${p.amount}`;
+export const settings_payment_refunded = (p: { amount: string }): string => `Возвращено: ${p.amount}`;
+export const settings_payment_reconciliation_title = (): string => 'Проверяем банковский платёж';
+export const settings_payment_reconciliation_description = (): string =>
+	'Поступление по этому платежу требует ручной сверки. Если есть вопросы, напишите в поддержку.';
+export const settings_period_ends_on = (p: { date: string }): string => `Действует до ${p.date}`;
 export const settings_resumesubscription = (): string => 'Возобновить подписку';
 export const settings_resumesubscription_success = (): string => 'Подписка возобновлена';
 export const settings_peryear = (): string => '/год';
@@ -1362,6 +1400,10 @@ export const numbers_stat_active = (): string => 'Активные';
 export const numbers_stat_unassigned = (): string => 'Без ассистента';
 export const numbers_stat_unassigned_hint = (): string => 'Звонки на них останутся без ответа';
 export const numbers_subtitle = (): string => 'Куда звонят клиенты и с чего звоните вы.';
+export const numbers_rental_fee = (p: { amount: string }): string => `Аренда: ${p.amount}/мес`;
+export const numbers_rental_next_charge = (p: { date: string }): string => `Следующее списание: ${p.date}`;
+export const numbers_rental_recover_until = (p: { date: string }): string =>
+	`Пополните баланс до ${p.date}, чтобы сохранить номер`;
 export const numbers_signature_title = (): string => 'Подпись звонка';
 export const numbers_signature_lead = (): string =>
 	'По закону операторы связи подписывают звонки бизнеса: вместо незнакомого номера клиент видит подпись.';

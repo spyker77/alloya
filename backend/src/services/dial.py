@@ -10,7 +10,7 @@ from src.models.call import Call
 from src.security.destination_filter import looks_like_bad_destination
 from src.services.billing import can_workspace_make_calls
 from src.services.call import CallService
-from src.services.do_not_call import DO_NOT_CALL_DETAIL, number_opted_out
+from src.services.do_not_call import DO_NOT_CALL_DETAIL, is_do_not_call
 from src.taskiq.tasks.call import process_call_task
 from src.utils.phone import normalize_to_e164
 from src.utils.time_utils import utcnow
@@ -81,7 +81,7 @@ async def place_outbound_call(
 
     if reason := looks_like_bad_destination(called_number):
         raise DestinationBlocked(reason)
-    if await number_opted_out(workspace_id, called_number):
+    if await is_do_not_call(db, workspace_id, called_number):
         raise DoNotCall()
 
     if scheduled_at is not None and scheduled_at <= utcnow():
@@ -92,7 +92,7 @@ async def place_outbound_call(
     if not assistant_config:
         raise AssistantNotFound(str(assistant_id))
 
-    allowed, billing_reason = await can_workspace_make_calls(workspace_id)
+    allowed, billing_reason = await can_workspace_make_calls(db, workspace_id)
     if not allowed:
         raise BillingNotAllowed(billing_reason)
 

@@ -13,7 +13,7 @@
 	import { Alert } from '$lib/components/ui/alert';
 	import type { AssistantResponse as Assistant } from '$lib/api/generated';
 	import { validateCron, ScheduleType, type ScheduleTypeType } from '$lib/constants';
-	import { Upload, FileText, Trash2 } from 'lucide-svelte';
+	import { Upload, FileText, Trash2 } from '@lucide/svelte';
 
 	let {
 		name = $bindable(''),

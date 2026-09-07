@@ -36,11 +36,16 @@ from src.services.billing import (
     compute_balance_runway,
     get_cycle_billed_minor,
     get_cycle_usage_seconds,
+    has_paid_coverage,
     renewal_credit_applied,
     renewal_price,
     resolve_entitlement,
 )
+from src.services.subscription_renewal import WIRE_RENEWAL_GRACE_DAYS
+from src.services.subscription_state import termination_at
 from src.services.trial import get_trial_summary
+from src.services.usage_cycle import cycle_end_for
+from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/billing", tags=["billing"])
@@ -65,38 +70,57 @@ async def get_billing_overview(ws: WorkspaceOwner, payment_service: PaymentSvc) 
         cycle_seconds = await get_cycle_usage_seconds(subscription)
 
     entitlement = await resolve_entitlement(subscription)
+    paid_through = subscription is not None and has_paid_coverage(subscription, utcnow())
+    managed_subscription = subscription is not None and subscription.status in (
+        SubscriptionStatusEnum.ACTIVE,
+        SubscriptionStatusEnum.PAST_DUE,
+    )
+    pending_renewal = subscription is not None and await payment_service.has_pending_renewal(subscription)
 
     renewal_price_minor = 0
     renewal_credit_minor = 0
-    if (
-        subscription
-        and subscription.plan
-        and subscription.status == SubscriptionStatusEnum.ACTIVE
-        and not subscription.cancel_at_period_end
-    ):
+    if subscription and subscription.plan and managed_subscription and not subscription.cancel_at_period_end:
         renewal_price_minor = renewal_price(subscription)
         renewal_credit_minor = renewal_credit_applied(subscription)
 
     return BillingOverviewResponse(
         subscription=subscription,
         recent_payments=recent_payments,
-        trial=await get_trial_summary(ws.workspace_id),
+        trial=get_trial_summary(subscription),
         cycle_billed_minor=cycle_billed,
         cycle_seconds_used=cycle_seconds,
-        monthly_burn_minor=(await compute_balance_runway(ws.workspace_id)).monthly_burn_minor,
+        included_seconds_remaining=entitlement.included_seconds_remaining,
+        monthly_burn_minor=(await compute_balance_runway(payment_service.db, ws.workspace_id)).monthly_burn_minor,
         calls_admitted=entitlement.admits,
         calls_blocked_i18n_key=entitlement.blocked_i18n_key,
         renewal_price_minor=renewal_price_minor,
         renewal_credit_minor=renewal_credit_minor,
         autopay_enabled=bool(subscription and subscription.provider_token),
         card_provider=CONFIG.PRIMARY_CARD_PROVIDER,
+        can_change_plan=bool(
+            subscription
+            and subscription.status == SubscriptionStatusEnum.ACTIVE
+            and paid_through
+            and not pending_renewal
+        ),
+        can_subscribe=not (managed_subscription and paid_through) and not pending_renewal,
+        can_cancel=bool(managed_subscription and not subscription.cancel_at_period_end),
+        can_resume=bool(
+            subscription
+            and subscription.status == SubscriptionStatusEnum.ACTIVE
+            and paid_through
+            and subscription.cancel_at_period_end
+        ),
+        usage_cycle_end=cycle_end_for(subscription, utcnow()) if subscription else None,
+        wire_invoice_term_days=WIRE_RENEWAL_GRACE_DAYS,
+        access_terminates_at=termination_at(subscription) if subscription else None,
     )
 
 
 @router.get("/trial")
-async def get_workspace_trial(ws: WorkspaceViewer) -> TrialSummaryResponse | None:
+async def get_workspace_trial(ws: WorkspaceViewer, payment_service: PaymentSvc) -> TrialSummaryResponse | None:
     """Возвращает состояние триала: включённые минуты и остаток. `null`, если триала нет. Доступно всем участникам рабочего пространства."""
-    return await get_trial_summary(ws.workspace_id)
+    return get_trial_summary(await payment_service.get_subscription(ws.workspace_id))
 
 
 @router.get("/subscription")

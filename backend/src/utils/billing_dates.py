@@ -37,7 +37,3 @@ def prorate_amount(
         return full_amount
 
     return int(full_amount * remaining_seconds / total_seconds)
-
-
-def generate_order_ref(now: datetime) -> str:
-    return str(int(now.timestamp() * 1000))[-13:]

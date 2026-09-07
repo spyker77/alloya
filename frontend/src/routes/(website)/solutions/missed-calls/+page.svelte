@@ -3,7 +3,7 @@
 	import { faqItems } from '$lib/i18n/lookups-website';
 
 	import { page } from '$app/state';
-	import { Headset, PhoneForwarded, Shield, Timer, Gift, BookOpen, Send } from 'lucide-svelte';
+	import { Headset, PhoneForwarded, Shield, Timer, Gift, BookOpen, Send } from '@lucide/svelte';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import Section from '$lib/components/website/Section.svelte';
 	import FeatureCard from '$lib/components/website/FeatureCard.svelte';

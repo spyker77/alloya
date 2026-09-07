@@ -7360,183 +7360,6 @@
         }
       }
     },
-    "/api/partner/stats": {
-      "get": {
-        "tags": [
-          "partner"
-        ],
-        "summary": "Get Partner Stats",
-        "description": "Партнёрская статистика рабочего пространства: реферальный код, уровень, комиссия, клиенты (только owner/admin).",
-        "operationId": "get_partner_stats",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PartnerStatsResponse"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "APIKeyHeader": []
-          },
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
-    "/api/compliance/erase": {
-      "post": {
-        "tags": [
-          "compliance"
-        ],
-        "summary": "Erase Data By Phone",
-        "description": "152-ФЗ ст. 21 (право на удаление). Безвозвратно удаляет все данные,\nсвязанные с указанным номером в рамках рабочего пространства. Действие\nнеобратимо; администратор получает письменное подтверждение.",
-        "operationId": "erase_data_by_phone",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ErasureRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErasureResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "APIKeyHeader": []
-          },
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
-    "/api/compliance/export": {
-      "get": {
-        "tags": [
-          "compliance"
-        ],
-        "summary": "Export Data By Phone",
-        "description": "152-ФЗ ст. 14 (право на доступ). Возвращает все данные, связанные с\nуказанным номером в рамках рабочего пространства: метаданные звонков\nи расшифровки.",
-        "operationId": "export_data_by_phone",
-        "security": [
-          {
-            "APIKeyHeader": []
-          },
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "phone_number",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 10,
-              "maxLength": 20,
-              "description": "Phone number to export data for",
-              "title": "Phone Number"
-            },
-            "description": "Phone number to export data for"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ExportResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/contact": {
-      "post": {
-        "tags": [
-          "contact"
-        ],
-        "summary": "Submit Contact Form",
-        "description": "Публичная контактная форма сайта.",
-        "operationId": "submit_contact_form",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ContactMessageCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ContactMessageResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/webhooks/events": {
       "get": {
         "tags": [
@@ -7899,6 +7722,183 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WebhookDeliveryListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/compliance/erase": {
+      "post": {
+        "tags": [
+          "compliance"
+        ],
+        "summary": "Erase Data By Phone",
+        "description": "152-ФЗ ст. 21 (право на удаление). Безвозвратно удаляет все данные,\nсвязанные с указанным номером в рамках рабочего пространства. Действие\nнеобратимо; администратор получает письменное подтверждение.",
+        "operationId": "erase_data_by_phone",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ErasureRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErasureResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/compliance/export": {
+      "get": {
+        "tags": [
+          "compliance"
+        ],
+        "summary": "Export Data By Phone",
+        "description": "152-ФЗ ст. 14 (право на доступ). Возвращает все данные, связанные с\nуказанным номером в рамках рабочего пространства: метаданные звонков\nи расшифровки.",
+        "operationId": "export_data_by_phone",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "phone_number",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 10,
+              "maxLength": 20,
+              "description": "Phone number to export data for",
+              "title": "Phone Number"
+            },
+            "description": "Phone number to export data for"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/partner/stats": {
+      "get": {
+        "tags": [
+          "partner"
+        ],
+        "summary": "Get Partner Stats",
+        "description": "Партнёрская статистика рабочего пространства: реферальный код, уровень, комиссия, клиенты (только owner/admin).",
+        "operationId": "get_partner_stats",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerStatsResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/contact": {
+      "post": {
+        "tags": [
+          "contact"
+        ],
+        "summary": "Submit Contact Form",
+        "description": "Публичная контактная форма сайта.",
+        "operationId": "submit_contact_form",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactMessageCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactMessageResponse"
                 }
               }
             }
@@ -9614,6 +9614,10 @@
             "type": "array",
             "title": "Recent Payments"
           },
+          "included_seconds_remaining": {
+            "type": "integer",
+            "title": "Included Seconds Remaining"
+          },
           "trial": {
             "anyOf": [
               {
@@ -9670,15 +9674,67 @@
             "title": "Autopay Enabled",
             "default": false
           },
+          "can_change_plan": {
+            "type": "boolean",
+            "title": "Can Change Plan"
+          },
+          "can_subscribe": {
+            "type": "boolean",
+            "title": "Can Subscribe"
+          },
+          "can_cancel": {
+            "type": "boolean",
+            "title": "Can Cancel"
+          },
+          "can_resume": {
+            "type": "boolean",
+            "title": "Can Resume"
+          },
+          "usage_cycle_end": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage Cycle End"
+          },
           "card_provider": {
             "$ref": "#/components/schemas/PaymentProviderEnum"
+          },
+          "wire_invoice_term_days": {
+            "type": "integer",
+            "title": "Wire Invoice Term Days"
+          },
+          "access_terminates_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Terminates At"
           }
         },
         "type": "object",
         "required": [
           "subscription",
           "recent_payments",
-          "card_provider"
+          "included_seconds_remaining",
+          "can_change_plan",
+          "can_subscribe",
+          "can_cancel",
+          "can_resume",
+          "usage_cycle_end",
+          "card_provider",
+          "wire_invoice_term_days",
+          "access_terminates_at"
         ],
         "title": "BillingOverviewResponse"
       },
@@ -14121,6 +14177,12 @@
             },
             "type": "array",
             "title": "Customers"
+          },
+          "unresolved_refunds": {
+            "type": "integer",
+            "title": "Unresolved Refunds",
+            "description": "Оплаты с возвратами, требующими сверки исходного начисления",
+            "default": 0
           }
         },
         "type": "object",
@@ -14172,6 +14234,10 @@
             "type": "string",
             "format": "date-time",
             "title": "Period Start"
+          },
+          "period_key": {
+            "type": "string",
+            "title": "Period Key"
           },
           "currency": {
             "type": "string",
@@ -14229,6 +14295,7 @@
         "type": "object",
         "required": [
           "period_start",
+          "period_key",
           "currency",
           "tier",
           "gross_commission",
@@ -14308,6 +14375,29 @@
             "type": "integer",
             "title": "Amount"
           },
+          "received_amount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received Amount"
+          },
+          "refunded_amount": {
+            "type": "integer",
+            "title": "Refunded Amount"
+          },
+          "wallet_credit_minor": {
+            "type": "integer",
+            "title": "Wallet Credit Minor"
+          },
+          "reconciliation_required": {
+            "type": "boolean",
+            "title": "Reconciliation Required"
+          },
           "currency": {
             "$ref": "#/components/schemas/CurrencyEnum"
           },
@@ -14368,6 +14458,18 @@
             ],
             "title": "Subscription Id"
           },
+          "plan_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Id"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -14378,6 +14480,10 @@
         "required": [
           "id",
           "amount",
+          "received_amount",
+          "refunded_amount",
+          "wallet_credit_minor",
+          "reconciliation_required",
           "currency",
           "status",
           "description",
@@ -14386,6 +14492,7 @@
           "paid_at",
           "workspace_id",
           "subscription_id",
+          "plan_id",
           "created_at"
         ],
         "title": "PaymentResponse"

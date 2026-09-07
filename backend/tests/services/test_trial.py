@@ -10,7 +10,7 @@ from src.enums.common import WorkspaceRoleEnum
 from src.infrastructure.payments.base import CardProvider, WebhookEvent
 from src.models.billing import BillingPlan, Subscription
 from src.models.workspace import WorkspaceInvite
-from src.services.billing import calculate_call_billing, can_workspace_make_calls
+from src.services.billing import CallUsage, can_workspace_make_calls, price_running_total
 from src.services.payment import PaymentService
 from src.services.payment_errors import ActiveSubscriptionExists
 from src.services.trial import get_trial_summary
@@ -98,6 +98,7 @@ async def test_invited_user_does_not_get_own_trial_subscription(db_session, crea
     ],
 )
 async def test_trial_admit_vs_usage(
+    db_session,
     test_user,
     create_subscription,
     create_billing_plan,
@@ -121,13 +122,13 @@ async def test_trial_admit_vs_usage(
         cycle_bundle_seconds_used=usage_seconds,
     )
 
-    allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
+    allowed, reason = await can_workspace_make_calls(db_session, test_user.workspace_id)
     assert allowed is expected_allowed
     if reason_substr:
         assert reason_substr in reason.lower()
 
 
-async def test_trial_does_not_expire_on_wall_clock(test_user, create_subscription):
+async def test_trial_does_not_expire_on_wall_clock(db_session, test_user, create_subscription):
     now = utcnow()
     await create_subscription(
         status=SubscriptionStatusEnum.TRIALING,
@@ -135,18 +136,18 @@ async def test_trial_does_not_expire_on_wall_clock(test_user, create_subscriptio
         current_period_start=now - timedelta(days=60),
         current_period_end=now - timedelta(days=1),
     )
-    allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
+    allowed, reason = await can_workspace_make_calls(db_session, test_user.workspace_id)
     assert allowed is True, reason
 
 
-async def test_cancelled_subscription_blocks_admit(test_user, create_subscription):
+async def test_cancelled_subscription_blocks_admit(db_session, test_user, create_subscription):
     await create_subscription(status=SubscriptionStatusEnum.CANCELLED)
-    allowed, reason = await can_workspace_make_calls(test_user.workspace_id)
+    allowed, reason = await can_workspace_make_calls(db_session, test_user.workspace_id)
     assert allowed is False
     assert "отменена" in reason.lower()
 
 
-async def test_billing_trial_plan_overage_is_zero(create_subscription, create_billing_plan, test_user):
+async def test_billing_trial_plan_overage_is_zero(create_subscription, create_billing_plan, create_billable_call):
     trial_plan = await create_billing_plan(
         slug=f"trial-overage-{uuid4().hex[:8]}",
         included_minutes=10,
@@ -159,10 +160,12 @@ async def test_billing_trial_plan_overage_is_zero(create_subscription, create_bi
         plan=trial_plan,
         status=SubscriptionStatusEnum.TRIALING,
         payment_provider=None,
-        cycle_bundle_seconds_used=600,
+        cycle_bundle_seconds_used=540,
     )
 
-    cost = await calculate_call_billing(test_user.workspace_id, 120)
+    call = await create_billable_call(120)
+    assert call.billing_included_seconds == 600
+    cost = await price_running_total(CallUsage(call.workspace_id, call.id, 120))
     assert cost == 0
 
 
@@ -192,7 +195,10 @@ async def test_checkout_succeeds_while_on_trial(db_session, test_user, test_bill
 
 
 async def test_checkout_rejects_already_active_subscription(
-    db_session, test_user, test_billing_plan, create_subscription
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
 ):
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE)
     service = PaymentService(db_session)
@@ -251,13 +257,18 @@ async def test_successful_payment_upgrades_trial_sub_to_active_in_place(
 
 
 async def test_get_trial_summary_returns_none_for_non_trial(test_user, create_subscription):
-    await create_subscription(status=SubscriptionStatusEnum.ACTIVE)
-    summary = await get_trial_summary(test_user.workspace_id)
+    subscription = await create_subscription(status=SubscriptionStatusEnum.ACTIVE)
+    summary = get_trial_summary(subscription)
     assert summary is None
 
 
-async def test_get_trial_summary_returns_usage_payload(test_user):
-    summary = await get_trial_summary(test_user.workspace_id)
+def test_get_trial_summary_returns_none_without_subscription():
+    assert get_trial_summary(None) is None
+
+
+async def test_get_trial_summary_returns_usage_payload(db_session, test_user):
+    subscription = await PaymentService(db_session).get_subscription(test_user.workspace_id)
+    summary = get_trial_summary(subscription)
     assert summary is not None
     assert summary["plan_name"] == "Trial"
     assert summary["included_minutes"] == 60
@@ -274,14 +285,15 @@ async def test_get_trial_summary_rounds_used_minutes_up(test_user, db_session):
         .values(cycle_bundle_seconds_used=1)
     )
     await db_session.commit()
-    summary = await get_trial_summary(test_user.workspace_id)
+    subscription = await PaymentService(db_session).get_subscription(test_user.workspace_id)
+    summary = get_trial_summary(subscription)
     assert summary is not None
     assert summary["used_minutes"] == 1
     assert summary["remaining_minutes"] == 59
     assert summary["at_cap"] is False
 
 
-async def test_get_trial_summary_flags_at_cap(test_user, create_subscription, create_billing_plan):
+async def test_get_trial_summary_flags_at_cap(db_session, test_user, create_subscription, create_billing_plan):
     trial_plan = await create_billing_plan(
         slug=f"trial-cap-{uuid4().hex[:8]}",
         included_minutes=10,
@@ -297,7 +309,8 @@ async def test_get_trial_summary_flags_at_cap(test_user, create_subscription, cr
         cycle_bundle_seconds_used=600,  # 10 min exactly
     )
 
-    summary = await get_trial_summary(test_user.workspace_id)
+    subscription = await PaymentService(db_session).get_subscription(test_user.workspace_id)
+    summary = get_trial_summary(subscription)
     assert summary is not None
     assert summary["at_cap"] is True
     assert summary["remaining_minutes"] == 0

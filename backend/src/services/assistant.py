@@ -7,11 +7,12 @@ from sqlalchemy import case, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from src.ai.agents.reflection_agent import ExcerptTurn, ReflectionResult, guideline_excerpt
 from src.ai.agents.specialty_agent import derive_specialty
-from src.ai.self_improve import rebuilt_enhanced_prompt
+from src.ai.self_improve import MAX_ACTIVE_GUIDELINES, build_enhanced_prompt, normalize_guideline
 from src.enums.assistant import AssistantGuidelineStatusEnum
 from src.enums.telephony import CallStatusEnum, SentimentEnum
-from src.infrastructure.db import get_db
+from src.infrastructure.db import get_db, lock_and_refresh
 from src.infrastructure.storage import delete_file, save_file
 from src.models.assistant import Assistant
 from src.models.assistant_guideline import AssistantGuideline
@@ -243,7 +244,7 @@ class AssistantService:
             )
 
         if update_data.get("system_prompt") not in (None, assistant.system_prompt):
-            assistant.specialty = await derive_specialty(update_data["system_prompt"])
+            update_data["specialty"] = await derive_specialty(update_data["system_prompt"])
 
         for field_name in ("enabled_integration_connection_ids", "enabled_mcp_connection_ids"):
             if update_data.get(field_name) is not None:
@@ -251,13 +252,8 @@ class AssistantService:
 
         has_changes = update_data or knowledge_docs_was_set
         if has_changes:
-            if "system_prompt" in update_data:
-                update_data["enhanced_system_prompt"] = await rebuilt_enhanced_prompt(
-                    self.db,
-                    assistant_id,
-                    update_data["system_prompt"],
-                )
-
+            if knowledge_docs_was_set:
+                await self._sync_knowledge_documents(assistant, knowledge_document_ids or [], workspace_id)
             if update_data:
                 await self.db.execute(
                     update(Assistant)
@@ -268,8 +264,9 @@ class AssistantService:
                 if not assistant:
                     return None
 
-            if knowledge_docs_was_set:
-                await self._sync_knowledge_documents(assistant, knowledge_document_ids or [], workspace_id)
+            if "system_prompt" in update_data:
+                await self.db.refresh(assistant, ["enhanced_system_prompt"])
+                await self._rebuild_learning_prompt(assistant)
 
             await self.db.commit()
 
@@ -413,6 +410,14 @@ class AssistantService:
         workspace_id: UUID,
         new_status: AssistantGuidelineStatusEnum,
     ) -> AssistantGuideline | None:
+        assistant = (
+            await lock_and_refresh(
+                self.db,
+                select(Assistant).where(Assistant.id == assistant_id, Assistant.workspace_id == workspace_id),
+            )
+        ).scalar_one_or_none()
+        if assistant is None:
+            return None
         guideline = (
             await self.db.execute(
                 select(AssistantGuideline).where(
@@ -425,18 +430,93 @@ class AssistantService:
         if guideline is None:
             return None
         guideline.status = new_status
-        await self.db.flush()
-        assistant_result = await self.db.execute(select(Assistant).where(Assistant.id == assistant_id))
-        assistant = assistant_result.scalar_one_or_none()
-        if assistant is not None:
-            assistant.enhanced_system_prompt = await rebuilt_enhanced_prompt(
-                self.db,
-                assistant_id,
-                assistant.system_prompt,
-            )
+        await self._rebuild_learning_prompt(assistant)
         await self.db.commit()
         logger.info(f"Guideline {guideline_id} for assistant {assistant_id} set to {new_status.value}")
         return guideline
+
+    async def apply_guidelines(
+        self,
+        assistant_id: UUID,
+        workspace_id: UUID,
+        source_call_id: UUID,
+        reflection: ReflectionResult,
+        transcript: list[ExcerptTurn],
+    ) -> int:
+        assistant = (
+            await lock_and_refresh(
+                self.db,
+                select(Assistant).where(Assistant.id == assistant_id, Assistant.workspace_id == workspace_id),
+            )
+        ).scalar_one_or_none()
+        if assistant is None or not assistant.self_improve_enabled:
+            return 0
+        source_exists = await self.db.scalar(
+            select(Call.id).where(
+                Call.id == source_call_id, Call.assistant_id == assistant_id, Call.workspace_id == workspace_id
+            )
+        )
+        if source_exists is None:
+            return 0
+        already_learned = await self.db.scalar(
+            select(AssistantGuideline.id)
+            .where(AssistantGuideline.assistant_id == assistant_id, AssistantGuideline.source_call_id == source_call_id)
+            .limit(1)
+        )
+        if already_learned is not None:
+            return 0
+        active = list(
+            await self.db.scalars(
+                select(AssistantGuideline).where(
+                    AssistantGuideline.assistant_id == assistant_id,
+                    AssistantGuideline.status == AssistantGuidelineStatusEnum.ACTIVE,
+                )
+            )
+        )
+        known = {normalize_guideline(row.guideline) for row in active}
+        available = max(0, MAX_ACTIVE_GUIDELINES - len(active))
+        created = 0
+        for candidate in reflection.guidelines:
+            if created >= available:
+                break
+            normalized = normalize_guideline(candidate.guideline)
+            if normalized in known:
+                continue
+            excerpt = guideline_excerpt(candidate, reflection.lapse_turn, transcript)
+            self.db.add(
+                AssistantGuideline(
+                    workspace_id=workspace_id,
+                    assistant_id=assistant_id,
+                    source_call_id=source_call_id,
+                    guideline=candidate.guideline,
+                    reason=candidate.reason,
+                    excerpt_turns=[turn.model_dump(mode="json") for turn in excerpt],
+                    status=AssistantGuidelineStatusEnum.ACTIVE,
+                )
+            )
+            known.add(normalized)
+            created += 1
+        if created:
+            await self._rebuild_learning_prompt(assistant)
+        await self.db.commit()
+        return created
+
+    async def _rebuild_learning_prompt(self, assistant: Assistant) -> None:
+        await self.db.flush()
+        active = await self.db.scalars(
+            select(AssistantGuideline.guideline)
+            .where(
+                AssistantGuideline.assistant_id == assistant.id,
+                AssistantGuideline.status == AssistantGuidelineStatusEnum.ACTIVE,
+            )
+            .order_by(AssistantGuideline.created_at, AssistantGuideline.id)
+        )
+        guidelines = list(active)
+        assistant.enhanced_system_prompt = (
+            build_enhanced_prompt(assistant.system_prompt, guidelines)
+            if assistant.system_prompt and guidelines
+            else None
+        )
 
     async def count_guidelines_by_status(
         self,

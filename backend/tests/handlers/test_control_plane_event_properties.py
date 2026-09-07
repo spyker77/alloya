@@ -185,8 +185,9 @@ async def _drive(leg: str, events: list[tuple]) -> None:
     continuations = compensations.get("provider_truncated_done", 0)
     stalls = compensations.get("provider_midstream_stall", 0)
     reprompts = compensations.get("dead_turn_reprompt", 0) + compensations.get("empty_text_reprompt", 0)
+    remedies = compensations.get("response_owed", 0)
     redrives = sum(1 for m in tape.sent if m.get("type") == "response.create")
-    assert redrives <= caller_turns + continuations + stalls + reprompts + 1
+    assert redrives <= caller_turns + continuations + stalls + reprompts + remedies + 1
 
     assert h.turn.played_ms() >= 0
     assert h.turn.heard_ms is None or h.turn.heard_ms >= 0

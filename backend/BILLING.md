@@ -1,341 +1,402 @@
 # Billing model
 
-The one spec for how money moves in alloya. Reconstructed from code (July 2026); the file:symbol references
-are the source of truth — when they drift, fix the code or this doc, not your memory.
+Current implementation contract, synchronized 7 September 2026. Paths below are relative to
+`backend/src/` unless stated otherwise. This describes accounting in the application, not audited
+unit economics, tax certification or proof that the current production merchant configuration is correct.
 
-## Mental model
+## Money and its owners
 
-Two independent things, often confused:
+Amounts are integer minor units with an explicit currency. A subscription purchases service and a
+monthly minutes allowance; `credit_balance` is a separate prepaid wallet. Calls use available included
+seconds before wallet-funded overage. The same wallet also funds rentals, tariff changes and renewals.
+Cash received, wallet movements, service delivered and vendor costs are different measurements.
+Cash and accumulated monetary columns use PostgreSQL `BIGINT`, including receipts, refunds and
+partner allocations. A valid large bank transfer must not overflow a 32-bit invoice-era column.
 
-- **Subscription** — a recurring *fee* (`plan.monthly_price` / `yearly_price`) that unlocks a **monthly bundle of
-  included minutes** for the current usage cycle, including on a yearly tariff. The fee is **not** money you hold;
-  it buys a minutes entitlement.
-- **`credit_balance`** — a separate **prepaid wallet** (kopecks) you top up. It pays for **overage** (calls past the
-  bundle), **phone-number rentals**, *and* **paid-upgrade proration**, from one shared pool.
+| Concept | Owning symbols | Contract |
+| --- | --- | --- |
+| Tariff terms | `services/plan_catalog.py`, `models/billing.py:BillingPlan` | Price/allowance changes create a new version; existing references keep their terms. Presentation can change without repricing. |
+| Wallet | `services/ledger.py:apply_balance_delta`, `apply_call_charge` | Both enter the same locked ledger writer. Every movement creates a signed `BalanceEntry`; the wallet equals its ledger sum. |
+| Billing period | `services/subscription_period.py:retime_period`, `grant_period`, `renew_period` | A monthly or yearly service period is distinct from the monthly usage cycle. |
+| Usage cycle | `services/usage_cycle.py`, `services/call_billing.py:checkpoint_usage_cycle` | Live subscription counters coexist with durable `SubscriptionUsageCycle` history for late settlement. |
+| Status and retries | `services/subscription_state.py:transition` and retry helpers | Customer nonpayment, provider failure and an unknown charge outcome have different consequences. |
 
-Calls draw from the bundle first (free), then from the wallet (overage). A tariff purchase never adds to the wallet;
-a top-up never touches the subscription. Keep these two mental buckets separate and most confusion disappears.
+The ledger clamps a debit to the available wallet, records the uncovered amount as
+`BalanceEntry.shortfall_minor`, and returns the actual movement. A shortfall is evidence requiring
+reconciliation, not permission to charge a saved card or silently write off a customer obligation.
+`taskiq/tasks/billing.py:reconcile_wallet_ledger_task` checks active wallets against their ledgers.
 
-## Every rouble is written down
+## Calls, cycles and the spend cap
 
-`credit_balance` is no longer a number code adjusts wherever it likes. **`apply_balance_delta`
-(`services/ledger.py`) is the only function permitted to write it**, and it records a signed
-`BalanceEntry` for every move — so a wallet equals the sum of its ledger, and
-`reconcile_wallet_ledger_task` re-derives all of them nightly and logs any drift. It also owns
-`cycle_debit_minor`: only the reasons in `CAPPED_SPEND_REASONS` (call charge, phone rental and its
-refund) move the spend-cap odometer, so subscription fees, top-ups and clawbacks deliberately do not.
-A debit larger than the wallet is clamped to zero and the uncovered part is kept as
-`shortfall_minor` — money owed is recorded, never silently forgiven.
+`handlers/call.py:_handle_start_event` calls `services/billing.py:capture_call_billing` at media start.
+A compare-and-set captures `Call.billing_plan_id`, `billing_cycle_start`, `billing_included_seconds`
+and currency once. Settlement uses that immutable tariff version and starting cycle, not whichever
+tariff or month is current when the call ends or a retry finally succeeds.
 
-This exists because the concept had 16 hand-written sites and credits never entered the ledger at
-all, which is how a downgrade could mint wallet credit that a later refund never reclaimed. The
-invariants are enforced in `backend/tests/billing/` rather than by convention.
+`services/billing.py:settle_call_usage` locks the workspace and subscription, checks/claims the unique
+`CUSTOMER_CALL_CHARGE` event, consumes the recorded cycle's remaining bundle and calls
+`apply_call_charge` atomically. Overage is `billable_seconds * price_per_extra_minute // 60`.
+Concurrent calls share that cycle; capture does not reserve a separate bundle for every call.
+Old-cycle settlement updates its historical odometers without consuming the new month's counters.
+The event retains calculated and applied amounts; the returned charge is the actual wallet debit.
 
-## Refunds only reclaim what the payment actually gave
+`price_running_total` and settlement use the same captured-term calculation. A legacy call without
+captured terms receives a recorded zero-charge waiver (`missing_billing_terms`). At settlement,
+missing history for an already captured call is an error, never an excuse to price it at today's tariff.
 
-Every applied refund writes a `PaymentRefund` ledger row (the capped delta, deduped on
-`(payment_id, provider_refund_id)` with `ON CONFLICT DO NOTHING`, so a provider replaying the webhook is a
-no-op enforced by Postgres, not by application bookkeeping). `Payment.refunded_amount` is a DERIVED cache of
-that ledger — `refund_cache_matches_the_ledger` (`billing_invariants.py`) reports drift — and partner
-commission windows read the rows' own timestamps, which is what stopped a second partial refund from
-re-clawing the whole cumulative total every month.
+`PaymentReconciler.reconcile_failed_settlements` retries marked failures within its bounded
+`LOOKBACK`. Calls cut off by our wedged-call recovery are not converted into recoverable customer
+revenue. Transfers include the connected human conversation, not silence after the last peer leaves.
 
-A **top-up** refund claws the wallet back by the refunded amount: that payment put the money there.
-A **plan** refund is different — buying a plan never credits the wallet, so a plan refund reclaims at
-most the `PLAN_CHANGE_CREDIT` a later downgrade minted out of that charge, computed from the ledger
-(`payment_settlement.py:_unclawed_plan_change_credit`, netted against clawbacks already taken so two refunds
-cannot reclaim the same credit twice). Without that scope a courtesy refund of a plan charge drained
-the customer's unrelated prepaid call money and recorded a shortfall they never owed.
+Usage rolls monthly on `usage_anchor_day`, independently of `billing_anchor_day`.
+Pure reads treat a stale live cycle as unused; writers checkpoint before rolling. `grant_period`
+starts a fresh usage cycle for activation; `renew_period` extends service and rolls only when the
+usage month is actually due. Recovery of an ACTIVE/PAST_DUE subscription through a customer
+checkout (`_activate_or_create_subscription`) retimes the period from the payment and keeps the
+running usage cycle while its month is current (`usage_cycle.py:cycle_is_current`) — the bundle a
+dunning window already rolled is not minted a second time and the spend odometer keeps counting;
+a lapse longer than the cycle's month starts a fresh cycle. Early renewal does not reset current usage. Tariff changes use
+`rebase_bundle_usage` and `elapsed_share_of_bundle_delta` for the elapsed share of the allowance
+difference. An interval change retimes the paid period but preserves the usage anchor and spend
+odometer; it does not mint a fresh monthly bundle.
 
-A **full** plan refund additionally cancels the subscription and releases its rented numbers.
+`CAPPED_SPEND_REASONS` includes call charges, rental charges and rental refunds. Top-ups, subscription
+fees, tariff-change movements and refund clawbacks do not move this odometer. `spend_cap` is a
+monthly admission threshold over recorded spending, **not a hard reservation or guaranteed maximum**:
+already admitted concurrent calls and rental renewals can cross it. `resolve_entitlement` applies it
+to new calls; `rental_admission` applies it to new rentals. Pricing never discards included seconds
+merely because the cap was reached.
 
-## The five moving parts
+Rental setup and the first month use the wallet; subsequent charges follow
+`services/rental_period.py:schedule_next_rental_charge`, a calendar month anchored on the day the
+paid month started — the attach, pool claim, revival or last due date — never on the row's
+creation, so a reclaimed or revived number is billed a full month from its charge. Renewal is
+cap-exempt to preserve an existing number, but still requires wallet funds and a subscription that
+will outlive the month (`billing.py:rental_renewal_allowed`: ACTIVE/PAST_DUE, not cancelling, paid
+through); otherwise the number is suspended instead of buying a month the customer will not use.
+Attaching a number follows the wider `rental_fulfilment_allowed` (a scheduled cancellation still
+permits fulfilment within paid coverage). Suspension and the later release each notify the owner
+(`PHONE_SUSPENDED`, `PHONE_RELEASED`) with the amount, the grace period and the way back; the
+grace/release path and `PhoneNumberService.revive_suspended_phones` manage recovery. Trial
+workspaces can claim eligible pooled numbers, not purchase new ones.
 
-| Field | What it is | Source | Watch out |
-|---|---|---|---|
-| `plan.included_minutes` | Free-minute bundle per monthly usage cycle. Usage is read from the `cycle_bundle_seconds_used` counter below. | `models/billing.py`, `billing.py` | Lives on the **plan**, not the subscription → a plan swap changes the allowance for the current cycle. A catalog *price* edit cannot: plan terms are immutable and versioned, so the subscription keeps the row it bought (`plan_catalog.py`). |
-| `credit_balance` | Prepaid wallet (kopecks), one shared pool per workspace, DB-guarded `>= 0`. Written **only** via `apply_balance_delta`. | `models/billing.py`, `services/ledger.py` | **Calls, number rentals, and paid upgrades compete for the same money.** No per-purpose split. |
-| `cycle_debit_minor` | Spend **odometer** for the USAGE CYCLE (kopecks spent). Only consumer: the spend cap. Moved by `apply_balance_delta` for `CAPPED_SPEND_REASONS` only. | `models/billing.py`, `services/ledger.py` | Resets when the usage cycle rolls, i.e. **monthly on every interval** — so `spend_cap` is a monthly ceiling whether the customer is billed monthly or yearly. Top-ups, subscription fees and refund clawbacks move the wallet but not the odometer — only usage and rentals count toward the cap. |
-| `cycle_bundle_seconds_used` | Bundle **odometer** for the USAGE CYCLE (seconds of included time consumed). Incremented at settlement by the seconds a call actually drew from the bundle. | `models/billing.py`, `usage_cycle.py` | Belongs to the usage cycle, NOT the billing period — a yearly subscriber refills monthly like everyone else. A plan change REBASES it by the elapsed share of the bundle delta (see Limitations #2). DB-guarded `>= 0`. |
-| `spend_cap` | Optional **monthly total-spend** ceiling. Blocks new calls when `cycle_debit_minor >= spend_cap`. `None` = no cap; minimum 1 kopeck. | `billing.py`, `schemas/billing.py` | It is a **monthly total-spend** cap — rentals count toward it (they debit `cycle_debit_minor`) and new rentals are gated by it (see Limitations #3). |
-| Phone rental | Setup + first month at attach, then a calendar-month recurring charge on the number's own anchor day, from `credit_balance`. | `phone_number.py`, taskiq `billing.py` renewal | Draws the shared wallet and the cap odometer; gated by neither the cap nor the bundle — only status + an inline `credit_balance` check. |
+Fresh rental attachment reserves wallet funds before carrier I/O and rechecks the financial owner
+on return. `PhoneNumber.rental_reservation_id` identifies the original wallet debit, whose ledger
+detail captures `usage_cycle_start`. Corrections use `apply_cycle_balance_delta` against that
+recorded cycle, even after month-end. Pool claims have no upfront reservation and clear this ID;
+their recovery must never refund a previous purchase of the same number. Missing legacy debit or
+cycle evidence requires review rather than a guessed refund against today's cap.
+A cancellation scheduled within paid coverage still permits fulfillment; an ended
+subscription does not receive an active number. Clean failed-delivery compensation returns the
+reservation once. An already acquired carrier number is pooled, with its real resource identity
+and provider-reported or quoted rental estimate retained; customer compensation is not a vendor
+refund. A late return after operational deletion can preserve only the unowned asset and reopen
+the financial archive.
 
-## Subscription lifecycle
+A refund clawback shortfall recorded after the rental reservation holds that compensation for
+manual reconciliation instead of creating spendable credit against already returned cash.
+The originating payments carry `rental_compensation_pending` keyed by phone UUID; the same
+reservation on several payments is one obligation, not several refunds. Historical shortfalls
+predating the reservation do not block unrelated later rentals. See
+[the financial retention runbook](../legal/financial-retention-runbook.md) for handling these holds.
 
-States: `TRIALING → ACTIVE → PAST_DUE → CANCELLED` (`enums/billing.py`).
+## Payment attempts and actual receipts
 
-- **TRIALING** — created at signup with `credit_balance = 0` (`services/user.py`). Admits calls only while trial
-  minutes remain; **never falls through to balance** (`billing.py`). So during trial there is nothing to
-  spend the wallet on — which is why **top-up is blocked during trial** (`payment_purchase.py`).
-- **TRIALING → ACTIVE** — paying for a tariff. The payment carries a `plan_id`, so the webhook takes the *plan branch*
-  (`payment_settlement.py`), which flips the sub in place: `status = ACTIVE`, fresh period, `cycle_debit_minor = 0`. **It does not touch `credit_balance`.** A fresh grant re-anchors `billing_anchor_day` to the day
-  paid, so re-subscribing on the 31st bills a full month from the 31st rather than a stub period at full price.
-- **ACTIVE → PAST_DUE** — a renewal charge fails. Card renewals retry on the `[1, 3, 5, 7]`-day ladder;
-  wire invoices get a 14-day payment window. Each `next_retry_at` is also an explicit promise to keep the
-  bundle available through that point, and a promised window may roll the monthly usage cycle normally.
-- **PAST_DUE → ACTIVE** — a retry succeeds → period advances, odometer resets (`subscription_renewal.py`).
-- **PAST_DUE → CANCELLED** — the DUNNING ladder is exhausted: `dunning_attempts` reaches the schedule length.
-  It advances only when the CUSTOMER has not paid — a card decline / `PAYMENT_FAILED` webhook
-  (`subscription_state.py:schedule_dunning_retry`) or a wire invoice being issued (`note_unpaid_invoice`).
-  Failing that same wire invoice only schedules the next issuance; it does **not** increment again, so the
-  four-step ladder means four invoices rather than two. Our own failures walk a SEPARATE ladder:
-  `schedule_provider_retry` advances
-  `retry_count` when the bank API refused to even issue the invoice, and its exhaustion parks the row PAST_DUE
-  for ops — it never cancels, because a T-API outage must not cost a customer their numbers. Both ladders stamp
-  `next_retry_at`; without the anchor the row is selected by no sweep at all (the daily one takes ACTIVE only,
-  the retry one requires the anchor) and stops billing silently. So PAST_DUE is bounded on **every** rail —
-  wire gives up after the invoices went unpaid, not because a counter happened to survive re-issuance.
-  Writers outside `subscription_state.py` fail `dunning_progress_mutation_sites` (`tests/billing/_spec.py`).
-- **CANCELLED** — blocked entirely (`billing.py`).
+`services/payment_purchase.py:PurchaseMixin` creates a durable PENDING attempt before provider I/O.
+Every purchase route that can move money, including the SBP QR for a subscription, requires a
+verified owner (`tests/api/test_verification_gate.py` is the completeness matrix).
+Reuse/debounce is scoped to the requested terms, provider and channel; a different request is not
+the same attempt. Provider returns, webhooks and polling converge on
+`services/payment_settlement.py:process_payment_webhook`; late setup data cannot downgrade a
+payment already settled by a webhook.
 
-### Who charges the card
+`services/financial_lock.py:lock_payment` acquires Workspace first, or FinancialArchive when the
+workspace is gone, before locking Payment. `lock_workspace_subscription` applies the same workspace-
+first order to purchases, renewals, call capture/settlement, wallet writes and rental lifecycle money.
+PhoneNumber locks follow the financial owner. Preserve this order in compensation and recovery too;
+opposite ordering can deadlock with another financial writer or operational deletion.
+Provider calls run outside these locks. A bank-status cross-check commits before polling and
+re-enters settlement with refreshed locked state, so a concurrent refund or cancellation wins
+according to the stored state rather than an old ORM copy.
 
-**Card subscriptions auto-renew from a saved provider token.** The first successful card payment for a
-plan stores `subscriptions.provider_token` (an opaque provider reference — never PAN or expiry; the
-`drop_card_custody` decision still stands, there is no payment-methods table and no card-management UI).
-A top-up never stores a token, so the top-up dialog's "без автоплатежей" promise is literally true, and the
-token always belongs to `subscription.payment_provider`.
+`Payment.amount` is the requested bank amount. `received_amount` is the amount recognized on the
+payment, in its currency; `wallet_credit_minor` records new cash actually credited to the wallet.
+`service_period_start/end` and `Subscription.funding_payment_id` identify funded service.
+`services/payment_receipts.py:received_amount` and `received_amount_expression` read the explicit
+amount first, then legacy `provider_data.amount_paid`, then the requested amount. The legacy
+fallback and amount-less invoice-status confirmations are not independent proof of physical cash.
 
-`process_subscription_renewal` prices the period with `renewal_price` / `renewal_credit_applied`
-(`services/billing.py` — the same two helpers the billing overview shows the customer, so the quoted split
-cannot drift from the charge), writes a PENDING renewal `Payment`, and **debits the credit immediately**
-(`reserve_renewal_credit`, stamped into `provider_data.credit_applied`) inside the same locked transaction —
-a promise held as money, not a figure to collect later, so a concurrent call charge can never spend it
-between the quote and the settlement. Only then does it charge outside the transaction via
-`CardProvider.charge_saved`. A subscription with `next_retry_at` in the future is skipped by every sweep
-(`retry_not_due`), so the `[1,3,5,7]`-day ladder is the only scheduler — a declined card is never re-charged
-early by the daily due-sweep.
+Settlement distinguishes these cases:
 
-`ChargeOutcome` has three settled meanings and one capability answer:
+- Card amount/currency mismatch fails closed, retains the financial anomaly and grants no service
+  or new wallet cash. A wire currency mismatch remains under reconciliation. Never store actual
+  foreign-currency cash as an amount denominated in the expected currency.
+- A matching, sufficiently funded tariff purchase/renewal grants service; only excess cash goes to
+  the wallet. Renewal must still match the subscription, tariff, interval and target period. Rented numbers keep their `rental_anchor_day` across February clamps (`rental_period.py:start_rental_month`).
+- An underpayment, redundant purchase or stale/cancelled renewal that cannot fund its intended
+  service returns any reserved wallet credit and credits actual received cash to the existing wallet.
+  It does not grant a partially funded period or replace independently paid service.
+- A top-up credits cash without granting service. Trial top-up is blocked.
+- If the workspace/wallet no longer exists, receipt is retained for financial review. There is no
+  account resurrection, invented wallet credit or automatic bank refund.
 
-| Outcome | What we do |
-|---|---|
-| `APPROVED` | settle: advance the period and write the renewal invoice (credit already debited) |
-| `DECLINED` | mark the payment FAILED, refund the reserved credit, walk the `[1,3,5,7]`-day ladder |
-| `UNKNOWN` | leave the payment PENDING; preserve the paid bundle under an explicit seven-day entitlement hold while the reconciler resolves it |
-| `UNSUPPORTED` | dun without claiming the card was declined (bePaid has no token charges yet) |
+A bank invoice is not a physical receipt. `PaymentReceipt` deduplicates by
+`(payment_provider, provider_receipt_id)`, retaining actual amount/currency, `recognized_minor`,
+`resolved_at` and an external `resolution_reference`. `observe_bank_receipt` can associate a
+receipt with an earlier invoice-status settlement without crediting it twice. Additional
+post-settlement cash remains unallocated and under review rather than changing the original
+payment's booked allocation or a closed partner statement. Without a physical receipt ID,
+two equal transfers cannot reliably be distinguished; statement reconciliation remains necessary.
 
-**A timeout is never a decline.** Every attempt mints a fresh `Payment` id, which is also the
-`X-Request-ID` CloudPayments deduplicates on, so treating an unknown outcome as a decline would let the
-next ladder retry charge the card a second time under a new key. UNKNOWN therefore never duns, never
-advances the ladder, and never marks the payment FAILED. `entitlement_hold_until/reason` prevents the
-unresolved customer from falling into wallet-only overage pricing: while the hold is live they retain the
-bundle; if it ever expires unresolved, new calls stop with `billing_blocked_payment_pending` and charge nothing.
+`Payment.reconciliation_required` and unresolved receipts are operational obligations. They reach a
+human: `taskiq/tasks/billing.py:financial_review_digest_task` (daily, after the reconcilers) mails
+`CONFIG.EMAIL_OPS` one digest built by `services/financial_review.py` whenever anything is open —
+flagged payments, unresolved receipts, unknown charge outcomes, pending payments past their settle
+window, parked subscriptions, billing-invariant violations, wallet/ledger drift and shortfalls,
+archives with obligations, suspended and pooled numbers, partners whose previous month is not
+closed. A quiet book sends nothing.
+`resolve_receipt_review` records trusted external proof only: no transfer, wallet credit or
+partner-allocation rewrite. Return unapplied excess cash manually through the bank; do not feed
+that return into a refund of already allocated service. The bounded live/closed-payment review
+queries and procedure are in [the financial retention runbook](../legal/financial-retention-runbook.md).
+Resolving one receipt does not clear another obligation, including a refund exceeding subsequently
+confirmed cash or an outstanding rental-compensation review.
 
-**Settlement lives in one primitive.** `services/renewal_settlement.py:settle_renewal_payment` advances the
-period and writes the invoice (the credit was already collected at reservation). Both the renewal task and
-`_handle_payment_succeeded` call it, so whichever of the two reaches the payment first does the whole job —
-a webhook or reconciler that wins the race no longer settles a renewal through the new-subscription
-activation branch (which would keep the customer's credit and re-anchor the period). Renewals fully covered
-by the wallet — card or wire — go through its sibling `settle_renewal_from_credit`, which also writes the
-invoice, so a wire customer renewed from balance still gets the accounting document.
+## Renewal, access and tariff changes
 
-**Every path that fails a PENDING payment refunds its held credit** (`refund_reserved_credit`, idempotent
-via a `credit_refunded` stamp): the declined charge in the renewal task, a `PAYMENT_FAILED` webhook, and the
-reconciler's 24-hour exhaustion — the wallet is made whole as `RENEWAL_CHARGE_REFUND` in the ledger.
+`services/billing.py:renewal_price` and `renewal_credit_applied` supply the backend and overview.
+Card renewals can combine wallet credit with a saved-token charge; the wallet portion is reserved
+before provider I/O through `reserve_renewal_credit`. Wire renewal uses the wallet only if it covers
+the whole price; otherwise it issues a full-price invoice and leaves the wallet available for usage.
 
-**The renewal idempotency guard only matches renewal payments** (`Payment.plan_id IS NOT NULL`). It used to
-match any payment in the period, so a customer who topped up their balance mid-period was never renewed
-again, and two payments in one period raised `MultipleResultsFound`.
+`process_subscription_renewal` / `process_wire_renewal` recheck due date, cancellation, retry date
+and `_covering_payment` under the workspace/subscription lock. A PENDING payment covers a period,
+blocks a tariff change or counts against the wire pile-up cap only while it can still settle
+(`services/payment_lifetime.py:pending_can_still_settle`: card 24 h, wire invoice 21 days, SBP QR
+2 days, an unknown card outcome indefinitely); an abandoned checkout or expired QR cannot stop the
+renewal sweep for good. Settling a renewal from any path supersedes sibling PENDING invoices for the
+same period (`renewal_settlement.py:supersede_pending_renewals`, `superseded_by_settlement`); cash
+that later lands on a superseded or otherwise unfundable invoice credits the wallet and never buys
+the period twice. A renewal attempt carries its target
+service period. `settle_renewal_payment` and `settle_renewal_from_credit` own the period/invoice
+grant. A reserved credit is released idempotently on failure or when the payment cannot fund its
+target service; after deletion it remains an archive obligation instead of reviving a subscription.
 
-**A decline inside the paid period does not cut service.** The renewal sweep runs up to `RENEWAL_DUE_LEAD`
-(24h) early, so the ladder flips `PAST_DUE` only once `is_paid_through` is false.
+Saved-token charging is for subscription renewal, **not automatic overage collection, wallet
+replenishment or a tariff-upgrade charge**. A token is retained only from a successful card-funded
+service grant on the same provider; top-up does not replace it. Cancellation clears it.
+`ChargeOutcome.UNKNOWN` leaves the payment PENDING and applies the explicit
+`UNRESOLVED_CHARGE_HOLD`: no new charge key, no decline ladder. The reconciler does not expire an
+unknown outcome into a failure merely because no bank record is returned; ops must resolve it.
+Both card and wire reconciliation counters describe the persisted payment state after settlement,
+not the provider's incoming success label. `reconciliation_required` is counted separately: a
+reported receipt can leave a payment failed or pending when its amount or currency is inconsistent.
 
-Cancellation clears `provider_token`, so a cancelled subscription holds no card.
+`has_paid_coverage(subscription, now)` tests the actual paid-period end. Use it with the relevant
+status checks for already-covered cash allocation, tariff changes, cancellation/resumption and
+billing action flags. `is_paid_through` is the broader **entitlement** test: the paid period plus
+`RENEWAL_GRACE`, or an explicit entitlement hold. Despite its name, it is not proof that a period
+was paid. Grace must not masquerade as paid coverage and block recovery checkout.
 
-## Money flows
+**A retry date schedules; only an entitlement hold promises.** `Subscription.next_retry_at` is what
+the sweeps select on and never grants service by itself. Every promise is an explicit
+`hold_entitlement(until, reason)` written by the ladder helper that makes it
+(`subscription_state.py`): `CARD_RETRY` for each rung of the card decline ladder, `PROVIDER_RETRY`
+while our own bank/provider API keeps failing, `INVOICE_TERM` for the **first** invoice of a wire
+ladder, `CHARGE_OUTCOME_UNKNOWN` for the unresolved-charge hold. Re-issued wire invoices and
+`schedule_wire_invoice_retry` carry no promise: a customer who let the first invoice term lapse is
+blocked until cash arrives, and cannot be admitted and blocked in alternation (measured before the
+split: 65 served days and seven on/off flips over a 94-day ladder; after it: 14 served days, one
+transition). Provider-retry exhaustion parks the subscription with `park_for_provider_recheck`
+(a weekly `next_retry_at`, no hold), so it stays reachable by `retry_past_due_subscriptions_task`
+and appears in the ops digest instead of being stranded.
+ACTIVE/PAST_DUE service retains its bundle during entitlement windows. When an unresolved-charge hold
+expires, new calls are payment-pending blocked rather than silently moved to wallet-only overage.
+Without such a hold or paid-service promise, a non-cancelled subscription may use its wallet
+without included minutes. CANCELLED stays blocked even with wallet money.
+The overview exposes `included_seconds_remaining` from this same entitlement decision to both
+dashboard and billing UI. Call admission is separate: reaching the spending cap blocks new calls
+without erasing an otherwise valid bundle. The browser does not reconstruct entitlement from dates.
 
-### Trial → paid tariff
+Customer declines advance `schedule_dunning_retry`; wire issuance advances `note_unpaid_invoice`,
+and failure of that same invoice uses `schedule_wire_invoice_retry` without counting it twice.
+Provider issuance failures use the separate `schedule_provider_retry`; exhaustion parks for ops
+with a weekly recheck instead of cancelling for a bank outage. The owner is told on the first
+decline of a ladder and again when the subscription enters PAST_DUE (`DunningStep.owes_a_notice`),
+never on every rung. A wire customer whose wallet covers the whole price at any rung — including
+the last reminder — renews from credit. **Exhausting either ladder suspends, never cancels**
+(`subscription_cancel.py:suspend_subscription`): the subscription stays PAST_DUE with
+`access_suspended_at` stamped once, calls are refused, rented numbers are held SUSPENDED until the
+termination date, the owner is told the date, and the retry sweep re-attempts weekly so a late
+card payment or wire transfer still recovers the account. Termination — `cancel_subscription`,
+number release — happens only when `termination_due` (more than `TERMINATION_FLOOR`, 60 calendar
+days after suspension) at the top of `process_subscription_renewal`; this is оферта 14.3 verbatim,
+and the card ladder used to cancel and pool a customer's business number about 16 days after the
+first decline. Any settlement that grants service restores access (`retime_period` →
+`restore_access`) and revives the held numbers. The constants and helpers in `subscription_state.py`,
+not a hand-counted date example, define the ladders.
 
-Recurring **subscription activation**, not a wallet top-up. Unlocks `plan.included_minutes` for the new period; adds
-nothing to `credit_balance`. To fund the wallet you top up *after* converting (top-up is blocked on trial).
+`services/payment_plan_change.py:compute_plan_change_quote` supplies both preview and execution.
+Same-interval changes prorate the remaining paid period; an interval change credits its unused
+part and charges the full new interval. Net charges require sufficient wallet funds; net credits
+return to the wallet and are linked to the funding payment where known. Pending renewal blocks
+tariff changes. Cancelling within actual paid coverage schedules period-end termination; after it
+ends, cancellation is immediate even if grace still permits calls. Resumption only clears a
+scheduled cancellation while the paid period remains. Neither action executes a refund.
 
-### A call
+`services/invoice.py:InvoiceService` records service and applied credits separately. Wallet-funded
+renewals/upgrades finalize with zero remaining external amount; this is not an unpaid invoice.
+Number allocation is serialized for the shared monthly sequence. An internal `Invoice` or bank
+payment request is not itself a fiscal receipt or proof of correct VAT treatment.
 
-1. Admission: `resolve_entitlement` (`billing.py`). Admits if trial minutes remain, or (paid) if bundle remains
-   **or** `credit_balance > 0`, unless the **spend cap** is hit (`billing.py`).
-2. Cost: `calculate_call_billing` (`billing.py`) — bundle minutes are free; overage = `billable_seconds *
-   price_per_extra_minute // 60`. Billing reads the **uncapped** bundle so the cap never inflates a call's cost.
-3. Settle: `_bill_and_settle` (`handlers/call.py`) → `settle_call_usage` (`services/billing.py`) →
-   `apply_balance_delta` (`services/ledger.py`) with `BalanceReasonEnum.CALL_CHARGE`, which moves
-   `cycle_debit_minor` because that reason is in `CAPPED_SPEND_REASONS`.
+## Refunds and partner accounting
 
-4. Recovery: settlement is **atomic** — `settle_call_usage` prices and debits together, and is idempotent
-   (an existing `CUSTOMER_CALL_CHARGE` `CostEvent` for the call short-circuits it), so a retry can never
-   double-charge. If it raises, the call is left `billed_cost = None` with `cost_details[SETTLEMENT_FAILED_KEY]`
-   and `PaymentReconciler.reconcile_failed_settlements` retries it for `LOOKBACK` (7 days), clearing the flag
-   on success.
+Bank refunds are manually authorized and executed. `record_refund` records the completed
+provider-scoped operation; it does not send money. A stable refund ID is required.
+`_apply_refund` writes positive deltas to `PaymentRefund`, deduplicated by
+`(payment_id, provider_refund_id)`; `refunded_amount` is the cumulative cache. Known/succeeded
+payments cap the applied total to recognized receipts, not the invoice face value. A refund
+arriving before settlement is retained and applied against later funding; it is not discarded
+because the success event arrived second.
 
-**A transferred call bills the whole conversation — but only the conversation.** Escalate keeps the bridge in
-the room, so `duration` (and therefore the customer's minutes) covers the human↔human portion: the bridge and
-the recording are the service. What it must NOT cover is dead air. Until 2026-08-08 the bridge only ended when
-the *caller* left, so an operator hanging up first left the caller on a silent line to `MAX_CALL_LENGTH` — a
-37s call could bill 900s, and `transfer_leg.seconds` booked all of it as operator carrier cost. The bridge now
-ends when the last peer that actually connected leaves. Two consequences to expect in the numbers: revenue per
-such call falls to the real conversation length, and our own Exolve cost falls with it.
+Customer clawback is **sequential, not proportional to the refunded share of the payment**.
+`_apply_refund` first claws the incremental part of cumulative refunds covered by
+`wallet_credit_minor` (legacy top-ups fall back to received cash). It then claws
+`min(newly_refunded - wallet_claw, max(0, _plan_change_adjustment(payment)))` for a tariff payment.
+The signed adjustment nets that payment's tariff-change credits, charges, returned charges and
+earlier credit clawbacks, including recorded shortfalls. It is not a payment-ratio allocation.
 
-**The operator leg is ours even when the caller leg was not.** `livekit_control.transfer_call` pins
-`trunk_id=None`, so the transfer always rides the shared platform trunk — a BYOC-SIP call, where the customer's
-own trunk carried the caller and we owe Exolve nothing for it, still owes for the operator leg. `_record_transfer_leg`
-therefore runs outside the caller-leg happy path. That makes a BYOC call reachable by every sweep (it never gets
-a `telephony_voice` event to exclude it), so the partial unique index `uq_cost_events_telephony_transfer` is what
-stops the leg being charged again on each run — and `transfer_recorded` counts real inserts only, or the stat
-would hide the dedupe it exists to observe.
+A full refund of a historical payment still claws its remaining positive adjustment, but does
+**not** return its consumed renewal reserve or wallet-funded upgrade, and does not cancel newer
+service. Only when `_settle_refunded_service` establishes that the fully refunded payment funds
+current ACTIVE/PAST_DUE service does it return a net negative adjustment (wallet-funded upgrade),
+release that payment's remaining renewal reserve, cancel the subscription and release rented
+numbers. These returns credit the wallet; they do not send another bank refund. A **partial**
+service refund leaves access unchanged and requires an explicit operational decision.
 
-**The rule that decides whether an unbilled call is recovered: retry when WE failed to charge; never bill when
-WE failed to serve.** A `settlement_failed` call completed normally — the assistant did its job and only the
-debit broke — so the revenue is recoverable and is recovered. A call terminalized by the wedged-call reaper
-(`call_session.py:_terminalize_wedged_calls`) was cut off because our pod died; its recorded duration is not
-trustworthy and the customer did not get the call they asked for, so it stays unbilled and we absorb the
-Yandex/telephony/маркировка cost. That asymmetry is deliberate: it puts the cost of our own unreliability on us.
+See [the refund runbook](../legal/wire-refund-runbook.md) for authority, external proof and execution.
+Do not double-return the same value as both bank cash and a freely spendable tariff-change credit.
 
-*Why this is written down:* a two-phase settle (price, then debit) existed until `90f05a2` (2026-08-01) and left
-a `billed_cost > 0` + no-`CostEvent` window that `reconcile_customer_debits` was built to sweep (`5c877d3`,
-2026-07-18). Collapsing the settle into one atomic call made that state unreachable, and the sweep sat dead for
-weeks — green in CI, because its tests manufactured a row production could no longer produce. Deleted; this
-paragraph is what should have replaced it.
+`services/partner.py:_close_one_month` freezes per-payment
+`PartnerCommissionAllocation` evidence: customer, currency, net receipt basis, refunds already
+accounted for, original rate/bonus and booked commission. `_refund_reversals` uses this allocation,
+not today's tier. Unlike customer clawback, `refunded_commission` is proportional to the original
+booked commission and its net receipt basis, excluding refunds already accounted for at close.
+Later windows book only the difference between cumulative bounded reversals;
+missing historical allocation requires reconciliation rather than a guessed commission.
 
-### Phone numbers
+Statements remain per currency, while tier standing is held per partner through
+`services/partner_tier.py:hold_tier`. Negative commission carries forward; zero-payable statements
+settle at zero. Closing a customer or partner does not erase this evidence. Payment attribution
+and original allocations survive operational deletion. `FinancialArchive` preserves the partner's
+bonus start, held tier and below-threshold clock. The same monthly close locks the live workspace
+or its archive using the original workspace UUID, never the archive's row ID. `partner_closed_through`
+advances atomically with every completed monthly close, including months without a statement.
+Bounded catch-up sweeps resume after that boundary (or a later legacy statement), so long inactive
+gaps neither starve later receipts/refunds nor replay old tier transitions. Deletion retains the
+cursor; an unresolved close does not advance it. Deletion does not
+close the current month early: attributed pending orders remain open obligations, and subsequent
+receipts and refunds enter their normal monthly windows. New orders after the referral is removed
+do not acquire the former partner's attribution. Archived closes reopen financial reconciliation,
+not customer access or promotion notifications. The agreement and versioned
+`COMMISSION_SCHEDULES`, not copied percentages here, define commercial terms.
 
-Rented from `credit_balance`: setup + first month at attach, then a calendar-month recurring charge on the number's
-own anchor day — `services/rental_period.py:schedule_next_rental_charge` is the only writer of `next_charged_at` (`phone_number.py`,
-taskiq renewal). If the wallet can't cover a renewal → **suspend** (30-day grace) → revive on top-up, or release to
-the pool. Trial workspaces can *claim pooled* numbers but not *buy new* (`phone_number.py`).
+## Financial deletion and release cutover
 
-### Top-up
+`services/financial_retention.py:stage_financial_archive` runs inside both workspace/account deletion transactions after the
+active-call gate. Operational PII is erased; minimal financial identity, a closing wallet snapshot,
+service evidence and durable UUID histories remain. Pending payments, receipt/payment anomalies,
+unclaimed wallet value and partner obligations require explicit reconciliation. Late activity
+reopens obligations without granting customer access to retained rows.
 
-`create_topup` (`payment_purchase.py`) with `plan_id = None` → the webhook *else* branch credits `credit_balance`
-(`payment_settlement.py`). Blocked during trial.
+`FinancialRetentionService.purge_closed_archives` checks bounded closed-archive batches, related
+partner/customer evidence and the latest financial activity. Baseline retention is five full years
+after the applicable reporting year, extended for unresolved obligations and later activity.
+Active-wallet ledgers are never partially purged. See
+[the retention runbook](../legal/financial-retention-runbook.md) for review/resolve paths and local-law caveats.
 
-### Tariff change (`change_plan`, `payment_plan_change.py`, `api/billing.py`)
+**The financial-history migration needs a drained financial-writer cutover, not a mixed-version
+rolling release.** Blocking deletion alone is insufficient: old call settlement, refunds, renewals
+and partner close can also write history without the new capture/allocation contract.
 
-Prorated against the current period, and **symmetric on the wallet**: a downgrade credits `credit_balance`, an
-upgrade debits it. There is no server-initiated card charge (card custody was dropped), so an upgrade is paid from
-the prepaid wallet — the same money that funds overage and rentals. All plan-change money is computed in **one place**,
-`compute_plan_change_quote` (`payment_plan_change.py`), used by both `change_plan` (to charge) and `POST /billing/change-plan/preview`
-(to show the exact amount before the user confirms) — so what the UI shows equals what gets charged.
+1. Record the UTC cutover window and reconciliation checkpoints. Hold new calls and financial
+   mutations, pause scheduled producers, and drain queued/in-flight financial work and existing
+   calls on the old version. Include backend requests/webhooks, Taskiq renewals/reconcilers/rentals/
+   partner close, call settlement and manual financial scripts. Do not cancel a bank request in flight.
+2. Confirm no old financial writer remains before the migration hook runs. Apply the migration and
+   upgrade every backend/worker writer before resuming. Do not fabricate missing historical call
+   captures from current tariffs or treat a successful schema upgrade as proof of historical allocation.
+3. Webhooks refused during the gap must not receive a false HTTP 200. Do not rely on bank retries
+   spanning the drain: Tochka documents 30 retries at 10-second intervals, approximately five minutes.
+   For missed account transfers it prescribes statement retrieval. This is shorter than our maximum
+   live-call drain. [Tochka webhook contract](https://developers.tochka.com/docs/tochka-api/opisanie-metodov/vebhuki).
+4. Reconcile bank statements/receipts and refunds across the entire gap, including already-SUCCEEDED
+   invoices with a second transfer and unmatched receipts. Pending-only polling cannot recover these.
+   Replay verified results through the current settlement path with the real provider, receipt ID,
+   amount and currency; resolve discrepancies with external proof before declaring cutover complete.
+5. Verify wallet/refund ledgers, current and historical cycles, receipt reviews and partner allocations,
+   then resume producers/admission deliberately. Keep unknown outcomes open; never retry them as new
+   charges. This procedure is a release prerequisite, not authorization to deploy.
 
-- **Downgrade** (net credit): the leftover credit lands in `credit_balance`, `plan_id` switches now. Includes an
-  **interval** downgrade (yearly→monthly), which also resets the period.
-- **Same-interval upgrade** (net charge, same interval): `net_charge` is debited from `credit_balance`, `plan_id`
-  switches; the period and spend odometer are kept (an upgrade is not metered spend).
-- **Interval upgrade** (monthly→yearly, net charge): bills the **full** new price, and **re-anchors** `billing_anchor_day`
-  to today before resetting the period (so a full-price charge buys a full period, not one anchored to the old billing
-  day). The usage cycle and its odometers continue — the same calendar month keeps its monthly spend ceiling. Enabled because the renewal due-date guard (below) makes the mid-cycle period
-  advance safe.
-- Any upgrade whose `net_charge` exceeds the wallet is *rejected* with the exact shortfall — the user tops up and
-  retries. No new fiscal receipt: the top-up already issued one; the upgrade just draws the wallet.
-- Any plan change **clears a pending `cancel_at_period_end`** (like `resume_subscription`) — actively changing plan is
-  intent to continue, so a paid upgrade can't be silently cancelled at the reset period end.
-- The plan-change **invoice** records the wallet payment like the renewal invoice does: a wallet-funded upgrade adds
-  a "Credit applied from balance" line and finalizes with `total = 0` (nothing owed) — it never looks like an unpaid
-  bill (`invoice.py:create_plan_change_invoice`).
+`backend/scripts/activate_wire_payment.py` records a confirmed physical receipt against an existing
+Payment, including an archived workspace. It requires `--payment-id`, `--receipt-id`, actual
+`--amount-kopecks` and `--currency`; provider and service terms come from Payment, never today's
+primary bank/catalog. It uses unified settlement with `skip_cross_check=True` only because ops has
+already checked external bank proof. `--dry-run` does not execute settlement; exit 0 means recorded/
+replayed (or dry-run), 2 invalid/missing/non-wire, 3 recorded but review required. Neither a new
+Payment nor a direct service activation is created by the CLI itself. Follow
+[the bank-failover reconciliation procedure](../legal/wire-provider-failover-runbook.md#41-запись-подтверждённого-поступления),
+not the removed workspace/plan/default-price invocation.
 
-## What a call actually COSTS us
+## Regions, taxes and economic evidence
 
-Revenue is above; this is the other side. Read it before touching pricing, plans, the partner program, or
-`tests/manual/sim_unit_economics.py` — every item here has been missed at least once, and the model that
-omitted them showed a 70% margin that was never real.
+RU, BY and KZ are intended to be independent local deployments, not one cross-border wallet.
+`Workspace.billing_currency`, tariff/payment/call/ledger currency checks and provider-scoped
+identities prevent implicit conversion. RU wire/SBP paths are RUB-specific; bePaid is a BY rail.
+TipTopPay/KZ remains a regional integration target, not an implemented adapter. Configure local
+merchant credentials, fiscal documents, carrier, data residency and retention before launch.
+A shared codebase or common AI vendor is not authorization to transfer RU customer data abroad.
 
-**Per-minute, measured (3-min booking call, ~6.98 ₽/min total):**
+**Merchant legal/tax status remains pending owner confirmation.** USN alone does not establish
+VAT exemption: eligibility depends on the applicable year's conditions and income. Current
+adapters still contain no-VAT receipt/invoice assumptions; validate them against the actual
+merchant and fiscal-provider setup before live use. Do not infer that wallet-funded service needs
+no further fiscal document simply because the top-up was receipted.
+[FNS: VAT under USN](https://www.nalog.gov.ru/rn77/taxation/taxes/nds_usn/);
+[refund accounting procedure](../legal/wire-refund-runbook.md).
 
-| Component | ₽/min | Note |
-|---|---|---|
-| Yandex realtime audio in | 1.58 | metered over EVERY forwarded frame — silence and assistant speech included |
-| Control-plane LLM | 1.85 | ~27% of the call. Fires per transcription increment; **measured 1.70 runs/turn**, not 1 |
-| Telephony (outbound RU mobile) | 1.76 | Exolve, VAT incl. Inbound may differ — see unverified below |
-| Yandex realtime audio out | 0.59 | metered BEFORE the barge-in discard, so truncated speech is billed |
-| Realtime text tokens | 0.54 | |
-| Post-call agents | 0.48 | sentiment + outcome + fraud always; reflection + dedup when self-learning is on |
-| RAG / TTS / storage | 0.17 | |
+`CostService.vendor_spend_by_category` groups by category and currency and excludes customer call
+charges. Rental events remain visible as proxies: `amount_minor=None`, the signed recorded total
+in `proxy_amount_minor`, and every row counted as unknown supplier cost. Legacy rows without
+provenance also remain in `unclassified_events`. Their wallet-driven renewal, pool-claim and revival
+cadence does not establish a carrier invoice or its billing period; even a zero net proxy is not
+proof of free rental. Customer rental charges and refunds come from `BalanceEntry`, not a historical
+category reclassification. Do not present a complete margin while rental cost remains unknown.
+Provider amount/currency and available FX provenance remain in cost detail;
+unknown cost is not free cost. `TelephonyCostReconciler` records voice, transfer and original-dial
+marking independently, including zero/unknown verdicts so unpriceable calls do not starve the sweep.
+LiveKit is a transport, not a carrier tariff: `REGION_CARRIERS` (`enums/telephony.py`, keyed by `CONFIG.REGION`) selects the estimator.
+A customer BYOC trunk has no platform caller-leg voice cost; a platform-carried transfer can still
+cost us. Marking is per initiated dial, including unanswered calls, under the estimator's stated
+assumptions; transfer-attempt marking and optional carrier charges are not fully observed.
 
-**Costs that are NOT per-minute and get forgotten:**
+Tariff estimates, old measurements and cash collected are not an audited margin.
+`backend/tests/manual/sim_unit_economics.py` is a scenario tool using current registry/tariff inputs,
+not a profitability certificate. Compare annual service revenue over its service period, wallet
+usage separately, and include utilization, answer rate, AI/retrieval/rescue/STT/TTS, carrier/number
+costs, original partner commissions, acquisition fees, taxes, infrastructure and support.
+Preserve currency boundaries and expose missing costs. Standard inbound DID economics still need
+the actual merchant's carrier invoice; no fixed historical ₽/minute table here substitutes for it.
 
-- **Маркировка звонков — 0.30 ₽ per outbound DIAL**, charged on unanswered attempts too. At a 25% answer
-  rate that is 1.20 ₽ per connected call. It scales with answer rate, not duration, so it punishes campaigns
-  hardest. Not currently in the model.
-- **A negative partner month settles at zero and CARRIES FORWARD** — a clawback larger than the month's
-  accrual makes `payable = max(0, gross + carry_in)`; the unpaid remainder rides `carry_in_minor` into the
-  next statement (`partner.py:_outstanding_carry`) and reduces it until worked off. We never invoice a
-  partner for a negative month. A zero-payable statement is marked PAID with `paid_amount=0` at the close —
-  the pay endpoint rejects zero, so it could otherwise never settle. The UI shows payable, with the
-  gross − carry breakdown underneath.
-- **Partner commission — 10 / 20 / 30% of customer spend, LIFETIME** (`services/partner.py`), +10% for 90
-  days. This is a cost of revenue and it dwarfs most line items: at a 29.5% gross margin, an integrator-tier
-  customer is roughly break-even and a strategist-tier one is deeply negative. Any margin figure that does
-  not name a partner tier is a DIRECT-customer figure — say which.
-- DID rental 210 ₽/mo + 990 ₽ one-time connection.
-- Platform infra (k8s, managed PG/Valkey, S3, LiveKit VM ~1 062 ₽/mo) — amortised per customer.
-- Acquiring fees.
+## Verification
 
-**Unverified — do not present these as facts:**
-
-- **Inbound ₽/min.** Exolve publishes none for standard DIDs, which *suggests* it is bundled into the rental.
-  8-800 is 3.05 ₽/min. This single unknown is worth ~18 margin points and flips the inbound-is-profitable
-  thesis if it turns out to be billed. **One real invoice settles it.**
-- Whether Yandex prompt caching actually applies (we pass no `cached_tokens`).
-- Chars-per-token, control runs on the TELEPHONY leg (1.70 was measured on `/web-call` with TTS'd audio —
-  real 8 kHz PSTN with human hesitation will likely be higher).
-
-**Traps in our own data:**
-
-- `PHONE_NUMBER_RENTAL` and `CUSTOMER_CALL_CHARGE` `CostEvent` rows store what we CHARGED the customer, not
-  vendor spend. Summing `CostEvent` by category to build a P&L subtracts revenue as if it were cost.
-- SpeechKit TTS now emits `SPEECH_SYNTHESIS` `CostEvent`s — every in-call injected line passes through the
-  one synthesis seam (`control_plane.py:_cp_play_reengagement`), and voice previews are recorded too
-  (`voice_preview.py`). Billing is per started 250-character request (`ai/models.py:synthesis_requests`), so a
-  one-word line costs the same as a full request.
-
-## Known limitations & gotchas (verified)
-
-1. **Paid upgrades are wallet-funded.** Any upgrade (same-interval or monthly→yearly) debits `credit_balance` by
-   `net_charge` when it covers the charge, else rejects with the exact shortfall. There is no server-initiated card
-   charge, so a short wallet must top up first; the FE shows the exact debit/credit via the preview endpoint before
-   confirming. A future card-redirect for the exact delta (pay without pre-funding) is possible but unbuilt (the
-   plan-branch's full-price guard in `payment_settlement.py` rejects prorated amounts, so it would need a proration-aware
-   webhook branch).
-2. **Downgrade over-bundle landmine (closed).** A *same-interval* change keeps the period but REBASES
-   `cycle_bundle_seconds_used` by the elapsed share of the bundle delta
-   (`payment_plan_change.py:elapsed_share_of_bundle_delta`): a mid-period downgrader owes the smaller bundle only
-   for the remaining share of the period, and a mid-period upgrader gets the bundle delta only for what is left —
-   never a full fresh allowance for money prorated to half. An *interval* change grants a fresh period and resets
-   both odometers (`subscription_period.py:grant_period`).
-3. **Spend cap is total-spend, and it now gates new rentals — consistently.** Rentals debit
-   `cycle_debit_minor`, so they consume the cap and can trip it (blocking calls at zero *call* spend), and
-   `can_workspace_rent_phones` (`billing.py`) checks `_spend_cap_exceeded` before a purchase
-   (`phone_number.py:rent_phone_number`). Rental *renewals* stay exempt on purpose: blocking one suspends a number the
-   customer already owns. An earlier revision of this file said the purchase path ignored the cap; it does not.
-4. **PAST_DUE does not freeze the usage cycle.** A retry or unresolved-charge hold is a service promise.
-   While that promise is live, `cycle_debit_minor` and `cycle_bundle_seconds_used` roll on the normal monthly
-   anchor, so a dunning window that crosses the boundary receives the next cycle's bundle and spend ceiling.
-   Without a paid period or explicit promise, an old period never manufactures a refill.
-5. **Oferta §6.7 (3-day suspension floor) — MET on every dunning path.** The clause: suspend for
-   non-payment "не ранее чем через 3 календарных дня" after a debt notice. The floor is measured from the
-   NOTICE, and `_walk_retry_ladder` sends `BILLING_PAST_DUE` on the **first** decline while `is_paid_through`
-   is still true — so the notice lands days before the status flips. `BILLING_PAST_DUE` is dispatched from
-   four sites: three in `subscription_renewal.py` for the sweep, and `notify_dunning_started`
-   (`services/billing_notifications.py`) for the other two, reached from the `PAYMENT_FAILED` webhook
-   (`payment_settlement.py`) and from `payment_reconciler.py`. Exactly one notice per entry into PAST_DUE:
-   `advance_dunning` (`services/billing.py`) returns a `DunningStep` whose `owes_a_notice` is
-   `entered_past_due and retry_scheduled`, and `transition` (`services/subscription_state.py`) returns False
-   on a same-status write, so a four-rung ladder cannot send four emails. Simulated over the real `[1,3,5,7]` ladder with
-   a declining card and a **zero** wallet: notice on day 0, then each scheduled retry keeps the bundle live;
-   suspension/cancellation lands only after the complete ladder (about 16 days). The regression derives its
-   horizon from `RETRY_DELAYS_DAYS`, so tuning the ladder cannot silently invalidate the legal-floor check.
-6. **Oferta §1.5 (pro-rata cash refund on terms-change termination) is unimplemented — and so is its
-   trigger.** §1.5 promises the unused paid period back *pro rata* to a user who rejects an Oferta change
-   and terminates within 30 days of being notified. Nothing in the codebase tracks an Oferta version or an
-   acceptance date, and nothing sends the §1.4 change notice, so the 30-day clock this clause depends on
-   cannot start. `cancel_subscription` runs service to period end with no cash refund;
-   `payment_settlement.py:record_refund` exists but is ops-driven, not self-serve. **The exposure is zero
-   until we amend the Oferta** — the clause is only reachable by our own action, and §1.4 gives us 30 days
-   of advance notice to build the path. Treat it as a precondition of the next Oferta amendment, not as
-   live debt: pro-rata amount = `prorate_amount` over the unused period (the same helper plan changes use),
-   paid out through `record_refund`.
-7. **Renewal due-date guard (shipped).** `process_subscription_renewal` re-checks `is_renewal_due(sub, now)` — the same
-   fact the sweep enqueued on, keyed on the shared `RENEWAL_DUE_LEAD` constant (`models/billing.py`) — right after
-   the `FOR UPDATE` load, and skips (`not_due`) when the period is not actually near. Because a successful renewal (or
-   an interval upgrade) advances `current_period_end` a full period out, a redelivered task or a stale enqueue re-reads
-   not-due and skips instead of advancing + debiting a second time. This closed the credit-covered-renewal redelivery
-   double-charge (that branch writes no `Payment`, so the Payment-keyed guard alone couldn't catch it) and is what makes
-   mid-cycle interval upgrades safe.
+Behavioral coverage lives in `backend/tests/billing/` and `backend/tests/services/`:
+money conservation, call capture/cycle crossing, receipt/refund arrival order, stale renewals,
+tariff changes, partner reversals and both deletion entrypoints. `tests/billing/test_dunning_horizon.py`
+drives the real sweeps day by day for months under `time_machine` and asserts the horizon
+properties directly (served-unpaid days, admission flips, invoices issued, sweep reachability).
+The money UI is rendered per state by `frontend/scripts/audit-billing-states.mjs`, which stubs the
+overview endpoint for every subscription status × provider × admission cell and captures the
+controls, notices and screenshots the customer would see. Financial release review also
+requires migrated-schema checks and the bank/merchant reconciliation above; a green suite alone
+does not establish legal compliance or unit economics.

@@ -14,7 +14,7 @@
 		CircleCheck,
 		Landmark,
 		Zap
-	} from 'lucide-svelte';
+	} from '@lucide/svelte';
 	import { PRICING_FAQ_KEYS, faqEntryMessages, pricingTierMessages } from '$lib/i18n/lookups-website';
 	import { PRICING_TIERS } from '$lib/data/pricing';
 	import { REGION } from '$lib/region';
@@ -111,7 +111,7 @@
 
 <Section pad="bottom">
 	<div class="website-container">
-		<div class="mx-auto max-w-4xl">
+		<div class="mx-auto max-w-5xl">
 			<PricingTierCards {isAnnual} ontoggle={(v) => (isAnnual = v)} />
 		</div>
 	</div>

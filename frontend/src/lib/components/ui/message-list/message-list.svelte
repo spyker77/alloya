@@ -12,7 +12,7 @@
 	import { cn } from '$lib/utils';
 	import { SCROLL_AT_BOTTOM_THRESHOLD_PX } from '$lib/constants';
 	import { scrollBehavior } from '$lib/motion';
-	import { ArrowDown } from 'lucide-svelte';
+	import { ArrowDown } from '@lucide/svelte';
 
 	let { class: className, messages = [], children, ...restProps }: MessageListProps = $props();
 

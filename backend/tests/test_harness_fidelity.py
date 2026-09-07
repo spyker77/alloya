@@ -288,31 +288,85 @@ def test_every_cost_category_declares_whether_it_is_spend_or_revenue():
     assert not (VENDOR_SPEND_CATEGORIES & REVENUE_COST_CATEGORIES)
 
 
+def _unfiltered_cost_aggregates(source: str) -> list[int]:
+    tree = ast.parse(source)
+    parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+    offenders = []
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "sum"
+            and "CostEvent.amount_minor" in ast.unparse(node)
+        ):
+            continue
+        scope = parents.get(node)
+        while scope is not None and not isinstance(scope, ast.FunctionDef | ast.AsyncFunctionDef | ast.Module):
+            scope = parents.get(scope)
+        bindings = {
+            target.id: assignment.value
+            for assignment in ast.walk(scope or tree)
+            if isinstance(assignment, ast.Assign) and isinstance(assignment.value, ast.List | ast.Tuple)
+            for target in assignment.targets
+            if isinstance(target, ast.Name) and assignment.lineno < node.lineno
+        }
+        ancestor = parents.get(node)
+        while ancestor is not None:
+            if (
+                isinstance(ancestor, ast.Call)
+                and isinstance(ancestor.func, ast.Attribute)
+                and ancestor.func.attr == "where"
+            ):
+                predicates = [
+                    ast.unparse(
+                        bindings.get(predicate.value.id, predicate)
+                        if isinstance(predicate, ast.Starred) and isinstance(predicate.value, ast.Name)
+                        else predicate
+                    )
+                    for predicate in ancestor.args
+                ]
+                if any("CostEvent.category.in_(" in text or "CostEvent.category ==" in text for text in predicates):
+                    break
+            ancestor = parents.get(ancestor)
+        if ancestor is None:
+            offenders.append(node.lineno)
+    return offenders
+
+
+@pytest.mark.parametrize("predicate", ["CostEvent.category == category", "CostEvent.category.in_(categories)"])
+def test_cost_aggregate_guard_accepts_both_category_predicate_forms(predicate):
+    source = f"query = select(func.sum(CostEvent.amount_minor)).where({predicate})"
+    assert _unfiltered_cost_aggregates(source) == []
+    assert _unfiltered_cost_aggregates("query = select(func.sum(CostEvent.amount_minor))") == [1]
+    assert _unfiltered_cost_aggregates(f"{source}\nother = select(func.sum(CostEvent.amount_minor))") == [2]
+    assert (
+        _unfiltered_cost_aggregates(
+            f"filters = [{predicate}]\nquery = select(func.sum(CostEvent.amount_minor)).where(*filters)"
+        )
+        == []
+    )
+    assert _unfiltered_cost_aggregates(
+        f"filters = [{predicate}]\nquery = select(func.sum(CostEvent.amount_minor))"
+    ) == [2]
+
+
 def test_no_aggregate_sums_cost_events_without_filtering_by_category():
     src_root = Path(inspect.getfile(CostCategoryEnum)).parent.parent
     aggregates: list[str] = []
     offenders: list[str] = []
     for path in src_root.rglob("*.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        unfiltered = _unfiltered_cost_aggregates(source)
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "sum"):
                 continue
             summed = ast.unparse(node)
             if "CostEvent.amount_minor" not in summed:
                 continue
-            enclosing = next(
-                (
-                    fn
-                    for fn in ast.walk(tree)
-                    if isinstance(fn, ast.AsyncFunctionDef | ast.FunctionDef)
-                    and fn.lineno <= node.lineno <= (fn.end_lineno or node.lineno)
-                ),
-                None,
-            )
             where = f"{path.relative_to(src_root)}:{node.lineno}"
             aggregates.append(where)
-            body = ast.unparse(enclosing) if enclosing is not None else ""
-            if "CostEvent.category.in_" not in body:
+            if node.lineno in unfiltered:
                 offenders.append(where)
 
     assert aggregates

@@ -233,6 +233,8 @@ export const trial_banner_ending_heading = (): string => 'Пробный пер�
 export const meta_titlesuffix = (): string => 'аллоя';
 export const website_pricing_tier_annual_note = (params: { form: 'short' | 'full' }): string =>
 	params.form === 'short' ? '2 месяца бесплатно' : '2 месяца бесплатно при оплате за год';
+export const website_pricing_tier_annual_total = (params: { amount: string }): string =>
+	`Оплата за год — ${params.amount}`;
 export const website_pricing_toggle_annual = (): string => 'Ежегодно';
 export const website_pricing_toggle_monthly = (): string => 'Ежемесячно';
 export const push_fallback_body = (): string => 'Откройте приложение, чтобы посмотреть';

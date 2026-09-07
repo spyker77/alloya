@@ -111,7 +111,7 @@ def test_http_client_loggers_covers_transports_pulled_in_by_dependencies():
     uncovered = transports - set(logging_config.HTTP_CLIENT_LOGGERS)
     assert not uncovered, (
         f"{uncovered} is installed and logs request URLs at INFO, but is not in HTTP_CLIENT_LOGGERS. "
-        "A transport we never import ourselves still leaks: openai and pydantic-ai use httpx."
+        "Dependency-only HTTP transports also log request URLs."
     )
 
 

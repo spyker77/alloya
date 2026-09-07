@@ -5,7 +5,8 @@ import pytest
 from sqlalchemy import select, update
 from tests.conftest import FakeRentalManager, _rolled_back_session
 
-from src.enums.billing import SubscriptionStatusEnum
+from src.enums.billing import BillingIntervalEnum, CostCategoryEnum, SubscriptionStatusEnum
+from src.enums.common import CurrencyEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.models.billing import Subscription
 from src.models.cost_event import CostEvent
@@ -23,6 +24,7 @@ from src.services.numbers import (
     RentalRegionNotFoundError,
 )
 from src.services.phone_number import PhoneNumberService
+from src.utils.billing_dates import next_billing_date
 from src.utils.time_utils import utcnow
 
 
@@ -331,10 +333,19 @@ async def test_release_workspace_rented_phones_skips_platform_number(
     assert platform_phone.status == PhoneNumberStatusEnum.ACTIVE
 
 
+@pytest.mark.parametrize(
+    ("interference_category", "interference_source"),
+    [
+        (CostCategoryEnum.CUSTOMER_CALL_CHARGE, "exolve"),
+        (CostCategoryEnum.PHONE_NUMBER_RENTAL, "another-provider"),
+    ],
+)
 async def test_rent_raises_without_provider_delete_when_reservation_released_mid_attach(
     db_session,
     test_user,
     create_subscription,
+    interference_category,
+    interference_source,
 ):
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
 
@@ -351,6 +362,22 @@ async def test_rent_raises_without_provider_delete_when_reservation_released_mid
 
         async def attach(self, spec):
             attached = await super().attach(spec)
+            phone_id = await self._db.scalar(
+                select(PhoneNumber.id).where(
+                    PhoneNumber.workspace_id == test_user.workspace_id,
+                    PhoneNumber.status == PhoneNumberStatusEnum.PROVISIONING,
+                )
+            )
+            self._db.add(
+                CostEvent(
+                    workspace_id=test_user.workspace_id,
+                    category=interference_category.value,
+                    amount_minor=99_000,
+                    currency=CurrencyEnum.RUB,
+                    source=interference_source,
+                    detail={"phone_id": str(phone_id)},
+                )
+            )
             await self._db.execute(
                 update(PhoneNumber)
                 .where(PhoneNumber.status == PhoneNumberStatusEnum.PROVISIONING)
@@ -368,9 +395,27 @@ async def test_rent_raises_without_provider_delete_when_reservation_released_mid
         await service.rent_phone_number(_make_request(), test_user.workspace_id)
 
     row = (
-        await db_session.execute(select(PhoneNumber).where(PhoneNumber.sip_provider_resource_id.is_(None)))
+        await db_session.execute(select(PhoneNumber).where(PhoneNumber.sip_provider_resource_id == "race-777"))
     ).scalar_one()
-    assert row.status == PhoneNumberStatusEnum.RELEASED  # the bought DID stays owned at Exolve for the monthly report
+    assert row.status == PhoneNumberStatusEnum.POOLED
+    assert row.phone_number == "+74951230777"
+    assert row.workspace_id is None
+    costs = list(
+        (
+            await db_session.execute(select(CostEvent).where(CostEvent.detail["phone_id"].astext == str(row.id)))
+        ).scalars()
+    )
+    vendor_rental = [
+        cost
+        for cost in costs
+        if cost.category == CostCategoryEnum.PHONE_NUMBER_RENTAL.value and cost.source == "exolve"
+    ]
+    assert sum(cost.amount_minor for cost in vendor_rental) == 37_000
+    interference = [
+        cost for cost in costs if cost.category == interference_category.value and cost.source == interference_source
+    ]
+    assert len(interference) == 1
+    assert interference[0].amount_minor == 99_000
 
 
 async def test_release_expired_suspended_recheck_spares_phone_revived_mid_sweep(
@@ -404,7 +449,7 @@ async def test_release_expired_suspended_recheck_spares_phone_revived_mid_sweep(
 
     released = await service.release_expired_suspended_phones()
 
-    assert released == 1  # the revived phone is re-checked under lock and spared
+    assert len(released) == 1  # the revived phone is re-checked under lock and spared
     statuses = {
         p.status
         for p in (
@@ -507,7 +552,7 @@ async def test_compensate_provisional_attach_is_idempotent(db_session, test_user
         .all()
     )
 
-    await service._compensate_provisional_attach(uuid4(), test_user.workspace_id, 37_000, cost_source="exolve")
+    await service._compensate_provisional_attach(uuid4(), test_user.workspace_id, cost_source="exolve")
 
     await db_session.refresh(sub)
     assert sub.credit_balance == balance_after_first
@@ -725,6 +770,63 @@ async def test_rent_claim_insufficient_balance_raises_monthly_fee_only(
     assert manager.attach_calls == []
 
 
+@pytest.mark.parametrize("pooled", [False, True])
+async def test_new_number_admission_does_not_depend_on_inventory(
+    db_session,
+    test_user,
+    create_phone_number,
+    create_subscription,
+    pooled,
+):
+    sub = await create_subscription(credit_balance=100_000, spend_cap=10_000, cycle_debit_minor=10_000)
+    if pooled:
+        await create_phone_number(
+            phone_number="+74950009801",
+            sip_provider_resource_id="74950009801",
+            **_pooled_overrides(),
+        )
+    manager = FakeRentalManager()
+
+    with pytest.raises(PermissionError, match="лимит"):
+        await _make_service(db_session, manager).rent_phone_number(_make_request(), test_user.workspace_id)
+
+    await db_session.refresh(sub)
+    assert sub.credit_balance == 100_000
+    assert sub.cycle_debit_minor == 10_000
+    assert manager.attach_calls == []
+
+
+async def test_pool_claim_rechecks_cap_after_forwarding(
+    db_session,
+    db_connection,
+    test_user,
+    create_phone_number,
+    create_subscription,
+):
+    sub = await create_subscription(credit_balance=100_000, spend_cap=10_000)
+    pooled = await create_phone_number(
+        phone_number="+74950009802",
+        sip_provider_resource_id="74950009802",
+        **_pooled_overrides(),
+    )
+
+    async def exhaust_cap():
+        async with _rolled_back_session(db_connection) as other:
+            await other.execute(update(Subscription).where(Subscription.id == sub.id).values(cycle_debit_minor=10_000))
+            await other.commit()
+
+    manager = FakeRentalManager(ensure_forwarding_side_effect=exhaust_cap)
+    with pytest.raises(PermissionError, match="лимит"):
+        await _make_service(db_session, manager).rent_phone_number(_make_request(), test_user.workspace_id)
+
+    await db_session.refresh(sub)
+    await db_session.refresh(pooled)
+    assert sub.credit_balance == 100_000
+    assert sub.cycle_debit_minor == 10_000
+    assert pooled.status == PhoneNumberStatusEnum.POOLED
+    assert pooled.workspace_id is None
+
+
 async def test_trial_workspace_claims_pooled_but_cannot_buy(
     db_session,
     test_user,
@@ -914,3 +1016,25 @@ async def test_the_finalize_guard_sees_a_release_committed_by_another_session(
 
     with pytest.raises(RuntimeError, match="reconciled away"):
         await service.rent_phone_number(_make_request(), test_user.workspace_id)
+
+
+async def test_a_reclaimed_number_is_billed_a_month_from_the_claim_not_from_its_first_renter(
+    db_session,
+    test_user,
+    create_phone_number,
+    create_subscription,
+):
+    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
+    await create_phone_number(
+        phone_number="+74950009010",
+        sip_provider_resource_id="74950009010",
+        created_at=utcnow() - timedelta(days=47),
+        **_pooled_overrides(),
+    )
+    service = _make_service(db_session, FakeRentalManager())
+
+    phone = await service.rent_phone_number(_make_request(friendly_name="Reclaimed"), test_user.workspace_id)
+
+    now = utcnow()
+    assert phone.next_charged_at.date() == next_billing_date(now.day, now, BillingIntervalEnum.MONTHLY).date()
+    assert phone.next_charged_at - now >= timedelta(days=27)

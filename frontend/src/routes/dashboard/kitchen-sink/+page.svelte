@@ -65,7 +65,7 @@
 		RotateCcw,
 		TriangleAlert,
 		Trash2
-	} from 'lucide-svelte';
+	} from '@lucide/svelte';
 	import * as m from '$lib/i18n/messages-dashboard';
 	import { browser } from '$app/environment';
 	import {

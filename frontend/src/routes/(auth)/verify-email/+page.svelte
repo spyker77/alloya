@@ -12,7 +12,7 @@
 	import { Alert } from '$lib/components/ui/alert';
 	import { CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Logo } from '$lib/components/ui/logo';
-	import { CircleCheck, CircleAlert, Mail } from 'lucide-svelte';
+	import { CircleCheck, CircleAlert, Mail } from '@lucide/svelte';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { getErrorMessage } from '$lib/utils';
 	import { auth } from '$lib/stores/auth.svelte';

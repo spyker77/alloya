@@ -42,7 +42,7 @@
 	import { MobileSortSelector } from '$lib/components/ui/mobile-sort-selector';
 	import { FileDropZone } from '$lib/components/ui/file-drop-zone';
 	import { KNOWLEDGE_ACCEPTED_FILES, KNOWLEDGE_MAX_FILE_SIZE, KNOWLEDGE_MAX_UPLOAD_FILES } from '$lib/constants';
-	import { BookOpen, FileText, Trash2, Download } from 'lucide-svelte';
+	import { BookOpen, FileText, Trash2, Download } from '@lucide/svelte';
 	import { KnowledgeDocumentStatus } from '$lib/constants';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
 

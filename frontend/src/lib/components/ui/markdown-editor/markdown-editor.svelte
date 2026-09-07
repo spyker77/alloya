@@ -4,7 +4,7 @@
 	import { cn } from '$lib/utils';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
-	import { Pencil, Eye } from 'lucide-svelte';
+	import { Pencil, Eye } from '@lucide/svelte';
 	import * as m from '$lib/i18n/messages-shared';
 
 	let {

@@ -1,6 +1,6 @@
 <script lang="ts" generics="T extends string">
 	import { cn } from '$lib/utils';
-	import { ChevronUp, ChevronDown, ChevronsUpDown } from 'lucide-svelte';
+	import { ChevronUp, ChevronDown, ChevronsUpDown } from '@lucide/svelte';
 	import type { SortDirection } from '$lib/utils';
 
 	let {

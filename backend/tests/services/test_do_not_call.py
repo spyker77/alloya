@@ -24,12 +24,9 @@ async def test_dialing_a_number_that_opted_out_is_refused_before_anything_else(
     db_session,
     test_user,
     test_assistant,
-    monkeypatch,
 ):
-    async def opted_out(workspace_id, phone):
-        return True
-
-    monkeypatch.setattr("src.services.dial.number_opted_out", opted_out)
+    await record_do_not_call(db_session, test_user.workspace_id, "+79991234567", None, OPT_OUT_REASON_CALLER_REQUEST)
+    await db_session.commit()
 
     with pytest.raises(DoNotCall):
         await place_outbound_call(

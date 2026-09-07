@@ -65,15 +65,20 @@ async def test_subscription_resume_no_subscription(db_session):
     [SubscriptionStatusEnum.CANCELLED, SubscriptionStatusEnum.PAST_DUE],
     ids=["already_cancelled", "past_due"],
 )
-async def test_cancel_non_active_subscription_still_flips_cancel_at_period_end(
+async def test_cancel_respects_existing_terminal_state_and_paid_coverage(
     db_session,
     create_subscription,
     initial_status,
 ):
-    # Cancel always means "at period end" — the renewal cron handles the terminal flip.
     service = PaymentService(db_session)
-    sub = await create_subscription(status=initial_status)
+    cancelled_at = utcnow() - timedelta(days=1) if initial_status == SubscriptionStatusEnum.CANCELLED else None
+    sub = await create_subscription(status=initial_status, cancelled_at=cancelled_at)
     result = await service.cancel_subscription(sub.workspace_id)
     assert result is not None
-    assert result.cancel_at_period_end is True
-    assert result.cancelled_at is not None
+    assert result.status == initial_status
+    if initial_status == SubscriptionStatusEnum.CANCELLED:
+        assert result.cancel_at_period_end is False
+        assert result.cancelled_at == cancelled_at
+    else:
+        assert result.cancel_at_period_end is True
+        assert result.cancelled_at is not None

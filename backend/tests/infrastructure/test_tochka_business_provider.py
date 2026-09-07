@@ -2,6 +2,7 @@ import time
 
 import httpx2
 import jwt as jwt_lib
+import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -318,9 +319,15 @@ async def test_verify_webhook_incoming_payment_extracts_invoice_number(monkeypat
     token = jwt_lib.encode(
         {
             "webhookType": "incomingPayment",
-            "amount": "1250.00",
+            "SideRecipient": {
+                "amount": "1250.00",
+                "currency": "RUB",
+                "account": "40817810802000000008",
+                "bankCode": "044525104",
+            },
             "purpose": "Оплата по счёту № 1762800000123. Без НДС.",
             "paymentId": "pmt-9999",
+            "customerCode": "300000092",
             "payerTaxCode": "7712345678",
         },
         private_pem,
@@ -334,7 +341,8 @@ async def test_verify_webhook_incoming_payment_extracts_invoice_number(monkeypat
     # provider_transaction_id = invoice_number parsed from purpose.
     assert event.provider_transaction_id == "1762800000123"
     assert event.amount == 125000  # 1250 rubles → kopecks
-    assert event.metadata["payment_id"] == "pmt-9999"
+    assert event.metadata["provider_receipt_id"] == "pmt-9999"
+    assert "payment_id" not in event.metadata
     assert event.metadata["channel"] == "wire"
 
 
@@ -346,9 +354,15 @@ async def test_verify_webhook_incoming_payment_returns_none_without_invoice_numb
     token = jwt_lib.encode(
         {
             "webhookType": "incomingPayment",
-            "amount": "1250.00",
+            "SideRecipient": {
+                "amount": "1250.00",
+                "currency": "RUB",
+                "account": "40817810802000000008",
+                "bankCode": "044525104",
+            },
             "purpose": "Payment for invoice",  # no 13-digit ref
             "paymentId": "pmt-1",
+            "customerCode": "300000092",
         },
         private_pem,
         algorithm="RS256",
@@ -421,6 +435,139 @@ def test_extract_invoice_number_returns_none_when_absent():
 def test_extract_invoice_number_ignores_other_digit_counts():
     assert _extract_invoice_number("ИНН 660000000000") is None
     assert _extract_invoice_number("ref 12345678901234") is None
+
+
+def test_wire_receipt_uses_recipient_currency_and_amount_not_payer_or_flat_amount():
+    event = tochka_business._wire_payment_event(
+        {
+            "paymentId": "bank-receipt-1",
+            "purpose": "Оплата по счёту № 1762800000123",
+            "SideRecipient": {"amount": "1234.56", "currency": "RUB"},
+            "SidePayer": {"amount": "17.00", "currency": "USD"},
+            "amount": "999.99",
+            "currency": "USD",
+        }
+    )
+    assert event.amount == 123456
+    assert event.currency == "RUB"
+    assert event.provider_transaction_id == "1762800000123"
+    assert event.metadata["provider_receipt_id"] == "bank-receipt-1"
+    assert "payment_id" not in event.metadata
+
+
+@pytest.mark.parametrize(
+    "amount,minor",
+    [
+        ("0.01", 1),
+        ("40.0", 4000),
+        ("1250.00", 125000),
+        ("90071992547409.91", 9007199254740991),
+    ],
+)
+def test_wire_receipt_amount_preserves_decimal_minor_units(amount, minor):
+    event = tochka_business._wire_payment_event(
+        {
+            "paymentId": "bank-receipt-1",
+            "purpose": "Оплата по счёту № 1762800000123",
+            "SideRecipient": {"amount": amount, "currency": "RUB"},
+        }
+    )
+    assert event is not None and event.amount == minor
+
+
+@pytest.mark.parametrize(
+    "amount",
+    [
+        None,
+        "",
+        "bad",
+        "NaN",
+        "Infinity",
+        "-1",
+        "0",
+        "0.001",
+        "1.00000000000000000000000000001",
+        True,
+        {},
+        "1e100000000",
+    ],
+)
+def test_wire_receipt_invalid_amount_never_becomes_unknown_amount_success(amount):
+    event = tochka_business._wire_payment_event(
+        {
+            "paymentId": "bank-receipt-1",
+            "purpose": "Оплата по счёту № 1762800000123",
+            "SideRecipient": {"amount": amount, "currency": "RUB"},
+        }
+    )
+    assert event is None
+
+
+@pytest.mark.parametrize("recipient", [None, [], {}, {"amount": "100"}, {"amount": "100", "currency": None}])
+def test_wire_receipt_missing_recipient_fields_do_not_fall_back_to_flat_guesses(recipient):
+    event = tochka_business._wire_payment_event(
+        {
+            "paymentId": "bank-receipt-1",
+            "purpose": "Оплата по счёту № 1762800000123",
+            "SideRecipient": recipient,
+            "amount": "100",
+            "currency": "RUB",
+        }
+    )
+    assert event is None
+
+
+@pytest.mark.parametrize("receipt_id", [None, "", " ", 123])
+def test_wire_receipt_requires_a_bank_identity(receipt_id):
+    event = tochka_business._wire_payment_event(
+        {
+            "paymentId": receipt_id,
+            "purpose": "Оплата по счёту № 1762800000123",
+            "SideRecipient": {"amount": "100", "currency": "RUB"},
+        }
+    )
+    assert event is None
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("customerCode", "another-customer"),
+        ("customerCode", None),
+        ("account", "another-account"),
+        ("account", None),
+        ("bankCode", "another-bank"),
+        ("bankCode", None),
+    ],
+)
+async def test_signed_wire_receipt_cannot_cross_recipient_boundary(monkeypatch, field, value):
+    monkeypatch.setattr(tochka_business.CONFIG, "TOCHKA_BUSINESS_CUSTOMER_CODE", "300000092")
+    monkeypatch.setattr(tochka_business.CONFIG, "TOCHKA_BUSINESS_ACCOUNT_NUMBER", "40817810802000000008")
+    monkeypatch.setattr(tochka_business.CONFIG, "TOCHKA_BUSINESS_BIC", "044525104")
+    private_pem, public_pem = _generate_rsa_keypair()
+    _patch_public_key(monkeypatch, public_pem)
+    payload = {
+        "webhookType": "incomingPayment",
+        "customerCode": "300000092",
+        "paymentId": "bank-receipt-1",
+        "purpose": "Оплата по счёту № 1762800000123",
+        "SideRecipient": {
+            "amount": "1234.56",
+            "currency": "RUB",
+            "account": "40817810802000000008",
+            "bankCode": "044525104",
+        },
+    }
+    provider = TochkaBusinessProvider()
+    token = jwt_lib.encode(payload, private_pem, algorithm="RS256")
+    accepted = await provider.verify_webhook(token.encode(), {})
+    assert accepted.amount == 123456
+    assert accepted.metadata["provider_receipt_id"] == "bank-receipt-1"
+
+    target = payload if field == "customerCode" else payload["SideRecipient"]
+    target[field] = value
+    token = jwt_lib.encode(payload, private_pem, algorithm="RS256")
+    assert await provider.verify_webhook(token.encode(), {}) is None
 
 
 async def test_public_key_parser_handles_real_tochka_jwk_format(monkeypatch):

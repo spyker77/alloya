@@ -12,7 +12,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import HoneypotField from '$lib/components/HoneypotField.svelte';
-	import { Phone } from 'lucide-svelte';
+	import { Phone } from '@lucide/svelte';
 	import { PUBLIC_API_TIMEOUT_MS, LIVE_STREAM_UNAVAILABLE_CODE, type SpeakerType } from '$lib/constants';
 	import { type DemoCallState } from './DemoCallDialog.svelte';
 	import type { Component } from 'svelte';

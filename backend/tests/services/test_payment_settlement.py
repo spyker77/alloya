@@ -1,10 +1,12 @@
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
 
 from src.enums.billing import (
+    BalanceReasonEnum,
     BillingIntervalEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
@@ -15,8 +17,12 @@ from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.payments.base import WebhookEvent, WebhookEventType
 from src.infrastructure.payments.bepaid import BePaidProvider
 from src.infrastructure.payments.cloudpayments import CloudPaymentsProvider
-from src.models.billing import PaymentRefund, Subscription
+from src.models.billing import Invoice, PaymentRefund, Subscription
+from src.models.workspace import Workspace
+from src.services.ledger import apply_balance_delta
 from src.services.payment import PaymentService
+from src.services.payment_metadata import PARTNER_ATTRIBUTION_CAPTURED_KEY
+from src.services.renewal_settlement import SUPERSEDED_REASON, reserve_renewal_credit
 from src.taskiq.tasks.notification import dispatch_notification_task
 from src.utils.time_utils import utcnow
 
@@ -56,6 +62,258 @@ async def test_webhook_payment_succeeded_activates_subscription(
     assert sub is not None
     assert sub.status == SubscriptionStatusEnum.ACTIVE
     assert sub.plan_id == test_billing_plan.id
+
+
+@pytest.mark.parametrize("captured", [False, True])
+@pytest.mark.parametrize("already_attributed", [False, True])
+@pytest.mark.parametrize("provider_bit", [False, True])
+async def test_settlement_preserves_frozen_attribution_and_only_falls_back_for_legacy(
+    db_session,
+    test_user,
+    create_payment,
+    create_subscription,
+    captured,
+    already_attributed,
+    provider_bit,
+):
+    await create_subscription()
+    partner = Workspace(name="Current partner", slug=f"partner-{uuid4().hex}")
+    db_session.add(partner)
+    await db_session.flush()
+    workspace = await db_session.get(Workspace, test_user.workspace_id)
+    workspace.partner_id = partner.id
+    original_partner_id = uuid4() if already_attributed else None
+    payment = await create_payment(
+        partner_workspace_id=original_partner_id,
+        provider_data={PARTNER_ATTRIBUTION_CAPTURED_KEY: True} if captured else {},
+    )
+    event = WebhookEvent(
+        WebhookEventType.PAYMENT_SUCCEEDED,
+        "attribution-settled",
+        payment.amount,
+        payment.currency.value,
+        {"payment_id": str(payment.id), PARTNER_ATTRIBUTION_CAPTURED_KEY: provider_bit},
+    )
+    service = PaymentService(db_session)
+    await service.process_payment_webhook(event, payment.payment_provider)
+    await service.process_payment_webhook(event, payment.payment_provider)
+    assert payment.status == PaymentStatusEnum.SUCCEEDED
+    expected_partner_id = original_partner_id if captured or already_attributed else partner.id
+    assert payment.partner_workspace_id == expected_partner_id
+    assert (PARTNER_ATTRIBUTION_CAPTURED_KEY in payment.provider_data) is captured
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_two_paid_activation_links_fund_one_period_and_one_wallet_credit(
+    db_session,
+    create_payment,
+    create_subscription,
+    test_billing_plan,
+    reverse,
+):
+    sub = await create_subscription(status=SubscriptionStatusEnum.TRIALING)
+    payments = [
+        await create_payment(
+            plan_id=test_billing_plan.id,
+            billing_interval=BillingIntervalEnum.MONTHLY,
+            provider_transaction_id=f"activation-{index}",
+        )
+        for index in range(2)
+    ]
+    service = PaymentService(db_session)
+    if reverse:
+        payments.reverse()
+    for payment in payments:
+        event = WebhookEvent(
+            event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+            provider_transaction_id=payment.provider_transaction_id,
+            amount=payment.amount,
+            currency=payment.currency.value,
+        )
+        await service.process_payment_webhook(event, payment.payment_provider)
+        await service.process_payment_webhook(event, payment.payment_provider)
+    await db_session.refresh(sub)
+    assert sub.credit_balance == test_billing_plan.monthly_price
+    assert sub.funding_payment_id == payments[0].id
+    assert payments[0].wallet_credit_minor == 0
+    assert payments[1].wallet_credit_minor == test_billing_plan.monthly_price
+    assert payments[0].received_amount == payments[1].received_amount == test_billing_plan.monthly_price
+    invoices = list((await db_session.execute(select(Invoice).where(Invoice.subscription_id == sub.id))).scalars())
+    assert len(invoices) == 1
+    assert invoices[0].payment_id == payments[0].id
+
+
+@pytest.mark.parametrize("refund_first", [False, True])
+@pytest.mark.parametrize(
+    "received,refund_amount",
+    [(100_000, 20_000), (100_000, 80_000), (100_000, 100_000), (150_000, 120_000)],
+)
+async def test_refund_and_receipt_converge_in_both_orders(
+    db_session,
+    create_payment,
+    create_subscription,
+    refund_first,
+    received,
+    refund_amount,
+):
+    sub = await create_subscription(credit_balance=30_000)
+    payment = await create_payment(
+        amount=100_000,
+        provider_transaction_id="receipt-refund-order",
+        payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
+    )
+    paid = WebhookEvent(
+        event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+        provider_transaction_id=payment.provider_transaction_id,
+        amount=received,
+        currency="RUB",
+    )
+    refund = WebhookEvent(
+        event_type=WebhookEventType.REFUND,
+        provider_transaction_id=payment.provider_transaction_id,
+        amount=refund_amount,
+        currency="RUB",
+        metadata={"refund_id": "ordered-refund"},
+    )
+    service = PaymentService(db_session)
+    for event in [refund, paid] if refund_first else [paid, refund]:
+        await service.process_payment_webhook(event, payment.payment_provider, skip_cross_check=True)
+        await service.process_payment_webhook(event, payment.payment_provider, skip_cross_check=True)
+    await db_session.refresh(sub)
+    assert sub.credit_balance == 30_000 + received - refund_amount
+    assert payment.received_amount == received
+    assert payment.refunded_amount == refund_amount
+    assert payment.wallet_credit_minor == received
+
+
+@pytest.mark.parametrize("spend_released_credit", [False, True])
+async def test_late_approval_cannot_spend_credit_that_failure_already_returned(
+    db_session,
+    create_payment,
+    create_subscription,
+    spend_released_credit,
+):
+    now = utcnow()
+    sub = await create_subscription(current_period_end=now - timedelta(days=1), credit_balance=500_000)
+    old_end = sub.current_period_end
+    payment = await create_payment(
+        amount=490_000,
+        plan_id=sub.plan_id,
+        subscription_id=sub.id,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+        service_period_start=old_end,
+        provider_transaction_id="failure-before-approval",
+    )
+    await reserve_renewal_credit(db_session, payment, sub, 500_000)
+    await db_session.commit()
+    service = PaymentService(db_session)
+    failed = WebhookEvent(
+        event_type=WebhookEventType.PAYMENT_FAILED,
+        provider_transaction_id=payment.provider_transaction_id,
+        amount=490_000,
+        currency="RUB",
+    )
+    await service.process_payment_webhook(failed, payment.payment_provider)
+    await service.process_payment_webhook(failed, payment.payment_provider)
+    await db_session.refresh(sub)
+    assert sub.credit_balance == 500_000
+    assert sub.dunning_attempts == 1
+    if spend_released_credit:
+        await apply_balance_delta(db_session, sub, -400_000, BalanceReasonEnum.CALL_CHARGE)
+        await db_session.commit()
+    paid = WebhookEvent(
+        event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+        provider_transaction_id=payment.provider_transaction_id,
+        amount=490_000,
+        currency="RUB",
+    )
+    await service.process_payment_webhook(paid, payment.payment_provider)
+    await service.process_payment_webhook(paid, payment.payment_provider)
+    await db_session.refresh(sub)
+    if spend_released_credit:
+        assert sub.current_period_end == old_end
+        assert sub.credit_balance == 590_000
+        assert payment.wallet_credit_minor == 490_000
+    else:
+        assert sub.current_period_start == old_end
+        assert sub.current_period_end > now
+        assert sub.credit_balance == 0
+        assert payment.wallet_credit_minor == 0
+        assert sub.funding_payment_id == payment.id
+
+
+async def test_refund_of_historical_period_preserves_current_service_and_its_credit(
+    db_session,
+    create_payment,
+    create_subscription,
+):
+    sub = await create_subscription()
+    old = await create_payment(
+        provider_transaction_id="historical-refund",
+        amount=100_000,
+        status=PaymentStatusEnum.SUCCEEDED,
+        plan_id=sub.plan_id,
+        subscription_id=sub.id,
+        service_period_start=sub.current_period_start - timedelta(days=31),
+        service_period_end=sub.current_period_start,
+    )
+    current = await create_payment(
+        provider_transaction_id="current-coverage",
+        amount=100_000,
+        status=PaymentStatusEnum.SUCCEEDED,
+        plan_id=sub.plan_id,
+        subscription_id=sub.id,
+        service_period_start=sub.current_period_start,
+        service_period_end=sub.current_period_end,
+    )
+    sub.funding_payment_id = current.id
+    await apply_balance_delta(
+        db_session,
+        sub,
+        40_000,
+        BalanceReasonEnum.PLAN_CHANGE_CREDIT,
+        {"payment_id": str(current.id)},
+    )
+    await PaymentService(db_session).record_refund(old.payment_provider, old.provider_transaction_id, 100_000, "old")
+    await db_session.refresh(sub)
+    assert sub.status == SubscriptionStatusEnum.ACTIVE
+    assert sub.credit_balance == 40_000
+    assert sub.funding_payment_id == current.id
+
+
+async def test_provider_identity_scopes_transaction_and_order_id_fallback(
+    db_session,
+    create_payment,
+    create_subscription,
+):
+    sub = await create_subscription()
+    payment = await create_payment(provider_transaction_id="shared-id", amount=100_000)
+    foreign = await create_payment(
+        provider_transaction_id="shared-id",
+        amount=100_000,
+        payment_provider=PaymentProviderEnum.BEPAID,
+    )
+    service = PaymentService(db_session)
+    paid = WebhookEvent(
+        event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+        provider_transaction_id="shared-id",
+        amount=100_000,
+        currency="RUB",
+    )
+    await service.process_payment_webhook(paid, PaymentProviderEnum.CLOUDPAYMENTS)
+    assert payment.status == PaymentStatusEnum.SUCCEEDED
+    assert foreign.status == PaymentStatusEnum.PENDING
+    forged_scope = WebhookEvent(
+        event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+        provider_transaction_id="new-id",
+        amount=100_000,
+        currency="RUB",
+        metadata={"payment_id": str(foreign.id)},
+    )
+    await service.process_payment_webhook(forged_scope, PaymentProviderEnum.CLOUDPAYMENTS)
+    assert foreign.status == PaymentStatusEnum.PENDING
+    await db_session.refresh(sub)
+    assert sub.credit_balance == 100_000
 
 
 async def test_webhook_succeeded_creates_subscription_when_none_exists(
@@ -145,7 +403,12 @@ async def test_webhook_wire_succeeded_but_bank_reports_failed_is_not_credited(
 async def test_webhook_payment_failed_marks_past_due(db_session, create_payment, create_subscription):
     service = PaymentService(db_session)
     sub = await create_subscription(current_period_end=utcnow() - timedelta(days=2))
-    payment = await create_payment(provider_transaction_id="txn-fail-1", plan_id=sub.plan_id, subscription_id=sub.id)
+    payment = await create_payment(
+        provider_transaction_id="txn-fail-1",
+        plan_id=sub.plan_id,
+        subscription_id=sub.id,
+        billing_interval=sub.billing_interval,
+    )
 
     event = WebhookEvent(
         event_type="payment.failed",
@@ -164,8 +427,18 @@ async def test_webhook_payment_failed_marks_past_due(db_session, create_payment,
 async def test_webhook_payment_failed_tells_the_customer_once(db_session, create_payment, create_subscription):
     service = PaymentService(db_session)
     sub = await create_subscription(current_period_end=utcnow() - timedelta(days=2))
-    first = await create_payment(provider_transaction_id="txn-notice-1", plan_id=sub.plan_id, subscription_id=sub.id)
-    second = await create_payment(provider_transaction_id="txn-notice-2", plan_id=sub.plan_id, subscription_id=sub.id)
+    first = await create_payment(
+        provider_transaction_id="txn-notice-1",
+        plan_id=sub.plan_id,
+        subscription_id=sub.id,
+        billing_interval=sub.billing_interval,
+    )
+    second = await create_payment(
+        provider_transaction_id="txn-notice-2",
+        plan_id=sub.plan_id,
+        subscription_id=sub.id,
+        billing_interval=sub.billing_interval,
+    )
 
     with patch.object(dispatch_notification_task, "kiq", new_callable=AsyncMock) as kiq:
         await service.process_payment_webhook(
@@ -217,8 +490,9 @@ async def test_webhook_topup_failure_does_not_suspend_subscription(db_session, c
     assert refreshed.status == SubscriptionStatusEnum.ACTIVE  # untouched by an unrelated top-up failure
 
 
-async def test_reactivation_resets_cycle_debit_minor(db_session, test_user, create_subscription):
+async def test_reactivation_inside_the_usage_month_keeps_the_spend_odometer(db_session, test_user, create_subscription):
     sub = await create_subscription(status=SubscriptionStatusEnum.PAST_DUE, cycle_debit_minor=80_000)
+    cycle_start = sub.usage_cycle_start
     service = PaymentService(db_session)
     result = await service._activate_or_create_subscription(
         workspace_id=test_user.workspace_id,
@@ -227,7 +501,28 @@ async def test_reactivation_resets_cycle_debit_minor(db_session, test_user, crea
         billing_interval=BillingIntervalEnum.MONTHLY,
     )
     assert result.status == SubscriptionStatusEnum.ACTIVE
-    assert result.cycle_debit_minor == 0
+    assert result.cycle_debit_minor == 80_000
+    assert result.usage_cycle_start == cycle_start
+
+
+async def test_reactivation_after_a_stale_usage_month_starts_a_fresh_cycle(db_session, test_user, create_subscription):
+    sub = await create_subscription(
+        status=SubscriptionStatusEnum.PAST_DUE,
+        cycle_debit_minor=80_000,
+        cycle_bundle_seconds_used=1_000,
+        current_period_end=utcnow() - timedelta(days=40),
+    )
+    period_end = sub.current_period_end
+    service = PaymentService(db_session)
+    result = await service._activate_or_create_subscription(
+        workspace_id=test_user.workspace_id,
+        plan_id=sub.plan_id,
+        payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
+        billing_interval=BillingIntervalEnum.MONTHLY,
+    )
+    assert result.status == SubscriptionStatusEnum.ACTIVE
+    assert (result.cycle_debit_minor, result.cycle_bundle_seconds_used) == (0, 0)
+    assert result.usage_cycle_start > period_end
 
 
 async def test_wire_underpayment_credits_paid_not_invoiced(db_session, create_payment, create_subscription):
@@ -309,6 +604,8 @@ async def test_full_plan_refund_cancels_the_subscription(
         plan_id=sub.plan_id,
         payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
         status=PaymentStatusEnum.SUCCEEDED,
+        service_period_start=sub.current_period_start,
+        service_period_end=sub.current_period_end,
     )
     phone = await create_phone_number(
         phone_number="+74950000301",
@@ -318,7 +615,7 @@ async def test_full_plan_refund_cancels_the_subscription(
     )
     service = PaymentService(db_session)
 
-    await service.record_refund("txn-plan-refund", 100_000)
+    await service.record_refund(PaymentProviderEnum.CLOUDPAYMENTS, "txn-plan-refund", 100_000, "full-refund")
 
     updated = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
     assert updated.status == SubscriptionStatusEnum.CANCELLED
@@ -348,7 +645,7 @@ async def test_partial_plan_refund_leaves_access_for_a_human(
     )
     service = PaymentService(db_session)
 
-    await service.record_refund("txn-plan-partial", 40_000)
+    await service.record_refund(PaymentProviderEnum.CLOUDPAYMENTS, "txn-plan-partial", 40_000, "partial-refund")
 
     updated = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
     assert updated.status == SubscriptionStatusEnum.ACTIVE
@@ -489,7 +786,7 @@ async def test_idempotency_payment_found_by_metadata_payment_id(db_session, crea
     assert payment.provider_transaction_id == "new-txn-id"
 
 
-async def test_webhook_updates_existing_subscription(
+async def test_stale_plan_checkout_credits_wallet_without_replacing_paid_terms(
     db_session,
     create_payment,
     create_subscription,
@@ -518,8 +815,10 @@ async def test_webhook_updates_existing_subscription(
     await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
 
     refreshed_sub = await service.get_subscription(test_user.workspace_id)
-    assert refreshed_sub.plan_id == new_plan.id
+    assert refreshed_sub.plan_id == old_plan.id
     assert refreshed_sub.status == SubscriptionStatusEnum.ACTIVE
+    assert refreshed_sub.credit_balance == new_plan.monthly_price
+    assert payment.wallet_credit_minor == new_plan.monthly_price
 
 
 async def test_find_payment_by_invalid_tracking_id(db_session):
@@ -687,3 +986,52 @@ async def test_a_refund_recorded_before_the_ledger_migration_is_not_applied_twic
     await db_session.refresh(sub)
     assert payment.refunded_amount == 40_000
     assert sub.credit_balance == 100_000
+
+
+async def test_settling_one_renewal_invoice_supersedes_its_sibling_so_a_late_payment_cannot_buy_the_period_twice(
+    db_session,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    sub = await create_subscription(
+        payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
+        status=SubscriptionStatusEnum.PAST_DUE,
+        current_period_end=utcnow() - timedelta(days=2),
+    )
+    period_end = sub.current_period_end
+    invoice_kwargs = {
+        "plan_id": test_billing_plan.id,
+        "billing_interval": BillingIntervalEnum.MONTHLY,
+        "subscription_id": sub.id,
+        "payment_provider": PaymentProviderEnum.TOCHKA_BUSINESS,
+        "amount": test_billing_plan.monthly_price,
+        "service_period_start": period_end,
+    }
+    first = await create_payment(provider_transaction_id="inv-1", **invoice_kwargs)
+    await create_payment(provider_transaction_id="inv-2", **invoice_kwargs)
+    await db_session.commit()
+    service = PaymentService(db_session)
+
+    await service.process_payment_webhook(
+        WebhookEvent("payment.succeeded", "inv-2", test_billing_plan.monthly_price, "RUB"),
+        PaymentProviderEnum.TOCHKA_BUSINESS,
+        skip_cross_check=True,
+    )
+    await db_session.refresh(first)
+    await db_session.refresh(sub)
+    assert sub.status == SubscriptionStatusEnum.ACTIVE
+    assert first.status == PaymentStatusEnum.FAILED
+    assert (first.provider_data or {})["reconcile_reason"] == SUPERSEDED_REASON
+    renewed_end = sub.current_period_end
+
+    await service.process_payment_webhook(
+        WebhookEvent("payment.succeeded", "inv-1", test_billing_plan.monthly_price, "RUB"),
+        PaymentProviderEnum.TOCHKA_BUSINESS,
+        skip_cross_check=True,
+    )
+    await db_session.refresh(sub)
+    await db_session.refresh(first)
+    assert sub.current_period_end == renewed_end
+    assert first.wallet_credit_minor == test_billing_plan.monthly_price
+    assert sub.credit_balance == test_billing_plan.monthly_price

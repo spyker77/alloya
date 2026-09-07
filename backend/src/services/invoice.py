@@ -3,7 +3,7 @@ from datetime import datetime
 from uuid import UUID
 
 from fastapi import Depends
-from sqlalchemy import select
+from sqlalchemy import BigInteger, cast, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,16 +26,15 @@ class InvoiceService:
         now = utcnow()
         prefix = f"INV-{now.year}{now.month:02d}-"
 
+        await self.db.execute(
+            select(func.pg_advisory_xact_lock(func.hashtext("invoices.number"), now.year * 100 + now.month))
+        )
         result = await self.db.execute(
-            select(Invoice.number)
+            select(func.max(cast(func.split_part(Invoice.number, "-", 3), BigInteger)))
             .where(Invoice.number.like(f"{prefix}%"))
-            .order_by(Invoice.number.desc())
-            .limit(1)
             .execution_options(**{CROSS_WORKSPACE: True})
         )
-        last_number = result.scalar_one_or_none()
-
-        seq = int(last_number.split("-")[-1]) + 1 if last_number else 1
+        seq = (result.scalar_one_or_none() or 0) + 1
 
         return f"{prefix}{seq:04d}"
 
@@ -76,9 +75,8 @@ class InvoiceService:
                     self.db.add(invoice)
                     await self.db.flush()
                 return invoice
-            except IntegrityError as e:
-                exc_str = str(e)
-                if "invoices_number_key" not in exc_str and "uq_invoices_number" not in exc_str:
+            except IntegrityError as exc:
+                if "ix_invoices_number" not in str(exc):
                     raise
                 logger.warning(
                     f"Invoice number {number} collision, retry {attempt + 1}/{MAX_NUMBER_RETRIES}",
@@ -104,7 +102,7 @@ class InvoiceService:
         line_items: list[dict] = [
             {
                 "type": "subscription",
-                "description": f"{plan.name} — {interval.value}",
+                "description": f"Тариф «{plan.name}» — {'год' if interval == BillingIntervalEnum.YEARLY else 'месяц'}",
                 "amount": plan_price,
                 "quantity": 1,
             },
@@ -113,7 +111,7 @@ class InvoiceService:
             line_items.append(
                 {
                     "type": "credit",
-                    "description": "Credit applied from balance",
+                    "description": "Оплачено с баланса",
                     "amount": -credit_applied,
                     "quantity": 1,
                 },
@@ -153,13 +151,13 @@ class InvoiceService:
         line_items = [
             {
                 "type": "credit",
-                "description": f"Unused time on {old_plan.name}",
+                "description": f"Неиспользованный период тарифа «{old_plan.name}»",
                 "amount": -credit_for_remaining,
                 "quantity": 1,
             },
             {
                 "type": "plan_change",
-                "description": f"Prorated {new_plan.name} for remaining period",
+                "description": f"Тариф «{new_plan.name}» за оставшийся период",
                 "amount": new_plan_prorated_cost,
                 "quantity": 1,
             },
@@ -168,7 +166,7 @@ class InvoiceService:
             line_items.append(
                 {
                     "type": "credit",
-                    "description": "Credit applied from balance",
+                    "description": "Оплачено с баланса",
                     "amount": -balance_applied,
                     "quantity": 1,
                 },

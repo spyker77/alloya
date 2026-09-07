@@ -7,7 +7,7 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Dialog } from '$lib/components/ui/dialog';
-	import { Check, Copy } from 'lucide-svelte';
+	import { Check, Copy } from '@lucide/svelte';
 	import { createCopyFeedback } from '$lib/utils/copy-feedback.svelte';
 	import { FORWARDING_CANCEL_CODE, FORWARDING_MODES, forwardingDialCode, type ForwardingMode } from './forwarding';
 

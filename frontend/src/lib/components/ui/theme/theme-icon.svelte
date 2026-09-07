@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { Sun, Moon } from 'lucide-svelte';
+	import { Sun, Moon, type IconProps } from '@lucide/svelte';
 	import { cn } from '$lib/utils';
 
-	let { class: className }: { class?: string } = $props();
+	let { class: className }: { class?: IconProps['class'] } = $props();
 </script>
 
 <Sun class={cn('hidden dark:block', className)} aria-hidden="true" />

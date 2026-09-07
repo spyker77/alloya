@@ -5,13 +5,15 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select, update
 
-from src.enums.billing import BillingIntervalEnum, CostCategoryEnum, SubscriptionStatusEnum
+from src.enums.billing import BalanceReasonEnum, BillingIntervalEnum, CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
+from src.enums.notification import NotificationEventEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.handlers.call_helpers.telephony.livekit_sip_trunks import LiveKitSipTrunkManager
 from src.models.billing import Subscription
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
+from src.services.ledger import apply_balance_delta
 from src.services.phone_number import PhoneNumberService
 from src.taskiq.tasks.billing import (
     PHONE_SUSPEND_GRACE_DAYS,
@@ -25,6 +27,7 @@ from src.taskiq.tasks.billing import (
     revive_funded_suspended_phones_task,
 )
 from src.utils.billing_dates import next_billing_date
+from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
 
 
@@ -469,7 +472,14 @@ async def test_reconcile_provisioning_phones_compensates_stuck_rows(
         country_code="RU",
     )
     stuck.created_at = stuck.updated_at = utcnow() - timedelta(minutes=20)
-    sub.credit_balance -= 37_000  # mirror the Phase 1 debit
+    stuck.rental_reservation_id = uuid4()
+    await apply_balance_delta(
+        db_session,
+        sub,
+        -37_000,
+        BalanceReasonEnum.PHONE_RENTAL,
+        {"phone_id": str(stuck.id), "rental_reservation_id": str(stuck.rental_reservation_id)},
+    )
     db_session.add(
         CostEvent(
             workspace_id=test_user.workspace_id,
@@ -525,15 +535,22 @@ async def test_reconcile_provisioning_pools_stuck_row_with_bought_number(
 
     # Stuck PROVISIONING row that already owns a provider number: pooled, never deleted at the carrier.
     stuck = await create_phone_number(
-        phone_number="P-stuck0000000000002",
+        phone_number="+79300655934",
         source=PhoneNumberSourceEnum.PROVIDER_RENTED,
         status=PhoneNumberStatusEnum.PROVISIONING,
-        sip_provider_resource_id="79300655934",
+        sip_provider_resource_id="vendor-resource-a16f-907b",
         country_code="RU",
         monthly_fee_minor=21_000,
     )
     stuck.created_at = stuck.updated_at = utcnow() - timedelta(minutes=20)
-    sub.credit_balance -= 37_000  # mirror the Phase 1 debit
+    stuck.rental_reservation_id = uuid4()
+    await apply_balance_delta(
+        db_session,
+        sub,
+        -37_000,
+        BalanceReasonEnum.PHONE_RENTAL,
+        {"phone_id": str(stuck.id), "rental_reservation_id": str(stuck.rental_reservation_id)},
+    )
     db_session.add(
         CostEvent(
             workspace_id=test_user.workspace_id,
@@ -553,22 +570,24 @@ async def test_reconcile_provisioning_pools_stuck_row_with_bought_number(
     assert result["compensated"] == 0
     await db_session.refresh(stuck)
     assert stuck.status == PhoneNumberStatusEnum.POOLED
-    assert stuck.phone_number == "+79300655934"  # backfilled from the resource id
+    assert stuck.phone_number == "+79300655934"
     assert stuck.pooled_at is not None
     assert stuck.workspace_id is None
     assert stuck.assistant_id is None
-    assert stuck.sip_provider_resource_id == "79300655934"  # provider handle kept for the next claim
+    assert stuck.sip_provider_resource_id == "vendor-resource-a16f-907b"
+    assert stuck.rental_reservation_id is None
 
     refreshed_sub = (
         await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
     ).scalar_one()
     assert refreshed_sub.credit_balance == starting_balance  # customer refunded in full
-    comp = (
-        await db_session.execute(
-            select(CostEvent).where(CostEvent.detail["reason"].astext == "rental_attach_compensation")
-        )
-    ).scalar_one()
-    assert comp.amount_minor == -37_000
+    costs = list(
+        (
+            await db_session.execute(select(CostEvent).where(CostEvent.detail["phone_id"].astext == str(stuck.id)))
+        ).scalars()
+    )
+    assert sum(cost.amount_minor for cost in costs) == 37_000
+    assert all(cost.detail["reason"] != "rental_attach_compensation" for cost in costs)
 
 
 async def test_reconcile_provisioning_repools_crashed_claim_without_refund(
@@ -793,3 +812,54 @@ async def test_a_livekit_outage_leaves_the_platform_rule_alone_and_says_so(monke
 
     assert result["status"] == "error"
     assert "livekit unavailable" in result["message"]
+
+
+async def test_a_suspended_number_tells_the_owner_what_happened_and_how_to_recover(
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
+):
+    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100)
+    phone = await create_phone_number(
+        phone_number="+74950000041",
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        monthly_fee_minor=37_000,
+        next_charged_at=utcnow() - timedelta(hours=1),
+    )
+    await db_session.commit()
+
+    with patch("src.taskiq.tasks.notification.dispatch_notification_task.kiq", new_callable=AsyncMock) as kiq:
+        result = await process_phone_renewal_task(str(phone.id))
+
+    assert result["status"] == "suspended"
+    notice = kiq.await_args.kwargs
+    assert notice["user_id"] == str(test_user.user.id)
+    assert notice["event"] == NotificationEventEnum.PHONE_SUSPENDED.value
+    assert "+74950000041" in notice["body_text"]
+    assert f"{PHONE_SUSPEND_GRACE_DAYS} дней" in notice["body_text"]
+    assert format_amount(37_000, CurrencyEnum.RUB) in notice["body_text"]
+
+
+async def test_releasing_an_expired_suspension_tells_the_owner(
+    db_session,
+    test_user,
+    create_subscription,
+    create_phone_number,
+):
+    await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=0)
+    await create_phone_number(
+        phone_number="+74950000043",
+        source=PhoneNumberSourceEnum.BYOC_FORWARDING,
+        status=PhoneNumberStatusEnum.SUSPENDED,
+        suspended_until=utcnow() - timedelta(days=1),
+    )
+    await db_session.commit()
+
+    with patch("src.taskiq.tasks.notification.dispatch_notification_task.kiq", new_callable=AsyncMock) as kiq:
+        result = await release_expired_suspended_phones_task()
+
+    assert result["released"] == 1
+    notice = kiq.await_args.kwargs
+    assert notice["event"] == NotificationEventEnum.PHONE_RELEASED.value
+    assert "+74950000043" in notice["body_text"]

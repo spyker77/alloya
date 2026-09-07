@@ -24,25 +24,32 @@
 
 	let wrapperEl = $state<HTMLElement | null>(null);
 
+	function revealActiveTab(wrapper: HTMLElement) {
+		const list = wrapper.querySelector<HTMLElement>('[role="tablist"]');
+		const active = list?.querySelector<HTMLElement>('[data-state="active"]');
+		if (!list || !active) return;
+
+		const listRect = list.getBoundingClientRect();
+		const activeRect = active.getBoundingClientRect();
+		if (activeRect.left >= listRect.left && activeRect.right <= listRect.right) return;
+
+		const instant = document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		const centered = activeRect.left - listRect.left - (listRect.width - activeRect.width) / 2;
+		list.scrollTo({ left: list.scrollLeft + centered, behavior: instant ? 'auto' : 'smooth' });
+	}
+
 	$effect(() => {
 		void activeTab;
+		void visibleTabs;
+		if (wrapperEl) revealActiveTab(wrapperEl);
+	});
+
+	$effect(() => {
 		const wrapper = wrapperEl;
 		if (!wrapper) return;
-
-		const timer = setTimeout(() => {
-			const list = wrapper.querySelector<HTMLElement>('[role="tablist"]');
-			const active = list?.querySelector<HTMLElement>('[data-state="active"]');
-			if (!list || !active) return;
-
-			const listRect = list.getBoundingClientRect();
-			const activeRect = active.getBoundingClientRect();
-			if (activeRect.left >= listRect.left && activeRect.right <= listRect.right) return;
-
-			const instant = document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-			const centered = activeRect.left - listRect.left - (listRect.width - activeRect.width) / 2;
-			list.scrollTo({ left: list.scrollLeft + centered, behavior: instant ? 'auto' : 'smooth' });
-		});
-		return () => clearTimeout(timer);
+		const observer = new ResizeObserver(() => revealActiveTab(wrapper));
+		observer.observe(wrapper);
+		return () => observer.disconnect();
 	});
 </script>
 

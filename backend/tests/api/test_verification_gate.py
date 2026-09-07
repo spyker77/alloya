@@ -40,6 +40,7 @@ GATED_ROUTES = [
     ("POST", "/api/campaigns/{campaign_id}/rerun"),
     ("POST", "/api/campaigns/{campaign_id}/attest"),
     ("POST", "/api/workspace/request-invoice"),
+    ("POST", "/api/workspace/request-sbp-payment"),
 ]
 
 NEVER_GATED_ROUTES = [
@@ -105,6 +106,7 @@ SPEND_CALLS = (
     "rerun_campaign",
     "initiate_topup",
     "create_rental",
+    "create_sbp_payment_for_subscription",
 )
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 

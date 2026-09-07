@@ -195,7 +195,7 @@ async def queue_test_call(request: DialRequest, ws: VerifiedJwtMember, call_serv
         log_event="test_call_destination_blocked",
     )
 
-    allowed, billing_reason = await can_workspace_make_calls(ws.workspace_id)
+    allowed, billing_reason = await can_workspace_make_calls(call_service.db, ws.workspace_id)
     if not allowed:
         raise HTTPException(status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=billing_reason)
 

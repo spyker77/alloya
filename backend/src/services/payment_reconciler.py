@@ -5,15 +5,14 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 
 from src.enums.billing import (
     PaymentProviderEnum,
     PaymentStatusEnum,
-    SubscriptionStatusEnum,
 )
 from src.enums.telephony import CallStatusEnum
-from src.infrastructure.db import db_context, lock_rows
+from src.infrastructure.db import db_context
 from src.infrastructure.payments.base import (
     CARD_PROVIDERS,
     WIRE_PROVIDERS,
@@ -23,16 +22,12 @@ from src.infrastructure.payments.base import (
     wire_channel,
 )
 from src.infrastructure.payments.factory import create_payment_provider, create_wire_provider
-from src.models.billing import Payment, Subscription
+from src.models.billing import Payment
 from src.models.call import Call
-from src.models.phone_number import PhoneNumber
-from src.services.billing import SETTLEMENT_FAILED_KEY, CallUsage, advance_dunning, settle_call_usage
-from src.services.billing_notifications import notify_dunning_started
+from src.services.billing import SETTLEMENT_FAILED_KEY, CallUsage, settle_call_usage
+from src.services.financial_lock import lock_payment
 from src.services.payment import PaymentService
-from src.services.phone_number import publish_phone_statuses
-from src.services.renewal_settlement import refund_reserved_credit
-from src.services.subscription_cancel import cancel_subscription
-from src.services.workspace import get_workspace_owner
+from src.services.payment_lifetime import CARD_MAX_AGE, UNKNOWN_OUTCOME_KEY, WIRE_MAX_AGE
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -40,17 +35,37 @@ logger = logging.getLogger(__name__)
 STALE_AFTER = timedelta(minutes=10)
 LOOKBACK = timedelta(days=7)
 BATCH_SIZE = 100
-CARD_MAX_AGE = timedelta(hours=24)
 
 WIRE_RECONCILE_AGE = timedelta(days=3)
-WIRE_MAX_AGE = timedelta(days=21)
 WIRE_BATCH_SIZE = 200
 WIRE_RECONCILE_CONCURRENCY = 10
 
 BILLABLE_TERMINAL_STATUSES = (CallStatusEnum.COMPLETED, CallStatusEnum.ERROR)
+PAYMENT_STATUS_COUNTERS = {
+    PaymentStatusEnum.PENDING: "still_pending",
+    PaymentStatusEnum.SUCCEEDED: "succeeded",
+    PaymentStatusEnum.FAILED: "failed",
+}
 
 
 class PaymentReconciler:
+    async def _reconcile_event(
+        self,
+        payment_id: UUID,
+        event: WebhookEvent,
+        provider: PaymentProviderEnum,
+        stats: dict[str, int],
+    ) -> None:
+        async with db_context() as db:
+            await PaymentService(db).process_payment_webhook(event, provider, skip_cross_check=True)
+            status, review_required = (
+                await db.execute(
+                    select(Payment.status, Payment.reconciliation_required).where(Payment.id == payment_id)
+                )
+            ).one()
+        stats[PAYMENT_STATUS_COUNTERS[status]] += 1
+        stats["reconciliation_required"] += int(review_required)
+
     async def reconcile(self) -> dict[str, int]:
         stats = {
             "checked": 0,
@@ -59,6 +74,7 @@ class PaymentReconciler:
             "still_pending": 0,
             "expired_to_failed": 0,
             "unresolved_unknown": 0,
+            "reconciliation_required": 0,
             "errors": 0,
         }
 
@@ -73,7 +89,10 @@ class PaymentReconciler:
                 .where(
                     Payment.status == PaymentStatusEnum.PENDING,
                     Payment.created_at <= stale_cutoff,
-                    Payment.created_at >= lookback_cutoff,
+                    or_(
+                        Payment.created_at >= lookback_cutoff,
+                        Payment.provider_data[UNKNOWN_OUTCOME_KEY].astext.is_not(None),
+                    ),
                     Payment.payment_provider.in_(CARD_PROVIDERS),
                 )
                 .order_by(Payment.created_at.asc())
@@ -90,7 +109,7 @@ class PaymentReconciler:
                 provider = create_payment_provider(provider_enum)
                 event = await provider.get_status(str(payment_id))
                 if event is None:
-                    if (provider_data or {}).get("unknown_outcome") is not None:
+                    if (provider_data or {}).get(UNKNOWN_OUTCOME_KEY) is not None:
                         stats["unresolved_unknown"] += 1
                         logger.error(
                             f"Card charge for payment {payment_id} returned UNKNOWN and the provider still has "
@@ -99,26 +118,18 @@ class PaymentReconciler:
                         )
                         continue
                     if created_at <= max_age_cutoff:
-                        await mark_payment_failed(payment_id, reason="reconcile_exhausted")
-                        stats["expired_to_failed"] += 1
+                        stats["expired_to_failed"] += int(await mark_payment_failed(payment_id, "reconcile_exhausted"))
                     else:
                         stats["still_pending"] += 1
                     continue
 
-                async with db_context() as db:
-                    service = PaymentService(db)
-                    await service.process_payment_webhook(event, provider_enum, skip_cross_check=True)
-
-                if event.event_type == WebhookEventType.PAYMENT_SUCCEEDED:
-                    stats["succeeded"] += 1
-                elif event.event_type == WebhookEventType.PAYMENT_FAILED:
-                    stats["failed"] += 1
+                await self._reconcile_event(payment_id, event, provider_enum, stats)
 
             except Exception:
                 stats["errors"] += 1
                 logger.exception(f"Payment reconciliation failed for payment_id={payment_id}")
 
-        if stats["succeeded"] or stats["failed"] or stats["expired_to_failed"] or stats["errors"]:
+        if any(stats[key] for key in ("succeeded", "failed", "expired_to_failed", "reconciliation_required", "errors")):
             logger.info(f"Payment reconciliation: {stats}")
 
         return stats
@@ -177,6 +188,7 @@ class PaymentReconciler:
             "still_pending": 0,
             "expired_to_failed": 0,
             "unverifiable": 0,
+            "reconciliation_required": 0,
             "errors": 0,
         }
 
@@ -216,8 +228,7 @@ class PaymentReconciler:
             orphan_ids = list(orphans.scalars())
 
         for orphan_id in orphan_ids:
-            await mark_payment_failed(orphan_id, reason="never_reached_the_bank")
-            stats["expired_to_failed"] += 1
+            stats["expired_to_failed"] += int(await mark_payment_failed(orphan_id, "never_reached_the_bank"))
 
         if not work:
             return stats
@@ -258,21 +269,15 @@ class PaymentReconciler:
                                 f"failing a payment the customer may have made — check the bank statement."
                             )
                     elif created_at <= max_age_cutoff:
-                        await mark_payment_failed(payment_id, reason="reconcile_exhausted")
-                        stats["expired_to_failed"] += 1
+                        stats["expired_to_failed"] += int(await mark_payment_failed(payment_id, "reconcile_exhausted"))
                     else:
                         stats["still_pending"] += 1
                     continue
 
                 if event.event_type in (WebhookEventType.PAYMENT_SUCCEEDED, WebhookEventType.PAYMENT_FAILED):
-                    async with db_context() as db:
-                        service = PaymentService(db)
-                        await service.process_payment_webhook(event, provider_enum, skip_cross_check=True)
-                    key = "succeeded" if event.event_type == WebhookEventType.PAYMENT_SUCCEEDED else "failed"
-                    stats[key] += 1
+                    await self._reconcile_event(payment_id, event, provider_enum, stats)
                 elif created_at <= max_age_cutoff:
-                    await mark_payment_failed(payment_id, reason="grace_exceeded")
-                    stats["expired_to_failed"] += 1
+                    stats["expired_to_failed"] += int(await mark_payment_failed(payment_id, "grace_exceeded"))
                 else:
                     stats["still_pending"] += 1
 
@@ -283,52 +288,29 @@ class PaymentReconciler:
                     f"invoice={invoice_id}"
                 )
 
-        if stats["succeeded"] or stats["failed"] or stats["expired_to_failed"] or stats["errors"]:
+        if any(stats[key] for key in ("succeeded", "failed", "expired_to_failed", "reconciliation_required", "errors")):
             logger.info(f"Wire reconciliation: {stats}")
 
         return stats
 
 
-async def mark_payment_failed(payment_id: UUID, reason: str) -> None:
+async def mark_payment_failed(payment_id: UUID, reason: str) -> bool:
     async with db_context() as db:
-        result = await lock_rows(db, select(Payment).where(Payment.id == payment_id))
-        payment = result.scalar_one_or_none()
+        payment = await lock_payment(db, payment_id)
         if not payment or payment.status != PaymentStatusEnum.PENDING:
-            return
+            return False
 
-        payment.status = PaymentStatusEnum.FAILED
-        merged = dict(payment.provider_data or {})
-        merged["reconcile_reason"] = reason
-        payment.provider_data = merged
-        await refund_reserved_credit(db, payment)
-        workspace_id = payment.workspace_id
-        payment_provider = payment.payment_provider
-        released, dunned_owner = await _advance_dunning_for(db, payment, reason)
-        await db.commit()
-
-    if released:
-        await publish_phone_statuses(workspace_id, released)
-    if dunned_owner is not None:
-        await notify_dunning_started(dunned_owner, payment_provider)
-    logger.warning(f"Wire payment {payment_id} marked FAILED via reconciler (reason={reason})")
-
-
-async def _advance_dunning_for(db, payment: Payment, reason: str) -> tuple[list[PhoneNumber], UUID | None]:
-    if payment.plan_id is None or payment.subscription_id is None:
-        return [], None
-    subscription = (
-        await lock_rows(db, select(Subscription).where(Subscription.id == payment.subscription_id))
-    ).scalar_one_or_none()
-    if subscription is None or subscription.status not in (
-        SubscriptionStatusEnum.ACTIVE,
-        SubscriptionStatusEnum.PAST_DUE,
-    ):
-        return [], None
-    step = advance_dunning(subscription, payment.payment_provider, f"plan payment failed: {reason}")
-    dunned_owner = None
-    if step.owes_a_notice:
-        owner = await get_workspace_owner(db, subscription.workspace_id)
-        dunned_owner = owner.id if owner else None
-    if step.retry_scheduled:
-        return [], dunned_owner
-    return await cancel_subscription(db, subscription, f"renewal exhausted retries: {reason}"), dunned_owner
+        await PaymentService(db).process_payment_webhook(
+            WebhookEvent(
+                event_type=WebhookEventType.PAYMENT_FAILED,
+                provider_transaction_id=payment.provider_transaction_id or "",
+                amount=payment.amount,
+                currency=payment.currency.value,
+                metadata={"payment_id": str(payment.id), "reconcile_reason": reason},
+            ),
+            payment.payment_provider,
+        )
+        failed = await db.scalar(select(Payment.status).where(Payment.id == payment_id)) == PaymentStatusEnum.FAILED
+    if failed:
+        logger.warning(f"Payment {payment_id} marked FAILED via reconciler (reason={reason})")
+    return failed

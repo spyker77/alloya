@@ -1,9 +1,17 @@
 from enum import StrEnum
 
+from src.enums.common import CountryCodeEnum
+
 
 class TelephonyProviderEnum(StrEnum):
     LIVEKIT = "livekit"
 
+
+class TelephonyCarrierEnum(StrEnum):
+    EXOLVE = "exolve"
+
+
+REGION_CARRIERS: dict[CountryCodeEnum, TelephonyCarrierEnum] = {CountryCodeEnum.RU: TelephonyCarrierEnum.EXOLVE}
 
 DEFAULT_TELEPHONY_PROVIDER = TelephonyProviderEnum.LIVEKIT
 

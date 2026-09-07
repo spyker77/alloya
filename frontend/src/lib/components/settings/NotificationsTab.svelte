@@ -21,7 +21,7 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Badge, type BadgeVariant } from '$lib/components/ui/badge';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Mail, Send, MessageCircle, ExternalLink, BellRing } from 'lucide-svelte';
+	import { Mail, Send, MessageCircle, ExternalLink, BellRing } from '@lucide/svelte';
 	import { push } from '$lib/stores/push.svelte';
 	import { deviceParts } from '$lib/push/platform';
 
@@ -195,35 +195,76 @@
 					{@const destination = destinationFor(entry)}
 					{@const enrollment = enrollments[entry.kind]}
 					{@const isBusy = busyKind === entry.kind}
-					<div
-						class={comingSoon
-							? 'flex flex-col gap-3 p-4 opacity-60 sm:flex-row sm:items-start sm:justify-between'
-							: 'flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between'}
-						aria-disabled={comingSoon || undefined}
-					>
-						<div class="flex min-w-0 items-start gap-3">
-							<div
-								class={comingSoon
-									? 'bg-muted text-muted-foreground flex h-9 w-9 shrink-0 items-center justify-center rounded-lg grayscale'
-									: 'bg-muted text-muted-foreground flex h-9 w-9 shrink-0 items-center justify-center rounded-lg'}
-							>
-								<Icon class="h-4 w-4" />
-							</div>
-							<div class="min-w-0 space-y-1">
-								<div class="flex flex-wrap items-center gap-2">
-									<span class="text-sm font-medium">{translateKey(entry.name_i18n_key)}</span>
-									{#if comingSoon}
-										<Badge variant="secondary">{m.integrations_comingsoon()}</Badge>
-									{:else}
-										<Badge variant={statusVariant(status)}>{statusLabel(status)}</Badge>
+					<div class={comingSoon ? 'p-4 opacity-60' : 'p-4'} aria-disabled={comingSoon || undefined}>
+						<div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+							<div class="flex min-w-0 items-start gap-3">
+								<div
+									class={comingSoon
+										? 'bg-muted text-muted-foreground flex h-9 w-9 shrink-0 items-center justify-center rounded-lg grayscale'
+										: 'bg-muted text-muted-foreground flex h-9 w-9 shrink-0 items-center justify-center rounded-lg'}
+								>
+									<Icon class="h-4 w-4" />
+								</div>
+								<div class="min-w-0 space-y-1">
+									<div class="flex flex-wrap items-center gap-2">
+										<span class="text-sm font-medium">{translateKey(entry.name_i18n_key)}</span>
+										{#if comingSoon}
+											<Badge variant="secondary">{m.integrations_comingsoon()}</Badge>
+										{:else}
+											<Badge variant={statusVariant(status)}>{statusLabel(status)}</Badge>
+										{/if}
+									</div>
+									<p class="text-muted-foreground text-xs">{translateKey(entry.description_i18n_key)}</p>
+									{#if destination && !comingSoon}
+										<p class="text-muted-foreground truncate font-mono text-xs">{destination}</p>
 									{/if}
 								</div>
-								<p class="text-muted-foreground text-xs">{translateKey(entry.description_i18n_key)}</p>
-								{#if destination && !comingSoon}
-									<p class="text-muted-foreground truncate font-mono text-xs">{destination}</p>
+							</div>
+
+							<div class="flex shrink-0 items-center gap-2">
+								{#if !comingSoon && entry.enrollment !== NotificationEnrollment.NONE}
+									{#if entry.enrollment === NotificationEnrollment.BROWSER}
+										{#if push.current === 'on'}
+											<Button variant="outline" size="sm" onclick={() => push.disableHere()} disabled={push.state.busy}>
+												{#if push.state.busy}<Spinner size="sm" class="mr-2" />{/if}
+												{m.settings_push_disable_here()}
+											</Button>
+										{:else if push.current === 'off'}
+											<Button size="sm" onclick={() => push.enable()} disabled={push.state.busy}>
+												{#if push.state.busy}<Spinner size="sm" class="mr-2" />{/if}
+												{m.settings_push_enable()}
+											</Button>
+										{:else if push.state.installPrompt}
+											<Button variant="outline" size="sm" onclick={() => push.install()}>
+												{m.settings_push_install()}
+											</Button>
+										{/if}
+									{:else if status === NotificationChannelStatus.ACTIVE}
+										<Button variant="outline" size="sm" onclick={() => handleDisable(entry.kind)} disabled={isBusy}>
+											{#if isBusy}
+												<Spinner size="sm" class="mr-2" />
+											{/if}
+											{m.settings_notifications_disable()}
+										</Button>
+									{:else if status === NotificationChannelStatus.PENDING}
+										<Button variant="outline" size="sm" onclick={() => handleDisable(entry.kind)} disabled={isBusy}>
+											{m.common_cancel()}
+										</Button>
+									{:else}
+										<Button size="sm" onclick={() => handleEnroll(entry.kind)} disabled={isBusy}>
+											{#if isBusy}
+												<Spinner size="sm" class="mr-2" />
+											{/if}
+											{m.settings_notifications_enroll()}
+										</Button>
+									{/if}
 								{/if}
+							</div>
+						</div>
+						{#if (entry.enrollment === NotificationEnrollment.BROWSER && (pushHint || push.state.devices.length > 0)) || (!comingSoon && status === NotificationChannelStatus.PENDING && enrollment)}
+							<div class="mt-3 space-y-3 sm:pl-12">
 								{#if entry.enrollment === NotificationEnrollment.BROWSER && pushHint}
-									<div class="bg-muted/50 mt-2 space-y-3 rounded-xl p-3">
+									<div class="bg-muted/50 space-y-3 rounded-xl p-3">
 										{#if push.current === 'ios-install'}
 											<p class="text-xs font-medium">{m.settings_push_ios_title()}</p>
 											<ol class="text-muted-foreground list-decimal space-y-1.5 pl-4 text-xs">
@@ -236,7 +277,7 @@
 									</div>
 								{/if}
 								{#if entry.enrollment === NotificationEnrollment.BROWSER && push.state.devices.length > 0}
-									<ul class="mt-2 space-y-1.5">
+									<ul class="space-y-1.5">
 										{#each push.state.devices as device (device.id)}
 											{@const parts = deviceParts(device.user_agent)}
 											<li class="flex items-center justify-between gap-2 text-xs">
@@ -271,7 +312,7 @@
 									</ul>
 								{/if}
 								{#if !comingSoon && status === NotificationChannelStatus.PENDING && enrollment}
-									<div class="bg-muted/50 mt-2 space-y-2 rounded-xl p-3">
+									<div class="bg-muted/50 space-y-2 rounded-xl p-3">
 										<p class="text-xs">
 											{m.settings_notifications_pending_instructions({ kind: KIND_DISPLAY[entry.kind] })}
 										</p>
@@ -287,47 +328,7 @@
 									</div>
 								{/if}
 							</div>
-						</div>
-
-						<div class="flex shrink-0 items-center gap-2 sm:self-center">
-							{#if !comingSoon && entry.enrollment !== NotificationEnrollment.NONE}
-								{#if entry.enrollment === NotificationEnrollment.BROWSER}
-									{#if push.current === 'on'}
-										<Button variant="outline" size="sm" onclick={() => push.disableHere()} disabled={push.state.busy}>
-											{#if push.state.busy}<Spinner size="sm" class="mr-2" />{/if}
-											{m.settings_push_disable_here()}
-										</Button>
-									{:else if push.current === 'off'}
-										<Button size="sm" onclick={() => push.enable()} disabled={push.state.busy}>
-											{#if push.state.busy}<Spinner size="sm" class="mr-2" />{/if}
-											{m.settings_push_enable()}
-										</Button>
-									{:else if push.state.installPrompt}
-										<Button variant="outline" size="sm" onclick={() => push.install()}>
-											{m.settings_push_install()}
-										</Button>
-									{/if}
-								{:else if status === NotificationChannelStatus.ACTIVE}
-									<Button variant="outline" size="sm" onclick={() => handleDisable(entry.kind)} disabled={isBusy}>
-										{#if isBusy}
-											<Spinner size="sm" class="mr-2" />
-										{/if}
-										{m.settings_notifications_disable()}
-									</Button>
-								{:else if status === NotificationChannelStatus.PENDING}
-									<Button variant="outline" size="sm" onclick={() => handleDisable(entry.kind)} disabled={isBusy}>
-										{m.common_cancel()}
-									</Button>
-								{:else}
-									<Button size="sm" onclick={() => handleEnroll(entry.kind)} disabled={isBusy}>
-										{#if isBusy}
-											<Spinner size="sm" class="mr-2" />
-										{/if}
-										{m.settings_notifications_enroll()}
-									</Button>
-								{/if}
-							{/if}
-						</div>
+						{/if}
 					</div>
 				{/each}
 			</div>

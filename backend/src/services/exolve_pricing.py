@@ -2,9 +2,18 @@ import logging
 import math
 
 from src.enums.common import CountryCodeEnum
+from src.enums.telephony import CallDirectionEnum
 from src.utils.phone_geo import country_for_e164
 
 logger = logging.getLogger(__name__)
+
+EXOLVE_VOICE_TARIFF_URL = "https://community.exolve.ru/tariffs/api/voice/"
+EXOLVE_OUTBOUND_TARIFF_URL = "https://community.exolve.ru/uploads/VOIP_Exolve_01_01_2026_ea93fe2f76.pdf"
+EXOLVE_MARKING_TARIFF_URL = "https://exolve.ru/tariffs/"
+EXOLVE_TARIFF_CHECKED_ON = "2026-09-06"
+EXOLVE_OUTBOUND_EFFECTIVE_ON = "2026-01-01"
+EXOLVE_INBOUND_TOLLFREE = 3.05
+EXOLVE_MARKING_RUB_PER_ATTEMPT = 0.30
 
 # ₽/min, VAT-inclusive (МТС Exolve VOIP tariff). Internal cost attribution (CostEvent), not customer
 # billing — so erring high (e.g. conservative KZ_MOBILE) is the safe direction.
@@ -18,7 +27,6 @@ BY_MOBILE = 55.46  # +375 25/29/33/44
 # RU landline (+7 3/4/8xx geographic) by Exolve direction code, longest-prefix matched against the dialed
 # number (codes carry the leading 7; a 5-6 digit city code wins over its 4-digit oblast zone). Source:
 # МТС Exolve «Исходящий вызов на любые номера РФ» VOIP tariff, 2026-01-01.
-RU_LANDLINE_DEFAULT = 1.80  # codes absent from the table (essentially never for a real RU geographic number)
 RU_LANDLINE_RATES: dict[str, float] = {
     "7301": 2.76,  # Республика Бурятия
     "73012": 1.72,  # Улан-Удэ
@@ -215,25 +223,49 @@ BY_MOBILE_PREFIXES = ("37525", "37529", "37533", "37544")
 KZ_FIXED_THIRD = frozenset("12")  # +7 7[1,2]x = KZ fixed lines; the rest of +7 7xx = KZ mobile
 
 
-def exolve_call_cost_rub(called_number: str, duration_seconds: int) -> float:
-    if duration_seconds < 3 or called_number.startswith("+7800"):  # <3s sessions + toll-free are not charged
+def exolve_call_cost_rub(called_number: str, duration_seconds: int) -> float | None:
+    if duration_seconds < 0:
+        raise ValueError("Call duration cannot be negative")
+    if duration_seconds < 3 or called_number.startswith("+7800"):
         return 0.0
     rate = _rate_rub_per_min(called_number)
-    if rate <= 0:
+    if rate is None:
+        return None
+    return round(math.ceil(duration_seconds / 60) * rate, 2)
+
+
+def exolve_voice_cost_rub(called_number: str, duration_seconds: int, direction: CallDirectionEnum) -> float | None:
+    if direction is CallDirectionEnum.OUTGOING:
+        return exolve_call_cost_rub(called_number, duration_seconds)
+    if duration_seconds < 0:
+        raise ValueError("Call duration cannot be negative")
+    if duration_seconds == 0:
         return 0.0
-    return round(math.ceil(duration_seconds / 60) * rate, 2)  # per-minute, each incomplete minute rounded up
+    if called_number.startswith(("+7800", "+7804")):
+        return round(math.ceil(duration_seconds / 60) * EXOLVE_INBOUND_TOLLFREE, 2)
+    return None
 
 
-def _ru_landline_rate(digits: str) -> float:
+def exolve_marking_cost_rub(called_number: str) -> float | None:
+    if (
+        called_number.startswith("+79")
+        and not called_number.startswith(("+7954", "+79971", "+79976"))
+        and len(called_number) == 12
+    ):
+        return EXOLVE_MARKING_RUB_PER_ATTEMPT
+    return None
+
+
+def _ru_landline_rate(digits: str) -> float | None:
     # Longest-prefix match: a city code (5-6 digits) takes precedence over its 4-digit oblast zone.
     for n in (6, 5, 4):
         rate = RU_LANDLINE_RATES.get(digits[:n])
         if rate is not None:
             return rate
-    return RU_LANDLINE_DEFAULT
+    return None
 
 
-def _rate_rub_per_min(called_number: str) -> float:
+def _rate_rub_per_min(called_number: str) -> float | None:
     digits = called_number.lstrip("+")
     match country_for_e164(called_number):
         case CountryCodeEnum.BY:
@@ -241,14 +273,16 @@ def _rate_rub_per_min(called_number: str) -> float:
         case CountryCodeEnum.KZ:  # +7 7[12]x = KZ fixed, rest of +7 7xx = KZ mobile
             return KZ_LANDLINE if digits[2:3] in KZ_FIXED_THIRD else KZ_MOBILE
         case CountryCodeEnum.RU:
+            if digits.startswith(("7954", "79971", "79976")):
+                return None
             if digits[1:2] == "9":  # RU mobile
                 return RU_MOBILE
             if digits[1:2] == "8" and digits[2:3] == "0":  # +7 80x special-services (toll-free/premium)
                 logger.warning(
                     f"Exolve pricing: +7 80x special-service range, not a normal destination: {called_number}"
                 )
-                return 0.0
+                return None
             return _ru_landline_rate(digits)  # RU landline (+7 3/4/8xx geographic)
         case _:
             logger.warning(f"Exolve pricing: destination outside RU/KZ/BY allowlist: {called_number}")
-            return 0.0
+            return None

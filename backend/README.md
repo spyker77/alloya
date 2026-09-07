@@ -63,7 +63,7 @@ API docs: `http://localhost/docs`
 
 Run via `docker compose exec backend python -m scripts.<name>` (or `kubectl exec` in prod):
 
-- `activate_wire_payment.py` — record a wire-transfer payment and activate the subscription
+- `activate_wire_payment.py` — record an externally confirmed bank receipt against an existing Payment, including after workspace deletion; requires `--payment-id`, `--receipt-id`, actual `--amount-kopecks`, `--currency` (optional `--dry-run`). Uses unified settlement, not direct activation; [procedure and exit codes](../legal/wire-provider-failover-runbook.md#41-запись-подтверждённого-поступления).
 - `mark_invoice_issued.py` — mark a legal-entity invoice as issued
 - `partner_payout_review.py` — self-referral signals (same ИНН / owner email / card) before paying a partner statement (§7.9)
 - `purge_assistant_knowledge.py` — remove an assistant's knowledge documents + vector store

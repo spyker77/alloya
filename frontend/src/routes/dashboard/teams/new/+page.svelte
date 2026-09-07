@@ -18,7 +18,7 @@
 		Users,
 		Wrench,
 		type Icon as IconType
-	} from 'lucide-svelte';
+	} from '@lucide/svelte';
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import PageHeader from '$lib/components/ui/page-header/page-header.svelte';
 	import { Button } from '$lib/components/ui/button';

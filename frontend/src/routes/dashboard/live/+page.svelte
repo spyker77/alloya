@@ -28,7 +28,7 @@
 	} from '$lib/utils';
 	import { CallStatus, CallDirection } from '$lib/constants';
 	import { Alert } from '$lib/components/ui/alert';
-	import { ArrowRight, Phone, Send, Inbox, MessageSquare, Headphones } from 'lucide-svelte';
+	import { ArrowRight, Phone, Send, Inbox, MessageSquare, Headphones } from '@lucide/svelte';
 
 	let explicitCallId = $state<string | null>(null);
 	let now = $state(Date.now());

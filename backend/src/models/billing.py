@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -12,6 +13,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    Uuid,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -88,6 +90,8 @@ class Subscription(AbstractBase):
         nullable=True,
     )
     billing_anchor_day: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    usage_anchor_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    funding_payment_id: Mapped[UUID | None] = mapped_column(Uuid, nullable=True)
     billing_interval: Mapped[BillingIntervalEnum] = mapped_column(
         Enum(BillingIntervalEnum, native_enum=False, length=64),
         nullable=False,
@@ -107,14 +111,15 @@ class Subscription(AbstractBase):
         Enum(EntitlementHoldReasonEnum, native_enum=False, length=64),
         nullable=True,
     )
-    credit_balance: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    cycle_debit_minor: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    credit_balance: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    cycle_debit_minor: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     cycle_bundle_seconds_used: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)
-    spend_cap: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    spend_cap: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     provider_token: Mapped[str | None] = mapped_column(String(255), nullable=True)
     low_balance_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     status_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    access_suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     workspace_id: Mapped[UUID] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"),
@@ -130,13 +135,6 @@ class Subscription(AbstractBase):
 
     workspace: Mapped["Workspace"] = relationship("Workspace", back_populates="subscription", lazy="raise")
     plan: Mapped["BillingPlan"] = relationship("BillingPlan", back_populates="subscriptions", lazy="raise")
-    payments: Mapped[list["Payment"]] = relationship(
-        "Payment",
-        back_populates="subscription",
-        cascade="save-update, merge",
-        passive_deletes="all",
-        lazy="raise",
-    )
 
 
 class Payment(AbstractBase):
@@ -151,8 +149,16 @@ class Payment(AbstractBase):
         ),
     )
 
-    amount: Mapped[int] = mapped_column(Integer, nullable=False)
-    refunded_amount: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)
+    amount: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    received_amount: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    wallet_credit_minor: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0", default=0)
+    reconciliation_required: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default="false",
+        default=False,
+    )
+    refunded_amount: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0", default=0)
     refunded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     currency: Mapped[CurrencyEnum] = mapped_column(Enum(CurrencyEnum, native_enum=False, length=64), nullable=False)
     status: Mapped[PaymentStatusEnum] = mapped_column(
@@ -173,25 +179,25 @@ class Payment(AbstractBase):
     provider_transaction_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     provider_data: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-
-    plan_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("billing_plans.id", ondelete="SET NULL"),
-        nullable=True,
-        index=True,
-    )
+    service_period_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    service_period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    partner_workspace_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True, index=True)
     workspace_id: Mapped[UUID] = mapped_column(
-        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        Uuid(as_uuid=True),
         nullable=False,
         index=True,
     )
     subscription_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("subscriptions.id", ondelete="SET NULL"),
+        Uuid(as_uuid=True),
         nullable=True,
         index=True,
     )
 
-    workspace: Mapped["Workspace"] = relationship("Workspace", back_populates="payments", lazy="raise")
-    subscription: Mapped["Subscription | None"] = relationship("Subscription", back_populates="payments", lazy="raise")
+    plan_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("billing_plans.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
 
 
 class PaymentRefund(AbstractBase):
@@ -206,7 +212,7 @@ class PaymentRefund(AbstractBase):
         ),
     )
 
-    amount_minor: Mapped[int] = mapped_column(Integer, nullable=False)
+    amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
     provider_refund_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     payment_id: Mapped[UUID] = mapped_column(
@@ -214,6 +220,31 @@ class PaymentRefund(AbstractBase):
         nullable=False,
         index=True,
     )
+
+
+class PaymentReceipt(AbstractBase):
+    __tablename__ = "payment_receipts"
+    __table_args__ = (
+        UniqueConstraint("payment_provider", "provider_receipt_id", name="uq_payment_receipts_provider_id"),
+        CheckConstraint("amount_minor >= 0", name="ck_payment_receipts_amount_nonnegative"),
+        CheckConstraint(
+            "recognized_minor >= 0 AND recognized_minor <= amount_minor",
+            name="ck_payment_receipts_recognized_bounded",
+        ),
+    )
+
+    payment_provider: Mapped[PaymentProviderEnum] = mapped_column(
+        Enum(PaymentProviderEnum, native_enum=False, length=64),
+        nullable=False,
+    )
+    provider_receipt_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    currency: Mapped[CurrencyEnum] = mapped_column(Enum(CurrencyEnum, native_enum=False, length=64), nullable=False)
+    recognized_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution_reference: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+    payment_id: Mapped[UUID] = mapped_column(ForeignKey("payments.id", ondelete="CASCADE"), nullable=False, index=True)
 
 
 class Invoice(AbstractBase):
@@ -238,25 +269,23 @@ class Invoice(AbstractBase):
         index=True,
     )
     issued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-
     workspace_id: Mapped[UUID] = mapped_column(
-        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        Uuid(as_uuid=True),
         nullable=False,
         index=True,
     )
     subscription_id: Mapped[UUID | None] = mapped_column(
-        ForeignKey("subscriptions.id", ondelete="SET NULL"),
+        Uuid(as_uuid=True),
         nullable=True,
         index=True,
     )
+
     payment_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("payments.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
 
-    workspace: Mapped["Workspace"] = relationship("Workspace", back_populates="invoices", lazy="raise")
-    subscription: Mapped["Subscription | None"] = relationship("Subscription", lazy="raise")
     payment: Mapped["Payment | None"] = relationship("Payment", lazy="raise")
 
 
@@ -301,6 +330,7 @@ class LegalEntityProfile(AbstractBase):
 
 
 RENEWAL_DUE_LEAD = timedelta(hours=24)
+RENEWAL_GRACE = timedelta(days=1)
 LOW_BALANCE_THRESHOLD_MINOR = 50_000
 LOW_BALANCE_ALERT_COOLDOWN = timedelta(hours=24)
 
