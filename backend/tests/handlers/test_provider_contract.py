@@ -126,7 +126,7 @@ async def test_deltas_only_arrive_inside_an_open_response(stream):
         if event.get("type") == "response.created":
             open_ids.add(event["response"]["id"])
         elif event.get("type") in CONTENT_DELTA_TYPES:
-            assert event["response_id"] in open_ids, "content delta before its response.created ack"
+            assert event["response_id"] in open_ids
 
 
 async def test_uninterrupted_responses_close_with_done(stream):
@@ -143,7 +143,7 @@ async def test_uninterrupted_responses_close_with_done(stream):
     for response_id, position in first_delta_at.items():
         closed = response_id in done_ids
         barged = any(b > position for b in barge_positions)
-        assert closed or barged, f"{response_id} never closed and was never barged"
+        assert closed or barged
 
 
 async def test_done_reports_completed_wellformed_output(stream):
@@ -188,7 +188,7 @@ async def test_caller_turns_are_ordered(stream):
         if event.get("type") == "input_audio_buffer.speech_started":
             depth += 1
         elif event.get("type") == "input_audio_buffer.speech_stopped":
-            assert depth > 0, "speech_stopped without a preceding speech_started"
+            assert depth > 0
             depth -= 1
             end_ms = event.get("audio_end_ms")
             if end_ms is not None:

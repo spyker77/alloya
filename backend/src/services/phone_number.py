@@ -10,7 +10,7 @@ from sqlalchemy import Select, String, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import CONFIG
-from src.enums.billing import BalanceReasonEnum, CostCategoryEnum, SubscriptionStatusEnum
+from src.enums.billing import BalanceReasonEnum, CostCategoryEnum
 from src.enums.telephony import (
     BILLABLE_RENTED_SOURCES,
     PhoneNumberSourceEnum,
@@ -38,11 +38,10 @@ from src.schemas.phone_number import (
     PhoneNumberUpdate,
 )
 from src.services.billing import (
-    can_workspace_claim_pooled_phones,
-    can_workspace_rent_phones,
     rental_admission,
     rental_fulfilment_allowed,
     rental_renewal_allowed,
+    workspace_subscription,
 )
 from src.services.cost_tracking import record_rental_cost
 from src.services.financial_lock import lock_workspace_subscription
@@ -609,8 +608,9 @@ class PhoneNumberService:
         marketed_number: str | None,
         number_code: str | None = None,
     ) -> PhoneNumber:
-        can_rent, rent_reason = await can_workspace_rent_phones(workspace_id)
-        can_claim, claim_reason = await can_workspace_claim_pooled_phones(workspace_id)
+        admission_subscription = await workspace_subscription(workspace_id)
+        can_claim, claim_reason = rental_admission(admission_subscription, new_rental=False)
+        can_rent, rent_reason = rental_admission(admission_subscription, new_rental=True)
         if not can_claim:
             raise PermissionError(claim_reason)
 
@@ -645,11 +645,9 @@ class PhoneNumberService:
         phone_id = uuid4()
         reservation_id = uuid4()
         subscription = await lock_workspace_subscription(self.db, workspace_id)
-        admitted, reason = rental_admission(subscription)
+        admitted, reason = rental_admission(subscription, new_rental=True)
         if not admitted:
             raise PermissionError(reason)
-        if subscription.status == SubscriptionStatusEnum.TRIALING:
-            raise PermissionError("В пробном периоде аренда номеров недоступна. Перейдите на тариф")
         if subscription.credit_balance < expected_total:
             raise InsufficientBalanceError(required_minor=expected_total, available_minor=subscription.credit_balance)
 
@@ -809,7 +807,7 @@ class PhoneNumberService:
         cost_source: str,
     ) -> PhoneNumber | None:
         subscription = await lock_workspace_subscription(self.db, workspace_id)
-        admitted, reason = rental_admission(subscription)
+        admitted, reason = rental_admission(subscription, new_rental=False)
         if not admitted:
             raise PermissionError(reason)
         query = self._pooled_eligible_query(country_code).limit(1)
@@ -885,7 +883,7 @@ class PhoneNumberService:
             await self.db.commit()
             return None
 
-        admitted, reason = rental_admission(subscription)
+        admitted, reason = rental_admission(subscription, new_rental=False)
         if not admitted or subscription.credit_balance < fee:
             self.pool_rented_phone(phone)
             await self.db.commit()

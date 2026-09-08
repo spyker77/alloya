@@ -3,7 +3,7 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { requestInvoice } from '$lib/api/generated';
-	import type { BillingIntervalEnum, LegalEntityProfileResponse } from '$lib/api/generated';
+	import type { LegalEntityProfileResponse } from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
 	import { Dialog } from '$lib/components/ui/dialog';
@@ -19,12 +19,10 @@
 
 	let { open = $bindable(), onIssued }: Props = $props();
 
-	let billingInterval = $state<BillingIntervalEnum>('monthly');
 	let selectedPlanId = $state<string | null>(null);
 
 	function resetState() {
 		selectedPlanId = null;
-		billingInterval = 'monthly';
 	}
 
 	function close() {
@@ -35,7 +33,7 @@
 	const invoiceRequest = createResource(
 		async () => {
 			const profile = await requestInvoice({
-				body: { plan_id: selectedPlanId, billing_interval: billingInterval },
+				body: { plan_id: selectedPlanId },
 				throwOnError: true
 			});
 			onIssued(profile);
@@ -69,7 +67,7 @@
 			{m.settings_legal_invoice_select_plan_description()}
 		</p>
 
-		<PlanPickerList {open} bind:billingInterval bind:selectedPlanId />
+		<PlanPickerList {open} bind:selectedPlanId />
 
 		<div class="flex justify-end gap-2">
 			<Button variant="outline" onclick={close} disabled={invoiceRequest.isLoading}>

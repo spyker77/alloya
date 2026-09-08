@@ -43,7 +43,6 @@ class CompensationEnum(StrEnum):
     PROVIDER_TRANSIENT_RECONNECT = "provider_transient_reconnect"
     GREETING_VAD_RESCUE = "greeting_vad_rescue"
     IDLE_REENGAGE = "idle_reengage"
-    DEAD_AIR_CUE = "dead_air_cue"
     POST_SWAP_REPLY_FALLBACK = "post_swap_reply_fallback"
     SESSION_ACK_FALLBACK = "session_ack_fallback"
     INVARIANT_MACHINERY_COMMITTED = "invariant_machinery_committed"

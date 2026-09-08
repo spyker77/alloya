@@ -131,13 +131,13 @@ async def test_get_file_url_is_direct_and_fetchable():
     url = await get_file_url(key, expires_in=3600)
 
     assert url is not None
-    assert url.startswith(CONFIG.STORAGE_ENDPOINT), f"Expected a direct URL on the storage host: {url}"
-    assert not url.startswith("/storage/"), f"No same-origin proxy path expected: {url}"
+    assert url.startswith(CONFIG.STORAGE_ENDPOINT)
+    assert not url.startswith("/storage/")
 
     # The presigned signature must validate against the real endpoint (proves the host is intact).
     async with httpx2.AsyncClient() as client:
         response = await client.get(url)
-    assert response.status_code == 200, response.text
+    assert response.status_code == 200
     assert response.content == audio_data
 
 
@@ -151,6 +151,6 @@ async def test_get_file_url_signs_against_public_endpoint(monkeypatch):
     url = await get_file_url(key, expires_in=3600)
 
     assert url is not None
-    assert url.startswith(public), f"Presigned URL must use STORAGE_PUBLIC_ENDPOINT: {url}"
-    assert CONFIG.STORAGE_ENDPOINT not in url, f"Internal endpoint must not leak into the URL: {url}"
+    assert url.startswith(public)
+    assert CONFIG.STORAGE_ENDPOINT not in url
     assert key in url and ("X-Amz-Signature" in url or "Signature" in url)

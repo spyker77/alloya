@@ -77,10 +77,7 @@ SCENARIOS = {
 def test_recording_spans_the_call_whatever_the_carrier_delivers(name):
     duration, wallclock = _run_scenario(SCENARIOS[name])
 
-    assert duration == pytest.approx(wallclock, abs=0.25), (
-        f"{name}: recorded {duration:.2f}s of a {wallclock:.2f}s call (ratio {duration / wallclock:.3f}) — "
-        f"the recording is not a faithful timeline, so «Длительность» and the player will disagree"
-    )
+    assert duration == pytest.approx(wallclock, abs=0.25)
 
 
 def test_recorder_records_the_silence_it_lived_through():
@@ -102,7 +99,7 @@ def test_no_received_audio_is_ever_dropped():
 
     _, _, duration = recorder.stop_and_get_mp3()
 
-    assert duration >= 1.0, f"a 1s burst was truncated to {duration:.2f}s — received audio must never be dropped"
+    assert duration >= 1.0
 
 
 def test_recorder_mixes_both_legs_onto_one_timeline_without_doubling_it():

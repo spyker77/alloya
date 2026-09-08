@@ -78,8 +78,6 @@
 		}
 	});
 
-	let isAnnual = $state(false);
-
 	const steps = [
 		{
 			icon: CreditCard,
@@ -112,7 +110,7 @@
 <Section pad="bottom">
 	<div class="website-container">
 		<div class="mx-auto max-w-5xl">
-			<PricingTierCards {isAnnual} ontoggle={(v) => (isAnnual = v)} />
+			<PricingTierCards />
 		</div>
 	</div>
 </Section>
@@ -171,7 +169,7 @@
 	</div>
 </Section>
 
-<RoiCalculator {isAnnual} />
+<RoiCalculator />
 
 <Section>
 	<div class="website-container">

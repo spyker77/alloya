@@ -692,7 +692,7 @@ def test_the_find_endpoint_keeps_its_own_pass_through_field():
         }
     )
 
-    assert event.metadata["payment_id"] == "pay-3", "/payments/find echoes JsonData, notifications echo Data"
+    assert event.metadata["payment_id"] == "pay-3"
 
 
 def test_card_expiry_is_read_from_the_field_the_vendor_actually_sends():

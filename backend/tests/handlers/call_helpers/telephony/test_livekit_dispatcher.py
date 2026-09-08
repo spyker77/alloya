@@ -190,14 +190,15 @@ async def test_webhook_route_defaults_missing_auth_to_empty():
 
 async def test_route_reports_disposition_for_aborted_outbound_callee(monkeypatch):
     d = _dispatcher()
+    call_id = uuid4()
     ev = api.WebhookEvent(event="participant_connection_aborted")  # the real event for an unanswered callee
-    ev.room.name = "11111111-1111-1111-1111-111111111111"
+    ev.room.name = outbound_room_name(call_id)
     ev.participant.identity = "caller-+79991234567"
     ev.participant.disconnect_reason = rtc.DisconnectReason.USER_UNAVAILABLE
     mock = AsyncMock()
     monkeypatch.setattr("src.handlers.call_helpers.telephony.livekit_dispatcher.report_disposition", mock)
     await d._route(ev)
-    mock.assert_awaited_once_with("11111111-1111-1111-1111-111111111111", rtc.DisconnectReason.USER_UNAVAILABLE)
+    mock.assert_awaited_once_with(str(call_id), rtc.DisconnectReason.USER_UNAVAILABLE)
 
 
 async def test_route_ignores_aborted_for_non_callee(monkeypatch):

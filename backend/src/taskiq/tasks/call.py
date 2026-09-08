@@ -22,6 +22,7 @@ from src.models.call import Call
 from src.models.campaign import Campaign
 from src.models.phone_number import PhoneNumber
 from src.services.billing import can_workspace_make_calls
+from src.services.call import CALL_SETUP_FAILED, CallSetupError
 from src.services.call_session import CallSessionService
 from src.services.call_state import claim_call_for_dialing
 from src.services.do_not_call import DO_NOT_CALL_DETAIL, number_opted_out
@@ -126,7 +127,7 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
         trunk_id: str | None = None
         if phone_source == PhoneNumberSourceEnum.BYOC_SIP:
             if not phone_trunk_id:
-                raise RuntimeError(BYOC_TRUNK_MISSING_ERROR)
+                raise CallSetupError(BYOC_TRUNK_MISSING_ERROR)
             trunk_id = phone_trunk_id
 
         match provider:
@@ -155,7 +156,7 @@ async def process_call_task(call_id: str) -> dict[str, Any]:
                 call = result.scalar_one_or_none()
                 if call:
                     call.status = CallStatusEnum.ERROR
-                    call.error = str(e)
+                    call.error = str(e) if isinstance(e, CallSetupError) else CALL_SETUP_FAILED
                     await db.commit()
                     await CallSessionService(db).end_session(job_id, EndCallReasonEnum.ERROR, failed=True)
         except Exception:

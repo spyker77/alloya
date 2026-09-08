@@ -92,7 +92,7 @@
 			{@render children()}
 
 			{#if footer}
-				<div class="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:gap-3">
+				<div class="mt-6 flex flex-col-reverse gap-2 empty:mt-0 empty:hidden sm:flex-row sm:justify-end sm:gap-3">
 					{@render footer()}
 				</div>
 			{/if}

@@ -9,7 +9,6 @@ import type {
 import {
 	AgentRoleEnum as AgentRole,
 	AssistantGuidelineStatusEnum as AssistantGuidelineStatus,
-	BillingIntervalEnum as BillingInterval,
 	CallDirectionEnum as CallDirection,
 	CallPurposeEnum as CallPurpose,
 	CallSearchFieldEnum as CallSearchField,
@@ -42,7 +41,6 @@ import {
 export {
 	AgentRole,
 	AssistantGuidelineStatus,
-	BillingInterval,
 	CallDirection,
 	CallPurpose,
 	CallSearchField,
@@ -189,8 +187,6 @@ export const SCROLL_AT_BOTTOM_THRESHOLD_PX = 50;
 export const COPY_FEEDBACK_DURATION_MS = 2000;
 
 export const SEARCH_DEBOUNCE_MS = 600;
-
-export const MOOD_CURVE_TAIL_THRESHOLD = 0.99;
 
 export const LIVE_TIMER_INTERVAL_MS = 1000;
 

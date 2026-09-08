@@ -5,6 +5,7 @@ import re
 from calendar import monthrange
 from contextlib import ExitStack, asynccontextmanager
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
@@ -27,6 +28,7 @@ from sqlalchemy.pool import NullPool
 from sqlalchemy.schema import CreateSchema, DropSchema
 from tenacity import wait_exponential, wait_random_exponential
 from tests._bind_typing import install as install_bind_typing
+from tests.billing._money_debt import UNTRIAGED_MONEY_SPECIFICATION_DEBT
 from tests.e2e.fake_speechkit import FakeSynthesizer
 from yandex.cloud.ai.tts.v3 import tts_service_pb2_grpc
 
@@ -36,10 +38,9 @@ from src.ai.agents.control_agent import control_agent
 from src.ai.agents.reflection_agent import ExcerptTurn
 from src.ai.tool_definitions import ToolDefinition
 from src.config import CONFIG
-from src.enums.assistant import FirstMessageModeEnum, VadEngineEnum, YandexVoiceEnum
+from src.enums.assistant import FirstMessageModeEnum, YandexVoiceEnum
 from src.enums.billing import (
     BalanceReasonEnum,
-    BillingIntervalEnum,
     LegalEntityProfileStatusEnum,
     LegalFormEnum,
     PaymentProviderEnum,
@@ -63,7 +64,6 @@ from src.enums.telephony import (
     SpeakerEnum,
     TelephonyProviderEnum,
 )
-from src.handlers.call_helpers import cues
 from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import EventDispatcher, OpenAIEventDispatcher
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
@@ -90,7 +90,7 @@ from src.main import app
 from src.models._base import Base
 from src.models.assistant import Assistant
 from src.models.balance_entry import BalanceEntry
-from src.models.billing import BillingPlan, LegalEntityProfile, Payment, Subscription
+from src.models.billing import BillingPlan, LegalEntityProfile, Payment, PaymentRefund, Subscription
 from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.campaign import Campaign
@@ -112,6 +112,7 @@ from src.security.jwt import create_access_token
 from src.services.api_key import APIKeyService
 from src.services.assistant import AssistantService
 from src.services.billing import capture_call_billing
+from src.services.billing_invariants import billing_violations
 from src.services.campaign import CONSENT_ATTESTATION_VERSION, contact_digest
 from src.services.fx import FX_REDIS_KEY
 from src.services.health import HealthService
@@ -127,12 +128,23 @@ from src.services.numbers import (
     RentalRegion,
 )
 from src.services.plan_catalog import reconcile_plan_catalog
+from src.services.subscription_state import hold_until
 from src.services.team import TeamService
 from src.services.user import UserService
 from src.services.workspace import WorkspaceService
 from src.taskiq import broker
 from src.utils.billing_dates import next_billing_date
 from src.utils.time_utils import utcnow
+
+MONEY_TEST_AREAS = re.compile(
+    r"^tests/(billing/"
+    r"|test_seed_billing\.py"
+    r"|test_taskiq/test_(financial_review|phone_renewals)"
+    r"|api/test_(billing|payment|partner|phone|sbp|request_invoice)"
+    r"|services/test_(payment|billing|card_renewal|subscription|partner|prepaid|usage|phone|tbank|retention"
+    r"|credit|unit_economics|trial|invoice|sbp_settlement|dual_bank_failover|large_payment_receipts|workspace))"
+)
+RETRY_DUE_SLACK = timedelta(minutes=1)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -155,12 +167,6 @@ def _redis_per_worker_db():
         redis_mod._redis_pool = None
         yield
         redis_mod._redis_pool = None
-
-
-@pytest.fixture(autouse=True)
-def _pin_default_vad_engine(monkeypatch):
-    monkeypatch.setattr(CONFIG, "VAD_ENGINE", VadEngineEnum.MANUAL)
-    yield
 
 
 @pytest.fixture(autouse=True)
@@ -187,13 +193,6 @@ async def _clear_integration_token_cache():
         async for key in redis.scan_iter(match="integration:*:token:*"):
             await redis.delete(key)
     yield
-
-
-@pytest.fixture(autouse=True)
-def _clear_cue_cache():
-    cues._cache.clear()
-    yield
-    cues._cache.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -431,7 +430,6 @@ async def committed_billing_world(committed_billing_database):
             slug=f"race-{uuid4().hex[:8]}",
             tier="race",
             monthly_price=990_000,
-            yearly_price=9_900_000,
             currency=CurrencyEnum.RUB,
             included_minutes=1_000,
             price_per_extra_minute=1_200,
@@ -447,9 +445,8 @@ async def committed_billing_world(committed_billing_database):
             status=SubscriptionStatusEnum.ACTIVE,
             payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
             billing_anchor_day=anchor_day,
-            billing_interval=BillingIntervalEnum.MONTHLY,
             current_period_start=now,
-            current_period_end=next_billing_date(anchor_day, now, BillingIntervalEnum.MONTHLY),
+            current_period_end=next_billing_date(anchor_day, now),
             usage_cycle_start=now,
             credit_balance=10_000_000,
         )
@@ -1202,7 +1199,7 @@ async def attest_campaign(test_client, auth_headers):
             params={"call_purpose": call_purpose},
             headers=auth_headers,
         )
-        assert response.status_code == 201, response.text
+        assert response.status_code == 201
         return response.json()
 
     return _attest
@@ -1221,7 +1218,6 @@ async def create_billing_plan(db_session):
             "slug": f"sprout-{uuid4().hex[:8]}",
             "tier": "sprout",
             "monthly_price": 990_000,
-            "yearly_price": 9_900_000,
             "currency": CurrencyEnum.RUB,
             "included_minutes": 1_000,
             "price_per_extra_minute": 1_200,
@@ -1242,10 +1238,8 @@ async def test_billing_plan(create_billing_plan):
     return await create_billing_plan()
 
 
-def _period_start_before(end, interval, anchor_day):
-    if interval == BillingIntervalEnum.YEARLY:
-        year, month = end.year - 1, end.month
-    elif end.month > 1:
+def _period_start_before(end, anchor_day):
+    if end.month > 1:
         year, month = end.year, end.month - 1
     else:
         year, month = end.year - 1, 12
@@ -1268,16 +1262,14 @@ async def create_subscription(db_session, test_user, test_billing_plan):
         await db_session.flush()
 
         anchor_day = now.day
-        interval = BillingIntervalEnum.MONTHLY
         data = {
             "workspace_id": target_user.workspace_id,
             "plan_id": target_plan.id,
             "status": SubscriptionStatusEnum.ACTIVE,
             "payment_provider": PaymentProviderEnum.CLOUDPAYMENTS,
             "billing_anchor_day": anchor_day,
-            "billing_interval": interval,
             "current_period_start": now,
-            "current_period_end": next_billing_date(anchor_day, now, interval),
+            "current_period_end": next_billing_date(anchor_day, now),
         }
         data.update(overrides)
         if "current_period_start" in overrides and "billing_anchor_day" not in overrides:
@@ -1288,9 +1280,7 @@ async def create_subscription(db_session, test_user, test_billing_plan):
             and data["current_period_end"] is not None
         ):
             data["billing_anchor_day"] = overrides.get("billing_anchor_day", data["current_period_end"].day)
-            data["current_period_start"] = _period_start_before(
-                data["current_period_end"], data["billing_interval"], data["billing_anchor_day"]
-            )
+            data["current_period_start"] = _period_start_before(data["current_period_end"], data["billing_anchor_day"])
         if data["status"] == SubscriptionStatusEnum.TRIALING:
             if "payment_provider" not in overrides:
                 data["payment_provider"] = None
@@ -1298,6 +1288,8 @@ async def create_subscription(db_session, test_user, test_billing_plan):
                 data["current_period_end"] = None
         data.setdefault("usage_cycle_start", data["current_period_start"])
         sub = Subscription(**data)
+        if sub.status is SubscriptionStatusEnum.PAST_DUE and "next_retry_at" not in overrides:
+            hold_until(sub, now - RETRY_DUE_SLACK)
         db_session.add(sub)
         await db_session.flush()
         return sub
@@ -1321,6 +1313,15 @@ async def create_payment(db_session, test_user):
         payment = Payment(**data)
         db_session.add(payment)
         await db_session.flush()
+        if payment.refunded_amount:
+            db_session.add(
+                PaymentRefund(
+                    payment_id=payment.id,
+                    amount_minor=payment.refunded_amount,
+                    provider_refund_id=f"seeded-{payment.id}",
+                )
+            )
+            await db_session.flush()
         return payment
 
     return _create
@@ -1893,3 +1894,24 @@ async def active_session_for(db, call_id):
         )
     )
     return result.scalar_one_or_none()
+
+
+@pytest.fixture(autouse=True)
+async def _money_specification_holds(request, db_session):
+    before = set((await db_session.execute(select(Subscription.id))).scalars().all())
+    yield
+    if not MONEY_TEST_AREAS.match(request.node.nodeid):
+        return
+    if request.node.get_closest_marker("breaks_money_specification") is not None:
+        return
+    if request.node.nodeid in UNTRIAGED_MONEY_SPECIFICATION_DEBT:
+        return
+    rows = (await db_session.execute(select(Subscription.id, Subscription.workspace_id))).all()
+    workspace_ids = sorted({row.workspace_id for row in rows if row.id not in before})
+    broken = [
+        f"{workspace_id} {violation.invariant}: {violation.detail}"
+        for workspace_id in workspace_ids
+        for violation in await billing_violations(db_session, workspace_id)
+    ]
+
+    assert broken == []

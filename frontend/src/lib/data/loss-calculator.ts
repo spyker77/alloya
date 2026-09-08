@@ -1,3 +1,5 @@
+import { ENTRY_PRICE } from './pricing';
+
 export interface SliderRange {
 	min: number;
 	max: number;
@@ -12,7 +14,7 @@ export interface VerticalLossConfig {
 }
 
 export const LOSS = {
-	ANCHOR_PRICE: 9_900,
+	ANCHOR_PRICE: ENTRY_PRICE,
 	BAND_LOW: 0.7
 } as const;
 

@@ -17,7 +17,7 @@ partner allocations. A valid large bank transfer must not overflow a 32-bit invo
 | --- | --- | --- |
 | Tariff terms | `services/plan_catalog.py`, `models/billing.py:BillingPlan` | Price/allowance changes create a new version; existing references keep their terms. Presentation can change without repricing. |
 | Wallet | `services/ledger.py:apply_balance_delta`, `apply_call_charge` | Both enter the same locked ledger writer. Every movement creates a signed `BalanceEntry`; the wallet equals its ledger sum. |
-| Billing period | `services/subscription_period.py:retime_period`, `grant_period`, `renew_period` | A monthly or yearly service period is distinct from the monthly usage cycle. |
+| Billing period | `services/subscription_period.py:retime_period`, `grant_period`, `renew_period` | The paid service period is distinct from the usage cycle that refills the bundle. |
 | Usage cycle | `services/usage_cycle.py`, `services/call_billing.py:checkpoint_usage_cycle` | Live subscription counters coexist with durable `SubscriptionUsageCycle` history for late settlement. |
 | Status and retries | `services/subscription_state.py:transition` and retry helpers | Customer nonpayment, provider failure and an unknown charge outcome have different consequences. |
 
@@ -57,8 +57,7 @@ running usage cycle while its month is current (`usage_cycle.py:cycle_is_current
 dunning window already rolled is not minted a second time and the spend odometer keeps counting;
 a lapse longer than the cycle's month starts a fresh cycle. Early renewal does not reset current usage. Tariff changes use
 `rebase_bundle_usage` and `elapsed_share_of_bundle_delta` for the elapsed share of the allowance
-difference. An interval change retimes the paid period but preserves the usage anchor and spend
-odometer; it does not mint a fresh monthly bundle.
+difference; the usage anchor and spend odometer survive it, and no fresh monthly bundle is minted.
 
 `CAPPED_SPEND_REASONS` includes call charges, rental charges and rental refunds. Top-ups, subscription
 fees, tariff-change movements and refund clawbacks do not move this odometer. `spend_cap` is a
@@ -132,7 +131,7 @@ Settlement distinguishes these cases:
   or new wallet cash. A wire currency mismatch remains under reconciliation. Never store actual
   foreign-currency cash as an amount denominated in the expected currency.
 - A matching, sufficiently funded tariff purchase/renewal grants service; only excess cash goes to
-  the wallet. Renewal must still match the subscription, tariff, interval and target period. Rented numbers keep their `rental_anchor_day` across February clamps (`rental_period.py:start_rental_month`).
+  the wallet. Renewal must still match the subscription, its current or scheduled tariff, and the target period. Rented numbers keep their `rental_anchor_day` across February clamps (`rental_period.py:start_rental_month`).
 - An underpayment, redundant purchase or stale/cancelled renewal that cannot fund its intended
   service returns any reserved wallet credit and credits actual received cash to the existing wallet.
   It does not grant a partially funded period or replace independently paid service.
@@ -236,11 +235,17 @@ first decline. Any settlement that grants service restores access (`retime_perio
 `restore_access`) and revives the held numbers. The constants and helpers in `subscription_state.py`,
 not a hand-counted date example, define the ladders.
 
-`services/payment_plan_change.py:compute_plan_change_quote` supplies both preview and execution.
-Same-interval changes prorate the remaining paid period; an interval change credits its unused
-part and charges the full new interval. Net charges require sufficient wallet funds; net credits
-return to the wallet and are linked to the funding payment where known. Pending renewal blocks
-tariff changes. Cancelling within actual paid coverage schedules period-end termination; after it
+`services/payment_plan_change.py:compute_plan_change_quote` supplies both preview and execution,
+prorating over the remaining paid period. An UPGRADE lands immediately: net charges require
+sufficient wallet funds, net credits return to the wallet linked to the funding payment where
+known. A DOWNGRADE is not executed at all — `subscription_schedule.py:schedule_plan_change` records
+`pending_plan_id` and nothing moves: no credit, no amendment invoice, no bundle rebase, and the
+customer keeps the current plan for everything the period paid for. The renewal sells the next
+period at the scheduled plan (`load_scheduled_plan_change`, resolved by slug so a price change
+carries the schedule instead of cancelling it) and `renewal_settlement.py` moves the live plan at
+the same moment `renew_period` moves the boundary — never earlier, because the renewal sweep fires
+up to 24 h before the period ends and can end without settling. Pending renewal blocks tariff
+changes. Cancelling within actual paid coverage schedules period-end termination; after it
 ends, cancellation is immediate even if grace still permits calls. Resumption only clears a
 scheduled cancellation while the paid period remains. Neither action executes a refund.
 
@@ -382,7 +387,7 @@ assumptions; transfer-attempt marking and optional carrier charges are not fully
 
 Tariff estimates, old measurements and cash collected are not an audited margin.
 `backend/tests/manual/sim_unit_economics.py` is a scenario tool using current registry/tariff inputs,
-not a profitability certificate. Compare annual service revenue over its service period, wallet
+not a profitability certificate. Compare service revenue over its service period, wallet
 usage separately, and include utilization, answer rate, AI/retrieval/rescue/STT/TTS, carrier/number
 costs, original partner commissions, acquisition fees, taxes, infrastructure and support.
 Preserve currency boundaries and expose missing costs. Standard inbound DID economics still need

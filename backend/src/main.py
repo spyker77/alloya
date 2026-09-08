@@ -38,8 +38,7 @@ from src.api.webhook import router as webhook_router
 from src.api.webhooks import router as webhooks_router
 from src.api.workspaces import router as workspaces_router
 from src.config import CONFIG
-from src.handlers.call_helpers.constants import manual_turns_enabled
-from src.handlers.call_helpers.endpointer import require_manual_turns_servable, warm_endpointer
+from src.handlers.call_helpers.endpointer import require_manual_turns_servable
 from src.handlers.drain_token import issue_drain_token
 from src.handlers.shutdown import ShutdownManager
 from src.infrastructure.db import async_session_maker
@@ -98,9 +97,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     else:
         app.state.demo_assistant = None
 
-    if not broker.is_worker_process and manual_turns_enabled():
-        await asyncio.to_thread(warm_endpointer)
-        require_manual_turns_servable()
+    if not broker.is_worker_process:
+        await asyncio.to_thread(require_manual_turns_servable)
 
     live_manager = LiveConnectionManager()
     await live_manager.start()

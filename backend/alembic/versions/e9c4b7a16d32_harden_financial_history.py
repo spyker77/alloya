@@ -56,7 +56,8 @@ def upgrade() -> None:
     op.add_column("phone_numbers", sa.Column("rental_anchor_day", sa.Integer(), nullable=True))
     op.execute(
         """
-        UPDATE phone_numbers SET rental_anchor_day = extract(day FROM created_at)::int
+        UPDATE phone_numbers
+        SET rental_anchor_day = extract(day FROM COALESCE(last_charged_at, next_charged_at))::int
         WHERE next_charged_at IS NOT NULL
         """
     )

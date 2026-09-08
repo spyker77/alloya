@@ -31,7 +31,11 @@ from src.handlers.call_helpers.constants import (
     MAX_LENGTH_WARNING_LEAD,
     TIMEOUTS,
 )
-from src.handlers.call_helpers.control_plane import WHISPER_PREFIX, callback_scheduled_line
+from src.handlers.call_helpers.control_plane import (
+    CALLBACK_ASAP_LEAD_MINUTES,
+    WHISPER_PREFIX,
+    callback_scheduled_line,
+)
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.lines import (
     CALLBACK_CANCELLED_LINE,
@@ -69,6 +73,7 @@ from src.integrations.base import IntegrationOutcome
 from src.models.call import Call
 from src.schemas.call import TeammateRef
 from src.services.knowledge_backends import VectorStoreBackend
+from src.utils.time_utils import utcnow
 
 
 @pytest.fixture(autouse=True)
@@ -711,7 +716,7 @@ def _skip_the_grace(leg, then=None):
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_clear_goodbye_ends_the_call(make_leg):
     leg = make_leg()
-    leg.h.state.last_response_heard = False  # the model's own closing turn wasn't heard clean
+    leg.h._cp_answered_turn = leg.h._cp_caller_turns - 1
 
     await leg.apply_end()  # the classifier decided the caller is ending the call
 
@@ -722,7 +727,7 @@ async def test_parity_clear_goodbye_ends_the_call(make_leg):
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_goodbye_not_repeated_when_model_already_said_it(make_leg):
     leg = make_leg()
-    leg.h.state.last_response_heard = True  # the model already spoke a clean goodbye the caller heard
+    leg.h._cp_answered_turn = leg.h._cp_caller_turns
     _skip_the_grace(leg)
 
     await leg.apply_end()
@@ -734,7 +739,7 @@ async def test_parity_goodbye_not_repeated_when_model_already_said_it(make_leg):
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_an_afterthought_after_the_models_own_goodbye_cancels_the_hangup(make_leg):
     leg = make_leg()
-    leg.h.state.last_response_heard = True
+    leg.h._cp_answered_turn = leg.h._cp_caller_turns
     _skip_the_grace(leg, then=lambda: setattr(leg.h, "_cp_caller_turns", leg.h._cp_caller_turns + 1))
 
     await leg.apply_end()
@@ -762,7 +767,7 @@ async def test_parity_response_done_resolves_and_applies_pending_control(make_le
 async def test_parity_end_deferred_while_caller_speaking(make_leg):
     leg = make_leg()
     leg.set_caller_speaking(True)
-    leg.h.state.last_response_heard = False
+    leg.h._cp_answered_turn = leg.h._cp_caller_turns - 1
 
     await leg.apply_end()
 
@@ -1055,6 +1060,67 @@ async def test_parity_schedule_callback_no_time_is_not_confirmed(monkeypatch, ma
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_as_soon_as_possible_books_a_near_future_slot(monkeypatch, make_leg):
+    _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso=None, asap=True))
+    leg = _attach_callback(make_leg())
+
+    ok = await leg.h._cp_schedule_callback()
+
+    assert ok is True
+    leg.h._cp_create_callback.assert_awaited_once()
+    booked = leg.h._cp_create_callback.await_args.args[0]
+    lead = booked - utcnow()
+    assert timedelta(0) < lead <= timedelta(minutes=CALLBACK_ASAP_LEAD_MINUTES)
+    assert CALLBACK_UNAVAILABLE_LINE not in leg.assistant_lines()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_number_confirmed_earlier_survives_a_later_attempt(monkeypatch, make_leg):
+    leg = _attach_callback(make_leg())
+    _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso="2099-01-02T15:00:00", phone="79535930098"))
+    assert await leg.h._cp_schedule_callback() is True
+    assert leg.h._cp_create_callback.await_args.args[2] == "+79535930098"
+
+    leg.h._cp_caller_turns += 1
+    leg.h._cp_create_callback.reset_mock()
+    _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso="2099-01-03T16:00:00", phone=None))
+
+    assert await leg.h._cp_schedule_callback() is True
+
+    assert leg.h._cp_create_callback.await_args.args[2] == "+79535930098"
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_failed_booking_tells_the_model_it_did_not_happen(monkeypatch, make_leg):
+    _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso=None))
+    leg = _attach_callback(make_leg())
+    leg.h.provider_ws.state.name = "OPEN"
+
+    assert await leg.h._cp_schedule_callback() is True
+
+    leg.h._cp_create_callback.assert_not_awaited()
+    sent = [orjson.loads(c.args[0]) for c in leg.h.provider_ws.send.await_args_list]
+    injected = [e["item"]["content"][0]["text"] for e in sent if e.get("type") == "conversation.item.create"]
+    assert any("НЕ оформлен" in text for text in injected)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_booking_the_provider_refused_tells_the_model_it_did_not_happen(monkeypatch, make_leg):
+    _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso="2099-01-02T15:00:00"))
+    leg = _attach_callback(make_leg())
+    leg.h.provider_ws.state.name = "OPEN"
+    leg.h._cp_create_callback = AsyncMock(return_value=False)
+
+    assert await leg.h._cp_schedule_callback() is True
+
+    sent = [orjson.loads(c.args[0]) for c in leg.h.provider_ws.send.await_args_list]
+    injected = [e["item"]["content"][0]["text"] for e in sent if e.get("type") == "conversation.item.create"]
+    assert any("НЕ оформлен" in text for text in injected)
+    assert not any("уже оформлен" in text for text in injected)
+    assert SideActionEnum.SCHEDULE_CALLBACK not in _committed_actions(leg)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_schedule_callback_past_time_is_rejected(monkeypatch, make_leg):
     _stub_callback_extract(monkeypatch, ExtractedCallback(datetime_iso="2000-01-01T10:00:00"))  # in the past
     leg = _attach_callback(make_leg())
@@ -1285,40 +1351,6 @@ async def test_parity_failed_extraction_is_not_retried_on_the_same_caller_turn(m
     await leg.h._cp_schedule_callback()
 
     assert extract.await_count == 2
-
-
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_send_dtmf_presses_keys_on_the_right_seam(make_leg):
-    leg = make_leg()
-    decision = ControlOutcome(ControlAction.STAY, None, None, actions=[SideActionEnum.SEND_DTMF], dtmf_digits="402")
-
-    ok = await leg.h._cp_dispatch_side_action(SideActionEnum.SEND_DTMF, decision)
-
-    assert ok is True
-    if leg.name == "telephony":
-        leg.h.telephony.send_dtmf.assert_awaited_once()
-        assert leg.h.telephony.send_dtmf.await_args.args[1] == "402"
-    else:
-        notices = [
-            c.args[0]["message"] for c in leg.h.send_to_browser.await_args_list if c.args[0].get("type") == "test_mode"
-        ]
-        assert any("402" in n for n in notices)
-    lines = leg.assistant_lines()
-    assert any("Отправлены тоны: 402" in line for line in lines)  # the dashboard sees WHAT was pressed
-
-
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("digits", ["", "12a4", "*" * 17, "нажми1"])
-async def test_parity_garbage_digits_never_reach_the_carrier(make_leg, digits):
-    leg = make_leg()
-    decision = ControlOutcome(ControlAction.STAY, None, None, actions=[SideActionEnum.SEND_DTMF], dtmf_digits=digits)
-
-    ok = await leg.h._cp_dispatch_side_action(SideActionEnum.SEND_DTMF, decision)
-
-    assert ok is False
-    if leg.name == "telephony":
-        leg.h.telephony.send_dtmf.assert_not_awaited()
-    assert leg.assistant_lines() == []
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -2034,3 +2066,16 @@ def test_a_moved_callback_is_confirmed_as_moved_not_as_a_fresh_booking():
     assert booked.startswith(CALLBACK_CONFIRM_PREFIX)
     assert moved.startswith(CALLBACK_MOVED_PREFIX)
     assert booked.removeprefix(CALLBACK_CONFIRM_PREFIX) == moved.removeprefix(CALLBACK_MOVED_PREFIX)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_later_response_cannot_resurrect_the_injected_goodbye(make_leg):
+    leg = make_leg()
+    leg.h._cp_answered_turn = leg.h._cp_caller_turns
+    leg.h.turn.audio_forwarded = False
+    _skip_the_grace(leg)
+
+    await leg.apply_end()
+
+    assert leg.ended() is True
+    assert leg.assistant_lines() == []

@@ -10,7 +10,6 @@ from httpx2 import ASGITransport, AsyncClient
 from sqlalchemy import delete, select
 
 from src.enums.billing import (
-    BillingIntervalEnum,
     LegalEntityProfileStatusEnum,
     LegalFormEnum,
     PaymentProviderEnum,
@@ -85,7 +84,6 @@ async def _purchase_for_rail(db, world, rail):
             "billing@example.com",
             "https://example.com/ok",
             "https://example.com/fail",
-            BillingIntervalEnum.MONTHLY,
         )
         return result.payment_id
     if rail == "card_topup":
@@ -99,16 +97,8 @@ async def _purchase_for_rail(db, world, rail):
         )
         return result.payment_id
     if rail == "invoice":
-        return (
-            await service.create_invoice_for_subscription(
-                world.workspace_id, world.plan_id, BillingIntervalEnum.MONTHLY, False, None
-            )
-        ).id
-    return (
-        await service.create_sbp_payment_for_subscription(
-            world.workspace_id, world.plan_id, BillingIntervalEnum.MONTHLY
-        )
-    )[0].id
+        return (await service.create_invoice_for_subscription(world.workspace_id, world.plan_id, False, None)).id
+    return (await service.create_sbp_payment_for_subscription(world.workspace_id, world.plan_id))[0].id
 
 
 @pytest.mark.parametrize(
@@ -302,6 +292,9 @@ async def test_purchase_freezes_partner_attribution_before_bank_io(purchase_worl
 
 
 @pytest.mark.parametrize("full_payment", [False, True])
+@pytest.mark.breaks_money_specification(
+    "seeds a settled plan payment as a precondition; the settlement that writes its invoice is not the subject"
+)
 async def test_legal_invoice_keeps_its_links_and_status_when_a_topup_is_paid(
     db_session,
     test_user,
@@ -322,7 +315,6 @@ async def test_legal_invoice_keeps_its_links_and_status_when_a_topup_is_paid(
         payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
         provider_transaction_id="tracked-payment",
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         created_at=utcnow() - timedelta(minutes=2),
         provider_data={
             "invoice_number": "tracked-invoice",
@@ -397,7 +389,6 @@ async def test_legal_invoice_correlation_includes_the_provider(
         payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
         provider_transaction_id="other-provider",
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_data={"invoice_number": profile.invoice_number, "pdf_url": "https://bank.example/other.pdf"},
     )
     service = PaymentService(db_session)
@@ -436,7 +427,6 @@ async def test_checkout_success(db_session, test_user, test_billing_plan):
             customer_email="test@example.com",
             success_url="https://app.alloya.ru/billing/success",
             fail_url="https://app.alloya.ru/billing/fail",
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
     assert result.checkout_token == "tok_test_123"
@@ -461,7 +451,6 @@ async def test_checkout_plan_not_found(db_session, test_user):
             customer_email="test@example.com",
             success_url="https://example.com/ok",
             fail_url="https://example.com/fail",
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
 
@@ -477,7 +466,6 @@ async def test_checkout_inactive_plan(db_session, test_user, create_billing_plan
             customer_email="test@example.com",
             success_url="https://example.com/ok",
             fail_url="https://example.com/fail",
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
 
@@ -493,7 +481,6 @@ async def test_checkout_free_plan(db_session, test_user, create_billing_plan):
             customer_email="test@example.com",
             success_url="https://example.com/ok",
             fail_url="https://example.com/fail",
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
 
@@ -516,7 +503,6 @@ async def test_checkout_provider_failure(db_session, test_user, test_billing_pla
                 customer_email="test@example.com",
                 success_url="https://example.com/ok",
                 fail_url="https://example.com/fail",
-                billing_interval=BillingIntervalEnum.MONTHLY,
             )
 
 
@@ -538,7 +524,6 @@ async def test_checkout_debounce_returns_existing_widget_on_double_click(db_sess
         "customer_email": "test@example.com",
         "success_url": "https://app.alloya.ru/ok",
         "fail_url": "https://app.alloya.ru/fail",
-        "billing_interval": BillingIntervalEnum.MONTHLY,
     }
 
     with (
@@ -555,15 +540,18 @@ async def test_checkout_debounce_returns_existing_widget_on_double_click(db_sess
     assert second.redirect_url == "https://pay.example.com/tok_debounce"
 
 
-@pytest.mark.parametrize("different", ["interval", "amount", "currency", "renewal"])
+@pytest.mark.parametrize("different", ["amount", "currency", "renewal"])
 async def test_checkout_debounce_matches_the_whole_purchase_intent(
-    db_session, test_user, test_billing_plan, create_payment, different
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_payment,
+    different,
 ):
     prior = await create_payment(
         plan_id=test_billing_plan.id,
         amount=test_billing_plan.monthly_price + (1 if different == "amount" else 0),
         currency=CurrencyEnum.BYN if different == "currency" else test_billing_plan.currency,
-        billing_interval=BillingIntervalEnum.YEARLY if different == "interval" else BillingIntervalEnum.MONTHLY,
         subscription_id=uuid4() if different == "renewal" else None,
         provider_data={"checkout_token": "old-widget", "redirect_url": "https://pay.example/old"},
     )
@@ -577,7 +565,6 @@ async def test_checkout_debounce_matches_the_whole_purchase_intent(
             customer_email="payer@example.com",
             success_url="https://example.com/ok",
             fail_url="https://example.com/fail",
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
     assert result.payment_id != prior.id
     assert result.checkout_token == "new-widget"
@@ -585,7 +572,6 @@ async def test_checkout_debounce_matches_the_whole_purchase_intent(
     payment = await db_session.get(Payment, result.payment_id)
     assert payment.amount == test_billing_plan.monthly_price
     assert payment.currency == test_billing_plan.currency
-    assert payment.billing_interval == BillingIntervalEnum.MONTHLY
 
 
 @pytest.mark.parametrize("rail", ["card", "invoice", "sbp"])
@@ -604,7 +590,6 @@ async def test_recovery_checkout_waits_for_an_unresolved_renewal(
     pending = await create_payment(
         subscription_id=sub.id,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         service_period_start=sub.current_period_end,
         provider_data={"unknown_outcome": True},
     )
@@ -623,13 +608,11 @@ async def test_recovery_checkout_waits_for_an_unresolved_renewal(
                 "payer@example.com",
                 "https://example.com/ok",
                 "https://example.com/fail",
-                BillingIntervalEnum.MONTHLY,
             )
         elif rail == "invoice":
             await service.create_invoice_for_subscription(
                 test_user.workspace_id,
                 test_billing_plan.id,
-                BillingIntervalEnum.MONTHLY,
                 False,
                 None,
             )
@@ -637,7 +620,6 @@ async def test_recovery_checkout_waits_for_an_unresolved_renewal(
             await service.create_sbp_payment_for_subscription(
                 test_user.workspace_id,
                 test_billing_plan.id,
-                BillingIntervalEnum.MONTHLY,
             )
     card.assert_not_called()
     wire.assert_not_called()
@@ -699,7 +681,6 @@ async def test_card_setup_return_cannot_overwrite_a_settled_callback(
             response = await service.create_checkout(
                 **common,
                 plan_id=test_billing_plan.id,
-                billing_interval=BillingIntervalEnum.MONTHLY,
             )
     payment = await db_session.get(Payment, response.payment_id)
     assert payment.status == PaymentStatusEnum.SUCCEEDED
@@ -752,7 +733,6 @@ async def test_checkout_setup_after_workspace_deletion_keeps_the_archive_minimiz
             "customer_email": "payer@example.com",
             "success_url": "https://example.com/ok",
             "fail_url": "https://example.com/fail",
-            "billing_interval": BillingIntervalEnum.MONTHLY,
         }
         if setup_success:
             await PaymentService(db_session).create_checkout(**args)
@@ -845,14 +825,12 @@ async def test_wire_setup_return_respects_settlement_and_financial_retention(
             return await service.create_invoice_for_subscription(
                 workspace_id,
                 test_billing_plan.id,
-                BillingIntervalEnum.MONTHLY,
                 False,
                 None,
             )
         return await service.create_sbp_payment_for_subscription(
             workspace_id,
             test_billing_plan.id,
-            BillingIntervalEnum.MONTHLY,
         )
 
     with (

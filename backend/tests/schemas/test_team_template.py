@@ -17,18 +17,18 @@ def test_templates_form_a_clean_grid():
 
 def test_every_template_has_multiple_routable_members():
     for t in TEAM_TEMPLATES.values():
-        assert len(t.members) >= 2, t.id  # a one-member team can't transfer
+        assert len(t.members) >= 2
         names = [m.name for m in t.members]
         descs = [m.description for m in t.members]
-        assert len(names) == len(set(names)), t.id  # distinct names → unambiguous routing
-        assert all(d.strip() for d in descs), t.id
+        assert len(names) == len(set(names))
+        assert all(d.strip() for d in descs)
 
 
 def test_member_voice_amplua_pairs_are_compatible():
     for t in TEAM_TEMPLATES.values():
         for m in t.members:
             assert isinstance(m.voice, YandexVoiceEnum)
-            assert m.amplua in VOICE_AMPLUA_COMPATIBILITY[m.voice], f"{t.id}/{m.name}"
+            assert m.amplua in VOICE_AMPLUA_COMPATIBILITY[m.voice]
 
 
 def test_every_member_builds_a_valid_assistant_create():

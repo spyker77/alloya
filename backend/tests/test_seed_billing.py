@@ -21,7 +21,7 @@ async def test_the_demo_money_history_satisfies_the_billing_invariants(db_sessio
     funded = [p for p in payments if p.status is PaymentStatusEnum.SUCCEEDED]
 
     assert len(payments) == 4 and len(funded) == 3
-    assert all(p.plan_id is not None and p.billing_interval is not None for p in payments)
+    assert all(p.plan_id is not None for p in payments)
     assert all(p.received_amount == p.amount and p.service_period_start is not None for p in funded)
     assert {i.payment_id for i in invoices} == {p.id for p in funded}
     assert await billing_violations(db_session, test_user.workspace_id) == []

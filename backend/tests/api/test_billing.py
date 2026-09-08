@@ -8,7 +8,6 @@ from pydantic import ValidationError
 from sqlalchemy import delete
 
 from src.enums.billing import (
-    BillingIntervalEnum,
     EntitlementHoldReasonEnum,
     InvoiceStatusEnum,
     PaymentStatusEnum,
@@ -304,7 +303,6 @@ async def test_overview_actions_and_plan_preview_follow_paid_coverage_not_access
         await create_payment(
             subscription_id=sub.id,
             plan_id=sub.plan_id,
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
     target = await create_billing_plan()
     await db_session.commit()
@@ -317,7 +315,7 @@ async def test_overview_actions_and_plan_preview_follow_paid_coverage_not_access
     preview = await test_client.post(
         "/billing/change-plan/preview",
         headers=auth_headers,
-        json={"new_plan_id": str(target.id), "billing_interval": BillingIntervalEnum.MONTHLY.value},
+        json={"new_plan_id": str(target.id)},
     )
     assert preview.status_code == (200 if actions[0] else 400)
 
@@ -523,7 +521,7 @@ async def test_change_plan_400_when_no_active_subscription(test_client, auth_hea
     plan = await create_billing_plan()
     response = await test_client.post(
         "/billing/change-plan",
-        json={"new_plan_id": str(plan.id), "billing_interval": "monthly"},
+        json={"new_plan_id": str(plan.id)},
         headers=auth_headers,
     )
     assert response.status_code == 400
@@ -539,7 +537,7 @@ async def test_change_plan_400_when_target_plan_missing(
     await create_subscription(plan=plan)
     response = await test_client.post(
         "/billing/change-plan",
-        json={"new_plan_id": str(uuid4()), "billing_interval": "monthly"},
+        json={"new_plan_id": str(uuid4())},
         headers=auth_headers,
     )
     assert response.status_code == 400
@@ -550,7 +548,7 @@ async def test_change_plan_requires_owner(test_client, create_auth_headers, crea
     member_headers = await create_auth_headers(workspace_role=WorkspaceRoleEnum.MEMBER)
     response = await test_client.post(
         "/billing/change-plan",
-        json={"new_plan_id": str(plan.id), "billing_interval": "monthly"},
+        json={"new_plan_id": str(plan.id)},
         headers=member_headers,
     )
     assert response.status_code == 403
@@ -568,7 +566,7 @@ async def test_change_plan_upgrade_debits_balance(
 
     response = await test_client.post(
         "/billing/change-plan",
-        json={"new_plan_id": str(new_plan.id), "billing_interval": "monthly"},
+        json={"new_plan_id": str(new_plan.id)},
         headers=auth_headers,
     )
 
@@ -577,6 +575,48 @@ async def test_change_plan_upgrade_debits_balance(
     assert body["amount_charged"] > 0
     assert body["subscription"]["plan_id"] == str(new_plan.id)
     assert body["subscription"]["credit_balance"] == 10_000_000 - body["amount_charged"]
+
+
+async def test_change_plan_downgrade_is_scheduled_and_surfaced_on_the_overview(
+    test_client,
+    auth_headers,
+    create_billing_plan,
+    create_subscription,
+):
+    old_plan = await create_billing_plan(slug="api-down-old", monthly_price=200_000)
+    new_plan = await create_billing_plan(slug="api-down-new", monthly_price=100_000)
+    sub = await create_subscription(plan=old_plan, credit_balance=50_000)
+
+    response = await test_client.post(
+        "/billing/change-plan",
+        json={"new_plan_id": str(new_plan.id)},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["invoice"] is None
+    assert body["amount_charged"] == 0
+    assert body["scheduled_change"]["plan"]["id"] == str(new_plan.id)
+    assert body["subscription"]["plan_id"] == str(old_plan.id)
+    assert body["subscription"]["credit_balance"] == 50_000
+
+    overview = (await test_client.get("/billing/overview", headers=auth_headers)).json()
+    assert overview["scheduled_change"]["plan"]["id"] == str(new_plan.id)
+    assert overview["scheduled_change"]["applies_at"].startswith(
+        sub.current_period_end.isoformat()[:19].replace(" ", "T")
+    )
+    assert overview["renewal_price_minor"] == new_plan.monthly_price
+
+    cancelled = await test_client.post("/billing/change-plan/cancel-scheduled", headers=auth_headers)
+    assert cancelled.status_code == 200
+
+    overview = (await test_client.get("/billing/overview", headers=auth_headers)).json()
+    assert overview["scheduled_change"] is None
+    assert overview["renewal_price_minor"] == old_plan.monthly_price
+
+    again = await test_client.post("/billing/change-plan/cancel-scheduled", headers=auth_headers)
+    assert again.status_code == 400
 
 
 async def test_change_plan_upgrade_insufficient_balance_400(
@@ -591,7 +631,7 @@ async def test_change_plan_upgrade_insufficient_balance_400(
 
     response = await test_client.post(
         "/billing/change-plan",
-        json={"new_plan_id": str(new_plan.id), "billing_interval": "monthly"},
+        json={"new_plan_id": str(new_plan.id)},
         headers=auth_headers,
     )
     assert response.status_code == 400
@@ -610,7 +650,7 @@ async def test_preview_change_plan_upgrade_shows_debit(
 
     response = await test_client.post(
         "/billing/change-plan/preview",
-        json={"new_plan_id": str(new_plan.id), "billing_interval": "monthly"},
+        json={"new_plan_id": str(new_plan.id)},
         headers=auth_headers,
     )
     assert response.status_code == 200
@@ -619,7 +659,6 @@ async def test_preview_change_plan_upgrade_shows_debit(
     assert body["net_charge"] > 0
     assert body["net_credit"] == 0
     assert body["requires_topup"] is False
-    assert body["interval_changed"] is False
 
 
 async def test_preview_change_plan_downgrade_shows_credit(
@@ -634,7 +673,7 @@ async def test_preview_change_plan_downgrade_shows_credit(
 
     response = await test_client.post(
         "/billing/change-plan/preview",
-        json={"new_plan_id": str(new_plan.id), "billing_interval": "monthly"},
+        json={"new_plan_id": str(new_plan.id)},
         headers=auth_headers,
     )
     assert response.status_code == 200
@@ -644,34 +683,12 @@ async def test_preview_change_plan_downgrade_shows_credit(
     assert body["net_charge"] == 0
 
 
-async def test_preview_change_plan_interval_upgrade_requires_topup(
-    test_client,
-    auth_headers,
-    create_billing_plan,
-    create_subscription,
-):
-    plan = await create_billing_plan(slug="pv-int", monthly_price=100_000, yearly_price=1_000_000)
-    await create_subscription(plan=plan, credit_balance=1_000)
-
-    response = await test_client.post(
-        "/billing/change-plan/preview",
-        json={"new_plan_id": str(plan.id), "billing_interval": "yearly"},
-        headers=auth_headers,
-    )
-    assert response.status_code == 200
-    body = response.json()
-    assert body["direction"] == "upgrade"
-    assert body["interval_changed"] is True
-    assert body["requires_topup"] is True
-    assert body["shortfall"] > 0
-
-
 async def test_preview_change_plan_requires_owner(test_client, create_auth_headers, create_billing_plan):
     plan = await create_billing_plan(slug="pv-owner")
     member_headers = await create_auth_headers(workspace_role=WorkspaceRoleEnum.MEMBER)
     response = await test_client.post(
         "/billing/change-plan/preview",
-        json={"new_plan_id": str(plan.id), "billing_interval": "monthly"},
+        json={"new_plan_id": str(plan.id)},
         headers=member_headers,
     )
     assert response.status_code == 403
@@ -681,7 +698,7 @@ async def test_preview_change_plan_400_when_no_active_subscription(test_client, 
     plan = await create_billing_plan(slug="pv-no-sub")
     response = await test_client.post(
         "/billing/change-plan/preview",
-        json={"new_plan_id": str(plan.id), "billing_interval": "monthly"},
+        json={"new_plan_id": str(plan.id)},
         headers=auth_headers,
     )
     assert response.status_code == 400

@@ -5,7 +5,7 @@ place the model is re-measured. It validates the detector on real data, tunes th
 provides a streaming simulator for timing tuning.
 
 **This is SHIPPED, not a proposal.** Prod runs the fp32 `-gpu` export at `EOU_MODEL_PATH` with
-`VAD_ENGINE=manual` (`helm/values.yaml`); the realtime side is `CallerTurnEngine`, and `make e2e-manualturn`
+manual turns everywhere (no VAD setting); the realtime side is `CallerTurnEngine`, and `make e2e-manualturn`
 exercises the whole chain — real caller audio → bridge APM → our endpointer → commit → answer. Measured against
 its own server_vad control on that rig: felt ~150-230ms vs 922ms (speculative scoring at 60ms of trailing
 silence hides most of the model cost inside the endpoint debounce). Anything below describing the wiring as pending
@@ -292,7 +292,6 @@ value + one config mapping + flip `CONFIG.VAD_ENGINE`. The Smart Turn controller
 native feature is strictly better, delete the `SMART_TURN` case + the controller and nothing else changes. Same
 insurance posture as the `RealtimeProvider` port.
 
-
 ## Correction, 2026-08-28: every probe above kept a server_vad, and that was the shared assumption
 
 A/B3/B4/B5/B6 differ in *when* they touch `turn_detection`, but all of them ran a session that had one
@@ -322,7 +321,6 @@ Two new constraints replace the old blocker, and neither is solved:
 So the controller is no longer blocked on "there is no early commit". It is blocked on mic gating, a
 barge-in story, and stall recovery — and on an EOU model that fires *earlier* than 900 ms of silence, since
 a local timer that waits the same 900 ms wins nothing.
-
 
 ## Barge-in under manual turns — measured 2026-08-28, it SURVIVES (`--cancel`, `--bargein`)
 
@@ -354,7 +352,6 @@ interrupts. **Open question, not measured:** a wedged response never emits `resp
 with many barge-ins leaves orphaned in-progress responses server-side; nothing yet says whether that
 accumulates into a problem.
 
-
 ## The shipping recipe, and why the obvious fix is wrong (measured 2026-08-28)
 
 `input_audio_buffer.committed` is acked **lazily**, at ~2.2s. What forces the server to flush the buffer
@@ -370,7 +367,7 @@ against a 921ms control, i.e. **+1469ms**, strictly worse than the VAD window we
 threshold, over 5 sessions x 3 turns:
 
 | | server_vad @900ms | manual + 700ms re-ask |
-|---|---|---|
+| --- | --- | --- |
 | mean first audio | 950ms | **492ms** |
 | median | 928ms | **416ms** |
 | range | 568–1490ms | 249–1202ms |

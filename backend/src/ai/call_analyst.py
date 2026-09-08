@@ -4,7 +4,14 @@ from dataclasses import dataclass
 
 from pydantic_ai.usage import RunUsage
 
-from src.ai.agents.post_call_agent import MoodPoint, PostCallAnalysis, build_post_call_prompt, post_call_agent
+from src.ai.agents.post_call_agent import (
+    ExtractedData,
+    MoodPoint,
+    PostCallAnalysis,
+    build_post_call_prompt,
+    post_call_agent,
+)
+from src.ai.grounding import said_in_one_turn
 from src.enums.telephony import CallOutcomeEnum, EndCallReasonEnum, SentimentEnum, SpeakerEnum
 from src.handlers.call_helpers.constants import LIMITS
 from src.handlers.call_helpers.messages import MessageInput
@@ -28,10 +35,12 @@ class PostCallResult:
 
 def _format_transcript(messages: list[MessageInput]) -> str:
     lines = []
+    caller_turn = 0
     for message in messages:
         match message.speaker:
             case SpeakerEnum.CALLER:
-                lines.append(f"Собеседник: {message.content}")
+                lines.append(f"Собеседник #{caller_turn}: {message.content}")
+                caller_turn += 1
             case SpeakerEnum.ASSISTANT:
                 lines.append(f"Ассистент: {message.content}")
     return "\n".join(lines) if lines else "Разговор не зафиксирован."
@@ -78,6 +87,33 @@ def _fallback_result(end_reason: EndCallReasonEnum | None) -> PostCallResult:
     )
 
 
+def reconcile_mood_curve(curve: list[MoodPoint], conversation: list[MessageInput]) -> list[MoodPoint]:
+    caller_turns = sum(1 for m in conversation if m.speaker is SpeakerEnum.CALLER)
+    kept: dict[int, MoodPoint] = {}
+    for point in curve:
+        if 0 <= point.caller_turn_index < caller_turns and point.caller_turn_index not in kept:
+            kept[point.caller_turn_index] = point
+    if len(kept) != len(curve):
+        logger.warning(
+            f"Post-call mood curve claimed {len(curve)} point(s) over {caller_turns} caller turn(s); "
+            f"{len(kept)} survived reconciliation"
+        )
+    return [kept[index] for index in sorted(kept)]
+
+
+def reconcile_extracted_data(extracted: ExtractedData | None, conversation: list[MessageInput]) -> dict | None:
+    if extracted is None:
+        return None
+    spoken = [m.content for m in conversation]
+    grounded = {}
+    for name, value in extracted.model_dump(exclude_none=True).items():
+        if said_in_one_turn(value, spoken):
+            grounded[name] = value
+        else:
+            logger.warning(f"Post-call extracted {name}={value!r}, which nobody said — dropping it")
+    return grounded or None
+
+
 async def analyze_post_call(
     messages: list[MessageInput],
     end_reason: EndCallReasonEnum | None,
@@ -94,11 +130,11 @@ async def analyze_post_call(
         outcome=analysis.outcome,
         outcome_summary=analysis.outcome_summary,
         confidence=analysis.confidence,
-        extracted_data=analysis.extracted_data,
+        extracted_data=reconcile_extracted_data(analysis.extracted_data, conversation),
         summary=analysis.summary,
         sentiment=analysis.sentiment,
         sentiment_score=analysis.sentiment_score,
-        mood_curve=analysis.mood_curve,
+        mood_curve=reconcile_mood_curve(analysis.mood_curve, conversation),
         usage=usage,
     )
 

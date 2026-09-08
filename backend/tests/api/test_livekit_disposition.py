@@ -11,6 +11,7 @@ from src.enums.common import CurrencyEnum
 from src.enums.telephony import CallOutcomeEnum, CallStatusEnum, EndCallReasonEnum
 from src.handlers.call_helpers.telephony.livekit_bridge import run_bridge
 from src.handlers.call_helpers.telephony.livekit_dispatcher import BridgeDispatcher
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import outbound_room_name
 from src.handlers.call_helpers.telephony.livekit_webhook import disconnect_reason_to_end_reason
 from src.services.call import CallService
 from src.utils.webhook_signing import SIGNATURE_HEADER, TIMESTAMP_HEADER, compute_signature
@@ -115,12 +116,12 @@ async def test_disposition_pipeline_end_to_end(test_client, db_session, test_use
     )
 
     ev = api.WebhookEvent(event="participant_connection_aborted")
-    ev.room.name = str(call.id)  # room.name == str(call.id) — the zero-lookup correlation
+    ev.room.name = outbound_room_name(call.id)
     ev.participant.identity = "caller-+79991234567"
     ev.participant.disconnect_reason = rtc.DisconnectReason.USER_UNAVAILABLE
 
     await BridgeDispatcher(url="http://lk:7880", key="k", secret=secret, spawn=run_bridge)._route(ev)
-    assert "content" in captured, "dispatcher did not POST a disposition"
+    assert "content" in captured
 
     sig_headers = {
         k: v
@@ -134,3 +135,21 @@ async def test_disposition_pipeline_end_to_end(test_client, db_session, test_use
     assert call.status == CallStatusEnum.COMPLETED
     assert call.end_call_reason == EndCallReasonEnum.NO_ANSWER
     assert call.outcome == CallOutcomeEnum.NO_CONNECTION
+
+
+async def test_the_endpoint_accepts_the_room_name_an_outbound_call_is_actually_given(test_client, monkeypatch):
+    secret = "lk-webhook-secret"
+    monkeypatch.setattr("src.handlers.call_helpers.telephony.livekit_webhook.CONFIG.LIVEKIT_WEBHOOK_SECRET", secret)
+    call_id = uuid4()
+    body = orjson.dumps(
+        {
+            "call_id": outbound_room_name(call_id),
+            "disconnect_reason": int(rtc.DisconnectReason.USER_UNAVAILABLE),
+        }
+    )
+
+    with patch.object(CallService, "finalize_unanswered_outbound", AsyncMock(return_value=True)) as mock_fin:
+        resp = await test_client.post("/webhook/call/disposition", content=body, headers=_livekit_signed(secret, body))
+
+    assert resp.status_code == 200
+    assert mock_fin.await_args.args[1] == call_id

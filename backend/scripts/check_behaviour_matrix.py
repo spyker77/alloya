@@ -1,14 +1,30 @@
 import ast
 import re
 import sys
+from functools import cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MATRIX = ROOT / "backend/tests/BEHAVIOUR_MATRIX.md"
+DOCS = (
+    ROOT / "backend/tests/BEHAVIOUR_MATRIX.md",
+    ROOT / "backend/tests/MONEY_MATRIX.md",
+    ROOT / "backend/BILLING.md",
+    ROOT / "AGENTS.md",
+)
 CITED_FILE = r"(?:backend|frontend)/[\w/.\-]+\.(?:py|ts|svelte|md)"
+BARE_FILE = r"[\w.\-]+(?:/[\w.\-]+)*\.(?:py|ts|svelte|mjs)"
 FILE_MENTION = re.compile(rf"\b({CITED_FILE})\b")
 SYMBOL_CITATION = re.compile(rf"\b({CITED_FILE}):([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)")
+BARE_SYMBOL_CITATION = re.compile(rf"`({BARE_FILE}):([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)`")
 LINE_CITATION = re.compile(rf"\b{CITED_FILE}:\d+")
+SEARCH_ROOTS = (
+    "backend/src",
+    "backend/tests",
+    "backend/scripts",
+    "backend/alembic",
+    "frontend/src",
+    "frontend/scripts",
+)
 SCENARIO_ID = re.compile(r"^\| (CA|AS|TE)-\d+ \|")
 
 
@@ -36,23 +52,64 @@ def symbol_exists(path: Path, symbol: str, symbols_by_file: dict[Path, set[str]]
         return re.search(rf"\b{re.escape(symbol)}\b", path.read_text(errors="ignore")) is not None
     if path not in symbols_by_file:
         symbols_by_file[path] = python_symbols(path.read_text())
-    return symbol in symbols_by_file[path]
+    known = symbols_by_file[path]
+    return symbol in known or any(name.endswith(f".{symbol}") for name in known)
+
+
+@cache
+def by_basename() -> dict[str, tuple[Path, ...]]:
+    index: dict[str, list[Path]] = {}
+    for root in SEARCH_ROOTS:
+        for path in (ROOT / root).rglob("*"):
+            if path.suffix in (".py", ".ts", ".svelte", ".mjs") and "__pycache__" not in path.parts:
+                index.setdefault(path.name, []).append(path)
+    return {name: tuple(sorted(paths)) for name, paths in index.items()}
+
+
+def resolve_bare(reference: str) -> Path | None:
+    candidates = by_basename().get(Path(reference).name, ())
+    tail = tuple(Path(reference).parts)
+    matching = [path for path in candidates if path.parts[-len(tail) :] == tail]
+    return matching[0] if len(matching) == 1 else None
 
 
 def main() -> int:
-    text = MATRIX.read_text()
-    files = {match.group(1) for match in FILE_MENTION.finditer(text)}
-    symbols = {(match.group(1), match.group(2)) for match in SYMBOL_CITATION.finditer(text)}
-    by_line = sorted({match.group(0) for match in LINE_CITATION.finditer(text)})
-    scenarios = sum(1 for line in text.splitlines() if SCENARIO_ID.match(line))
-    print(f"{len(symbols)} symbol citations over {len(files)} files across {scenarios} scenarios")
-
-    problems = [f"{path} — the file no longer exists" for path in sorted(files) if not (ROOT / path).is_file()]
+    problems: list[str] = []
     symbols_by_file: dict[Path, set[str]] = {}
-    for path, symbol in sorted(symbols):
-        if (ROOT / path).is_file() and not symbol_exists(ROOT / path, symbol, symbols_by_file):
-            problems.append(f"{path}:{symbol} — no such symbol in that file")
-    problems.extend(f"{citation} — a line number; AGENTS.md asks for file:symbol" for citation in by_line)
+    for doc in DOCS:
+        text = doc.read_text()
+        where = doc.relative_to(ROOT)
+        files = {match.group(1) for match in FILE_MENTION.finditer(text)}
+        symbols = {(match.group(1), match.group(2)) for match in SYMBOL_CITATION.finditer(text)}
+        by_line = sorted({match.group(0) for match in LINE_CITATION.finditer(text)})
+        scenarios = sum(1 for line in text.splitlines() if SCENARIO_ID.match(line))
+        bare = {
+            (match.group(1), match.group(2))
+            for match in BARE_SYMBOL_CITATION.finditer(text)
+            if not match.group(1).startswith(("backend/", "frontend/"))
+        }
+        resolved = {reference for reference, _ in bare if resolve_bare(reference) is not None}
+        print(
+            f"{where}: {len(symbols) + len(bare)} symbol citations over "
+            f"{len(files | resolved)} files across {scenarios} scenarios"
+        )
+
+        problems.extend(
+            f"{where}: {path} — the file no longer exists" for path in sorted(files) if not (ROOT / path).is_file()
+        )
+        for path, symbol in sorted(symbols):
+            if (ROOT / path).is_file() and not symbol_exists(ROOT / path, symbol, symbols_by_file):
+                problems.append(f"{where}: {path}:{symbol} — no such symbol in that file")
+        problems.extend(f"{where}: {citation} — a line number; AGENTS.md asks for file:symbol" for citation in by_line)
+        for match in BARE_SYMBOL_CITATION.finditer(text):
+            reference, symbol = match.group(1), match.group(2)
+            if reference.startswith(("backend/", "frontend/")):
+                continue
+            path = resolve_bare(reference)
+            if path is None:
+                continue
+            if not symbol_exists(path, symbol, symbols_by_file):
+                problems.append(f"{where}: {reference}:{symbol} — no such symbol in {path.relative_to(ROOT)}")
 
     if problems:
         print(f"\n{len(problems)} citation(s) cannot be trusted for planning:")

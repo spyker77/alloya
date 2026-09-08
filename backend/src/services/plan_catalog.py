@@ -4,7 +4,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.enums.billing import TRIAL_PLAN_SLUG, BillingIntervalEnum
+from src.enums.billing import TRIAL_PLAN_SLUG
 from src.enums.common import CurrencyEnum
 from src.infrastructure.db import db_context
 from src.models.billing import BillingPlan
@@ -17,7 +17,6 @@ class PlanSpec:
     tier: str
     description: str
     monthly_price: int
-    yearly_price: int
     currency: CurrencyEnum
     included_minutes: int
     price_per_extra_minute: int
@@ -32,7 +31,6 @@ PLAN_CATALOG: tuple[PlanSpec, ...] = (
         tier="trial",
         description="Free trial — 60 minutes of voice.",
         monthly_price=0,
-        yearly_price=0,
         currency=CurrencyEnum.RUB,
         included_minutes=60,
         price_per_extra_minute=0,
@@ -45,7 +43,6 @@ PLAN_CATALOG: tuple[PlanSpec, ...] = (
         tier="sprout",
         description="For small businesses.",
         monthly_price=990_000,
-        yearly_price=9_900_000,
         currency=CurrencyEnum.RUB,
         included_minutes=1_000,
         price_per_extra_minute=1_200,
@@ -58,7 +55,6 @@ PLAN_CATALOG: tuple[PlanSpec, ...] = (
         tier="tree",
         description="For growing companies.",
         monthly_price=2_990_000,
-        yearly_price=29_880_000,
         currency=CurrencyEnum.RUB,
         included_minutes=3_000,
         price_per_extra_minute=1_100,
@@ -71,7 +67,6 @@ PLAN_CATALOG: tuple[PlanSpec, ...] = (
         tier="oasis",
         description="For large businesses.",
         monthly_price=9_900_000,
-        yearly_price=99_000_000,
         currency=CurrencyEnum.RUB,
         included_minutes=10_000,
         price_per_extra_minute=1_000,
@@ -83,13 +78,16 @@ PLAN_CATALOG: tuple[PlanSpec, ...] = (
 
 TERM_FIELDS = (
     "monthly_price",
-    "yearly_price",
     "currency",
     "included_minutes",
     "price_per_extra_minute",
 )
 
 PRESENTATION_FIELDS = ("name", "tier", "description", "is_active", "sort_order")
+
+
+def plan_price(plan: BillingPlan) -> int:
+    return plan.monthly_price
 
 
 async def _reconcile(db: AsyncSession) -> None:
@@ -142,12 +140,6 @@ PLAN_NAME_RU: dict[str, str] = {
     "sprout": "Росток",
     "tree": "Дерево",
     "oasis": "Оазис",
-}
-
-
-BILLING_INTERVAL_RU: dict[BillingIntervalEnum, str] = {
-    BillingIntervalEnum.MONTHLY: "месяц",
-    BillingIntervalEnum.YEARLY: "год",
 }
 
 

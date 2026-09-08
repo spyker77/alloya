@@ -7,7 +7,7 @@ from src.ai.eou.detector import (
     decide_end_of_utterance,
     end_of_utterance_detector,
 )
-from src.handlers.call_helpers.constants import eou_rung_thresholds, manual_turns_enabled
+from src.handlers.call_helpers.constants import eou_rung_thresholds
 from src.handlers.call_helpers.pcm_audio import resample_pcm16
 
 
@@ -20,14 +20,4 @@ def score_caller_window(frames: tuple[bytes, ...], rate: int, threshold: float) 
 
 
 def require_manual_turns_servable() -> None:
-    if manual_turns_enabled() and end_of_utterance_detector() is None:
-        raise RuntimeError(
-            "VAD_ENGINE=manual but the EOU model did not load — refusing to boot into silently degraded turn-taking"
-        )
-
-
-def warm_endpointer() -> None:
-    detector = end_of_utterance_detector()
-    if detector is None:
-        return
-    detector.decide(np.zeros(WINDOW_SAMPLES, dtype=np.float32), eou_rung_thresholds()[0])
+    end_of_utterance_detector().decide(np.zeros(WINDOW_SAMPLES, dtype=np.float32), eou_rung_thresholds()[0])

@@ -6,6 +6,7 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[2] / "src"
 TESTS = Path(__file__).resolve().parents[1]
+SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 PAYMENTS_PACKAGE = "src/infrastructure/payments"
 WIRE_PROTOCOL = "WireProvider"
 WIRE_ACTION_METHODS = ("get_sbp_status", "get_invoice_status")
@@ -17,10 +18,21 @@ CYCLE_ANCHOR_FIELD = "usage_cycle_start"
 STATUS_FIELD = "status"
 PERIOD_FIELDS = ("current_period_start", "current_period_end")
 RENTAL_CLOCK_FIELD = "next_charged_at"
+RENTAL_ANCHOR_FIELD = "rental_anchor_day"
 DUNNING_ANCHOR_FIELD = "next_retry_at"
+PENDING_CHANGE_FIELDS = ("pending_plan_id",)
+LIVE_PLAN_FIELDS = ("plan_id", "plan")
+MONEY_PRIMITIVES = ("create_subscription", "PaymentService", "apply_balance_delta", "Subscription")
 DUNNING_PROGRESS_FIELD = "dunning_attempts"
 PARTNER_TIER_FIELDS = ("partner_tier", "partner_tier_below_since")
 PARTNER_CLOSE_FIELD = "partner_closed_through"
+BLOCKING_STATES = (
+    ("reconciliation_required", "observe_bank_receipt", "resolve_receipt_review"),
+    ("access_suspended_at", "suspend_access", "restore_access"),
+    ("entitlement_hold_until", "hold_entitlement", "clear_entitlement_hold"),
+    ("suspended_until", "suspend_workspace_rented_phones", "revive_suspended_phones"),
+    ("obligations_resolved_at", "refresh_archive_obligations", "resolve_archive_obligations"),
+)
 PLAN_MODEL = "BillingPlan"
 SUBSCRIPTION_STATUS_ENUM = "SubscriptionStatusEnum"
 SUBSCRIPTION_MODEL = "Subscription"
@@ -160,12 +172,41 @@ def period_write_sites() -> list[Site]:
     return [site for field in PERIOD_FIELDS for site in _writes_to(field, skip=skips_nothing)]
 
 
+def pending_change_write_sites() -> list[Site]:
+    return [site for field in PENDING_CHANGE_FIELDS for site in _writes_to(field, skip=skips_nothing)]
+
+
+def live_plan_write_sites() -> list[Site]:
+    def not_a_subscription(node: ast.AST) -> bool:
+        return not _scoped_to(node, ("subscription", "sub", "existing"), SUBSCRIPTION_STATUS_ENUM, SUBSCRIPTION_MODEL)
+
+    return _deduped([site for field in LIVE_PLAN_FIELDS for site in _writes_to(field, skip=not_a_subscription)])
+
+
+def test_modules_touching_money() -> list[str]:
+    found = []
+    for path in sorted(TESTS.rglob("test_*.py")):
+        names = set()
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Name):
+                names.add(node.id)
+            elif isinstance(node, ast.Attribute):
+                names.add(node.attr)
+        if names & set(MONEY_PRIMITIVES):
+            found.append(str(path.relative_to(TESTS.parent)))
+    return found
+
+
 def _clears_it(node: ast.AST) -> bool:
     return isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and node.value.value is None
 
 
 def rental_clock_write_sites() -> list[Site]:
     return _writes_to(RENTAL_CLOCK_FIELD, skip=_clears_it)
+
+
+def rental_anchor_write_sites() -> list[Site]:
+    return _writes_to(RENTAL_ANCHOR_FIELD, skip=_clears_it)
 
 
 def dunning_anchor_write_sites() -> list[Site]:
@@ -284,3 +325,43 @@ def integration_status_mutation_sites() -> list[Site]:
         return not _scoped_to(node, ("connection", "conn"), INTEGRATION_STATUS_ENUM, INTEGRATION_MODEL)
 
     return _deduped(_writes_to(STATUS_FIELD, skip=not_a_connection))
+
+
+def _functions_writing(field: str) -> set[str]:
+    writers: set[str] = set()
+    for _module, tree, _lines in _modules():
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            for sub in ast.walk(node):
+                if any(t.attr == field for t in _attribute_targets(sub)):
+                    writers.add(node.name)
+    return writers
+
+
+def _called_outside(function: str, owner: str) -> list[str]:
+    callers: list[str] = []
+    trees = [(module, tree) for module, tree, _lines in _modules()]
+    trees.extend(
+        (str(path.relative_to(SCRIPTS.parent.parent)), ast.parse(path.read_text(encoding="utf-8")))
+        for path in sorted(SCRIPTS.glob("*.py"))
+    )
+    for module, tree in trees:
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", None)
+            if name != function:
+                continue
+            enclosing = next(
+                (
+                    parent.name
+                    for parent in ast.walk(tree)
+                    if isinstance(parent, ast.FunctionDef | ast.AsyncFunctionDef)
+                    and any(child is node for child in ast.walk(parent))
+                ),
+                None,
+            )
+            if enclosing != owner:
+                callers.append(f"{module}::{enclosing or '<module>'}")
+    return callers

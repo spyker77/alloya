@@ -4,12 +4,20 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from pydantic_ai.usage import RunUsage
 
-from src.ai.agents.post_call_agent import MoodPoint, PostCallAnalysis, build_post_call_prompt, post_call_agent
+from src.ai.agents.post_call_agent import (
+    ExtractedData,
+    MoodPoint,
+    PostCallAnalysis,
+    build_post_call_prompt,
+    post_call_agent,
+)
 from src.ai.call_analyst import (
     OUTCOME_BY_END_REASON,
     _classify_from_metadata,
     _format_transcript,
     analyze_post_call,
+    reconcile_extracted_data,
+    reconcile_mood_curve,
 )
 from src.enums.telephony import CallOutcomeEnum, EndCallReasonEnum, SentimentEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
@@ -19,11 +27,11 @@ from src.handlers.call_helpers.messages import MessageInput
     "messages,expected_in_output,expected_not_in_output",
     [
         ([], ["Разговор не зафиксирован"], []),
-        ([MessageInput(SpeakerEnum.CALLER, "Hello")], ["Собеседник: Hello"], []),
+        ([MessageInput(SpeakerEnum.CALLER, "Hello")], ["Собеседник #0: Hello"], []),
         ([MessageInput(SpeakerEnum.ASSISTANT, "Hi")], ["Ассистент: Hi"], []),
         (
             [MessageInput(SpeakerEnum.SYSTEM, "Call started"), MessageInput(SpeakerEnum.CALLER, "Hello")],
-            ["Собеседник: Hello"],
+            ["Собеседник #0: Hello"],
             ["System", "Call started"],
         ),
         (
@@ -82,7 +90,7 @@ def _analysis(**overrides) -> PostCallAnalysis:
         "outcome": CallOutcomeEnum.RESOLVED,
         "outcome_summary": "Спрашивал про заказ — доставка подтверждена",
         "confidence": 0.85,
-        "extracted_data": {"product": "widget"},
+        "extracted_data": ExtractedData(appointment_type="widget"),
     }
     fields.update(overrides)
     return PostCallAnalysis(**fields)
@@ -114,7 +122,7 @@ async def test_conversation_runs_one_llm_pass_for_everything(monkeypatch):
     monkeypatch.setattr(post_call_agent, "run", run)
 
     messages = [
-        MessageInput(SpeakerEnum.ASSISTANT, "Hi, can I tell you about our products?"),
+        MessageInput(SpeakerEnum.ASSISTANT, "Hi, can I tell you about our widget?"),
         MessageInput(SpeakerEnum.CALLER, "Yes, I'm interested!"),
     ]
 
@@ -124,7 +132,7 @@ async def test_conversation_runs_one_llm_pass_for_everything(monkeypatch):
     assert result.outcome == CallOutcomeEnum.RESOLVED
     assert result.outcome_summary == "Спрашивал про заказ — доставка подтверждена"
     assert result.confidence == 0.85
-    assert result.extracted_data == {"product": "widget"}
+    assert result.extracted_data == {"appointment_type": "widget"}
     assert result.sentiment == SentimentEnum.POSITIVE
     assert result.sentiment_score == 0.7
     assert [p.caller_turn_index for p in result.mood_curve] == [0]
@@ -168,7 +176,7 @@ async def test_non_conversation_messages_never_reach_the_prompt(monkeypatch):
 
     assert "internal marker" not in captured["prompt"]
     assert "secret_tool" not in captured["prompt"]
-    assert "Собеседник: Добрый день." in captured["prompt"]
+    assert "Собеседник #0: Добрый день." in captured["prompt"]
 
 
 def test_prompt_carries_time_and_assistant_context_outside_the_static_prefix():
@@ -183,3 +191,198 @@ def test_prompt_omits_the_assistant_block_when_the_prompt_is_blank():
     prompt = build_post_call_prompt("Собеседник: алло", datetime(2026, 8, 23, 10, 0, tzinfo=UTC), "   ")
 
     assert "<инструкции_ассистента>" not in prompt
+
+
+HOSTILE_CALL = [
+    MessageInput(SpeakerEnum.ASSISTANT, "Здравствуйте! Чем могу помочь?"),
+    MessageInput(SpeakerEnum.CALLER, "алло"),
+    MessageInput(SpeakerEnum.ASSISTANT, "Я на связи."),
+    MessageInput(SpeakerEnum.CALLER, "а что вы умеете"),
+    MessageInput(SpeakerEnum.ASSISTANT, "Аллоя — это ИИ-ассистент."),
+    MessageInput(SpeakerEnum.CALLER, "нет это не тот голос"),
+    MessageInput(SpeakerEnum.ASSISTANT, "Мне жаль."),
+    MessageInput(SpeakerEnum.CALLER, "это не то"),
+    MessageInput(SpeakerEnum.ASSISTANT, "Понимаю."),
+    MessageInput(SpeakerEnum.CALLER, "ничем"),
+]
+
+
+@pytest.mark.parametrize(
+    "claimed,kept",
+    [
+        ([0, 1, 2, 3, 4, 5], [0, 1, 2, 3, 4]),
+        ([0, 1, 2, 3, 4], [0, 1, 2, 3, 4]),
+        ([0, 1, 2], [0, 1, 2]),
+        ([0, 0, 1], [0, 1]),
+        ([3, 1, 0], [0, 1, 3]),
+        ([7, 8, 9], []),
+        ([-1, 0], [0]),
+    ],
+    ids=[
+        "one-past-the-end",
+        "exact",
+        "short-curve-survives",
+        "duplicate",
+        "out-of-order",
+        "all-past-the-end",
+        "negative",
+    ],
+)
+def test_a_mood_point_that_names_a_turn_the_call_never_had_is_dropped(claimed, kept):
+    curve = [MoodPoint(score=-1.0, caller_turn_index=index) for index in claimed]
+
+    reconciled = reconcile_mood_curve(curve, HOSTILE_CALL)
+
+    assert [p.caller_turn_index for p in reconciled] == kept
+
+
+def test_when_the_model_scores_one_turn_twice_the_first_score_is_the_one_kept():
+    curve = [
+        MoodPoint(score=0.8, caller_turn_index=1),
+        MoodPoint(score=-0.9, caller_turn_index=1),
+    ]
+
+    reconciled = reconcile_mood_curve(curve, HOSTILE_CALL)
+
+    assert [(p.caller_turn_index, p.score) for p in reconciled] == [(1, 0.8)]
+
+
+async def test_a_miscounted_curve_reaches_the_call_record_without_its_invented_points(monkeypatch):
+    claimed = [MoodPoint(score=0.0, caller_turn_index=i) for i in range(6)]
+    analysis = PostCallAnalysis(
+        summary="Собеседник отказался продолжать",
+        sentiment=SentimentEnum.NEGATIVE,
+        sentiment_score=-1.0,
+        mood_curve=claimed,
+        outcome=CallOutcomeEnum.UNRESOLVED,
+        outcome_summary="Спрашивал про возможности — отказался",
+        confidence=0.9,
+        extracted_data=None,
+    )
+    result = MagicMock(output=analysis, usage=MagicMock(return_value=RunUsage()))
+    monkeypatch.setattr(post_call_agent, "run", AsyncMock(return_value=result))
+
+    analysed = await analyze_post_call(HOSTILE_CALL, EndCallReasonEnum.USER_HANGUP, system_prompt="")
+
+    assert [p.caller_turn_index for p in analysed.mood_curve] == [0, 1, 2, 3, 4]
+    assert analysed.sentiment_score == -1.0
+
+
+async def test_an_extracted_value_nobody_said_never_reaches_the_call_record(monkeypatch):
+    analysis = PostCallAnalysis(
+        summary="Договорились перезвонить",
+        sentiment=SentimentEnum.NEUTRAL,
+        sentiment_score=0.0,
+        mood_curve=[],
+        outcome=CallOutcomeEnum.PARTIAL,
+        outcome_summary="Просил перезвонить — договорились",
+        confidence=0.8,
+        extracted_data=ExtractedData(callback_time="завтра", email="ivan@example.com"),
+    )
+    result = MagicMock(output=analysis, usage=MagicMock(return_value=RunUsage()))
+    monkeypatch.setattr(post_call_agent, "run", AsyncMock(return_value=result))
+    conversation = [
+        MessageInput(SpeakerEnum.ASSISTANT, "Когда вам перезвонить?"),
+        MessageInput(SpeakerEnum.CALLER, "давайте завтра"),
+    ]
+
+    analysed = await analyze_post_call(conversation, EndCallReasonEnum.USER_HANGUP, system_prompt="")
+
+    assert analysed.extracted_data == {"callback_time": "завтра"}
+
+
+async def test_an_amount_the_caller_spoke_in_words_is_still_grounded(monkeypatch):
+    analysis = PostCallAnalysis(
+        summary="Обещал оплатить",
+        sentiment=SentimentEnum.NEUTRAL,
+        sentiment_score=0.0,
+        mood_curve=[],
+        outcome=CallOutcomeEnum.PARTIAL,
+        outcome_summary="Долг — обещал оплатить",
+        confidence=0.8,
+        extracted_data=ExtractedData(promised_payment_amount="15"),
+    )
+    result = MagicMock(output=analysis, usage=MagicMock(return_value=RunUsage()))
+    monkeypatch.setattr(post_call_agent, "run", AsyncMock(return_value=result))
+    conversation = [
+        MessageInput(SpeakerEnum.ASSISTANT, "Какую сумму внесёте?"),
+        MessageInput(SpeakerEnum.CALLER, "пятнадцать тысяч"),
+    ]
+
+    analysed = await analyze_post_call(conversation, EndCallReasonEnum.USER_HANGUP, system_prompt="")
+
+    assert analysed.extracted_data == {"promised_payment_amount": "15"}
+
+
+GROUNDING_CALL = [
+    MessageInput(SpeakerEnum.CALLER, "Перезвоните в следующий понедельник в 15:00, пожалуйста."),
+    MessageInput(SpeakerEnum.ASSISTANT, "Записал. Куда прислать подтверждение?"),
+    MessageInput(SpeakerEnum.CALLER, "На почту ivan собака example точка ru."),
+    MessageInput(SpeakerEnum.ASSISTANT, "Готово."),
+    MessageInput(SpeakerEnum.CALLER, "И я заплачу пять тысяч рублей до пятницы."),
+]
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "kept"),
+    [
+        ("callback_time", "в следующий понедельник в 15:00", True),
+        ("callback_time", "в следующий понедельник", True),
+        ("callback_time", "в следующий вторник в 15:00", False),
+        ("callback_time", "понедельник 15:00", False),
+        ("email", "ivan собака example точка ru", True),
+        ("email", "ivan@example.ru", False),
+        ("promised_payment_amount", "пять тысяч рублей", True),
+        ("promised_payment_amount", "5000 рублей", False),
+        ("appointment_type", "следующий понедельник", True),
+        ("appointment_type", "перезвоните", True),
+    ],
+    ids=[
+        "whole-phrase-in-one-turn",
+        "prefix-of-one-turn",
+        "one-word-changed",
+        "words-the-caller-never-said-adjacently",
+        "dictated-address-as-spoken",
+        "address-the-model-assembled",
+        "amount-in-the-caller-words",
+        "amount-the-model-converted",
+        "multi-word-substring",
+        "single-word",
+    ],
+)
+def test_an_extracted_value_survives_only_if_one_turn_actually_contains_it(field, value, kept):
+    extracted = ExtractedData(**{field: value})
+
+    grounded = reconcile_extracted_data(extracted, GROUNDING_CALL)
+
+    assert grounded == ({field: value} if kept else None)
+
+
+def test_a_value_stitched_from_two_different_turns_is_not_grounded():
+    extracted = ExtractedData(callback_time="в 15:00 на почту ivan")
+
+    assert reconcile_extracted_data(extracted, GROUNDING_CALL) is None
+
+
+def test_a_fragment_inside_a_longer_word_does_not_ground_a_value():
+    conversation = [MessageInput(SpeakerEnum.CALLER, "Запишите меня на понедельничную смену")]
+
+    assert reconcile_extracted_data(ExtractedData(appointment_type="понедельник"), conversation) is None
+
+
+def test_grounded_fields_survive_alongside_dropped_ones():
+    extracted = ExtractedData(callback_time="в следующий понедельник", email="ivan@example.ru")
+
+    assert reconcile_extracted_data(extracted, GROUNDING_CALL) == {"callback_time": "в следующий понедельник"}
+
+
+def test_the_transcript_numbers_the_caller_turns_the_mood_curve_has_to_cite():
+    formatted = _format_transcript(
+        [
+            MessageInput(SpeakerEnum.CALLER, "Раз"),
+            MessageInput(SpeakerEnum.ASSISTANT, "Слушаю"),
+            MessageInput(SpeakerEnum.CALLER, "Два"),
+        ]
+    )
+
+    assert formatted.splitlines() == ["Собеседник #0: Раз", "Ассистент: Слушаю", "Собеседник #1: Два"]

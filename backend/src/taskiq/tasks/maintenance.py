@@ -17,6 +17,7 @@ from src.models.assistant import Assistant, assistant_knowledge_documents
 from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.knowledge_document import KnowledgeDocument
+from src.services.call import CALL_NEVER_CONNECTED
 from src.services.call_session import CallSessionService
 from src.services.compliance import retry_pending_external_deletions
 from src.services.financial_retention import FinancialRetentionService
@@ -137,7 +138,7 @@ async def reap_stuck_processing_calls_task() -> dict[str, Any]:
                 )
                 .values(
                     status=CallStatusEnum.ERROR,
-                    error="Reaped: stuck in PROCESSING with no active session (worker crash or telephony never connected)",
+                    error=CALL_NEVER_CONNECTED,
                     ended_at=utcnow(),
                     end_call_reason=EndCallReasonEnum.UNKNOWN,
                 )

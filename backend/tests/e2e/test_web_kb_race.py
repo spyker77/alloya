@@ -4,6 +4,7 @@ import time
 
 import orjson
 import pytest
+from tests.e2e.audio import speech_like_pcm
 from tests.e2e.seed import seed_web_kb_caller
 
 pytestmark = [pytest.mark.e2e, pytest.mark.kbrace]
@@ -12,8 +13,20 @@ RATE = 24000
 FRAME_MS = 20
 FRAME_BYTES = RATE * FRAME_MS // 1000 * 2
 SILENCE_FRAME = base64.b64encode(b"\x00" * FRAME_BYTES).decode()
+CALLER_SPEECH_MS = 1200
 ANSWER_WITHIN_SECONDS = 2.0
 LISTEN_SECONDS = 12.0
+
+
+def caller_speech_frames() -> list[str]:
+    pcm = speech_like_pcm(CALLER_SPEECH_MS, RATE)
+    return [base64.b64encode(pcm[start : start + FRAME_BYTES]).decode() for start in range(0, len(pcm), FRAME_BYTES)]
+
+
+async def send_frames(ws, frames: list[str]) -> None:
+    for frame in frames:
+        await ws.send(orjson.dumps({"type": "audio", "audio": frame}).decode())
+        await asyncio.sleep(FRAME_MS / 1000)
 
 
 async def test_a_narrated_search_is_answered_from_the_knowledge_base_before_the_dead_air_budget(web_call):
@@ -34,6 +47,7 @@ async def test_a_narrated_search_is_answered_from_the_knowledge_base_before_the_
 
         reader = asyncio.create_task(pump())
         try:
+            await send_frames(ws, caller_speech_frames())
             deadline = time.monotonic() + LISTEN_SECONDS
             while not answered.is_set() and time.monotonic() < deadline:
                 await ws.send(orjson.dumps({"type": "audio", "audio": SILENCE_FRAME}).decode())

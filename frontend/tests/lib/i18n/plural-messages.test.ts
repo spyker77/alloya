@@ -44,9 +44,11 @@ describe('plural messages — "teen trap" boundaries', () => {
 		expect(m.dashboard_error_count({ count: 11 })).toBe('11 ошибок');
 		expect(m.dashboard_error_count({ count: 21 })).toBe('21 ошибка');
 
-		expect(m.dashboard_sentimentanalyzed({ count: 1 })).toBe('1 завершённый звонок');
-		expect(m.dashboard_sentimentanalyzed({ count: 2 })).toBe('2 завершённых звонка');
-		expect(m.dashboard_sentimentanalyzed({ count: 5 })).toBe('5 завершённых звонков');
+		expect(m.dashboard_sentimentanalyzed({ count: 1 })).toBe('Проанализирован 1 звонок');
+		expect(m.dashboard_sentimentanalyzed({ count: 2 })).toBe('Проанализировано 2 звонка');
+		expect(m.dashboard_sentimentanalyzed({ count: 5 })).toBe('Проанализировано 5 звонков');
+		expect(m.dashboard_sentimentanalyzed({ count: 11 })).toBe('Проанализировано 11 звонков');
+		expect(m.dashboard_sentimentanalyzed({ count: 21 })).toBe('Проанализирован 21 звонок');
 	});
 
 	it('settings_teammembersdesc: sentence form with terminator preserved across all categories', () => {

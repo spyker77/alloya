@@ -219,7 +219,7 @@ class PartnerService:
                         PartnerCustomer(
                             label=f"Клиент {customer_id.hex[:6].upper()}",
                             month_spend=spend,
-                            share=pct / 100,
+                            share=(commission / spend) if spend > 0 else pct / 100,
                             commission=commission,
                         )
                     )

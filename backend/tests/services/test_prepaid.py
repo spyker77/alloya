@@ -7,7 +7,6 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import joinedload
 
 from src.enums.billing import (
-    BillingIntervalEnum,
     LegalEntityProfileStatusEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
@@ -217,7 +216,6 @@ async def test_a_pending_topup_invoice_never_answers_a_subscription_request(
     subscription_invoice = await service.create_invoice_for_subscription(
         workspace_id=test_user.workspace_id,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         is_renewal=False,
         subscription_id=None,
     )
@@ -480,11 +478,11 @@ async def test_lapsed_period_grants_no_bundle_and_prices_every_second(
     )
 
     allowed, _ = await can_workspace_make_calls(db_session, test_user.workspace_id)
-    assert allowed is True, "their own prepaid balance is still their money"
+    assert allowed is True
 
     call = await create_billable_call(600)
     cost = await price_running_total(CallUsage(call.workspace_id, call.id, 600))
-    assert cost == 12_000, "an unpaid period grants no bundle — every second is overage, so the balance drains"
+    assert cost == 12_000
 
 
 async def test_lapsed_period_with_no_balance_is_blocked(
@@ -527,9 +525,7 @@ async def test_active_subscription_within_its_period_keeps_its_bundle(
 
     assert allowed is True
     call = await create_billable_call(600)
-    assert await price_running_total(CallUsage(call.workspace_id, call.id, 600)) == 0, (
-        "in-bundle minutes are not overage"
-    )
+    assert await price_running_total(CallUsage(call.workspace_id, call.id, 600)) == 0
 
 
 @pytest.mark.parametrize("provider", [PaymentProviderEnum.TBANK_BUSINESS, PaymentProviderEnum.TOCHKA_BUSINESS])
@@ -567,7 +563,6 @@ async def test_a_wire_provider_cannot_open_a_card_subscription(db_session, test_
             customer_email="me@example.com",
             success_url="https://example.com/ok",
             fail_url="https://example.com/fail",
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
     rows = await db_session.execute(select(Payment).where(Payment.workspace_id == test_user.workspace_id))

@@ -156,7 +156,6 @@ const MIRRORS = [
 				.map((block) => ({
 					key: one(block, /slug="([^"]+)"/, 'plan slug'),
 					monthly: Number(one(block, /monthly_price=([\d_]+)/, 'monthly price').replaceAll('_', '')) / 100,
-					yearly: Number(one(block, /yearly_price=([\d_]+)/, 'yearly price').replaceAll('_', '')) / 100,
 					minutes: Number(one(block, /included_minutes=([\d_]+)/, 'included minutes').replaceAll('_', '')),
 					overage: Number(one(block, /price_per_extra_minute=([\d_]+)/, 'overage price').replaceAll('_', '')) / 100
 				})),
@@ -165,7 +164,6 @@ const MIRRORS = [
 				(block) => ({
 					key: one(block, /key:\s*'([^']+)'/, 'tier key'),
 					monthly: Number(one(block, /monthlyPrice:\s*([\d_]+)/, 'monthly price').replaceAll('_', '')),
-					yearly: Number(one(block, /yearlyPrice:\s*([\d_]+)/, 'yearly price').replaceAll('_', '')),
 					minutes: Number(one(block, /includedMinutes:\s*([\d_]+)/, 'included minutes').replaceAll('_', '')),
 					overage: Number(one(block, /overageRate:\s*([\d_]+)/, 'overage price').replaceAll('_', ''))
 				})

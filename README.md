@@ -106,7 +106,7 @@ make all        # Lint + test everything CI runs
 
 - **Backend:** FastAPI + SQLAlchemy 2.x (async) + PostgreSQL
 - **Frontend:** SvelteKit 2 + Svelte 5 (runes) + TypeScript + Tailwind CSS v4
-- **UI:** bits-ui v2, lucide-svelte, svelte-sonner
+- **UI:** bits-ui v2, @lucide/svelte, svelte-sonner
 - **AI Analysis:** Yandex AI Studio + PydanticAI agents for sentiment, mood curve, and outcome classification
 - **Voice:** self-hosted LiveKit + Exolve + Yandex AI Studio Realtime API
 - **Storage:** managed S3-compatible object storage for recordings + uploaded knowledge files (MinIO locally)
@@ -410,7 +410,7 @@ Anywhere else, push the literal behind a CONFIG/identity read.
 #### What NOT to do during future development
 
 | Anti-pattern | Why it bites | Use instead |
-|---|---|---|
+| --- | --- | --- |
 | `"alloya.ru"` in code | Would misroute on BY/KZ images | `CONFIG.PUBLIC_BASE_URL` / `$env/dynamic/public` |
 | `"ООО «Аллоя»"` in an email template | Same | `{{ entity_name }}` (Jinja global, set in `services/email.py`) |
 | `currency=CurrencyEnum.RUB` in a Payment row | Wrong currency for BY workspaces (bePaid charges BYN) | `await self._get_workspace_currency(workspace_id)` |

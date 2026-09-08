@@ -36,17 +36,14 @@ SPOKEN_MISSES = [
 
 @pytest.mark.parametrize("text,value", SPOKEN_HITS)
 def test_spoken_values_extracts_value(text, value):
-    assert value in spoken_values(text), (
-        f"{value} not found in {text!r} — a correct answer would score as a MISS. "
-        "Russian numerals decline and the model mixes digits with words; never assert by substring."
-    )
+    assert value in spoken_values(text)
 
 
 @pytest.mark.parametrize("text,value", SPOKEN_MISSES)
 def test_spoken_values_does_not_overmatch(text, value):
-    assert value not in spoken_values(text), f"{value} wrongly extracted from {text!r} — a wrong answer would PASS"
+    assert value not in spoken_values(text)
 
 
 def test_thousand_separator_survives_every_unicode_space():
     for space in (" ", " ", " ", " ", " "):
-        assert 4500 in spoken_values(f"цена 4{space}500 рублей"), f"separator {space!r} broke the value"
+        assert 4500 in spoken_values(f"цена 4{space}500 рублей")

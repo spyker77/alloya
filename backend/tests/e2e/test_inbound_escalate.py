@@ -4,6 +4,7 @@ import logging
 import pytest
 from livekit import api
 from sqlalchemy import select
+from tests.e2e.caller import speaking_caller
 from tests.e2e.conftest import ESCALATE_OPERATOR, await_participant, room_names
 from tests.e2e.fake_speechkit import FINAL_TEXT, PARTIAL_TEXT
 from tests.e2e.speaking_participant import speaking_participant
@@ -39,9 +40,12 @@ async def test_escalated_call_survives_and_bills_the_whole_conversation(
     loopback_trunk,
     finalized_call,
 ):
-    call_room = await dial_and_await_room()
+    caller_room = "e2e-escalate"
+    call_room = await dial_and_await_room(room=caller_room)
     assert call_room
-    assert await await_participant(call_room, OPERATOR_IDENTITY)
+    async with speaking_caller(caller_room, "escalate-caller") as turn:
+        await turn()
+        assert await await_participant(call_room, OPERATOR_IDENTITY)
 
     rooms = await room_names()
     logger.warning("rooms mid-escalation: %s", rooms)

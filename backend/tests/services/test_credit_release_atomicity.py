@@ -8,7 +8,6 @@ from tests.conftest import FakeRentalManager
 
 from src.enums.billing import (
     BalanceReasonEnum,
-    BillingIntervalEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
@@ -115,28 +114,6 @@ async def test_topup_credit_rolls_back_when_the_revive_fails(
         )
     ).scalar_one()
     assert persisted.credit_balance == 0
-
-
-async def test_downgrade_proration_credit_revives_suspended_phone(
-    db_session,
-    test_user,
-    create_billing_plan,
-    create_subscription,
-    create_phone_number,
-    patched_rental_manager,
-    broker_down,
-):
-    old_plan = await create_billing_plan(slug="fold-down-old", monthly_price=200_000)
-    new_plan = await create_billing_plan(slug="fold-down-new", monthly_price=100_000)
-    sub = await create_subscription(plan=old_plan, credit_balance=0)
-    phone = await _suspended_phone(create_phone_number, "+74950000603")
-    await db_session.commit()
-
-    await PaymentService(db_session).change_plan(test_user.workspace_id, new_plan.id, BillingIntervalEnum.MONTHLY)
-
-    await db_session.refresh(phone)
-    await db_session.refresh(sub)
-    assert phone.status == PhoneNumberStatusEnum.ACTIVE
 
 
 async def test_provisional_attach_compensation_revives_suspended_phone(

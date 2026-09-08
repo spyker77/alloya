@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import CONFIG
 from src.enums.billing import (
-    BillingIntervalEnum,
     EntitlementHoldReasonEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
@@ -21,7 +20,7 @@ from src.infrastructure.payments.base import WIRE_PROVIDERS, ChargeOutcome, Webh
 from src.infrastructure.payments.factory import create_card_provider
 from src.models.billing import Invoice, LegalEntityProfile, Payment, Subscription
 from src.models.phone_number import PhoneNumber
-from src.services.billing import is_paid_through, is_renewal_due, renewal_credit_applied, renewal_price
+from src.services.billing import is_paid_through, is_renewal_due, plan_price, renewal_credit_for
 from src.services.billing_notifications import notify_billing_event
 from src.services.financial_lock import lock_payment, lock_workspace_subscription
 from src.services.financial_retention import refresh_archive_obligations
@@ -35,6 +34,7 @@ from src.services.plan_catalog import plan_display_name
 from src.services.renewal_settlement import renewal_bounds, reserve_renewal_credit, settle_renewal_from_credit
 from src.services.subscription_cancel import cancel_subscription, suspend_subscription
 from src.services.subscription_period import renewal_window_opens_at
+from src.services.subscription_schedule import load_scheduled_plan_change
 from src.services.subscription_state import (
     RETRY_DELAYS_DAYS,
     UNRESOLVED_CHARGE_HOLD,
@@ -69,7 +69,6 @@ class CardChargeContext:
     charge_amount: int
     currency: CurrencyEnum
     plan_name: str
-    billing_interval: BillingIntervalEnum
     payer_phone: str | None
 
 
@@ -171,9 +170,10 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
         if skip_reason is not None:
             return {"status": "skipped", "reason": skip_reason}
 
-        plan = subscription.plan
-        base_price = renewal_price(subscription)
-        credit_applied = renewal_credit_applied(subscription)
+        scheduled = await load_scheduled_plan_change(db, subscription)
+        plan = scheduled.plan if scheduled else subscription.plan
+        base_price = plan_price(plan)
+        credit_applied = renewal_credit_for(subscription, base_price)
         charge_amount = base_price - credit_applied
 
         if charge_amount > 0 and dunning_exhausted(subscription):
@@ -203,10 +203,10 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
         owner = await get_workspace_owner(db, subscription.workspace_id)
         owner_id = owner.id if owner else None
         workspace_id = subscription.workspace_id
-        plan_id = subscription.plan_id
+        current_plan_id = subscription.plan_id
+        renewal_plan_id = plan.id
         plan_name = plan_display_name(plan)
         plan_currency = plan.currency
-        billing_interval = subscription.billing_interval
         target_start = subscription.current_period_end or subscription.current_period_start
 
         profile = (
@@ -247,8 +247,7 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
                 return {"status": "not_found"}
             if (
                 (subscription.current_period_end or subscription.current_period_start) != target_start
-                or subscription.plan_id != plan_id
-                or subscription.billing_interval != billing_interval
+                or subscription.plan_id != current_plan_id
                 or dunning_exhausted(subscription)
             ):
                 return {"status": "skipped", "reason": TaskSkipReasonEnum.ALREADY_PROCESSED}
@@ -257,8 +256,7 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
                 return {"status": "skipped", "reason": skip_reason}
             new_payment = await PaymentService(db).create_invoice_for_subscription(
                 workspace_id=workspace_id,
-                plan_id=plan_id,
-                billing_interval=billing_interval,
+                plan_id=renewal_plan_id,
                 is_renewal=True,
                 subscription_id=sub_id,
             )
@@ -280,8 +278,7 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
                 return {"status": "not_found"}
             if (
                 (subscription.current_period_end or subscription.current_period_start) != target_start
-                or subscription.plan_id != plan_id
-                or subscription.billing_interval != billing_interval
+                or subscription.plan_id != current_plan_id
                 or subscription.cancel_at_period_end
                 or subscription.status not in (SubscriptionStatusEnum.ACTIVE, SubscriptionStatusEnum.PAST_DUE)
                 or (subscription.next_retry_at is not None and utcnow() < subscription.next_retry_at)
@@ -314,8 +311,8 @@ async def process_wire_renewal(sub_id: UUID) -> dict:
         if (
             payment.status != PaymentStatusEnum.PENDING
             or subscription.current_period_end != payment.service_period_start
-            or subscription.plan_id != payment.plan_id
-            or subscription.billing_interval != payment.billing_interval
+            or payment.plan_id != renewal_plan_id
+            or subscription.plan_id != current_plan_id
             or subscription.cancel_at_period_end
             or subscription.status not in (SubscriptionStatusEnum.ACTIVE, SubscriptionStatusEnum.PAST_DUE)
             or (subscription.next_retry_at is not None and utcnow() < subscription.next_retry_at)
@@ -395,11 +392,6 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
             logger.info(f"Subscription {sub_id} holds until scheduled retry at {subscription.next_retry_at}")
             return {"status": "skipped", "reason": "retry_not_due"}
 
-        plan = subscription.plan
-        total_due = renewal_price(subscription)
-        credit_applied = renewal_credit_applied(subscription)
-        charge_amount = total_due - credit_applied
-
         owner = await get_workspace_owner(db, subscription.workspace_id)
         owner_id = owner.id if owner else None
 
@@ -410,6 +402,12 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
                 f"{sub_id}, skipping renewal"
             )
             return {"status": "skipped", "reason": TaskSkipReasonEnum.ALREADY_PROCESSED}
+
+        scheduled = await load_scheduled_plan_change(db, subscription)
+        plan = scheduled.plan if scheduled else subscription.plan
+        total_due = plan_price(plan)
+        credit_applied = renewal_credit_for(subscription, total_due)
+        charge_amount = total_due - credit_applied
 
         is_wire = subscription.payment_provider in WIRE_PROVIDERS
         no_payment_method = False
@@ -434,19 +432,15 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
                     no_payment_method = True
                     autopay_cancelled = subscription.access_suspended_at is not None
                 else:
-                    service_period_start, service_period_end = renewal_bounds(
-                        subscription,
-                        subscription.billing_interval,
-                    )
+                    service_period_start, service_period_end = renewal_bounds(subscription)
                     renewal_payment = Payment(
                         workspace_id=subscription.workspace_id,
                         amount=charge_amount,
                         currency=plan.currency,
                         status=PaymentStatusEnum.PENDING,
                         payment_provider=subscription.payment_provider,
-                        description=f"Renewal: {plan.name} ({subscription.billing_interval.value})",
-                        plan_id=subscription.plan_id,
-                        billing_interval=subscription.billing_interval,
+                        description=f"Renewal: {plan.name}",
+                        plan_id=plan.id,
                         subscription_id=subscription.id,
                         service_period_start=service_period_start,
                         service_period_end=service_period_end,
@@ -470,7 +464,6 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
                         charge_amount=charge_amount,
                         currency=plan.currency,
                         plan_name=plan_display_name(plan),
-                        billing_interval=subscription.billing_interval,
                     )
                     await db.commit()
             else:
@@ -520,7 +513,7 @@ async def _charge_card_renewal(ctx: CardChargeContext) -> dict:
         currency=ctx.currency.value,
         order_id=str(ctx.payment_id),
         account_id=str(ctx.workspace_id),
-        description=f"Alloya — renewal: {ctx.plan_name} ({ctx.billing_interval.value})",
+        description=f"Alloya — renewal: {ctx.plan_name}",
         payer_phone=ctx.payer_phone,
     )
 

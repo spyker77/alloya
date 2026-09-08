@@ -15,7 +15,6 @@ from src.handlers.call_helpers.caller_turn_engine import (
     ForwardCallerAudio,
     MarkSpeechStopped,
     NotifyCallerSpeaking,
-    PlayBackchannel,
     ProvisionalTurnLapsed,
     ReplyKindEnum,
     RequestReply,
@@ -23,8 +22,6 @@ from src.handlers.call_helpers.caller_turn_engine import (
     StopSelfSpeech,
 )
 from src.handlers.call_helpers.constants import (
-    BACKCHANNEL_MIN_FLOOR_MS,
-    BACKCHANNEL_MIN_GAP_MS,
     CALL_VAD_SILENCE_EXTENSION_MS,
     CALL_VAD_SILENCE_MS,
     MANUAL_BARGE_IN_MIN_VOICE_MS,
@@ -178,6 +175,35 @@ def test_a_short_onset_during_our_clip_is_an_echo_blip_and_cannot_abort_it():
 
     assert started == during == ended == after == resumed == []
     assert e.state is CallerTurnState.LISTENING
+
+
+def test_a_blip_while_our_own_reply_plays_never_guillotines_it():
+    clock = FakeClock()
+    e = engine(clock)
+    e.playout_started()
+    e.caller_audio(FRAME, RATE)
+
+    started = e.voice_started()
+    clock.advance_ms(MANUAL_BARGE_IN_MIN_VOICE_MS - 20)
+    during = e.caller_audio(FRAME, RATE)
+    ended = e.voice_ended()
+
+    assert started == during == ended == []
+    assert e.state is CallerTurnState.SELF_SPEAKING
+
+
+def test_a_caller_who_talks_over_our_own_reply_still_barges_in():
+    clock = FakeClock()
+    e = engine(clock)
+    e.playout_started()
+
+    e.voice_started()
+    emitted: list = []
+    while not emitted:
+        clock.advance_ms(20)
+        emitted = e.caller_audio(FRAME, RATE)
+
+    assert e.state is CallerTurnState.SPEAKING
 
 
 def test_a_caller_who_keeps_talking_over_our_clip_barges_in_and_keeps_their_first_syllable():
@@ -434,106 +460,6 @@ def _pause_mid_thought(e, clock, vad_closes_first):
     emitted = e.endpoint_scored(score.score_id, False, 0.2)
     e.voice_started()
     return emitted
-
-
-@PAUSE_ORDERS
-def test_the_floor_is_the_age_of_the_turn_not_of_the_stretch_since_the_last_pause(vad_closes_first):
-    clock = FakeClock()
-    e = engine(clock, echo_free_input=True)
-    e.voice_started()
-    e.caller_audio(FRAME, RATE)
-    step = BACKCHANNEL_MIN_FLOOR_MS // 4
-    for _ in range(3):
-        clock.advance_ms(step)
-        assert _pause_mid_thought(e, clock, vad_closes_first) == []
-        e.caller_audio(FRAME, RATE)
-    clock.advance_ms(step + MANUAL_ENDPOINT_SILENCE_MS * 4)
-
-    assert kinds(_pause_mid_thought(e, clock, vad_closes_first)) == [PlayBackchannel]
-
-
-@PAUSE_ORDERS
-def test_a_pause_deep_into_a_long_turn_that_the_detector_calls_unfinished_earns_one_backchannel(vad_closes_first):
-    clock = FakeClock()
-    e = engine(clock, echo_free_input=True)
-    e.voice_started()
-    e.caller_audio(FRAME, RATE)
-    clock.advance_ms(BACKCHANNEL_MIN_FLOOR_MS)
-
-    emitted = _pause_mid_thought(e, clock, vad_closes_first)
-
-    assert kinds(emitted) == [PlayBackchannel]
-    assert e.state is CallerTurnState.SPEAKING
-
-
-@PAUSE_ORDERS
-def test_a_pause_early_in_a_turn_gets_no_backchannel(vad_closes_first):
-    clock = FakeClock()
-    e = engine(clock, echo_free_input=True)
-    e.voice_started()
-    e.caller_audio(FRAME, RATE)
-    clock.advance_ms(BACKCHANNEL_MIN_FLOOR_MS - 500)
-
-    assert _pause_mid_thought(e, clock, vad_closes_first) == []
-
-
-def test_a_pause_the_detector_calls_finished_gets_no_backchannel():
-    clock = FakeClock()
-    e = engine(clock, echo_free_input=True)
-    e.voice_started()
-    e.caller_audio(FRAME, RATE)
-    clock.advance_ms(BACKCHANNEL_MIN_FLOOR_MS)
-    score = take(e.silence_began(), ScoreEndpoint)[0]
-
-    assert e.endpoint_scored(score.score_id, True, 0.99) == []
-
-
-@PAUSE_ORDERS
-def test_at_most_one_backchannel_per_turn_and_none_within_the_gap(vad_closes_first):
-    clock = FakeClock()
-    e = engine(clock, echo_free_input=True)
-    e.voice_started()
-    e.caller_audio(FRAME, RATE)
-    clock.advance_ms(BACKCHANNEL_MIN_FLOOR_MS)
-    assert kinds(_pause_mid_thought(e, clock, vad_closes_first)) == [PlayBackchannel]
-
-    clock.advance_ms(BACKCHANNEL_MIN_GAP_MS - 1000)
-    assert _pause_mid_thought(e, clock, vad_closes_first) == []
-    clock.advance_ms(2000)
-    assert _pause_mid_thought(e, clock, vad_closes_first) == []
-
-
-@PAUSE_ORDERS
-def test_a_new_turn_after_the_gap_may_earn_its_own_backchannel(vad_closes_first):
-    clock = FakeClock()
-    e = engine(clock, echo_free_input=True)
-    e.voice_started()
-    e.caller_audio(FRAME, RATE)
-    clock.advance_ms(BACKCHANNEL_MIN_FLOOR_MS)
-    assert kinds(_pause_mid_thought(e, clock, vad_closes_first)) == [PlayBackchannel]
-    e.silence_began()
-    e.voice_ended()
-    e.endpoint_scored(e.score_in_flight, True, 0.99)
-    e.reply_finished()
-
-    clock.advance_ms(BACKCHANNEL_MIN_GAP_MS)
-    e.voice_started()
-    e.caller_audio(FRAME, RATE)
-    clock.advance_ms(BACKCHANNEL_MIN_FLOOR_MS)
-
-    assert kinds(_pause_mid_thought(e, clock, vad_closes_first)) == [PlayBackchannel]
-
-
-@PAUSE_ORDERS
-def test_no_backchannel_through_our_own_clip_on_a_carrier_leg(vad_closes_first):
-    clock = FakeClock()
-    e = engine(clock, echo_free_input=False)
-    e.self_speech_started()
-    e.voice_started()
-    e.caller_audio(FRAME, RATE)
-    clock.advance_ms(BACKCHANNEL_MIN_FLOOR_MS)
-
-    assert _pause_mid_thought(e, clock, vad_closes_first) == []
 
 
 def test_a_carrier_leg_never_cuts_its_own_clip_on_sound_alone():
@@ -963,25 +889,6 @@ def test_no_event_sequence_commits_the_same_turn_twice(echo_free):
 
 
 @pytest.mark.parametrize("echo_free", [True, False])
-def test_a_backchannel_is_an_aside_that_never_moves_the_turn(echo_free):
-    def check(sequence, echo_free):
-        clock = FakeClock()
-        e = engine(clock, echo_free_input=echo_free)
-
-        for name in sequence:
-            before = (e.state, e.provisional_pending, e.score_in_flight)
-            emitted = EVENTS[name](e) or []
-            clock.advance_ms(BACKCHANNEL_MIN_FLOOR_MS)
-            if take(emitted, PlayBackchannel):
-                assert before[0] in (CallerTurnState.SPEAKING, CallerTurnState.ENDPOINTING)
-                assert (e.state, e.provisional_pending, e.score_in_flight) == (before[0], False, None)
-                assert take(emitted, CommitCallerTurn) == []
-                assert take(emitted, RequestReply) == []
-
-    assert violations(check, echo_free) == []
-
-
-@pytest.mark.parametrize("echo_free", [True, False])
 def test_a_reply_is_requested_exactly_once_per_turn_and_never_for_an_unconfirmed_one(echo_free):
     def check(sequence, echo_free):
         e = engine(echo_free_input=echo_free)
@@ -1100,14 +1007,24 @@ def test_an_onset_inside_our_playout_on_a_carrier_leg_is_provisional_and_cuts_no
     assert e.provisional_pending is True
 
 
-def test_our_playout_on_an_echo_free_leg_changes_no_state_and_keeps_barge_instant():
+def test_our_reply_on_an_echo_free_leg_is_barge_able_but_never_by_a_blip():
     clock = FakeClock()
     e = engine(clock, echo_free_input=True)
     e.reply_started()
     e.playout_started()
-    assert e.state is CallerTurnState.AWAITING_REPLY
+    assert e.state is CallerTurnState.SELF_SPEAKING
 
-    emitted = e.voice_started()
+    blip = e.voice_started()
+    clock.advance_ms(MANUAL_BARGE_IN_MIN_VOICE_MS - 20)
+    during = e.caller_audio(FRAME, RATE)
+
+    assert blip == during == []
+    assert e.state is CallerTurnState.SELF_SPEAKING
+
+    emitted: list = []
+    while not emitted:
+        clock.advance_ms(20)
+        emitted = e.caller_audio(FRAME, RATE)
 
     assert e.state is CallerTurnState.SPEAKING
     assert take(emitted, NotifyCallerSpeaking)[0].speaking is True

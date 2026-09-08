@@ -26,12 +26,6 @@ describe('PRICING_TIERS', () => {
 		}
 	});
 
-	it('has ascending yearly prices', () => {
-		for (let i = 1; i < PRICING_TIERS.length; i++) {
-			expect(PRICING_TIERS[i].yearlyPrice).toBeGreaterThan(PRICING_TIERS[i - 1].yearlyPrice);
-		}
-	});
-
 	it('has ascending included minutes', () => {
 		for (let i = 1; i < PRICING_TIERS.length; i++) {
 			expect(PRICING_TIERS[i].includedMinutes).toBeGreaterThan(PRICING_TIERS[i - 1].includedMinutes);
@@ -44,13 +38,6 @@ describe('PRICING_TIERS', () => {
 		}
 	});
 
-	it('yearly price provides a discount vs 12x monthly', () => {
-		for (const tier of PRICING_TIERS) {
-			expect(tier.yearlyPrice).toBeLessThan(tier.monthlyPrice * 12);
-			expect(tier.yearlyPrice).toBeLessThanOrEqual(tier.monthlyPrice * 10);
-		}
-	});
-
 	it('marks exactly one tier as popular', () => {
 		const popularTiers = PRICING_TIERS.filter((t) => t.popular);
 		expect(popularTiers).toHaveLength(1);
@@ -60,19 +47,16 @@ describe('PRICING_TIERS', () => {
 	it('has specific prices for each tier', () => {
 		const sprout = PRICING_TIERS[0];
 		expect(sprout.monthlyPrice).toBe(9_900);
-		expect(sprout.yearlyPrice).toBe(99_000);
 		expect(sprout.includedMinutes).toBe(1_000);
 		expect(sprout.overageRate).toBe(12);
 
 		const tree = PRICING_TIERS[1];
 		expect(tree.monthlyPrice).toBe(29_900);
-		expect(tree.yearlyPrice).toBe(298_800);
 		expect(tree.includedMinutes).toBe(3_000);
 		expect(tree.overageRate).toBe(11);
 
 		const oasis = PRICING_TIERS[2];
 		expect(oasis.monthlyPrice).toBe(99_000);
-		expect(oasis.yearlyPrice).toBe(990_000);
 		expect(oasis.includedMinutes).toBe(10_000);
 		expect(oasis.overageRate).toBe(10);
 	});
@@ -113,38 +97,22 @@ describe('computeTierCost', () => {
 	])('%s tier', (_name, tier) => {
 		it('base price when within included minutes (monthly)', () => {
 			const halfIncluded = Math.floor(tier.includedMinutes / 2);
-			expect(computeTierCost(tier, halfIncluded, false)).toBe(tier.monthlyPrice);
+			expect(computeTierCost(tier, halfIncluded)).toBe(tier.monthlyPrice);
 		});
 
 		it('base price at exact included limit (monthly)', () => {
-			expect(computeTierCost(tier, tier.includedMinutes, false)).toBe(tier.monthlyPrice);
-		});
-
-		it('annual is cheaper than monthly at same usage', () => {
-			expect(computeTierCost(tier, tier.includedMinutes, true)).toBeLessThan(
-				computeTierCost(tier, tier.includedMinutes, false)
-			);
+			expect(computeTierCost(tier, tier.includedMinutes)).toBe(tier.monthlyPrice);
 		});
 
 		it('overage adds per-minute cost beyond included', () => {
 			const overageMinutes = 500;
 			const expected = tier.monthlyPrice + overageMinutes * tier.overageRate;
-			expect(computeTierCost(tier, tier.includedMinutes + overageMinutes, false)).toBe(expected);
+			expect(computeTierCost(tier, tier.includedMinutes + overageMinutes)).toBe(expected);
 		});
 	});
 
-	it('annual base = yearlyPrice / 12', () => {
-		expect(computeTierCost(sprout, 500, true)).toBe(sprout.yearlyPrice / 12);
-	});
-
-	it('annual overage stacks on top of annual base', () => {
-		const annualBase = sprout.yearlyPrice / 12;
-		const overage = 200 * sprout.overageRate;
-		expect(computeTierCost(sprout, sprout.includedMinutes + 200, true)).toBe(annualBase + overage);
-	});
-
 	it.each([0, -500])('no overage for %d minutes', (minutes) => {
-		expect(computeTierCost(sprout, minutes, false)).toBe(sprout.monthlyPrice);
+		expect(computeTierCost(sprout, minutes)).toBe(sprout.monthlyPrice);
 	});
 });
 
@@ -153,7 +121,7 @@ describe('computeTierCost', () => {
 describe('findBestTier', () => {
 	it('recommends Sprout for low volume', () => {
 		// 100 minutes/month — well within Sprout's 1,000 included
-		const result = findBestTier(100, false);
+		const result = findBestTier(100);
 		expect(result.index).toBe(0);
 		expect(result.cost).toBe(PRICING_TIERS[0].monthlyPrice);
 	});
@@ -161,38 +129,30 @@ describe('findBestTier', () => {
 	it('recommends the cheapest tier for medium volume', () => {
 		// 2,000 min: Sprout = 9,900 + 1,000*12 = 21,900; Tree = 29,900 (within included)
 		// Sprout is still cheaper at 2,000 min
-		const result = findBestTier(2_000, false);
-		const sproutCost = computeTierCost(PRICING_TIERS[0], 2_000, false);
-		const treeCost = computeTierCost(PRICING_TIERS[1], 2_000, false);
+		const result = findBestTier(2_000);
+		const sproutCost = computeTierCost(PRICING_TIERS[0], 2_000);
+		const treeCost = computeTierCost(PRICING_TIERS[1], 2_000);
 		// The result should match the minimum
 		expect(result.cost).toBe(Math.min(sproutCost, treeCost));
 	});
 
 	it('recommends Tree for moderate-high volume', () => {
 		// 3,000 min: Sprout = 9,900 + 2,000*12 = 33,900; Tree = 29,900
-		const result = findBestTier(3_000, false);
+		const result = findBestTier(3_000);
 		expect(result.index).toBe(1);
 		expect(result.cost).toBe(PRICING_TIERS[1].monthlyPrice);
 	});
 
 	it('recommends Oasis for very high volume', () => {
 		// 10,000 min: well beyond Tree's included, Oasis = 99,000
-		const result = findBestTier(10_000, false);
+		const result = findBestTier(10_000);
 		expect(result.index).toBe(2);
 		expect(result.cost).toBe(PRICING_TIERS[2].monthlyPrice);
 	});
 
-	it('respects annual pricing in recommendation', () => {
-		// At 100 min: all within included, annual Sprout is cheapest
-		const monthly = findBestTier(100, false);
-		const annual = findBestTier(100, true);
-		expect(annual.cost).toBeLessThan(monthly.cost);
-		expect(annual.index).toBe(0);
-	});
-
 	it('returns valid index within tier range', () => {
 		for (const minutes of [0, 100, 1_000, 5_000, 15_000, 50_000]) {
-			const result = findBestTier(minutes, false);
+			const result = findBestTier(minutes);
 			expect(result.index).toBeGreaterThanOrEqual(0);
 			expect(result.index).toBeLessThan(PRICING_TIERS.length);
 			expect(result.cost).toBeGreaterThan(0);
@@ -201,11 +161,8 @@ describe('findBestTier', () => {
 
 	it('cost from findBestTier matches computeTierCost', () => {
 		for (const minutes of [100, 1_000, 3_500, 10_000, 20_000]) {
-			for (const isAnnual of [true, false]) {
-				const result = findBestTier(minutes, isAnnual);
-				const directCost = computeTierCost(PRICING_TIERS[result.index], minutes, isAnnual);
-				expect(result.cost).toBe(directCost);
-			}
+			const result = findBestTier(minutes);
+			expect(result.cost).toBe(computeTierCost(PRICING_TIERS[result.index], minutes));
 		}
 	});
 });
@@ -231,7 +188,7 @@ describe('computeEmployeeCost', () => {
 			for (let dur = SLIDER.DURATION_MIN; dur <= SLIDER.DURATION_MAX; dur += 2) {
 				const minutes = computeMonthlyMinutes(calls, dur);
 				const employeeCost = computeEmployeeCost(calls, dur);
-				const { cost: alloyaCost } = findBestTier(minutes, false);
+				const { cost: alloyaCost } = findBestTier(minutes);
 				expect(employeeCost).toBeGreaterThan(alloyaCost);
 			}
 		}

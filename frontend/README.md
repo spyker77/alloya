@@ -46,6 +46,7 @@ Every `npm run X` has a `make frontend-X` alias at the repo root for parity with
 
 ### Diagnostic tools (rarely needed)
 
+- `npm run audit-site` — manual desktop/mobile browser audit of every URL in the served sitemap; defaults to `http://localhost` (`AUDIT_BASE` overrides it). Uses Playwright Chromium, or an installed browser executable via `AUDIT_CHROME`. Accepts the cookie notice through its UI. Exits `1` on defects, setup/navigation failures or an empty sitemap; metadata-length suggestions are advisory and do not fail the run. Sitemap canonicals are preserved while paths are audited on the selected local/remote origin. The browser crawl is not part of CI; discovery and verdict regression tests are.
 - `npm run detect-orphan-messages` — full list of unused message keys (lint shows count only)
 - `npm run detect-missing-translations` — list of backend-referenced keys that have no frontend translation
 - `npm run detect-duplicates` — jscpd code-duplication report
@@ -83,6 +84,16 @@ The frontend talks to the backend via a configured API base URL.
 
 - Local dev (Docker Compose) puts the frontend behind a Caddy reverse proxy and production (Kubernetes) behind Traefik ingress — both serve the API same-origin, so `VITE_API_URL=` (empty string) uses **same-origin** by default.
 - For other environments, set `VITE_API_URL` to your backend URL before building.
+
+## Acquisition attribution
+
+`attribution.ts` captures the initial public/auth document entry from the root layout, not each client-side navigation. The unprefixed fields preserve that first entry, including a direct entry; `last_*` describes the latest entry with explicit campaign tags or an external referrer. Direct and internal returns change neither touch. Missing referrers stay unknown: there is no inferred search/AI channel or separate attribution subsystem.
+
+Referrers contain only bounded HTTP(S) hostnames; landing pages contain bounded paths, never queries or fragments. Legacy browser records are sanitized on read. The acquisition window expires 90 days after the first entry, without sliding on later visits. Registration passes it through `WorkspaceAttribution` into the workspace JSON and clears browser storage only after success; joining an existing workspace does not replace its attribution.
+
+`last_paid_yclid` / `last_paid_gclid` retain each network's latest click independently of the last non-direct touch, so a later organic visit cannot erase conversion matching or inherit stale campaign tags. Metrika still prefers the current ClientID, then the first-entry Yclid, then the retained paid Yclid (with `last_yclid` as the legacy fallback). Referrer-only attribution is retained for analysis but does not enqueue an unmatchable Metrika conversion.
+
+Deploy the additive backend schema/conversion changes before the frontend: old backends ignore the new optional fields. Existing clients remain accepted, and no database migration is needed.
 
 ## App structure (high level)
 

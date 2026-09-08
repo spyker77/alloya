@@ -53,7 +53,6 @@ async def test_a_reply_finishing_inside_the_hold_is_still_the_callers_turn(facto
 
     produced = handler._cp_spawn_control_tail.call_args.args[1]
     assert produced is True
-    assert handler.state.last_response_heard is True
 
     await asyncio.sleep(0.1)
     handler._deliver_released_audio.assert_awaited_once()
@@ -127,3 +126,35 @@ async def test_released_audio_holds_the_silence_clock_through_playback(factory):
     await handler._deliver_released_audio([ForwardAudio("AAAA")])
 
     handler._cp_hold_through_playback.assert_called()
+
+
+@LEGS
+async def test_a_caller_who_repeats_themselves_after_our_reply_is_answered_again(factory):
+    handler = quiet(factory())
+    handler._cp_commit_caller_turn = AsyncMock()
+
+    await handler._cp_ingest_caller_transcript("алло")
+    turns_after_first = handler._cp_caller_turns
+    handler._cp_mark_turn_answered(handler._cp_caller_turns)
+
+    await handler._cp_ingest_caller_transcript("алло алло")
+
+    assert turns_after_first == 1
+    assert handler._cp_caller_turns == 2
+    assert [call.args[0] for call in handler._cp_commit_caller_turn.await_args_list] == ["алло", "алло"]
+
+
+@LEGS
+async def test_the_words_of_an_answered_turn_never_reappear_inside_the_next_one(factory):
+    handler = quiet(factory())
+    handler._cp_commit_caller_turn = AsyncMock()
+
+    await handler._cp_ingest_caller_transcript("у меня сеть автомастерских")
+    handler._cp_mark_turn_answered(handler._cp_caller_turns)
+
+    await handler._cp_ingest_caller_transcript("у меня сеть автомастерских да давай расскажи")
+
+    assert [call.args[0] for call in handler._cp_commit_caller_turn.await_args_list] == [
+        "у меня сеть автомастерских",
+        "да давай расскажи",
+    ]

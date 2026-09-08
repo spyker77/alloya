@@ -4,12 +4,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.enums.billing import (
-    BalanceReasonEnum,
-    BillingIntervalEnum,
-    PaymentStatusEnum,
-    SubscriptionStatusEnum,
-)
+from src.enums.billing import BalanceReasonEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.infrastructure.db import lock_rows
 from src.models.billing import BillingPlan, Invoice, Payment, Subscription
 from src.services.call_billing import checkpoint_usage_cycle
@@ -17,6 +12,7 @@ from src.services.invoice import InvoiceService
 from src.services.ledger import apply_balance_delta
 from src.services.phone_number import PhoneNumberService
 from src.services.subscription_period import renew_period
+from src.services.subscription_schedule import clear_scheduled_plan_change
 from src.services.subscription_state import transition
 from src.utils.billing_dates import next_billing_date
 from src.utils.time_utils import utcnow
@@ -31,12 +27,12 @@ def credit_reserved_for(payment: Payment) -> int:
     return 0 if data.get(CREDIT_REFUNDED_KEY) else int(data.get(CREDIT_APPLIED_KEY) or 0)
 
 
-def renewal_bounds(subscription: Subscription, interval: BillingIntervalEnum) -> tuple[datetime, datetime]:
+def renewal_bounds(subscription: Subscription) -> tuple[datetime, datetime]:
     starts_at = subscription.current_period_end or subscription.current_period_start
-    ends_at = next_billing_date(subscription.billing_anchor_day, starts_at, interval)
+    ends_at = next_billing_date(subscription.billing_anchor_day, starts_at)
     now = utcnow()
     while ends_at <= now:
-        ends_at = next_billing_date(subscription.billing_anchor_day, ends_at, interval)
+        ends_at = next_billing_date(subscription.billing_anchor_day, ends_at)
     return starts_at, ends_at
 
 
@@ -114,15 +110,14 @@ async def settle_renewal_payment(
 ) -> Invoice:
     await checkpoint_usage_cycle(db, subscription)
     credit_applied = credit_reserved_for(payment)
-    interval = payment.billing_interval or subscription.billing_interval
-    subscription.plan_id = payment.plan_id or subscription.plan_id
-    subscription.billing_interval = interval
+    subscription.plan = plan
+    clear_scheduled_plan_change(subscription)
     if payment.payment_provider is not None:
         subscription.payment_provider = payment.payment_provider
     subscription.cancel_at_period_end = False
     subscription.cancelled_at = None
     transition(subscription, SubscriptionStatusEnum.ACTIVE, "renewal payment settled")
-    period_start, period_end = renew_period(subscription, interval)
+    period_start, period_end = renew_period(subscription)
     subscription.funding_payment_id = payment.id
     payment.service_period_start = period_start
     payment.service_period_end = period_end
@@ -135,7 +130,6 @@ async def settle_renewal_payment(
         period_end=period_end,
         payment_id=payment.id,
         credit_balance=credit_applied,
-        billing_interval=interval,
     )
 
 
@@ -146,8 +140,10 @@ async def settle_renewal_from_credit(
     credit_applied: int,
 ) -> Invoice:
     await checkpoint_usage_cycle(db, subscription)
+    subscription.plan = plan
+    clear_scheduled_plan_change(subscription)
     transition(subscription, SubscriptionStatusEnum.ACTIVE, "renewed from credit balance")
-    period_start, period_end = renew_period(subscription, subscription.billing_interval)
+    period_start, period_end = renew_period(subscription)
     subscription.funding_payment_id = None
     await supersede_pending_renewals(db, subscription, period_start, None)
     invoice = await InvoiceService(db).create_period_invoice(

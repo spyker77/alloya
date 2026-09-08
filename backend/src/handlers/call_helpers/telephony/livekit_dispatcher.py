@@ -13,6 +13,7 @@ from src.handlers.call_helpers.telephony.livekit_sip_trunks import (
     PLATFORM_INBOUND_TRUNK_NAME,
     LiveKitSipTrunkManager,
     is_call_room,
+    outbound_call_id,
 )
 from src.handlers.drain_token import issue_drain_token, presents_drain_token
 from src.logging_config import route_uvicorn_to_root, setup_logging
@@ -71,7 +72,11 @@ class BridgeDispatcher:
         p = getattr(event, "participant", None)
         if p is None or not getattr(p, "identity", "").startswith("caller-"):
             return
-        await report_disposition(event.room.name, getattr(p, "disconnect_reason", 0))
+        call_id = outbound_call_id(event.room.name)
+        if call_id is None:
+            logger.info(f"No outbound call id in room {event.room.name!r} — nothing to report")
+            return
+        await report_disposition(str(call_id), getattr(p, "disconnect_reason", 0))
 
     @property
     def accepting(self) -> bool:

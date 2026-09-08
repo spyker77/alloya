@@ -37,10 +37,11 @@ from src.services.billing import (
     get_cycle_billed_minor,
     get_cycle_usage_seconds,
     has_paid_coverage,
-    renewal_credit_applied,
+    renewal_credit_for,
     renewal_price,
     resolve_entitlement,
 )
+from src.services.plan_catalog import plan_price
 from src.services.subscription_renewal import WIRE_RENEWAL_GRACE_DAYS
 from src.services.subscription_state import termination_at
 from src.services.trial import get_trial_summary
@@ -76,12 +77,13 @@ async def get_billing_overview(ws: WorkspaceOwner, payment_service: PaymentSvc) 
         SubscriptionStatusEnum.PAST_DUE,
     )
     pending_renewal = subscription is not None and await payment_service.has_pending_renewal(subscription)
+    scheduled_change = await payment_service.scheduled_plan_change(subscription) if subscription else None
 
     renewal_price_minor = 0
     renewal_credit_minor = 0
     if subscription and subscription.plan and managed_subscription and not subscription.cancel_at_period_end:
-        renewal_price_minor = renewal_price(subscription)
-        renewal_credit_minor = renewal_credit_applied(subscription)
+        renewal_price_minor = plan_price(scheduled_change.plan) if scheduled_change else renewal_price(subscription)
+        renewal_credit_minor = renewal_credit_for(subscription, renewal_price_minor)
 
     return BillingOverviewResponse(
         subscription=subscription,
@@ -111,6 +113,7 @@ async def get_billing_overview(ws: WorkspaceOwner, payment_service: PaymentSvc) 
             and paid_through
             and subscription.cancel_at_period_end
         ),
+        scheduled_change=scheduled_change,
         usage_cycle_end=cycle_end_for(subscription, utcnow()) if subscription else None,
         wire_invoice_term_days=WIRE_RENEWAL_GRACE_DAYS,
         access_terminates_at=termination_at(subscription) if subscription else None,
@@ -149,7 +152,6 @@ async def subscribe(
         customer_email=user.email,
         success_url=data.success_url,
         fail_url=data.fail_url,
-        billing_interval=data.billing_interval,
     )
 
 
@@ -287,11 +289,16 @@ async def change_plan(
     баланса сразу; если баланса не хватает — запрос отклоняется с суммой нехватки
     (нужно пополнить баланс). Для перехода с триала — subscribe.
     """
-    return await payment_service.change_plan(
-        workspace_id=ws.workspace_id,
-        new_plan_id=data.new_plan_id,
-        billing_interval=data.billing_interval,
-    )
+    return await payment_service.change_plan(workspace_id=ws.workspace_id, new_plan_id=data.new_plan_id)
+
+
+@router.post("/change-plan/cancel-scheduled")
+async def cancel_scheduled_plan_change(ws: WorkspaceOwner, payment_service: PaymentSvc) -> SubscriptionWithPlanResponse:
+    """Отменяет запланированную на конец периода смену тарифа — подписка продлится на текущем тарифе."""
+    subscription = await payment_service.cancel_scheduled_plan_change(ws.workspace_id)
+    if not subscription:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Активная подписка не найдена")
+    return subscription
 
 
 @router.post("/change-plan/preview")
@@ -305,11 +312,7 @@ async def preview_change_plan(
     понижение), списание с баланса или зачисление, и сколько не хватает, если
     баланса мало. Используется формой смены тарифа перед подтверждением.
     """
-    return await payment_service.preview_plan_change(
-        workspace_id=ws.workspace_id,
-        new_plan_id=data.new_plan_id,
-        billing_interval=data.billing_interval,
-    )
+    return await payment_service.preview_plan_change(workspace_id=ws.workspace_id, new_plan_id=data.new_plan_id)
 
 
 @router.get("/invoices")

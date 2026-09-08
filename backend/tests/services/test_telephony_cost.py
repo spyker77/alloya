@@ -211,7 +211,7 @@ async def test_byoc_operator_leg_is_not_double_charged_across_sweeps(create_call
     second = await TelephonyCostReconciler().reconcile()
 
     assert first["transfer_recorded"] == 1
-    assert second["transfer_recorded"] == 0, "a deduped sweep still claimed it recorded the leg"
+    assert second["transfer_recorded"] == 0
     async with db_context() as db:
         result = await db.execute(
             select(func.count()).select_from(CostEvent).where(CostEvent.category == CostCategoryEnum.TELEPHONY_TRANSFER)

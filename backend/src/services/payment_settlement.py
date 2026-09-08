@@ -9,7 +9,6 @@ from sqlalchemy.orm import selectinload
 from src.config import CONFIG
 from src.enums.billing import (
     BalanceReasonEnum,
-    BillingIntervalEnum,
     LegalEntityProfileStatusEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
@@ -51,6 +50,7 @@ from src.services.payment_metadata import (
 )
 from src.services.payment_receipts import observe_bank_receipt, received_amount
 from src.services.phone_number import PhoneNumberService, publish_phone_statuses
+from src.services.plan_catalog import plan_price
 from src.services.renewal_settlement import (
     CREDIT_APPLIED_KEY,
     CREDIT_REFUNDED_KEY,
@@ -61,6 +61,7 @@ from src.services.renewal_settlement import (
 )
 from src.services.subscription_cancel import cancel_subscription, suspend_subscription
 from src.services.subscription_period import grant_period, retime_period
+from src.services.subscription_schedule import clear_scheduled_plan_change, payment_renews_this_subscription
 from src.services.subscription_state import (
     clear_entitlement_hold,
     park_for_provider_recheck,
@@ -73,6 +74,9 @@ from src.utils.billing_dates import next_billing_date
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
+
+
+REFUND_WITHOUT_ID_REASON = "refund_without_provider_id"
 
 
 class SettlementMixin:
@@ -235,7 +239,6 @@ class SettlementMixin:
         workspace_id: UUID,
         plan_id: UUID,
         payment_provider: PaymentProviderEnum,
-        billing_interval: BillingIntervalEnum,
     ) -> Subscription:
         now = utcnow()
         anchor_day = now.day
@@ -255,10 +258,11 @@ class SettlementMixin:
             existing.payment_provider = payment_provider
             existing.cancel_at_period_end = False
             existing.cancelled_at = None
+            clear_scheduled_plan_change(existing)
             if keeps_running_cycle:
-                retime_period(existing, now, billing_interval)
+                retime_period(existing, now)
             else:
-                grant_period(existing, now, billing_interval)
+                grant_period(existing, now)
             return existing
 
         subscription = Subscription(
@@ -268,10 +272,9 @@ class SettlementMixin:
             payment_provider=payment_provider,
             billing_anchor_day=anchor_day,
             usage_anchor_day=anchor_day,
-            billing_interval=billing_interval,
             current_period_start=now,
             usage_cycle_start=now,
-            current_period_end=next_billing_date(anchor_day, now, billing_interval),
+            current_period_end=next_billing_date(anchor_day, now),
             retry_count=0,
             next_retry_at=None,
         )
@@ -312,7 +315,16 @@ class SettlementMixin:
         if event.currency.upper() != payment.currency.value:
             logger.error(f"Refund currency differs from payment {payment.id}; financial reconciliation required")
             return
-        await self._apply_refund(payment, event.amount, event.metadata.get("refund_id"))
+        refund_id = (event.metadata.get("refund_id") or "").strip()
+        if not refund_id:
+            payment.reconciliation_required = True
+            payment.provider_data = {**(payment.provider_data or {}), "reconcile_reason": REFUND_WITHOUT_ID_REASON}
+            await self.db.commit()
+            logger.error(
+                f"Refund webhook for payment {payment.id} carried no refund id; financial reconciliation required"
+            )
+            return
+        await self._apply_refund(payment, event.amount, refund_id)
         logger.info(f"Refund processed for payment {payment.id}: refunded_total={payment.refunded_amount}")
 
     async def _handle_payment_succeeded(
@@ -436,9 +448,8 @@ class SettlementMixin:
 
         plan: BillingPlan | None = None
         plan_uuid: UUID | None = payment.plan_id
-        billing_interval: BillingIntervalEnum | None = payment.billing_interval
 
-        if plan_uuid is not None and billing_interval is not None:
+        if plan_uuid is not None:
             plan_result = await self.db.execute(select(BillingPlan).where(BillingPlan.id == plan_uuid))
             plan = plan_result.scalar_one_or_none()
             if not plan:
@@ -454,9 +465,7 @@ class SettlementMixin:
                 return
 
             if payment.subscription_id is None:
-                expected_price = (
-                    plan.yearly_price if billing_interval == BillingIntervalEnum.YEARLY else plan.monthly_price
-                )
+                expected_price = plan_price(plan)
                 if expected_price != payment.amount:
                     payment.status = PaymentStatusEnum.FAILED
                     payment.reconciliation_required = True
@@ -465,11 +474,11 @@ class SettlementMixin:
                         "error": "plan_price_mismatch",
                         "expected": expected_price,
                         "charged": event.amount,
-                        "billing_interval": billing_interval.value,
                     }
                     await self.db.commit()
                     logger.error(
-                        f"Plan price mismatch for {plan_uuid}: expected={expected_price} ({billing_interval.value}), charged={event.amount} — payment {payment.id} marked FAILED",
+                        f"Plan price mismatch for {plan_uuid}: expected={expected_price}, "
+                        f"charged={event.amount} — payment {payment.id} marked FAILED"
                     )
                     return
 
@@ -535,8 +544,7 @@ class SettlementMixin:
                 subscription.id == payment.subscription_id
                 and subscription.status in (SubscriptionStatusEnum.ACTIVE, SubscriptionStatusEnum.PAST_DUE)
                 and not subscription.cancel_at_period_end
-                and subscription.plan_id == payment.plan_id
-                and subscription.billing_interval == payment.billing_interval
+                and await payment_renews_this_subscription(self.db, subscription, payment.plan_id)
                 and (
                     payment.service_period_start == subscription.current_period_end
                     if payment.service_period_start is not None
@@ -551,7 +559,7 @@ class SettlementMixin:
                 payment.received_amount >= payment.amount and payment.refunded_amount < payment.received_amount
             )
             if renewal and matches_renewal and can_fund_service:
-                price = plan.yearly_price if billing_interval == BillingIntervalEnum.YEARLY else plan.monthly_price
+                price = plan_price(plan)
                 required_credit = max(0, price - payment.amount)
                 reserved = credit_reserved_for(payment)
                 if reserved == 0 and required_credit > 0 and subscription.credit_balance >= required_credit:
@@ -568,7 +576,6 @@ class SettlementMixin:
                     workspace_id=payment.workspace_id,
                     plan_id=plan_uuid,
                     payment_provider=payment_provider,
-                    billing_interval=billing_interval,
                 )
                 payment.subscription_id = subscription.id
                 subscription.funding_payment_id = payment.id
@@ -581,7 +588,6 @@ class SettlementMixin:
                     period_end=subscription.current_period_end,
                     payment_id=payment.id,
                     credit_balance=0,
-                    billing_interval=billing_interval,
                 )
                 granted_service = True
             if not granted_service:
@@ -704,8 +710,7 @@ class SettlementMixin:
             renews_this_subscription = (
                 subscription is not None
                 and payment.subscription_id == subscription.id
-                and subscription.plan_id == payment.plan_id
-                and subscription.billing_interval == payment.billing_interval
+                and await payment_renews_this_subscription(self.db, subscription, payment.plan_id)
                 and not subscription.cancel_at_period_end
                 and subscription.current_period_end is not None
                 and (

@@ -9,7 +9,6 @@ from tests.conftest import FakeRentalManager
 
 from src.enums.billing import (
     BalanceReasonEnum,
-    BillingIntervalEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
@@ -480,7 +479,7 @@ async def test_rental_adjustment_stays_in_its_reserved_month(committed_billing_w
         async with async_session_maker() as session:
             subscription = await lock_workspace_subscription(session, world.workspace_id)
             subscription.billing_anchor_day = 1
-            grant_period(subscription, august, BillingIntervalEnum.YEARLY)
+            grant_period(subscription, august)
             await session.commit()
 
         class ReturnNextMonth(FakeRentalManager):
@@ -543,16 +542,12 @@ async def test_rental_adjustment_stays_in_its_reserved_month(committed_billing_w
         async with async_session_maker() as session:
             subscription = await session.get(Subscription, world.subscription_id)
             assert subscription.credit_balance == 10_000_000 - september_spend - charged
-            unchanged_cycle = outcome == "same" and not september_spend
-            assert subscription.usage_cycle_start == (august if unchanged_cycle else september)
-            assert subscription.cycle_debit_minor == (charged if unchanged_cycle else september_spend)
+            assert subscription.usage_cycle_start == august
+            assert subscription.cycle_debit_minor == september_spend + charged
             cycles = list(
                 (await session.scalars(select(SubscriptionUsageCycle).order_by(SubscriptionUsageCycle.starts_at))).all()
             )
-            expected_cycles = [(august, charged)]
-            if not unchanged_cycle:
-                expected_cycles.append((september, september_spend))
-            assert [(cycle.starts_at, cycle.debit_minor) for cycle in cycles] == expected_cycles
+            assert [(cycle.starts_at, cycle.debit_minor) for cycle in cycles] == [(august, september_spend + charged)]
             entries = list(
                 (
                     await session.scalars(

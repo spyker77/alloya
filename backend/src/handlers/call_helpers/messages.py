@@ -27,8 +27,7 @@ SEARCHABLE_QUERY_MIN_TOKENS = 3
 REPEAT_REQUEST_PATTERN = re.compile(
     r"повтори|ещ[её]\s+раз|не\s+расслыш|не\s+понял|громче|плохо\s+слышно|\bчто\?|\bа\?", re.IGNORECASE
 )
-REPEAT_MIN_TOKENS = 6
-REPEAT_JACCARD = 0.8
+REPEAT_SPAN_TOKENS = 8
 
 
 HOLD_REQUEST_PATTERN = re.compile(
@@ -45,14 +44,18 @@ def asked_to_repeat(caller_text: str | None) -> bool:
     return bool(caller_text) and REPEAT_REQUEST_PATTERN.search(caller_text) is not None
 
 
+def _token_spans(tokens: list[str], size: int) -> set[tuple[str, ...]]:
+    return {tuple(tokens[start : start + size]) for start in range(len(tokens) - size + 1)}
+
+
 def repeats_our_last_line(streamed: str, last_assistant: str | None) -> bool:
     if not last_assistant:
         return False
-    heard = set(_echo_tokens(streamed))
-    if len(heard) < REPEAT_MIN_TOKENS:
+    heard = _echo_tokens(streamed)
+    if len(heard) < REPEAT_SPAN_TOKENS:
         return False
-    ours = set(_echo_tokens(last_assistant))
-    return len(heard & ours) / len(heard | ours) >= REPEAT_JACCARD
+    ours = _token_spans(_echo_tokens(last_assistant), REPEAT_SPAN_TOKENS)
+    return bool(ours & _token_spans(heard, REPEAT_SPAN_TOKENS))
 
 
 def worth_searching(text: str) -> bool:
@@ -128,13 +131,13 @@ def caller_turn_placement(last_msg, content: str) -> TurnPlacementEnum:
     return TurnPlacementEnum.NEW_TURN
 
 
-def caller_transcript_delta(messages: "list", content: str) -> str:
-    if not messages or messages[-1].speaker is SpeakerEnum.CALLER:
+def caller_transcript_delta(consumed: str, content: str) -> str:
+    if not consumed or not content.startswith(consumed):
         return content
-    last_caller = next((m for m in reversed(messages) if m.speaker is SpeakerEnum.CALLER), None)
-    if last_caller is None or not content.startswith(last_caller.content):
+    remainder = content[len(consumed) :]
+    if remainder and not remainder[0].isspace():
         return content
-    return content[len(last_caller.content) :].strip()
+    return remainder.strip()
 
 
 def duplicates_last_caller(last_msg, content: str) -> bool:

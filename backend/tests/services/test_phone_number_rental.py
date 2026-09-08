@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import select, update
 from tests.conftest import FakeRentalManager, _rolled_back_session
 
-from src.enums.billing import BillingIntervalEnum, CostCategoryEnum, SubscriptionStatusEnum
+from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.models.billing import Subscription
@@ -1036,5 +1036,5 @@ async def test_a_reclaimed_number_is_billed_a_month_from_the_claim_not_from_its_
     phone = await service.rent_phone_number(_make_request(friendly_name="Reclaimed"), test_user.workspace_id)
 
     now = utcnow()
-    assert phone.next_charged_at.date() == next_billing_date(now.day, now, BillingIntervalEnum.MONTHLY).date()
+    assert phone.next_charged_at.date() == next_billing_date(now.day, now).date()
     assert phone.next_charged_at - now >= timedelta(days=27)

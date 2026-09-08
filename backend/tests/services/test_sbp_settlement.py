@@ -6,7 +6,6 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import select
 
 from src.enums.billing import (
-    BillingIntervalEnum,
     PaymentChannelEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
@@ -46,7 +45,6 @@ async def test_a_signed_sbp_webhook_settles_the_period_it_paid_for(
         provider_transaction_id="qrc-money-path",
         payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_data={"channel": PaymentChannelEnum.SBP_B2B, "qr_id": "qrc-money-path"},
     )
 

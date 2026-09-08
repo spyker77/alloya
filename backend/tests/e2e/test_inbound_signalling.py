@@ -16,7 +16,4 @@ async def test_inbound_invite_creates_dispatch_room(called, dial_loopback, list_
             break
         await asyncio.sleep(1)
 
-    assert dispatched, (
-        f"inbound INVITE to {called} created no dispatch room — trunk/dispatch binding is broken "
-        f"(exactly the prod regression). rooms seen: {await list_rooms()}"
-    )
+    assert dispatched

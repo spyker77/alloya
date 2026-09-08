@@ -179,12 +179,11 @@ async def test_bank_poll_releases_financial_locks_and_adopts_committed_changes(
         subscription = await db.get(Subscription, world.subscription_id)
         original_start = subscription.current_period_start
         original_end = subscription.current_period_end
-        renewal_end = next_billing_date(subscription.billing_anchor_day, original_end, subscription.billing_interval)
+        renewal_end = next_billing_date(subscription.billing_anchor_day, original_end)
         payment = Payment(
             workspace_id=world.workspace_id,
             subscription_id=world.subscription_id,
             plan_id=world.plan_id,
-            billing_interval=subscription.billing_interval,
             service_period_start=original_end,
             service_period_end=renewal_end,
             amount=990_000,

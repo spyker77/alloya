@@ -118,7 +118,6 @@ def _offline_provider():
         speaks_pcm=provider.speaks_pcm,
         meters_audio_seconds=provider.meters_audio_seconds,
         cached_tokens_inclusive=provider.cached_tokens_inclusive,
-        vad_engines=provider.vad_engines,
     )
 
 
@@ -692,7 +691,7 @@ async def test_control_end_hangs_up_directly_with_a_clean_goodbye():
     handler = _make_control_handler()
     handler.hangup_state = SimpleNamespace(requested=False)
     handler.state.finalized = False
-    handler.state.last_response_heard = False
+    handler._cp_answered_turn = handler._cp_caller_turns - 1
     handler._cp_apply_end = AsyncMock()
     handler._cp_play_reengagement = AsyncMock()
 
@@ -706,7 +705,7 @@ async def test_control_end_skips_injected_goodbye_when_model_already_heard():
     handler = _make_control_handler()
     handler.hangup_state = SimpleNamespace(requested=False)
     handler.state.finalized = False
-    handler.state.last_response_heard = True  # the model already spoke a goodbye the caller heard
+    handler._cp_answered_turn = handler._cp_caller_turns
     handler._cp_apply_end = AsyncMock()
     handler._cp_play_reengagement = AsyncMock()
 
@@ -907,7 +906,7 @@ async def test_control_end_hangs_up_promptly_after_the_prespoken_goodbye():
 async def test_control_escalate_forwards_to_operator():
     handler = _make_control_handler()
     await handler._cp_apply_escalate()
-    handler.tools_executor.execute_transfer.assert_awaited_once_with("+79991112233", tool_call_id=None)
+    handler.tools_executor.execute_transfer.assert_awaited_once_with("+79991112233")
 
 
 async def test_control_escalate_without_phone_does_not_forward():

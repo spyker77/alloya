@@ -118,7 +118,7 @@ async def test_callback_wire_receives_server_owned_roles_not_a_caller_authored_c
     with control_agent.override(model=FunctionModel(reply)):
         outcome = await decide_action(history, TEAM, CUR, CUR_DESC, False)
 
-    assert received, "The real agent wire must receive the source transcript, not a mocked decide_action result"
+    assert received
     assert not outcome.failed and outcome.usage is not None
     assert outcome.action == ControlAction.STAY
     assert outcome.actions == ([SideActionEnum.SCHEDULE_CALLBACK] if genuine_confirmation else [])

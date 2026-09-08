@@ -6,7 +6,7 @@ from tests._kb import require_attached_kb
 from tests.e2e.fake_vendor import VENDOR_HOST
 
 from src.enums.assistant import FirstMessageModeEnum, YandexVoiceEnum
-from src.enums.billing import BillingIntervalEnum, SubscriptionStatusEnum
+from src.enums.billing import SubscriptionStatusEnum
 from src.enums.common import CountryCodeEnum, CurrencyEnum, WorkspaceRoleEnum
 from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum, IntegrationStatusEnum
 from src.enums.knowledge import KnowledgeDocumentStatusEnum
@@ -50,7 +50,6 @@ async def _seed_workspace_with_billing(db: AsyncSession) -> Workspace:
         included_minutes=1000,  # >0 so a TRIALING workspace passes can_workspace_make_calls
         price_per_extra_minute=0,
         monthly_price=0,
-        yearly_price=0,
         currency=CurrencyEnum.RUB,
         is_active=True,
     )
@@ -63,7 +62,6 @@ async def _seed_workspace_with_billing(db: AsyncSession) -> Workspace:
             plan_id=plan.id,
             status=SubscriptionStatusEnum.TRIALING,
             billing_anchor_day=1,
-            billing_interval=BillingIntervalEnum.MONTHLY,
             current_period_start=utcnow(),
             usage_cycle_start=utcnow(),
             credit_balance=0,

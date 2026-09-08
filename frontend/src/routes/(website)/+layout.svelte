@@ -21,14 +21,9 @@
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
 	import CookieNotice from '$lib/components/website/CookieNotice.svelte';
 	import YandexMetrika from '$lib/components/website/YandexMetrika.svelte';
-	import { captureFirstTouch } from '$lib/utils/attribution';
 	import { transitionNavigation } from '$lib/utils/view-transition';
 
 	let { children } = $props();
-
-	$effect(() => {
-		captureFirstTouch(page.url);
-	});
 
 	const canonicalUrl = $derived(`${page.url.origin}${page.url.pathname}`);
 	const orgJsonLd = $derived({

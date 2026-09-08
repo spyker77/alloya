@@ -714,7 +714,7 @@ async def test_upload_avatar_success(test_client, auth_headers, create_assistant
     body = response.json()
     assert body["id"] == str(assistant.id)
     assert body["avatar_url"] is not None
-    assert body["avatar_url"].startswith("http"), body["avatar_url"]
+    assert body["avatar_url"].startswith("http")
     assert "Signature" in body["avatar_url"]  # presigned
 
 
@@ -771,7 +771,7 @@ async def test_upload_avatar_normalizes_to_webp(test_client, auth_headers, creat
     assert response.status_code == 200
     key = (await db_session.get(AssistantModel, assistant.id)).avatar_url
     assert key is not None
-    assert key.endswith(".webp"), f"Expected .webp key, got {key!r}"
+    assert key.endswith(".webp")
 
 
 async def test_upload_avatar_assistant_not_found(test_client, auth_headers):

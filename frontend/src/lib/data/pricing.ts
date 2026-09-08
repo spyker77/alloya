@@ -3,7 +3,6 @@ export type PricingTierKey = 'sprout' | 'tree' | 'oasis';
 export interface PricingTier {
 	key: PricingTierKey;
 	monthlyPrice: number;
-	yearlyPrice: number;
 	includedMinutes: number;
 	overageRate: number;
 	popular: boolean;
@@ -13,7 +12,6 @@ export const PRICING_TIERS: readonly PricingTier[] = [
 	{
 		key: 'sprout',
 		monthlyPrice: 9_900,
-		yearlyPrice: 99_000,
 		includedMinutes: 1_000,
 		overageRate: 12,
 		popular: false
@@ -21,7 +19,6 @@ export const PRICING_TIERS: readonly PricingTier[] = [
 	{
 		key: 'tree',
 		monthlyPrice: 29_900,
-		yearlyPrice: 298_800,
 		includedMinutes: 3_000,
 		overageRate: 11,
 		popular: true
@@ -29,12 +26,13 @@ export const PRICING_TIERS: readonly PricingTier[] = [
 	{
 		key: 'oasis',
 		monthlyPrice: 99_000,
-		yearlyPrice: 990_000,
 		includedMinutes: 10_000,
 		overageRate: 10,
 		popular: false
 	}
 ] as const;
+
+export const ENTRY_PRICE = PRICING_TIERS[0].monthlyPrice;
 
 export const ROI = {
 	WORKING_DAYS: 22,
@@ -58,17 +56,16 @@ export function computeMonthlyMinutes(callsPerDay: number, avgDuration: number):
 	return callsPerDay * avgDuration * ROI.WORKING_DAYS;
 }
 
-export function computeTierCost(tier: PricingTier, monthlyMinutes: number, isAnnual: boolean): number {
-	const base = isAnnual ? tier.yearlyPrice / 12 : tier.monthlyPrice;
+export function computeTierCost(tier: PricingTier, monthlyMinutes: number): number {
 	const overage = Math.max(0, monthlyMinutes - tier.includedMinutes) * tier.overageRate;
-	return base + overage;
+	return tier.monthlyPrice + overage;
 }
 
-export function findBestTier(monthlyMinutes: number, isAnnual: boolean): { index: number; cost: number } {
+export function findBestTier(monthlyMinutes: number): { index: number; cost: number } {
 	let bestIdx = 0;
 	let bestCost = Infinity;
 	for (let i = 0; i < PRICING_TIERS.length; i++) {
-		const cost = computeTierCost(PRICING_TIERS[i], monthlyMinutes, isAnnual);
+		const cost = computeTierCost(PRICING_TIERS[i], monthlyMinutes);
 		if (cost < bestCost) {
 			bestCost = cost;
 			bestIdx = i;

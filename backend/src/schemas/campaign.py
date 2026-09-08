@@ -146,10 +146,8 @@ class CampaignListResponse(BaseModel):
 class CampaignStatsResponse(BaseModel):
     total_contacts: int
     completed_calls: int
-    successful_calls: int
     failed_calls: int
     pending_calls: int
-    success_rate: float
     average_duration: float
     total_cost: int
     currency: CurrencyEnum

@@ -57,9 +57,6 @@ ATTR_CALLER = "sip.phoneNumber"
 ATTR_CALLED = "sip.trunkPhoneNumber"
 ATTR_CALL_ID = "sip.callID"
 
-DTMF_CODES = {**{str(d): d for d in range(10)}, "*": 10, "#": 11}
-DTMF_INTERTONE_GAP_S = 0.25
-
 TRACK_CALLER = "caller"
 TRACK_OPERATOR = "operator"
 
@@ -297,7 +294,6 @@ async def run_bridge(
         await ws.send(orjson.dumps(start_event(room_name)).decode())
         marks: asyncio.Queue[str] = asyncio.Queue()
         playout: asyncio.Queue[bytes | str] = asyncio.Queue()
-        outbound_dtmf: asyncio.Queue[str] = asyncio.Queue(maxsize=64)
         stream = rtc.AudioStream(track, sample_rate=SAMPLE_RATE, num_channels=1, frame_size_ms=FRAME_MS)
         await stack.enter_async_context(contextlib.aclosing(stream))
         suppressor = build_noise_suppressor()
@@ -351,14 +347,6 @@ async def run_bridge(
                         caller_vad.reset()
                     case "mark":
                         playout.put_nowait(mark_name(msg))
-                    case "send_dtmf":
-                        for digit in msg.get("digits", ""):
-                            if digit in DTMF_CODES:
-                                try:
-                                    outbound_dtmf.put_nowait(digit)
-                                except asyncio.QueueFull:
-                                    logger.warning(f"dropping excess outbound DTMF in '{room_name}'")
-                                    break
 
         captured_at = 0.0
 
@@ -401,12 +389,6 @@ async def run_bridge(
                 digit = await dtmf.get()
                 await ws.send(orjson.dumps({"event": "dtmf", "digit": digit}).decode())
 
-        async def publish_dtmf() -> None:
-            while True:
-                digit = await outbound_dtmf.get()
-                await room.local_participant.publish_dtmf(code=DTMF_CODES[digit], digit=digit)
-                await asyncio.sleep(DTMF_INTERTONE_GAP_S)
-
         workers = [
             asyncio.create_task(c)
             for c in (
@@ -417,7 +399,6 @@ async def run_bridge(
                 playout_watch(),
                 echo_marks(),
                 forward_dtmf(),
-                publish_dtmf(),
             )
         ]
         hangup = asyncio.create_task(conversation_over.wait())

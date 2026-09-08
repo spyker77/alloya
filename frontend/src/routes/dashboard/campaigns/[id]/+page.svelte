@@ -26,19 +26,7 @@
 	} from '$lib/api/generated';
 
 	import { toast } from 'svelte-sonner';
-	import {
-		Play,
-		Pause,
-		Square,
-		Copy,
-		RefreshCw,
-		Megaphone,
-		Phone,
-		Users,
-		CircleCheck,
-		ChartColumn,
-		CircleX
-	} from '@lucide/svelte';
+	import { Play, Pause, Square, Copy, RefreshCw, Megaphone, Phone, Users, CircleCheck, CircleX } from '@lucide/svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { CheckboxRow } from '$lib/components/ui/checkbox-row';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
@@ -58,7 +46,6 @@
 		compareNullableNumbers,
 		formatDate,
 		formatDuration,
-		formatNumber,
 		getErrorMessage,
 		toggleSort,
 		type SortDirection
@@ -489,18 +476,12 @@
 	{#if activeTab === 'config'}
 		{#if campaign}
 			<form onsubmit={handleSubmit} novalidate class="space-y-6">
-				<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-4">
+				<div class="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-3">
 					<StatCard title={m.campaigns_stats_totalcontacts()} icon={Users}>
 						{#snippet value()}{stats?.total_contacts ?? 0}{/snippet}
 					</StatCard>
 					<StatCard title={m.campaigns_stats_completed()} icon={CircleCheck}>
 						{#snippet value()}{stats?.completed_calls ?? 0}{/snippet}
-					</StatCard>
-					<StatCard title={m.campaigns_stats_successful()} icon={ChartColumn}>
-						{#snippet value()}{stats?.successful_calls ?? 0}{/snippet}
-						{#snippet subtitle()}<p class="text-muted-foreground text-xs">
-								{formatNumber(stats?.success_rate ?? 0, 1)}%
-							</p>{/snippet}
 					</StatCard>
 					<StatCard title={m.campaigns_stats_failed()} icon={CircleX}>
 						{#snippet value()}{stats?.failed_calls ?? 0}{/snippet}
@@ -709,7 +690,7 @@
 
 <ConfirmDialog
 	bind:open={showStopDialog}
-	title={m.campaigns_confirmcancel()}
+	title={m.campaigns_confirmcancel_title()}
 	description={m.campaigns_confirmcancel()}
 	loading={isActioning}
 	onConfirm={confirmStopCampaign}
@@ -743,7 +724,6 @@
 <ConfirmDialog
 	bind:open={showDeleteDialog}
 	title={m.campaigns_confirmdelete()}
-	description={m.campaigns_confirmdelete()}
 	loading={deleteAction.isLoading}
 	onConfirm={confirmDeleteCampaign}
 />

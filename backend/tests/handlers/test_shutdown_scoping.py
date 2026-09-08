@@ -91,5 +91,5 @@ async def test_termination_is_scoped_and_survives_a_leg_that_fails(
 
     count = await ShutdownManager(asyncio.Event(), _maker)._terminate_all_calls()
 
-    assert terminated == ["room-mine"], "a sibling pod's live call was terminated, or the drain aborted early"
+    assert terminated == ["room-mine"]
     assert count == 1

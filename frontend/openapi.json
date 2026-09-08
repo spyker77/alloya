@@ -6892,6 +6892,36 @@
         ]
       }
     },
+    "/api/billing/change-plan/cancel-scheduled": {
+      "post": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Cancel Scheduled Plan Change",
+        "description": "Отменяет запланированную на конец периода смену тарифа — подписка продлится на текущем тарифе.",
+        "operationId": "cancel_scheduled_plan_change",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionWithPlanResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/billing/change-plan/preview": {
       "post": {
         "tags": [
@@ -9587,14 +9617,6 @@
         ],
         "title": "BalanceRunwayResponse"
       },
-      "BillingIntervalEnum": {
-        "type": "string",
-        "enum": [
-          "monthly",
-          "yearly"
-        ],
-        "title": "BillingIntervalEnum"
-      },
       "BillingOverviewResponse": {
         "properties": {
           "subscription": {
@@ -9690,6 +9712,16 @@
             "type": "boolean",
             "title": "Can Resume"
           },
+          "scheduled_change": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScheduledPlanChangeResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "usage_cycle_end": {
             "anyOf": [
               {
@@ -9731,6 +9763,7 @@
           "can_subscribe",
           "can_cancel",
           "can_resume",
+          "scheduled_change",
           "usage_cycle_end",
           "card_provider",
           "wire_invoice_term_days",
@@ -9772,10 +9805,6 @@
             "type": "integer",
             "title": "Monthly Price"
           },
-          "yearly_price": {
-            "type": "integer",
-            "title": "Yearly Price"
-          },
           "currency": {
             "$ref": "#/components/schemas/CurrencyEnum"
           },
@@ -9800,7 +9829,6 @@
           "tier",
           "description",
           "monthly_price",
-          "yearly_price",
           "currency",
           "included_minutes",
           "price_per_extra_minute",
@@ -11338,10 +11366,6 @@
             "type": "integer",
             "title": "Completed Calls"
           },
-          "successful_calls": {
-            "type": "integer",
-            "title": "Successful Calls"
-          },
           "failed_calls": {
             "type": "integer",
             "title": "Failed Calls"
@@ -11349,10 +11373,6 @@
           "pending_calls": {
             "type": "integer",
             "title": "Pending Calls"
-          },
-          "success_rate": {
-            "type": "number",
-            "title": "Success Rate"
           },
           "average_duration": {
             "type": "number",
@@ -11370,10 +11390,8 @@
         "required": [
           "total_contacts",
           "completed_calls",
-          "successful_calls",
           "failed_calls",
           "pending_calls",
-          "success_rate",
           "average_duration",
           "total_cost",
           "currency"
@@ -11490,10 +11508,6 @@
             "type": "string",
             "format": "uuid",
             "title": "New Plan Id"
-          },
-          "billing_interval": {
-            "$ref": "#/components/schemas/BillingIntervalEnum",
-            "default": "monthly"
           }
         },
         "type": "object",
@@ -11517,6 +11531,16 @@
               }
             ]
           },
+          "scheduled_change": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScheduledPlanChangeResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "credit_applied": {
             "type": "integer",
             "title": "Credit Applied"
@@ -11534,6 +11558,7 @@
         "required": [
           "subscription",
           "invoice",
+          "scheduled_change",
           "credit_applied",
           "amount_charged",
           "message"
@@ -14934,6 +14959,18 @@
           "direction": {
             "$ref": "#/components/schemas/PlanChangeDirectionEnum"
           },
+          "applies_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applies At"
+          },
           "net_charge": {
             "type": "integer",
             "title": "Net Charge"
@@ -14950,10 +14987,6 @@
             "type": "integer",
             "title": "New Prorated Cost"
           },
-          "interval_changed": {
-            "type": "boolean",
-            "title": "Interval Changed"
-          },
           "requires_topup": {
             "type": "boolean",
             "title": "Requires Topup"
@@ -14969,11 +15002,11 @@
         "type": "object",
         "required": [
           "direction",
+          "applies_at",
           "net_charge",
           "net_credit",
           "credit_for_remaining",
           "new_prorated_cost",
-          "interval_changed",
           "requires_topup",
           "shortfall",
           "currency"
@@ -15484,10 +15517,6 @@
               }
             ],
             "title": "Plan Id"
-          },
-          "billing_interval": {
-            "$ref": "#/components/schemas/BillingIntervalEnum",
-            "default": "monthly"
           }
         },
         "type": "object",
@@ -15652,10 +15681,6 @@
             "type": "string",
             "format": "uuid",
             "title": "Plan Id"
-          },
-          "billing_interval": {
-            "$ref": "#/components/schemas/BillingIntervalEnum",
-            "default": "monthly"
           }
         },
         "type": "object",
@@ -15706,6 +15731,24 @@
           "recurring"
         ],
         "title": "ScheduleTypeEnum"
+      },
+      "ScheduledPlanChangeResponse": {
+        "properties": {
+          "plan": {
+            "$ref": "#/components/schemas/BillingPlanResponse"
+          },
+          "applies_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Applies At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "plan",
+          "applies_at"
+        ],
+        "title": "ScheduledPlanChangeResponse"
       },
       "SentimentBreakdown": {
         "properties": {
@@ -15830,10 +15873,6 @@
           "payment_provider": {
             "$ref": "#/components/schemas/PaymentProviderEnum"
           },
-          "billing_interval": {
-            "$ref": "#/components/schemas/BillingIntervalEnum",
-            "default": "monthly"
-          },
           "success_url": {
             "type": "string",
             "maxLength": 2048,
@@ -15877,9 +15916,6 @@
           "billing_anchor_day": {
             "type": "integer",
             "title": "Billing Anchor Day"
-          },
-          "billing_interval": {
-            "$ref": "#/components/schemas/BillingIntervalEnum"
           },
           "current_period_start": {
             "type": "string",
@@ -15956,7 +15992,6 @@
           "status",
           "payment_provider",
           "billing_anchor_day",
-          "billing_interval",
           "current_period_start",
           "current_period_end",
           "cancel_at_period_end",
@@ -16003,9 +16038,6 @@
           "billing_anchor_day": {
             "type": "integer",
             "title": "Billing Anchor Day"
-          },
-          "billing_interval": {
-            "$ref": "#/components/schemas/BillingIntervalEnum"
           },
           "current_period_start": {
             "type": "string",
@@ -16085,7 +16117,6 @@
           "status",
           "payment_provider",
           "billing_anchor_day",
-          "billing_interval",
           "current_period_start",
           "current_period_end",
           "cancel_at_period_end",
@@ -17286,13 +17317,14 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 1024
+                "maxLength": 253
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Referrer"
+            "title": "Referrer",
+            "description": "Хост источника перехода, без пути и параметров"
           },
           "landing_page": {
             "anyOf": [
@@ -17304,7 +17336,8 @@
                 "type": "null"
               }
             ],
-            "title": "Landing Page"
+            "title": "Landing Page",
+            "description": "Путь страницы входа, без параметров"
           },
           "captured_at": {
             "anyOf": [
@@ -17402,6 +17435,19 @@
             ],
             "title": "Last Utm Term"
           },
+          "last_referrer": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 253
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Referrer",
+            "description": "Хост последнего непрямого перехода"
+          },
           "last_landing_page": {
             "anyOf": [
               {
@@ -17412,7 +17458,8 @@
                 "type": "null"
               }
             ],
-            "title": "Last Landing Page"
+            "title": "Last Landing Page",
+            "description": "Путь страницы последнего непрямого входа, без параметров"
           },
           "last_captured_at": {
             "anyOf": [
@@ -17425,6 +17472,32 @@
               }
             ],
             "title": "Last Captured At"
+          },
+          "last_paid_yclid": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Paid Yclid",
+            "description": "Последний рекламный клик Яндекса, независимо от последнего перехода"
+          },
+          "last_paid_gclid": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Paid Gclid",
+            "description": "Последний рекламный клик Google, независимо от последнего перехода"
           }
         },
         "type": "object",

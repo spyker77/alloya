@@ -1,6 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockUser } from '../../setup';
 import { SessionExpiredError } from '$lib/api/client';
+import { captureFirstTouch, getRegistrationAttribution } from '$lib/utils/attribution';
 
 const {
 	mockGetToken,
@@ -59,6 +60,8 @@ describe('auth store', () => {
 	let auth: Awaited<typeof import('$lib/stores/auth.svelte')>['auth'];
 
 	beforeEach(async () => {
+		localStorage.clear();
+		document.cookie = '_ym_uid=; expires=Thu, 01 Jan 1970 00:00:00 GMT';
 		vi.resetModules();
 		mockGetToken.mockReturnValue(null);
 		mockGetActiveWorkspaceId.mockReturnValue(workspaceId);
@@ -246,6 +249,40 @@ describe('auth store', () => {
 	});
 
 	describe('register', () => {
+		it.each([true, false])(
+			'hands off attribution and clears it only after successful registration: %s',
+			async (succeeds) => {
+				vi.spyOn(document, 'referrer', 'get').mockReturnValue('https://yandex.ru/search?text=private');
+				captureFirstTouch(new URL('https://alloya.ru/platform'));
+				vi.spyOn(document, 'referrer', 'get').mockReturnValue('https://chatgpt.com/c/private');
+				captureFirstTouch(new URL('https://alloya.ru/pricing?utm_source=chatgpt'));
+				document.cookie = '_ym_uid=42';
+				const attribution = getRegistrationAttribution();
+				if (!succeeds) mockRegister.mockRejectedValueOnce(new Error('registration failed'));
+				const registration = auth.register({
+					email: 'test@example.com',
+					password: 'password123',
+					pdConsent: true,
+					marketingConsent: false,
+					faxNumber: '',
+					renderedAtMs: undefined
+				});
+				if (succeeds) await registration;
+				else await expect(registration).rejects.toThrow('registration failed');
+				expect(mockRegister).toHaveBeenCalledWith(
+					expect.objectContaining({ body: expect.objectContaining({ attribution }) })
+				);
+				expect(attribution).toMatchObject({
+					referrer: 'yandex.ru',
+					landing_page: '/platform',
+					last_referrer: 'chatgpt.com',
+					last_landing_page: '/pricing',
+					ym_client_id: '42'
+				});
+				expect(localStorage.getItem('alloya_attribution') === null).toBe(succeeds);
+			}
+		);
+
 		it('sets authenticated state on successful registration', async () => {
 			await auth.register({
 				email: 'test@example.com',

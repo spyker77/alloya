@@ -104,6 +104,10 @@ class SubscriptionNotCancelling(PaymentRequestError):
     detail = "Подписка не запланирована к отмене"
 
 
+class NoScheduledPlanChange(PaymentRequestError):
+    detail = "Смена тарифа не запланирована"
+
+
 class PaidPeriodEnded(PaymentRequestError):
     detail = "Оплаченный период уже закончился — оформите подписку заново"
 

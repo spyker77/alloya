@@ -32,4 +32,4 @@ BOOKING = {"phone": "+79623332211", "datetime": "2026-05-01T11:00:00"}
     ],
 )
 def test_the_gate_accepts_exactly_the_confirmation_shapes_the_product_wants(shape, spoken, expected):
-    assert missing_readbacks(BOOKING, spoken) == expected, shape
+    assert missing_readbacks(BOOKING, spoken) == expected

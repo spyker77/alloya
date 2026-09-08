@@ -24,18 +24,13 @@
 		disabled?: boolean;
 	}
 
-	let { voice = $bindable(), amplua = $bindable(), greeting = '', disabled = false }: Props = $props();
+	let { voice = $bindable(), amplua = $bindable(), greeting = $bindable(''), disabled = false }: Props = $props();
 
 	const preview = new VoicePreview();
 	onDestroy(() => preview.destroy());
 
 	const PREVIEW_MAX = 250;
-	let phrase = $state('');
-	let phraseTouched = $state(false);
-	$effect(() => {
-		if (!phraseTouched) phrase = greeting.trim().slice(0, PREVIEW_MAX);
-	});
-	const previewText = $derived(phrase.trim() || undefined);
+	const previewText = $derived(greeting.trim().slice(0, PREVIEW_MAX) || undefined);
 
 	const groups = [
 		{ label: m.assistants_voicestudio_feminine(), voices: FEMININE_VOICES },
@@ -94,9 +89,7 @@
 			<div class="group relative">
 				<Textarea
 					id="voice-phrase"
-					bind:value={phrase}
-					oninput={() => (phraseTouched = true)}
-					maxlength={PREVIEW_MAX}
+					bind:value={greeting}
 					rows={1}
 					autoResize
 					placeholder={m.assistants_voicestudio_phraseplaceholder()}

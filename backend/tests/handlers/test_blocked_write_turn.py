@@ -54,7 +54,7 @@ def _sent_frames(ws) -> list[dict]:
 
 def _follow_up_turn(ws) -> dict:
     responses = [f for f in _sent_frames(ws) if f.get("type") == "response.create"]
-    assert len(responses) == 1, f"expected exactly one follow-up turn, got {responses}"
+    assert len(responses) == 1
     return responses[0]
 
 
@@ -67,10 +67,7 @@ async def test_a_blocked_write_constrains_the_follow_up_turn_on_the_browser_leg(
     await handler._handle_tool_call({"name": RESCHEDULE, "call_id": "c1", "arguments": "{}"})
 
     turn = _follow_up_turn(handler.provider_ws)
-    assert turn["response"]["tool_choice"] == "none", (
-        f"the turn after a refused write was unconstrained — the assistant is free to announce a reschedule "
-        f"that never happened. frame: {turn}"
-    )
+    assert turn["response"]["tool_choice"] == "none"
     assert turn["response"]["instructions"] == BLOCKED_ACTION_INSTRUCTIONS
 
 
@@ -83,10 +80,7 @@ async def test_a_blocked_write_constrains_the_follow_up_turn_on_the_telephony_le
     await executor.handle_tool_call({"name": BOOK, "call_id": "c1", "arguments": "{}"})
 
     turn = _follow_up_turn(executor.handler.provider_ws)
-    assert turn["response"]["tool_choice"] == "none", (
-        f"dual-handler parity broken: the browser leg constrains the turn after a refused write and telephony "
-        f"does not. frame: {turn}"
-    )
+    assert turn["response"]["tool_choice"] == "none"
     assert turn["response"]["instructions"] == BLOCKED_ACTION_INSTRUCTIONS
 
 
@@ -112,10 +106,7 @@ async def test_a_successful_tool_result_drives_an_unconstrained_follow_up_turn()
     await handler._handle_tool_call({"name": SEARCH, "call_id": "c1", "arguments": "{}"})
 
     turn = _follow_up_turn(handler.provider_ws)
-    assert turn == {"type": "response.create"}, (
-        f"a plain lookup result came back with a constrained turn — the model cannot chain the write that "
-        f"follows it. frame: {turn}"
-    )
+    assert turn == {"type": "response.create"}
 
 
 async def test_a_read_back_nudge_is_not_treated_as_a_blocked_write():
@@ -150,14 +141,11 @@ async def test_the_playground_never_offers_a_tool_it_will_always_refuse(assistan
 
     spec = integration_registry.get(IntegrationProviderEnum.YCLIENTS)
     destructive = {tool.name for tool in spec.tools if tool.destructive}
-    assert destructive, "yclients must declare destructive tools for this test to mean anything"
+    assert destructive
     assert RESCHEDULE in destructive
 
     if test_mode:
-        assert not (destructive & offered), (
-            f"the playground offers destructive tools it refuses every time — the model calls one, is declined, "
-            f"and tells the caller it worked. offered: {sorted(destructive & offered)}"
-        )
-        assert BOOK in offered, "withholding must be scoped to destructive tools, not to every write"
+        assert not (destructive & offered)
+        assert BOOK in offered
     else:
-        assert destructive <= offered, "a real call must still be able to reschedule and cancel"
+        assert destructive <= offered

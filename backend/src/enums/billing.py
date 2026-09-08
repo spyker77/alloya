@@ -1,11 +1,5 @@
 from enum import StrEnum
 
-
-class BillingIntervalEnum(StrEnum):
-    MONTHLY = "monthly"
-    YEARLY = "yearly"
-
-
 TRIAL_PLAN_SLUG = "trial"
 
 

@@ -14,7 +14,6 @@ from src.ai.models import (
     price_usage,
 )
 from src.config import CONFIG
-from src.enums.billing import BillingIntervalEnum
 from src.enums.common import CurrencyEnum
 from src.services.exolve_pricing import EXOLVE_MARKING_RUB_PER_ATTEMPT, exolve_call_cost_rub
 from src.services.plan_catalog import PLAN_CATALOG, PlanSpec
@@ -197,8 +196,6 @@ class Assumptions:
 
     partner_bonus_pct: float
 
-    billing_interval: BillingIntervalEnum
-
     rub_to_currency: float
 
     number_cost_rub_monthly: float
@@ -229,7 +226,6 @@ def central_assumptions() -> Assumptions:
         kb_compensations_per_caller_turn=0.33,
         partner_pct=0.0,
         partner_bonus_pct=0.0,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         rub_to_currency=1.0,
         number_cost_rub_monthly=210.0,
         number_revenue_monthly=210.0,
@@ -478,7 +474,6 @@ class PlanMonth:
     variable: float | None
     known_variable: float
     fixed: float
-    deferred_subscription_revenue: float
 
     def contribution(self) -> float | None:
         if self.variable is None:
@@ -521,15 +516,13 @@ def compute_plan_month(
         raise ValueError("Invalid commercial percentages")
     cost = compute_call_cost(shape, assume)
     calls = minutes / (shape.duration_seconds / 60)
-    annual = assume.billing_interval is BillingIntervalEnum.YEARLY
-    subscription = plan.yearly_price / 1200 if annual else plan.monthly_price / 100
-    subscription_cash = plan.yearly_price / 100 if annual and month_index == 0 else 0 if annual else subscription
+    subscription = plan.monthly_price / 100
+    subscription_cash = subscription
     overage = max(0, minutes - plan.included_minutes) * plan.price_per_extra_minute / 100
     receipts = overage + assume.number_revenue_monthly
     rate_now = (assume.partner_pct + (assume.partner_bonus_pct if month_index < 3 else 0)) / 100
-    prepaid_rate = (assume.partner_pct + assume.partner_bonus_pct) / 100
-    subscription_partner = subscription * (prepaid_rate if annual else rate_now)
-    partner_cash = subscription_cash * (prepaid_rate if annual else rate_now) + receipts * rate_now
+    subscription_partner = subscription * rate_now
+    partner_cash = subscription_cash * rate_now + receipts * rate_now
     known_variable = calls * cost.known_subtotal() * assume.rub_to_currency
     known_variable += assume.number_cost_rub_monthly * assume.rub_to_currency
     return PlanMonth(
@@ -546,7 +539,6 @@ def compute_plan_month(
         variable=known_variable if cost.total() is not None else None,
         known_variable=known_variable,
         fixed=fixed_monthly_rub(assume, customers) * assume.rub_to_currency,
-        deferred_subscription_revenue=subscription * (11 - month_index) if annual else 0,
     )
 
 
@@ -636,7 +628,7 @@ def print_plan_table(
     plans: tuple[PlanSpec, ...], shape: CallShape, assume: Assumptions, absorption: float, customers: int
 ) -> None:
     print(
-        f"\n=== {assume.billing_interval.value}, utilization {absorption:g}%, "
+        f"\n=== utilization {absorption:g}%, "
         f"partner {assume.partner_pct:g}% + initial {assume.partner_bonus_pct:g}pp, {customers} customers ==="
     )
     for plan in plans:
@@ -650,18 +642,14 @@ def print_plan_table(
         )
         if month.variable is None:
             print(f"    Known variable subtotal {money(month.known_variable, plan.currency)}; full margin suppressed")
-        print(
-            f"    Unrecognized prepaid service after month 1: {money(month.deferred_subscription_revenue, plan.currency)}"
-        )
 
 
 def print_sensitivity(plans: tuple[PlanSpec, ...], shape: CallShape, assume: Assumptions, customers: int) -> None:
-    print("\n=== Utilization / annual / partner sensitivity ===")
-    for interval in BillingIntervalEnum:
-        for share in (0, 10, 20, 30):
-            scenario = replace(assume, billing_interval=interval, partner_pct=share)
-            for absorption in (25, 50, 100, 130):
-                print_plan_table(plans, shape, scenario, absorption, customers)
+    print("\n=== Utilization / partner sensitivity ===")
+    for share in (0, 10, 20, 30):
+        scenario = replace(assume, partner_pct=share)
+        for absorption in (25, 50, 100, 130):
+            print_plan_table(plans, shape, scenario, absorption, customers)
     print("\n=== Answer-rate sensitivity, 1,000 original outbound attempts ===")
     outbound = replace(shape, outbound_mobile=True)
     for answer_rate in (0, 0.1, 0.25, 0.5, 1.0):
@@ -693,40 +681,6 @@ def print_sensitivity(plans: tuple[PlanSpec, ...], shape: CallShape, assume: Ass
             print(f"  {plan.name} customers={count}: {money(month.contribution(), plan.currency)}")
 
 
-def print_annual(
-    plans: tuple[PlanSpec, ...],
-    shape: CallShape,
-    assume: Assumptions,
-    customers: int,
-    absorption: float,
-) -> None:
-    print("\n=== Annual first-year cash versus recognized service ===")
-    annual = replace(assume, billing_interval=BillingIntervalEnum.YEARLY)
-    for plan in plans:
-        months = [
-            compute_plan_month(plan, shape, annual, plan.included_minutes * absorption / 100, customers, i)
-            for i in range(12)
-        ]
-        first, last = months[0], months[-1]
-        year_contribution = (
-            sum(month.contribution() for month in months)
-            if all(month.contribution() is not None for month in months)
-            else None
-        )
-        year_cash = (
-            sum(month.cash_after_costs() for month in months)
-            if all(month.cash_after_costs() is not None for month in months)
-            else None
-        )
-        print(
-            f"  {plan.name}: month-1 cash after costs {money(first.cash_after_costs(), plan.currency)}, "
-            f"month-1 recognized contribution {money(first.contribution(), plan.currency)}, "
-            f"12-month contribution {money(year_contribution, plan.currency)}, "
-            f"12-month cash after costs {money(year_cash, plan.currency)}, "
-            f"remaining deferred revenue {money(last.deferred_subscription_revenue, plan.currency)}"
-        )
-
-
 def print_breakpoints(plans: tuple[PlanSpec, ...], shape: CallShape, assume: Assumptions, customers: int) -> None:
     print("\n=== Usage breakpoints under the selected first-month scenario ===")
     for plan in plans:
@@ -751,16 +705,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--partner-bonus-pct", type=float, default=0)
     parser.add_argument("--payment-fee-pct", type=float)
     parser.add_argument(
-        "--interval", type=BillingIntervalEnum, choices=list(BillingIntervalEnum), default=BillingIntervalEnum.MONTHLY
-    )
-    parser.add_argument(
         "--currency",
         type=CurrencyEnum,
         choices=(CurrencyEnum.RUB, CurrencyEnum.BYN, CurrencyEnum.KZT),
         default=CurrencyEnum.RUB,
     )
     parser.add_argument("--rub-to-currency", type=float)
-    parser.add_argument("--regional-plan", nargs=4, type=float, metavar=("MONTHLY", "YEARLY", "MINUTES", "OVERAGE"))
+    parser.add_argument("--regional-plan", nargs=3, type=float, metavar=("MONTHLY", "MINUTES", "OVERAGE"))
     parser.add_argument("--number-cost-rub", type=float)
     parser.add_argument("--number-revenue", type=float)
     parser.add_argument("--rates-only", action="store_true")
@@ -814,7 +765,7 @@ def main(argv: list[str] | None) -> int:
         parser.error("Positive explicit conversion required; RUB conversion must equal one")
     plans = active_plans()
     if args.regional_plan is not None:
-        monthly, yearly, minutes, overage = args.regional_plan
+        monthly, minutes, overage = args.regional_plan
         if any(not math.isfinite(value) or value < 0 for value in args.regional_plan) or minutes != int(minutes):
             parser.error("Regional tariff amounts must be finite/nonnegative and minutes integral")
         plans = (
@@ -823,7 +774,6 @@ def main(argv: list[str] | None) -> int:
                 name="Explicit scenario",
                 currency=args.currency,
                 monthly_price=round(monthly * 100),
-                yearly_price=round(yearly * 100),
                 included_minutes=int(minutes),
                 price_per_extra_minute=round(overage * 100),
             ),
@@ -842,7 +792,6 @@ def main(argv: list[str] | None) -> int:
         acquiring_fee_pct=args.payment_fee_pct if args.payment_fee_pct is not None else baseline.acquiring_fee_pct,
         partner_pct=args.partner_pct,
         partner_bonus_pct=args.partner_bonus_pct,
-        billing_interval=args.interval,
         rub_to_currency=fx,
         number_cost_rub_monthly=args.number_cost_rub
         if args.number_cost_rub is not None
@@ -858,14 +807,13 @@ def main(argv: list[str] | None) -> int:
     print_calls(assume)
     shape = replace(CALL_SHAPES[args.shape], outbound_mobile=not args.inbound)
     print_plan_table(plans, shape, assume, args.absorption, args.customers)
-    print_annual(plans, shape, assume, args.customers, args.absorption)
     print_breakpoints(plans, shape, assume, args.customers)
     if args.sensitivity:
         print_sensitivity(plans, shape, assume, args.customers)
     print(
         "\nDecision limits: these are contribution scenarios, NOT net profit, accounting statements or proof of product-market fit. "
         "Refund timing, fiscalization, taxes, pooled number inventory, setup, support, CAC and optional carrier services "
-        "need actual cohort inputs. Partner terms are cash-based; this model allocates an annual acquisition/partner cost "
+        "need actual cohort inputs. Partner terms are cash-based; this model allocates the acquisition/partner cost "
         "across 12 service months for comparison, not for statutory accounting. Wallet topups are assumed to cover usage "
         "and rental in the same month, without carryover or payout lag. The initial bonus is approximated as 3 months; "
         "actual 90-day dates/refunds are owned by the billing services. Validate carrier and Yandex invoices, a fee/receipt "

@@ -6,7 +6,6 @@ from sqlalchemy import func, select, update
 
 from src.enums.billing import (
     BalanceReasonEnum,
-    BillingIntervalEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
@@ -270,7 +269,6 @@ async def test_invoice_aggregate_and_its_physical_receipt_converge_in_both_order
         payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
         provider_transaction_id="aggregate-order",
         plan_id=test_billing_plan.id if funds_service else None,
-        billing_interval=BillingIntervalEnum.MONTHLY if funds_service else None,
     )
     physical = bank_receipt(payment, "aggregate-physical", amount, CurrencyEnum.RUB)
     aggregate = replace(physical, amount=0, metadata={})

@@ -9,18 +9,12 @@
 	import SectionHeading from './SectionHeading.svelte';
 	import { countUp } from '$lib/utils/count-up.svelte';
 
-	interface Props {
-		isAnnual: boolean;
-	}
-
-	let { isAnnual }: Props = $props();
-
 	let callsPerDay = $state(SLIDER.CALLS_DEFAULT);
 	let avgDuration = $state(SLIDER.DURATION_DEFAULT);
 
 	const locale = $derived(getLocale());
 	const monthlyMinutes = $derived(computeMonthlyMinutes(callsPerDay, avgDuration));
-	const best = $derived(findBestTier(monthlyMinutes, isAnnual));
+	const best = $derived(findBestTier(monthlyMinutes));
 	const employeeCost = $derived(computeEmployeeCost(callsPerDay, avgDuration));
 	const savings = $derived(employeeCost - best.cost);
 	const savingsPercent = $derived(employeeCost > 0 ? Math.round((savings / employeeCost) * 100) : 0);

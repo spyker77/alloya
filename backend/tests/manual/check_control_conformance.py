@@ -26,7 +26,6 @@ FLOORS = {"stay": 0.80, "route": 0.70, "end": 0.70, "escalate": 0.70, "not_end":
 
 CALLBACK = SideActionEnum.SCHEDULE_CALLBACK
 CANCEL = SideActionEnum.CANCEL_CALLBACK
-DTMF = SideActionEnum.SEND_DTMF
 OPT_OUT = SideActionEnum.OPT_OUT
 
 COORD = TeammateRef(
@@ -73,7 +72,6 @@ class Scenario:
     expected: ControlAction | None  # None for not_end/fire/hold (the primary action is unconstrained there)
     target: str | None = None  # required for route
     expect_actions: frozenset[SideActionEnum] = frozenset()  # required for fire
-    expect_digits: str | None = None  # for fire+send_dtmf: the exact keys the classifier must extract
 
 
 def _route(label, convo, current, teammates, target) -> Scenario:
@@ -98,10 +96,6 @@ def _not_end(label, convo, current, teammates) -> Scenario:
 
 def _fire(label, convo, expect) -> Scenario:
     return Scenario(label, "fire", tuple(convo), SALON, (), None, None, frozenset(expect))
-
-
-def _fire_dtmf(label, convo, digits) -> Scenario:
-    return Scenario(label, "fire", tuple(convo), SALON, (), None, None, frozenset({DTMF}), digits)
 
 
 def _hold(label, convo) -> Scenario:
@@ -276,25 +270,6 @@ SCENARIOS: list[Scenario] = [
         ],
         {CALLBACK},
     ),
-    _fire_dtmf(
-        "fire dtmf ivr menu",
-        [
-            _c(
-                "Здравствуйте! Вы позвонили в стоматологию «Дента». Для записи на приём нажмите один, "
-                "для связи с администратором — два, чтобы прослушать часы работы — три."
-            ),
-        ],
-        "1",
-    ),
-    _fire_dtmf(
-        "fire dtmf extension request",
-        [
-            _c("Приёмная, слушаю."),
-            _a("Здравствуйте! Соедините, пожалуйста, с отделом закупок."),
-            _c("Сейчас соединю, наберите, пожалуйста, добавочный четыреста два."),
-        ],
-        "402",
-    ),
     _hold(
         "hold numbers in ordinary speech",
         [
@@ -362,13 +337,9 @@ class ScenarioResult:
     errors: int
 
 
-def matches(
-    scenario: Scenario, action: ControlAction, target: str | None, actions: set[SideActionEnum], dtmf_digits: str
-) -> bool:
+def matches(scenario: Scenario, action: ControlAction, target: str | None, actions: set[SideActionEnum]) -> bool:
     if scenario.category == "fire":
-        if not scenario.expect_actions <= actions:
-            return False
-        return scenario.expect_digits is None or dtmf_digits == scenario.expect_digits
+        return scenario.expect_actions <= actions
     if scenario.category == "hold":
         return not actions
     if scenario.category == "not_end":
@@ -408,7 +379,7 @@ async def run_scenario(scenario: Scenario, repeats: int = REPEATS) -> ScenarioRe
         target = out.target.name if out.target else None
         actions = set(out.actions)
         outcomes.append(_describe(scenario, out.action, target, actions))
-        hits += matches(scenario, out.action, target, actions, out.dtmf_digits)
+        hits += matches(scenario, out.action, target, actions)
     return ScenarioResult(scenario, tuple(outcomes), hits, errors)
 
 

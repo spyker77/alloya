@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 MAX_UPLOAD_ATTEMPTS = 5
 
 CLIENT_ID_KEY = "ym_client_id"
-YCLID_KEYS = ("yclid", "last_yclid")
+YCLID_KEYS = ("yclid", "last_paid_yclid", "last_yclid")
 
 CLIENT_ID_HEADER = "ClientID,Target,DateTime,Price,Currency"
 YCLID_HEADER = "Yclid,Target,DateTime,Price,Currency"
@@ -56,7 +56,7 @@ async def emit_attributed_conversion(
     currency: str | None = None,
 ) -> bool:
     workspace = await db.get(Workspace, workspace_id)
-    if workspace is None or not workspace.attribution:
+    if workspace is None or _match_key(workspace.attribution) is None:
         return False
     if price_minor is not None and currency is None:
         currency = workspace.billing_currency.value

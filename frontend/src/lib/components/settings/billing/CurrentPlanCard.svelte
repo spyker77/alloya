@@ -1,6 +1,11 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-dashboard';
-	import type { SubscriptionWithPlanResponse, BillingPlanResponse, TrialSummaryResponse } from '$lib/api/generated';
+	import type {
+		SubscriptionWithPlanResponse,
+		BillingPlanResponse,
+		ScheduledPlanChangeResponse,
+		TrialSummaryResponse
+	} from '$lib/api/generated';
 	import type { Runway } from '$lib/utils';
 	import { Badge } from '$lib/components/ui/badge';
 	import { StatusBadge } from '$lib/components/ui/status-badge';
@@ -24,15 +29,18 @@
 		canSubscribe: boolean;
 		canCancel: boolean;
 		canResume: boolean;
+		scheduledChange: ScheduledPlanChangeResponse | null;
 		usageCycleEnd: string | null;
 		isLoading: boolean;
 		isResuming: boolean;
+		isCancellingScheduled: boolean;
 		renewalPriceMinor: number;
 		renewalCreditMinor: number;
 		autopayEnabled: boolean;
 		wireInvoiceTermDays: number;
 		onCancelClick: () => void;
 		onResumeClick: () => void;
+		onCancelScheduledClick: () => void;
 		onChangePlanClick: () => void;
 	}
 
@@ -45,15 +53,18 @@
 		canSubscribe,
 		canCancel,
 		canResume,
+		scheduledChange,
 		usageCycleEnd,
 		isLoading,
 		isResuming,
+		isCancellingScheduled,
 		renewalPriceMinor,
 		renewalCreditMinor,
 		autopayEnabled,
 		wireInvoiceTermDays,
 		onCancelClick,
 		onResumeClick,
+		onCancelScheduledClick,
 		onChangePlanClick
 	}: Props = $props();
 
@@ -71,10 +82,14 @@
 			: null
 	);
 	let planRunway = $derived(runway?.kind === 'plan' ? runway : null);
+	let scheduledPlanName = $derived(
+		scheduledChange
+			? (pricingTierMessages(scheduledChange.plan.tier as PricingTierKey)?.name() ?? scheduledChange.plan.name)
+			: ''
+	);
 	let renewalSplit = $derived.by(() => {
 		if (!renewsOn || !plan || renewalPriceMinor <= 0) return null;
-		if (renewalCreditMinor >= renewalPriceMinor)
-			return m.billing_renewal_from_balance({ amount: formatPriceMinor(renewalPriceMinor, plan.currency) });
+		if (renewalCreditMinor >= renewalPriceMinor) return m.billing_renewal_from_balance();
 		if (paysByWire(subscription?.payment_provider))
 			return m.billing_renewal_by_invoice({ date: formatDateShort(renewsOn, true), days: wireInvoiceTermDays });
 		if (!autopayEnabled)
@@ -82,8 +97,7 @@
 				amount: formatPriceMinor(renewalPriceMinor - renewalCreditMinor, plan.currency),
 				date: formatDateShort(renewsOn, true)
 			});
-		if (renewalCreditMinor <= 0)
-			return m.billing_renewal_from_card({ amount: formatPriceMinor(renewalPriceMinor, plan.currency) });
+		if (renewalCreditMinor <= 0) return m.billing_renewal_from_card();
 		return m.billing_renewal_split({
 			balance: formatPriceMinor(renewalCreditMinor, plan.currency),
 			card: formatPriceMinor(renewalPriceMinor - renewalCreditMinor, plan.currency)
@@ -122,7 +136,6 @@
 			<div class="space-y-6" data-testid="billing-trial-panel">
 				<div class="flex flex-wrap items-center gap-3">
 					<h3 class="text-xl font-bold">{m.settings_trial_plan_name()}</h3>
-					<StatusBadge kind="subscription" status={SubscriptionStatus.TRIALING} />
 				</div>
 
 				<div class="grid gap-3 @xl:grid-cols-2">
@@ -151,16 +164,33 @@
 						{/if}
 					</div>
 					<p class="text-muted-foreground text-sm">
-						{planPriceLabel(plan, subscription.billing_interval)}{#if renewsOn}
+						{planPriceLabel(plan)}{#if renewsOn && !scheduledChange}
 							&nbsp;· <span class="whitespace-nowrap"
 								>{m.settings_renews_on({ date: formatDateShort(renewsOn, true) })}</span
 							>
-						{:else if subscription.current_period_end}
+						{:else if !renewsOn && subscription.current_period_end}
 							&nbsp;· <span class="whitespace-nowrap"
 								>{m.settings_period_ends_on({ date: formatDateShort(subscription.current_period_end, true) })}</span
 							>
 						{/if}
 					</p>
+					{#if scheduledChange}
+						<p class="text-muted-foreground mt-0.5 text-xs" data-testid="scheduled-plan-change-note">
+							{m.settings_changeplan_scheduled_note({
+								plan: scheduledPlanName,
+								price: planPriceLabel(scheduledChange.plan),
+								date: formatDateShort(scheduledChange.applies_at, true)
+							})}
+							<button
+								type="button"
+								class="text-muted-foreground hover:text-foreground focus-visible:ring-ring ml-1 rounded-sm underline underline-offset-4 focus:outline-none focus-visible:ring-2 disabled:opacity-60"
+								disabled={isCancellingScheduled}
+								onclick={onCancelScheduledClick}
+							>
+								{m.settings_changeplan_scheduled_cancel()}
+							</button>
+						</p>
+					{/if}
 					{#if renewalSplit}
 						<p
 							class="mt-0.5 text-xs {!autopayEnabled &&

@@ -822,7 +822,7 @@ def _print_suite_rates(title: str, summary: list[tuple[str, int, int, float]]) -
 def _selftest() -> int:
     a = [(k * 0.04, "audio") for k in range(0, 26)]  # assistant audio, 40ms frames, [0.0, 1.04]
     c = [(0.5 + k * 0.04, "caller_audio") for k in range(0, 26)]  # caller audio [0.5, 1.54] → overlap ~0.54
-    assert abs(score_emission_overlap(a, c) - 0.54) < 0.05, score_emission_overlap(a, c)
+    assert abs(score_emission_overlap(a, c) - 0.54) < 0.05
     assert score_emission_overlap(a, [(2.0 + k * 0.04, "caller_audio") for k in range(0, 10)]) == 0.0
     assert _score_beat("response_latency_ms", [(3.0, "audio")], {"a0.speech_end": 2.0}) == 1000
     early_marks = {"a0.speech_start": 1.0, "a0.speech_end": 2.0}
@@ -851,7 +851,7 @@ def _selftest() -> int:
             "output_token_details": {"audio_tokens": 2000},
         }
     )
-    assert abs(_caller_usd(usage) - (1000 * 32 + 100 * 4 + 2000 * 64) / 1e6) < 1e-6, _caller_usd(usage)
+    assert abs(_caller_usd(usage) - (1000 * 32 + 100 * 4 + 2000 * 64) / 1e6) < 1e-6
 
     if not shutil.which("ffmpeg"):
         print("selftest OK (overlap scorer, beat scorers, caller cost tally; telephony SKIPPED — no ffmpeg)")
@@ -864,9 +864,9 @@ def _selftest() -> int:
     keep = _telephony_degrade(_s16(0.5 * np.sin(2 * np.pi * 400 * t)), None)  # in the phone band → survives
     drop = _telephony_degrade(_s16(0.5 * np.sin(2 * np.pi * 6000 * t)), None)  # above the 8k Nyquist → gone
     noisy = _telephony_degrade(_s16(np.zeros(PCM_RATE, dtype=np.float32)), 10.0)
-    assert abs(len(keep) - PCM_RATE * 2) < PCM_RATE // 10, len(keep)  # duration preserved through the resamples
-    assert _rms(keep) > 0.3 and _rms(drop) < 0.05, (_rms(keep), _rms(drop))
-    assert _rms(noisy) == 0.0, _rms(noisy)  # SNR is signal-relative: silence in, silence out
+    assert abs(len(keep) - PCM_RATE * 2) < PCM_RATE // 10
+    assert _rms(keep) > 0.3 and _rms(drop) < 0.05
+    assert _rms(noisy) == 0.0
     print("selftest OK (overlap scorer, beat scorers, caller cost tally, telephony band-limit)")
     return 0
 

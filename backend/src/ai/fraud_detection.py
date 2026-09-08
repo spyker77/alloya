@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pydantic_ai.usage import RunUsage
 
 from src.ai.agents.fraud_agent import FraudResult, fraud_agent
+from src.ai.grounding import said_in_one_turn
 from src.enums.fraud import FraudRiskLevelEnum
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
@@ -32,6 +33,14 @@ def _conversation(messages: list[MessageInput]) -> list[MessageInput]:
     return [m for m in messages if m.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)]
 
 
+def grounded_quote(quote: str, conversation: list[MessageInput]) -> str:
+    spoken = [m.content for m in conversation if m.speaker is SpeakerEnum.ASSISTANT]
+    if said_in_one_turn(quote, spoken):
+        return quote
+    logger.warning(f"Fraud evidence quote is in no assistant turn, dropping it: {quote!r}")
+    return ""
+
+
 def _format_transcript(conversation: list[MessageInput]) -> str:
     lines = [f"{'Собеседник' if m.speaker == SpeakerEnum.CALLER else 'Ассистент'}: {m.content}" for m in conversation]
     return "\n".join(lines)
@@ -49,7 +58,15 @@ async def classify_fraud(messages: list[MessageInput]) -> FraudClassification | 
                 f"<расшифровка>\n{transcript}\n</расшифровка>"
             )
         logger.info(f"Fraud classification: {result.output.risk_level.value} (score={result.output.risk_score:.2f})")
-        return FraudClassification(result=result.output, usage=result.usage)
+        verdict = result.output.model_copy(
+            update={
+                "evidence_quote": grounded_quote(
+                    result.output.evidence_quote,
+                    conversation,
+                )
+            }
+        )
+        return FraudClassification(result=verdict, usage=result.usage)
     except TimeoutError:
         logger.warning(f"Fraud classification timed out after {FRAUD_TIMEOUT}s")
         return None
@@ -70,7 +87,7 @@ def metadata_signals(duration: int | None, calls_last_hour: int) -> list[str]:
 def decide(result: FraudResult | None, signals: list[str]) -> FraudDecision:
     if result is None:
         return FraudDecision(flagged=False, reasons=list(signals))
-    reasons = list(dict.fromkeys(result.categories + signals))
+    reasons = list(dict.fromkeys([c.value for c in result.categories] + signals))
     flagged = result.risk_level == FraudRiskLevelEnum.HIGH or (
         result.risk_level == FraudRiskLevelEnum.MEDIUM and bool(signals)
     )

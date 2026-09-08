@@ -908,11 +908,6 @@ class CallWebSocketHandler(ControlPlaneMixin):
     async def _cp_tick_input_channels(self) -> None:
         await self.dtmf_handler.tick(self.provider_ws)
 
-    async def _cp_send_dtmf_tones(self, digits: str) -> bool:
-        if self.state.finalized:
-            return False
-        return await self.telephony.send_dtmf(self.websocket, digits)
-
     def _cp_opening_line(self) -> str | None:
         return build_opening_line(self.assistant_config, self.call.call_variables, self.call.parent_call_id is not None)
 
@@ -967,7 +962,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             return
         logger.info(f"Call {self.call_id} - *** CONTROL ESCALATE -> operator ***")
         await self.lifecycle_manager.drain_playback()
-        await self.tools_executor.execute_transfer(phone, tool_call_id=None)
+        await self.tools_executor.execute_transfer(phone)
 
     @property
     def _cp_caller_number(self) -> str | None:

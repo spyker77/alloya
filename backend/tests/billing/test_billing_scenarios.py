@@ -9,7 +9,6 @@ from sqlalchemy import select
 from src.config import CONFIG
 from src.enums.billing import (
     BalanceReasonEnum,
-    BillingIntervalEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
@@ -18,13 +17,14 @@ from src.enums.notification import NotificationEventEnum
 from src.infrastructure.payments.base import WebhookEvent, WebhookEventType
 from src.models.billing import Subscription
 from src.services import subscription_cancel
-from src.services.billing import CallUsage, capture_call_billing, settle_call_usage
+from src.services.billing import CallUsage, can_workspace_make_calls, capture_call_billing, settle_call_usage
 from src.services.ledger import apply_balance_delta
 from src.services.payment import PaymentService
 from src.services.payment_errors import ActiveSubscriptionExists, PaymentRequestError
-from src.services.subscription_cancel import cancel_subscription
+from src.services.subscription_cancel import cancel_subscription, suspend_subscription
 from src.services.subscription_renewal import process_subscription_renewal
 from src.services.subscription_state import ALLOWED_TRANSITIONS, IllegalTransition, transition
+from src.taskiq.tasks.notification import dispatch_notification_task
 from src.utils.time_utils import utcnow
 
 
@@ -34,6 +34,9 @@ from src.utils.time_utils import utcnow
         ((s, t) for s, targets in ALLOWED_TRANSITIONS.items() for t in targets), key=lambda p: (p[0].value, p[1].value)
     ),
     ids=lambda v: v.value if hasattr(v, "value") else str(v),
+)
+@pytest.mark.breaks_money_specification(
+    "drives the raw transition matrix, not a lifecycle: no caller stamps a retry here"
 )
 async def test_every_declared_transition_is_permitted(create_subscription, start, target):
     sub = await create_subscription(status=start)
@@ -110,7 +113,6 @@ async def test_a_lapsed_customer_can_still_start_a_checkout(db_session, create_s
             customer_email=test_user.user.email,
             success_url="https://alloya.ru/ok",
             fail_url="https://alloya.ru/fail",
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
     assert "активная подписка" not in str(refused.value)
@@ -127,7 +129,6 @@ async def test_an_active_subscription_is_sent_to_change_plan_instead(db_session,
             customer_email=test_user.user.email,
             success_url="https://alloya.ru/ok",
             fail_url="https://alloya.ru/fail",
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
 
@@ -212,3 +213,23 @@ async def test_a_call_delivered_before_cancellation_is_still_billed(
     charged = await settle_call_usage(CallUsage(workspace_id=test_user.workspace_id, call_id=call.id, seconds=600))
 
     assert charged > 0
+
+
+async def test_a_suspended_customer_is_refused_even_with_money_on_the_wallet(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+):
+    subscription = await create_subscription(
+        status=SubscriptionStatusEnum.ACTIVE,
+        credit_balance=500_000,
+        current_period_end=utcnow() - timedelta(days=10),
+    )
+    with patch.object(dispatch_notification_task, "kiq", new_callable=AsyncMock):
+        await suspend_subscription(db_session, subscription, "renewal exhausted retries")
+
+    allowed, reason = await can_workspace_make_calls(db_session, test_user.workspace_id)
+
+    assert allowed is False
+    assert reason != ""

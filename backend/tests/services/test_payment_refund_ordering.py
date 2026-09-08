@@ -10,7 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.config import CONFIG
 from src.enums.billing import (
     BalanceReasonEnum,
-    BillingIntervalEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
@@ -23,6 +22,7 @@ from src.services.financial_retention import has_unsettled_financial_rows
 from src.services.ledger import apply_balance_delta, ledger_balance
 from src.services.payment import PaymentService
 from src.services.payment_receipts import resolve_receipt_review
+from src.services.payment_settlement import REFUND_WITHOUT_ID_REASON
 from src.services.renewal_settlement import reserve_renewal_credit, settle_renewal_from_credit
 from src.taskiq.tasks.notification import dispatch_notification_task
 
@@ -65,7 +65,6 @@ async def _activate(service: PaymentService, create_payment, plan: BillingPlan) 
     payment = await create_payment(
         amount=plan.monthly_price,
         plan_id=plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_transaction_id="initial-plan-payment",
     )
     await _deliver_replayed(service, payment, [_receipt(payment, payment.amount)])
@@ -112,7 +111,6 @@ async def test_plan_refund_and_receipt_converge_without_touching_unrelated_walle
     payment = await create_payment(
         amount=100_000,
         plan_id=plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         payment_provider=provider,
         provider_transaction_id="plan-refund-receipt",
     )
@@ -182,7 +180,6 @@ async def test_split_plan_refunds_converge_across_receipt_interleavings(
     payment = await create_payment(
         amount=100_000,
         plan_id=plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_transaction_id="split-plan-refund",
     )
     events = [_refund(payment, 25_000, "partial-1"), _refund(payment, 75_000, "partial-2")]
@@ -225,7 +222,6 @@ async def test_refunded_second_activation_payment_cannot_cancel_the_period_it_di
     duplicate = await create_payment(
         amount=100_000,
         plan_id=plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_transaction_id="second-activation-payment",
     )
     paid = _receipt(duplicate, duplicate.amount)
@@ -248,7 +244,7 @@ async def test_refunded_second_activation_payment_cannot_cancel_the_period_it_di
 
 
 @time_machine.travel(START, tick=False)
-async def test_downgrade_then_restore_has_no_double_clawback_on_funding_refund(
+async def test_a_scheduled_downgrade_leaves_a_funding_refund_nothing_to_claw_back(
     db_session,
     create_payment,
     create_subscription,
@@ -262,23 +258,16 @@ async def test_downgrade_then_restore_has_no_double_clawback_on_funding_refund(
     await apply_balance_delta(db_session, sub, 200_000, BalanceReasonEnum.TOPUP)
     await db_session.commit()
     with time_machine.travel(HALFWAY, tick=False):
-        await service.change_plan(sub.workspace_id, cheaper.id, BillingIntervalEnum.MONTHLY)
-        assert sub.credit_balance == 220_000
-        await service.change_plan(sub.workspace_id, plan.id, BillingIntervalEnum.MONTHLY)
+        await service.change_plan(sub.workspace_id, cheaper.id)
         assert sub.credit_balance == 200_000
+        assert sub.pending_plan_id == cheaper.id
         with patch.object(dispatch_notification_task, "kiq", new_callable=AsyncMock):
-            await _deliver_replayed(service, payment, [_refund(payment, payment.amount, "restored-plan-refund")])
+            await _deliver_replayed(service, payment, [_refund(payment, payment.amount, "refunded-plan")])
     await db_session.refresh(sub)
-    entries = await _adjustment_entries(db_session, payment)
-    assert sorted((entry.reason.value, entry.delta_minor) for entry in entries) == sorted(
-        [
-            (BalanceReasonEnum.PLAN_CHANGE_CREDIT.value, 20_000),
-            (BalanceReasonEnum.PLAN_CHANGE_CHARGE.value, -20_000),
-        ]
-    )
-    assert all(entry.shortfall_minor == 0 for entry in entries)
+    assert await _adjustment_entries(db_session, payment) == []
     assert sub.credit_balance == await ledger_balance(db_session, sub.id) == 200_000
     assert sub.status == SubscriptionStatusEnum.CANCELLED
+    assert sub.pending_plan_id is None
 
 
 @pytest.mark.parametrize("split_refund", [False, True])
@@ -298,7 +287,7 @@ async def test_full_funding_refund_returns_wallet_upgrade_once(
     await apply_balance_delta(db_session, sub, 200_000, BalanceReasonEnum.TOPUP)
     await db_session.commit()
     with time_machine.travel(HALFWAY, tick=False):
-        await service.change_plan(sub.workspace_id, upgraded.id, BillingIntervalEnum.MONTHLY)
+        await service.change_plan(sub.workspace_id, upgraded.id)
         assert sub.credit_balance == 150_000
         with patch.object(dispatch_notification_task, "kiq", new_callable=AsyncMock):
             if split_refund:
@@ -345,7 +334,7 @@ async def test_historical_full_refund_preserves_consumed_upgrade_and_current_ser
     await db_session.commit()
     if upgrade_before_renewal:
         with time_machine.travel(HALFWAY, tick=False):
-            await service.change_plan(sub.workspace_id, current_plan.id, BillingIntervalEnum.MONTHLY)
+            await service.change_plan(sub.workspace_id, current_plan.id)
         assert sub.credit_balance == 350_000
     with time_machine.travel(NEXT_PERIOD, tick=False):
         current_funding_id = None
@@ -358,7 +347,6 @@ async def test_historical_full_refund_preserves_consumed_upgrade_and_current_ser
                     amount=current_plan.monthly_price,
                     subscription_id=sub.id,
                     plan_id=current_plan.id,
-                    billing_interval=BillingIntervalEnum.MONTHLY,
                     service_period_start=NEXT_PERIOD,
                     service_period_end=NEXT_END,
                     provider_transaction_id="current-renewal-payment",
@@ -419,7 +407,6 @@ async def test_renewal_notice_describes_committed_service_not_cash_or_duplicate_
         amount=100_000 - reserved_credit,
         subscription_id=sub.id,
         plan_id=plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         service_period_start=NEXT_PERIOD,
         service_period_end=NEXT_END,
         payment_provider=provider,
@@ -464,7 +451,6 @@ async def test_wire_zero_amount_confirmation_retains_inferred_amount_marker_afte
     payment = await create_payment(
         amount=100_000,
         plan_id=plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
         provider_transaction_id="wire-inferred-amount",
     )
@@ -559,3 +545,27 @@ async def test_refund_above_later_receipt_preserves_evidence_and_review_without_
         ).all()
     )
     assert entries_after == entries_before
+
+
+async def test_a_refund_webhook_without_a_provider_id_is_flagged_not_raised(
+    db_session,
+    create_payment,
+    create_subscription,
+    create_billing_plan,
+):
+    plan = await create_billing_plan(monthly_price=100_000)
+    await create_subscription(plan=plan, status=SubscriptionStatusEnum.TRIALING)
+    payment = await create_payment(
+        amount=100_000,
+        plan_id=plan.id,
+        provider_transaction_id="refund-without-id",
+    )
+    service = PaymentService(db_session)
+    await service.process_payment_webhook(_receipt(payment, payment.amount), payment.payment_provider)
+
+    await service.process_payment_webhook(_refund(payment, 100_000, ""), payment.payment_provider)
+
+    await db_session.refresh(payment)
+    assert payment.reconciliation_required is True
+    assert payment.provider_data["reconcile_reason"] == REFUND_WITHOUT_ID_REASON
+    assert payment.refunded_amount == 0

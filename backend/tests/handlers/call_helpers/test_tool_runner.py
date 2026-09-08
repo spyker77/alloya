@@ -16,7 +16,7 @@ async def test_a_slow_tool_call_does_not_block_the_caller():
     loop = asyncio.get_running_loop()
     started = loop.time()
     await runner.spawn({"name": "book", "call_id": "c1"}, 0)
-    assert loop.time() - started < 0.1, "spawn blocked on the tool call"
+    assert loop.time() - started < 0.1
     assert not finished.is_set()
 
     released.set()

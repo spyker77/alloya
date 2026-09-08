@@ -105,10 +105,3 @@ class LiveKitProvider:
             return True
         except Exception:
             return False
-
-    async def send_dtmf(self, ws: WebSocket, digits: str) -> bool:
-        try:
-            await ws.send_json({"event": "send_dtmf", "digits": digits})
-            return True
-        except Exception:
-            return False

@@ -434,7 +434,7 @@ def locking_recheck_sites() -> list[tuple[str, str, int, bool]]:
 def test_row_locks_only_happen_inside_the_chokepoint():
     raw = [site for site in raw_lock_sites() if not site.startswith(LOCK_CHOKEPOINT)]
 
-    assert raw_lock_sites(), "no with_for_update found at all — the scan has stopped detecting"
+    assert raw_lock_sites()
     assert raw == []
 
 
@@ -442,5 +442,5 @@ def test_every_locking_recheck_refreshes_from_the_database():
     sites = locking_recheck_sites()
     stale = [(f, fn, ln) for f, fn, ln, refreshed in sites if not refreshed and (f, fn) not in REFRESH_EXEMPT_RECHECKS]
 
-    assert sites, "the scan found no locking re-checks at all — the detector has stopped detecting"
+    assert sites
     assert stale == []

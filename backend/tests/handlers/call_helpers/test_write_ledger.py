@@ -72,7 +72,7 @@ async def test_an_identical_repeat_does_not_reach_the_vendor_twice(
         first = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
         second = await dispatcher.execute_integration_tool(BOOK, dict(reversed(list(BOOK_ARGS.items()))))
 
-    assert vendor.await_count == 1, "the vendor was called twice for one request"
+    assert vendor.await_count == 1
     assert first.text == second.text  # the caller hears the same booking, not a new one
     assert dispatcher.ledger.writes == 1
 
@@ -186,7 +186,7 @@ async def test_two_concurrent_identical_calls_write_once(
         release.set()
         first, second = await both
 
-    assert vendor.await_count == 1, "the same booking was sent to the vendor twice"
+    assert vendor.await_count == 1
     assert first.text == second.text
     assert dispatcher.ledger.writes == 1
 
@@ -384,7 +384,7 @@ async def test_a_transient_integration_write_is_not_retried_into_a_double_write(
         first = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
         second = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
 
-    assert vendor.await_count == 1, "asked the vendor twice for a write that may have landed"
+    assert vendor.await_count == 1
     assert first.text == second.text
     assert first.wrote is False  # we did not observe a write, so it is not reported as one
     assert dispatcher.ledger.writes == 1  # but the budget stays spent — the outcome is unknown
@@ -429,7 +429,7 @@ async def test_the_ledger_survives_a_handoff(
         )
         second = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
 
-    assert vendor.await_count == 1, "the transfer reset the ledger and the vendor booked twice"
+    assert vendor.await_count == 1
     assert first.text == second.text
     assert dispatcher.ledger.writes == 1
 
@@ -471,7 +471,7 @@ async def test_an_unannotated_mcp_read_does_not_spend_the_write_budget(assistant
 
     for n in range(MAX_WRITES_PER_CALL + 2):
         _key, blocked, _reserved = await dispatcher._guard_write(unknown, {"q": n}, frozenset())
-        assert blocked is None, "an unclassified read was refused against the write budget"
+        assert blocked is None
         dispatcher.ledger.settle(_key, True, "ok")
 
     assert dispatcher.ledger.writes == 0  # the write budget is untouched
@@ -552,7 +552,7 @@ async def test_a_write_is_refused_until_the_number_has_been_said_out_loud(
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock()) as vendor:
         out = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
 
-    assert vendor.await_count == 0, "the vendor was called before the caller heard the value"
+    assert vendor.await_count == 0
     assert "повтори" in out.text
     assert out.wrote is False
 
@@ -569,7 +569,7 @@ async def test_refusing_for_a_missing_read_back_costs_no_budget(
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock()) as vendor:
         refused = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
         assert vendor.await_count == 0
-        assert dispatcher.ledger.writes == 0, "a refusal that never reached the vendor spent write budget"
+        assert dispatcher.ledger.writes == 0
 
         dispatcher.transcript.extend(_read_back_transcript())
         vendor.return_value = IntegrationOutcome.written("Готово.", "1")
@@ -613,7 +613,7 @@ async def test_the_read_back_gate_nudges_once_and_then_gets_out_of_the_way(
 
         second = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
 
-    assert vendor.await_count == 1, "the booking never went through — the caller is stuck"
+    assert vendor.await_count == 1
     assert second.wrote is True
 
 
@@ -662,7 +662,5 @@ async def test_unknown_cap_message_is_per_call_not_per_tool():
 
     assert ledger.at_cap(False) is True
     message = ledger.cap_message(False)
-    assert "инструменты" in message, "unknown_calls is ONE per-call counter shared by every unannotated tool"
-    assert "Этот инструмент" not in message, (
-        "a per-tool wording tells the model tool B is capped when tool A exhausted the shared budget"
-    )
+    assert "инструменты" in message
+    assert "Этот инструмент" not in message

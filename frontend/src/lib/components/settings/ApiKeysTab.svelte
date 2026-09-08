@@ -70,6 +70,7 @@
 	let newApiKeyExpiry = $state<number | null>(null);
 	let isCreatingApiKey = $state(false);
 	let createdApiKey = $state<ApiKeyCreated | null>(null);
+	let createdByRotation = $state(false);
 	let apiKeyActionInProgress = $state<string | null>(null);
 
 	let showRotateDialog = $state(false);
@@ -125,7 +126,7 @@
 			newApiKeyName = '';
 			newApiKeyExpiry = null;
 			newApiKeyRole = 'member';
-			toast.success(m.settings_apikeycreated());
+			createdByRotation = false;
 		} catch (err) {
 			toast.error(getErrorMessage(err, m.errors_generic()));
 		} finally {
@@ -147,6 +148,7 @@
 		try {
 			const newKey = await rotateApiKey({ path: { key_id: keyId }, throwOnError: true });
 			createdApiKey = newKey;
+			createdByRotation = true;
 			apiKeys = apiKeys.map((k) => (k.id === keyId ? newKey : k));
 			toast.success(m.settings_apikeyrotated());
 		} catch (err) {
@@ -196,7 +198,9 @@
 				<div class="flex items-start gap-3">
 					<CircleCheck class="text-success-700 mt-0.5 h-5 w-5 shrink-0" />
 					<div class="min-w-0 flex-1">
-						<h4 class="text-success-700 font-medium">{m.settings_apikeycreatedtitle()}</h4>
+						<h4 class="text-success-700 font-medium">
+							{createdByRotation ? m.settings_apikeyrotated() : m.settings_apikeycreatedtitle()}
+						</h4>
 						<p class="text-muted-foreground mt-1 text-sm">{m.settings_apikeycreateddesc()}</p>
 						<div class="mt-3 flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
 							<code class="bg-background/60 min-w-0 flex-1 rounded-md px-3 py-2 font-mono text-sm break-all"

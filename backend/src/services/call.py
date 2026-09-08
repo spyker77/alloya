@@ -42,6 +42,14 @@ from src.utils.time_utils import current_business_time, utcnow
 
 logger = logging.getLogger(__name__)
 
+CALL_NEVER_CONNECTED = "Звонок не состоялся — соединение не было установлено."
+CALL_SETUP_FAILED = "Звонок не удалось начать из-за технической ошибки."
+
+
+class CallSetupError(Exception):
+    pass
+
+
 CALL_SEARCH_TIMEOUT_SECONDS = 3
 QUERY_CANCELED_SQLSTATE = "57014"
 SEARCH_SESSION_GUARDS = text(

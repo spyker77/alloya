@@ -13,14 +13,12 @@ from tests.e2e.speaking_participant import (
 from tests.e2e.turn_tape import audio_runs, first_audible_at
 
 from src.config import CONFIG
-from src.handlers.call_helpers.constants import BACKCHANNEL_MIN_FLOOR_MS
 
-pytestmark = [pytest.mark.e2e, pytest.mark.backchannel]
+pytestmark = [pytest.mark.e2e, pytest.mark.monologue]
 logger = logging.getLogger(__name__)
 
 TRAILING_SILENCE_S = 0.8
 ANSWER_TIMEOUT_S = 25
-ASIDE_MAX_S = 0.8
 ANSWER_AUDIO_TIMEOUT_S = 6
 
 
@@ -29,13 +27,13 @@ def caller_monologue() -> bytes:
     return decode_to_pcm(fixture.read_bytes())
 
 
-async def test_a_caller_who_holds_the_floor_hears_one_short_aside_and_is_still_answered_once(
+async def test_a_hesitant_monologue_on_an_echoing_line_is_one_turn_answered_once_and_never_talked_over(
     seeded_workspace,
     dial_and_await_room,
     assistant_transcripts,
     finalized_call,
 ):
-    caller_room = "e2e-backchannel"
+    caller_room = "e2e-monologue"
     dispatch_room = await dial_and_await_room(room=caller_room)
     assert dispatch_room
 
@@ -68,19 +66,15 @@ async def test_a_caller_who_holds_the_floor_hears_one_short_aside_and_is_still_a
         during = [(s - speech_started, e - s) for s, e in runs if speech_started <= s <= speech_ended]
         first_audio = first_audible_at(say.line.heard, speech_ended)
         logger.info(
-            f"backchannel tape: asides during speech {[(round(at, 1), round(length, 2)) for at, length in during]}, "
+            f"monologue tape: our audio during the caller's turn {[(round(at, 1), round(length, 2)) for at, length in during]}, "
             f"first audio after speech {round(first_audio - speech_ended, 2) if first_audio is not None else None}s, "
             f"answer transcript after {round(answered_at - speech_ended, 1)}s, {say.line.describe()}; "
             f"answer: {seen[before:]!r}"
         )
 
     assert len(seen) > before
-    assert len(during) == 1
-    at, length = during[0]
-    assert at >= BACKCHANNEL_MIN_FLOOR_MS / 1000
-    assert length <= ASIDE_MAX_S
+    assert during == []
 
     call = await finalized_call(seeded_workspace, lambda c: c.call_sid == dispatch_room)
     assert say.line.echoed_frames > 0
-    assert call.cost_details["backchannels"] == 1
     assert sum(call.cost_details["caller_turns"].values()) == 1

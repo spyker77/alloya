@@ -345,7 +345,6 @@ async def request_invoice(
         await payment_service.create_invoice_for_subscription(
             workspace_id=ws.workspace_id,
             plan_id=plan_id,
-            billing_interval=body.billing_interval,
             is_renewal=False,
             subscription_id=None,
         )
@@ -395,7 +394,6 @@ async def request_sbp_payment(
     payment, deeplink = await payment_service.create_sbp_payment_for_subscription(
         workspace_id=ws.workspace_id,
         plan_id=data.plan_id,
-        billing_interval=data.billing_interval,
     )
 
     if payment.provider_transaction_id is None:

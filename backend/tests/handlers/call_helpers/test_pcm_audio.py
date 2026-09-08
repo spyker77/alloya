@@ -51,7 +51,7 @@ def test_ulaw2lin_all_256_values_decode_within_int16_range():
     result = ulaw2lin(bytes(range(256)))
     for i in range(256):
         (sample,) = struct.unpack("<h", result[i * 2 : i * 2 + 2])
-        assert -32768 <= sample <= 32767, f"Byte {i:#04x} decoded to {sample}"
+        assert -32768 <= sample <= 32767
 
 
 def test_ulaw2lin_empty_input():
@@ -166,15 +166,15 @@ def test_peaks_normalized_range():
 
     peaks = compute_peaks(data, num_peaks=10)
 
-    assert all(0.0 <= p <= 1.0 for p in peaks), f"Out of range: {peaks}"
-    assert max(peaks) == 1.0, f"Max peak should be 1.0, got {max(peaks)}"
+    assert all(0.0 <= p <= 1.0 for p in peaks)
+    assert max(peaks) == 1.0
 
 
 def test_peaks_uniform_signal_produces_equal_peaks():
     data = _pcm16_bytes(*([10000] * 2000))
     peaks = compute_peaks(data, num_peaks=10)
     for p in peaks:
-        assert p == pytest.approx(1.0, abs=0.01), f"Expected ~1.0, got {p}"
+        assert p == pytest.approx(1.0, abs=0.01)
 
 
 def test_peaks_loud_bucket_gets_peak_one():
@@ -212,7 +212,7 @@ def test_peaks_values_rounded_to_three_decimals():
     data = _pcm16_bytes(*samples)
     peaks = compute_peaks(data, num_peaks=10)
     for p in peaks:
-        assert p == round(p, 3), f"Peak {p} has more than 3 decimal places"
+        assert p == round(p, 3)
 
 
 def test_lin2ulaw_output_length_equals_half_input():
@@ -240,7 +240,7 @@ def test_lin2ulaw_round_trip_within_quantization_error(sample):
     decoded = ulaw2lin(encoded)
     (result,) = struct.unpack("<h", decoded)
     error = abs(sample - result)
-    assert error < 300, f"Sample {sample} round-tripped to {result} (err={error})"
+    assert error < 300
 
 
 def test_lin2ulaw_positive_negative_symmetry():

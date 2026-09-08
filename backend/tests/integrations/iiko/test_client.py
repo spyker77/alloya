@@ -95,7 +95,7 @@ async def test_access_token_is_shared_across_client_instances(redis_client):
     await client_b.list_organizations()
 
     token_hits = [c for c in calls if c.endswith("/access_token")]
-    assert len(token_hits) == 1, "Second client should reuse Redis-cached token"
+    assert len(token_hits) == 1
     assert client_b.access_token == "shared-tok"
 
 

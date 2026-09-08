@@ -91,7 +91,7 @@ def test_max_ns_improves_snr_on_noisy_speech():
     t, mix = _noisy_speech(-16, -34)
     out = _run(NoiseSuppressor(4, 0), mix)
     gain = _snr(out, t) - _snr(mix, t)
-    assert gain > 6.0, f"expected clear SNR improvement, got {gain:.1f} dB"
+    assert gain > 6.0
 
 
 def test_max_ns_lowers_the_noise_floor_in_silence():
@@ -99,7 +99,7 @@ def test_max_ns_lowers_the_noise_floor_in_silence():
     out = _run(NoiseSuppressor(4, 0), mix)
     silence = (t >= 2.2) & (t < 2.8)
     drop = _dbfs(mix[silence]) - _dbfs(out[silence])
-    assert drop > 6.0, f"expected noise-floor reduction, got {drop:.1f} dB"
+    assert drop > 6.0
 
 
 def test_ns_actually_modifies_the_audio():

@@ -1,6 +1,6 @@
 from datetime import timedelta
 
-from src.enums.billing import BillingIntervalEnum, LegalEntityProfileStatusEnum, PaymentChannelEnum, PaymentProviderEnum
+from src.enums.billing import LegalEntityProfileStatusEnum, PaymentChannelEnum, PaymentProviderEnum
 from src.services.payment import PaymentService
 from src.services.payment_reconciler import PaymentReconciler
 from src.utils.time_utils import utcnow
@@ -29,7 +29,6 @@ async def test_primary_wire_provider_switch_routes_issuance_to_tochka(
     payment = await service.create_invoice_for_subscription(
         workspace_id=test_user.workspace_id,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         is_renewal=False,
         subscription_id=None,
     )
@@ -65,7 +64,6 @@ async def test_sbp_routes_through_primary_wire_provider(
     payment, deeplink = await service.create_sbp_payment_for_subscription(
         workspace_id=test_user.workspace_id,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
     assert payment.payment_provider == PaymentProviderEnum.TOCHKA_BUSINESS
     assert payment.provider_transaction_id == "AS-test-qr"
@@ -106,7 +104,6 @@ async def test_debounce_is_per_rail_so_failover_reissue_is_not_suppressed(
     payment = await service.create_invoice_for_subscription(
         workspace_id=test_user.workspace_id,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         is_renewal=False,
         subscription_id=None,
     )
@@ -140,7 +137,6 @@ async def test_debounce_holds_when_invoiced_via_matches_primary(
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
         description="prior",
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_transaction_id="tbk_existing_uuid",
         provider_data={"channel": PaymentChannelEnum.INVOICE},
     )
@@ -155,7 +151,6 @@ async def test_debounce_holds_when_invoiced_via_matches_primary(
     returned = await service.create_invoice_for_subscription(
         workspace_id=test_user.workspace_id,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         is_renewal=False,
         subscription_id=None,
     )
@@ -179,7 +174,6 @@ async def test_reconciler_polls_each_rail_with_its_own_client(
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
         description="pre-failover",
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_transaction_id="tbk_stale_uuid",
     )
     # Force the created_at past the reconcile age (3 days).
@@ -239,7 +233,6 @@ async def test_reconciler_polls_tochka_by_document_id_from_provider_data(
         payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
         description="tochka-test",
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_transaction_id="1762800000123",
         provider_data={"invoice_number": "1762800000123", "document_id": "doc-uuid-poll-target"},
     )

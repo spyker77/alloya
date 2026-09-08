@@ -52,7 +52,7 @@ async def test_a_turn_the_provider_acked_then_abandoned_is_still_re_driven(aged)
 
     await handler._cp_tick_response_debt()
 
-    assert _drove(handler), f"acked then silent for {aged:.1f}s and the ladder stood down — an ack is not an answer"
+    assert _drove(handler)
 
 
 @given(
@@ -65,7 +65,7 @@ async def test_a_suppressed_turn_is_never_acted_on(aged, acked, audio_out):
 
     await handler._cp_tick_response_debt()
 
-    assert not _drove(handler), "acted while the caller was speaking"
+    assert not _drove(handler)
     handler._cp_play_reengagement.assert_not_awaited()
 
 
@@ -75,7 +75,7 @@ async def test_audio_reaching_the_caller_always_settles_the_debt(aged):
 
     await handler._cp_tick_response_debt()
 
-    assert handler._cp_owed_since == 0.0, "the caller heard us; the debt is paid"
+    assert handler._cp_owed_since == 0.0
     assert not _drove(handler)
 
 
@@ -119,5 +119,5 @@ async def test_nothing_fires_while_the_provider_is_still_talking_to_us(aged, ack
 
     await handler._cp_tick_response_debt()
 
-    assert not _drove(handler), f"acted {aged:.2f}s in, while the provider was still emitting events"
+    assert not _drove(handler)
     assert handler._reconnect_requested is False

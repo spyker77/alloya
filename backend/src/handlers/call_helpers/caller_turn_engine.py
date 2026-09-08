@@ -5,9 +5,6 @@ from enum import StrEnum
 
 from src.enums.assistant import EndpointReasonEnum
 from src.handlers.call_helpers.constants import (
-    BACKCHANNEL_MAX_PER_TURN,
-    BACKCHANNEL_MIN_FLOOR_MS,
-    BACKCHANNEL_MIN_GAP_MS,
     CALL_VAD_SILENCE_EXTENSION_MS,
     CALL_VAD_SILENCE_MS,
     EOU_CLEARLY_UNFINISHED,
@@ -101,11 +98,6 @@ class StopSelfSpeech:
 
 
 @dataclass(frozen=True)
-class PlayBackchannel:
-    pass
-
-
-@dataclass(frozen=True)
 class ProvisionalTurnLapsed:
     pass
 
@@ -120,7 +112,6 @@ CallerIntent = (
     | NotifyCallerSpeaking
     | CallerResumedAfterCommit
     | StopSelfSpeech
-    | PlayBackchannel
     | ProvisionalTurnLapsed
 )
 
@@ -156,8 +147,6 @@ class CallerTurnEngine:
     _provisional: tuple[EndpointReasonEnum, float, int, float] | None = None
     _provisional_until: float = 0.0
     _speaking_since: float | None = None
-    _last_backchannel_at: float | None = None
-    _backchannels_this_turn: int = 0
 
     @property
     def own_speech_open(self) -> bool:
@@ -308,7 +297,6 @@ class CallerTurnEngine:
         self.state = CallerTurnState.SPEAKING
         if self._speaking_since is None:
             self._speaking_since = now
-            self._backchannels_this_turn = 0
         self._reset_endpointing()
         return resumed if self._began_through_clip else [NotifyCallerSpeaking(True), *resumed]
 
@@ -373,35 +361,16 @@ class CallerTurnEngine:
             self.score_in_flight = None
             self.speculative_verdict = (complete, probability)
             self._last_probability = probability
-            return self._backchannel_if_due(complete)
+            return []
         if self.state is not CallerTurnState.ENDPOINTING:
             return []
         self.score_in_flight = None
         self._last_probability = probability
         if not complete:
             self.rescores += 1
-            return self._backchannel_if_due(False)
+            return []
         reason = EndpointReasonEnum.MODEL if self.rescores == 0 else EndpointReasonEnum.RESCORE
         return self._commit(reason, probability)
-
-    def _backchannel_if_due(self, complete: bool) -> list[CallerIntent]:
-        now = self.clock()
-        if (
-            complete
-            or self.own_speech_open
-            or self._began_through_clip
-            or self._speaking_since is None
-            or (now - self._speaking_since) * 1000 < BACKCHANNEL_MIN_FLOOR_MS
-            or self._backchannels_this_turn >= BACKCHANNEL_MAX_PER_TURN
-            or (
-                self._last_backchannel_at is not None
-                and (now - self._last_backchannel_at) * 1000 < BACKCHANNEL_MIN_GAP_MS
-            )
-        ):
-            return []
-        self._last_backchannel_at = now
-        self._backchannels_this_turn += 1
-        return [PlayBackchannel()]
 
     def _commit(self, reason: EndpointReasonEnum, probability: float) -> list[CallerIntent]:
         now = self.clock()
@@ -486,7 +455,7 @@ class CallerTurnEngine:
 
     def playout_started(self) -> None:
         self._playout_active = True
-        if self.echo_free_input or self.state in (CallerTurnState.SPEAKING, CallerTurnState.ENDPOINTING):
+        if self.state in (CallerTurnState.SPEAKING, CallerTurnState.ENDPOINTING):
             return
         if self.state is CallerTurnState.SELF_SPEAKING:
             return

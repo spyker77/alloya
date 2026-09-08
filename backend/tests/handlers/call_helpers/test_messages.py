@@ -266,31 +266,32 @@ def _assistant(text: str) -> MessageInput:
     return MessageBuilder.assistant_message(text)
 
 
-def test_a_provider_that_repeats_an_answered_utterance_only_commits_what_is_new():
-    history = [_caller("привет расскажи чем ты можешь помочь"), _assistant("Я могу принимать звонки.")]
+def test_only_the_words_the_provider_has_not_attributed_yet_become_the_next_turn():
+    consumed = "привет расскажи чем ты можешь помочь"
 
-    delta = caller_transcript_delta(history, "привет расскажи чем ты можешь помочь а сколько это стоит")
+    delta = caller_transcript_delta(consumed, f"{consumed} а сколько это стоит")
 
     assert delta == "а сколько это стоит"
 
 
-def test_a_verbatim_repeat_after_our_reply_is_dropped_entirely():
-    history = [_caller("есть партнерская программа"), _assistant("Да, есть.")]
+def test_a_caller_who_repeats_themselves_verbatim_still_gets_a_turn():
+    consumed = "есть партнерская программа алло"
 
-    assert caller_transcript_delta(history, "есть партнерская программа") == ""
-
-
-def test_a_growing_prefix_on_the_open_turn_is_left_to_the_replace_path():
-    history = [_assistant("Здравствуйте!"), _caller("привет")]
-
-    assert caller_transcript_delta(history, "привет как дела") == "привет как дела"
+    assert caller_transcript_delta(consumed, f"{consumed} алло") == "алло"
 
 
-def test_an_unrelated_utterance_after_our_reply_is_kept_whole():
-    history = [_caller("сколько стоит"), _assistant("Девять тысяч.")]
+def test_a_growing_prefix_inside_an_unanswered_turn_carries_the_whole_utterance():
+    assert caller_transcript_delta("", "привет") == "привет"
+    assert caller_transcript_delta("", "привет как дела") == "привет как дела"
 
-    assert caller_transcript_delta(history, "а есть скидки") == "а есть скидки"
-    assert caller_transcript_delta([], "первое слово") == "первое слово"
+
+def test_a_provider_that_resets_its_span_hands_us_the_whole_utterance():
+    assert caller_transcript_delta("сколько стоит", "а есть скидки") == "а есть скидки"
+    assert caller_transcript_delta("", "первое слово") == "первое слово"
+
+
+def test_the_cursor_never_eats_into_a_word_that_merely_starts_the_same_way():
+    assert caller_transcript_delta("да", "давайте") == "давайте"
 
 
 @pytest.mark.parametrize(
@@ -322,6 +323,25 @@ LINE = "Расскажите подробнее, чем именно заним�
 )
 def test_a_reply_is_a_repeat_only_when_it_is_our_previous_sentence_again(streamed, repeat):
     assert repeats_our_last_line(streamed, LINE) is repeat
+
+
+CAPABILITIES = (
+    "Я могу принимать входящие звонки и звонить клиентам, говорить естественно по-русски "
+    "и работать круглосуточно. Кстати, то, что вы сейчас слышите, — это и есть аллоя."
+)
+
+
+def test_a_reply_that_re_says_only_the_first_half_of_our_last_line_is_still_a_repeat():
+    restated = (
+        "Я могу принимать входящие звонки и звонить клиентам, говорить естественно по-русски "
+        "и работать круглосуточно. Могу помочь настроить сценарии ответов."
+    )
+
+    assert repeats_our_last_line(restated, CAPABILITIES) is True
+
+
+def test_a_short_courtesy_that_shares_only_a_stock_phrase_is_not_a_repeat():
+    assert repeats_our_last_line("Да, я здесь. Чем ещё могу помочь?", CAPABILITIES) is False
 
 
 @pytest.mark.parametrize("caller", ["повторите", "ещё раз, пожалуйста", "что?", "плохо слышно", "не расслышал"])

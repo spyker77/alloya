@@ -198,7 +198,7 @@ async def test_rent_201_debits_balance_and_persists_active(
 
     response = await test_client.post("/phone-numbers/rental", json=_rental_payload(), headers=auth_headers)
 
-    assert response.status_code == 201, response.text
+    assert response.status_code == 201
     body = response.json()
     assert body["phone_number"] == "+74951230099"
     assert body["source"] == "provider_rented"
@@ -438,7 +438,7 @@ async def test_rent_pooled_number_by_code_debits_monthly_only(
         headers=auth_headers,
     )
 
-    assert response.status_code == 201, response.text
+    assert response.status_code == 201
     body = response.json()
     assert body["id"] == str(pooled.id)
     assert body["phone_number"] == "+74950009102"

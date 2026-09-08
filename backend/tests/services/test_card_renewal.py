@@ -11,7 +11,6 @@ from sqlalchemy.orm import joinedload, selectinload
 
 from src.enums.billing import (
     BalanceReasonEnum,
-    BillingIntervalEnum,
     EntitlementHoldReasonEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
@@ -356,7 +355,6 @@ async def test_paying_inside_the_floor_restores_access_and_revives_the_numbers(
     payment = await create_payment(
         amount=test_billing_plan.monthly_price,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_transaction_id="txn-floor-recovery",
     )
     await db_session.commit()
@@ -429,7 +427,6 @@ async def test_webhook_success_stores_the_provider_token(
     payment = await create_payment(
         amount=test_billing_plan.monthly_price,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_transaction_id="txn-token-1",
     )
     await db_session.commit()
@@ -473,6 +470,9 @@ async def test_a_topup_in_the_period_does_not_block_the_renewal(
     provider.charge_saved.assert_awaited()
 
 
+@pytest.mark.breaks_money_specification(
+    "seeds a settled plan payment as a precondition; the settlement that writes its invoice is not the subject"
+)
 async def test_two_matching_plan_payments_in_the_period_skip_without_crashing(
     db_session,
     test_user,
@@ -487,7 +487,6 @@ async def test_two_matching_plan_payments_in_the_period_skip_without_crashing(
             status=PaymentStatusEnum.SUCCEEDED,
             subscription_id=sub.id,
             plan_id=test_billing_plan.id,
-            billing_interval=BillingIntervalEnum.MONTHLY,
             provider_transaction_id=txn,
             paid_at=utcnow(),
         )
@@ -599,7 +598,6 @@ async def test_a_late_failure_for_an_older_period_does_not_dun_the_current_renew
     payment = await create_payment(
         plan_id=test_billing_plan.id,
         subscription_id=sub.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         service_period_start=sub.current_period_start,
         service_period_end=sub.current_period_end,
     )
@@ -638,7 +636,6 @@ async def test_webhook_settlement_reports_the_reserved_credit_without_debiting_a
     payment = await create_payment(
         amount=test_billing_plan.monthly_price - 500_000,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         subscription_id=sub.id,
         provider_transaction_id="txn-webhook-settled",
         provider_data={"credit_applied": 500_000},
@@ -712,7 +709,6 @@ async def test_a_cross_provider_activation_moves_provider_and_token_together(
     payment = await create_payment(
         amount=test_billing_plan.monthly_price,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         payment_provider=PaymentProviderEnum.BEPAID,
         provider_transaction_id="txn-bepaid-cross",
     )
@@ -788,7 +784,6 @@ async def test_a_reconciler_failure_refunds_the_held_credit_exactly_once(
     payment = await create_payment(
         amount=test_billing_plan.monthly_price - 500_000,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         subscription_id=sub.id,
         provider_transaction_id="txn-reconcile-fail",
         provider_data={"credit_applied": 500_000},
@@ -833,7 +828,6 @@ async def test_a_failed_webhook_refunds_the_held_credit(
     await create_payment(
         amount=test_billing_plan.monthly_price - 300_000,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         subscription_id=sub.id,
         provider_transaction_id="txn-webhook-fail",
         provider_data={"credit_applied": 300_000},
@@ -1072,7 +1066,6 @@ async def test_a_full_refund_of_a_renewal_returns_the_reserved_credit(
     payment = await create_payment(
         amount=test_billing_plan.monthly_price - 400_000,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         subscription_id=sub.id,
         status=PaymentStatusEnum.SUCCEEDED,
         provider_transaction_id="txn-refund-credit",
@@ -1111,7 +1104,6 @@ async def test_a_plan_change_is_refused_while_a_renewal_payment_is_in_flight(
     await create_payment(
         amount=test_billing_plan.monthly_price,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         subscription_id=sub.id,
         status=PaymentStatusEnum.PENDING,
         provider_transaction_id="txn-inflight",
@@ -1119,7 +1111,7 @@ async def test_a_plan_change_is_refused_while_a_renewal_payment_is_in_flight(
     await db_session.commit()
 
     with pytest.raises(RenewalPaymentPending):
-        await PaymentService(db_session).change_plan(test_user.workspace_id, other.id, BillingIntervalEnum.MONTHLY)
+        await PaymentService(db_session).change_plan(test_user.workspace_id, other.id)
 
 
 async def test_cancel_at_period_end_actually_finalizes_when_the_period_ends(
@@ -1179,7 +1171,6 @@ async def test_a_cancelled_subscription_keeps_late_cash_and_released_credit_with
     payment = await create_payment(
         amount=test_billing_plan.monthly_price - 200_000,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         subscription_id=sub.id,
         provider_transaction_id="txn-stranded",
         provider_data={"credit_applied": 200_000},
@@ -1205,47 +1196,6 @@ async def test_a_cancelled_subscription_keeps_late_cash_and_released_credit_with
     assert refreshed.current_period_end == period_end_before
 
 
-async def test_interval_drift_credits_late_cash_without_overwriting_the_new_terms(
-    db_session,
-    test_user,
-    test_billing_plan,
-    create_subscription,
-    create_payment,
-):
-    sub = await create_subscription(credit_balance=0, current_period_end=utcnow() - timedelta(minutes=1))
-    payment = await create_payment(
-        amount=test_billing_plan.monthly_price,
-        plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
-        subscription_id=sub.id,
-        provider_transaction_id="txn-interval-drift",
-    )
-    await db_session.commit()
-    period_before = (sub.current_period_start, sub.current_period_end)
-
-    sub.billing_interval = BillingIntervalEnum.YEARLY
-    await db_session.commit()
-
-    event = WebhookEvent(
-        event_type=WebhookEventType.PAYMENT_SUCCEEDED,
-        provider_transaction_id="txn-interval-drift",
-        amount=payment.amount,
-        currency="RUB",
-    )
-    await PaymentService(db_session).process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
-
-    invoice = (
-        await db_session.execute(select(Invoice).where(Invoice.workspace_id == test_user.workspace_id))
-    ).scalar_one_or_none()
-    assert invoice is None
-    await db_session.refresh(sub)
-    await db_session.refresh(payment)
-    assert sub.billing_interval == BillingIntervalEnum.YEARLY
-    assert (sub.current_period_start, sub.current_period_end) == period_before
-    assert payment.billing_interval == BillingIntervalEnum.MONTHLY
-    assert sub.credit_balance == payment.amount
-
-
 async def _customer_checkout(db_session, user, plan):
     provider = AsyncMock()
     provider.create_checkout = AsyncMock(
@@ -1264,7 +1214,6 @@ async def _customer_checkout(db_session, user, plan):
             customer_email=user.user.email,
             success_url="https://ok",
             fail_url="https://no",
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
 
@@ -1328,7 +1277,6 @@ async def test_settling_a_recovery_payment_renews_rather_than_re_anchoring_the_p
         amount=test_billing_plan.monthly_price,
         plan_id=test_billing_plan.id,
         subscription_id=subscription.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_transaction_id="txn-recovery",
     )
     await db_session.commit()
@@ -1370,7 +1318,6 @@ async def test_a_plan_payment_that_names_no_subscription_still_stops_the_sweep(
         amount=test_billing_plan.monthly_price,
         plan_id=test_billing_plan.id,
         subscription_id=None,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
     await db_session.commit()
 
@@ -1388,6 +1335,9 @@ async def test_a_plan_payment_that_names_no_subscription_still_stops_the_sweep(
 
 
 @pytest.mark.parametrize("names_subscription", [True, False])
+@pytest.mark.breaks_money_specification(
+    "seeds a settled plan payment as a precondition; the settlement that writes its invoice is not the subject"
+)
 async def test_the_payment_that_bought_this_period_does_not_block_the_next_renewal(
     db_session,
     test_user,
@@ -1406,7 +1356,6 @@ async def test_the_payment_that_bought_this_period_does_not_block_the_next_renew
         amount=test_billing_plan.monthly_price,
         plan_id=test_billing_plan.id,
         subscription_id=subscription.id if names_subscription else None,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         status=PaymentStatusEnum.SUCCEEDED,
         created_at=now - timedelta(days=20),
     )
@@ -1441,7 +1390,6 @@ async def test_a_recovery_payment_moves_the_subscription_onto_the_plan_that_was_
     payment = await create_payment(
         amount=bought.monthly_price,
         plan_id=bought.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_transaction_id="txn-switch",
     )
     await db_session.commit()
@@ -1480,7 +1428,6 @@ async def test_a_failed_plan_payment_does_not_block_the_renewal(
         amount=test_billing_plan.monthly_price,
         plan_id=test_billing_plan.id,
         subscription_id=subscription.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         status=PaymentStatusEnum.FAILED,
     )
     await db_session.commit()
@@ -1512,7 +1459,6 @@ async def test_a_failed_renewal_webhook_leaves_the_subscription_reachable_by_the
         amount=test_billing_plan.monthly_price,
         plan_id=test_billing_plan.id,
         subscription_id=subscription.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_transaction_id="txn-async-decline",
     )
     await db_session.commit()
@@ -1550,7 +1496,6 @@ async def test_an_already_refunded_receipt_cannot_grant_or_cancel_service(
         amount=test_billing_plan.monthly_price,
         plan_id=test_billing_plan.id,
         subscription_id=subscription.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_transaction_id="txn-refunded",
         refunded_amount=test_billing_plan.monthly_price,
     )
@@ -1590,7 +1535,6 @@ async def test_an_unknown_charge_outcome_is_never_failed_out_by_the_reconciler(
         amount=test_billing_plan.monthly_price,
         plan_id=test_billing_plan.id,
         subscription_id=subscription.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         created_at=utcnow() - timedelta(days=2),
         provider_data={"unknown_outcome": "gateway timeout"},
     )
@@ -1622,7 +1566,6 @@ async def test_a_decline_inside_the_paid_period_does_not_cut_service(
         amount=test_billing_plan.monthly_price,
         plan_id=test_billing_plan.id,
         subscription_id=subscription.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_transaction_id="txn-early-decline",
     )
     await db_session.commit()
@@ -1688,6 +1631,9 @@ async def test_renewal_no_payment_method(db_session, create_subscription):
     assert updated.status == SubscriptionStatusEnum.PAST_DUE
 
 
+@pytest.mark.breaks_money_specification(
+    "seeds a settled plan payment as a precondition; the settlement that writes its invoice is not the subject"
+)
 async def test_renewal_idempotency_skips_duplicate(
     db_session,
     test_user,

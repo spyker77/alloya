@@ -66,7 +66,6 @@ which only resolves inside compose. One-liner: `export DATABASE_URL="$(grep -h '
 | `bench_call_load` | Does call #N sound like call #1 (`--mode concurrency --fleet 1 4 8`), and does a long call drift (`--mode endurance --minutes 12`)? SpeechKit caller clips, no OpenAI. | real model — рубли, dev stack up |
 | `check_data_capture` | Can dictated data reach a SYSTEM intact? An AI caller (`--caller openai\|gemini`, e.g. gemini-3.1-flash-live-preview for pronunciation variety) dictates phone numbers (plain/corrected/two-numbers), dates, order IDs, addresses, emails to the real /web-call; scores the SCHEDULED CALLBACK notice + spoken read-back. `limitation` rows document channel limits (letter-by-letter surnames, spoken emails) without gating. | real model + OpenAI/Google caller + **ffmpeg** — localhost only, dev stack up |
 | `gen_rejection_asset` | Regenerates the committed inbound-rejection clip (assets/rejection_line_8k.pcm) after changing REJECTION_LINE or the platform voice. Commit the .pcm it writes. | real SpeechKit — kopecks |
-| `probe_dtmf_livekit` | Do DTMF tones actually cross a REAL LiveKit server (exact RFC codes, order), and does room deletion fire `disconnected`? Run INSIDE the cluster (`kubectl exec -i <dispatcher> -- python - < …`) — the prod VM is VPC-only. Free, isolated qa-dtmf-* room. | prod/dev LiveKit creds |
 | `probe_callback_extract` | Does the callback extractor pull the DICTATED number (words→digits) and map «сейчас/в ближайшее время» to now+5min, on the real agent model? Includes the verbatim prod call-1 transcript and distractor-digits cases. | real model — kopecks |
 | `check_dashboard_numbers` | Recomputes the analytics summary, per-assistant rows and the daily series from raw SQL and compares them with the API. Run after touching analytics, billing cost columns or the call status machine. | dev stack up, seed user |
 | `probe_concurrency` | Dials N simultaneous inbound calls through our own SIP edge (loopback trunk, deleted afterwards) and counts rooms, established sessions and answered turns. Works on the e2e stack; on prod the inbound trunk admits only the carrier's address, so use `deploy/probe-concurrency.sh <ctx> <ns>` only after widening it in a maintenance window, or measure with real calls. | LiveKit API + DB of the target stack |
@@ -80,7 +79,7 @@ which only resolves inside compose. One-liner: `export DATABASE_URL="$(grep -h '
 | `probe_mcp_team` | MCP tools reaching a team assistant end to end. | **blocked**: same |
 | `bench_frame_processing` | The 20 ms audio-frame CPU budget. | free |
 | `bench_voice_amplua` | `VOICE_AMPLUA_COMPATIBILITY` vs the live provider — catches voice-enum rot. | real SpeechKit |
-| `sim_unit_economics` | Offline cost coverage, utilization/answer-rate sensitivity, partner-adjusted contribution and annual cash versus service recognition; explicit BYN/KZT scenarios. | free |
+| `sim_unit_economics` | Offline cost coverage, utilization/answer-rate sensitivity and partner-adjusted contribution; explicit BYN/KZT scenarios. | free |
 
 `provider_facts` is not a harness — it is the writer behind [`PROVIDER_FACTS.md`](PROVIDER_FACTS.md), where the
 `check_realtime_conformance gaps` probes record what Yandex actually did and when. Read that file before asserting
@@ -94,7 +93,7 @@ It reuses the model registry, carrier estimator and catalog. Official Yandex/Exo
 The VM budget is historical, not a fresh supplier quote. Rates must be rechecked before commercial use.
 
 ```bash
-make manual M=sim_unit_economics ARGS="--partner-pct 20 --partner-bonus-pct 10 --interval yearly --sensitivity"
+make manual M=sim_unit_economics ARGS="--partner-pct 20 --partner-bonus-pct 10 --sensitivity"
 make manual M=sim_unit_economics ARGS="--inbound --absorption 50"
 make manual M=sim_unit_economics ARGS="--inbound --inbound-rub-per-minute 0.5 --partner-pct 30"
 ```
@@ -105,15 +104,14 @@ Answer-rate sensitivity includes unanswered initiation fees and an all-unanswere
 both carrier legs. Native search and managed compensation are separate costs. Token/cadence/cache/KB assumptions
 are not calibrated production distributions; sensitivity outputs are not statistical confidence intervals.
 
-Annual reports distinguish cash collection, monthly service revenue, remaining prepaid service and the
-full twelve-month delivery cost. Partner and acquiring costs are allocated across those months for comparison;
-the actual partner payout still follows cash-based agreement terms. Wallet topups are assumed to cover usage
-and rental in the same month, without carryover or payout lag. The initial 90-day bonus is approximated as
-three months in this offline model. Number-rental revenue and supplier cost are explicit independent inputs.
+Every plan is billed monthly, so cash collection and service recognition coincide and the simulator reports
+one month at a time. The actual partner payout follows cash-based agreement terms. Wallet topups are assumed
+to cover usage and rental in the same month, without carryover or payout lag. The initial 90-day bonus is
+approximated as three months in this offline model. Number-rental revenue and supplier cost are explicit independent inputs.
 Setup, fiscalization, taxes, refunds, idle number inventory, support and acquisition costs remain outside the
 reported contribution: none can be silently read as zero in an investment model.
 
-BYN/KZT scenarios require `--regional-plan MONTHLY YEARLY MINUTES OVERAGE`, `--rub-to-currency`,
+BYN/KZT scenarios require `--regional-plan MONTHLY MINUTES OVERAGE`, `--rub-to-currency`,
 `--outbound-rub-per-minute`, `--marking-rub-per-attempt`, `--payment-fee-pct`, `--number-cost-rub` and
 `--number-revenue`. Tariff amounts are in the named local currency; provider inputs are RUB-equivalent.
 This models a shared RUB-billed Yandex account converted into the local reporting currency, **not** Yandex's
@@ -135,7 +133,7 @@ The marking estimate covers original initiated outbound calls with a recorded SI
 Carrier acceptance followed by failed SID persistence, failed transfer attempts, MAV and other optional charges
 need provider-invoice reconciliation; neither the telemetry nor this simulator claims complete spend coverage.
 Before a pricing pivot: reconcile one invoice per rail/direction, measure cohort usage/retention and support,
-then compare monthly/annual and direct/partner contribution without changing the accessible flat offer by guesswork.
+then compare direct/partner contribution without changing the accessible flat offer by guesswork.
 
 ## Presets worth keeping
 
@@ -174,4 +172,4 @@ produces audio. Barge-in itself is fine — `--bargein` recovers the interrupted
 `conversation.item.truncate`, the gesture prod already uses — but `--cancel` shows `response.cancel`
 crashes the Yandex session with a server-side NPE, so never send it. Those two constraints are now SOLVED and shipped (2026-08-30): the mic gate in `CallerTurnEngine` never
 appends while a wanted reply is in flight, and the 400ms re-ask covers the response that never produces audio.
-Prod runs `VAD_ENGINE=manual` on the fp32 Smart Turn export; `make e2e-manualturn` is the end-to-end gate.
+We own every turn on the fp32 Smart Turn export — there is no VAD setting to run without it; `make e2e-manualturn` is the end-to-end gate.

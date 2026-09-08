@@ -4,7 +4,7 @@ import math
 import struct
 import threading
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, call
+from unittest.mock import AsyncMock, MagicMock
 
 import orjson
 import pytest
@@ -21,7 +21,6 @@ from src.handlers.call_helpers.caller_turn_engine import CallerResumedAfterCommi
 from src.handlers.call_helpers.caller_vad import CallerVad, VadEvent
 from src.handlers.call_helpers.compensation import CompensationEnum
 from src.handlers.call_helpers.constants import (
-    BACKCHANNEL_MIN_FLOOR_MS,
     CALL_VAD_SILENCE_MS,
     LIMITS,
     MANUAL_BARGE_IN_MIN_VOICE_MS,
@@ -35,7 +34,6 @@ from src.handlers.call_helpers.constants import (
     TIMEOUTS,
 )
 from src.handlers.call_helpers.control_plane import NO_REGREET_WHISPER, OUTBOUND_REINTRO_WHISPER, SELF_ECHO_TAIL_SECONDS
-from src.handlers.call_helpers.cues import BACKCHANNEL_CUE_MS, BACKCHANNEL_TEXT
 from src.handlers.call_helpers.lines import (
     HOLD_REASSURE_LINE,
     IDLE_REENGAGE_LINE,
@@ -44,7 +42,11 @@ from src.handlers.call_helpers.lines import (
 )
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.pcm_audio import lin2ulaw
-from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
+from src.handlers.call_helpers.realtime_provider import (
+    OpenAIRealtimeProvider,
+    YandexRealtimeProvider,
+    resolve_turn_detection,
+)
 from src.handlers.call_helpers.response_output import FRAGMENT_CONTINUATION_INSTRUCTIONS
 from src.handlers.call_helpers.telephony.events import TelephonyMediaReceived
 from src.models.do_not_call import DoNotCallNumber
@@ -82,17 +84,9 @@ def test_server_mode_is_untouched_by_the_manual_work(provider):
     assert config["silence_duration_ms"] == 900
 
 
-def test_openai_serves_semantic_endpointing_natively():
-    config = OpenAIRealtimeProvider().turn_detection(VadEngineEnum.SEMANTIC)
-
-    assert config["type"] == "semantic_vad"
-    assert config["interrupt_response"] is True
-
-
-def test_yandex_degrades_a_strategy_it_cannot_honour_instead_of_sending_it():
-    config = YandexRealtimeProvider().turn_detection(VadEngineEnum.SEMANTIC)
-
-    assert config["type"] == "server_vad"
+def test_manual_is_the_absence_of_provider_turn_detection():
+    assert resolve_turn_detection(VadEngineEnum.MANUAL) is None
+    assert resolve_turn_detection(VadEngineEnum.SERVER_VAD)["type"] == "server_vad"
 
 
 @pytest.mark.parametrize("provider", [YandexRealtimeProvider(), OpenAIRealtimeProvider()], ids=["yandex", "openai"])
@@ -227,14 +221,13 @@ def decides(monkeypatch, complete: bool, probability: float = 0.9) -> list[float
 
     def scored(frames, rate, threshold):
         thresholds.append(threshold)
-        return EndOfUtterance(complete=complete, probability=probability, inferred=True)
+        return EndOfUtterance(complete=complete, probability=probability)
 
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.score_caller_window", scored)
     return thresholds
 
 
 def manual_handler(monkeypatch, complete: bool = True, make=make_call_handler):
-    monkeypatch.setattr(CONFIG, "VAD_ENGINE", VadEngineEnum.MANUAL)
     decides(monkeypatch, complete)
     handler = make()
     handler.provider_ws = AsyncMock()
@@ -254,14 +247,14 @@ async def speak_and_stop(handler, ms: int = 20):
     await settle(handler)
 
 
-async def test_the_bridge_voice_event_drives_the_turn_only_under_manual_turns(monkeypatch):
+async def test_the_bridge_voice_event_drives_the_turn_only_while_we_own_it():
     handler = make_call_handler()
 
-    monkeypatch.setattr(CONFIG, "VAD_ENGINE", VadEngineEnum.SERVER_VAD)
+    handler._cp_provider_vad_forced = True
     await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
     assert handler.turn.caller_speaking is False
 
-    monkeypatch.setattr(CONFIG, "VAD_ENGINE", VadEngineEnum.MANUAL)
+    handler._cp_provider_vad_forced = False
     await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
     assert handler.turn.caller_speaking is True
 
@@ -475,109 +468,11 @@ async def test_a_line_we_spoke_long_ago_no_longer_masks_a_caller_who_repeats_it(
     assert sent(handler).count("response.create") == 1
 
 
-async def _long_monologue_pause(handler, monkeypatch, vad_closes_first):
-    decides(monkeypatch, complete=False, probability=0.2)
-    handler._cp_synthesize_line = AsyncMock(return_value=b"\x00\x00" * 1760 + b"\x10\x27" * 8000)
-    chunks: list[bytes] = []
-    handler._cp_send_audio_chunk = AsyncMock(side_effect=lambda pcm, rate: chunks.append(pcm))
-    await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
-    payload = base64.b64encode(lin2ulaw(_pcm8k(20))).decode()
-    await handler._handle_media_event(TelephonyMediaReceived(audio_payload=payload, timestamp=1, track="inbound"))
-    handler.clock.advance(BACKCHANNEL_MIN_FLOOR_MS / 1000)
-    await handler._cp_caller_vad_event(VadEvent.SILENCE_STARTED)
-    if vad_closes_first:
-        handler.clock.advance(MANUAL_ENDPOINT_SILENCE_MS / 1000)
-        await handler._cp_caller_vad_event(VadEvent.SPEECH_ENDED)
-    await settle(handler)
-    return chunks
-
-
 PAUSE_ORDERS = pytest.mark.parametrize(
     "vad_closes_first",
     [False, True],
     ids=["verdict-while-speaking", "verdict-in-the-pause"],
 )
-
-
-@PAUSE_ORDERS
-async def test_with_backchannels_off_a_long_pause_is_answered_with_nothing(monkeypatch, vad_closes_first):
-    monkeypatch.setattr(CONFIG, "BACKCHANNELS", False)
-    handler = manual_handler(monkeypatch, complete=False, make=lambda: make_call_handler(clock=DrivenClock()))
-
-    chunks = await _long_monologue_pause(handler, monkeypatch, vad_closes_first)
-
-    assert chunks == []
-    assert handler.state.backchannels == 0
-
-
-@PAUSE_ORDERS
-async def test_with_backchannels_on_a_long_pause_earns_a_short_aside_that_touches_no_turn_state(
-    monkeypatch,
-    vad_closes_first,
-):
-    monkeypatch.setattr(CONFIG, "BACKCHANNELS", True)
-    handler = manual_handler(monkeypatch, complete=False, make=lambda: make_call_handler(clock=DrivenClock()))
-
-    chunks = await _long_monologue_pause(handler, monkeypatch, vad_closes_first)
-
-    assert chunks
-    assert sum(len(c) for c in chunks) == 8000 * 2 * BACKCHANNEL_CUE_MS // 1000
-    assert handler.state.backchannels == 1
-    assert handler._cp_self_speech is None
-    assert handler._cp_recent_line() == BACKCHANNEL_TEXT
-    assert handler.caller_turn.state is (CallerTurnState.ENDPOINTING if vad_closes_first else CallerTurnState.SPEAKING)
-    assert "input_audio_buffer.commit" not in sent(handler)
-    assert "response.create" not in sent(handler)
-    assert all(m.speaker is not SpeakerEnum.ASSISTANT for m in handler.state.messages)
-
-
-async def test_the_aside_plays_beside_the_turn_lock_so_a_resume_is_never_queued_behind_it(monkeypatch):
-    monkeypatch.setattr(CONFIG, "BACKCHANNELS", True)
-    handler = manual_handler(monkeypatch, complete=False, make=lambda: make_call_handler(clock=DrivenClock()))
-    lock_held_while_playing: list[bool] = []
-
-    async def observe(_seconds):
-        if handler.state.backchannels:
-            lock_held_while_playing.append(handler._caller_turn_lock.locked())
-
-    handler.clock.on_wait = observe
-    await _long_monologue_pause(handler, monkeypatch, vad_closes_first=True)
-
-    assert len(lock_held_while_playing) >= BACKCHANNEL_CUE_MS // 20
-    assert not any(lock_held_while_playing)
-
-
-@PAUSE_ORDERS
-async def test_the_first_caller_speech_warms_the_cue_so_the_aside_at_the_floor_costs_no_synthesis(
-    monkeypatch,
-    vad_closes_first,
-):
-    monkeypatch.setattr(CONFIG, "BACKCHANNELS", True)
-    handler = manual_handler(monkeypatch, complete=False, make=lambda: make_call_handler(clock=DrivenClock()))
-    synthesized_before_the_pause: list[int] = []
-
-    async def observe(_seconds):
-        if handler.state.backchannels:
-            synthesized_before_the_pause.append(handler._cp_synthesize_line.await_count)
-
-    handler.clock.on_wait = observe
-    await _long_monologue_pause(handler, monkeypatch, vad_closes_first)
-
-    assert handler._cp_synthesize_line.await_args_list == [call(BACKCHANNEL_TEXT)]
-    assert synthesized_before_the_pause and all(n == 1 for n in synthesized_before_the_pause)
-    assert handler._cp_speech_in_flight == 0
-
-
-async def test_with_backchannels_off_no_cue_is_synthesized_when_the_caller_speaks(monkeypatch):
-    monkeypatch.setattr(CONFIG, "BACKCHANNELS", False)
-    monkeypatch.setattr(CONFIG, "DEAD_AIR_CUE", False)
-    handler = manual_handler(monkeypatch, complete=False, make=lambda: make_call_handler(clock=DrivenClock()))
-    handler._cp_synthesize_line = AsyncMock()
-
-    await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
-    await settle(handler)
-
-    assert handler._cp_synthesize_line.await_count == 0
 
 
 async def test_the_web_leg_tells_the_browser_about_a_caller_who_barges_over_the_check_in(monkeypatch):
@@ -649,9 +544,9 @@ async def test_a_media_leg_that_does_advertise_a_voice_source_keeps_manual_turns
     assert handler._cp_push_session_update.await_count == 0
 
 
-async def test_server_vad_never_gates_the_mic(monkeypatch):
-    monkeypatch.setattr(CONFIG, "VAD_ENGINE", VadEngineEnum.SERVER_VAD)
+async def test_a_degraded_leg_on_provider_endpointing_never_gates_the_mic():
     handler = make_call_handler()
+    handler._cp_provider_vad_forced = True
     handler.provider_ws = AsyncMock()
     handler.provider_ws.state = SimpleNamespace(name="OPEN")
 
@@ -683,7 +578,6 @@ async def test_the_web_probe_drives_the_same_commit_path_as_the_telephony_bridge
 
 
 async def test_a_score_from_a_dead_session_never_drives_the_new_sessions_turn(monkeypatch):
-    monkeypatch.setattr(CONFIG, "VAD_ENGINE", VadEngineEnum.MANUAL)
     handler = make_call_handler()
     handler.provider_ws = AsyncMock()
     handler.provider_ws.state = SimpleNamespace(name="OPEN")
@@ -692,7 +586,7 @@ async def test_a_score_from_a_dead_session_never_drives_the_new_sessions_turn(mo
     def gated(frames, rate, threshold):
         gate = old_session_gate if len(frames[0]) == 320 else new_session_gate
         gate.wait(2)
-        return EndOfUtterance(complete=True, probability=0.9, inferred=True)
+        return EndOfUtterance(complete=True, probability=0.9)
 
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.score_caller_window", gated)
 
@@ -719,8 +613,11 @@ async def test_a_score_from_a_dead_session_never_drives_the_new_sessions_turn(mo
     await settle(handler)
 
 
+def _is_score(task) -> bool:
+    return "_cp_score_endpoint" in repr(task.get_coro())
+
+
 async def test_cancelling_caller_turn_tasks_reaches_every_score_in_flight(monkeypatch):
-    monkeypatch.setattr(CONFIG, "VAD_ENGINE", VadEngineEnum.MANUAL)
     handler = make_call_handler()
     handler.provider_ws = AsyncMock()
     handler.provider_ws.state = SimpleNamespace(name="OPEN")
@@ -728,7 +625,7 @@ async def test_cancelling_caller_turn_tasks_reaches_every_score_in_flight(monkey
 
     def gated(frames, rate, threshold):
         release.wait(2)
-        return EndOfUtterance(complete=True, probability=0.9, inferred=True)
+        return EndOfUtterance(complete=True, probability=0.9)
 
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.score_caller_window", gated)
 
@@ -736,17 +633,18 @@ async def test_cancelling_caller_turn_tasks_reaches_every_score_in_flight(monkey
     await handler._handle_media_event(TelephonyMediaReceived(audio_payload=payload, timestamp=1, track="inbound"))
     await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
     await handler._cp_caller_vad_event(VadEvent.SPEECH_ENDED)
-    first = next(iter(handler._caller_side_tasks))
+    first = next(task for task in handler._caller_side_tasks if _is_score(task))
     await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
     await handler._cp_caller_vad_event(VadEvent.SPEECH_ENDED)
 
     tasks = list(handler._caller_side_tasks)
+    scores = [task for task in tasks if _is_score(task)]
     handler._cp_cancel_caller_turn_tasks()
     release.set()
     await asyncio.gather(*tasks, return_exceptions=True)
 
-    assert first in tasks
-    assert len(tasks) == 2
+    assert first in scores
+    assert len(scores) == 2
     assert all(task.cancelled() for task in tasks)
     assert "input_audio_buffer.commit" not in sent(handler)
 
@@ -779,11 +677,8 @@ async def test_a_reconnect_mid_reply_does_not_leave_the_caller_muted(monkeypatch
 
 @pytest.mark.parametrize("forced", [False, True])
 @pytest.mark.parametrize("supports", [False, True])
-@pytest.mark.parametrize("eou", [False, True])
-def test_the_session_and_the_turn_owner_never_disagree_about_who_endpoints(monkeypatch, forced, supports, eou):
+def test_the_session_and_the_turn_owner_never_disagree_about_who_endpoints(monkeypatch, forced, supports):
     handler = make_call_handler()
-    monkeypatch.setattr(CONFIG, "VAD_ENGINE", VadEngineEnum.MANUAL)
-    monkeypatch.setattr("src.handlers.call_helpers.control_plane.eou_available", lambda: eou)
     monkeypatch.setattr(type(handler), "SUPPORTS_MANUAL_TURNS", supports)
     handler._cp_provider_vad_forced = forced
 
@@ -791,11 +686,10 @@ def test_the_session_and_the_turn_owner_never_disagree_about_who_endpoints(monke
     session_leaves_endpointing_to_us = handler._cp_turn_detection() is None
 
     assert drives_turns is session_leaves_endpointing_to_us
-    assert drives_turns is (supports and eou and not forced)
+    assert drives_turns is (supports and not forced)
 
 
 async def test_each_rung_of_the_ladder_is_scored_against_its_own_threshold(monkeypatch):
-    monkeypatch.setattr(CONFIG, "VAD_ENGINE", VadEngineEnum.MANUAL)
     monkeypatch.setattr(CONFIG, "EOU_RUNG_THRESHOLDS", (0.5, 0.7, 0.9))
     thresholds = decides(monkeypatch, complete=False)
     handler = make_call_handler()
@@ -816,7 +710,6 @@ def _payloads(handler):
 
 
 def _pushing_handler(monkeypatch):
-    monkeypatch.setattr(CONFIG, "VAD_ENGINE", VadEngineEnum.MANUAL)
     handler = make_call_handler()
     handler.provider_ws = AsyncMock()
     handler.provider_ws.state = SimpleNamespace(name="OPEN")
@@ -877,7 +770,6 @@ async def test_a_reconnected_session_is_armed_from_scratch(monkeypatch):
 
 
 async def test_a_failed_score_returns_the_turn_to_the_ladder_instead_of_wedging_it(monkeypatch):
-    monkeypatch.setattr(CONFIG, "VAD_ENGINE", VadEngineEnum.MANUAL)
 
     def boom(frames, rate, threshold):
         raise ValueError("odd byte count")
@@ -927,7 +819,6 @@ async def carrier_turn_handler(monkeypatch, create_call):
     handler.assistant_config.workspace_id = call_row.workspace_id
     handler.state.waiting_for_initial_greeting = False
     handler._launch_control_decision = MagicMock()
-    handler._cp_warm_cues = MagicMock()
     yield handler
     handler._cp_cancel_caller_turn_tasks()
 
@@ -1057,22 +948,6 @@ async def test_a_late_genuine_transcript_of_a_lapsed_turn_is_answered_at_once(mo
     assert handler.caller_turn.state is CallerTurnState.AWAITING_REPLY
 
 
-async def test_an_aside_never_parks_the_engine_even_though_the_line_hears_it(monkeypatch):
-    handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
-    await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
-    handler._cp_aside_playing = True
-
-    await handler._cp_own_playout(True)
-    assert handler.caller_turn.state is CallerTurnState.SPEAKING
-    assert handler.caller_turn.own_speech_open is False
-    handler._cp_aside_playing = False
-    await handler._cp_own_playout(False)
-
-    assert handler.caller_turn.state is CallerTurnState.SPEAKING
-    await handler._cp_own_playout(True)
-    assert handler.caller_turn.own_speech_open is True
-
-
 def test_after_the_greeting_a_call_we_placed_is_told_to_reintroduce_itself_and_a_received_one_not_to(monkeypatch):
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
     handler.call.direction = CallDirectionEnum.OUTGOING
@@ -1125,7 +1000,7 @@ async def test_a_goodbye_the_caller_talks_over_cancels_the_hangup(monkeypatch):
 
     handler._cp_play_reengagement = AsyncMock(side_effect=barged)
     handler._cp_apply_end = AsyncMock()
-    handler.state.last_response_heard = False
+    handler._cp_answered_turn = handler._cp_caller_turns - 1
 
     await handler._apply_end_decision()
 
@@ -1137,7 +1012,7 @@ async def test_a_goodbye_nobody_interrupts_ends_the_call_after_a_short_grace(mon
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
     handler._cp_play_reengagement = AsyncMock(return_value=True)
     handler._cp_apply_end = AsyncMock()
-    handler.state.last_response_heard = False
+    handler._cp_answered_turn = handler._cp_caller_turns - 1
 
     await handler._apply_end_decision()
 
@@ -1149,7 +1024,7 @@ async def test_an_afterthought_inside_the_grace_after_the_goodbye_cancels_the_ha
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
     handler._cp_play_reengagement = AsyncMock(return_value=True)
     handler._cp_apply_end = AsyncMock()
-    handler.state.last_response_heard = False
+    handler._cp_answered_turn = handler._cp_caller_turns - 1
 
     async def speak_up(_seconds):
         handler._cp_caller_turns += 1
@@ -1255,7 +1130,7 @@ async def test_an_afterthought_after_the_models_own_goodbye_cancels_the_hangup(m
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
     handler._cp_play_reengagement = AsyncMock(return_value=True)
     handler._cp_apply_end = AsyncMock()
-    handler.state.last_response_heard = True
+    handler._cp_answered_turn = handler._cp_caller_turns
 
     async def speak_up(_seconds):
         handler._cp_caller_turns += 1
@@ -1272,7 +1147,7 @@ async def test_the_models_own_goodbye_still_ends_the_call_when_nobody_speaks(mon
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
     handler._cp_play_reengagement = AsyncMock(return_value=True)
     handler._cp_apply_end = AsyncMock()
-    handler.state.last_response_heard = True
+    handler._cp_answered_turn = handler._cp_caller_turns
 
     await handler._apply_end_decision()
 
@@ -1404,16 +1279,15 @@ async def test_a_late_transcript_never_releases_audio_over_the_next_utterance(ca
 
 
 @pytest.mark.parametrize("make", [make_call_handler, make_web_handler])
-@pytest.mark.parametrize("vad", [VadEngineEnum.MANUAL, VadEngineEnum.SERVER_VAD])
-async def test_authoritative_caller_speech_rejects_a_late_response_on_both_legs(monkeypatch, make, vad):
+@pytest.mark.parametrize("provider_endpoints", [False, True])
+async def test_authoritative_caller_speech_rejects_a_late_response_on_both_legs(monkeypatch, make, provider_endpoints):
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make(clock=DrivenClock()))
     handler.state.waiting_for_initial_greeting = False
-    handler._cp_warm_cues = MagicMock()
-    monkeypatch.setattr(CONFIG, "VAD_ENGINE", vad)
-    if vad is VadEngineEnum.MANUAL:
-        await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
-    else:
+    handler._cp_provider_vad_forced = provider_endpoints
+    if provider_endpoints:
         await handler._cp_provider_speech_started()
+    else:
+        await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
     handler.turn.caller_speaking = True
 
     async def receive_audio(item):
@@ -1441,8 +1315,8 @@ async def test_authoritative_caller_speech_rejects_a_late_response_on_both_legs(
         return any(c.args[0].get("type") == "audio" for c in handler.send_to_browser.call_args_list)
 
     await receive_audio("late-response")
-    assert audible() is (vad is VadEngineEnum.SERVER_VAD)
-    if vad is VadEngineEnum.MANUAL:
+    assert audible() is provider_endpoints
+    if not provider_endpoints:
         await handler._cp_caller_turns_frame(b"\x00" * 320, 8000)
         await handler._cp_caller_vad_event(VadEvent.SPEECH_ENDED)
         await settle(handler)
@@ -1469,7 +1343,7 @@ async def test_an_unresolved_afterthought_cancels_the_action(
     speech_ends,
 ):
     handler = carrier_turn_handler
-    handler.state.last_response_heard = False
+    handler._cp_answered_turn = handler._cp_caller_turns - 1
     handler.assistant_config.forward_phone_number = "+79991234567"
     handler.call.call_sid = "afterthought-call"
 
@@ -1505,7 +1379,7 @@ async def _no_wait(seconds):
 @pytest.mark.parametrize("action", ["end", "escalate"])
 async def test_an_echo_that_lapsed_before_the_line_never_cancels_the_action(monkeypatch, action):
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
-    handler.state.last_response_heard = False
+    handler._cp_answered_turn = handler._cp_caller_turns - 1
     handler.assistant_config.forward_phone_number = "+79991234567"
     handler.call.call_sid = "stale-orphan-call"
     handler._cp_orphan_until = handler.clock.now() + ORPHAN_TRANSCRIPT_WINDOW_MS / 1000
@@ -1523,7 +1397,7 @@ async def test_an_echo_that_lapsed_before_the_line_never_cancels_the_action(monk
 @pytest.mark.parametrize("action", ["end", "escalate"])
 async def test_speech_that_lapses_while_the_line_plays_cancels_the_action(monkeypatch, action):
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
-    handler.state.last_response_heard = False
+    handler._cp_answered_turn = handler._cp_caller_turns - 1
     handler.assistant_config.forward_phone_number = "+79991234567"
     handler.call.call_sid = "fresh-orphan-call"
 

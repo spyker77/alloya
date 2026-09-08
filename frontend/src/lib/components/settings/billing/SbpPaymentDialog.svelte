@@ -3,7 +3,7 @@
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
 	import { requestSbpPayment } from '$lib/api/generated';
-	import type { BillingIntervalEnum, SbpPaymentResponse } from '$lib/api/generated';
+	import type { SbpPaymentResponse } from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
 	import { Dialog } from '$lib/components/ui/dialog';
@@ -24,7 +24,6 @@
 	type DialogState = 'select_plan' | 'show_qr';
 
 	let dialogState = $state<DialogState>('select_plan');
-	let billingInterval = $state<BillingIntervalEnum>('monthly');
 	let selectedPlanId = $state<string | null>(null);
 	let isSubmitting = $state(false);
 	let qrPaymentResult = $state<SbpPaymentResponse | null>(null);
@@ -32,7 +31,6 @@
 
 	function resetState() {
 		dialogState = 'select_plan';
-		billingInterval = 'monthly';
 		selectedPlanId = null;
 		qrPaymentResult = null;
 		qrDataUrl = null;
@@ -54,7 +52,7 @@
 		isSubmitting = true;
 		try {
 			const result = await requestSbpPayment({
-				body: { plan_id: selectedPlanId, billing_interval: billingInterval },
+				body: { plan_id: selectedPlanId },
 				throwOnError: true
 			});
 			const dataUrl = await QRCode.toDataURL(result.deeplink, {
@@ -85,7 +83,7 @@
 		<div class="space-y-5">
 			<p class="text-muted-foreground text-sm">{m.settings_sbp_select_plan_description()}</p>
 
-			<PlanPickerList {open} bind:billingInterval bind:selectedPlanId />
+			<PlanPickerList {open} bind:selectedPlanId />
 
 			<div class="flex justify-end gap-2">
 				<Button variant="outline" onclick={close} disabled={isSubmitting}>

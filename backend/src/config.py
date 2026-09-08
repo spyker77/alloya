@@ -4,7 +4,6 @@ from pydantic import Field, computed_field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from src.ai.eou.constants import EOU_PROBABILITY_CEILING
-from src.enums.assistant import VadEngineEnum
 from src.enums.billing import PaymentProviderEnum
 from src.enums.common import CountryCodeEnum, CurrencyEnum, EnvironmentEnum
 from src.enums.knowledge import KnowledgeBackendEnum
@@ -108,10 +107,7 @@ class Config(BaseSettings):
     PRIMARY_WIRE_PROVIDER: PaymentProviderEnum = Field(default=PaymentProviderEnum.TOCHKA_BUSINESS)
     PRIMARY_CARD_PROVIDER: PaymentProviderEnum = Field(default=PaymentProviderEnum.CLOUDPAYMENTS)
 
-    VAD_ENGINE: VadEngineEnum = Field(default=VadEngineEnum.MANUAL)
     TELEPHONY_ECHO_CANCELLATION: bool = Field(default=True)
-    DEAD_AIR_CUE: bool = Field(default=False)
-    BACKCHANNELS: bool = Field(default=False)
     REALTIME_MODEL: str = Field(default="speech-realtime-260528")
     EOU_MODEL_PATH: str = Field(default="/usr/local/share/alloya/smart-turn-v3.2.onnx")
     EOU_RUNG_THRESHOLDS: tuple[float, ...] = Field(default=(0.99, 0.96))

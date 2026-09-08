@@ -4,9 +4,9 @@ from tests.conftest import FakeRentalManager
 from src.enums.billing import SubscriptionStatusEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.services.billing import (
-    can_workspace_claim_pooled_phones,
-    can_workspace_rent_phones,
     compute_balance_runway,
+    rental_admission,
+    workspace_subscription,
 )
 from src.services.phone_number import PhoneNumberService
 
@@ -71,7 +71,7 @@ async def test_compute_balance_runway_sums_active_rented_only(
         (SubscriptionStatusEnum.CANCELLED, False),
     ],
 )
-async def test_can_workspace_rent_phones_subscription_status_gating(
+async def test_a_new_rental_is_gated_by_subscription_status(
     db_session,
     test_user,
     create_subscription,
@@ -80,14 +80,14 @@ async def test_can_workspace_rent_phones_subscription_status_gating(
 ):
     await create_subscription(status=status)
 
-    ok, _ = await can_workspace_rent_phones(test_user.workspace_id)
+    ok, _ = rental_admission(await workspace_subscription(test_user.workspace_id), new_rental=True)
     assert ok is expected
 
 
 async def test_rent_gate_blocks_at_spend_cap(db_session, test_user, create_subscription):
     await create_subscription(spend_cap=50_000, cycle_debit_minor=50_000)
 
-    ok, reason = await can_workspace_rent_phones(test_user.workspace_id)
+    ok, reason = rental_admission(await workspace_subscription(test_user.workspace_id), new_rental=True)
 
     assert ok is False
     assert "лимит" in reason.lower()
@@ -96,7 +96,7 @@ async def test_rent_gate_blocks_at_spend_cap(db_session, test_user, create_subsc
 async def test_rent_gate_allows_below_spend_cap(db_session, test_user, create_subscription):
     await create_subscription(spend_cap=50_000, cycle_debit_minor=49_999)
 
-    ok, _ = await can_workspace_rent_phones(test_user.workspace_id)
+    ok, _ = rental_admission(await workspace_subscription(test_user.workspace_id), new_rental=True)
 
     assert ok is True
 
@@ -110,7 +110,7 @@ async def test_rent_gate_allows_below_spend_cap(db_session, test_user, create_su
         (SubscriptionStatusEnum.CANCELLED, False),
     ],
 )
-async def test_can_workspace_claim_pooled_phones_subscription_status_gating(
+async def test_a_pooled_claim_is_gated_by_subscription_status(
     db_session,
     test_user,
     create_subscription,
@@ -119,20 +119,20 @@ async def test_can_workspace_claim_pooled_phones_subscription_status_gating(
 ):
     await create_subscription(status=status)
 
-    ok, reason = await can_workspace_claim_pooled_phones(test_user.workspace_id)
+    ok, reason = rental_admission(await workspace_subscription(test_user.workspace_id), new_rental=False)
     assert ok is expected
     if not expected:
         assert reason
 
 
-async def test_can_workspace_claim_pooled_phones_past_due_reason_is_distinct(
+async def test_a_pooled_claim_past_due_gives_its_own_reason(
     db_session,
     test_user,
     create_subscription,
 ):
     await create_subscription(status=SubscriptionStatusEnum.PAST_DUE)
 
-    ok, reason = await can_workspace_claim_pooled_phones(test_user.workspace_id)
+    ok, reason = rental_admission(await workspace_subscription(test_user.workspace_id), new_rental=False)
     assert ok is False
     assert "просрочена" in reason  # not the cancelled-subscription wording
 

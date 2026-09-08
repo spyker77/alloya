@@ -2,7 +2,6 @@ import logging
 
 import orjson
 
-from src.ai.tool_definitions import TRANSFER_TO_HUMAN
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.lines import TRANSFER_NO_ANSWER_LINE, SpokenLineEnum
 from src.handlers.call_helpers.messages import MessageBuilder
@@ -110,7 +109,7 @@ class CallToolsExecutor:
         except Exception:
             logger.exception(f"Error handling tool call for call {self.handler.call_id}")
 
-    async def execute_transfer(self, phone_number: str, tool_call_id: str | None):
+    async def execute_transfer(self, phone_number: str):
         try:
             if not phone_number.startswith("+"):
                 logger.warning(f"Call {self.handler.call_id} - Transfer number should be E.164 format")
@@ -128,12 +127,6 @@ class CallToolsExecutor:
                         MessageBuilder.transfer_failed_message("Перевод не выполнен")
                     )
                     await self.handler._cp_play_reengagement(TRANSFER_NO_ANSWER_LINE)
-                    await self._send_tool_response(
-                        tool_call_id,
-                        TRANSFER_TO_HUMAN.name,
-                        orjson.dumps({"status": "no_answer"}).decode(),
-                        True,
-                    )
             else:
                 logger.error(f"Call {self.handler.call_id} - Cannot transfer: no call_sid")
                 await self.handler.update_call_messages(
@@ -142,23 +135,11 @@ class CallToolsExecutor:
                 await self.handler._cp_play_reengagement(
                     self.handler._cp_spoken_line(SpokenLineEnum.TRANSFER_UNAVAILABLE)
                 )
-                await self._send_tool_response(
-                    tool_call_id,
-                    TRANSFER_TO_HUMAN.name,
-                    orjson.dumps({"status": "transfer_unavailable"}).decode(),
-                    True,
-                )
 
         except Exception as e:
             logger.exception(f"Error transferring call {self.handler.call_id}")
             await self.handler.update_call_messages(MessageBuilder.transfer_failed_message(str(e)))
             await self.handler._cp_play_reengagement(self.handler._cp_spoken_line(SpokenLineEnum.TRANSFER_UNAVAILABLE))
-            await self._send_tool_response(
-                tool_call_id,
-                TRANSFER_TO_HUMAN.name,
-                orjson.dumps({"status": "transfer_unavailable"}).decode(),
-                True,
-            )
 
     async def _send_tool_response(self, tool_call_id: str | None, tool_name: str, output: str, action_blocked: bool):
         await send_tool_response(

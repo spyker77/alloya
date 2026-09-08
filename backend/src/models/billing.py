@@ -20,7 +20,6 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.enums.billing import (
-    BillingIntervalEnum,
     EntitlementHoldReasonEnum,
     InvoiceStatusEnum,
     LegalEntityProfileStatusEnum,
@@ -54,7 +53,6 @@ class BillingPlan(AbstractBase):
     tier: Mapped[str] = mapped_column(String(50), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     monthly_price: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    yearly_price: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     currency: Mapped[CurrencyEnum] = mapped_column(
         Enum(CurrencyEnum, native_enum=False, length=64),
         nullable=False,
@@ -65,7 +63,12 @@ class BillingPlan(AbstractBase):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
-    subscriptions: Mapped[list["Subscription"]] = relationship("Subscription", back_populates="plan", lazy="raise")
+    subscriptions: Mapped[list["Subscription"]] = relationship(
+        "Subscription",
+        back_populates="plan",
+        foreign_keys="Subscription.plan_id",
+        lazy="raise",
+    )
 
 
 class Subscription(AbstractBase):
@@ -92,11 +95,6 @@ class Subscription(AbstractBase):
     billing_anchor_day: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     usage_anchor_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
     funding_payment_id: Mapped[UUID | None] = mapped_column(Uuid, nullable=True)
-    billing_interval: Mapped[BillingIntervalEnum] = mapped_column(
-        Enum(BillingIntervalEnum, native_enum=False, length=64),
-        nullable=False,
-        default=BillingIntervalEnum.MONTHLY,
-    )
     current_period_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     current_period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     usage_cycle_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -132,9 +130,18 @@ class Subscription(AbstractBase):
         nullable=False,
         index=True,
     )
+    pending_plan_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("billing_plans.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
 
     workspace: Mapped["Workspace"] = relationship("Workspace", back_populates="subscription", lazy="raise")
-    plan: Mapped["BillingPlan"] = relationship("BillingPlan", back_populates="subscriptions", lazy="raise")
+    plan: Mapped["BillingPlan"] = relationship(
+        "BillingPlan",
+        back_populates="subscriptions",
+        foreign_keys=[plan_id],
+        lazy="raise",
+    )
 
 
 class Payment(AbstractBase):
@@ -168,10 +175,6 @@ class Payment(AbstractBase):
         index=True,
     )
     description: Mapped[str | None] = mapped_column(String(500), nullable=True)
-    billing_interval: Mapped[BillingIntervalEnum | None] = mapped_column(
-        Enum(BillingIntervalEnum, native_enum=False, length=64),
-        nullable=True,
-    )
     payment_provider: Mapped[PaymentProviderEnum] = mapped_column(
         Enum(PaymentProviderEnum, native_enum=False, length=64),
         nullable=False,

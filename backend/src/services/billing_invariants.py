@@ -9,6 +9,9 @@ from sqlalchemy.orm import joinedload
 from src.enums.billing import InvoiceStatusEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.models.billing import Invoice, Payment, PaymentRefund, Subscription
 from src.services.billing import RENEWAL_GRACE, is_paid_through, resolve_entitlement
+from src.services.invoice import bills_a_period
+from src.services.payment_receipts import received_amount
+from src.services.subscription_schedule import load_scheduled_plan_change
 from src.services.usage_cycle import bundle_seconds_used, debit_minor, service_until_for
 from src.utils.time_utils import utcnow
 
@@ -82,7 +85,8 @@ async def billing_violations(db: AsyncSession, workspace_id: UUID) -> list[Viola
             )
         ).scalars()
     )
-    for earlier, later in pairwise(invoices):
+    periods_billed = [invoice for invoice in invoices if bills_a_period(invoice)]
+    for earlier, later in pairwise(periods_billed):
         if earlier.period_end != later.period_start:
             found.append(
                 Violation(
@@ -92,7 +96,7 @@ async def billing_violations(db: AsyncSession, workspace_id: UUID) -> list[Viola
                 )
             )
 
-    periods = [i.period_start for i in invoices]
+    periods = [invoice.period_start for invoice in periods_billed]
     if len(periods) != len(set(periods)):
         found.append(Violation("one_invoice_per_period", f"two invoices share a period start in {periods}"))
 
@@ -109,15 +113,18 @@ async def billing_violations(db: AsyncSession, workspace_id: UUID) -> list[Viola
     )
     invoiced_payments = {i.payment_id for i in invoices if i.payment_id is not None}
     for payment in settled:
-        if payment.refunded_amount and payment.refunded_amount >= payment.amount:
+        if payment.id in invoiced_payments:
             continue
-        if payment.id not in invoiced_payments:
-            found.append(
-                Violation(
-                    "settled_plan_payment_is_invoiced",
-                    f"payment {payment.id} took {payment.amount} for a plan but no invoice records it",
-                )
+        accounted = payment.wallet_credit_minor + payment.refunded_amount
+        if accounted >= payment.amount:
+            continue
+        found.append(
+            Violation(
+                "settled_plan_payment_is_accounted_for",
+                f"payment {payment.id} took {payment.amount} for a plan but no invoice records it and only "
+                f"{accounted} reached the wallet or came back",
             )
+        )
 
     ledgered = dict(
         (
@@ -143,12 +150,21 @@ async def billing_violations(db: AsyncSession, workspace_id: UUID) -> list[Viola
         paid = by_id.get(invoice.payment_id) if invoice.payment_id is not None else None
         if invoice.status is not InvoiceStatusEnum.FINALIZED or paid is None:
             continue
-        moved = paid.amount - (paid.refunded_amount or 0)
-        if invoice.total != moved:
+        charged = received_amount(paid)
+        if invoice.total != paid.amount:
             found.append(
                 Violation(
                     "invoice_matches_the_money",
-                    f"invoice {invoice.number} says {invoice.total} was due but payment {paid.id} moved {moved}",
+                    f"invoice {invoice.number} bills {invoice.total} but payment {paid.id} was raised for "
+                    f"{paid.amount}",
+                )
+            )
+        elif charged < invoice.total:
+            found.append(
+                Violation(
+                    "invoice_matches_the_money",
+                    f"invoice {invoice.number} bills {invoice.total} but payment {paid.id} only ever brought in "
+                    f"{charged}",
                 )
             )
 
@@ -160,7 +176,9 @@ async def billing_violations(db: AsyncSession, workspace_id: UUID) -> list[Viola
             )
         )
 
-    held_for_payment = subscription.next_retry_at is not None and subscription.next_retry_at > utcnow()
+    held_for_payment = (
+        subscription.next_retry_at is not None and subscription.next_retry_at > utcnow()
+    ) or is_paid_through(subscription)
     if (
         subscription.status == SubscriptionStatusEnum.ACTIVE
         and subscription.current_period_end is not None
@@ -172,6 +190,23 @@ async def billing_violations(db: AsyncSession, workspace_id: UUID) -> list[Viola
                 Violation(
                     "renewal_liveness",
                     f"subscription is ACTIVE but its period ended {overdue} ago — renewal has stopped firing",
+                )
+            )
+
+    if subscription.pending_plan_id is not None:
+        if await load_scheduled_plan_change(db, subscription) is None:
+            found.append(
+                Violation(
+                    "scheduled_change_is_servable",
+                    f"subscription {subscription.id} is scheduled onto plan {subscription.pending_plan_id}, "
+                    f"which cannot be sold to it — the renewal would silently keep the current plan",
+                )
+            )
+        if subscription.status == SubscriptionStatusEnum.CANCELLED:
+            found.append(
+                Violation(
+                    "scheduled_change_is_servable",
+                    f"subscription {subscription.id} is CANCELLED but still carries a scheduled plan change",
                 )
             )
 

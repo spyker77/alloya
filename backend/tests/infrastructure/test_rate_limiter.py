@@ -185,9 +185,9 @@ async def test_sequential_requests_respect_limit(clean_rate_limit_key):
     key = clean_rate_limit_key("test:rate_limit:sequential")
 
     # First 3 requests with capacity=3 should all succeed.
-    for i in range(3):
+    for _ in range(3):
         allowed, _ = await RateLimiter.acquire(key, rate=1.0, capacity=3)
-        assert allowed is True, f"Request {i + 1} should be allowed"
+        assert allowed is True
 
     # 4th request should be blocked.
     allowed, retry_after = await RateLimiter.acquire(key, rate=1.0, capacity=3)
@@ -223,7 +223,7 @@ async def test_concurrent_acquire_respects_capacity(clean_rate_limit_key):
     allowed_count = sum(1 for allowed, _ in results if allowed)
 
     # Exactly `capacity` requests should succeed (WatchError retries automatically).
-    assert allowed_count == capacity, f"Expected {capacity}, got {allowed_count}"
+    assert allowed_count == capacity
 
 
 async def test_concurrent_acquire_with_single_capacity(clean_rate_limit_key):
@@ -236,7 +236,7 @@ async def test_concurrent_acquire_with_single_capacity(clean_rate_limit_key):
 
     # Exactly 1 should succeed (WatchError retries automatically).
     allowed_count = sum(1 for allowed, _ in results if allowed)
-    assert allowed_count == 1, f"Expected 1, got {allowed_count}"
+    assert allowed_count == 1
 
 
 async def test_concurrent_wait_for_token_serializes_properly(clean_rate_limit_key):
@@ -252,7 +252,7 @@ async def test_concurrent_wait_for_token_serializes_properly(clean_rate_limit_ke
     elapsed = time.time() - start
 
     # Should take some time for token refills.
-    assert elapsed >= 0.5, f"Should have waited for refills, took {elapsed:.2f}s"
+    assert elapsed >= 0.5
 
 
 async def test_a_redis_blip_denies_instead_of_unleashing_the_dialer(monkeypatch):

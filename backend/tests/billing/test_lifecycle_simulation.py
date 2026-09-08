@@ -5,12 +5,12 @@ from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from unittest.mock import AsyncMock, patch
 
+import pytest
 import time_machine
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
 from src.enums.billing import (
-    BillingIntervalEnum,
     EntitlementHoldReasonEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
@@ -155,7 +155,7 @@ async def test_the_rental_clock_and_the_subscription_clock_are_independent_over_
             status=PhoneNumberStatusEnum.ACTIVE,
             source=PhoneNumberSourceEnum.PROVIDER_RENTED,
             monthly_fee_minor=30_000,
-            next_charged_at=next_billing_date(START.day, START, BillingIntervalEnum.MONTHLY),
+            next_charged_at=next_billing_date(START.day, START),
         )
         await db_session.commit()
         sub_id = subscription.id
@@ -251,7 +251,6 @@ async def test_re_subscribing_late_in_the_month_bills_a_full_month_from_that_day
         payment = await create_payment(
             amount=test_billing_plan.monthly_price,
             plan_id=test_billing_plan.id,
-            billing_interval=BillingIntervalEnum.MONTHLY,
             provider_transaction_id="txn-winback",
         )
         await db_session.commit()
@@ -273,6 +272,7 @@ async def test_re_subscribing_late_in_the_month_bills_a_full_month_from_that_day
     assert revived.current_period_end == datetime(2033, 1, 31, 10, 0, tzinfo=UTC)
 
 
+@pytest.mark.breaks_money_specification("the violation is the subject: it proves the nightly checker fires")
 async def test_the_nightly_invariant_check_reports_a_subscription_that_stopped_billing(
     db_session,
     test_user,
@@ -380,6 +380,7 @@ async def test_a_cycle_rolled_inside_a_promised_dunning_window_is_not_a_refill_v
     assert [v.invariant for v in violations if v.invariant == "usage_cycle_within_period"] == []
 
 
+@pytest.mark.breaks_money_specification("the violation is the subject: it proves the refill check fires")
 async def test_a_cycle_opened_past_every_promise_is_still_a_refill_violation(
     db_session,
     test_user,

@@ -300,7 +300,7 @@ async def test_recall_net_no_tool_name_silently_leaks(name, wrap, caplog):
         out = await process_response_output(output, names(name), dispatch, "completed", log_id="net")
     survived = name in out.text
     flagged = "leaked into transcript" in caplog.text
-    assert (not survived) or flagged, f"{wrap(name)!r} let {name!r} reach the transcript with no recovery or flag"
+    assert (not survived) or flagged
 
 
 _GRID_OFFERED = frozenset({"end_call", "transfer_to_assistant", "file_search"})
@@ -380,7 +380,7 @@ async def test_a_narrated_external_write_is_refused():
         "completed",
     )
 
-    assert dispatched == [], "a narrated write was executed — a booking from a sentence"
+    assert dispatched == []
     assert out.dispatched_tool is False
     assert out.produced_real_turn(heard=True) is False
 

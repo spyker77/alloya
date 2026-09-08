@@ -45,5 +45,4 @@ def record_caller_resumed(resumed: CallerResumedAfterCommit) -> None:
 
 
 def record_endpoint_score(decision: EndOfUtterance, rung: int, threshold: float) -> None:
-    if decision.inferred:
-        _eou_probability.record(decision.probability, {"rung": str(rung), "threshold": threshold})
+    _eou_probability.record(decision.probability, {"rung": str(rung), "threshold": threshold})

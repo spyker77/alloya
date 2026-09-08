@@ -91,6 +91,7 @@ known-first-party = ["src", "alembic"]
 pythonpath = "."
 testpaths = ["tests"]
 markers = [
+    "breaks_money_specification: the test constructs a money state the production paths never produce; give the reason",
     "e2e: full-stack telephony e2e needing Docker (livekit-server+sip); excluded by default, run via `make e2e-*`",
     "telephony: the baseline e2e subset (no special fakes/env); run via `make e2e-telephony`",
     "handoff: e2e subset that also needs the scripted caller + fake classifier; run via `make e2e-handoff`",
@@ -115,7 +116,7 @@ markers = [
     "manualhandoff: e2e subset driving a REAL-audio caller turn through the classifier into a team handoff, the only suite that proves routing survives on the shipped VAD engine; run via `make e2e-manualhandoff`",
     "echo: e2e subset where the carrier leg mirrors our own check-in back as caller speech, to prove the clip plays through and we never answer ourselves; run via `make e2e-echo`",
     "echotalk: e2e subset where a caller talks over our check-in on the echoing carrier leg, to prove the words heard through our own clip are still committed and answered; run via `make e2e-echotalk`",
-    "backchannel: e2e subset where a caller hesitates through a long request on the carrier leg and must hear exactly one short «угу» aside that never splits the turn; run via `make e2e-backchannel`",
+    "monologue: e2e subset where a caller hesitates through a long request on the echoing carrier leg; the turn must not split, the answer must come once, and nothing of ours may play over them; run via `make e2e-monologue`",
     "replyecho: e2e subset where the fake model voices its replies on the echoing carrier leg, to prove the assistant never answers its own echo; run via `make e2e-replyecho`",
 ]
 addopts = [

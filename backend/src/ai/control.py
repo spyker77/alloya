@@ -28,7 +28,6 @@ class ControlOutcome:
     actions: list[SideActionEnum] = field(default_factory=list)
     reason: str | None = None
     confidence: float | None = None
-    dtmf_digits: str = ""
     failed: bool = False
 
     @property
@@ -48,7 +47,6 @@ def _format_transcript(messages: list[MessageInput]) -> str:
 def _stay(
     usage: RunUsage | None,
     actions: list[SideActionEnum] | None = None,
-    dtmf_digits: str = "",
     failed: bool = False,
 ) -> ControlOutcome:
     return ControlOutcome(
@@ -56,13 +54,16 @@ def _stay(
         target=None,
         usage=usage,
         actions=actions or [],
-        dtmf_digits=dtmf_digits,
         failed=failed,
     )
 
 
 def _last_caller(messages: list[MessageInput]) -> str:
     return next((m.content for m in reversed(messages) if m.speaker == SpeakerEnum.CALLER), "")
+
+
+def roster_target(target_index: int, teammates: list[TeammateRef]) -> TeammateRef | None:
+    return teammates[target_index - 1] if 1 <= target_index <= len(teammates) else None
 
 
 ANNOUNCED_HANDOFF_CAUTION = (
@@ -124,25 +125,23 @@ async def decide_action(
     elapsed_ms = (time.monotonic() - started) * 1000
     decision = result.output
     actions = decision.actions
-    dtmf_digits = decision.dtmf_digits if SideActionEnum.SEND_DTMF in actions else ""
     if actions and decision.confidence < SIDE_ACTION_MIN_CONFIDENCE:
         logger.info(
             f"Control: dropping side actions {[a.value for a in actions]} "
             f"at conf={decision.confidence:.2f} < {SIDE_ACTION_MIN_CONFIDENCE}"
         )
         actions = []
-        dtmf_digits = ""
 
     if decision.action == ControlAction.ROUTE:
         if decision.confidence < ROUTE_MIN_CONFIDENCE:
-            return _stay(result.usage, actions, dtmf_digits)
+            return _stay(result.usage, actions)
         idx = decision.target_index
-        if not 1 <= idx <= len(teammates):
+        match = roster_target(idx, teammates)
+        if match is None:
             logger.info(
                 f"Control: route to out-of-range #{idx} (roster={len(teammates)}) — staying ({elapsed_ms:.0f}ms)"
             )
-            return _stay(result.usage, actions, dtmf_digits)
-        match = teammates[idx - 1]
+            return _stay(result.usage, actions)
         logger.info(
             f"Control → ROUTE {match.name} (#{idx}, conf={decision.confidence:.2f}, {elapsed_ms:.0f}ms) {decision.reason}"
         )
@@ -153,12 +152,11 @@ async def decide_action(
             actions=actions,
             reason=decision.reason,
             confidence=decision.confidence,
-            dtmf_digits=dtmf_digits,
         )
 
     if decision.action in (ControlAction.END, ControlAction.ESCALATE):
         if decision.confidence < TERMINAL_MIN_CONFIDENCE:
-            return _stay(result.usage, actions, dtmf_digits)
+            return _stay(result.usage, actions)
         last = _last_caller(convo)
         logger.info(
             f"Control → {decision.action.value.upper()} (conf={decision.confidence:.2f}, {elapsed_ms:.0f}ms) "
@@ -169,7 +167,6 @@ async def decide_action(
             target=None,
             usage=result.usage,
             actions=actions,
-            dtmf_digits=dtmf_digits,
         )
 
-    return _stay(result.usage, actions, dtmf_digits)
+    return _stay(result.usage, actions)

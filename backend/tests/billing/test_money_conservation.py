@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import select, update
+from tests.conftest import MONEY_TEST_AREAS
 
 from src.enums.billing import (
     BalanceReasonEnum,
@@ -20,7 +21,19 @@ from src.services.payment_errors import TopupAmountTooHigh
 from src.services.payment_purchase import TOPUP_MAX_KOPECKS
 from src.taskiq.tasks.billing import reconcile_wallet_ledger_task
 
-from ._spec import SRC, balance_mutation_sites, period_debit_mutation_sites, report
+from ._money_debt import UNTRIAGED_MONEY_SPECIFICATION_DEBT
+from ._spec import (
+    BLOCKING_STATES,
+    SRC,
+    _called_outside,
+    _functions_writing,
+    balance_mutation_sites,
+    period_debit_mutation_sites,
+    report,
+    test_modules_touching_money,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
 
 LEDGER_PRIMITIVE = "src/services/ledger.py"
 
@@ -351,3 +364,54 @@ async def test_a_topup_can_never_overflow_the_balance_column(db_session, create_
 
     with pytest.raises(TopupAmountTooHigh):
         await service._ensure_topup_allowed(subscription.workspace_id, TOPUP_MAX_KOPECKS + 1)
+
+
+OPS_CLEARED_FLAGS = ("resolve_receipt_review", "resolve_archive_obligations")
+
+
+@pytest.mark.parametrize("freer", OPS_CLEARED_FLAGS)
+def test_an_operator_can_clear_a_reconciliation_flag_from_an_ops_script(freer):
+    from_a_script = [caller for caller in _called_outside(freer, owner="") if "scripts/" in caller]
+
+    assert from_a_script != []
+
+
+@pytest.mark.parametrize(("field", "blocker", "freer"), BLOCKING_STATES, ids=[s[0] for s in BLOCKING_STATES])
+def test_every_state_that_can_block_a_customer_has_a_reachable_way_out(field, blocker, freer):
+    writers = _functions_writing(field)
+
+    assert blocker in writers
+    assert freer in writers
+    assert _called_outside(freer, owner=blocker) != []
+
+
+def test_the_money_specification_debt_list_only_names_files_that_still_exist():
+    missing = sorted(
+        {nodeid.split("::")[0] for nodeid in UNTRIAGED_MONEY_SPECIFICATION_DEBT}
+        - {str(path.relative_to(ROOT)) for path in (ROOT / "tests").rglob("test_*.py")}
+    )
+
+    assert missing == []
+
+
+MONEY_GATE_EXEMPT = {
+    "tests/handlers/test_call.py": "reads a Subscription for entitlement; writes no money",
+    "tests/services/test_webhooks.py": "outbound webhook delivery; the Subscription is only a fixture",
+}
+
+
+def test_every_test_that_touches_money_is_gated_by_the_money_specification():
+    ungated = [
+        module
+        for module in test_modules_touching_money()
+        if not MONEY_TEST_AREAS.match(module) and module not in MONEY_GATE_EXEMPT
+    ]
+
+    assert ungated == []
+
+
+def test_the_money_gate_claims_no_module_that_stopped_touching_money():
+    touching = set(test_modules_touching_money())
+    stale = [module for module in MONEY_GATE_EXEMPT if module not in touching]
+
+    assert stale == []

@@ -182,11 +182,11 @@ async def test_create_invoice_request_body_matches_t_api_schema(tbank_config, mo
     # Items: T-API expects items[].price + items[].amount in DECIMAL RUBLES, not kopecks
     assert payload["items"][0]["price"] == 9900.0
     assert payload["items"][0]["amount"] == 9900.0
-    assert payload["items"][0]["unit"] == "Шт", "T-API expects capitalized 'Шт' per published example"
+    assert payload["items"][0]["unit"] == "Шт"
     assert payload["items"][0]["vat"] == "None"
     # Contacts: emails only — phone goes to TOP-LEVEL contactPhone, NOT inside contacts[]
     assert payload["contacts"] == [{"email": "bills@test.ru"}]
-    assert payload["contactPhone"] == "+79991234567", "T-API schema puts contactPhone at top level (not in contacts[])"
+    assert payload["contactPhone"] == "+79991234567"
     # URL hit
     assert "v1/invoice/send" in handler.last["url"]
     # Auth header sent on the underlying request
@@ -397,7 +397,7 @@ async def test_webhook_rejects_invalid_basic_auth(
     elif header_user is not None and header_pass is not None:
         headers.update(basic_auth_header(header_user, header_pass))
 
-    assert await provider.verify_webhook(body, headers) is None, f"case={case} should reject"
+    assert await provider.verify_webhook(body, headers) is None
 
 
 async def test_webhook_rejects_malformed_json(tbank_config, basic_auth_header):
@@ -598,7 +598,7 @@ async def test_sbp_poll_uses_the_b2b_qr_info_endpoint_and_its_own_vocabulary(tba
 
     event = await provider.get_sbp_status("qr-uuid")
 
-    assert "/b2b/qr/qr-uuid/info" in handler.last["url"], handler.last["url"]
+    assert "/b2b/qr/qr-uuid/info" in handler.last["url"]
     assert event is not None
     assert event.event_type == WebhookEventType.PAYMENT_SUCCEEDED
 

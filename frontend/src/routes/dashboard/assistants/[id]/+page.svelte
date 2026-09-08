@@ -649,9 +649,6 @@
 					<Card>
 						<CardHeader>
 							<CardTitle>{m.assistants_analytics_callvolume()}</CardTitle>
-							<CardDescription>
-								{m.assistants_analytics_callvolumedesc()}
-							</CardDescription>
 						</CardHeader>
 						<CardContent>
 							<CallChart data={analyticsCallsData.items} granularity={chartGranularity} />

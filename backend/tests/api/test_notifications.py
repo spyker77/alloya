@@ -46,7 +46,7 @@ async def test_disabling_email_is_refused_at_the_api(test_client, auth_headers, 
 
     service = NotificationService(db_session)
     bindings = await service.list_for_user(test_user.user.id)
-    assert bindings, "the user was left with no way to be notified"
+    assert bindings
 
 
 async def test_disable_missing_binding_returns_404(test_client, auth_headers):

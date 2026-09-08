@@ -4,7 +4,6 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.enums.billing import (
-    BillingIntervalEnum,
     InvoiceStatusEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
@@ -23,7 +22,6 @@ class BillingPlanResponse(BaseModel):
     tier: str
     description: str | None
     monthly_price: int
-    yearly_price: int
     currency: CurrencyEnum
     included_minutes: int
     price_per_extra_minute: int
@@ -37,7 +35,6 @@ class SubscriptionResponse(BaseModel):
     status: SubscriptionStatusEnum
     payment_provider: PaymentProviderEnum | None
     billing_anchor_day: int
-    billing_interval: BillingIntervalEnum
     current_period_start: datetime
     current_period_end: datetime | None
     cancel_at_period_end: bool
@@ -57,7 +54,6 @@ class SubscriptionWithPlanResponse(SubscriptionResponse):
 class SubscribeRequest(BaseModel):
     plan_id: UUID
     payment_provider: PaymentProviderEnum
-    billing_interval: BillingIntervalEnum = BillingIntervalEnum.MONTHLY
     success_url: str = Field(..., max_length=2048)
     fail_url: str = Field(..., max_length=2048)
 
@@ -125,12 +121,19 @@ class InvoiceResponse(BaseModel):
 
 class ChangePlanRequest(BaseModel):
     new_plan_id: UUID
-    billing_interval: BillingIntervalEnum = BillingIntervalEnum.MONTHLY
+
+
+class ScheduledPlanChangeResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    plan: BillingPlanResponse
+    applies_at: datetime
 
 
 class ChangePlanResponse(BaseModel):
     subscription: SubscriptionResponse
     invoice: InvoiceResponse | None
+    scheduled_change: ScheduledPlanChangeResponse | None
     credit_applied: int
     amount_charged: int
     message: str
@@ -138,11 +141,11 @@ class ChangePlanResponse(BaseModel):
 
 class PlanChangePreviewResponse(BaseModel):
     direction: PlanChangeDirectionEnum
+    applies_at: datetime | None
     net_charge: int
     net_credit: int
     credit_for_remaining: int
     new_prorated_cost: int
-    interval_changed: bool
     requires_topup: bool
     shortfall: int
     currency: CurrencyEnum
@@ -205,6 +208,7 @@ class BillingOverviewResponse(BaseModel):
     can_subscribe: bool
     can_cancel: bool
     can_resume: bool
+    scheduled_change: ScheduledPlanChangeResponse | None
     usage_cycle_end: datetime | None
     card_provider: PaymentProviderEnum
     wire_invoice_term_days: int

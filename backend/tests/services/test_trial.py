@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select, update
 
-from src.enums.billing import TRIAL_PLAN_SLUG, BillingIntervalEnum, PaymentProviderEnum, SubscriptionStatusEnum
+from src.enums.billing import TRIAL_PLAN_SLUG, PaymentProviderEnum, SubscriptionStatusEnum
 from src.enums.common import WorkspaceRoleEnum
 from src.infrastructure.payments.base import CardProvider, WebhookEvent
 from src.models.billing import BillingPlan, Subscription
@@ -26,19 +26,18 @@ async def test_signup_creates_trial_subscription(db_session):
         select(Subscription).where(Subscription.workspace_id == user.memberships[0].workspace_id)
     )
     subs = list(result.scalars().all())
-    assert len(subs) == 1, "signup must provision exactly one Subscription row"
+    assert len(subs) == 1
 
     sub = subs[0]
     assert sub.status == SubscriptionStatusEnum.TRIALING
-    assert sub.payment_provider is None, "TRIALING rows are card-less per CHECK constraint"
-    assert sub.billing_interval == BillingIntervalEnum.MONTHLY
+    assert sub.payment_provider is None
 
     plan_result = await db_session.execute(select(BillingPlan).where(BillingPlan.id == sub.plan_id))
     plan = plan_result.scalar_one()
     assert plan.slug == TRIAL_PLAN_SLUG
     assert plan.included_minutes > 0
     assert plan.price_per_extra_minute == 0
-    assert plan.is_active is False, "trial plan must be hidden from /billing/plans"
+    assert plan.is_active is False
 
 
 async def test_signup_trial_period_end_is_null(db_session):
@@ -112,7 +111,6 @@ async def test_trial_admit_vs_usage(
         included_minutes=included_minutes,
         price_per_extra_minute=0,
         monthly_price=0,
-        yearly_price=0,
         is_active=False,
     )
     await create_subscription(
@@ -136,8 +134,8 @@ async def test_trial_does_not_expire_on_wall_clock(db_session, test_user, create
         current_period_start=now - timedelta(days=60),
         current_period_end=now - timedelta(days=1),
     )
-    allowed, reason = await can_workspace_make_calls(db_session, test_user.workspace_id)
-    assert allowed is True, reason
+    allowed, _ = await can_workspace_make_calls(db_session, test_user.workspace_id)
+    assert allowed is True
 
 
 async def test_cancelled_subscription_blocks_admit(db_session, test_user, create_subscription):
@@ -153,7 +151,6 @@ async def test_billing_trial_plan_overage_is_zero(create_subscription, create_bi
         included_minutes=10,
         price_per_extra_minute=0,
         monthly_price=0,
-        yearly_price=0,
         is_active=False,
     )
     await create_subscription(
@@ -189,7 +186,6 @@ async def test_checkout_succeeds_while_on_trial(db_session, test_user, test_bill
             customer_email="me@example.com",
             success_url="https://example.com/ok",
             fail_url="https://example.com/fail",
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
     assert resp.checkout_token == "tok_trial_convert"
 
@@ -211,7 +207,6 @@ async def test_checkout_rejects_already_active_subscription(
             customer_email="me@example.com",
             success_url="https://example.com/ok",
             fail_url="https://example.com/fail",
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
 
@@ -232,7 +227,6 @@ async def test_successful_payment_upgrades_trial_sub_to_active_in_place(
         amount=test_billing_plan.monthly_price,
         provider_transaction_id="txn-trial-convert",
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
 
     event = WebhookEvent(
@@ -250,7 +244,7 @@ async def test_successful_payment_upgrades_trial_sub_to_active_in_place(
     subs = list(result.scalars().all())
     assert len(subs) == 1
     upgraded = subs[0]
-    assert upgraded.id == original_sub_id, "checkout must UPSERT the trial row, not replace it"
+    assert upgraded.id == original_sub_id
     assert upgraded.status == SubscriptionStatusEnum.ACTIVE
     assert upgraded.plan_id == test_billing_plan.id
     assert upgraded.payment_provider == PaymentProviderEnum.CLOUDPAYMENTS
@@ -299,7 +293,6 @@ async def test_get_trial_summary_flags_at_cap(db_session, test_user, create_subs
         included_minutes=10,
         price_per_extra_minute=0,
         monthly_price=0,
-        yearly_price=0,
         is_active=False,
     )
     await create_subscription(

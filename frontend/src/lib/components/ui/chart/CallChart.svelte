@@ -65,10 +65,7 @@
 			<p>{m.dashboard_nocallsinperiod()}</p>
 		</div>
 	{:else}
-		<div class="mb-6 flex items-center justify-between text-sm">
-			<span class="text-muted-foreground text-xs font-medium tracking-wide">
-				{m.common_calls_count({ count: totalCalls })}
-			</span>
+		<div class="mb-6 flex items-center justify-end text-sm">
 			<div class="flex items-center gap-4">
 				<div class="flex items-center gap-2">
 					<div class="bg-chart-2 h-2 w-2 rounded-full"></div>

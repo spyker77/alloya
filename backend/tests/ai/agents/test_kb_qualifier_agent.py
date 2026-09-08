@@ -79,7 +79,7 @@ def test_markdown_table_rows_are_never_touched():
 def test_section_wide_qualifier_is_inserted_once_under_the_heading():
     links = [QualifierLink(fact_line=fact, qualifier_line=6) for fact in (1, 2, 3)]
     fixed = colocate_qualifiers(SECTION_DOC, links)
-    assert fixed.count("У топ-стилистов другая стоимость услуг.") == 2, "one copy per SECTION, not one per price"
+    assert fixed.count("У топ-стилистов другая стоимость услуг.") == 2
     lines = fixed.split("\n")
     assert lines[lines.index("## Стрижки") + 1] == "У топ-стилистов другая стоимость услуг."
 

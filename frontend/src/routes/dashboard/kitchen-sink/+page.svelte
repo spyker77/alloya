@@ -17,7 +17,6 @@
 	import { MoodWave } from '$lib/components/ui/mood-wave';
 	import { RecordingSection } from '$lib/components/ui/recording-section';
 	import { RowActions } from '$lib/components/ui/row-actions';
-	import { SavingsBadge } from '$lib/components/ui/savings-badge';
 	import { RunwayCard } from '$lib/components/ui/runway-card';
 	import { SentimentBreakdown } from '$lib/components/ui/sentiment-breakdown';
 	import { SummarySection } from '$lib/components/ui/summary-section';
@@ -295,10 +294,6 @@
 		<h2 class="text-xl font-semibold">Badge variants</h2>
 		<Card>
 			<CardContent class="flex flex-wrap items-center gap-3 p-6">
-				<div class="flex flex-col items-center gap-1">
-					<SavingsBadge text="2 месяца бесплатно" class="inline-flex" />
-					<span class="text-muted-foreground text-[10px]">savings</span>
-				</div>
 				{#each BADGE_VARIANTS as variant (variant)}
 					<div class="flex flex-col items-center gap-1">
 						<Badge {variant}>{variant}</Badge>

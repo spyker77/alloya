@@ -23,7 +23,7 @@ async def test_attach_201_on_success(test_client, auth_headers, fake_crypto, fak
     payload = _byoc_payload()
     response = await test_client.post("/phone-numbers/byoc/sip", json=payload, headers=auth_headers)
 
-    assert response.status_code == 201, response.text
+    assert response.status_code == 201
     body = response.json()
     assert body["phone_number"] == payload["phone_number"]
     assert body["source"] == "byoc_sip"
@@ -128,7 +128,7 @@ async def test_retry_returns_active_after_recovery(
 
     response = await test_client.post(f"/phone-numbers/{phone.id}/retry", headers=auth_headers)
 
-    assert response.status_code == 200, response.text
+    assert response.status_code == 200
     assert response.json()["status"] == "active"
 
 
@@ -156,7 +156,7 @@ async def test_rotate_password_returns_active(
         headers=auth_headers,
     )
 
-    assert response.status_code == 200, response.text
+    assert response.status_code == 200
     body = response.json()
     assert body["status"] == "active"
     assert "sip_password" not in body

@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from src.api.payment_webhook import router
-from src.enums.billing import BillingIntervalEnum, LegalEntityProfileStatusEnum, PaymentProviderEnum, PaymentStatusEnum
+from src.enums.billing import LegalEntityProfileStatusEnum, PaymentProviderEnum, PaymentStatusEnum
 from src.enums.common import CurrencyEnum
 from src.infrastructure.payments.base import PAYMENT_WEBHOOK_PATHS, WebhookEvent, WebhookEventType, payment_webhook_url
 from src.infrastructure.payments.factory import create_payment_provider
@@ -298,7 +298,6 @@ async def test_tbank_valid_webhook_marks_payment_succeeded(
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
         provider_transaction_id=t_bank_invoice_id,  # UUID, NOT the invoice number
         plan_id=plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         description="Test T-Bank webhook",
         provider_data={"invoice_number": customer_facing_invoice_number},
     )
@@ -431,7 +430,6 @@ async def test_tbank_webhook_preserves_pdf_url_in_provider_data(
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
         provider_transaction_id=t_bank_invoice_id,
         plan_id=plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_data={
             "invoice_number": "1700000000000",
             "pdf_url": "https://business.tbank.ru/sme/invoices/abc.pdf",
@@ -490,7 +488,6 @@ async def test_tbank_webhook_duplicate_event_idempotent(
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
         provider_transaction_id=t_bank_invoice_id,
         plan_id=plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
 
     body = orjson.dumps({"invoiceId": t_bank_invoice_id, "status": "PAID"})

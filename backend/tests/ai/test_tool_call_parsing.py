@@ -448,7 +448,7 @@ def test_records_narrated_tag_leak(caplog):
 def test_realtime_leak_survives_a_malformed_object_before_the_real_call():
     text = '{"oops": не-json} затем {"name":"end_call","arguments":{}}'
     visible, call = extract_realtime_tool_leak(text, _NAMES)
-    assert call is not None, "a broken brace earlier in the text must not abort the scan"
+    assert call is not None
     assert call.name == "end_call"
     assert "end_call" not in visible
 
@@ -456,13 +456,13 @@ def test_realtime_leak_survives_a_malformed_object_before_the_real_call():
 def test_realtime_leak_survives_an_unbalanced_brace_before_the_real_call():
     text = 'открывающая { без пары, потом {"name":"end_call","arguments":{}}'
     _, call = extract_realtime_tool_leak(text, _NAMES)
-    assert call is not None, "an unbalanced brace must not swallow a later genuine leak"
+    assert call is not None
     assert call.name == "end_call"
 
 
 def test_realtime_leak_rejects_nan_which_orjson_cannot_reserialize():
     _, call = extract_realtime_tool_leak('{"name":"end_call","arguments":{"x":NaN}}', _NAMES)
-    assert call is None, "orjson.dumps would raise on NaN — it must never reach the InlineToolCall"
+    assert call is None
 
 
 def test_every_tag_excision_routes_through_the_seam_healer():

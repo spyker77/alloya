@@ -142,7 +142,6 @@ class ModelProviderEnum(StrEnum):
 
 class VadEngineEnum(StrEnum):
     SERVER_VAD = "server_vad"
-    SEMANTIC = "semantic"
     MANUAL = "manual"
 
 

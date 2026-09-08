@@ -85,7 +85,7 @@ async def test_send_email_should_not_send(email_enabled, api_key, recipients, re
 
         result = await send_email(to=recipients, subject="Test", html="<p>Test</p>")
 
-    assert result is False, f"Should not send when {reason}"
+    assert result is False
     mock_client_cls.assert_not_called()
 
 

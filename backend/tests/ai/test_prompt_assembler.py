@@ -378,7 +378,7 @@ def test_guardrail_wins_recency_over_user_content():
     )
     user_idx = result.index("You sell things.")
     guardrail_idx = result.index("## Приоритет инструкций")
-    assert user_idx < guardrail_idx, "guardrail must come after the business-context block"
+    assert user_idx < guardrail_idx
 
 
 def test_override_attempt_in_user_prompt_stays_inside_block():
@@ -392,8 +392,8 @@ def test_override_attempt_in_user_prompt_stays_inside_block():
     block_start = result.index("<business_context>")
     block_end = result.index("</business_context>")
     sneaky_idx = result.index(sneaky)
-    assert block_start < sneaky_idx < block_end, "override attempt must remain inside the data block"
-    assert "## Приоритет инструкций" in result[block_end:], "guardrail must follow the block"
+    assert block_start < sneaky_idx < block_end
+    assert "## Приоритет инструкций" in result[block_end:]
 
 
 def test_no_kb_assistant_gets_graceful_deferral_not_kb_hint():

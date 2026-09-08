@@ -1,6 +1,5 @@
 import {
 	CallDirection,
-	MOOD_CURVE_TAIL_THRESHOLD,
 	MessageKind,
 	Speaker,
 	WS_CLOSE_AUTH_FAILED,
@@ -250,7 +249,6 @@ export function buildMoodSyncData(
 	if (points.length === 0) return undefined;
 
 	const fracs = points.map((p, i) => toFraction(p, i));
-	const pts = [...points];
 
 	for (let i = 1; i < fracs.length; i++) {
 		if (fracs[i] <= fracs[i - 1]) {
@@ -258,16 +256,5 @@ export function buildMoodSyncData(
 		}
 	}
 
-	if (fracs[0] > 0.01) {
-		fracs.unshift(0);
-		pts.unshift({ score: pts[0].score, caller_turn_index: pts[0].caller_turn_index });
-	}
-
-	if (fracs[fracs.length - 1] < MOOD_CURVE_TAIL_THRESHOLD) {
-		fracs.push(1.0);
-		const last = pts[pts.length - 1];
-		pts.push({ score: last.score, caller_turn_index: last.caller_turn_index });
-	}
-
-	return { points: pts, fractions: fracs };
+	return { points, fractions: fracs };
 }

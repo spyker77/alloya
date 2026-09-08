@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from src.enums.billing import (
-    BillingIntervalEnum,
     CostCategoryEnum,
     EntitlementHoldReasonEnum,
     PaymentProviderEnum,
@@ -28,6 +27,7 @@ from src.services.call_billing import checkpoint_usage_cycle
 from src.services.conversion import emit_attributed_conversion
 from src.services.financial_lock import lock_workspace_subscription
 from src.services.ledger import apply_call_charge
+from src.services.plan_catalog import plan_price
 from src.services.subscription_state import (
     clear_entitlement_hold,
     schedule_dunning_retry,
@@ -69,15 +69,18 @@ def _spend_cap_exceeded(subscription: Subscription, billed_minor: int) -> bool:
 
 def renewal_price(subscription: Subscription) -> int:
     plan = subscription.plan
-    return plan.yearly_price if subscription.billing_interval == BillingIntervalEnum.YEARLY else plan.monthly_price
+    return plan_price(plan)
 
 
-def renewal_credit_applied(subscription: Subscription) -> int:
-    price = renewal_price(subscription)
+def renewal_credit_for(subscription: Subscription, price: int) -> int:
     credit = min(subscription.credit_balance, price)
     if credit < price and subscription.payment_provider in WIRE_PROVIDERS:
         return 0
     return credit
+
+
+def renewal_credit_applied(subscription: Subscription) -> int:
+    return renewal_credit_for(subscription, renewal_price(subscription))
 
 
 async def resolve_entitlement(subscription: Subscription | None) -> Entitlement:
@@ -159,6 +162,15 @@ async def _resolve_entitlement_uncapped(subscription: Subscription | None) -> En
             0,
             balance,
             blocked_i18n_key="billing_blocked_cancelled",
+        )
+
+    if subscription.access_suspended_at is not None:
+        return Entitlement(
+            False,
+            "Доступ приостановлен за неуплату. Оплатите подписку, чтобы возобновить звонки",
+            0,
+            balance,
+            blocked_i18n_key="billing_blocked_suspended",
         )
 
     if subscription.entitlement_hold_reason is EntitlementHoldReasonEnum.CHARGE_OUTCOME_UNKNOWN:
@@ -467,9 +479,14 @@ def rental_renewal_allowed(subscription: Subscription | None) -> bool:
     )
 
 
-def rental_admission(subscription: Subscription | None) -> tuple[bool, str]:
+TRIAL_RENTAL_BLOCKED = "В пробном периоде аренда номеров недоступна. Перейдите на тариф"
+
+
+def rental_admission(subscription: Subscription | None, new_rental: bool) -> tuple[bool, str]:
     if subscription is None:
         return False, "Нет активной подписки"
+    if new_rental and subscription.status == SubscriptionStatusEnum.TRIALING:
+        return False, TRIAL_RENTAL_BLOCKED
     if subscription.status == SubscriptionStatusEnum.CANCELLED:
         return False, "Подписка отменена. Возобновите подписку, чтобы арендовать номера"
     if subscription.status == SubscriptionStatusEnum.PAST_DUE:
@@ -479,20 +496,10 @@ def rental_admission(subscription: Subscription | None) -> tuple[bool, str]:
     return True, ""
 
 
-async def can_workspace_rent_phones(workspace_id: UUID) -> tuple[bool, str]:
+async def workspace_subscription(workspace_id: UUID) -> Subscription | None:
     async with db_context() as db:
         result = await db.execute(select(Subscription).where(Subscription.workspace_id == workspace_id))
-        subscription = result.scalar_one_or_none()
-    if subscription is not None and subscription.status == SubscriptionStatusEnum.TRIALING:
-        return False, "В пробном периоде аренда номеров недоступна. Перейдите на тариф"
-    return rental_admission(subscription)
-
-
-async def can_workspace_claim_pooled_phones(workspace_id: UUID) -> tuple[bool, str]:
-    async with db_context() as db:
-        result = await db.execute(select(Subscription).where(Subscription.workspace_id == workspace_id))
-        subscription = result.scalar_one_or_none()
-    return rental_admission(subscription)
+        return result.scalar_one_or_none()
 
 
 async def can_workspace_make_calls(db: AsyncSession, workspace_id: UUID) -> tuple[bool, str]:

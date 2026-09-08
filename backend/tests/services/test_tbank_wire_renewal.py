@@ -13,7 +13,6 @@ from sqlalchemy.orm import joinedload
 
 from src.enums.billing import (
     BalanceReasonEnum,
-    BillingIntervalEnum,
     EntitlementHoldReasonEnum,
     LegalEntityProfileStatusEnum,
     LegalFormEnum,
@@ -66,7 +65,6 @@ async def _seed_wire_subscription(
         status=SubscriptionStatusEnum.ACTIVE,
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
         billing_anchor_day=now.day,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         current_period_start=period_start,
         current_period_end=period_end,
     )
@@ -141,7 +139,6 @@ async def test_wire_renewal_without_profile_marks_past_due(
         status=SubscriptionStatusEnum.ACTIVE,
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
         billing_anchor_day=now.day,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         current_period_start=now - timedelta(days=31),
         current_period_end=now - timedelta(days=1),
     )
@@ -319,7 +316,6 @@ async def test_wire_reconciler_promotes_paid_invoice_to_succeeded(
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
         provider_transaction_id=invoice_id,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
     # Backdate created_at past the reconcile age cutoff.
     payment.created_at = utcnow() - timedelta(days=4)
@@ -355,7 +351,6 @@ async def test_wire_reconciler_marks_failed_past_grace(
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
         provider_transaction_id=invoice_id,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
     # Way past the 21-day grace ceiling.
     payment.created_at = utcnow() - timedelta(days=30)
@@ -388,7 +383,6 @@ async def test_wire_reconciler_skips_fresh_payments(
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
         provider_transaction_id="33333333-3333-3333-3333-333333333333",
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
     await db_session.commit()
 
@@ -417,7 +411,6 @@ async def test_wire_reconciler_force_fails_on_t_api_persistent_errors(
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
         provider_transaction_id=invoice_id,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
     # Way past the 21-day max age — well into territory where T-API errors are not transient.
     payment.created_at = utcnow() - timedelta(days=35)
@@ -452,7 +445,6 @@ async def test_wire_reconciler_unknown_status_is_conservative_until_max_age(
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
         provider_transaction_id=str(uuid4()),
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
     # Within max age — non-terminal status alone shouldn't auto-fail.
     payment.created_at = utcnow() - timedelta(days=5)
@@ -485,7 +477,6 @@ async def test_card_reconciler_excludes_wire_payments(
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
         provider_transaction_id="44444444-4444-4444-4444-444444444444",
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
     payment.created_at = utcnow() - timedelta(hours=1)
     await db_session.commit()
@@ -577,7 +568,6 @@ async def test_wire_renewal_skips_when_invoice_already_in_flight(
         status=PaymentStatusEnum.PENDING,
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_data={"channel": PaymentChannelEnum.INVOICE},
     )
     await db_session.commit()
@@ -684,7 +674,6 @@ async def test_a_wire_customer_who_never_pays_is_eventually_cancelled(
             plan_id=plan_id,
             subscription_id=sub_id,
             payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
-            billing_interval=BillingIntervalEnum.MONTHLY,
             provider_transaction_id=f"inv-unpaid-{attempt}",
         )
         await db_session.commit()
@@ -723,7 +712,6 @@ async def test_failing_an_issued_wire_invoice_does_not_count_the_same_attempt_tw
         plan_id=test_billing_plan.id,
         subscription_id=subscription.id,
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_transaction_id="inv-counted-once",
     )
     await db_session.commit()
@@ -750,7 +738,6 @@ async def test_a_wire_payment_that_never_reached_the_bank_is_failed_out(
         amount=test_billing_plan.monthly_price,
         plan_id=test_billing_plan.id,
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_transaction_id=None,
         created_at=utcnow() - timedelta(days=22),
     )
@@ -779,7 +766,6 @@ async def test_an_sbp_payment_past_grace_is_escalated_not_failed(
         amount=test_billing_plan.monthly_price,
         plan_id=test_billing_plan.id,
         payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_transaction_id="qr-lost-webhook",
         provider_data={"channel": PaymentChannelEnum.SBP_B2B, "qr_id": "qr-lost-webhook"},
         created_at=utcnow() - timedelta(days=22),
@@ -952,6 +938,9 @@ async def test_missing_profile_notice_offers_wallet_recovery_while_subscription_
 
 
 @pytest.mark.parametrize("partial", [False, True])
+@pytest.mark.breaks_money_specification(
+    "lapses the period past the grace so a renewal is due; the sweep that would have renewed or dunned it is the code under test, not a precondition"
+)
 async def test_operator_bank_receipt_uses_existing_intent_and_cannot_double_fund_it(
     db_session,
     test_billing_plan,
@@ -969,7 +958,6 @@ async def test_operator_bank_receipt_uses_existing_intent_and_cannot_double_fund
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
         plan_id=test_billing_plan.id,
         subscription_id=sub.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         service_period_start=original_end,
         service_period_end=original_end + timedelta(days=31),
     )
@@ -1033,6 +1021,9 @@ async def test_operator_receipt_for_deleted_workspace_is_recorded_for_review(db_
 
 
 @pytest.mark.parametrize("matching", [False, True])
+@pytest.mark.breaks_money_specification(
+    "lapses the period past the grace so a renewal is due; the sweep that would have renewed or dunned it is the code under test, not a precondition"
+)
 async def test_retired_plan_terms_are_only_available_for_the_existing_renewal(
     db_session,
     test_user,
@@ -1057,7 +1048,6 @@ async def test_retired_plan_terms_are_only_available_for_the_existing_renewal(
     args = {
         "workspace_id": test_user.workspace_id,
         "plan_id": retired.id,
-        "billing_interval": BillingIntervalEnum.MONTHLY,
         "is_renewal": True,
         "subscription_id": sub.id,
     }
@@ -1094,7 +1084,6 @@ async def test_a_dead_tbank_sbp_payment_expires_because_tbank_can_poll_that_chan
         provider_transaction_id="qrc-tbank-dead",
         provider_data={"channel": "sbp_b2b", "qr_id": "qrc-tbank-dead"},
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
     payment.created_at = utcnow() - timedelta(days=35)
     await db_session.commit()
@@ -1124,7 +1113,6 @@ async def test_an_unpollable_tochka_sbp_payment_is_left_for_the_bank_statement_n
         provider_transaction_id="qrc-tochka-quiet",
         provider_data={"channel": "sbp_b2b", "qr_id": "qrc-tochka-quiet"},
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
     payment.created_at = utcnow() - timedelta(days=35)
     await db_session.commit()
@@ -1155,7 +1143,6 @@ async def _prepare_committed_wire_renewal(world):
             slug=f"phase-gap-{uuid4().hex}",
             tier="race",
             monthly_price=subscription.plan.monthly_price,
-            yearly_price=subscription.plan.yearly_price,
             currency=subscription.plan.currency,
             included_minutes=2_000,
             price_per_extra_minute=900,
@@ -1238,9 +1225,7 @@ async def test_wire_invoice_rechecks_admission_after_phase_gap(
                 elif change == "cancelled":
                     await PaymentService(other).cancel_subscription(world.workspace_id)
                 elif change == "tariff_changed":
-                    await PaymentService(other).change_plan(
-                        world.workspace_id, replacement_id, BillingIntervalEnum.MONTHLY
-                    )
+                    await PaymentService(other).change_plan(world.workspace_id, replacement_id)
                 await other.commit()
                 state_before = (
                     await other.execute(select(Subscription.__table__).where(Subscription.id == world.subscription_id))
@@ -1324,7 +1309,6 @@ async def test_pending_wire_invoice_blocks_tariff_change_during_provider_io(
                     await PaymentService(other).change_plan(
                         world.workspace_id,
                         replacement_id,
-                        BillingIntervalEnum.MONTHLY,
                     )
                 state_after = (
                     await other.execute(select(Subscription.__table__).where(Subscription.id == world.subscription_id))
@@ -1351,7 +1335,6 @@ async def test_pending_wire_invoice_blocks_tariff_change_during_provider_io(
             assert payment.service_period_start == original_end
             assert subscription.current_period_end == original_end
             assert subscription.plan_id == payment.plan_id == world.plan_id
-            assert subscription.billing_interval == payment.billing_interval == BillingIntervalEnum.MONTHLY
             assert subscription.dunning_attempts == 1
             assert subscription.retry_count == 0
             assert subscription.next_retry_at == utcnow() + timedelta(days=WIRE_RENEWAL_GRACE_DAYS)

@@ -1,6 +1,8 @@
 from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
+import pytest
+
 from src.config import CONFIG
 from src.enums.billing import PaymentProviderEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.enums.common import CountryCodeEnum, CurrencyEnum
@@ -23,6 +25,9 @@ EXPECTED_SECTIONS = (
 )
 
 
+@pytest.mark.breaks_money_specification(
+    "the digest exists to report exactly these open obligations, so the fixture must create them"
+)
 async def test_every_open_obligation_reaches_ops_in_one_digest(
     db_session,
     test_user,

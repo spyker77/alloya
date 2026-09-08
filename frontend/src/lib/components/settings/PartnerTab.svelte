@@ -454,7 +454,7 @@
 									<SortableTableHead
 										class="text-right"
 										column="amount"
-										label={m.partner_col_amount()}
+										label={m.partner_col_payable()}
 										sortColumn={statementSortColumn}
 										sortDirection={statementSortDirection}
 										ontoggle={handleStatementSort}
@@ -471,7 +471,7 @@
 								</TableRow>
 							</TableHeader>
 							<TableBody>
-								{#each sortedStatements as s (s.period_start + s.currency)}
+								{#each sortedStatements as s (s.period_key + s.currency)}
 									<TableRow>
 										<TableCell class="capitalize">{periodLabel(s.period_key)}</TableCell>
 										<TableCell class="text-right font-medium">

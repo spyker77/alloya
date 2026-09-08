@@ -10,6 +10,7 @@ from src.models.billing import Subscription
 from src.models.phone_number import PhoneNumber
 from src.services.billing_notifications import notify_billing_event
 from src.services.phone_number import PhoneNumberService
+from src.services.subscription_schedule import clear_scheduled_plan_change
 from src.services.subscription_state import hold_until, suspend_access, transition
 from src.services.workspace import get_workspace_owner
 from src.utils.time_utils import utcnow
@@ -76,6 +77,7 @@ async def cancel_subscription(db: AsyncSession, subscription: Subscription, reas
     transition(subscription, SubscriptionStatusEnum.CANCELLED, reason)
     subscription.cancelled_at = utcnow()
     hold_until(subscription, None)
+    clear_scheduled_plan_change(subscription)
     subscription.provider_token = None
     released = await PhoneNumberService(db).release_workspace_rented_phones(workspace_id)
 

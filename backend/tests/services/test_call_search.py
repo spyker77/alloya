@@ -279,7 +279,7 @@ async def test_corpus_ranks_in_ladder_order(db_session, test_user, corpus):
     _, total, bands = await _ordered_bands(db_session, test_user.workspace_id)
     assert total == CORPUS_MATCHING
     for name, band in bands.items():
-        assert sorted(band, key=str) == sorted(corpus[name], key=str), name
+        assert sorted(band, key=str) == sorted(corpus[name], key=str)
 
 
 async def test_within_a_rank_tie_the_newest_call_leads(db_session, test_user, corpus):

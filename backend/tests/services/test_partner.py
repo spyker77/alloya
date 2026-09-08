@@ -10,7 +10,7 @@ from sqlalchemy import delete, select
 from tests.billing._spec import partner_close_write_sites, report
 
 from src.config import CONFIG
-from src.enums.billing import BalanceReasonEnum, BillingIntervalEnum, PaymentProviderEnum, PaymentStatusEnum
+from src.enums.billing import BalanceReasonEnum, PaymentProviderEnum, PaymentStatusEnum
 from src.enums.common import CurrencyEnum, WorkspaceRoleEnum
 from src.enums.partner import PartnerStatementStatusEnum, PartnerTierEnum
 from src.infrastructure.db import async_session_maker
@@ -152,9 +152,9 @@ async def test_starter_bonus_inside_partner_window(db_session):
     )
     await _add_payment(db_session, old_client.id, 50_000)
     acc = (await PartnerService(db_session).get_stats(partner.id)).accrued[0]
-    assert acc.customers[0].commission == 10_000  # 10% + 10пп bonus = 20%, even for a year-old client
+    assert acc.customers[0].commission == 10_000
     assert acc.bonus_expires_at is not None
-    assert acc.customers[0].share == 0.1  # base tier share; the bonus is partner-level
+    assert acc.customers[0].share == 0.2
 
 
 async def test_no_starter_bonus_after_partner_window(db_session):
@@ -1760,7 +1760,7 @@ async def test_concurrent_closes_freeze_one_statement_and_one_allocation(committ
             await session.commit()
 
 
-async def test_annual_payment_keeps_the_contractual_30_day_active_mrr_gate(
+async def test_a_long_month_keeps_the_contractual_30_day_active_mrr_gate(
     db_session,
     test_user,
     create_test_user,
@@ -1774,16 +1774,14 @@ async def test_annual_payment_keeps_the_contractual_30_day_active_mrr_gate(
     paid_at = datetime(2027, 1, 15, tzinfo=UTC)
     sub = await create_subscription(
         owner=customer,
-        billing_interval=BillingIntervalEnum.YEARLY,
         current_period_start=paid_at,
-        current_period_end=datetime(2028, 1, 15, tzinfo=UTC),
+        current_period_end=datetime(2027, 2, 15, tzinfo=UTC),
     )
     await create_payment(
         owner=customer,
         amount=1_200_000,
         received_amount=1_200_000,
         partner_workspace_id=partner.id,
-        billing_interval=BillingIntervalEnum.YEARLY,
         status=PaymentStatusEnum.SUCCEEDED,
         paid_at=paid_at,
     )
@@ -1792,6 +1790,6 @@ async def test_annual_payment_keeps_the_contractual_30_day_active_mrr_gate(
     service = PartnerService(db_session)
     with time_machine.travel(datetime(2027, 2, 1, tzinfo=UTC), tick=False):
         assert (await service.get_stats(partner.id)).accrued[0].active_mrr == 400_000
-    with time_machine.travel(datetime(2027, 2, 16, tzinfo=UTC), tick=False):
+    with time_machine.travel(datetime(2027, 2, 14, 12, tzinfo=UTC), tick=False):
         assert sub.current_period_end > utcnow()
         assert (await service.get_stats(partner.id)).accrued[0].active_mrr == 0

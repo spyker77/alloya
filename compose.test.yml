@@ -184,8 +184,6 @@ services:
         condition: service_healthy
     env_file: .env.test
     environment:
-      VAD_ENGINE: ${E2E_VAD_ENGINE:-server_vad}
-      BACKCHANNELS: ${E2E_BACKCHANNELS:-false} # make e2e-backchannel turns the «угу» aside on
       EOU_MODEL_PATH: ${E2E_EOU_MODEL_PATH:-/usr/local/share/alloya/smart-turn-v3.2.onnx}
       FAKE_KNOWLEDGE_DIR: /app/output/fake-knowledge
       DOMAIN: app:8000

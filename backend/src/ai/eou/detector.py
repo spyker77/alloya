@@ -8,7 +8,6 @@ import onnxruntime as ort
 
 from src.ai.eou.whisper_features import compute_whisper_log_mel_features
 from src.config import CONFIG
-from src.enums.assistant import VadEngineEnum
 
 logger = logging.getLogger(__name__)
 
@@ -21,10 +20,6 @@ EOU_INFERENCE_THREADS = 1
 class EndOfUtterance:
     complete: bool
     probability: float
-    inferred: bool
-
-
-UNAVAILABLE = EndOfUtterance(complete=False, probability=0.0, inferred=False)
 
 
 class EndOfUtteranceDetector:
@@ -48,31 +43,18 @@ class EndOfUtteranceDetector:
                 {self._input: self._features(audio_16k_mono_f32)[None]},
             )[0].ravel()[0]
         )
-        return EndOfUtterance(complete=probability > threshold, probability=probability, inferred=True)
+        return EndOfUtterance(complete=probability > threshold, probability=probability)
 
 
 @cache
-def end_of_utterance_detector() -> EndOfUtteranceDetector | None:
+def end_of_utterance_detector() -> EndOfUtteranceDetector:
     path = Path(CONFIG.EOU_MODEL_PATH)
     if not path.is_file():
-        report = logger.error if CONFIG.VAD_ENGINE is VadEngineEnum.MANUAL else logger.warning
-        report(f"EOU model missing at {path} — turns fall back to the provider's own endpointing")
-        return None
-    try:
-        detector = EndOfUtteranceDetector(path)
-    except Exception:
-        logger.exception(f"EOU model at {path} failed to load — falling back to provider endpointing")
-        return None
+        raise RuntimeError(f"the EOU model did not load — missing at {path}")
+    detector = EndOfUtteranceDetector(path)
     logger.info(f"EOU model loaded from {path}")
     return detector
 
 
-def eou_available() -> bool:
-    return end_of_utterance_detector() is not None
-
-
 def decide_end_of_utterance(audio_16k_mono_f32: np.ndarray, threshold: float) -> EndOfUtterance:
-    detector = end_of_utterance_detector()
-    if detector is None:
-        return UNAVAILABLE
-    return detector.decide(audio_16k_mono_f32, threshold)
+    return end_of_utterance_detector().decide(audio_16k_mono_f32, threshold)

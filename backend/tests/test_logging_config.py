@@ -80,9 +80,7 @@ def test_every_http_client_logger_is_silenced():
     logging_config._logging_configured = False
     logging_config.setup_logging()
     for name in logging_config.HTTP_CLIENT_LOGGERS:
-        assert logging.getLogger(name).level == logging.WARNING, (
-            f"{name} logs `HTTP Request: <method> <full-url>` at INFO — customer URLs would reach stdout"
-        )
+        assert logging.getLogger(name).level == logging.WARNING
 
 
 def test_http_client_loggers_covers_every_httpx_transport_imported_by_src():
@@ -95,9 +93,9 @@ def test_http_client_loggers_covers_every_httpx_transport_imported_by_src():
             elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
                 imported.add(node.module.split(".")[0])
     transports = {name for name in imported if name.startswith("httpx")}
-    assert transports, "expected src/ to import at least one httpx transport"
+    assert transports
     uncovered = transports - set(logging_config.HTTP_CLIENT_LOGGERS)
-    assert not uncovered, f"{uncovered} imported by src/ but not silenced in HTTP_CLIENT_LOGGERS"
+    assert not uncovered
 
 
 def test_http_client_loggers_covers_transports_pulled_in_by_dependencies():
@@ -109,10 +107,7 @@ def test_http_client_loggers_covers_transports_pulled_in_by_dependencies():
         installed.add((dist.metadata["Name"] or "").replace("-", "_"))
     transports = {name for name in installed if name.startswith("httpx") and importlib.util.find_spec(name)}
     uncovered = transports - set(logging_config.HTTP_CLIENT_LOGGERS)
-    assert not uncovered, (
-        f"{uncovered} is installed and logs request URLs at INFO, but is not in HTTP_CLIENT_LOGGERS. "
-        "Dependency-only HTTP transports also log request URLs."
-    )
+    assert not uncovered
 
 
 def _enqueue_handlers(tree: ast.Module) -> list[ast.ExceptHandler]:

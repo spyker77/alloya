@@ -128,10 +128,15 @@ async def run_case(case: Case, now) -> list[str]:
     if extracted.requested != (case.when != "none"):
         problems.append(f"requested: want {case.when != 'none'} got {extracted.requested}")
     parsed = parse_local_future_iso(extracted.datetime_iso, CONFIG.TIMEZONE)
-    if case.when == "none" and parsed is not None:
-        problems.append(f"time: want null got {extracted.datetime_iso}")
-    if case.when in ("asap", "named") and parsed is None:
+    if case.when == "none":
+        if parsed is not None:
+            problems.append(f"time: want null got {extracted.datetime_iso}")
+        if extracted.asap:
+            problems.append("asap: want False — nothing was requested")
+    if case.when == "named" and parsed is None:
         problems.append(f"time: want a future datetime got {extracted.datetime_iso!r}")
+    if case.when == "asap" and parsed is None and not extracted.asap:
+        problems.append(f"time: want a future datetime or asap=True, got {extracted.datetime_iso!r}")
     if case.when == "asap" and parsed is not None:
         lead = parsed - now.astimezone(parsed.tzinfo)
         if not (timedelta(0) < lead <= timedelta(minutes=ASAP_WINDOW_MINUTES)):

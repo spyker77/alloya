@@ -8,6 +8,7 @@ from uuid import UUID
 import httpx2
 import orjson
 import pytest
+import time_machine
 from sqlalchemy import select, update
 
 from src.enums.billing import (
@@ -161,13 +162,13 @@ async def test_the_whole_money_loop_from_checkout_to_autorenewal(
     assert subscription.provider_token == ISSUED_TOKEN
 
     subscription.credit_balance = 500_000
-    month_ago = utcnow() - timedelta(days=30)
-    subscription.current_period_start = month_ago
-    subscription.current_period_end = utcnow() - timedelta(minutes=1)
-    await db_session.execute(update(Payment).where(Payment.id == UUID(payment_id)).values(created_at=month_ago))
     await db_session.commit()
+    period_end = subscription.current_period_end
 
-    with patch("src.services.subscription_renewal.create_card_provider", return_value=fake.provider()):
+    with (
+        time_machine.travel(period_end + timedelta(minutes=1), tick=False),
+        patch("src.services.subscription_renewal.create_card_provider", return_value=fake.provider()),
+    ):
         result = await process_subscription_renewal(str(subscription.id))
 
     assert result["status"] == "renewed"

@@ -7,7 +7,6 @@ from sqlalchemy import select
 
 from src.enums.billing import (
     BalanceReasonEnum,
-    BillingIntervalEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
@@ -37,7 +36,6 @@ async def test_webhook_payment_succeeded_activates_subscription(
     payment = await create_payment(
         provider_transaction_id="txn-succeed-1",
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
 
     event = WebhookEvent(
@@ -115,7 +113,6 @@ async def test_two_paid_activation_links_fund_one_period_and_one_wallet_credit(
     payments = [
         await create_payment(
             plan_id=test_billing_plan.id,
-            billing_interval=BillingIntervalEnum.MONTHLY,
             provider_transaction_id=f"activation-{index}",
         )
         for index in range(2)
@@ -200,7 +197,6 @@ async def test_late_approval_cannot_spend_credit_that_failure_already_returned(
         amount=490_000,
         plan_id=sub.plan_id,
         subscription_id=sub.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         service_period_start=old_end,
         provider_transaction_id="failure-before-approval",
     )
@@ -242,6 +238,9 @@ async def test_late_approval_cannot_spend_credit_that_failure_already_returned(
         assert sub.funding_payment_id == payment.id
 
 
+@pytest.mark.breaks_money_specification(
+    "seeds a settled plan payment as a precondition; the settlement that writes its invoice is not the subject"
+)
 async def test_refund_of_historical_period_preserves_current_service_and_its_credit(
     db_session,
     create_payment,
@@ -331,7 +330,6 @@ async def test_webhook_succeeded_creates_subscription_when_none_exists(
     payment = await create_payment(
         provider_transaction_id="txn-newsub-1",
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
     event = WebhookEvent(
         event_type="payment.succeeded",
@@ -407,7 +405,6 @@ async def test_webhook_payment_failed_marks_past_due(db_session, create_payment,
         provider_transaction_id="txn-fail-1",
         plan_id=sub.plan_id,
         subscription_id=sub.id,
-        billing_interval=sub.billing_interval,
     )
 
     event = WebhookEvent(
@@ -431,13 +428,11 @@ async def test_webhook_payment_failed_tells_the_customer_once(db_session, create
         provider_transaction_id="txn-notice-1",
         plan_id=sub.plan_id,
         subscription_id=sub.id,
-        billing_interval=sub.billing_interval,
     )
     second = await create_payment(
         provider_transaction_id="txn-notice-2",
         plan_id=sub.plan_id,
         subscription_id=sub.id,
-        billing_interval=sub.billing_interval,
     )
 
     with patch.object(dispatch_notification_task, "kiq", new_callable=AsyncMock) as kiq:
@@ -498,7 +493,6 @@ async def test_reactivation_inside_the_usage_month_keeps_the_spend_odometer(db_s
         workspace_id=test_user.workspace_id,
         plan_id=sub.plan_id,
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
     assert result.status == SubscriptionStatusEnum.ACTIVE
     assert result.cycle_debit_minor == 80_000
@@ -518,7 +512,6 @@ async def test_reactivation_after_a_stale_usage_month_starts_a_fresh_cycle(db_se
         workspace_id=test_user.workspace_id,
         plan_id=sub.plan_id,
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
     assert result.status == SubscriptionStatusEnum.ACTIVE
     assert (result.cycle_debit_minor, result.cycle_bundle_seconds_used) == (0, 0)
@@ -623,6 +616,9 @@ async def test_full_plan_refund_cancels_the_subscription(
     assert phone.status == PhoneNumberStatusEnum.POOLED
 
 
+@pytest.mark.breaks_money_specification(
+    "seeds a settled plan payment as a precondition; the settlement that writes its invoice is not the subject"
+)
 async def test_partial_plan_refund_leaves_access_for_a_human(
     db_session,
     create_payment,
@@ -729,6 +725,9 @@ async def test_webhook_payment_not_found_is_noop(db_session, event_type):
     await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
 
 
+@pytest.mark.breaks_money_specification(
+    "seeds a settled plan payment as a precondition; the settlement that writes its invoice is not the subject"
+)
 async def test_idempotency_duplicate_succeeded_webhook_skipped(
     db_session,
     create_payment,
@@ -741,7 +740,6 @@ async def test_idempotency_duplicate_succeeded_webhook_skipped(
         provider_transaction_id="txn-already-done",
         paid_at=utcnow(),
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
 
     event = WebhookEvent(
@@ -769,7 +767,6 @@ async def test_idempotency_payment_found_by_metadata_payment_id(db_session, crea
     payment = await create_payment(
         provider_transaction_id=None,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
 
     event = WebhookEvent(
@@ -801,7 +798,6 @@ async def test_stale_plan_checkout_credits_wallet_without_replacing_paid_terms(
         provider_transaction_id="txn-update-sub",
         amount=2_990_000,
         plan_id=new_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
 
     event = WebhookEvent(
@@ -865,7 +861,6 @@ async def test_plan_price_mismatch_rejects_subscription(db_session, create_payme
         provider_transaction_id="txn-price-mismatch",
         amount=990_000,  # charged 9,900 but plan costs 29,900
         plan_id=plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
 
     event = WebhookEvent(
@@ -913,7 +908,6 @@ async def test_a_real_notification_credits_the_payment_though_its_transaction_id
     payment = await create_payment(
         provider_transaction_id="gASGZVgUN21hcpPF",
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
 
     event = CloudPaymentsProvider._parse_notification(
@@ -943,7 +937,6 @@ async def test_a_refund_finds_its_payment_though_the_transaction_ids_never_match
     payment = await create_payment(
         provider_transaction_id="gASGZVgUN21hcpPF",
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         status=PaymentStatusEnum.SUCCEEDED,
     )
 
@@ -1002,7 +995,6 @@ async def test_settling_one_renewal_invoice_supersedes_its_sibling_so_a_late_pay
     period_end = sub.current_period_end
     invoice_kwargs = {
         "plan_id": test_billing_plan.id,
-        "billing_interval": BillingIntervalEnum.MONTHLY,
         "subscription_id": sub.id,
         "payment_provider": PaymentProviderEnum.TOCHKA_BUSINESS,
         "amount": test_billing_plan.monthly_price,

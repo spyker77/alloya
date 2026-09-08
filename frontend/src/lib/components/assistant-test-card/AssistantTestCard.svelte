@@ -62,7 +62,6 @@
 	let micContext: AudioContext | null = null;
 	let mediaStream: MediaStream | null = null;
 	let player: PCMPlayer | null = null;
-	let isUserSpeaking = false;
 
 	onMount(() => {
 		return () => {
@@ -208,6 +207,11 @@
 		ws.send(JSON.stringify({ type: 'playback_position', item_id: position.itemId, played_ms: position.playedMs }));
 	}
 
+	function reportPlayback(active: boolean) {
+		if (ws?.readyState !== WebSocket.OPEN) return;
+		ws.send(JSON.stringify({ type: 'playback', active }));
+	}
+
 	function handleMessage(data: PlaygroundMessage) {
 		switch (data.type) {
 			case 'session.started':
@@ -236,12 +240,7 @@
 
 			case 'audio':
 				if (!data.audio) break;
-				if (data.injected) {
-					isUserSpeaking = false;
-					player?.play(data.audio, data.item_id ?? null);
-				} else if (!isUserSpeaking) {
-					player?.play(data.audio, data.item_id ?? null);
-				}
+				player?.play(data.audio, data.item_id ?? null);
 				break;
 
 			case 'stop_playback':
@@ -249,7 +248,6 @@
 				break;
 
 			case 'user_speaking':
-				isUserSpeaking = data.speaking === true;
 				if (data.speaking) {
 					reportPlaybackPosition(player?.stop());
 				}
@@ -314,7 +312,11 @@
 			workletNode.connect(micContext.destination);
 
 			player = new PCMPlayer({ sampleRate: AUDIO_OUTPUT_SAMPLE_RATE });
-			player.onUtteranceEnd = (position) => reportPlaybackPosition(position);
+			player.onUtteranceStart = () => reportPlayback(true);
+			player.onUtteranceEnd = (position) => {
+				reportPlaybackPosition(position);
+				reportPlayback(false);
+			};
 		} catch (err) {
 			const name = err instanceof DOMException ? err.name : '';
 			micError =
@@ -346,7 +348,6 @@
 		}
 		player?.destroy();
 		player = null;
-		isUserSpeaking = false;
 	}
 </script>
 

@@ -269,7 +269,7 @@ def test_roster_line_ignores_the_display_description():
 
 def test_roster_line_reads_the_stored_specialty():
     assert "запись на приём" in _roster_line(1, "Мария", "запись на приём и перенос визитов")
-    assert _roster_line(2, "Пётр", None).endswith("—"), "no specialty yet renders as an explicit blank, not a crash"
+    assert _roster_line(2, "Пётр", None).endswith("—")
 
 
 def test_system_lines_do_not_eat_the_classifier_history():

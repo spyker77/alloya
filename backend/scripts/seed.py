@@ -14,7 +14,6 @@ from sqlalchemy import select
 from src.enums.assistant import AgentRoleEnum, BuiltinToolEnum, YandexVoiceEnum, default_amplua_for_voice
 from src.enums.billing import (
     BalanceReasonEnum,
-    BillingIntervalEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
@@ -1366,7 +1365,6 @@ async def seed_billing_data(session, workspace_id: str) -> None:
         workspace_id=workspace_id,
         plan_id=tree_plan.id,
         payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
     now = subscription.current_period_start
 
@@ -1381,7 +1379,6 @@ async def seed_billing_data(session, workspace_id: str) -> None:
             workspace_id=workspace_id,
             subscription_id=subscription.id,
             plan_id=tree_plan.id,
-            billing_interval=BillingIntervalEnum.MONTHLY,
             amount=price,
             received_amount=price if status is PaymentStatusEnum.SUCCEEDED else None,
             currency=CurrencyEnum.RUB,
@@ -1440,7 +1437,6 @@ async def seed_billing_data(session, workspace_id: str) -> None:
             period_end=payment.service_period_end,
             payment_id=payment.id,
             credit_balance=0,
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
     await session.commit()

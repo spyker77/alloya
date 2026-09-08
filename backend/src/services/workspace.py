@@ -10,7 +10,7 @@ from fastapi import Depends
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.enums.billing import TRIAL_PLAN_SLUG, BillingIntervalEnum, LegalEntityProfileStatusEnum, SubscriptionStatusEnum
+from src.enums.billing import TRIAL_PLAN_SLUG, LegalEntityProfileStatusEnum, SubscriptionStatusEnum
 from src.enums.common import CountryCodeEnum, CurrencyEnum, WorkspaceRoleEnum
 from src.enums.identity import WorkspaceMembershipEventTypeEnum
 from src.infrastructure.db import get_db, lock_rows
@@ -138,7 +138,6 @@ class WorkspaceService:
                 plan_id=trial_plan.id,
                 status=SubscriptionStatusEnum.TRIALING,
                 billing_anchor_day=now.day,
-                billing_interval=BillingIntervalEnum.MONTHLY,
                 current_period_start=now,
                 usage_cycle_start=now,
                 trial_granted=trial_minutes_available,

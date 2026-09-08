@@ -665,31 +665,21 @@ describe('buildMoodSyncData', () => {
 		}
 	});
 
-	it('extends the curve to cover start when first fraction > 0.01', () => {
-		const points = [{ score: 0.8, caller_turn_index: 0 }];
-		const out = buildMoodSyncData(points, () => 0.5)!;
-		expect(out.fractions[0]).toBe(0);
-		expect(out.points.length).toBe(points.length + 2); // +1 start, +1 end (last frac 0.5 < 0.99)
-	});
-
-	it('does not prepend when first fraction is already near zero', () => {
-		const points = [
-			{ score: 0.5, caller_turn_index: 0 },
-			{ score: 0.9, caller_turn_index: 1 }
-		];
-		const out = buildMoodSyncData(points, (_, i) => (i === 0 ? 0 : 0.99))!;
-		expect(out.points.length).toBe(2);
-		expect(out.fractions[0]).toBe(0);
-	});
-
-	it('extends the curve to cover end when last fraction < TAIL_THRESHOLD', () => {
+	it('draws only the turns that were actually scored, inventing no start or end point', () => {
 		const points = [
 			{ score: 0.5, caller_turn_index: 0 },
 			{ score: 0.7, caller_turn_index: 1 }
 		];
-		const out = buildMoodSyncData(points, (_, i) => i * 0.5)!;
-		expect(out.fractions[out.fractions.length - 1]).toBe(1.0);
-		expect(out.points[out.points.length - 1].score).toBe(0.7);
+		const out = buildMoodSyncData(points, (_, i) => 0.2 + i * 0.3)!;
+		expect(out.points).toEqual(points);
+		expect(out.fractions).toEqual([0.2, 0.5]);
+	});
+
+	it('leaves a curve that covers part of a call covering part of the width', () => {
+		const points = [{ score: 0.8, caller_turn_index: 0 }];
+		const out = buildMoodSyncData(points, () => 0.5)!;
+		expect(out.points.length).toBe(1);
+		expect(out.fractions).toEqual([0.5]);
 	});
 });
 

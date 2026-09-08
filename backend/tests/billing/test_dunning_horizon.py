@@ -8,7 +8,7 @@ import time_machine
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
-from src.enums.billing import BillingIntervalEnum, PaymentProviderEnum, PaymentStatusEnum, SubscriptionStatusEnum
+from src.enums.billing import PaymentProviderEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.payments.base import ChargeOutcome, ChargeResult
 from src.models.billing import Payment, Subscription
@@ -161,7 +161,6 @@ async def test_an_abandoned_sbp_plan_purchase_cannot_stop_the_renewal_sweep(
         await create_legal_entity_profile(entity_name="ООО Чек", contact_email="bills@chek.ru")
         await create_payment(
             plan_id=test_billing_plan.id,
-            billing_interval=BillingIntervalEnum.MONTHLY,
             payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
             amount=test_billing_plan.monthly_price,
             provider_transaction_id=f"qr-{uuid4().hex[:8]}",
@@ -213,7 +212,7 @@ async def test_a_card_whose_provider_keeps_failing_is_never_stranded_out_of_ever
             status=PhoneNumberStatusEnum.ACTIVE,
             source=PhoneNumberSourceEnum.PROVIDER_RENTED,
             monthly_fee_minor=21_000,
-            next_charged_at=next_billing_date(START.day, START, BillingIntervalEnum.MONTHLY),
+            next_charged_at=next_billing_date(START.day, START),
         )
         await db_session.commit()
         sub_id = subscription.id

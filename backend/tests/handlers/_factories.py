@@ -37,7 +37,6 @@ def make_telephony_provider() -> MagicMock:
     provider.send_mark = AsyncMock(return_value=True)
     provider.send_clear = AsyncMock(return_value=True)
     provider.send_reset_vad = AsyncMock(return_value=True)
-    provider.send_dtmf = AsyncMock(return_value=True)
     return provider
 
 

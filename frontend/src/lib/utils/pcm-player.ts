@@ -19,6 +19,7 @@ export class PCMPlayer {
 	private utteranceStartTime = 0;
 
 	onUtteranceEnd: ((position: PlaybackPosition) => void) | null = null;
+	onUtteranceStart: (() => void) | null = null;
 
 	constructor(options: PCMPlayerOptions) {
 		this.sampleRate = options.sampleRate;
@@ -67,6 +68,7 @@ export class PCMPlayer {
 			if (idle || (itemId !== null && itemId !== this.currentItemId)) {
 				this.currentItemId = itemId;
 				this.utteranceStartTime = this.nextStartTime;
+				this.onUtteranceStart?.();
 			}
 			source.start(this.nextStartTime);
 			this.nextStartTime += audioBuffer.duration;

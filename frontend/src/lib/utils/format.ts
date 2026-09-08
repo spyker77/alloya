@@ -50,14 +50,6 @@ export function formatPriceMinor(minorAmount: number | null | undefined, currenc
 	return formatPriceMajor(major, currency);
 }
 
-export function monthlyEquivalentMajor(yearlyMajor: number): number {
-	return yearlyMajor / 12;
-}
-
-export function monthlyEquivalentMinor(yearlyMinor: number): number {
-	return yearlyMinor / 12;
-}
-
 export function formatNumber(value: number | null | undefined, fractionDigits?: number): string {
 	if (value === null || value === undefined) return '—';
 	return new Intl.NumberFormat(getLocale(), {

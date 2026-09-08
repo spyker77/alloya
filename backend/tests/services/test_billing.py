@@ -10,7 +10,7 @@ from sqlalchemy.orm import joinedload
 from tests.billing._spec import report, usage_cycle_write_sites
 
 from src.ai.models import Unit, price_usage
-from src.enums.billing import BalanceReasonEnum, BillingIntervalEnum, CostCategoryEnum, SubscriptionStatusEnum
+from src.enums.billing import BalanceReasonEnum, CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.numbers.exolve_rental_manager import MINOR_UNITS_PER_MAJOR, _major_to_minor
@@ -363,7 +363,6 @@ async def test_plan_billing_different_rate(create_billing_plan, create_subscript
         slug="oasis-billing-test",
         tier="oasis",
         monthly_price=9_900_000,
-        yearly_price=99_000_000,
         currency=CurrencyEnum.RUB,
         included_minutes=100,  # low for easy testing
         price_per_extra_minute=800,
@@ -484,8 +483,8 @@ async def _admitting_subscription(create_subscription, db_session, state: str, *
     elif state == "past_due_balance":
         base = {
             "status": SubscriptionStatusEnum.PAST_DUE,
-            "current_period_start": now - timedelta(days=1),
-            "current_period_end": now - timedelta(days=1),  # not paid-through → falls to the balance branch
+            "current_period_start": now - timedelta(days=31),
+            "current_period_end": now - timedelta(days=1),
             "credit_balance": 100_000,
         }
     else:
@@ -510,7 +509,7 @@ async def test_spend_cap_blocks_in_every_admitting_state(create_subscription, db
 
     entitlement = await resolve_entitlement(sub)
 
-    assert entitlement.admits is False, f"cap escaped in state={state}"
+    assert entitlement.admits is False
     assert entitlement.blocked_i18n_key == "billing_blocked_spend_cap"
 
 
@@ -594,10 +593,7 @@ async def test_two_calls_finalizing_together_cannot_both_spend_the_same_bundle(c
     )
 
     # 1200s of demand against 300s of bundle → 900s billable in total, at 1200 kopecks/min.
-    assert sum(priced) == 900 * 1200 // 60, (
-        f"the two calls priced {priced} (total {sum(priced)}); together they may only consume the 300s that "
-        f"actually remained. Equal halves here means each read the bundle before the other's usage landed."
-    )
+    assert sum(priced) == 900 * 1200 // 60
     assert (await committed_billing_world.subscription()).cycle_bundle_seconds_used == 60_000
 
 
@@ -780,7 +776,6 @@ async def test_late_call_uses_original_cycle_without_consuming_new_allowance_or_
         plan = await create_billing_plan(currency=currency, included_minutes=1_000, price_per_extra_minute=1_200)
         sub = await create_subscription(
             plan=plan,
-            billing_interval=BillingIntervalEnum.YEARLY,
             billing_anchor_day=1,
             usage_anchor_day=1,
             current_period_start=start,

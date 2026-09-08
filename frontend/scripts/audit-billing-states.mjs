@@ -22,17 +22,16 @@ function overview(patch = {}, subPatch = {}, planPatch = {}) {
 	const status = sub.status;
 	const paidThrough = sub.current_period_end !== null && new Date(sub.current_period_end) > new Date();
 	const managed = status === 'active' || status === 'past_due';
+	const pendingRenewal = patch.pending_renewal === true;
+	const scheduledChange = patch.scheduled_change ?? null;
+	const renewalPlan = scheduledChange ? scheduledChange.plan : sub.plan;
 	const flags = {
-		can_change_plan: status === 'active' && paidThrough,
-		can_subscribe: !(managed && paidThrough),
+		can_change_plan: status === 'active' && paidThrough && !pendingRenewal,
+		can_subscribe: !(managed && paidThrough) && !pendingRenewal,
 		can_cancel: managed && !sub.cancel_at_period_end,
 		can_resume: status === 'active' && paidThrough && sub.cancel_at_period_end,
-		renewal_price_minor:
-			managed && !sub.cancel_at_period_end
-				? sub.billing_interval === 'yearly'
-					? sub.plan.yearly_price
-					: sub.plan.monthly_price
-				: 0
+		renewal_price_minor: managed && !sub.cancel_at_period_end ? renewalPlan.monthly_price : 0,
+		scheduled_change: scheduledChange
 	};
 	return {
 		...base,
@@ -58,10 +57,22 @@ const TRIAL_PLAN = {
 	slug: 'trial',
 	tier: 'trial',
 	monthly_price: 0,
-	yearly_price: 0,
 	included_minutes: 60,
 	price_per_extra_minute: 0,
 	is_active: false
+};
+
+const SCHEDULED_DOWNGRADE = {
+	plan: {
+		...BASE_OVERVIEW.subscription.plan,
+		id: '00000000-0000-0000-0000-0000000000d0',
+		name: 'Дерево',
+		slug: 'derevo',
+		tier: 'derevo',
+		monthly_price: 4_990_000,
+		included_minutes: 3000
+	},
+	applies_at: iso(20)
 };
 
 const CELLS = [
@@ -134,11 +145,32 @@ const CELLS = [
 	},
 	{ key: 'active_balance_low_with_rental', data: overview({ monthly_burn_minor: 21000 }, { credit_balance: 15000 }) },
 	{
-		key: 'active_yearly',
+		key: 'active_scheduled_downgrade',
+		dashboard: true,
+		data: overview({ scheduled_change: SCHEDULED_DOWNGRADE })
+	},
+	{
+		key: 'active_scheduled_downgrade_cancel_pending',
 		data: overview(
-			{ renewal_price_minor: BASE_OVERVIEW.subscription.plan.yearly_price, usage_cycle_end: iso(20) },
-			{ billing_interval: 'yearly', current_period_start: iso(-40), current_period_end: iso(325) }
+			{ scheduled_change: SCHEDULED_DOWNGRADE, can_resume: true, can_cancel: false },
+			{ cancel_at_period_end: true, cancelled_at: iso(-1) }
 		)
+	},
+	{
+		key: 'active_scheduled_downgrade_wire',
+		data: overview(
+			{ scheduled_change: SCHEDULED_DOWNGRADE, autopay_enabled: false },
+			{ payment_provider: 'tochka_business' }
+		)
+	},
+	{
+		key: 'active_scheduled_downgrade_no_card',
+		data: overview({ scheduled_change: SCHEDULED_DOWNGRADE, autopay_enabled: false })
+	},
+	{
+		key: 'active_renewal_payment_pending',
+		dashboard: true,
+		data: overview({ pending_renewal: true })
 	},
 	{
 		key: 'active_wire',

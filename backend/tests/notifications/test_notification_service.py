@@ -146,7 +146,7 @@ async def test_email_cannot_be_disabled_because_nothing_could_bring_it_back(db_s
 
     assert exc.value.status_code == 400
     binding = await _get_binding(db_session, test_user.user.id, NotificationChannelKindEnum.EMAIL)
-    assert binding is not None, "the fallback channel was deleted anyway"
+    assert binding is not None
 
 
 async def test_disable_channel_returns_false_for_missing(db_session, test_user):

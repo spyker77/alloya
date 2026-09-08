@@ -16,7 +16,6 @@ data:
   INTEGRATION_ENCRYPTION_CURRENT_VERSION: {{ .Values.config.integrationEncryptionCurrentVersion | quote }}
   PRIMARY_WIRE_PROVIDER: {{ .Values.config.primaryWireProvider | quote }}
   REGION: {{ .Values.config.region | quote }}
-  VAD_ENGINE: {{ .Values.config.vadEngine | quote }}
   PUBLIC_BASE_URL: {{ .Values.config.publicBaseUrl | quote }}
   DEFAULT_CURRENCY: {{ .Values.config.defaultCurrency | quote }}
   EMAIL_DOMAIN: {{ .Values.config.emailDomain | quote }}

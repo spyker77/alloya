@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, ValidationInfo, field_validator
 
-from src.enums.billing import BillingIntervalEnum, LegalEntityProfileStatusEnum, LegalFormEnum, TaxIdKindEnum
+from src.enums.billing import LegalEntityProfileStatusEnum, LegalFormEnum, TaxIdKindEnum
 from src.enums.common import CountryCodeEnum, CurrencyEnum, WorkspaceRoleEnum
 from src.utils.legal_forms import LEGAL_FORM_COUNTRY, derive_tax_id_kind, is_individual
 from src.utils.tax_id import TAX_ID_DIGIT_LENGTHS, is_valid_tax_id
@@ -172,12 +172,10 @@ class LegalEntityProfileResponse(BaseModel):
 
 class RequestInvoiceRequest(BaseModel):
     plan_id: UUID | None = None
-    billing_interval: BillingIntervalEnum = BillingIntervalEnum.MONTHLY
 
 
 class SbpPaymentRequest(BaseModel):
     plan_id: UUID
-    billing_interval: BillingIntervalEnum = BillingIntervalEnum.MONTHLY
 
 
 class SbpPaymentResponse(BaseModel):

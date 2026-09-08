@@ -2,7 +2,6 @@ from datetime import UTC, datetime
 
 import pytest
 
-from src.enums.billing import BillingIntervalEnum
 from src.utils.billing_dates import next_billing_date
 
 
@@ -73,10 +72,9 @@ def test_anchor_31_recovers_after_short_month():
 def test_anchor_31_full_year_cycle():
     expected_days = [28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31, 31]
     d = _dt(2026, 1, 31)
-    for i, expected_day in enumerate(expected_days):
+    for expected_day in expected_days:
         d = next_billing_date(31, d)
-        month = (i + 2) if (i + 2) <= 12 else (i + 2 - 12)
-        assert d.day == expected_day, f"Month {month}: expected day {expected_day}, got {d.day}"
+        assert d.day == expected_day
 
 
 @pytest.mark.parametrize(
@@ -92,27 +90,6 @@ def test_next_billing_date_preserves_time(anchor: int, from_date: datetime, expe
     result = next_billing_date(anchor, from_date)
     assert result == expected
     assert result.tzinfo == from_date.tzinfo
-
-
-@pytest.mark.parametrize(
-    "anchor,from_date,expected",
-    [
-        # Basic yearly rollover.
-        (15, _dt(2026, 6, 15), _dt(2027, 6, 15)),
-        # Feb 29 in leap year → Feb 28 in non-leap year.
-        (29, _dt(2028, 2, 29), _dt(2029, 2, 28)),
-        # December rollover.
-        (25, _dt(2026, 12, 25), _dt(2027, 12, 25)),
-    ],
-)
-def test_next_billing_date_yearly(anchor: int, from_date: datetime, expected: datetime):
-    assert next_billing_date(anchor, from_date, BillingIntervalEnum.YEARLY) == expected
-
-
-def test_next_billing_date_yearly_preserves_time():
-    d = _dtt(2026, 3, 15, 10, 0, 0)
-    result = next_billing_date(15, d, BillingIntervalEnum.YEARLY)
-    assert result == _dtt(2027, 3, 15, 10, 0, 0)
 
 
 def test_anchor_1_always_valid():

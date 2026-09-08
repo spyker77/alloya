@@ -337,7 +337,7 @@
 		<CardDescription>{m.assistants_form_voicedesc()}</CardDescription>
 	</CardHeader>
 	<CardContent>
-		<VoiceStudio bind:voice bind:amplua greeting={firstMessage} {disabled} />
+		<VoiceStudio bind:voice bind:amplua bind:greeting={firstMessage} {disabled} />
 	</CardContent>
 </Card>
 

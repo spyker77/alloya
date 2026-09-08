@@ -30,8 +30,8 @@ def _fields(request: httpx2.Request) -> dict:
 
 def _assert_activity_contract(fields: dict) -> None:
     for name in REQUIRED_ACTIVITY_FIELDS:
-        assert name in fields, f"crm.activity.add is missing required field {name}"
-        assert fields[name] is not None, f"crm.activity.add sent null for required field {name}"
+        assert name in fields
+        assert fields[name] is not None
     # "The only one communication is allowed for activity of specified type"
     assert isinstance(fields["COMMUNICATIONS"], list)
     assert len(fields["COMMUNICATIONS"]) == 1

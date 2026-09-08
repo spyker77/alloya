@@ -24,7 +24,7 @@ async def test_a_second_participants_voice_reaches_the_recording(
     finalized_call,
 ):
     room = await dial_and_await_room(room="e2e-operator")
-    assert room, "the inbound call never opened a new dispatch room — rig problem, not a verdict"
+    assert room
 
     async with speaking_participant(
         CONFIG.LIVEKIT_API_URL.replace("http", "ws", 1),
@@ -33,19 +33,16 @@ async def test_a_second_participants_voice_reaches_the_recording(
         room,
         OPERATOR_IDENTITY,
     ) as say:
-        assert await await_participant(room, OPERATOR_IDENTITY), "the speaking participant never joined"
+        assert await await_participant(room, OPERATOR_IDENTITY)
         await say(OPERATOR_SPEECH_SECONDS, OPERATOR_TONE_HZ)
 
     call = await finalized_call(
         seeded_recording_workspace,
         lambda row: row.call_sid == room and row.recording_key is not None,
     )
-    assert call.call_sid == room, f"waited for the recording of {room} but got {call.call_sid}"
+    assert call.call_sid == room
 
     ratio = tone_energy_ratio(decode_to_pcm(await get_file(call.recording_key)), OPERATOR_TONE_HZ)
     logger.warning("OPERATOR AUDIO: room=%s recording=%.2fs tone_ratio=%.4f", room, call.recording_duration, ratio)
 
-    assert ratio > OPERATOR_TONE_MIN_RATIO, (
-        f"no {OPERATOR_TONE_HZ}Hz energy in the tape (ratio {ratio:.4f}) — the second participant spoke for "
-        f"{OPERATOR_SPEECH_SECONDS:.0f}s and none of it was recorded"
-    )
+    assert ratio > OPERATOR_TONE_MIN_RATIO

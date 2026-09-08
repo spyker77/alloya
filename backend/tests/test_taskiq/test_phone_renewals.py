@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select, update
 
-from src.enums.billing import BalanceReasonEnum, BillingIntervalEnum, CostCategoryEnum, SubscriptionStatusEnum
+from src.enums.billing import BalanceReasonEnum, CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
 from src.enums.notification import NotificationEventEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
@@ -177,7 +177,7 @@ async def test_process_phone_renewal_anchors_from_previous_due_date(
     await process_phone_renewal_task(str(phone.id))
 
     await db_session.refresh(phone)
-    expected_next = next_billing_date(phone.created_at.day, previous_due, BillingIntervalEnum.MONTHLY)
+    expected_next = next_billing_date(phone.created_at.day, previous_due)
 
     assert phone.next_charged_at == expected_next
 

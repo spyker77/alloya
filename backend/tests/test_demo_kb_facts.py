@@ -3,6 +3,7 @@ from pathlib import Path
 
 from src.enums.notification import NotificationChannelKindEnum
 from src.integrations.registry import all_providers
+from src.services.demo import DEMO_ASSISTANT_SYSTEM_PROMPT
 from src.services.knowledge import SUPPORTED_MIMES
 from src.services.partner import PARTNER_TIERS, STARTER_BONUS_DAYS, STARTER_BONUS_PCT
 from src.services.plan_catalog import PLAN_CATALOG, PLAN_NAME_RU
@@ -46,10 +47,10 @@ def test_the_hand_uploaded_demo_kb_states_the_real_partner_terms():
 
     for tier in PARTNER_TIERS:
         pct, threshold = tier.pct, tier.threshold_minor
-        assert f"{pct}%" in flat, f"partner tier {pct}% is missing from the demo KB"
+        assert f"{pct}%" in flat
         if threshold:
             rubles = threshold // 100
-            assert _digits(flat) & {rubles}, f"the {pct}% tier threshold {rubles} is missing from the demo KB"
+            assert _digits(flat) & {rubles}
 
     assert f"{STARTER_BONUS_PCT}%" in flat
     assert STARTER_BONUS_DAYS in _digits(flat)
@@ -58,11 +59,11 @@ def test_the_hand_uploaded_demo_kb_states_the_real_partner_terms():
 def test_the_hand_uploaded_demo_kb_does_not_claim_unready_integrations():
     text = DEMO_KB.read_text(encoding="utf-8")
     unready = [spec.provider.value for spec in all_providers() if not spec.ready]
-    assert unready, "every provider is ready — this guard is now vacuous and must be rewritten"
+    assert unready
 
     claimed = [name for name in ("уже доступн", "уже работа", "подключите прямо сейчас") if name in text.lower()]
 
-    assert claimed == [], f"the demo KB claims shipped integrations while {len(unready)} are gated off"
+    assert claimed == []
     assert "на подходе" in text
 
 
@@ -79,15 +80,15 @@ PROVIDER_KB_MARKERS = {
 def test_the_demo_kb_names_every_integration_provider():
     flat = DEMO_KB.read_text(encoding="utf-8").lower().replace(" ", "")
     registered = {spec.provider.value for spec in all_providers()}
-    assert registered == set(PROVIDER_KB_MARKERS), "provider registry changed — update the map AND the demo KB"
-    for value, marker in PROVIDER_KB_MARKERS.items():
-        assert marker in flat, f"provider {value} is missing from the demo KB"
+    assert registered == set(PROVIDER_KB_MARKERS)
+    for marker in PROVIDER_KB_MARKERS.values():
+        assert marker in flat
 
 
 def test_the_demo_kb_names_every_supported_upload_format():
     flat = DEMO_KB.read_text(encoding="utf-8").lower()
     for ext in SUPPORTED_MIMES:
-        assert ext.lstrip(".") in flat, f"upload format {ext} is missing from the demo KB"
+        assert ext.lstrip(".") in flat
 
 
 def test_the_demo_kb_names_every_owner_notification_channel():
@@ -99,16 +100,15 @@ def test_the_demo_kb_names_every_owner_notification_channel():
         NotificationChannelKindEnum.PUSH: "на устройство",
     }
     assert set(channel_markers) == set(NotificationChannelKindEnum)
-    for kind, marker in channel_markers.items():
-        assert marker in flat, f"owner notification channel {kind.value} is missing from the demo KB"
+    for marker in channel_markers.values():
+        assert marker in flat
 
 
-def test_the_demo_kb_yearly_discount_matches_the_catalog_math():
+def test_the_demo_kb_never_offers_an_annual_plan():
     flat = re.sub(r"\s+", " ", DEMO_KB.read_text(encoding="utf-8"))
-    for spec in PLAN_CATALOG:
-        if spec.is_active:
-            assert spec.yearly_price <= spec.monthly_price * 10
-    assert "2 месяца бесплатно" in flat
+    assert "2 месяца бесплатно" not in flat
+    assert "при оплате за год" not in flat.lower()
+    assert "годов" not in flat.lower()
 
 
 def test_the_demo_kb_never_overclaims_latency():
@@ -121,5 +121,21 @@ def test_the_demo_kb_never_overclaims_latency():
         "мгновенно",
         "без задержек",
     ):
-        assert overclaim not in flat, f"the demo KB overclaims latency: {overclaim!r}"
+        assert overclaim not in flat
     assert "может занять несколько секунд" in flat
+
+
+def test_the_demo_corpus_never_hands_the_model_a_masculine_self_reference():
+    sources = {
+        "about-alloya.md": re.sub(r"\s+", " ", DEMO_KB.read_text(encoding="utf-8")),
+        "services/demo.py:DEMO_ASSISTANT_SYSTEM_PROMPT": re.sub(r"\s+", " ", DEMO_ASSISTANT_SYSTEM_PROMPT),
+    }
+    for text in sources.values():
+        assert "ассистент сам" not in text
+
+
+def test_the_demo_prompt_states_the_brand_names_gender_with_an_example():
+    flat = re.sub(r"\s+", " ", DEMO_ASSISTANT_SYSTEM_PROMPT)
+
+    assert "женского рода" in flat
+    assert "аллоя сама" in flat

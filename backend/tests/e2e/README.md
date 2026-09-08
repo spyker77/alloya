@@ -28,7 +28,7 @@ Regenerate this table from the Makefile's `##` help text when targets change.
 | Target | What it proves |
 | --- | --- |
 | `make e2e-acksilent` | Ack-then-silent e2e: provider acknowledges the turn then dies; the caller must still be carried |
-| `make e2e-backchannel` | Backchannel e2e: a caller hesitates through a 21 s request on the carrier leg; one short «угу» must land at the first unfinished pause after the floor without splitting the turn or delaying the answer. |
+| `make e2e-monologue` | Monologue e2e: a caller hesitates through a 21 s request on the echoing carrier leg; the hesitations must not split the turn, the answer must arrive once, and nothing of ours may play while they hold the floor. |
 | `make e2e-replyecho` | Reply-echo e2e: the fake model voices its replies on the echoing carrier leg; a silent caller must yield no caller turn and one utterance exactly one — the assistant never answers its own echo. |
 | `make e2e-replyecho-noaec` | Reply-echo e2e with the bridge canceller OFF: proves the engine alone never answers our own echo (onsets inside our playout are provisional, confirmed only by a transcript that is not our words). |
 | `make e2e-barge` | Barge-in e2e: caller interrupts a streaming answer; the transcript must record it as CUT |

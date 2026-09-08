@@ -8,6 +8,10 @@ from src.utils.billing_dates import add_months
 logger = logging.getLogger(__name__)
 
 
+def usage_anchor(subscription: Subscription) -> int:
+    return subscription.usage_anchor_day or subscription.billing_anchor_day
+
+
 def service_until_for(subscription: Subscription) -> datetime | None:
     service_until = subscription.current_period_end
     promised_until = subscription.entitlement_hold_until
@@ -21,7 +25,7 @@ def cycle_start_for(subscription: Subscription, now: datetime) -> datetime:
     service_until = service_until_for(subscription)
     months = (now.year - anchor.year) * 12 + now.month - anchor.month
     while months > 0:
-        candidate = add_months(subscription.usage_anchor_day or subscription.billing_anchor_day, anchor, months)
+        candidate = add_months(usage_anchor(subscription), anchor, months)
         if candidate <= now and (service_until is None or candidate < service_until):
             return candidate
         months -= 1
@@ -30,11 +34,11 @@ def cycle_start_for(subscription: Subscription, now: datetime) -> datetime:
 
 def cycle_end_for(subscription: Subscription, now: datetime) -> datetime:
     start = cycle_start_for(subscription, now)
-    return add_months(subscription.usage_anchor_day or subscription.billing_anchor_day, start, 1)
+    return add_months(usage_anchor(subscription), start, 1)
 
 
 def cycle_is_current(subscription: Subscription, now: datetime) -> bool:
-    anchor_day = subscription.usage_anchor_day or subscription.billing_anchor_day
+    anchor_day = usage_anchor(subscription)
     return subscription.usage_cycle_start <= now < add_months(anchor_day, subscription.usage_cycle_start, 1)
 
 
@@ -52,21 +56,19 @@ def debit_minor(subscription: Subscription, now: datetime) -> int:
     return 0 if is_stale(subscription, now) else subscription.cycle_debit_minor
 
 
-def start_usage_cycle(subscription: Subscription, at: datetime) -> None:
-    subscription.usage_anchor_day = at.day
+def start_usage_cycle(subscription: Subscription, at: datetime, anchor_day: int) -> None:
+    subscription.usage_anchor_day = anchor_day
     subscription.usage_cycle_start = at
     subscription.cycle_bundle_seconds_used = 0
     subscription.cycle_debit_minor = 0
 
 
 def roll_usage_cycle(subscription: Subscription, now: datetime) -> bool:
-    if subscription.usage_anchor_day is None:
-        subscription.usage_anchor_day = subscription.billing_anchor_day
+    anchor_day = usage_anchor(subscription)
+    subscription.usage_anchor_day = anchor_day
     if not is_stale(subscription, now):
         return False
-    anchor_day = subscription.usage_anchor_day or subscription.billing_anchor_day
-    start_usage_cycle(subscription, cycle_start_for(subscription, now))
-    subscription.usage_anchor_day = anchor_day
+    start_usage_cycle(subscription, cycle_start_for(subscription, now), anchor_day)
     logger.info(f"Subscription {subscription.id} usage cycle rolled to {subscription.usage_cycle_start.isoformat()}")
     return True
 

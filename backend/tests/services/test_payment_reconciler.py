@@ -6,7 +6,6 @@ import pytest
 from sqlalchemy import select, update
 
 from src.enums.billing import (
-    BillingIntervalEnum,
     CostCategoryEnum,
     PaymentChannelEnum,
     PaymentProviderEnum,
@@ -94,7 +93,6 @@ async def test_reconcile_replays_succeeded_event(create_payment, test_billing_pl
         create_payment,
         amount=test_billing_plan.monthly_price,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_transaction_id="txn-reconcile-ok",
     )
     await db_session.commit()
@@ -151,6 +149,9 @@ async def test_reconcile_classifies_failed_event(create_payment, db_session):
         (PaymentProviderEnum.TOCHKA_BUSINESS, 10_000, "RUB", PaymentStatusEnum.SUCCEEDED, False),
     ],
 )
+@pytest.mark.breaks_money_specification(
+    "seeds a settled plan payment as a precondition; the settlement that writes its invoice is not the subject"
+)
 async def test_reconcile_counts_the_recorded_outcome_not_the_bank_success_label(
     db_session,
     create_payment,
@@ -167,7 +168,6 @@ async def test_reconcile_counts_the_recorded_outcome_not_the_bank_success_label(
         provider_transaction_id="invoice-reconciliation-outcome",
         created_at=utcnow() - timedelta(days=4),
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         provider_data={"channel": PaymentChannelEnum.INVOICE},
     )
     event = WebhookEvent(

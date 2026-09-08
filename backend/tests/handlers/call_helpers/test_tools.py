@@ -26,7 +26,7 @@ async def test_end_call_logs_tool_call_message(call_tools_executor):
 async def test_execute_transfer_calls_telephony_control(call_tools_executor):
     executor, handler = call_tools_executor(forward_phone="+7930123456")
 
-    await executor.execute_transfer("+7930123456", "call-1")
+    await executor.execute_transfer("+7930123456")
 
     handler.telephony_control.transfer_call.assert_called_once_with("CA_test", "+7930123456")
 
@@ -66,7 +66,7 @@ async def test_transfer_no_call_sid_logs_error(call_tools_executor):
     executor, handler = call_tools_executor(forward_phone="+7930123456")
     handler.call.call_sid = None
 
-    await executor.execute_transfer("+7930123456", "call-1")
+    await executor.execute_transfer("+7930123456")
 
     handler.telephony_control.transfer_call.assert_not_called()
 
@@ -75,7 +75,7 @@ async def test_transfer_telephony_error_sends_failure_message(call_tools_executo
     executor, handler = call_tools_executor(forward_phone="+7930123456")
     handler.telephony_control.transfer_call = AsyncMock(side_effect=Exception("Telephony down"))
 
-    await executor.execute_transfer("+7930123456", "call-1")
+    await executor.execute_transfer("+7930123456")
 
     msgs = [c[0][0] for c in handler.update_call_messages.call_args_list]
     assert [m for m in msgs if m.kind == MessageKindEnum.HANDOVER_FAILED]
@@ -391,7 +391,7 @@ async def test_a_callback_that_already_left_the_schedule_is_not_moved_but_booked
 async def test_successful_transfer_monitors_instead_of_hanging_up(call_tools_executor):
     executor, handler = call_tools_executor(forward_phone="+7930123456")
 
-    await executor.execute_transfer("+7930123456", "call-1")
+    await executor.execute_transfer("+7930123456")
 
     handler.enter_monitor_mode.assert_awaited_once()
     handler.request_hangup.assert_not_awaited()
@@ -401,7 +401,7 @@ async def test_failed_transfer_does_not_monitor(call_tools_executor):
     executor, handler = call_tools_executor(forward_phone="+7930123456")
     handler.telephony_control.transfer_call = AsyncMock(return_value=False)
 
-    await executor.execute_transfer("+7930123456", "call-1")
+    await executor.execute_transfer("+7930123456")
 
     handler.enter_monitor_mode.assert_not_awaited()  # nothing was bridged, so there is nothing to monitor
 

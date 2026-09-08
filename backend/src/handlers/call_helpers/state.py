@@ -96,14 +96,12 @@ class ConversationState:
     messages: list[MessageInput] = field(default_factory=list)
     waiting_for_initial_greeting: bool = False
     finalized: bool = False
-    last_response_heard: bool = False
     monitoring: bool = False
     turn_latency: TurnLatencyTracker = field(default_factory=TurnLatencyTracker)
     caller_turn_reasons: Counter[str] = field(default_factory=Counter)
     caller_turn_rungs: Counter[str] = field(default_factory=Counter)
     caller_eou_score_rungs: Counter[str] = field(default_factory=Counter)
     caller_resumed_after_commit: Counter[str] = field(default_factory=Counter)
-    backchannels: int = 0
 
     def turn_summary(self) -> dict[str, object]:
         return {
@@ -112,7 +110,6 @@ class ConversationState:
             "caller_turn_rungs": dict(self.caller_turn_rungs),
             "caller_eou_scores": dict(self.caller_eou_score_rungs),
             "caller_resumed_after_commit": dict(self.caller_resumed_after_commit),
-            "backchannels": self.backchannels,
             "eou_rung_thresholds": list(CONFIG.EOU_RUNG_THRESHOLDS),
         }
 

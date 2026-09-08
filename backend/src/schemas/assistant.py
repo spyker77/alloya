@@ -53,7 +53,7 @@ def validate_forward_number(enabled_builtin_tools: list[BuiltinToolEnum], forwar
 
 def validate_voice_serves_the_deployed_model(voice: VoiceEnum | str) -> None:
     served = voices_for(CONFIG.REALTIME_MODEL)
-    if not served or str(voice) in served:
+    if str(voice) in served:
         return
     raise AssistantConfigurationError(
         f"Голос «{voice}» недоступен для текущей модели. Доступные голоса: {', '.join(sorted(served))}"

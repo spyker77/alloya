@@ -15,7 +15,7 @@ async def test_recording_enabled_call_records_the_whole_call_and_bills_it(
     finalized_call,
 ):
     room = await dial_and_await_room(room="e2e-recording")
-    assert room, "the inbound call never opened a new dispatch room — rig problem, not a verdict"
+    assert room
     call = await finalized_call(
         seeded_recording_workspace,
         lambda row: row.call_sid == room and row.recording_key is not None,
@@ -36,8 +36,5 @@ async def test_recording_enabled_call_records_the_whole_call_and_bills_it(
         call.duration,
     )
 
-    assert ratio == pytest.approx(1.0, abs=0.1), (
-        f"recording {call.recording_duration:.2f}s vs call {wallclock:.2f}s (ratio {ratio:.3f}) — «Длительность» "
-        f"and the player disagree, which is the dispute the recording is supposed to settle"
-    )
+    assert ratio == pytest.approx(1.0, abs=0.1)
     assert call.duration == int(wallclock)  # billed on the call, never on the artifact

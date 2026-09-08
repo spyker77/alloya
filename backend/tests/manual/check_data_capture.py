@@ -451,11 +451,11 @@ def _selftest() -> int:
     ok = score_callback_notice(
         ["Перезвон на +79535930098 23.08 в 10:05 — в тестовом звонке не создаётся."], now, "+79535930098", None, 30
     )
-    assert ok == [], ok
+    assert ok == []
     late = score_callback_notice(["Перезвон на +79535930098 24.08 в 10:05 — …"], now, "+79535930098", None, 30)
     assert late and "within 30m" in late[0]
     wrong = score_callback_notice(["Перезвон 24.08 в 15:00 — …"], now, "+79535930098", (1, 15, 0), None)
-    assert wrong == ["phone: want +79535930098 got None"], wrong
+    assert wrong == ["phone: want +79535930098 got None"]
     missing = score_callback_notice([], now, None, (1, 15, 0), None)
     assert missing and "no callback" in missing[0]
     print("selftest OK (spoken-digit folding, callback-notice scoring)")

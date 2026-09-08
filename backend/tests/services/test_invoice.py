@@ -7,7 +7,7 @@ import time_machine
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from src.enums.billing import BillingIntervalEnum, InvoiceStatusEnum
+from src.enums.billing import InvoiceStatusEnum
 from src.infrastructure.db import async_session_maker
 from src.infrastructure.tenancy import bind_workspace, release_workspace
 from src.models.billing import Invoice, Subscription
@@ -82,7 +82,6 @@ async def _issue_period_invoice(service, world, start):
         start + timedelta(days=28),
         None,
         0,
-        BillingIntervalEnum.MONTHLY,
     )
 
 
@@ -207,7 +206,6 @@ async def test_an_invoice_foreign_key_error_is_not_a_number_collision(
             start + timedelta(days=28),
             uuid4(),
             0,
-            BillingIntervalEnum.MONTHLY,
         )
 
     assert error.value.orig.sqlstate == "23503"
@@ -218,7 +216,6 @@ async def test_an_invoice_foreign_key_error_is_not_a_number_collision(
         start + timedelta(days=28),
         None,
         0,
-        BillingIntervalEnum.MONTHLY,
     )
     assert await service.get_invoice_by_id(invoice.id, subscription.workspace_id) is invoice
 
@@ -249,7 +246,6 @@ async def test_repeated_real_number_collisions_are_bounded_and_leave_the_transac
                 start + timedelta(days=28),
                 None,
                 0,
-                BillingIntervalEnum.MONTHLY,
             )
 
     invoice = await service.create_period_invoice(
@@ -259,22 +255,12 @@ async def test_repeated_real_number_collisions_are_bounded_and_leave_the_transac
         start + timedelta(days=28),
         None,
         0,
-        BillingIntervalEnum.MONTHLY,
     )
     prefix, suffix = number.rsplit("-", 1)
     assert invoice.number == f"{prefix}-{int(suffix) + 1:04d}"
 
 
-@pytest.mark.parametrize(
-    "interval,label",
-    [
-        (BillingIntervalEnum.MONTHLY, "месяц"),
-        (BillingIntervalEnum.YEARLY, "год"),
-    ],
-)
-async def test_period_invoice_describes_its_terms_in_russian(
-    db_session, create_subscription, create_billing_plan, interval, label
-):
+async def test_period_invoice_describes_its_terms_in_russian(db_session, create_subscription, create_billing_plan):
     plan = await create_billing_plan()
     subscription = await create_subscription(plan=plan)
     start = datetime(2027, 1, 1, tzinfo=UTC)
@@ -286,11 +272,10 @@ async def test_period_invoice_describes_its_terms_in_russian(
         start + timedelta(days=28),
         None,
         100,
-        interval,
     )
 
     assert [line["description"] for line in invoice.line_items] == [
-        f"Тариф «{plan.name}» — {label}",
+        f"Тариф «{plan.name}» — месяц",
         "Оплачено с баланса",
     ]
     assert sum(line["amount"] for line in invoice.line_items) == invoice.total

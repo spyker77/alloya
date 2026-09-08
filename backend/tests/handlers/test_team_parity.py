@@ -427,7 +427,7 @@ async def test_parity_write_ledger_survives_a_handoff(make_leg):
 
     await leg.route(B_REF)
 
-    assert leg.dispatcher.ledger is ledger, "the handoff reset the cap and the idempotency record"
+    assert leg.dispatcher.ledger is ledger
     assert leg.dispatcher.ledger.writes == 1
     assert leg.dispatcher.ctx.assistant_config.name == "Техподдержка"  # but it IS pointing at the new assistant
 
@@ -444,7 +444,7 @@ async def test_parity_a_refused_route_is_audible_to_the_caller(make_leg):
     await leg.route(D_REF)  # over the cap
 
     assert leg.transfer_count == LIMITS.MAX_TRANSFERS_PER_CALL
-    assert len(leg.reengagement_lines()) == len(spoken_before) + 1, "the caller was left waiting in silence"
+    assert len(leg.reengagement_lines()) == len(spoken_before) + 1
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -495,7 +495,7 @@ async def test_parity_no_forced_steering_between_the_swap_and_its_ack(make_leg):
 
     await leg.dead_turn()
 
-    assert leg.forced_steering() == [], "a forced tool_choice was sent into an unconfirmed session"
+    assert leg.forced_steering() == []
     assert leg.h._cp_remedy_attempted is False  # deferred, so the specialist still gets its one recovery
 
     await leg.session_updated()
@@ -525,7 +525,7 @@ async def test_parity_tool_prewarm_overlaps_the_playback_supersede(make_leg):
 
     await leg.route(B_REF)
 
-    assert order.index("prewarm-start") < order.index("drain-end"), "the probe waited for the drain to finish"
+    assert order.index("prewarm-start") < order.index("drain-end")
     assert leg.active_name == "Техподдержка"
 
 
@@ -566,8 +566,8 @@ async def test_parity_audio_out_pays_the_debt_on_both_legs(make_leg):
     leg = make_leg()
 
     leg.h.turn.last_audio_out_monotonic = 100.0
-    assert leg.h._cp_response_debt_open(armed_at=50.0) is False, "audio after arming pays the debt"
-    assert leg.h._cp_response_debt_open(armed_at=150.0) is True, "audio from a PREVIOUS turn must not pay it"
+    assert leg.h._cp_response_debt_open(armed_at=50.0) is False
+    assert leg.h._cp_response_debt_open(armed_at=150.0) is True
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)

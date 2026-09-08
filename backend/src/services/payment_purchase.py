@@ -8,7 +8,6 @@ from sqlalchemy import func, select
 
 from src.config import CONFIG
 from src.enums.billing import (
-    BillingIntervalEnum,
     LegalEntityProfileStatusEnum,
     PaymentChannelEnum,
     PaymentInitiatorEnum,
@@ -53,8 +52,9 @@ from src.services.payment_errors import (
 )
 from src.services.payment_lifetime import pending_can_still_settle
 from src.services.payment_metadata import PARTNER_ATTRIBUTION_CAPTURED_KEY, retain_financial_metadata
-from src.services.plan_catalog import BILLING_INTERVAL_RU, plan_display_name
+from src.services.plan_catalog import plan_display_name, plan_price
 from src.services.renewal_settlement import renewal_bounds
+from src.services.subscription_schedule import payment_renews_this_subscription
 from src.services.workspace import WorkspaceNotFound
 from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
@@ -77,7 +77,6 @@ class WireOrder:
     description: str
     purpose: str
     plan_id: UUID | None
-    billing_interval: BillingIntervalEnum | None
     subscription_id: UUID | None
     service_period_start: datetime | None
     service_period_end: datetime | None
@@ -147,7 +146,6 @@ class PurchaseMixin:
         customer_email: str,
         success_url: str,
         fail_url: str,
-        billing_interval: BillingIntervalEnum,
     ) -> CheckoutResponse:
         if payment_provider not in CARD_PROVIDERS:
             raise CardPaymentUnsupported()
@@ -159,7 +157,7 @@ class PurchaseMixin:
         if not plan.is_active:
             raise BillingPlanUnavailable()
 
-        price = plan.yearly_price if billing_interval == BillingIntervalEnum.YEARLY else plan.monthly_price
+        price = plan_price(plan)
         if price <= 0:
             raise FreePlanPayment()
 
@@ -173,7 +171,6 @@ class PurchaseMixin:
                 Payment.workspace_id == workspace_id,
                 Payment.payment_provider == payment_provider,
                 Payment.plan_id == plan_id,
-                Payment.billing_interval == billing_interval,
                 Payment.amount == price,
                 Payment.currency == plan.currency,
                 Payment.subscription_id.is_(None),
@@ -203,9 +200,8 @@ class PurchaseMixin:
             currency=plan.currency,
             status=PaymentStatusEnum.PENDING,
             payment_provider=payment_provider,
-            description=f"Subscription: {plan.name} ({billing_interval.value})",
+            description=f"Subscription: {plan.name}",
             plan_id=plan_id,
-            billing_interval=billing_interval,
             subscription_id=None,
         )
         await self.create_payment_intent(payment)
@@ -228,7 +224,6 @@ class PurchaseMixin:
                 "workspace_id": str(workspace_id),
                 "plan_id": str(plan_id),
                 "payment_id": str(payment_id),
-                "billing_interval": billing_interval.value,
             },
         )
 
@@ -310,7 +305,6 @@ class PurchaseMixin:
                 Payment.plan_id == order.plan_id,
                 Payment.amount == order.amount,
                 Payment.currency == order.currency,
-                Payment.billing_interval == order.billing_interval,
                 Payment.subscription_id == order.subscription_id,
                 Payment.service_period_start == order.service_period_start,
                 Payment.service_period_end == order.service_period_end,
@@ -369,7 +363,6 @@ class PurchaseMixin:
             payment_provider=wire_provider,
             description=order.description,
             plan_id=order.plan_id,
-            billing_interval=order.billing_interval,
             subscription_id=order.subscription_id,
             service_period_start=order.service_period_start,
             service_period_end=order.service_period_end,
@@ -436,7 +429,6 @@ class PurchaseMixin:
         await self.db.commit()
         logger.info(
             f"Wire invoice issued: workspace={order.workspace_id} plan={order.plan_id} "
-            f"interval={order.billing_interval.value if order.billing_interval else None} "
             f"provider={wire_provider.value} invoice_number={invoice_number} "
             f"bank_invoice_id={invoice_result.invoice_id} amount={order.amount}"
         )
@@ -472,7 +464,6 @@ class PurchaseMixin:
             payment_provider=wire_provider,
             description=order.description,
             plan_id=order.plan_id,
-            billing_interval=order.billing_interval,
             subscription_id=order.subscription_id,
             service_period_start=order.service_period_start,
             service_period_end=order.service_period_end,
@@ -513,7 +504,6 @@ class PurchaseMixin:
         self,
         workspace_id: UUID,
         plan_id: UUID,
-        billing_interval: BillingIntervalEnum,
         is_renewal: bool,
         subscription_id: UUID | None,
     ) -> Payment:
@@ -529,21 +519,19 @@ class PurchaseMixin:
                     select(Subscription).where(
                         Subscription.id == subscription_id,
                         Subscription.workspace_id == workspace_id,
-                        Subscription.plan_id == plan_id,
-                        Subscription.billing_interval == billing_interval,
                         Subscription.status.in_([SubscriptionStatusEnum.ACTIVE, SubscriptionStatusEnum.PAST_DUE]),
                     ),
                 )
             ).scalar_one_or_none()
-            if subscription is None:
+            if subscription is None or not await payment_renews_this_subscription(self.db, subscription, plan_id):
                 raise BillingPlanUnavailable()
-            service_period_start, service_period_end = renewal_bounds(subscription, billing_interval)
+            service_period_start, service_period_end = renewal_bounds(subscription)
         elif not plan.is_active or subscription_id is not None:
             raise BillingPlanUnavailable()
         if plan.currency != CurrencyEnum.RUB:
             raise RubWirePlanRequired()
 
-        price = plan.yearly_price if billing_interval == BillingIntervalEnum.YEARLY else plan.monthly_price
+        price = plan_price(plan)
         if price <= 0:
             raise FreePlanPayment()
 
@@ -555,10 +543,9 @@ class PurchaseMixin:
                 workspace_id=workspace_id,
                 amount=price,
                 currency=plan.currency,
-                description=f"{'Renewal' if is_renewal else 'Subscription'}: {plan.name} ({billing_interval.value})",
-                purpose=f"Подписка аллоя — {plan_display_name(plan)} ({BILLING_INTERVAL_RU[billing_interval]})",
+                description=f"{'Renewal' if is_renewal else 'Subscription'}: {plan.name}",
+                purpose=f"Подписка аллоя — {plan_display_name(plan)} (месяц)",
                 plan_id=plan_id,
-                billing_interval=billing_interval,
                 subscription_id=subscription_id,
                 service_period_start=service_period_start,
                 service_period_end=service_period_end,
@@ -567,19 +554,14 @@ class PurchaseMixin:
             )
         )
 
-    async def create_sbp_payment_for_subscription(
-        self,
-        workspace_id: UUID,
-        plan_id: UUID,
-        billing_interval: BillingIntervalEnum,
-    ) -> tuple[Payment, str]:
+    async def create_sbp_payment_for_subscription(self, workspace_id: UUID, plan_id: UUID) -> tuple[Payment, str]:
         plan = await self.get_plan_by_id(plan_id)
         if not plan or not plan.is_active:
             raise BillingPlanUnavailable()
         if plan.currency != CurrencyEnum.RUB:
             raise RubSbpPlanRequired()
 
-        price = plan.yearly_price if billing_interval == BillingIntervalEnum.YEARLY else plan.monthly_price
+        price = plan_price(plan)
         if price <= 0:
             raise FreePlanPayment()
 
@@ -590,10 +572,9 @@ class PurchaseMixin:
                 workspace_id=workspace_id,
                 amount=price,
                 currency=plan.currency,
-                description=f"SBP B2B subscription: {plan.name} ({billing_interval.value})",
-                purpose=f"Подписка аллоя — {plan_display_name(plan)} ({BILLING_INTERVAL_RU[billing_interval]})",
+                description=f"SBP B2B subscription: {plan.name}",
+                purpose=f"Подписка аллоя — {plan_display_name(plan)} (месяц)",
                 plan_id=plan_id,
-                billing_interval=billing_interval,
                 subscription_id=None,
                 service_period_start=None,
                 service_period_end=None,
@@ -632,7 +613,6 @@ class PurchaseMixin:
                 description=f"Wire balance topup: {format_amount(amount, currency)}",
                 purpose="Пополнение баланса аллоя",
                 plan_id=None,
-                billing_interval=None,
                 subscription_id=None,
                 service_period_start=None,
                 service_period_end=None,
@@ -651,7 +631,6 @@ class PurchaseMixin:
                 description=f"SBP B2B balance topup: {format_amount(amount, currency)}",
                 purpose="Пополнение баланса аллоя",
                 plan_id=None,
-                billing_interval=None,
                 subscription_id=None,
                 service_period_start=None,
                 service_period_end=None,

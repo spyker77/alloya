@@ -14,9 +14,12 @@ from ._spec import (
     dunning_anchor_write_sites,
     dunning_progress_mutation_sites,
     integration_status_mutation_sites,
+    live_plan_write_sites,
+    pending_change_write_sites,
     period_write_sites,
     phone_status_mutation_sites,
     plan_row_write_sites,
+    rental_anchor_write_sites,
     rental_clock_write_sites,
     report,
     status_write_sites,
@@ -42,8 +45,14 @@ def served_routes() -> set[tuple[str, str]]:
 STATUS_CHOKEPOINT = "src/services/subscription_state.py"
 PERIOD_CHOKEPOINT = "src/services/subscription_period.py"
 RENTAL_CLOCK_CHOKEPOINT = "src/services/rental_period.py"
+PENDING_CHANGE_CHOKEPOINT = "src/services/subscription_schedule.py"
 DUNNING_CHOKEPOINT = "src/services/subscription_state.py"
 PLAN_CATALOG_CHOKEPOINT = "src/services/plan_catalog.py"
+LIVE_PLAN_SETTLEMENTS = {
+    "src/services/payment_plan_change.py": "an upgrade the customer paid for now",
+    "src/services/payment_settlement.py": "a plan purchase that settled",
+    "src/services/renewal_settlement.py": "a renewal that settled, scheduled change included",
+}
 
 ACTIVE = SubscriptionStatusEnum.ACTIVE
 TRIALING = SubscriptionStatusEnum.TRIALING
@@ -84,8 +93,26 @@ def test_only_the_chokepoint_moves_a_billing_period():
     assert report(outside) == ""
 
 
+def test_only_the_chokepoint_schedules_a_plan_change():
+    outside = [site for site in pending_change_write_sites() if site.module != PENDING_CHANGE_CHOKEPOINT]
+
+    assert report(outside) == ""
+
+
+def test_the_live_plan_only_ever_moves_where_a_period_is_settled():
+    outside = [site for site in live_plan_write_sites() if site.module not in LIVE_PLAN_SETTLEMENTS]
+
+    assert report(outside) == ""
+
+
 def test_only_the_chokepoint_moves_the_rental_clock():
     outside = [site for site in rental_clock_write_sites() if site.module != RENTAL_CLOCK_CHOKEPOINT]
+
+    assert report(outside) == ""
+
+
+def test_only_the_chokepoint_anchors_the_rental_month():
+    outside = [site for site in rental_anchor_write_sites() if site.module != RENTAL_CLOCK_CHOKEPOINT]
 
     assert report(outside) == ""
 

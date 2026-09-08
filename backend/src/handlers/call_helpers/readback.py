@@ -21,6 +21,10 @@ READBACK_FIELD_LABELS = {
 }
 
 
+def offered_tool(tool_name: str, tool_defs: list[dict]) -> str | None:
+    return tool_name if tool_name and tool_name in {tool.get("name") for tool in tool_defs} else None
+
+
 def readback_whisper(tool_name: str, arguments: dict, missing: list[str]) -> str:
     values = "; ".join(f"{READBACK_FIELD_LABELS[name]}: {arguments.get(name)}" for name in missing)
     return (
@@ -71,13 +75,34 @@ TENS = {
     "девяносто": 90,
 }
 
+HUNDREDS = {
+    "сто": 100,
+    "двести": 200,
+    "триста": 300,
+    "четыреста": 400,
+    "пятьсот": 500,
+    "шестьсот": 600,
+    "семьсот": 700,
+    "восемьсот": 800,
+    "девятьсот": 900,
+}
+
 
 def normalize_spoken(text: str) -> str:
+    return "".join(spoken_tokens(text))
+
+
+def spoken_tokens(text: str) -> list[str]:
     words = [w for w in re.split(r"[^\w]+", text.lower()) if w]
     out: list[str] = []
     i = 0
     while i < len(words):
         word = words[i]
+        if word in HUNDREDS:
+            value, taken = _hundreds_run(words, i)
+            out.append(str(value))
+            i += taken
+            continue
         if word in TENS and i + 1 < len(words) and words[i + 1] in UNITS and UNITS[words[i + 1]] != 0:
             out.append(str(TENS[word] + UNITS[words[i + 1]]))
             i += 2
@@ -89,7 +114,25 @@ def normalize_spoken(text: str) -> str:
         else:
             out.append(word)
         i += 1
-    return "".join(out)
+    return out
+
+
+def _hundreds_run(words: list[str], start: int) -> tuple[int, int]:
+    value = HUNDREDS[words[start]]
+    taken = 1
+    nxt = words[start + 1] if start + 1 < len(words) else ""
+    if nxt in TEENS:
+        return value + TEENS[nxt], taken + 1
+    if nxt in TENS:
+        value += TENS[nxt]
+        taken += 1
+        after = words[start + 2] if start + 2 < len(words) else ""
+        if after in UNITS and UNITS[after] != 0:
+            return value + UNITS[after], taken + 1
+        return value, taken
+    if nxt in UNITS and UNITS[nxt] != 0:
+        return value + UNITS[nxt], taken + 1
+    return value, taken
 
 
 def national_digits(value: str) -> str:
@@ -114,7 +157,8 @@ def value_was_read_back(name: str, value: str, spoken: str) -> bool:
         return True
     if name in TIME_FIELDS:
         spoken_numbers = re.findall(r"\d+", spoken) + re.findall(r"\d+", normalize_spoken(spoken))
-        return wanted in spoken_numbers
+        hour = int(wanted)
+        return any(str(hour) == n or (hour >= 13 and str(hour - 12) == n) for n in spoken_numbers)
     return wanted in digits_of(normalize_spoken(spoken))
 
 

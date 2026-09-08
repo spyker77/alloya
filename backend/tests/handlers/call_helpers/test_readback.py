@@ -55,13 +55,48 @@ def test_normalize_handles_mixed_digits_and_words():
 def test_every_irreversible_tool_is_either_gated_or_knowingly_exempt():
     exempt = {"yclients_cancel_appointment"}
     every_tool = [tool for spec in registry.all_providers() for tool in spec.tools]
-    assert every_tool, "the integration registry is empty — this guard has silently stopped guarding"
+    assert every_tool
     ungated = {
         t.name
         for t in every_tool
         if t.writes_external and not (set(t.parameters.get("properties", {})) & set(READBACK_FIELDS))
     }
-    assert ungated == exempt, (
-        f"write tools no read-back gate can reach: {sorted(ungated - exempt)}. "
-        f"Gate them, or add them to `exempt` with the reason."
+    assert ungated == exempt
+
+
+def test_an_hour_read_back_the_way_russians_say_it_counts():
+    assert value_was_read_back("datetime", "2026-05-01T15:00:00", "записываю: завтра в три часа дня, верно?")
+
+
+def test_the_same_hour_read_back_in_24h_form_also_counts():
+    assert value_was_read_back("datetime", "2026-05-01T15:00:00", "записываю на пятнадцать часов")
+
+
+def test_a_different_hour_is_still_refused():
+    assert not value_was_read_back("datetime", "2026-05-01T15:00:00", "записываю на четыре часа")
+
+
+def test_a_morning_hour_is_not_matched_by_its_afternoon_twin():
+    assert not value_was_read_back("datetime", "2026-05-01T03:00:00", "записываю на пятнадцать часов")
+
+
+def test_hundreds_spoken_in_a_phone_group_are_normalized():
+    assert normalize_spoken("девятьсот шестьдесят два") == "962"
+    assert normalize_spoken("двести пятнадцать") == "215"
+    assert normalize_spoken("сто") == "100"
+
+
+def test_a_phone_read_back_with_hundreds_counts():
+    assert value_was_read_back(
+        "phone",
+        "+79623332211",
+        "номер девятьсот шестьдесят два, три три три, двадцать два, одиннадцать",
+    )
+
+
+def test_a_phone_read_back_with_a_wrong_group_is_still_refused():
+    assert not value_was_read_back(
+        "phone",
+        "+79623332211",
+        "номер девятьсот шестьдесят два, три три три, двадцать два, двенадцать",
     )

@@ -1,8 +1,6 @@
 from calendar import monthrange
 from datetime import datetime
 
-from src.enums.billing import BillingIntervalEnum
-
 
 def add_months(anchor_day: int, from_date: datetime, months: int) -> datetime:
     total = from_date.year * 12 + from_date.month - 1 + months
@@ -12,12 +10,8 @@ def add_months(anchor_day: int, from_date: datetime, months: int) -> datetime:
     return from_date.replace(year=year, month=month, day=day)
 
 
-def next_billing_date(
-    anchor_day: int,
-    from_date: datetime,
-    interval: BillingIntervalEnum = BillingIntervalEnum.MONTHLY,
-) -> datetime:
-    return add_months(anchor_day, from_date, 12 if interval == BillingIntervalEnum.YEARLY else 1)
+def next_billing_date(anchor_day: int, from_date: datetime) -> datetime:
+    return add_months(anchor_day, from_date, 1)
 
 
 def prorate_amount(

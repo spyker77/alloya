@@ -3,7 +3,6 @@ from datetime import UTC, datetime, timedelta
 from hypothesis import given
 from hypothesis import strategies as st
 
-from src.enums.billing import BillingIntervalEnum
 from src.models.billing import BillingPlan, Subscription
 from src.services.billing import _calculate_plan_cost
 from src.services.payment_plan_change import elapsed_share_of_bundle_delta
@@ -53,7 +52,6 @@ def test_call_cost_is_never_negative_and_never_shrinks_with_duration(seconds, ra
 def _sub(used: int) -> Subscription:
     return Subscription(
         billing_anchor_day=1,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         current_period_start=PERIOD_START,
         current_period_end=PERIOD_START + timedelta(days=30),
         usage_cycle_start=PERIOD_START,
@@ -62,7 +60,7 @@ def _sub(used: int) -> Subscription:
 
 
 def _plan(minutes: int) -> BillingPlan:
-    return BillingPlan(included_minutes=minutes, monthly_price=0, yearly_price=0, price_per_extra_minute=0)
+    return BillingPlan(included_minutes=minutes, monthly_price=0, price_per_extra_minute=0)
 
 
 @given(used=SECONDS, old=MINUTES, new=MINUTES, offset=st.integers(min_value=0, max_value=CYCLE_SECONDS - 1))

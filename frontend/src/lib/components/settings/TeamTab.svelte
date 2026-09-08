@@ -663,7 +663,7 @@
 
 <ConfirmDialog
 	bind:open={showRemoveMemberDialog}
-	title={m.settings_confirmremovemember({ email: pendingRemoveMemberEmail })}
+	title={m.settings_removemember_title()}
 	description={m.settings_confirmremovemember({ email: pendingRemoveMemberEmail })}
 	loading={memberActionInProgress !== null}
 	onConfirm={confirmRemoveMember}

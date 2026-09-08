@@ -33,14 +33,14 @@ def test_role_has_non_empty_prompt(role):
 @pytest.mark.parametrize("role", list(AgentRoleEnum))
 def test_role_prompt_is_russian(role):
     cfg = ROLE_CONFIGS[role]
-    assert CYRILLIC_RE.search(cfg.default_prompt), f"{role.value} prompt has no Cyrillic text"
+    assert CYRILLIC_RE.search(cfg.default_prompt)
 
 
 @pytest.mark.parametrize("role", list(AgentRoleEnum))
 def test_role_prompt_has_no_internal_tool_names(role):
     cfg = ROLE_CONFIGS[role]
     leaked = re.compile(r"`[a-z][a-z_]+`").findall(cfg.default_prompt)
-    assert not leaked, f"{role.value} prompt leaks internal tool identifier(s): {leaked}"
+    assert not leaked
 
 
 UNTOOLED_ACTION_PROMISES = ("отправлю", "вышлю", "пришлю", "отправь письмо", "отправь на почту", "удалю ваш номер")
@@ -60,7 +60,7 @@ def test_role_first_message_matches_mode(role):
     cfg = ROLE_CONFIGS[role]
     if cfg.default_first_message_mode == FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST:
         assert cfg.default_first_message
-        assert CYRILLIC_RE.search(cfg.default_first_message), f"{role.value} speaks first but greeting is not Russian"
+        assert CYRILLIC_RE.search(cfg.default_first_message)
     # user-speaks-first roles may have None or empty; no assertion on content.
 
 
@@ -74,11 +74,6 @@ def test_role_tools_are_valid_enum_values(role):
 @pytest.mark.parametrize("role", list(AgentRoleEnum))
 def test_role_default_amplua_compatible_with_default_voice(role):
     cfg = ROLE_CONFIGS[role]
-    assert isinstance(cfg.default_voice, YandexVoiceEnum), (
-        f"{role.value}: expected Yandex voice, got {cfg.default_voice!r}"
-    )
+    assert isinstance(cfg.default_voice, YandexVoiceEnum)
     allowed = VOICE_AMPLUA_COMPATIBILITY[cfg.default_voice]
-    assert cfg.default_amplua in allowed, (
-        f"{role.value}: amplua {cfg.default_amplua.value} not in {sorted(a.value for a in allowed)} "
-        f"for voice {cfg.default_voice.value}"
-    )
+    assert cfg.default_amplua in allowed

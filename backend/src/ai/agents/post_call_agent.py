@@ -1,5 +1,4 @@
 from datetime import datetime
-from typing import Any
 
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
@@ -16,7 +15,31 @@ class MoodPoint(BaseModel):
         description="Настроение собеседника в этот момент: от -1.0 (крайне негативное) до 1.0 (крайне позитивное)",
     )
     caller_turn_index: int = Field(
-        description="Индекс реплики собеседника в разговоре, начиная с 0 (учитываются только реплики собеседника)"
+        description="Номер реплики собеседника — ровно тот, что напечатан в расшифровке как «Собеседник #N»"
+    )
+
+
+class ExtractedData(BaseModel):
+    callback_time: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Когда перезвонить — СЛОВАМИ собеседника, например «в следующий понедельник в 15:00»",
+    )
+    appointment_time: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Когда назначен приём — словами из разговора",
+    )
+    appointment_type: str | None = Field(
+        default=None,
+        max_length=120,
+        description="На что записались — словами из разговора",
+    )
+    email: str | None = Field(default=None, max_length=254, description="Почта, названная в разговоре")
+    promised_payment_amount: str | None = Field(
+        default=None,
+        max_length=60,
+        description="Обещанная сумма оплаты — словами из разговора",
     )
 
 
@@ -50,14 +73,9 @@ class PostCallAnalysis(BaseModel):
         max_length=280,
     )
     confidence: float = Field(ge=0.0, le=1.0, description="Уверенность в выбранной категории итога (0.0–1.0)")
-    extracted_data: dict[str, Any] | None = Field(
+    extracted_data: ExtractedData | None = Field(
         default=None,
-        description=(
-            "Необязательные структурированные поля, если уместно: "
-            "callback_time (как назвал собеседник, например «в следующий понедельник в 15:00»), "
-            "appointment_time, email, promised_payment_amount и т. п. "
-            "Не указывай поле, если извлекать нечего."
-        ),
+        description="Структурированные поля из разговора. Не указывай поле, если извлекать нечего.",
     )
 
 
@@ -77,7 +95,8 @@ INSTRUCTIONS = """\
    - Собеседник вежлив, но явно недоволен: тональность НЕГАТИВНАЯ (суть важнее вежливости).
 3. sentiment_score — от -1.0 (крайне негативная) до 1.0 (крайне позитивная); в очень коротких разговорах \
 (1–2 обмена репликами) ставь около 0.0, если данных недостаточно.
-4. mood_curve — одна точка MoodPoint на каждую реплику собеседника, индекс считается только по репликам \
+4. mood_curve — одна точка MoodPoint на каждую реплику собеседника; в caller_turn_index ставь номер \
+из заголовка «Собеседник #N», а не свой счёт. Индекс считается только по репликам \
 собеседника (с 0). Оценивай каждую реплику по словам и тону собеседника в этот момент с учётом предыдущего \
 ответа ассистента. Если в расшифровке менее 2 реплик собеседника, верни пустой mood_curve.
 
@@ -108,9 +127,10 @@ INSTRUCTIONS = """\
 собеседнике — выдумка, правильно «Ответа не было»; «Хотел записаться» при неразборчивой речи — выдумка, \
 правильно «Речь неразборчива, разговор не состоялся». Не более 280 символов.
 
-3. **extracted_data** — необязательные структурированные поля. Указывай ТОЛЬКО тогда, когда звонок принёс \
-конкретные сведения, которые пригодятся для продолжения: callback_time (как выразился собеседник), \
-appointment_time, email, promised_payment_amount, booking_id и т. п. Если извлекать нечего — не указывай поле.
+3. **extracted_data** — необязательные структурированные поля: callback_time, appointment_time, \
+appointment_type, email, promised_payment_amount. Заполняй ТОЛЬКО СЛОВАМИ ИЗ РАСШИФРОВКИ, дословно и целиком \
+из одной реплики: значение, которое ты собрал сам или перевёл в другой формат, будет отброшено. \
+Если извлекать нечего — не указывай поле.
 
 ## Правила приоритета итога
 

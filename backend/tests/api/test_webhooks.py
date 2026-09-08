@@ -39,7 +39,7 @@ async def test_endpoints_require_auth(test_client):
 async def test_the_secret_is_shown_once_at_creation_and_never_again(test_client, auth_headers, db_session, resolvable):
     created = await test_client.post("/webhooks/endpoints", json=ENDPOINT, headers=auth_headers)
 
-    assert created.status_code == 201, created.text
+    assert created.status_code == 201
     secret = created.json()["secret"]
     assert len(secret) >= 32
 

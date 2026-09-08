@@ -38,7 +38,7 @@ async def test_attach_201_persists_marketed_number(
 
     response = await test_client.post("/phone-numbers/byoc/forwarding", json=_payload(), headers=auth_headers)
 
-    assert response.status_code == 201, response.text
+    assert response.status_code == 201
     body = response.json()
     assert body["source"] == "byoc_forwarding"
     assert body["phone_number"] == "+74958887800"
@@ -156,6 +156,6 @@ async def test_the_number_the_dialog_quoted_is_the_number_that_gets_billed(
     payload = {**_payload(), "number_code": "79001112233"}
     response = await test_client.post("/phone-numbers/byoc/forwarding", json=payload, headers=auth_headers)
 
-    assert response.status_code == 201, response.text
+    assert response.status_code == 201
     assert [spec.number_code for spec in manager.quote_calls] == ["79001112233"]
     assert [spec.number_code for spec in manager.attach_calls] == ["79001112233"]

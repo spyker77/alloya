@@ -259,11 +259,6 @@ class CampaignService:
             select(
                 func.count(Call.id).label("total_calls"),
                 func.sum(case((Call.status == CallStatusEnum.COMPLETED, 1), else_=0)).label("completed_calls"),
-                func.sum(
-                    case(
-                        (Call.status == CallStatusEnum.COMPLETED, 1), (Call.status == CallStatusEnum.ERROR, 0), else_=0
-                    )
-                ).label("successful_calls"),
                 func.sum(case((Call.status == CallStatusEnum.ERROR, 1), else_=0)).label("failed_calls"),
                 func.sum(case((Call.status == CallStatusEnum.QUEUED, 1), else_=0)).label("pending_calls"),
                 func.sum(Call.duration).label("total_duration"),
@@ -274,13 +269,11 @@ class CampaignService:
 
         total_calls = stats.total_calls or 0
         completed_calls = stats.completed_calls or 0
-        successful_calls = stats.successful_calls or 0
         failed_calls = stats.failed_calls or 0
         pending_calls = stats.pending_calls or 0
         total_duration = stats.total_duration or 0
         total_cost = int(stats.total_cost or 0)
 
-        success_rate = (successful_calls / completed_calls * 100) if completed_calls > 0 else 0
         avg_duration = total_duration / total_calls if total_calls > 0 else 0
         total_contacts = len(campaign.call_list) if campaign.call_list else 0
 
@@ -289,10 +282,8 @@ class CampaignService:
         return CampaignStatsResponse(
             total_contacts=total_contacts,
             completed_calls=completed_calls,
-            successful_calls=successful_calls,
             failed_calls=failed_calls,
             pending_calls=pending_calls,
-            success_rate=round(success_rate, 2),
             average_duration=round(avg_duration, 2),
             total_cost=total_cost,
             currency=currency,

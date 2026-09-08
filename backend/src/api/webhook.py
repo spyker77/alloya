@@ -12,6 +12,7 @@ from src.handlers.call_helpers.telephony.base import TelephonyWebhookAdapter
 from src.handlers.call_helpers.telephony.livekit_backend import livekit_backend_websocket_url
 from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
 from src.handlers.call_helpers.telephony.livekit_provider import LiveKitProvider
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import outbound_call_id
 from src.handlers.call_helpers.telephony.livekit_webhook import LiveKitWebhookAdapter, disconnect_reason_to_end_reason
 from src.infrastructure.db import db_context
 from src.models.call import Call
@@ -97,9 +98,11 @@ async def handle_outbound_disposition(request: Request, call_service: CallSvc) -
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid_webhook_signature")
     try:
         payload = await request.json()
-        call_id = UUID(payload["call_id"])
+        call_id = outbound_call_id(str(payload["call_id"]))
     except (ValueError, KeyError, TypeError) as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_disposition_body") from e
+    if call_id is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_disposition_body")
     reason = disconnect_reason_to_end_reason(payload.get("disconnect_reason"))
     if reason is not None:
         await CallService.finalize_unanswered_outbound(call_service.db, call_id, reason)

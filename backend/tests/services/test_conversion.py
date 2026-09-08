@@ -110,8 +110,18 @@ async def test_emit_records_price_and_currency(db_session):
     assert ev.status == ConversionStatusEnum.PENDING
 
 
-async def test_attributed_emit_skips_organic_workspace(db_session):
-    ws = await _make_workspace(db_session, attribution=None)
+@pytest.mark.parametrize(
+    "attribution",
+    [
+        None,
+        {"landing_page": "/"},
+        {"referrer": "chatgpt.com"},
+        {"utm_source": "newsletter"},
+        {"last_paid_gclid": "google"},
+    ],
+)
+async def test_attributed_emit_skips_workspace_without_metrica_match(db_session, attribution):
+    ws = await _make_workspace(db_session, attribution=attribution)
     emitted = await emit_attributed_conversion(db_session, ws.id, ConversionGoalEnum.ACTIVATION)
     assert emitted is False
     assert await _count_events(db_session, ws.id) == 0  # organic — no unmatchable event queued
@@ -193,6 +203,32 @@ async def test_upload_falls_back_to_last_yclid(db_session, monkeypatch):
     await upload_pending_conversions(db_session)
     body = _FakeClient.captured[0]["files"]["file"][1].decode()
     assert "LAST-Y" in body
+
+
+@pytest.mark.parametrize(
+    ("attribution", "header", "match"),
+    [
+        ({"referrer": "yandex.ru", "last_referrer": "chatgpt.com", "last_paid_yclid": "PAID"}, "Yclid", "PAID"),
+        ({"yclid": "FIRST", "last_paid_yclid": "PAID"}, "Yclid", "FIRST"),
+        ({"last_yclid": "LEGACY", "last_paid_yclid": "PAID"}, "Yclid", "PAID"),
+        ({"ym_client_id": "CLIENT", "yclid": "FIRST", "last_paid_yclid": "PAID"}, "ClientID", "CLIENT"),
+    ],
+)
+async def test_retained_paid_click_uses_existing_conversion_matching_priority(
+    db_session,
+    monkeypatch,
+    attribution,
+    header,
+    match,
+):
+    _mock_metrica(monkeypatch)
+    ws = await _make_workspace(db_session, attribution)
+    assert await emit_attributed_conversion(db_session, ws.id, ConversionGoalEnum.ACTIVATION)
+    result = await upload_pending_conversions(db_session)
+    assert result["uploaded"] == 1
+    assert len(_FakeClient.captured) == 1
+    body = _FakeClient.captured[0]["files"]["file"][1].decode()
+    assert body.startswith(f"{header},Target,DateTime,Price,Currency\n{match},")
 
 
 async def test_upload_splits_client_id_and_yclid_batches(db_session, monkeypatch):

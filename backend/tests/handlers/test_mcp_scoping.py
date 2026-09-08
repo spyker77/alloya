@@ -97,7 +97,7 @@ def test_every_playground_write_can_actually_be_marked():
     writes = [
         (spec, t) for spec in registry.all_providers() for t in spec.tools if t.writes_external and not t.destructive
     ]
-    assert writes, "the registry is empty — this guard has stopped guarding"
+    assert writes
 
     unmarkable = []
     for _spec, tool in writes:
@@ -107,4 +107,4 @@ def test_every_playground_write_can_actually_be_marked():
         if not any(isinstance(v, str) and TEST_MARKER in v for v in marked.values()):
             unmarkable.append(tool.name)
 
-    assert not unmarkable, f"write tools the playground cannot mark: {sorted(unmarkable)}"
+    assert not unmarkable

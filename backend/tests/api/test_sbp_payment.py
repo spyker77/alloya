@@ -27,7 +27,7 @@ async def test_request_sbp_payment_happy_path(
     response = await test_client.post(
         "/workspace/request-sbp-payment",
         headers=auth_headers,
-        json={"plan_id": str(test_billing_plan.id), "billing_interval": "monthly"},
+        json={"plan_id": str(test_billing_plan.id)},
     )
 
     assert response.status_code == 200
@@ -71,7 +71,7 @@ async def test_request_sbp_payment_debounce_returns_existing_qr_on_double_click(
         {"qrId": "sbp_uuid_first", "payload": "https://qr.nspk.ru/FIRST"},
     )
 
-    body = {"plan_id": str(test_billing_plan.id), "billing_interval": "monthly"}
+    body = {"plan_id": str(test_billing_plan.id)}
 
     r1 = await test_client.post("/workspace/request-sbp-payment", headers=auth_headers, json=body)
     assert r1.status_code == 200
@@ -80,7 +80,7 @@ async def test_request_sbp_payment_debounce_returns_existing_qr_on_double_click(
     # Second click within debounce → no second T-API call, same QR returned.
     r2 = await test_client.post("/workspace/request-sbp-payment", headers=auth_headers, json=body)
     assert r2.status_code == 200
-    assert len(captured["requests"]) == 1, "debounce should have suppressed the second T-API call"
+    assert len(captured["requests"]) == 1
     assert r1.json()["payment_id"] == r2.json()["payment_id"]
     assert r1.json()["deeplink"] == r2.json()["deeplink"]
 
@@ -97,7 +97,7 @@ async def test_request_sbp_payment_returns_503_without_creds(
     response = await test_client.post(
         "/workspace/request-sbp-payment",
         headers=auth_headers,
-        json={"plan_id": str(test_billing_plan.id), "billing_interval": "monthly"},
+        json={"plan_id": str(test_billing_plan.id)},
     )
 
     assert response.status_code == 503
@@ -123,7 +123,7 @@ async def test_request_sbp_payment_blocked_when_active_subscription(
     response = await test_client.post(
         "/workspace/request-sbp-payment",
         headers=auth_headers,
-        json={"plan_id": str(test_billing_plan.id), "billing_interval": "monthly"},
+        json={"plan_id": str(test_billing_plan.id)},
     )
 
     assert response.status_code == 400
@@ -145,7 +145,7 @@ async def test_request_sbp_payment_marks_payment_failed_on_t_api_failure(
     response = await test_client.post(
         "/workspace/request-sbp-payment",
         headers=auth_headers,
-        json={"plan_id": str(test_billing_plan.id), "billing_interval": "monthly"},
+        json={"plan_id": str(test_billing_plan.id)},
     )
 
     assert response.status_code == 400
@@ -177,7 +177,7 @@ async def test_request_sbp_payment_requires_owner_role(
     response = await test_client.post(
         "/workspace/request-sbp-payment",
         headers=headers,
-        json={"plan_id": str(test_billing_plan.id), "billing_interval": "monthly"},
+        json={"plan_id": str(test_billing_plan.id)},
     )
 
     assert response.status_code == 403
@@ -292,7 +292,7 @@ async def test_legal_entity_lookup_skipped_for_non_ru_workspace(
 
     assert response.status_code == 200
     assert response.json()["found"] is False
-    assert called["count"] == 0, "DaData should not be called for non-RU workspaces"
+    assert called["count"] == 0
 
 
 async def test_legal_entity_lookup_validates_inn_format(test_client, auth_headers):

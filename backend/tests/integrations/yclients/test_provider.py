@@ -512,7 +512,7 @@ async def test_book_appointment_always_sends_staff_id():
     )
 
     appointment = sent["appointments"][0]
-    assert appointment["staff_id"] == 0, "any-master bookings must send staff_id=0, not omit the field"
+    assert appointment["staff_id"] == 0
     assert appointment["services"] == [7]
     assert appointment["datetime"] == "2026-04-15T11:00:00"
 

@@ -1,7 +1,7 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from pydantic_ai import Agent
 
-from src.enums.fraud import FraudRiskLevelEnum
+from src.enums.fraud import FraudCategoryEnum, FraudRiskLevelEnum
 from src.infrastructure.yandex import build_default_agent_model
 
 
@@ -10,14 +10,17 @@ class FraudResult(BaseModel):
         description="Уровень риска того, что звонок используется для мошенничества/злоупотребления."
     )
     risk_score: float = Field(ge=0.0, le=1.0, description="Числовая оценка риска 0.0–1.0 (для калибровки порогов).")
-    categories: list[str] = Field(
+    categories: list[FraudCategoryEnum] = Field(
         default_factory=list,
-        description=(
-            "Метки сценариев из таксономии, если применимо: bank_impersonation, gov_impersonation, "
-            "otp_phishing, safe_account_scam, investment_scam, prohibited_goods, bulk_spam, threats. "
-            "Пустой список, если признаков нет."
-        ),
+        description="Метки сценариев из таксономии, если применимо. Пустой список, если признаков нет.",
     )
+
+    @field_validator("categories", mode="before")
+    @classmethod
+    def keep_only_known_labels(cls, value: object) -> list[str]:
+        known = {member.value for member in FraudCategoryEnum}
+        return [label for label in value if label in known] if isinstance(value, list) else []
+
     evidence_quote: str = Field(
         default="",
         max_length=400,

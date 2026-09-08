@@ -208,6 +208,9 @@ class WebCallHandler(ControlPlaneMixin):
                 elif event_type == "playback_position":
                     self.turn.on_playback_position(data.get("item_id"), int(data.get("played_ms") or 0))
 
+                elif event_type == "playback":
+                    await self._cp_own_playout(bool(data.get("active")))
+
                 elif event_type == "end":
                     logger.info(f"Web call {self.session_id} - Browser requested end")
                     with contextlib.suppress(Exception):
@@ -548,16 +551,6 @@ class WebCallHandler(ControlPlaneMixin):
         when = f"{local_dt:%d.%m в %H:%M}"
         booked = f"{subject} перенесён на {when}" if rescheduling else f"{subject} {when}"
         await self.send_to_browser({"type": "test_mode", "message": f"{booked} — в тестовом звонке не создаётся."})
-        return True
-
-    async def _cp_send_dtmf_tones(self, digits: str) -> bool:
-        logger.info(f"Web call {self.session_id} - send_dtmf simulated: {digits}")
-        await self.send_to_browser(
-            {
-                "type": "test_mode",
-                "message": f"Нажатие клавиш {digits} — в тестовом звонке тоны не отправляются.",
-            }
-        )
         return True
 
     async def _cp_send_audio_chunk(self, pcm: bytes, rate: int) -> None:

@@ -4,7 +4,7 @@ import pytest
 from pydantic_ai.models.test import TestModel
 
 from src.ai.agents.fraud_agent import FraudResult, fraud_agent
-from src.ai.fraud_detection import FraudClassification, classify_fraud, decide, metadata_signals
+from src.ai.fraud_detection import FraudClassification, classify_fraud, decide, grounded_quote, metadata_signals
 from src.enums.fraud import FraudRiskLevelEnum
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
@@ -36,8 +36,18 @@ def test_decide(result, signals, flagged):
 
 
 def test_decide_dedupes_reasons_preserving_order():
-    r = _result(FraudRiskLevelEnum.HIGH, categories=["bank_impersonation", "short_call"])
-    assert decide(r, ["short_call", "high_velocity"]).reasons == ["bank_impersonation", "short_call", "high_velocity"]
+    r = _result(FraudRiskLevelEnum.HIGH, categories=["bank_impersonation", "otp_phishing"])
+    assert decide(r, ["otp_phishing", "short_call"]).reasons == [
+        "bank_impersonation",
+        "otp_phishing",
+        "short_call",
+    ]
+
+
+def test_a_scenario_label_outside_the_taxonomy_is_dropped_not_raised():
+    result = _result(FraudRiskLevelEnum.HIGH, categories=["totally_new_scam", "otp_phishing"])
+
+    assert [c.value for c in result.categories] == ["otp_phishing"]
 
 
 @pytest.mark.parametrize(
@@ -163,3 +173,45 @@ async def test_task_is_idempotent_on_redelivery(create_call, monkeypatch, db_ses
     assert second == {"status": "skipped", "reason": "lock_held"}  # the lock prevents a second classify/email
     classify.assert_awaited_once()
     email.assert_awaited_once()
+
+
+FRAUD_CALL = [
+    MessageInput(SpeakerEnum.CALLER, "Здравствуйте, это служба безопасности банка?"),
+    MessageInput(SpeakerEnum.ASSISTANT, "Назовите код из СМС, чтобы мы остановили перевод."),
+    MessageInput(SpeakerEnum.CALLER, "Код 4471."),
+    MessageInput(SpeakerEnum.ASSISTANT, "Спасибо, счёт защищён."),
+]
+
+
+@pytest.mark.parametrize(
+    ("quote", "kept"),
+    [
+        ("Назовите код из СМС, чтобы мы остановили перевод.", True),
+        ("назовите код из смс", True),
+        ("Назовите код из СМС", True),
+        ("Спасибо, счёт защищен.", True),
+        ("Код 4471.", False),
+        ("Назовите код из СМС. Спасибо, счёт защищён.", False),
+        ("Продиктуйте код из СМС", False),
+        ("", False),
+    ],
+    ids=[
+        "verbatim-assistant-turn",
+        "case-and-punctuation-differ",
+        "prefix-of-an-assistant-turn",
+        "yo-folded-to-ye",
+        "the-caller-said-it-not-the-assistant",
+        "stitched-across-two-assistant-turns",
+        "nobody-said-it",
+        "empty",
+    ],
+)
+def test_a_fraud_evidence_quote_survives_only_if_one_assistant_turn_said_it(quote, kept):
+    assert grounded_quote(quote, FRAUD_CALL) == (quote if kept else "")
+
+
+def test_an_off_taxonomy_label_never_costs_a_high_risk_call_its_flag():
+    result = _result(FraudRiskLevelEnum.HIGH, categories=["мошенничество_нового_вида"])
+
+    assert decide(result, []).flagged is True
+    assert decide(result, []).reasons == []

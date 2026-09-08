@@ -27,4 +27,4 @@ async def test_the_bound_never_cuts_mid_word():
         run.return_value.output = DerivedSpecialty(specialty="запись " * 200)
         specialty = await derive_specialty("Ты — администратор.")
     assert len(specialty) <= SPECIALTY_CHARS
-    assert specialty.endswith("запись"), "a mid-word cut feeds the router garbled text for the field routing depends on"
+    assert specialty.endswith("запись")

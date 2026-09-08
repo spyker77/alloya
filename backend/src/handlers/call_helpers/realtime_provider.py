@@ -4,7 +4,7 @@ from typing import Any, Protocol
 from src.ai.models import MODEL_REGISTRY, ModelProviderEnum
 from src.config import CONFIG
 from src.enums.assistant import OpenAIVoiceEnum, VadEngineEnum, YandexVoiceEnum
-from src.handlers.call_helpers.constants import build_semantic_vad_config, build_vad_config
+from src.handlers.call_helpers.constants import build_vad_config
 from src.handlers.call_helpers.session import build_openai_session_update, build_yandex_session_update
 
 logger = logging.getLogger(__name__)
@@ -26,13 +26,8 @@ YANDEX_TO_OPENAI_VOICE = {
 }
 
 
-def resolve_turn_detection(engine: VadEngineEnum, supported: frozenset[VadEngineEnum], provider: str) -> dict | None:
-    if engine not in supported:
-        logger.warning(f"{provider} cannot honour VAD engine {engine.value} — falling back to server_vad")
-        engine = VadEngineEnum.SERVER_VAD
-    if engine is VadEngineEnum.MANUAL:
-        return None
-    return build_semantic_vad_config() if engine is VadEngineEnum.SEMANTIC else build_vad_config()
+def resolve_turn_detection(engine: VadEngineEnum) -> dict | None:
+    return None if engine is VadEngineEnum.MANUAL else build_vad_config()
 
 
 class RealtimeProvider(Protocol):
@@ -40,7 +35,6 @@ class RealtimeProvider(Protocol):
     cached_tokens_inclusive: bool
     meters_audio_seconds: bool
     speaks_pcm: bool
-    vad_engines: frozenset[VadEngineEnum]
 
     def connection_params(self, llm_model: str) -> tuple[str, dict]: ...
     def turn_detection(self, engine: VadEngineEnum) -> dict | None: ...
@@ -57,7 +51,6 @@ class RealtimeProvider(Protocol):
 
 
 class YandexRealtimeProvider:
-    vad_engines = frozenset({VadEngineEnum.SERVER_VAD, VadEngineEnum.MANUAL})
     audio_rate = 24000
     cached_tokens_inclusive = False
     meters_audio_seconds = True
@@ -69,7 +62,7 @@ class YandexRealtimeProvider:
         return url, {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
 
     def turn_detection(self, engine: VadEngineEnum) -> dict | None:
-        return resolve_turn_detection(engine, self.vad_engines, "yandex")
+        return resolve_turn_detection(engine)
 
     def voice(self, configured: str) -> str:
         return configured
@@ -94,7 +87,6 @@ class YandexRealtimeProvider:
 
 
 class OpenAIRealtimeProvider:
-    vad_engines = frozenset({VadEngineEnum.SERVER_VAD, VadEngineEnum.SEMANTIC, VadEngineEnum.MANUAL})
     audio_rate = 24000
     cached_tokens_inclusive = True
     meters_audio_seconds = False
@@ -105,7 +97,7 @@ class OpenAIRealtimeProvider:
         return url, {"Authorization": f"Bearer {CONFIG.OPENAI_API_KEY}"}
 
     def turn_detection(self, engine: VadEngineEnum) -> dict | None:
-        return resolve_turn_detection(engine, self.vad_engines, "openai")
+        return resolve_turn_detection(engine)
 
     def voice(self, configured: str) -> str:
         if configured in set(OpenAIVoiceEnum):

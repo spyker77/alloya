@@ -321,7 +321,7 @@ async def test_calls_analytics_rejects_the_bucket_bomb(test_client, auth_headers
         headers=auth_headers,
     )
 
-    assert response.status_code == 422, "an unbounded hourly span generates ~87M buckets on the event loop"
+    assert response.status_code == 422
     assert "максимум" in response.json()["error"]["message"]
 
 
@@ -359,4 +359,4 @@ async def test_analytics_rejects_reversed_range(test_client, auth_headers):
 async def test_summary_still_allows_all_time_without_dates(test_client, auth_headers, calls_with_data):
     response = await test_client.get("/analytics/summary", headers=auth_headers)
 
-    assert response.status_code == 200, "no dates means all time — the cap must not break that"
+    assert response.status_code == 200

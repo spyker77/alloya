@@ -47,6 +47,9 @@ async def test_subscription_resume_rejects_a_subscription_that_is_not_cancelling
         await service.resume_subscription(sub.workspace_id)
 
 
+@pytest.mark.breaks_money_specification(
+    "lapses the period past the grace so a renewal is due; the sweep that would have renewed or dunned it is the code under test, not a precondition"
+)
 async def test_subscription_resume_rejects_once_the_paid_period_has_lapsed(db_session, create_subscription):
     service = PaymentService(db_session)
     sub = await create_subscription(cancel_at_period_end=True, current_period_end=utcnow() - timedelta(days=2))

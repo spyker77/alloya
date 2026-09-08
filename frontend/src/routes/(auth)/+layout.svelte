@@ -1,14 +1,8 @@
 <script lang="ts">
-	import { page } from '$app/state';
 	import { Card } from '$lib/components/ui/card';
 	import VoiceOrb from '$lib/components/ui/voice-orb/VoiceOrb.svelte';
-	import { captureFirstTouch } from '$lib/utils/attribution';
 
 	let { children } = $props();
-
-	$effect(() => {
-		captureFirstTouch(page.url);
-	});
 </script>
 
 <div class="bg-background relative flex min-h-dvh flex-col items-center justify-center overflow-hidden p-4">

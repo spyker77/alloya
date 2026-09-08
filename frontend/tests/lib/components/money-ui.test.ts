@@ -10,12 +10,10 @@ import type {
 	SubscriptionWithPlanResponse
 } from '$lib/api/generated';
 import * as api from '$lib/api/generated';
-import { deriveRunway, formatCostMinor, formatDateShort, formatNumber, formatPriceMinor } from '$lib/utils';
+import { deriveRunway, formatCostMinor, formatDateShort, formatNumber } from '$lib/utils';
 import { RunwayCard } from '$lib/components/ui/runway-card';
 import * as m from '$lib/i18n/messages-dashboard';
 import * as mShared from '$lib/i18n/messages-shared';
-import { PRICING_TIERS } from '$lib/data/pricing';
-import PricingTierCards from '$lib/components/website/PricingTierCards.svelte';
 import CurrentPlanCard from '$lib/components/settings/billing/CurrentPlanCard.svelte';
 import BillingTab from '$lib/components/settings/BillingTab.svelte';
 import BillingStatusBanner from '$lib/components/settings/billing/BillingStatusBanner.svelte';
@@ -61,7 +59,6 @@ const plan: BillingPlanResponse = {
 	tier: 'tree',
 	description: null,
 	monthly_price: 2_990_037,
-	yearly_price: 29_900_370,
 	currency: 'RUB',
 	included_minutes: 3000,
 	price_per_extra_minute: 1200,
@@ -75,7 +72,6 @@ const subscription: SubscriptionWithPlanResponse = {
 	status: 'active',
 	payment_provider: 'cloudpayments',
 	billing_anchor_day: 6,
-	billing_interval: 'monthly',
 	current_period_start: DATE,
 	current_period_end: '2027-10-06T12:00:00Z',
 	cancel_at_period_end: false,
@@ -95,14 +91,17 @@ const cardProps: ComponentProps<typeof CurrentPlanCard> = {
 	wireInvoiceTermDays: 14,
 	canCancel: true,
 	canResume: false,
+	scheduledChange: null,
 	usageCycleEnd: '2026-10-06T12:00:00Z',
 	isLoading: false,
 	isResuming: false,
+	isCancellingScheduled: false,
 	renewalPriceMinor: 2_990_037,
 	renewalCreditMinor: 100_049,
 	autopayEnabled: true,
 	onCancelClick: vi.fn(),
 	onResumeClick: vi.fn(),
+	onCancelScheduledClick: vi.fn(),
 	onChangePlanClick: vi.fn()
 };
 
@@ -198,6 +197,27 @@ describe('current contract and recovery actions', () => {
 		}
 	);
 
+	it('names the scheduled plan and its start date, and offers to keep the current one', () => {
+		const cancelScheduled = vi.fn();
+		const target = show(CurrentPlanCard, {
+			...cardProps,
+			scheduledChange: {
+				plan: { ...plan, id: 'sprout-next', tier: 'sprout', monthly_price: 990000 },
+				applies_at: subscription.current_period_end!
+			},
+			onCancelScheduledClick: cancelScheduled
+		});
+		const note = target.querySelector('[data-testid="scheduled-plan-change-note"]');
+		expect(note).not.toBeNull();
+		expect(note!.textContent).toContain(formatDateShort(subscription.current_period_end!, true));
+		expect(note!.textContent!.replace(/\u00a0/g, ' ')).toContain('9 900 \u20bd');
+		expect(target.textContent).not.toContain(
+			m.settings_renews_on({ date: formatDateShort(subscription.current_period_end!, true) })
+		);
+		note!.querySelector('button')!.click();
+		expect(cancelScheduled).toHaveBeenCalledOnce();
+	});
+
 	it('never calls a cancelled future period an upcoming renewal', () => {
 		const target = show(CurrentPlanCard, {
 			...cardProps,
@@ -230,6 +250,7 @@ describe('billing overview readiness', () => {
 		calls_admitted: true,
 		can_change_plan: true,
 		can_subscribe: false,
+		scheduled_change: null,
 		can_cancel: true,
 		can_resume: false,
 		usage_cycle_end: '2026-10-06T12:00:00Z'
@@ -374,8 +395,8 @@ describe('billing overview readiness', () => {
 				(node) => node.textContent === m.settings_plan_remaining()
 			)!;
 			expect(allowanceLabel.nextElementSibling?.textContent?.trim()).toBe(formatNumber(seconds / 60));
-			expect(allowanceLabel.parentElement?.textContent).toContain('Текущий расчётный цикл');
-			expect(allowanceLabel.parentElement?.textContent).not.toContain('обновятся');
+			expect(allowanceLabel.parentElement?.textContent).toContain('Минуты обновятся');
+			expect(allowanceLabel.parentElement?.textContent).not.toContain('Продление');
 
 			const runway = deriveRunway({
 				trial: null,
@@ -417,6 +438,7 @@ describe('admission banners', () => {
 		calls_admitted: true,
 		can_change_plan: true,
 		can_subscribe: false,
+		scheduled_change: null,
 		can_cancel: true,
 		can_resume: false,
 		usage_cycle_end: '2026-10-06T12:00:00Z'
@@ -602,18 +624,6 @@ describe('payment history', () => {
 	);
 });
 
-describe('public tariff pricing', () => {
-	it.each([false, true])('discloses the total annual charge only on annual marketing prices (%s)', (isAnnual) => {
-		const target = show(PricingTierCards, { isAnnual, ontoggle: vi.fn() });
-		for (const tier of PRICING_TIERS) {
-			const total = mShared.website_pricing_tier_annual_total({
-				amount: formatPriceMinor(tier.yearlyPrice * 100, 'RUB')
-			});
-			expect(target.textContent?.includes(total)).toBe(isAnnual);
-		}
-	});
-});
-
 describe('archived tariff change', () => {
 	it.each(['RUB', 'BYN', 'KZT'] as const)(
 		'shows the exact %s monthly price before choosing a tariff',
@@ -622,7 +632,7 @@ describe('archived tariff change', () => {
 			show(ChangePlanDialog, {
 				open: true,
 				currentPlan: null,
-				currentBillingInterval: 'monthly',
+				scheduledChange: null,
 				subscriptionStatus: 'trialing',
 				cancelAtPeriodEnd: false,
 				canChangePlan: false,
@@ -632,19 +642,9 @@ describe('archived tariff change', () => {
 			await vi.waitFor(() => expect(document.body.textContent).toContain(m.settings_changeplan_select()));
 			expect(document.body.textContent).toContain(formatCostMinor(plan.monthly_price, currency, 2));
 			[...document.querySelectorAll<HTMLButtonElement>('button')]
-				.find((button) => button.textContent?.includes(mShared.website_pricing_toggle_annual()))!
-				.click();
-			flushSync();
-			expect(document.body.textContent).toContain(
-				mShared.website_pricing_tier_annual_total({ amount: formatPriceMinor(plan.yearly_price, currency) })
-			);
-			[...document.querySelectorAll<HTMLButtonElement>('button')]
 				.find((button) => button.textContent?.trim() === m.settings_changeplan_select())!
 				.click();
 			flushSync();
-			expect(document.body.textContent).toContain(
-				m.settings_changeplan_monthly_equivalent({ amount: formatCostMinor(plan.yearly_price / 12, currency, 2) })
-			);
 		}
 	);
 
@@ -654,7 +654,7 @@ describe('archived tariff change', () => {
 		show(ChangePlanDialog, {
 			open: true,
 			currentPlan: plan,
-			currentBillingInterval: 'monthly',
+			scheduledChange: null,
 			subscriptionStatus: 'active',
 			cancelAtPeriodEnd: false,
 			canChangePlan: true,
@@ -684,7 +684,7 @@ describe('archived tariff change', () => {
 			show(ChangePlanDialog, {
 				open: true,
 				currentPlan: plan,
-				currentBillingInterval: 'monthly',
+				scheduledChange: null,
 				subscriptionStatus: 'active',
 				cancelAtPeriodEnd: false,
 				canChangePlan: true,
@@ -706,11 +706,11 @@ describe('archived tariff change', () => {
 			await vi.waitFor(() => expect(pending).toHaveLength(2));
 			const quote: PlanChangePreviewResponse = {
 				direction: 'upgrade',
+				applies_at: null,
 				net_charge: 55555,
 				net_credit: 0,
 				credit_for_remaining: 100000,
 				new_prorated_cost: 155555,
-				interval_changed: false,
 				requires_topup: true,
 				shortfall: 55555,
 				currency: 'RUB'
@@ -750,23 +750,22 @@ describe('archived tariff change', () => {
 		}
 	);
 
-	it('describes a downgrade as shared-wallet credit, not money earmarked for renewal', async () => {
+	it('tells a downgrading customer the current plan runs to the end of the paid period', async () => {
 		const cheaper = {
 			...plan,
 			id: 'sprout-current',
 			tier: 'sprout',
 			is_active: true,
-			monthly_price: 990000,
-			yearly_price: 9900000
+			monthly_price: 990000
 		};
 		vi.mocked(api.listPlans).mockResolvedValue([cheaper]);
 		vi.mocked(api.previewChangePlan).mockResolvedValue({
 			direction: 'downgrade',
+			applies_at: '2027-10-06T12:00:00Z',
 			net_charge: 0,
 			net_credit: 100049,
 			credit_for_remaining: 595049,
 			new_prorated_cost: 495000,
-			interval_changed: false,
 			requires_topup: false,
 			shortfall: 0,
 			currency: 'RUB'
@@ -774,7 +773,7 @@ describe('archived tariff change', () => {
 		show(ChangePlanDialog, {
 			open: true,
 			currentPlan: plan,
-			currentBillingInterval: 'monthly',
+			scheduledChange: null,
 			subscriptionStatus: 'active',
 			cancelAtPeriodEnd: false,
 			canChangePlan: true,
@@ -782,14 +781,15 @@ describe('archived tariff change', () => {
 			onChanged: vi.fn()
 		});
 		await vi.waitFor(() => expect(document.body.textContent).toContain(m.settings_changeplan_select()));
-		expect(document.body.textContent).toContain('зачислится на общий баланс');
-		expect(document.body.textContent).not.toContain('для следующего продления');
 		[...document.querySelectorAll<HTMLButtonElement>('button')]
 			.find((button) => button.textContent?.trim() === m.settings_changeplan_select())!
 			.click();
-		await vi.waitFor(() => expect(document.querySelector('[data-testid="plan-change-quote"]')).not.toBeNull());
-		expect(document.body.textContent).toContain(formatCostMinor(100049, 'RUB', 2) + ' зачислится на общий баланс');
-		expect(document.body.textContent).not.toContain('для следующего продления');
+		await vi.waitFor(() => expect(document.querySelector('[data-testid="plan-change-scheduled"]')).not.toBeNull());
+		expect(document.querySelector('[data-testid="plan-change-quote"]')).toBeNull();
+		expect(document.body.textContent).toContain(
+			m.settings_changeplan_preview_scheduled({ date: formatDateShort('2027-10-06T12:00:00Z', true) })
+		);
+		expect(document.body.textContent).not.toContain('зачислится на общий баланс');
 		expect(
 			[...document.querySelectorAll<HTMLButtonElement>('button')].find(
 				(button) => button.textContent?.trim() === mShared.common_confirm()
@@ -805,7 +805,7 @@ describe('archived tariff change', () => {
 			show(ChangePlanDialog, {
 				open: true,
 				currentPlan: plan,
-				currentBillingInterval: 'monthly',
+				scheduledChange: null,
 				subscriptionStatus: status,
 				cancelAtPeriodEnd: false,
 				canChangePlan: false,
@@ -825,23 +825,23 @@ describe('archived tariff change', () => {
 			await vi.waitFor(() =>
 				expect(api.subscribe).toHaveBeenCalledWith(
 					expect.objectContaining({
-						body: expect.objectContaining({ plan_id: salePlan.id, billing_interval: 'monthly' })
+						body: expect.objectContaining({ plan_id: salePlan.id })
 					})
 				)
 			);
 			expect(api.previewChangePlan).not.toHaveBeenCalled();
 		}
 	);
-	it('compares the real monthly contract with the annual total and exact credit quote', async () => {
-		const salePlan = { ...plan, id: 'sale-plan', is_active: true, monthly_price: 3_990_000, yearly_price: 39_900_000 };
+	it('quotes the prorated upgrade, the credit for the unused period and the exact shortfall', async () => {
+		const salePlan = { ...plan, id: 'sale-plan', is_active: true, monthly_price: 3_990_000 };
 		vi.mocked(api.listPlans).mockResolvedValue([salePlan]);
 		vi.mocked(api.previewChangePlan).mockResolvedValue({
 			direction: 'upgrade',
+			applies_at: null,
 			net_charge: 39_799_951,
 			net_credit: 0,
 			credit_for_remaining: 100049,
 			new_prorated_cost: 39_900_000,
-			interval_changed: true,
 			requires_topup: true,
 			shortfall: 39_299_951,
 			currency: 'RUB'
@@ -849,7 +849,7 @@ describe('archived tariff change', () => {
 		show(ChangePlanDialog, {
 			open: true,
 			currentPlan: plan,
-			currentBillingInterval: 'monthly',
+			scheduledChange: null,
 			subscriptionStatus: 'active',
 			cancelAtPeriodEnd: false,
 			canChangePlan: true,
@@ -857,11 +857,6 @@ describe('archived tariff change', () => {
 			onChanged: vi.fn()
 		});
 		await vi.waitFor(() => expect(document.body.textContent).toContain(m.settings_changeplan_select()));
-		const annual = [...document.querySelectorAll('button')].find((b) =>
-			b.textContent?.includes(mShared.website_pricing_toggle_annual())
-		);
-		annual!.click();
-		flushSync();
 		const select = [...document.querySelectorAll('button')].find(
 			(b) => b.textContent?.trim() === m.settings_changeplan_select()
 		);
@@ -870,9 +865,6 @@ describe('archived tariff change', () => {
 		await vi.waitFor(() => expect(document.querySelector('[data-testid="plan-change-quote"]')).not.toBeNull());
 		expect(document.body.textContent).toContain(
 			`${formatCostMinor(plan.monthly_price, 'RUB', 2)}${m.settings_permonth()}`
-		);
-		expect(document.body.textContent).toContain(
-			`${formatPriceMinor(salePlan.yearly_price, 'RUB')}${m.settings_peryear()}`
 		);
 		expect(document.body.textContent).toContain(formatCostMinor(100049, 'RUB', 2));
 		expect(document.body.textContent).toContain(formatCostMinor(39_799_951, 'RUB', 2));
@@ -1006,7 +998,7 @@ describe('partner statements', () => {
 		await vi.waitFor(() => expect(target.querySelectorAll('tbody tr')).toHaveLength(2));
 		expect(target.textContent).toContain('сентябрь');
 		const sort = [...target.querySelectorAll<HTMLButtonElement>('th button')].find((b) =>
-			b.textContent?.includes(m.partner_col_amount())
+			b.textContent?.includes(m.partner_col_payable())
 		);
 		sort!.click();
 		flushSync();

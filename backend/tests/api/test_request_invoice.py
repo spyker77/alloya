@@ -59,7 +59,7 @@ async def test_request_invoice_manual_fallback_without_tbank_config_uses_manual_
     response = await test_client.post(
         "/workspace/request-invoice",
         headers=auth_headers,
-        json={"plan_id": str(test_billing_plan.id), "billing_interval": "monthly"},
+        json={"plan_id": str(test_billing_plan.id)},
     )
 
     assert response.status_code == 200
@@ -86,7 +86,7 @@ async def test_request_invoice_automated_path_creates_payment_and_calls_t_api(
     response = await test_client.post(
         "/workspace/request-invoice",
         headers=auth_headers,
-        json={"plan_id": str(test_billing_plan.id), "billing_interval": "monthly"},
+        json={"plan_id": str(test_billing_plan.id)},
     )
 
     assert response.status_code == 200
@@ -142,7 +142,7 @@ async def test_request_invoice_marks_payment_failed_on_t_api_failure(
     response = await test_client.post(
         "/workspace/request-invoice",
         headers=auth_headers,
-        json={"plan_id": str(test_billing_plan.id), "billing_interval": "monthly"},
+        json={"plan_id": str(test_billing_plan.id)},
     )
 
     assert response.status_code == 400
@@ -182,14 +182,14 @@ async def test_request_invoice_blocked_when_subscription_already_active(
     response = await test_client.post(
         "/workspace/request-invoice",
         headers=auth_headers,
-        json={"plan_id": str(test_billing_plan.id), "billing_interval": "monthly"},
+        json={"plan_id": str(test_billing_plan.id)},
     )
 
     assert response.status_code == 400
     assert "активная подписка" in response.json()["error"]["message"].lower()
 
 
-async def test_request_invoice_blocks_yearly_for_zero_priced_plan(
+async def test_request_invoice_blocks_a_zero_priced_plan(
     test_client,
     auth_headers,
     test_user,
@@ -206,8 +206,7 @@ async def test_request_invoice_blocks_yearly_for_zero_priced_plan(
         name="Misconfigured",
         slug=f"misc-{uuid4().hex[:8]}",
         tier="sprout",
-        monthly_price=990_000,
-        yearly_price=0,  # someone forgot to set this
+        monthly_price=0,
     )
     await create_legal_entity_profile()
     await db_session.commit()
@@ -215,7 +214,7 @@ async def test_request_invoice_blocks_yearly_for_zero_priced_plan(
     response = await test_client.post(
         "/workspace/request-invoice",
         headers=auth_headers,
-        json={"plan_id": str(free_plan.id), "billing_interval": "yearly"},
+        json={"plan_id": str(free_plan.id)},
     )
 
     assert response.status_code == 400
@@ -242,7 +241,7 @@ async def test_request_invoice_debounce_returns_existing_payment_on_double_click
     r1 = await test_client.post(
         "/workspace/request-invoice",
         headers=auth_headers,
-        json={"plan_id": str(test_billing_plan.id), "billing_interval": "monthly"},
+        json={"plan_id": str(test_billing_plan.id)},
     )
     assert r1.status_code == 200
     assert len(captured["requests"]) == 1
@@ -251,10 +250,10 @@ async def test_request_invoice_debounce_returns_existing_payment_on_double_click
     r2 = await test_client.post(
         "/workspace/request-invoice",
         headers=auth_headers,
-        json={"plan_id": str(test_billing_plan.id), "billing_interval": "monthly"},
+        json={"plan_id": str(test_billing_plan.id)},
     )
     assert r2.status_code == 200
-    assert len(captured["requests"]) == 1, "debounce should have suppressed the second T-API call"
+    assert len(captured["requests"]) == 1
 
     # Both responses point to the same invoice_number.
     assert r1.json()["invoice_number"] == r2.json()["invoice_number"]
@@ -282,7 +281,7 @@ async def test_request_invoice_rejects_incomplete_profile(
     response = await test_client.post(
         "/workspace/request-invoice",
         headers=auth_headers,
-        json={"plan_id": str(test_billing_plan.id), "billing_interval": "monthly"},
+        json={"plan_id": str(test_billing_plan.id)},
     )
 
     assert response.status_code == 400
@@ -312,7 +311,7 @@ async def test_request_invoice_requires_owner_role(
     response = await test_client.post(
         "/workspace/request-invoice",
         headers=headers,
-        json={"plan_id": str(test_billing_plan.id), "billing_interval": "monthly"},
+        json={"plan_id": str(test_billing_plan.id)},
     )
 
     assert response.status_code == 403
@@ -344,7 +343,7 @@ async def test_request_invoice_rejects_non_rub_plan(
     response = await test_client.post(
         "/workspace/request-invoice",
         headers=auth_headers,
-        json={"plan_id": str(byn_plan.id), "billing_interval": "monthly"},
+        json={"plan_id": str(byn_plan.id)},
     )
 
     assert response.status_code == 400

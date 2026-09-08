@@ -63,7 +63,7 @@ class _FakeRoom:
     def __init__(self, participants: dict) -> None:
         self._handlers: dict = {}
         self.remote_participants = participants
-        self.local_participant = MagicMock(publish_track=AsyncMock(), publish_dtmf=AsyncMock())
+        self.local_participant = MagicMock(publish_track=AsyncMock())
         self.connect = AsyncMock()
         self.disconnect = AsyncMock()
 
@@ -319,51 +319,6 @@ def test_the_rejection_asset_is_committed_playable_pcm():
     assert 2.0 < seconds < 15.0  # a spoken sentence, not a truncated stub and not a runaway blob
 
 
-async def test_ws_send_dtmf_publishes_tones_with_rfc_codes(monkeypatch):
-    room = _FakeRoom({"sip": _sip_participant()})
-    source = _fake_source()
-    ws = _FakeWS(incoming=[orjson.dumps({"event": "send_dtmf", "digits": "1x*#9"}).decode()])
-    _patch_sdk(monkeypatch, room, source, _FakeStream([], block=True), ws)
-
-    task = await _start(room)
-    await asyncio.sleep(1.2)  # four valid tones with the inter-tone gap between them
-    await _hangup(room, task)
-
-    published = [c.kwargs for c in room.local_participant.publish_dtmf.await_args_list]
-    assert published == [
-        {"code": 1, "digit": "1"},
-        {"code": 10, "digit": "*"},
-        {"code": 11, "digit": "#"},
-        {"code": 9, "digit": "9"},
-    ]  # the junk «x» is dropped, never guessed
-
-
-async def test_slow_dtmf_publication_never_makes_the_reader_deaf_to_clear(monkeypatch):
-    room = _FakeRoom({"sip": _sip_participant()})
-    source = _fake_source()
-    publishing = asyncio.Event()
-
-    async def blocked_publish(**_kwargs):
-        publishing.set()
-        await asyncio.Event().wait()
-
-    room.local_participant.publish_dtmf.side_effect = blocked_publish
-    ws = _FakeWS(
-        incoming=[
-            orjson.dumps({"event": "send_dtmf", "digits": "12345"}).decode(),
-            orjson.dumps({"event": "clear"}).decode(),
-        ]
-    )
-    _patch_sdk(monkeypatch, room, source, _FakeStream([], block=True), ws)
-
-    task = await _start(room)
-    await asyncio.wait_for(publishing.wait(), timeout=0.5)
-    await asyncio.sleep(0)
-
-    source.clear_queue.assert_called_once()
-    await _hangup(room, task)
-
-
 async def test_ws_clear_flushes_playout_on_bargein(monkeypatch):
     room = _FakeRoom({"sip": _sip_participant()})
     source = _fake_source()
@@ -447,7 +402,7 @@ async def test_operator_leaving_ends_the_call_rather_than_stranding_the_caller(m
 
     await asyncio.wait_for(task, timeout=2)
 
-    assert terminated, "the bridge exited while the caller was still on the SIP leg — nothing released it"
+    assert terminated
 
 
 async def test_a_caller_who_hung_up_first_is_not_terminated_again(monkeypatch):

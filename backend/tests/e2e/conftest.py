@@ -249,7 +249,7 @@ async def caller_rooms() -> set[str]:
     return {name for name in await room_names() if name.startswith(CALLER_ROOM_PREFIX)}
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def dial_and_await_room(dial_loopback):
     async def established(candidates: set[str]) -> str:
         for name in sorted(candidates):

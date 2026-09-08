@@ -40,6 +40,7 @@
 					return 'cancelled';
 				case 'billing_blocked_bundle_exhausted':
 					return 'bundle_exhausted';
+				case 'billing_blocked_suspended':
 				case 'billing_blocked_unpaid':
 					return 'past_due';
 				case 'billing_blocked_payment_pending':

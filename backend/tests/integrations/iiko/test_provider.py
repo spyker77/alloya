@@ -538,7 +538,7 @@ async def test_booking_sends_the_documented_required_set(patch_integration_clien
     body = seen["body"]
     # Every field the vendor marks required — the class of defect that silently broke three providers.
     for field in ("organizationId", "customer", "phone", "durationInMinutes", "shouldRemind", "tableIds"):
-        assert field in body, f"reserve/create is missing required field {field}"
+        assert field in body
     assert body["estimatedStartTime"] == "2026-05-01 19:00:00.000"
     assert body["tableIds"] == ["t-4"]
     assert body["phone"].startswith("+")  # "Must begin with symbol \"+\""

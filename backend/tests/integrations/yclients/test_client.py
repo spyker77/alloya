@@ -100,7 +100,7 @@ async def test_book_record_sends_the_documented_contract():
     assert seen["phone"] == "79991234567"  # the API wants it without the +
     assert seen["fullname"] == "Иван"
     appointment = seen["appointments"][0]
-    assert "staff_id" in appointment, "staff_id is required — 0 means any master, omitting it is not the same"
+    assert "staff_id" in appointment
     assert "datetime" in appointment
 
 

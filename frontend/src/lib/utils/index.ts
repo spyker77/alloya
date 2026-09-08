@@ -15,8 +15,6 @@ export {
 	formatCostMinor,
 	formatPriceMajor,
 	formatPriceMinor,
-	monthlyEquivalentMajor,
-	monthlyEquivalentMinor,
 	currencySymbol,
 	formatNumber,
 	formatLatency,

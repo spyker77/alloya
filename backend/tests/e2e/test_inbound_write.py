@@ -8,6 +8,7 @@ import orjson
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.e2e.caller import BETWEEN_TURNS_SECONDS, speaking_caller
 from tests.e2e.conftest import CALLER
 from tests.e2e.fake_vendor import HANG_FIRST_NAME, INTROSPECTION_PORT, RECEIVED_PATH
 from tests.e2e.fake_yandex import ORDER_TURNS
@@ -77,17 +78,49 @@ async def _timeline(workspace_id) -> list[tuple[SpeakerEnum, str]]:
         return [(speaker, content) for speaker, content in rows.all()]
 
 
-@pytest.fixture(scope="module")
-async def write_run(writing_workspace, dial_loopback) -> WriteRun:
-    await dial_loopback(room="e2e-write")
+SETTLE_TIMEOUT_SECONDS = 30
+TOOL_RESULT_PREFIX = "Результат инструмента"
 
+
+def _tape_is_exhausted(timeline: list[tuple[SpeakerEnum, str]]) -> bool:
+    contents = [content for _, content in timeline]
+    return any(CAP_REACHED_MESSAGE in c for c in contents) and any(ORDER_TURNS[-1] in c for c in contents)
+
+
+def _tool_in_flight(timeline: list[tuple[SpeakerEnum, str]]) -> bool:
+    dispatched = len([1 for speaker, _ in timeline if speaker is SpeakerEnum.TOOL_CALL])
+    settled = len([1 for speaker, content in timeline if content.startswith(TOOL_RESULT_PREFIX)])
+    return dispatched > settled
+
+
+async def _await_settled(workspace_id) -> list[tuple[SpeakerEnum, str]]:
     timeline: list[tuple[SpeakerEnum, str]] = []
-    for _ in range(120):
-        timeline = await _timeline(writing_workspace)
-        contents = [content for _, content in timeline]
-        if any(CAP_REACHED_MESSAGE in c for c in contents) and any(ORDER_TURNS[-1] in c for c in contents):
+    for _ in range(SETTLE_TIMEOUT_SECONDS):
+        timeline = await _timeline(workspace_id)
+        if not _tool_in_flight(timeline) or _tape_is_exhausted(timeline):
             break
         await asyncio.sleep(1)
+    return timeline
+
+
+@pytest.fixture(scope="module")
+async def write_run(writing_workspace, dial_and_await_room) -> WriteRun:
+    caller_room = "e2e-write"
+    assert await dial_and_await_room(room=caller_room)
+
+    timeline: list[tuple[SpeakerEnum, str]] = []
+    async with speaking_caller(caller_room, "write-caller") as turn:
+        for _ in range(len(ORDER_TURNS)):
+            await turn()
+            await asyncio.sleep(BETWEEN_TURNS_SECONDS)
+            timeline = await _await_settled(writing_workspace)
+            if _tape_is_exhausted(timeline):
+                break
+        for _ in range(SETTLE_TIMEOUT_SECONDS):
+            timeline = await _timeline(writing_workspace)
+            if _tape_is_exhausted(timeline):
+                break
+            await asyncio.sleep(1)
 
     orders = await _vendor_orders()
     logger.warning("write run timeline: %s", timeline)

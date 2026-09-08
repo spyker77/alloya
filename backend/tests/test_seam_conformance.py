@@ -1,6 +1,10 @@
 import ast
+import inspect
 from functools import cache
 from pathlib import Path
+
+from src.ai.agents.control_agent import SideActionEnum
+from src.handlers.call_helpers.control_plane import ControlPlaneMixin
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 SEAM_BASES = frozenset({"Protocol", "ABC"})
@@ -58,3 +62,12 @@ def test_every_seam_implementation_answers_the_whole_protocol():
 
 def test_the_guard_can_see_the_seams_it_claims_to_check():
     assert len(seams()) >= 10
+
+
+def undispatched_side_actions() -> list[str]:
+    dispatch = inspect.getsource(ControlPlaneMixin._cp_dispatch_side_action)
+    return [action.name for action in SideActionEnum if f"SideActionEnum.{action.name}" not in dispatch]
+
+
+def test_every_side_action_the_classifier_can_emit_has_a_branch_that_performs_it():
+    assert undispatched_side_actions() == []

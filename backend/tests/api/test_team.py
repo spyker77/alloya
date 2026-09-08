@@ -180,7 +180,7 @@ async def test_team_templates_require_auth(test_client):
 async def test_apply_every_template_creates_full_team(test_client, auth_headers, template_id):
     template = TEAM_TEMPLATES[template_id]
     resp = await test_client.post(f"/teams/templates/{template_id}/apply", json={}, headers=auth_headers)
-    assert resp.status_code == 201, resp.text
+    assert resp.status_code == 201
     body = resp.json()
     assert len(body["members"]) == len(template.members)
     assert {m["name"] for m in body["members"]} == {tm.name for tm in template.members}

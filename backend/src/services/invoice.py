@@ -7,15 +7,23 @@ from sqlalchemy import BigInteger, cast, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.enums.billing import BillingIntervalEnum, InvoiceStatusEnum
+from src.enums.billing import InvoiceStatusEnum
 from src.infrastructure.db import get_db
 from src.infrastructure.tenancy import CROSS_WORKSPACE
 from src.models.billing import BillingPlan, Invoice, Subscription
+from src.services.plan_catalog import plan_price
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
 MAX_NUMBER_RETRIES = 5
+
+PERIOD_LINE_ITEM = "subscription"
+PLAN_CHANGE_LINE_ITEM = "plan_change"
+
+
+def bills_a_period(invoice: Invoice) -> bool:
+    return any(item.get("type") == PERIOD_LINE_ITEM for item in invoice.line_items or [])
 
 
 class InvoiceService:
@@ -91,19 +99,16 @@ class InvoiceService:
         period_end: datetime,
         payment_id: UUID | None,
         credit_balance: int,
-        billing_interval: BillingIntervalEnum | None = None,
     ) -> Invoice:
-        interval = billing_interval or subscription.billing_interval
-        plan_price = plan.yearly_price if interval == BillingIntervalEnum.YEARLY else plan.monthly_price
-        subtotal = plan_price
+        subtotal = plan_price(plan)
         credit_applied = min(credit_balance, subtotal)
         total = max(subtotal - credit_applied, 0)
 
         line_items: list[dict] = [
             {
-                "type": "subscription",
-                "description": f"Тариф «{plan.name}» — {'год' if interval == BillingIntervalEnum.YEARLY else 'месяц'}",
-                "amount": plan_price,
+                "type": PERIOD_LINE_ITEM,
+                "description": f"Тариф «{plan.name}» — месяц",
+                "amount": subtotal,
                 "quantity": 1,
             },
         ]
@@ -156,7 +161,7 @@ class InvoiceService:
                 "quantity": 1,
             },
             {
-                "type": "plan_change",
+                "type": PLAN_CHANGE_LINE_ITEM,
                 "description": f"Тариф «{new_plan.name}» за оставшийся период",
                 "amount": new_plan_prorated_cost,
                 "quantity": 1,

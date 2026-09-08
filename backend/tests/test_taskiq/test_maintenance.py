@@ -17,6 +17,7 @@ from src.enums.telephony import (
 from src.models.assistant import assistant_knowledge_documents
 from src.models.call import Call
 from src.models.pending_external_deletion import PendingExternalDeletion
+from src.services.call import CALL_NEVER_CONNECTED
 from src.services.call_session import STALE_THRESHOLD_SECONDS
 from src.services.compliance import EXTERNAL_DELETION_ALERT_AFTER_ATTEMPTS
 from src.services.knowledge import KnowledgeService
@@ -185,7 +186,7 @@ async def test_reap_marks_abandoned_processing_call_as_error(db_session, create_
     assert result["stuck_calls_reaped"] == 1
     await db_session.refresh(call)
     assert call.status == CallStatusEnum.ERROR
-    assert call.error and "PROCESSING" in call.error
+    assert call.error == CALL_NEVER_CONNECTED
     assert call.ended_at is not None
 
 

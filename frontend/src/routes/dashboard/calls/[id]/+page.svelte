@@ -93,6 +93,7 @@
 
 	const displayDuration = $derived.by(() => {
 		if (isLive && liveDurationSeconds !== null) return formatDuration(liveDurationSeconds);
+		if (!call?.started_at) return '—';
 		return formatDuration(call?.duration ?? 0);
 	});
 	const displayCost = $derived.by(() => {
@@ -488,9 +489,13 @@
 		return indices;
 	});
 
+	const moodCurve = $derived.by((): MoodPoint[] => {
+		const points: MoodPoint[] = call?.mood_curve ?? [];
+		return points.filter((p) => callerToConvIndex[p.caller_turn_index] !== undefined);
+	});
+
 	const isMoodSyncEnabled = $derived.by(() => {
-		const c = call;
-		return c?.status === CallStatus.COMPLETED && (c.mood_curve?.length ?? 0) > 0 && convMessages.length > 1;
+		return call?.status === CallStatus.COMPLETED && moodCurve.length > 0 && convMessages.length > 1;
 	});
 
 	const isSyncEnabled = $derived(isAudioSyncEnabled || isMoodSyncEnabled);
@@ -580,23 +585,19 @@
 
 	const moodSyncData = $derived.by((): { points: MoodPoint[]; fractions: number[] } | undefined => {
 		const c = call;
-		if (!c?.mood_curve || c.mood_curve.length === 0) return undefined;
+		if (moodCurve.length === 0) return undefined;
 
 		if (isAudioSyncEnabled && messageOffsets.length > 0) {
-			const dur = effectiveDuration > 0 ? effectiveDuration : c.recording_duration!;
-			return buildMoodSyncData(c.mood_curve, (p) => {
-				const convIdx = callerToConvIndex[p.caller_turn_index] ?? 0;
-				const offset = messageOffsets[convIdx];
+			const dur = effectiveDuration > 0 ? effectiveDuration : c!.recording_duration!;
+			return buildMoodSyncData(moodCurve, (p) => {
+				const offset = messageOffsets[callerToConvIndex[p.caller_turn_index]];
 				return offset ? Math.min(offset.offsetSeconds / dur, 1) : 0;
 			});
 		}
 
 		if (isMoodSyncEnabled && convMessages.length > 1) {
 			const maxIdx = convMessages.length - 1;
-			return buildMoodSyncData(c.mood_curve, (p) => {
-				const convIdx = callerToConvIndex[p.caller_turn_index] ?? 0;
-				return Math.min(convIdx / maxIdx, 1);
-			});
+			return buildMoodSyncData(moodCurve, (p) => Math.min(callerToConvIndex[p.caller_turn_index] / maxIdx, 1));
 		}
 
 		return undefined;
@@ -1012,9 +1013,9 @@
 							<SummarySection summary={call.summary} class="border-t pt-4" />
 						{/if}
 
-						{#if call.sentiment || (call.mood_curve && call.mood_curve.length >= 2)}
+						{#if call.sentiment || moodCurve.length >= 2}
 							<MoodSection
-								points={isSyncEnabled && moodSyncData ? moodSyncData.points : (call.mood_curve ?? [])}
+								points={isSyncEnabled && moodSyncData ? moodSyncData.points : moodCurve}
 								sentiment={call.sentiment}
 								sentimentScore={call.sentiment_score}
 								progress={isSyncEnabled ? moodProgress : -1}

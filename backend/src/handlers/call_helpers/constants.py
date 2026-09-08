@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 
 from src.config import CONFIG
-from src.enums.assistant import VadEngineEnum
 
 
 @dataclass(frozen=True)
@@ -73,6 +72,9 @@ class CallLimits:
     MAX_CONSECUTIVE_RECONNECTS: int = 1
     EMPTY_TEXT_RECONNECT_THRESHOLD: int = 2
     RECONNECT_SUMMARY_TURNS: int = 6
+    TOOL_SELECTION_TURNS: int = 6
+    KB_SYNTH_HISTORY_TURNS: int = 6
+    CALLBACK_EXTRACT_TURNS: int = 16
     OUTCOME_TIMEOUT: float = 30.0
 
 
@@ -107,9 +109,6 @@ MANUAL_BARGE_IN_MIN_VOICE_MS = 300
 MANUAL_PROVISIONAL_WAIT_MS = 3000
 CONTROL_OUTAGE_THRESHOLD = 3
 MAX_LENGTH_WARNING_LEAD = 60
-BACKCHANNEL_MIN_FLOOR_MS = 5000
-BACKCHANNEL_MIN_GAP_MS = 8000
-BACKCHANNEL_MAX_PER_TURN = 1
 
 
 def build_vad_config() -> dict:
@@ -121,21 +120,5 @@ def build_vad_config() -> dict:
     }
 
 
-SEMANTIC_VAD_EAGERNESS = "medium"
-
-
-def build_semantic_vad_config() -> dict:
-    return {
-        "type": "semantic_vad",
-        "eagerness": SEMANTIC_VAD_EAGERNESS,
-        "create_response": True,
-        "interrupt_response": True,
-    }
-
-
 def eou_rung_thresholds() -> tuple[float, ...]:
     return CONFIG.EOU_RUNG_THRESHOLDS
-
-
-def manual_turns_enabled() -> bool:
-    return CONFIG.VAD_ENGINE is VadEngineEnum.MANUAL

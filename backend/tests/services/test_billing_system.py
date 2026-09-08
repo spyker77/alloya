@@ -9,7 +9,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 
 from src.enums.billing import (
-    BillingIntervalEnum,
     InvoiceStatusEnum,
     PaymentProviderEnum,
     PaymentStatusEnum,
@@ -56,7 +55,6 @@ async def test_bepaid_webhook_creates_subscription_via_payment_fields(
         provider_transaction_id="bp-txn-sub-1",
         payment_provider=PaymentProviderEnum.BEPAID,
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
 
     # BePaid webhook: metadata only has tracking_id, NO plan_id.
@@ -136,34 +134,31 @@ async def test_checkout_stores_plan_context_on_payment(
             customer_email="test@example.com",
             success_url="https://app.alloya.ru/ok",
             fail_url="https://app.alloya.ru/fail",
-            billing_interval=BillingIntervalEnum.YEARLY,
         )
 
     # Verify the payment record has plan context.
     db_result = await db_session.execute(select(Payment).where(Payment.id == result.payment_id))
     payment = db_result.scalar_one()
     assert payment.plan_id == test_billing_plan.id
-    assert payment.billing_interval == BillingIntervalEnum.YEARLY
 
 
-async def test_bepaid_yearly_webhook_creates_correct_subscription(
+async def test_bepaid_webhook_creates_correct_subscription(
     db_session,
     test_user,
     create_billing_plan,
     create_payment,
 ):
-    plan = await create_billing_plan(slug="bp-yearly", yearly_price=9_900_000)
+    plan = await create_billing_plan(slug="bp-monthly")
     payment = await create_payment(
-        provider_transaction_id="bp-txn-yearly",
+        provider_transaction_id="bp-txn-monthly",
         payment_provider=PaymentProviderEnum.BEPAID,
         amount=9_900_000,
         plan_id=plan.id,
-        billing_interval=BillingIntervalEnum.YEARLY,
     )
 
     event = WebhookEvent(
         event_type="payment.succeeded",
-        provider_transaction_id="bp-txn-yearly",
+        provider_transaction_id="bp-txn-monthly",
         amount=9_900_000,
         currency="RUB",
         metadata={"tracking_id": str(payment.id)},
@@ -174,38 +169,6 @@ async def test_bepaid_yearly_webhook_creates_correct_subscription(
 
     sub = await service.get_subscription(test_user.workspace_id)
     assert sub is not None
-    assert sub.billing_interval == BillingIntervalEnum.YEARLY
-
-
-async def test_yearly_to_monthly_credits_remaining(
-    db_session,
-    test_user,
-    create_billing_plan,
-    create_subscription,
-):
-    plan = await create_billing_plan(
-        slug="interval-down",
-        monthly_price=100_000,
-        yearly_price=1_000_000,
-    )
-    now = utcnow()
-    # 11 months remaining on yearly plan.
-    await create_subscription(
-        plan=plan,
-        billing_interval=BillingIntervalEnum.YEARLY,
-        current_period_start=now - timedelta(days=30),
-        current_period_end=now + timedelta(days=335),
-    )
-
-    service = PaymentService(db_session)
-    result = await service.change_plan(
-        workspace_id=test_user.workspace_id,
-        new_plan_id=plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
-    )
-
-    assert result.amount_charged == 0  # downgrade -- no charge
-    assert result.credit_applied > 500_000  # large credit
 
 
 async def test_downgrade_does_not_emit_paid_conversion(
@@ -218,21 +181,20 @@ async def test_downgrade_does_not_emit_paid_conversion(
     workspace.attribution = {"ym_client_id": "111"}
     await db_session.flush()
 
-    plan = await create_billing_plan(slug="downgrade-noconv", monthly_price=100_000, yearly_price=1_000_000)
+    plan = await create_billing_plan(slug="downgrade-noconv", monthly_price=200_000)
+    cheaper = await create_billing_plan(slug="downgrade-noconv-cheap", monthly_price=100_000)
     now = utcnow()
     await create_subscription(
         plan=plan,
-        billing_interval=BillingIntervalEnum.YEARLY,
-        current_period_start=now - timedelta(days=30),
-        current_period_end=now + timedelta(days=335),
+        current_period_start=now - timedelta(days=5),
+        current_period_end=now + timedelta(days=25),
     )
 
     result = await PaymentService(db_session).change_plan(
         workspace_id=test_user.workspace_id,
-        new_plan_id=plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
+        new_plan_id=cheaper.id,
     )
-    assert result.credit_applied > 0
+    assert result.scheduled_change is not None
 
     paid_conversions = (
         await db_session.execute(
@@ -261,7 +223,7 @@ async def test_uncharged_renewal_does_not_consume_the_credit_balance(
 
     assert result["status"] == "past_due"  # 30 000 of 100 000 — partial credit cannot cover it
     await db_session.refresh(sub)
-    assert sub.credit_balance == 30_000, "a renewal that never charged consumed the customer's credit"
+    assert sub.credit_balance == 30_000
 
 
 async def test_renewal_leaves_a_paid_through_card_subscription_active(
@@ -281,7 +243,7 @@ async def test_renewal_leaves_a_paid_through_card_subscription_active(
     mock_kiq.assert_not_awaited()
 
     await db_session.refresh(sub)
-    assert sub.status == SubscriptionStatusEnum.ACTIVE, "a customer paid through today was cut off"
+    assert sub.status == SubscriptionStatusEnum.ACTIVE
     assert await can_workspace_make_calls(db_session, test_user.workspace_id) == (True, "")
 
 
@@ -403,7 +365,6 @@ async def test_webhook_success_resets_retry_state(
     await create_payment(
         provider_transaction_id="txn-wh-reset",
         plan_id=test_billing_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
 
     event = WebhookEvent(
@@ -432,6 +393,9 @@ async def test_paid_subscription_allows_calls(db_session, test_user, create_subs
     assert reason == ""
 
 
+@pytest.mark.breaks_money_specification(
+    "admission is asserted for a past-due row built without the retry production always stamps"
+)
 async def test_past_due_without_balance_cannot_call(db_session, test_user, create_subscription):
     expired_at = utcnow() - timedelta(days=2)
     await create_subscription(
@@ -449,8 +413,8 @@ async def test_past_due_without_balance_cannot_call(db_session, test_user, creat
 
 
 async def test_fresh_signup_gets_trialing_subscription_and_can_call(db_session, test_user):
-    allowed, reason = await can_workspace_make_calls(db_session, test_user.workspace_id)
-    assert allowed is True, reason
+    allowed, _ = await can_workspace_make_calls(db_session, test_user.workspace_id)
+    assert allowed is True
 
 
 async def test_workspace_with_no_subscription_blocked(test_user, db_session):
@@ -488,7 +452,6 @@ async def test_checkout_with_existing_subscription_rejected(
             customer_email="test@example.com",
             success_url="https://example.com/ok",
             fail_url="https://example.com/fail",
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
 
@@ -530,7 +493,6 @@ async def test_create_checkout_locks_workspace_before_duplicate_check(
             customer_email="test@example.com",
             success_url="https://app.alloya.ru/ok",
             fail_url="https://app.alloya.ru/fail",
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
     ws_lock_idx = next(
@@ -541,70 +503,9 @@ async def test_create_checkout_locks_workspace_before_duplicate_check(
         (i for i, s in enumerate(captured_sql) if "FROM subscriptions" in s),
         None,
     )
-    assert ws_lock_idx is not None, (
-        "create_checkout must issue SELECT ... FOR UPDATE on workspaces to serialize "
-        "concurrent checkout attempts for the same workspace"
-    )
-    assert sub_read_idx is not None, "create_checkout must read subscriptions for the duplicate check"
-    assert ws_lock_idx < sub_read_idx, (
-        f"workspace lock (stmt {ws_lock_idx}) must be acquired BEFORE the duplicate-subscription "
-        f"check (stmt {sub_read_idx}); otherwise the race isn't closed"
-    )
-
-
-async def test_interval_change_upgrade_debits_full_price_and_resets_period(
-    db_session,
-    test_user,
-    create_billing_plan,
-    create_subscription,
-):
-    plan = await create_billing_plan(
-        slug="interval-up",
-        monthly_price=100_000,
-        yearly_price=1_000_000,
-    )
-    now = utcnow()
-    original_start = now - timedelta(days=15)
-    original_end = now + timedelta(days=15)
-    # A billing anchor day DIFFERENT from today, so a full year is only granted if the upgrade re-anchors.
-    other_anchor = 1 if now.day != 1 else 15
-    usage_cycle_start = now.replace(day=other_anchor)
-    if usage_cycle_start > now:
-        usage_cycle_start = add_months(other_anchor, usage_cycle_start, -1)
-    sub = await create_subscription(
-        plan=plan,
-        billing_interval=BillingIntervalEnum.MONTHLY,
-        billing_anchor_day=other_anchor,
-        current_period_start=original_start,
-        current_period_end=original_end,
-        usage_cycle_start=usage_cycle_start,
-    )
-    sub.credit_balance = 10_000_000
-    sub.cycle_debit_minor = 42_000
-    await db_session.flush()
-
-    service = PaymentService(db_session)
-    result = await service.change_plan(
-        workspace_id=test_user.workspace_id,
-        new_plan_id=plan.id,
-        billing_interval=BillingIntervalEnum.YEARLY,
-    )
-
-    assert result.amount_charged == 1_000_000 - result.credit_applied  # full year minus unused monthly
-    assert 40_000 <= result.credit_applied <= 60_000
-
-    refreshed = await db_session.execute(select(Subscription).where(Subscription.id == sub.id))
-    updated = refreshed.scalar_one()
-    assert updated.billing_interval == BillingIntervalEnum.YEARLY
-    assert updated.credit_balance == 10_000_000 - result.amount_charged
-    assert updated.current_period_start > original_start  # re-anchored
-    # A full-price yearly charge must buy a FULL year — re-anchored to today, not the old billing day.
-    assert updated.billing_anchor_day == now.day
-    assert now + timedelta(days=364) <= updated.current_period_end <= now + timedelta(days=367)
-    assert updated.cycle_debit_minor == 42_000  # same calendar month: a monthly spend cap is not reset by it
-
-    invoice = (await db_session.execute(select(Invoice).where(Invoice.subscription_id == sub.id))).scalar_one()
-    assert invoice.total == 0  # fully wallet-funded
+    assert ws_lock_idx is not None
+    assert sub_read_idx is not None
+    assert ws_lock_idx < sub_read_idx
 
 
 async def test_change_plan_clears_scheduled_cancel(
@@ -618,7 +519,6 @@ async def test_change_plan_clears_scheduled_cancel(
     now = utcnow()
     sub = await create_subscription(
         plan=old_plan,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         current_period_start=now - timedelta(days=15),
         current_period_end=now + timedelta(days=15),
         cancel_at_period_end=True,
@@ -631,53 +531,11 @@ async def test_change_plan_clears_scheduled_cancel(
     await service.change_plan(
         workspace_id=test_user.workspace_id,
         new_plan_id=new_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
 
     updated = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
     assert updated.cancel_at_period_end is False
     assert updated.cancelled_at is None
-
-
-async def test_interval_change_upgrade_insufficient_balance_rejected(
-    db_session,
-    test_user,
-    create_billing_plan,
-    create_subscription,
-):
-    plan = await create_billing_plan(
-        slug="interval-fail",
-        monthly_price=100_000,
-        yearly_price=1_000_000,
-    )
-    now = utcnow()
-    original_start = now - timedelta(days=15)
-    original_end = now + timedelta(days=15)
-    sub = await create_subscription(
-        plan=plan,
-        billing_interval=BillingIntervalEnum.MONTHLY,
-        current_period_start=original_start,
-        current_period_end=original_end,
-    )
-    sub.credit_balance = 100  # far below the ~950_000 net charge
-    await db_session.flush()
-
-    service = PaymentService(db_session)
-    with pytest.raises(InsufficientPlanChangeBalance):
-        await service.change_plan(
-            workspace_id=test_user.workspace_id,
-            new_plan_id=plan.id,
-            billing_interval=BillingIntervalEnum.YEARLY,
-        )
-
-    # Nothing may move on a rejected change.
-    refreshed = await db_session.execute(select(Subscription).where(Subscription.id == sub.id))
-    updated = refreshed.scalar_one()
-    assert updated.billing_interval == BillingIntervalEnum.MONTHLY
-    assert updated.current_period_start == original_start
-    assert updated.current_period_end == original_end
-    assert updated.plan_id == plan.id
-    assert updated.credit_balance == 100
 
 
 async def test_change_plan_same_plan_same_interval_rejected(
@@ -687,14 +545,13 @@ async def test_change_plan_same_plan_same_interval_rejected(
     create_subscription,
 ):
     plan = await create_billing_plan(slug="same-plan")
-    await create_subscription(plan=plan, billing_interval=BillingIntervalEnum.MONTHLY)
+    await create_subscription(plan=plan)
 
     service = PaymentService(db_session)
     with pytest.raises(SamePlanSelected):
         await service.change_plan(
             workspace_id=test_user.workspace_id,
             new_plan_id=plan.id,
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
 
@@ -712,7 +569,6 @@ async def test_change_plan_no_subscription_rejected(
         await service.change_plan(
             workspace_id=test_user.workspace_id,
             new_plan_id=plan.id,
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
 
@@ -767,8 +623,8 @@ async def test_renewal_skips_when_period_not_due(
     assert result["status"] == "skipped"
     assert result["reason"] == "not_due"
     sub2 = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
-    assert sub2.current_period_end == far_end, "a not-due sub's period must be untouched"
-    assert sub2.credit_balance == 150_000, "a not-due sub must not be debited"
+    assert sub2.current_period_end == far_end
+    assert sub2.credit_balance == 150_000
 
 
 async def test_credit_covered_renewal_redelivery_does_not_double_charge(
@@ -797,8 +653,8 @@ async def test_credit_covered_renewal_redelivery_does_not_double_charge(
     assert second["status"] == "skipped"
     assert second["reason"] == "not_due"
     after_second = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
-    assert after_second.credit_balance == 50_000, "redelivery must NOT debit the wallet again"
-    assert after_second.current_period_end == advanced_end, "redelivery must NOT advance the period again"
+    assert after_second.credit_balance == 50_000
+    assert after_second.current_period_end == advanced_end
 
 
 async def test_change_plan_to_inactive_plan_rejected(
@@ -816,7 +672,6 @@ async def test_change_plan_to_inactive_plan_rejected(
         await service.change_plan(
             workspace_id=test_user.workspace_id,
             new_plan_id=inactive_plan.id,
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
 
@@ -835,7 +690,6 @@ async def test_change_plan_rejects_trialing_subscription(
         await service.change_plan(
             workspace_id=test_user.workspace_id,
             new_plan_id=new_plan.id,
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
 
@@ -852,7 +706,6 @@ async def test_paid_upgrade_debits_balance_and_keeps_period(
     original_end = now + timedelta(days=15)
     sub = await create_subscription(
         plan=old_plan,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         current_period_start=original_start,
         current_period_end=original_end,
     )
@@ -864,7 +717,6 @@ async def test_paid_upgrade_debits_balance_and_keeps_period(
     result = await service.change_plan(
         workspace_id=test_user.workspace_id,
         new_plan_id=new_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
 
     # Prorated over ~half the period: ~100_000 for the new tier minus ~50_000 credit for the old.
@@ -898,20 +750,18 @@ async def test_compute_plan_change_quote_upgrade_math(
     now = utcnow()
     sub = await create_subscription(
         plan=old_plan,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         current_period_start=now + timedelta(hours=1),
         current_period_end=now + timedelta(hours=1) + timedelta(days=30),
     )
     sub.credit_balance = 50_000
     await db_session.flush()
 
-    quote = compute_plan_change_quote(sub, old_plan, new_plan, BillingIntervalEnum.MONTHLY, utcnow())
+    quote = compute_plan_change_quote(sub, old_plan, new_plan, utcnow())
 
     assert quote.credit_for_remaining == 100_000
     assert quote.new_prorated_cost == 200_000
     assert quote.net_charge == 100_000
     assert quote.net_credit == 0
-    assert quote.interval_changed is False
     assert quote.requires_topup is True  # balance 50_000 < net_charge 100_000
     assert quote.shortfall == 50_000
 
@@ -927,7 +777,6 @@ async def test_paid_upgrade_exact_balance_boundary(
     now = utcnow()
     sub = await create_subscription(
         plan=old_plan,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         current_period_start=now + timedelta(hours=1),
         current_period_end=now + timedelta(hours=1) + timedelta(days=30),
     )
@@ -938,7 +787,6 @@ async def test_paid_upgrade_exact_balance_boundary(
     result = await service.change_plan(
         workspace_id=test_user.workspace_id,
         new_plan_id=new_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
 
     assert result.amount_charged == 100_000
@@ -958,7 +806,6 @@ async def test_paid_upgrade_one_kopeck_short_rejected(
     now = utcnow()
     sub = await create_subscription(
         plan=old_plan,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         current_period_start=now + timedelta(hours=1),
         current_period_end=now + timedelta(hours=1) + timedelta(days=30),
     )
@@ -970,13 +817,12 @@ async def test_paid_upgrade_one_kopeck_short_rejected(
         await service.change_plan(
             workspace_id=test_user.workspace_id,
             new_plan_id=new_plan.id,
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
     refreshed = await db_session.execute(select(Subscription).where(Subscription.id == sub.id))
     updated = refreshed.scalar_one()
-    assert updated.plan_id == old_plan.id, "Plan must not change when the balance is short"
-    assert updated.credit_balance == 99_999, "Balance must not be debited on a rejected upgrade"
+    assert updated.plan_id == old_plan.id
+    assert updated.credit_balance == 99_999
 
 
 async def test_paid_upgrade_zero_balance_rejected(
@@ -994,7 +840,6 @@ async def test_paid_upgrade_zero_balance_rejected(
         await service.change_plan(
             workspace_id=test_user.workspace_id,
             new_plan_id=new_plan.id,
-            billing_interval=BillingIntervalEnum.MONTHLY,
         )
 
 
@@ -1296,6 +1141,9 @@ async def test_retry_past_due_ignores_active_subscriptions(db_session, create_su
     mock_kiq.assert_not_called()
 
 
+@pytest.mark.breaks_money_specification(
+    "the sweep's own contract is that it ignores a subscription with no retry stamped"
+)
 async def test_retry_past_due_ignores_no_retry_at(db_session, create_subscription):
     await create_subscription(
         status=SubscriptionStatusEnum.PAST_DUE,
@@ -1345,20 +1193,20 @@ async def test_plan_change_invoice_is_always_finalized(
     create_subscription,
 ):
     # Mirror guard for the plan-change invoice creator.
-    old_plan = await create_billing_plan(slug="inv-fin-old", monthly_price=200_000)
-    new_plan = await create_billing_plan(slug="inv-fin-new", monthly_price=100_000)
+    old_plan = await create_billing_plan(slug="inv-fin-old", monthly_price=100_000)
+    new_plan = await create_billing_plan(slug="inv-fin-new", monthly_price=200_000)
     now = utcnow()
     await create_subscription(
         plan=old_plan,
         current_period_start=now - timedelta(days=15),
         current_period_end=now + timedelta(days=15),
+        credit_balance=100_000,
     )
 
     service = PaymentService(db_session)
     await service.change_plan(
         workspace_id=test_user.workspace_id,
         new_plan_id=new_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
 
     invoice_result = await db_session.execute(select(Invoice).where(Invoice.workspace_id == test_user.workspace_id))
@@ -1432,7 +1280,6 @@ async def test_a_late_upgrade_grants_only_the_share_of_the_bundle_it_paid_for(
     now = utcnow()
     sub = await create_subscription(
         plan=old_plan,
-        billing_interval=BillingIntervalEnum.MONTHLY,
         billing_anchor_day=(now - timedelta(days=27)).day,
         current_period_start=now - timedelta(days=27),
         current_period_end=now + timedelta(days=3),
@@ -1443,7 +1290,6 @@ async def test_a_late_upgrade_grants_only_the_share_of_the_bundle_it_paid_for(
     await PaymentService(db_session).change_plan(
         workspace_id=test_user.workspace_id,
         new_plan_id=new_plan.id,
-        billing_interval=BillingIntervalEnum.MONTHLY,
     )
 
     updated = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
@@ -1453,35 +1299,45 @@ async def test_a_late_upgrade_grants_only_the_share_of_the_bundle_it_paid_for(
     assert granted < whole_month_delta // 2
 
 
-async def test_a_yearly_subscriber_gets_the_bundle_again_every_month(
+async def test_the_bundle_refills_at_the_boundary_the_renewal_bought_never_before_it(
     db_session,
     test_user,
     create_billing_plan,
     create_subscription,
 ):
-    plan = await create_billing_plan(slug="yearly-bundle", monthly_price=990_000, included_minutes=1000)
-    start = utcnow()
+    plan = await create_billing_plan(slug="monthly-bundle", monthly_price=990_000, included_minutes=1000)
+    boundary = utcnow() + timedelta(hours=1)
     sub = await create_subscription(
         plan=plan,
-        billing_interval=BillingIntervalEnum.YEARLY,
-        billing_anchor_day=start.day,
-        current_period_start=start,
-        current_period_end=start + timedelta(days=365),
+        billing_anchor_day=boundary.day,
+        current_period_end=boundary,
+        credit_balance=plan.monthly_price,
     )
     sub.cycle_bundle_seconds_used = plan.included_minutes * 60
-    await db_session.flush()
+    await db_session.commit()
 
-    loaded = (
-        await db_session.execute(
-            select(Subscription).options(joinedload(Subscription.plan)).where(Subscription.id == sub.id)
-        )
-    ).scalar_one()
-    exhausted = await resolve_entitlement(loaded)
-    with time_machine.travel(start + timedelta(days=40), tick=False):
-        next_month = await resolve_entitlement(loaded)
+    async def entitlement():
+        loaded = (
+            await db_session.execute(
+                select(Subscription)
+                .options(joinedload(Subscription.plan))
+                .where(Subscription.id == sub.id)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one()
+        return await resolve_entitlement(loaded)
+
+    exhausted = await entitlement()
+    with patch.object(dispatch_notification_task, "kiq", new_callable=AsyncMock):
+        result = await process_subscription_renewal(str(sub.id))
+    still_exhausted = await entitlement()
+    await db_session.refresh(sub)
 
     assert exhausted.included_seconds_remaining == 0
-    assert next_month.included_seconds_remaining == plan.included_minutes * 60
+    assert result["status"] == "renewed"
+    assert still_exhausted.included_seconds_remaining == 0
+    assert bundle_seconds_used(sub, boundary - timedelta(minutes=1)) == plan.included_minutes * 60
+    assert bundle_seconds_used(sub, boundary + timedelta(minutes=1)) == 0
 
 
 async def test_subscription_fixture_keeps_a_previous_month_cycle_live_on_the_first_day(
@@ -1501,51 +1357,18 @@ async def test_subscription_fixture_keeps_a_previous_month_cycle_live_on_the_fir
     assert bundle_seconds_used(sub, september_first) == 123
 
 
-async def test_flipping_the_billing_interval_does_not_hand_out_a_fresh_bundle(
-    db_session,
-    test_user,
-    create_billing_plan,
-    create_subscription,
-):
-    plan = await create_billing_plan(slug="flip", monthly_price=100_000, yearly_price=1_000_000, included_minutes=1000)
-    now = utcnow()
-    sub = await create_subscription(
-        plan=plan,
-        billing_interval=BillingIntervalEnum.MONTHLY,
-        billing_anchor_day=now.day,
-        current_period_start=now,
-        current_period_end=now + timedelta(days=30),
-        credit_balance=100_000_000,
-    )
-    sub.cycle_bundle_seconds_used = plan.included_minutes * 60
-    await db_session.flush()
-
-    await PaymentService(db_session).change_plan(
-        workspace_id=test_user.workspace_id,
-        new_plan_id=plan.id,
-        billing_interval=BillingIntervalEnum.YEARLY,
-    )
-
-    updated = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
-
-    assert updated.cycle_bundle_seconds_used == plan.included_minutes * 60
-
-
-@pytest.mark.parametrize("interval", list(BillingIntervalEnum))
 async def test_prepaying_renewal_preserves_usage_until_the_actual_boundary(
     db_session,
     create_subscription,
     test_billing_plan,
-    interval,
 ):
     boundary = datetime(2027, 9, 7, tzinfo=UTC)
     now = boundary - timedelta(hours=12)
     with time_machine.travel(now, tick=False):
         sub = await create_subscription(
-            billing_interval=interval,
             billing_anchor_day=7,
             usage_anchor_day=7,
-            current_period_start=add_months(7, boundary, -12 if interval == BillingIntervalEnum.YEARLY else -1),
+            current_period_start=add_months(7, boundary, -1),
             current_period_end=boundary,
             usage_cycle_start=add_months(7, boundary, -1),
             cycle_bundle_seconds_used=54_000,

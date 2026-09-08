@@ -536,7 +536,7 @@ async def test_a_blocked_inbound_call_is_recorded_not_silently_dropped(
 
     assert result.success is False
     rows = (await db_session.execute(select(Call).where(Call.call_sid == "CA_blocked_1"))).scalars().all()
-    assert len(rows) == 1, "the blocked call left no trace at all"
+    assert len(rows) == 1
     assert rows[0].status == CallStatusEnum.REJECTED
     assert rows[0].duration == 0  # nothing was answered, so nothing is billable
     assert "Баланс" in (rows[0].error or "")

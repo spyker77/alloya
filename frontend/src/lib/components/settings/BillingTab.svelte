@@ -2,7 +2,12 @@
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
-	import { cancelSubscription, getBillingOverview, resumeSubscription } from '$lib/api/generated';
+	import {
+		cancelScheduledPlanChange,
+		cancelSubscription,
+		getBillingOverview,
+		resumeSubscription
+	} from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
 	import { Card, CardContent } from '$lib/components/ui/card';
@@ -94,6 +99,21 @@
 		}
 	);
 
+	const cancelScheduled = createResource(
+		async () => {
+			await cancelScheduledPlanChange({ throwOnError: true });
+			toast.success(m.settings_changeplan_scheduled_cancel_success());
+			await billing.refresh();
+		},
+		{
+			onError: (err) => {
+				const message = getErrorMessage(err, m.errors_generic());
+				toast.error(message);
+				return message;
+			}
+		}
+	);
+
 	function openCancelDialog() {
 		showCancelDialog = true;
 	}
@@ -133,11 +153,14 @@
 			canSubscribe={billing.data.can_subscribe}
 			canCancel={billing.data.can_cancel}
 			canResume={billing.data.can_resume}
+			scheduledChange={billing.data.scheduled_change}
 			usageCycleEnd={billing.data.usage_cycle_end}
 			isLoading={billing.isLoading}
 			isResuming={resume.isLoading}
+			isCancellingScheduled={cancelScheduled.isLoading}
 			onCancelClick={openCancelDialog}
 			onResumeClick={() => resume.run()}
+			onCancelScheduledClick={() => cancelScheduled.run()}
 			onChangePlanClick={handlePlanAction}
 		/>
 
@@ -165,7 +188,7 @@
 	<ChangePlanDialog
 		bind:open={showChangePlanDialog}
 		currentPlan={plan}
-		currentBillingInterval={subscription?.billing_interval ?? null}
+		scheduledChange={billing.data.scheduled_change}
 		subscriptionStatus={subscription?.status ?? null}
 		cancelAtPeriodEnd={subscription?.cancel_at_period_end ?? false}
 		canChangePlan={billing.data.can_change_plan}

@@ -12,7 +12,6 @@ FINANCIAL_METADATA_KEYS = frozenset(
         "workspace_id",
         "payment_id",
         "plan_id",
-        "billing_interval",
         "channel",
         "status",
         "transaction_id",

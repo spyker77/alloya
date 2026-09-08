@@ -1161,7 +1161,6 @@ async def test_end_drains_goodbye_audio_before_call_ended(monkeypatch):
         (
             "assistant_request",
             [
-                "backchannels",
                 "caller_eou_scores",
                 "caller_resumed_after_commit",
                 "caller_turn_rungs",

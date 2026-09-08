@@ -1,141 +1,165 @@
-import { chromium } from 'playwright';
+export function sitemapPages(xml) {
+	const doc = new DOMParser().parseFromString(xml, 'application/xml');
+	if (doc.querySelector('parsererror') || doc.documentElement.localName !== 'urlset') {
+		throw new Error('Invalid sitemap: expected an XML urlset');
+	}
+	const entries = [...doc.documentElement.children];
+	if (!entries.length) throw new Error('Sitemap has no pages');
+	const pages = new Map();
+	let origin;
+	for (const entry of entries) {
+		const locations = [...entry.children].filter((child) => child.localName === 'loc');
+		if (entry.localName !== 'url' || locations.length !== 1) throw new Error('Invalid sitemap URL entry');
+		const url = new URL(locations[0].textContent.trim());
+		origin ??= url.origin;
+		if (
+			!['http:', 'https:'].includes(url.protocol) ||
+			url.origin !== origin ||
+			url.username ||
+			url.password ||
+			url.search ||
+			url.hash ||
+			url.pathname.startsWith('//')
+		) {
+			throw new Error(`Invalid sitemap location: ${url.origin}${url.pathname}`);
+		}
+		pages.set(url.pathname, { path: url.pathname, canonical: url.href });
+	}
+	return [...pages.values()];
+}
 
-const VERTICALS = [
-	'beauty',
-	'clinics',
-	'auto-dealers',
-	'auto-repair',
-	'hotels',
-	'restaurants',
-	'education',
-	'real-estate',
-	'ecommerce'
-];
-const ROLES = [
-	'custom',
-	'appointment',
-	'confirmation',
-	'qualification',
-	'reactivation',
-	'reminder',
-	'sales',
-	'support'
-];
-const OPERATORS = ['mts', 'beeline', 'megafon', 't2', 'yota'];
-const PAGES = [
-	'/',
-	'/about',
-	'/contacts',
-	'/mcp',
-	'/partner-agreement',
-	'/partners',
-	'/platform',
-	'/pricing',
-	'/privacy',
-	'/terms',
-	'/solutions/call-forwarding',
-	'/solutions/golosovoy-robot',
-	'/solutions/missed-calls',
-	...VERTICALS.map((v) => `/solutions/${v}`),
-	...ROLES.map((r) => `/assistants/${r}`),
-	...OPERATORS.map((o) => `/solutions/call-forwarding/${o}`)
-];
+export function pageFindings(row) {
+	const failures = [];
+	const warnings = [];
+	if (row.fatal) return { failures: [`FATAL ${row.fatal}`], warnings };
+	if (row.status !== 200) failures.push(`HTTP ${row.status ?? 'no response'}`);
+	if (!row.title?.trim()) failures.push('no <title>');
+	else if (row.title.length > 60) warnings.push(`title ${row.title.length}ch (review snippet presentation)`);
+	if (!row.desc?.trim()) failures.push('no meta description');
+	else if (row.desc.length < 70 || row.desc.length > 160)
+		warnings.push(`desc ${row.desc.length}ch (review snippet presentation)`);
+	if (!row.ogImage) failures.push('no og:image');
+	if (!row.canonical) failures.push('no canonical');
+	else if (row.canonical !== row.expectedCanonical)
+		failures.push(`canonical ${row.canonical}, expected ${row.expectedCanonical}`);
+	if (row.h1s?.length !== 1 || !row.h1s[0]?.trim())
+		failures.push(`h1 count ${row.h1s?.length ?? 0} (expected one nonempty heading)`);
+	if (row.overflow) failures.push(`desktop overflow ${row.overflow}px`);
+	if (row.mobileOverflow) failures.push(`mobile overflow ${row.mobileOverflow}px`);
+	if (row.imgNoAlt) failures.push(`${row.imgNoAlt} img no alt`);
+	if (row.imgBroken?.length) failures.push(`broken img ${row.imgBroken.join(',')}`);
+	if (row.emptyLinks) failures.push(`${row.emptyLinks} empty link targets`);
+	if (row.errors?.length) failures.push(`console/runtime: ${row.errors.join(' | ')}`);
+	if (row.failed?.length) failures.push(`net: ${row.failed.join(',')}`);
+	return { failures, warnings };
+}
 
-const browser = await chromium.launch();
-const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
-await ctx.addInitScript(() => {
-	localStorage.setItem('cookie-consent', 'accepted');
-	localStorage.setItem('cookieConsent', 'accepted');
-});
-const rows = [];
+export function reportResults(rows) {
+	const failures = [];
+	const warnings = [];
+	for (const row of rows) {
+		const found = pageFindings(row);
+		if (found.failures.length) failures.push(`${row.path}\n    ${found.failures.join('\n    ')}`);
+		if (found.warnings.length) warnings.push(`${row.path}\n    ${found.warnings.join('\n    ')}`);
+	}
+	if (!rows.length) failures.push('No pages audited');
+	console.log(`\nAUDITED ${rows.length} pages\n`);
+	if (failures.length) console.error(`FAILURES (${failures.length})\n${failures.join('\n')}`);
+	else console.log('No failures found');
+	if (warnings.length) console.warn(`\nADVISORY ONLY (${warnings.length})\n${warnings.join('\n')}`);
+	return failures.length ? 1 : 0;
+}
 
-for (const path of PAGES) {
+async function auditPage(ctx, base, entry, acceptNotice) {
 	const page = await ctx.newPage();
 	const errors = [],
 		failed = [];
 	page.on('console', (m) => {
 		if (m.type() === 'error') errors.push(m.text().slice(0, 120));
 	});
+	page.on('pageerror', (e) => errors.push(e.message.slice(0, 120)));
 	page.on('requestfailed', (r) => failed.push(r.url().split('/').pop()));
 	page.on('response', (r) => {
 		if (r.status() >= 400) failed.push(`${r.status()} ${r.url().split('/').pop()}`);
 	});
 
-	let status;
 	try {
-		const resp = await page.goto('http://localhost' + path, { waitUntil: 'networkidle', timeout: 30000 });
-		status = resp?.status() ?? 0;
-	} catch (e) {
-		rows.push({ path, fatal: String(e).slice(0, 80) });
-		await page.close();
-		continue;
-	}
+		const resp = await page.goto(new URL(entry.path, base).href, { waitUntil: 'networkidle', timeout: 30000 });
+		if (acceptNotice && resp?.status() === 200) {
+			const notice = page.getByRole('region', { name: /cookie/i });
+			await notice.getByRole('button').click({ timeout: 10000 });
+			await notice.waitFor({ state: 'hidden' });
+		}
 
-	const data = await page.evaluate(() => {
-		const q = (s) => document.querySelector(s);
-		const overflow =
-			document.documentElement.scrollWidth > window.innerWidth + 1
-				? document.documentElement.scrollWidth - window.innerWidth
-				: 0;
-		const h1s = [...document.querySelectorAll('h1')].map((h) => h.textContent.trim());
-		const imgs = [...document.querySelectorAll('img')];
+		const data = await page.evaluate(() => {
+			const q = (s) => document.querySelector(s);
+			const overflow =
+				document.documentElement.scrollWidth > window.innerWidth + 1
+					? document.documentElement.scrollWidth - window.innerWidth
+					: 0;
+			const h1s = [...document.querySelectorAll('h1')].map((h) => h.textContent.trim());
+			const imgs = [...document.querySelectorAll('img')];
+			return {
+				title: document.title,
+				desc: q('meta[name="description"]')?.content ?? '',
+				ogImage: q('meta[property="og:image"]')?.content ?? '',
+				canonical: q('link[rel="canonical"]')?.href ?? '',
+				h1s,
+				overflow,
+				imgNoAlt: imgs.filter((i) => !i.hasAttribute('alt')).length,
+				imgBroken: imgs.filter((i) => i.complete && i.naturalWidth === 0).map((i) => i.getAttribute('src')),
+				emptyLinks: [...document.querySelectorAll('a[href="#"], a:not([href])')].length
+			};
+		});
+
+		await page.setViewportSize({ width: 375, height: 812 });
+		const mobileOverflow = await page.evaluate(async () => {
+			await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+			const overflow = document.documentElement.scrollWidth - window.innerWidth;
+			return overflow > 1 ? overflow : 0;
+		});
+
 		return {
-			title: document.title,
-			desc: q('meta[name="description"]')?.content ?? '',
-			ogImage: q('meta[property="og:image"]')?.content ?? '',
-			canonical: q('link[rel="canonical"]')?.href ?? '',
-			h1s,
-			overflow,
-			imgNoAlt: imgs.filter((i) => !i.hasAttribute('alt')).length,
-			imgBroken: imgs.filter((i) => i.complete && i.naturalWidth === 0).map((i) => i.getAttribute('src')),
-			emptyLinks: [...document.querySelectorAll('a[href="#"], a:not([href])')].length,
-			textLen: (document.body.innerText || '').length
+			path: entry.path,
+			expectedCanonical: entry.canonical,
+			status: resp?.status() ?? 0,
+			...data,
+			mobileOverflow,
+			errors: [...new Set(errors)],
+			failed: [...new Set(failed)]
 		};
-	});
-
-	// mobile overflow
-	await page.setViewportSize({ width: 375, height: 812 });
-	const mobileOverflow = await page.evaluate(() =>
-		document.documentElement.scrollWidth > window.innerWidth + 1
-			? document.documentElement.scrollWidth - window.innerWidth
-			: 0
-	);
-
-	rows.push({
-		path,
-		status,
-		...data,
-		mobileOverflow,
-		errors: errors.slice(0, 2),
-		failed: [...new Set(failed)].slice(0, 3)
-	});
-	await page.close();
+	} catch (e) {
+		return { path: entry.path, fatal: String(e) };
+	} finally {
+		await page.close();
+	}
 }
-await browser.close();
 
-const bad = [];
-for (const r of rows) {
-	const issues = [];
-	if (r.fatal) issues.push(`FATAL ${r.fatal}`);
-	if (r.status && r.status !== 200) issues.push(`HTTP ${r.status}`);
-	if (!r.title) issues.push('no <title>');
-	if (r.title && r.title.length > 60) issues.push(`title ${r.title.length}ch`);
-	if (!r.desc) issues.push('no meta description');
-	if (r.desc && (r.desc.length < 70 || r.desc.length > 160)) issues.push(`desc ${r.desc.length}ch`);
-	if (!r.ogImage) issues.push('no og:image');
-	if (!r.canonical) issues.push('no canonical');
-	if (r.h1s && r.h1s.length !== 1) issues.push(`h1 count ${r.h1s.length}`);
-	if (r.overflow) issues.push(`desktop overflow ${r.overflow}px`);
-	if (r.mobileOverflow) issues.push(`MOBILE overflow ${r.mobileOverflow}px`);
-	if (r.imgNoAlt) issues.push(`${r.imgNoAlt} img no alt`);
-	if (r.imgBroken?.length) issues.push(`broken img ${r.imgBroken.join(',')}`);
-	if (r.emptyLinks) issues.push(`${r.emptyLinks} dead links`);
-	if (r.errors?.length) issues.push(`console: ${r.errors.join(' | ')}`);
-	if (r.failed?.length) issues.push(`net: ${r.failed.join(',')}`);
-	if (issues.length) bad.push(`${r.path}\n    ${issues.join('\n    ')}`);
+async function main() {
+	const base = new URL(process.env.AUDIT_BASE ?? 'http://localhost');
+	if (!['http:', 'https:'].includes(base.protocol)) throw new Error('AUDIT_BASE must be an HTTP(S) URL');
+	const { chromium } = await import('playwright');
+	const browser = await chromium.launch(process.env.AUDIT_CHROME ? { executablePath: process.env.AUDIT_CHROME } : {});
+	try {
+		const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+		const response = await ctx.request.get(new URL('/sitemap.xml', base).href);
+		if (response.status() !== 200) throw new Error(`Sitemap HTTP ${response.status()}`);
+		const parser = await ctx.newPage();
+		const pages = await parser.evaluate(sitemapPages, await response.text());
+		await parser.close();
+		const rows = [];
+		for (const entry of pages) rows.push(await auditPage(ctx, base, entry, rows.length === 0));
+		process.exitCode = reportResults(rows);
+	} finally {
+		await browser.close();
+	}
 }
-console.log(`\nAUDITED ${rows.length} pages\n`);
-console.log(bad.length ? bad.join('\n') : 'no objective issues found');
-console.log(
-	`\nTITLE LENGTHS: ${Math.min(...rows.map((r) => r.title?.length || 0))}–${Math.max(...rows.map((r) => r.title?.length || 0))}`
-);
+
+if (import.meta.main) {
+	try {
+		await main();
+	} catch (error) {
+		console.error(`AUDIT FAILED: ${error.message}`);
+		process.exitCode = 1;
+	}
+}
