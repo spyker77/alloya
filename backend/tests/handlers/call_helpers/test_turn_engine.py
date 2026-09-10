@@ -191,6 +191,52 @@ def test_held_audio_is_not_forwarded_until_the_deadline():
     assert eng.release_due() == []
 
 
+@pytest.mark.parametrize("classification_first", [True, False])
+def test_routing_and_patience_must_both_release_the_same_buffer(classification_first):
+    eng = _armed(_engine())
+    eng.routing_pending = True
+    eng.on_audio_delta("A", _CHUNK)
+    eng.hold_commit("Ответ", None)
+    eng.on_response_done()
+
+    if classification_first:
+        eng.routing_pending = False
+    else:
+        _advance(eng, 1.3)
+    assert eng.release_due() == []
+
+    if classification_first:
+        _advance(eng, 1.3)
+    else:
+        eng.routing_pending = False
+    assert eng.release_due() == [ForwardAudio(_CHUNK), turn_engine.CommitText("Ответ", None)]
+    assert eng.release_due() == []
+
+
+def test_an_unfinished_routing_decision_never_releases_audio_on_a_patience_timeout():
+    eng = _engine()
+    eng.routing_pending = True
+    eng.on_response_started()
+    assert eng.on_audio_delta("A", _CHUNK) == []
+    _advance(eng, 20)
+    assert eng.release_due() == []
+    assert not eng.audio_forwarded
+
+
+def test_barge_in_discards_a_routing_held_answer_without_recording_it_as_heard():
+    eng = _engine()
+    eng.routing_pending = True
+    eng.on_audio_delta("A", _CHUNK)
+    eng.hold_commit("Неверная цена", None)
+    eng.on_response_done()
+
+    assert eng.on_speech_started() == [TruncateResponse("A", 0)]
+    assert eng.release_due() == []
+    assert eng.held_commit is None
+    assert not eng.audio_forwarded
+    assert not eng.was_interrupted()
+
+
 def test_release_after_the_deadline_forwards_everything_and_starts_the_playback_clock():
     eng = _armed(_engine())
     eng.on_audio_delta("A", _CHUNK)
@@ -275,7 +321,9 @@ def test_a_reply_completed_while_held_finishes_its_bookkeeping_on_release():
 
     assert released == [ForwardAudio(_CHUNK)]
     assert eng.held_response_done is False
-    assert eng.last_assistant_item is None
+    assert eng.last_assistant_item == "A"
+    assert eng.audio_forwarded is True
+    assert eng.response_in_flight is False
 
 
 def test_barge_in_during_released_playback_truncates_at_the_played_position():
@@ -290,11 +338,14 @@ def test_barge_in_during_released_playback_truncates_at_the_played_position():
     assert intents == [TruncateResponse("A", 400)]
 
 
-def test_a_leaked_tool_call_response_is_not_released():
+@pytest.mark.parametrize("completed", [False, True])
+def test_a_leaked_tool_call_response_is_not_released(completed):
     eng = _armed(_engine())
     eng.on_audio_delta("A", _CHUNK)
     for part in ["Соединяю", '{"name":', ' "end_call"}']:
         eng.on_text_delta(part, _TOOLS)
+    if completed:
+        eng.on_response_done()
     _advance(eng, 1.3)
 
     assert eng.release_due() == []

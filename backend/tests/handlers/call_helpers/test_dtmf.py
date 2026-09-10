@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -5,6 +6,7 @@ import orjson
 from tests.handlers._factories import DrivenClock, make_call_handler
 
 from src.enums.telephony import SpeakerEnum
+from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.dtmf import (
     DTMF_CONFIRM_STEER,
     DTMF_INPUT_PREFIX,
@@ -169,3 +171,33 @@ async def test_a_closed_provider_still_records_the_turn_for_the_transcript():
     handler.update_call_messages.assert_awaited_once()
     handler._cp_on_caller_turn.assert_called_once()
     assert ws.send.await_args_list == []
+
+
+async def test_a_completed_lookup_cannot_ground_a_later_keypad_entry(monkeypatch):
+    dtmf, handler, ws, _clock = _rig()
+    del handler._cp_on_caller_speech
+    del handler._cp_on_caller_turn
+    handler.provider_ws = ws
+    handler.update_call_messages.side_effect = handler.state.messages.append
+    handler._cp_tool_prefetch = asyncio.create_task(AsyncMock(return_value=("lookup", "Старая заявка: 4500 рублей"))())
+    await handler._cp_tool_prefetch
+
+    for digit in "51#":
+        await dtmf.handle_digit(digit, ws)
+
+    assert handler._cp_prefetched_tool_result() is None
+    replacement = AsyncMock()
+    replacement.state.name = "OPEN"
+    monkeypatch.setattr(control_plane_module, "connect_realtime_ws", AsyncMock(return_value=replacement))
+    handler._cp_send_reconnect_config = AsyncMock()
+    handler._cp_play_reengagement = AsyncMock(return_value=True)
+    handler._cp_inject_call_facts = AsyncMock()
+    await handler._cp_reconnect_session()
+
+    assert handler.provider_ws is replacement
+    sent = _sent(replacement)
+    assert [event for event in sent if event["type"] == "response.create"] == [{"type": "response.create"}]
+    restored = "\n".join(
+        event["item"]["content"][0]["text"] for event in sent if event["type"] == "conversation.item.create"
+    )
+    assert "51" in restored and "4500" not in restored

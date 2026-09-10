@@ -110,6 +110,58 @@ The GitHub `prod` Environment is the source of truth — keep a break-glass back
 in a password manager (MFA), and on a leak rotate at the provider and update both
 the GitHub Secret and your local `secrets-prod.yaml`.
 
+### Transactional email (Postbox)
+
+`infrastructure/email.py:send_email` uses the existing asynchronous SESv2 SDK.
+Templates, notification routing and auth-email tasks keep their current owners.
+No UniSender fallback remains. The provider contract is recorded in
+`backend/tests/manual/PROVIDER_FACTS.md` (`contract-postbox-email`).
+
+1. In each Postbox identity's folder, create a dedicated service account with
+   `postbox.sender` and a **static access key** (not an AI/SMTP API key).
+   Keep development and production accounts/credentials separate.
+2. Local `.env`: `POSTBOX_ACCESS_KEY` is the static key's `key_id`, not the
+   service-account ID or access-key resource ID; `POSTBOX_SECRET_KEY` is its secret.
+   Keep `EMAIL_ENABLED=true`. After changing `.env`, recreate the development
+   backend and task workers to load the new environment; a restart alone retains
+   the container's old environment.
+3. Production: add `postboxAccessKey` and `postboxSecretKey` to the existing
+   `secrets:` block in GitHub's `prod` Environment `SECRETS_PROD_YAML`, and to the
+   protected manual-deploy backup. Remove `unioneApiKey`. Helm refuses to render
+   with email enabled and either new credential absent. Do not rotate the
+   existing AI or object-storage credentials.
+4. `config.postboxEndpoint` / `config.postboxRegion` default to the RU endpoint
+   `https://postbox.cloud.yandex.net` / `ru-central1`. The matching application
+   settings are `POSTBOX_ENDPOINT` / `POSTBOX_REGION`; other regional deployments
+   must explicitly verify their own provider, credentials and data route.
+5. Publish both Easy DKIM CNAMEs for each identity at the authoritative DNS
+   provider, and verify each identity in Postbox. Leave inbound MX and website
+   records alone. Edit a single SPF record, never add a second. Count nested
+   includes/redirects before changing SPF: on 2026-09-10, the existing Yandex Mail
+   chain plus UniSender plus Postbox needs up to 13 lookups (limit 10), and merely
+   removing UniSender still leaves 11. Do not copy an unverified combined SPF;
+   a separate transactional sending subdomain avoids that shared lookup budget.
+   Replace UniSender's `_dmarc` CNAME with a reviewed TXT policy when retiring
+   its reporting; never publish TXT alongside that CNAME.
+6. Check quotas before cutover (published defaults: 200 messages/24h, 1/second).
+   In the identity's Postbox configuration, enable delivery-status logging and
+   monitor failures, bounces, complaints and suppression. Retain minimal metadata,
+   not message content; do not enable open/click tracking for auth links.
+7. Run `make manual M=check_email ARGS="--to <owned-mailbox>"`, then inspect the
+   actual inbox/spam placement, Russian text, sender, Reply-To, and received
+   `Authentication-Results` (SPF, aligned DKIM, DMARC). API acceptance alone is
+   not delivery. Smoke-test registration verification and password reset after
+   the authorized rollout. Request quota increases before expected bursts.
+
+The sender returns `True` only for acceptance with a `MessageId`. Multi-recipient
+messages use Bcc to preserve recipient privacy. The SDK makes at most three
+attempts per submission with bounded connection/read timeouts; auth tasks can
+retry the job separately. Submission is not exactly-once: an ambiguous timeout
+can duplicate an email. Do not bulk-replay old auth emails with expired tokens;
+users request fresh recovery links. Acceptance/rejection logs omit subjects,
+bodies and raw provider error messages. An unverified domain, paused account or
+missing credentials is a failed submission, never success.
+
 ### Adding a new secret field
 
 1. Add the key to `secrets-prod.example.yaml` (and your real `secrets-prod.yaml`).

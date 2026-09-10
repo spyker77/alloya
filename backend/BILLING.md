@@ -28,9 +28,14 @@ reconciliation, not permission to charge a saved card or silently write off a cu
 
 ## Calls, cycles and the spend cap
 
-`handlers/call.py:_handle_start_event` calls `services/billing.py:capture_call_billing` at media start.
-A compare-and-set captures `Call.billing_plan_id`, `billing_cycle_start`, `billing_included_seconds`
-and currency once. Settlement uses that immutable tariff version and starting cycle, not whichever
+`handlers/call.py:_handle_start_event` calls `services/billing.py:capture_call_billing` before connecting
+the assistant media provider. Financial admission defines billable start: after acquiring the
+workspace/subscription lock, capture samples one instant and rechecks entitlement and the spend cap.
+A compare-and-set captures `Call.started_at`, `billing_plan_id`, `billing_cycle_start`,
+`billing_included_seconds` and currency together. The handler uses the returned persisted start
+as its duration origin; database lock wait is not billed. Refused admission writes no start or terms.
+Repeated capture returns the original snapshot/start without admitting or repricing the call again.
+Settlement uses that immutable tariff version and starting cycle, not whichever
 tariff or month is current when the call ends or a retry finally succeeds.
 
 `services/billing.py:settle_call_usage` locks the workspace and subscription, checks/claims the unique
@@ -58,6 +63,20 @@ dunning window already rolled is not minted a second time and the spend odometer
 a lapse longer than the cycle's month starts a fresh cycle. Early renewal does not reset current usage. Tariff changes use
 `rebase_bundle_usage` and `elapsed_share_of_bundle_delta` for the elapsed share of the allowance
 difference; the usage anchor and spend odometer survive it, and no fresh monthly bundle is minted.
+The shared calculation lives in `usage_cycle.py:rebased_bundle_seconds`. A funded tariff boundary
+inside a usage month uses the elapsed share at that boundary, even if the first later read or write
+arrives days afterward. `bundle_seconds_used` projects an unapplied prepaid transition without a
+write; `call_billing.py:checkpoint_usage_cycle` records the identical adjustment under the financial
+lock and clears the preceding-tariff marker in the same transaction. The history keeps actual
+consumption separate from `bundle_adjustment_seconds`, so old call snapshots retain their shared
+grant and rate. Capture uses its single post-lock instant for the tariff, included allowance,
+spend cap and paid/grace/hold expiry (`billing.py:is_paid_through`). A queued stream request has
+not yet acquired billing terms; capture is not a historical-timestamp API.
+On-time and late-funded renewals reconcile through `call_billing.py:rebase_renewal_usage` too.
+If the monthly anchor coincides with the tariff boundary, the regular rollover supplies the new
+month; it does not rebase the preceding month's consumption into the new one. A later rollover
+preserves adjusted history for late settlements without moving the new month's bundle or spend.
+No boundary adjustment changes wallet cash.
 
 `CAPPED_SPEND_REASONS` includes call charges, rental charges and rental refunds. Top-ups, subscription
 fees, tariff-change movements and refund clawbacks do not move this odometer. `spend_cap` is a
@@ -105,9 +124,38 @@ predating the reservation do not block unrelated later rentals. See
 Every purchase route that can move money, including the SBP QR for a subscription, requires a
 verified owner (`tests/api/test_verification_gate.py` is the completeness matrix).
 Reuse/debounce is scoped to the requested terms, provider and channel; a different request is not
-the same attempt. Provider returns, webhooks and polling converge on
+the same attempt. An identical initial card checkout reuses its pending order throughout the
+existing card lifetime (`payment_lifetime.py:pending_can_still_settle`), not just the double-click
+debounce window. Missing setup data still means wait; an unknown result never permits replacement
+merely because the normal lifetime elapsed. Provider returns, webhooks and polling converge on
 `services/payment_settlement.py:process_payment_webhook`; late setup data cannot downgrade a
 payment already settled by a webhook.
+
+`services/payment_recovery.py:payment_response` projects persisted payment outcomes for the
+overview and history. Browser success/fail return parameters are navigation hints, never receipts.
+The overview exposes the actual unresolved card attempt or blocking renewal separately from its
+ten recent payments, and the UI pins it once in history. `can_topup` retains the existing non-trial,
+non-cancelled UI eligibility and excludes the unresolved-card guard; a normal pending renewal
+does not by itself forbid a wallet top-up. Settling the blocker restores only actions the next DB
+overview allows. Multiple unresolved attempts are surfaced one at a time, oldest card attempt first.
+`api/billing.py:check_payment_status` is an owner-only, rate-limited check of the existing attempt;
+it cannot create a checkout or charge. `PaymentService.check_payment_status` releases the read
+transaction before provider I/O, verifies the returned payment identity, then re-enters the existing
+locked settlement owner. CloudPayments is queried by our Payment UUID (`InvoiceId`), not the opaque
+hosted-order ID. Wire checks reuse the channel-specific poller; Точка SBP B2B remains webhook-only.
+The mounted billing tab refreshes the DB overview every 30 seconds while visible and on focus,
+page restore, network return and socket reconnection. Concurrent refreshes share one request;
+unmount aborts it and removes listeners. This never checks the bank or starts a payment automatically.
+After a user-requested status check or mutation, the tab reads a new overview, not an older in-flight
+snapshot. A failed overview read withholds stale financial controls and offers a DB-only retry.
+
+Authentication, authorization holds, and ambiguous bePaid attempt lists are not paid outcomes.
+They retain the existing unknown-outcome lifetime guard; no new charge is offered while unresolved.
+Purchases recheck that guard under the workspace lock. Existing secure payment/invoice links are
+exposed only within their normal lifetime and without an unresolved result. A status check returning
+no new evidence keeps the existing state. Provider-confirmed declines differ from setup/expiry
+failures; raw provider errors and tokens never become recovery copy. `Subscription.next_retry_at`
+is displayed as the next renewal attempt, not a promise of a charge or service admission.
 
 `services/financial_lock.py:lock_payment` acquires Workspace first, or FinancialArchive when the
 workspace is gone, before locking Payment. `lock_workspace_subscription` applies the same workspace-
@@ -235,17 +283,28 @@ first decline. Any settlement that grants service restores access (`retime_perio
 `restore_access`) and revives the held numbers. The constants and helpers in `subscription_state.py`,
 not a hand-counted date example, define the ladders.
 
-`services/payment_plan_change.py:compute_plan_change_quote` supplies both preview and execution,
-prorating over the remaining paid period. An UPGRADE lands immediately: net charges require
-sufficient wallet funds, net credits return to the wallet linked to the funding payment where
-known. A DOWNGRADE is not executed at all — `subscription_schedule.py:schedule_plan_change` records
+`services/payment_plan_change.py:plan_change_direction` compares full tariff prices, not rounded
+prorations. For an immediate UPGRADE, `compute_plan_change_quote` supplies both preview and execution;
+the prorated net charge requires sufficient wallet funds. A DOWNGRADE preview reports zero immediate
+charge and credit — `subscription_schedule.py:schedule_plan_change` records
 `pending_plan_id` and nothing moves: no credit, no amendment invoice, no bundle rebase, and the
 customer keeps the current plan for everything the period paid for. The renewal sells the next
 period at the scheduled plan (`load_scheduled_plan_change`, resolved by slug so a price change
-carries the schedule instead of cancelling it) and `renewal_settlement.py` moves the live plan at
-the same moment `renew_period` moves the boundary — never earlier, because the renewal sweep fires
-up to 24 h before the period ends and can end without settling. Pending renewal blocks tariff
-changes. Cancelling within actual paid coverage schedules period-end termination; after it
+carries the schedule instead of cancelling it). Issued payments honor their captured version even
+after repricing or withdrawal; availability is checked when selling, not again when accepting money.
+The pending-renewal overview uses those captured terms too, rather than advertising today's catalogue
+price for an invoice already issued.
+`renewal_settlement.py` records the funded plan and period. If settlement is early,
+`subscription_period.py:preserve_prepaid_terms` retains the preceding tariff; `effective_plan` serves
+it until the new period starts, without a timer or database mutation at that instant. Entitlements
+project the matching usage adjustment; the next usage-history checkpoint persists it exactly once
+before consuming, rolling or replacing those terms. Call snapshots
+and customer-facing subscription responses agree with the projected allowance and effective tariff.
+Pending renewals and prepaid periods block tariff edits, including cancellation of the tariff switch.
+An unpaid selection remains cancellable after coverage expires; the overview's
+`can_cancel_scheduled_change` is deliberately independent of permission to buy or change a tariff.
+The upcoming funded tariff remains visible in the overview. Cancelling within actual paid coverage
+schedules termination at the end of all paid coverage; after it
 ends, cancellation is immediate even if grace still permits calls. Resumption only clears a
 scheduled cancellation while the paid period remains. Neither action executes a refund.
 
@@ -324,6 +383,15 @@ Active-wallet ledgers are never partially purged. See
 rolling release.** Blocking deletion alone is insufficient: old call settlement, refunds, renewals
 and partner close can also write history without the new capture/allocation contract.
 
+The annual-billing removal also drops columns used by old processes: it must not run in a
+pre-upgrade hook while those processes still serve traffic. Before that migration, verify there
+are no annual subscriptions or unsettled annual payment obligations; any such rows require an
+explicit conversion that preserves paid coverage, not merely dropping their interval columns.
+The prepaid-tariff migration adds a nullable reference only. It cannot reconstruct terms already
+overwritten by an earlier deployment; reconcile affected early renewals against issued invoices.
+An already-applied financial-history revision does not rerun because its source changed: verify
+its data postconditions separately instead of treating the Alembic revision as evidence of backfill.
+
 1. Record the UTC cutover window and reconciliation checkpoints. Hold new calls and financial
    mutations, pause scheduled producers, and drain queued/in-flight financial work and existing
    calls on the old version. Include backend requests/webhooks, Taskiq renewals/reconcilers/rentals/
@@ -361,6 +429,18 @@ identities prevent implicit conversion. RU wire/SBP paths are RUB-specific; bePa
 TipTopPay/KZ remains a regional integration target, not an implemented adapter. Configure local
 merchant credentials, fiscal documents, carrier, data residency and retention before launch.
 A shared codebase or common AI vendor is not authorization to transfer RU customer data abroad.
+
+Independent card replacement is not exposed by the current adapters. CloudPayments documents
+token creation through payment or a small authorization; the current hosted-order flow does not
+implement a separate binding/void lifecycle. bePaid documents hosted tokenization, but
+`BePaidProvider.charge_saved` is still unsupported. The overview therefore advertises automatic
+card renewal only for `payments/base.py:SAVED_CARD_CHARGE_PROVIDERS`, not merely because a token
+exists. Do not simulate card replacement with a top-up or a zero-value subscription payment.
+Merchant token-saving/recurring permissions and cancellation behavior need verification before
+adding that independent flow. Official references checked 2026-09-10:
+[CloudPayments](https://developers.cloudpayments.ru/),
+[bePaid hosted token creation](https://docs.bepaid.by/en/integration/widget/payment_token/),
+[bePaid status query](https://docs.bepaid.by/en/integration/card_api/transactions/status_query/).
 
 **Merchant legal/tax status remains pending owner confirmation.** USN alone does not establish
 VAT exemption: eligibility depends on the applicable year's conditions and income. Current

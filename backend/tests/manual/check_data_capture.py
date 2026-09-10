@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import json
 import re
 import sys
 from dataclasses import dataclass
@@ -7,14 +8,25 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from src.config import CONFIG
+from src.handlers.call_helpers.compensation import CompensationEnum
 
 from ._conversation_spec import API_BASE_URL, SALON_PROMPT, Expect, Scenario, _salon_config, _setup_assistant
 from ._gemini_caller import GEMINI_CALLER_MODEL, gemini_bridge_run
 from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
-from .probe_realtime_caller import FREE_PREAMBLE, HANG_UP_TOOL, BridgeRun, _bridge_run, _judge_goal, _preflight
+from .probe_realtime_caller import (
+    FREE_PREAMBLE,
+    HANG_UP_TOOL,
+    BridgeRun,
+    _bridge_run,
+    _judge_goal,
+    _preflight,
+    add_caller_cost,
+    format_caller_cost,
+)
 
 CALLBACK_CALLER_RULES = (
-    " Ты ХОЧЕШЬ, чтобы звонок оформили: на вопрос о времени отвечай «как можно скорее», на просьбу подтвердить "
+    " Ты ХОЧЕШЬ, чтобы звонок оформили: на вопрос о времени повторяй время из своей задачи, не меняй его; "
+    "на просьбу подтвердить "
     "номер — подтверждай. НЕ клади трубку, пока ассистент явно не скажет, что перезвонит («Готово, перезвоним…»), "
     "или не откажет дважды."
 )
@@ -345,6 +357,34 @@ async def score_case(case: Case, run: BridgeRun, now: datetime) -> list[str]:
     if not run.conv.assistant_text.strip():
         return ["no assistant speech"]
     problems: list[str] = []
+    events = run.events
+    if run.termination is not None and run.termination not in events:
+        events = [*events, run.termination]
+    terminal_received = False
+    for event in events:
+        kind = event.get("type")
+        if kind in {"server_error", "task_failure", "task_closed", "setup_failure", "timeout", "bridge_failure"}:
+            problems.append(f"call event: {kind}")
+        if kind == "server_end":
+            terminal_received = True
+            frame = event.get("frame")
+            if (
+                not isinstance(frame, dict)
+                or frame.get("type") != "call_ended"
+                or not isinstance(frame.get("compensations"), dict)
+            ):
+                problems.append("incomplete server terminal evidence")
+                continue
+            reason = frame.get("reason")
+            if reason not in {"assistant_request", "client_end"}:
+                problems.append(f"call ended: {reason}")
+            problems.extend(
+                f"unexpected action: {action}"
+                for action in (CompensationEnum.OPT_OUT, CompensationEnum.CALLBACK_CANCELLED)
+                if frame["compensations"].get(action, 0) > 0
+            )
+    if not terminal_received:
+        problems.append("missing server terminal evidence")
     if case.expect_phone is not None or case.expect_at is not None or case.expect_asap_minutes is not None:
         problems += score_callback_notice(
             run.conv.notices, now, case.expect_phone, case.expect_at, case.expect_asap_minutes
@@ -397,7 +437,7 @@ async def main_async(
         scenario = Scenario(name=f"data-capture-{int(capture_prompt)}", persona="", expect=Expect(), config=config)
         assistants[capture_prompt] = await _setup_assistant(API_BASE_URL, auth, scenario)
     tz = ZoneInfo(CONFIG.TIMEZONE)
-    rows: list[tuple[str, str, int, int, float]] = []
+    rows: list[tuple[str, str, int, int, float | None]] = []
     for case in cases:
         passes, spend = 0, 0.0
         print(f"\n{'=' * 92}\nCASE: {case.name}  [{case.family}]\n{'=' * 92}")
@@ -410,11 +450,19 @@ async def main_async(
                 )
             except Exception as e:  # one stalled bridge costs one run, never the sweep
                 print(f"  run {r + 1}/{repeat}: ✗  {type(e).__name__}: {str(e)[:60]}")
+                spend = None
                 continue
-            spend += run.caller_usd
+            spend = add_caller_cost(spend, run.caller_usd)
             problems = await score_case(case, run, now)
             passes += not problems
-            print(f"  run {r + 1}/{repeat}: {'✓' if not problems else '✗'}  ${run.caller_usd:.4f}")
+            print(f"  run {r + 1}/{repeat}: {'✓' if not problems else '✗'}  {format_caller_cost(run.caller_usd, 4)}")
+            evidence = {
+                "termination": run.termination,
+                "events": run.events,
+                "transcripts": run.transcript_events,
+                "caller_usage": run.caller_usage,
+            }
+            print(f"    bridge evidence: {json.dumps(evidence, ensure_ascii=False)}")
             if verbose or problems:
                 print("\n".join(f"    {ln}" for ln in run.conv.dialogue.split("\n")))
                 if run.conv.notices:
@@ -426,13 +474,15 @@ async def main_async(
     print(f"\n{'=' * 92}\nDATA-CAPTURE RATES (`limitation` rows are documented, they never gate)\n{'=' * 92}")
     total, worst_core = 0.0, 1.0
     for name, family, p, n, spend in rows:
-        total += spend
+        total = add_caller_cost(total, spend)
         flag = "✓" if p == n else ("⚠" if p else "✗")
         gate = "" if family != "limitation" else "  (limitation — not gated)"
-        print(f"  {name:<26} [{family:<10}] {p}/{n}  {flag}  ${spend:.3f}{gate}")
+        print(f"  {name:<26} [{family:<10}] {p}/{n}  {flag}  {format_caller_cost(spend, 3)}{gate}")
         if family != "limitation" and n:
             worst_core = min(worst_core, p / n)
-    print(f"  {'—' * 40}\n  caller-side total: ${total:.3f}")
+    print(
+        f"  {'—' * 40}\n  caller-side total: {format_caller_cost(total, 3)} (reported usage estimate, not a provider bill)"
+    )
     return 0 if worst_core >= 0.8 else 1
 
 

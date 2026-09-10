@@ -143,8 +143,8 @@ async def refresh(
     workspace_service: WorkspaceSvc,
 ) -> RefreshResponse:
     """
-    Выдаёт новый access-токен по refresh-cookie. Смена пароля или выход
-    инвалидирует ранее выданные refresh-токены.
+    Выдаёт новый access-токен по refresh-cookie. Смена пароля инвалидирует ранее
+    выданные refresh-токены. Выход удаляет refresh-cookie текущего браузера.
     """
     token = request.cookies.get(REFRESH_COOKIE_NAME)
     if not token:

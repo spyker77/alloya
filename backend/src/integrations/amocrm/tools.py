@@ -6,6 +6,7 @@ AMOCRM_TOOL_PREFIX = "amocrm_"
 CREATE_LEAD = ToolDefinition(
     name="amocrm_create_lead",
     writes_external=True,
+    destructive=True,
     description=(
         "Оформить сделку в воронке продаж amoCRM и привязать к ней звонящего как клиента. "
         "Вызывайте, когда звонящий выражает намерение купить и нужно, чтобы отдел продаж "
@@ -47,7 +48,7 @@ CREATE_LEAD = ToolDefinition(
             },
             "price": {
                 "type": "integer",
-                "description": "Необязательная сумма сделки в рублях, без копеек.",
+                "description": "Необязательная целая сумма сделки в валюте аккаунта amoCRM.",
             },
             "comment": {
                 "type": "string",

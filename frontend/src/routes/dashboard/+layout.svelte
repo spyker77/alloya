@@ -10,6 +10,7 @@
 	import { liveCalls } from '$lib/stores/live-calls.svelte';
 	import { unsavedChanges } from '$lib/stores/unsaved-changes.svelte';
 	import { storage } from '$lib/utils/storage';
+	import { authRedirect } from '$lib/utils/auth-navigation';
 	import { transitionNavigation } from '$lib/utils/view-transition';
 	import { cn, isMac } from '$lib/utils';
 	import * as mShared from '$lib/i18n/messages-shared';
@@ -100,9 +101,8 @@
 	}
 
 	$effect(() => {
-		if (auth.state.status === 'expired') goto('/login?expired=1');
-		else if (auth.state.status === 'anonymous') goto('/login');
-		else if (auth.state.needsWorkspace) goto('/onboarding');
+		const target = authRedirect(auth.state.status, page.url);
+		if (target) void goto(target, { replaceState: true });
 	});
 
 	async function reconnect() {

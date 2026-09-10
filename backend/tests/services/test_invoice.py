@@ -36,20 +36,35 @@ async def _seed_invoice(db, workspace_id, number):
     await db.flush()
 
 
-async def test_the_number_sequence_counts_every_tenants_invoices(db_session, test_user, create_test_user):
-    other = await create_test_user()
+async def test_the_number_sequence_counts_every_tenants_invoices(committed_billing_world):
+    world = committed_billing_world
     now = utcnow()
     prefix = f"INV-{now.year}{now.month:02d}-"
-    await _seed_invoice(db_session, other.workspace_id, f"{prefix}0001")
-    await _seed_invoice(db_session, other.workspace_id, f"{prefix}0002")
+    async with async_session_maker() as seeding:
+        other = Workspace(name="Other invoice tenant", slug=f"invoice-{uuid4().hex}")
+        seeding.add(other)
+        await seeding.flush()
+        other_id = other.id
+        await _seed_invoice(seeding, other_id, f"{prefix}0001")
+        await _seed_invoice(seeding, other_id, f"{prefix}0002")
+        await seeding.commit()
 
-    token = bind_workspace(test_user.workspace_id)
-    try:
-        nxt = await InvoiceService(db_session)._generate_invoice_number()
-    finally:
-        release_workspace(token)
+    async with async_session_maker() as issuing:
+        token = bind_workspace(world.workspace_id)
+        try:
+            nxt = await InvoiceService(issuing)._generate_invoice_number()
+        finally:
+            release_workspace(token)
+        assert nxt == f"{prefix}0003"
+        await _seed_invoice(issuing, world.workspace_id, nxt)
+        await issuing.commit()
 
-    assert nxt == f"{prefix}0003"
+    async with async_session_maker() as reading:
+        assert set((await reading.execute(select(Invoice.workspace_id, Invoice.number))).all()) == {
+            (other_id, f"{prefix}0001"),
+            (other_id, f"{prefix}0002"),
+            (world.workspace_id, f"{prefix}0003"),
+        }
 
 
 @pytest.mark.parametrize("last", [9, 99, 9999, 10000, 100000])

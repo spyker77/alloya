@@ -12,7 +12,8 @@ const {
 	mockLogout,
 	mockGetMyProfile,
 	mockJoinWorkspace,
-	mockCreateWorkspace
+	mockCreateWorkspace,
+	mockSwitchWorkspace
 } = vi.hoisted(() => ({
 	mockGetToken: vi.fn(),
 	mockSetToken: vi.fn(),
@@ -22,7 +23,8 @@ const {
 	mockLogout: vi.fn(),
 	mockGetMyProfile: vi.fn(),
 	mockJoinWorkspace: vi.fn(),
-	mockCreateWorkspace: vi.fn()
+	mockCreateWorkspace: vi.fn(),
+	mockSwitchWorkspace: vi.fn()
 }));
 
 vi.mock('$lib/api/client', async () => {
@@ -41,7 +43,8 @@ vi.mock('$lib/api/generated', () => ({
 	logout: mockLogout,
 	getMyProfile: mockGetMyProfile,
 	joinWorkspace: mockJoinWorkspace,
-	createWorkspace: mockCreateWorkspace
+	createWorkspace: mockCreateWorkspace,
+	switchWorkspace: mockSwitchWorkspace
 }));
 
 const mockUser = createMockUser({
@@ -388,6 +391,34 @@ describe('auth store', () => {
 	});
 
 	describe('logout', () => {
+		it('marks explicit logout until login initializes a fresh anonymous intent', async () => {
+			await auth.login('test@example.com', 'password123');
+			await auth.logout();
+			expect(auth.state.status).toBe('signed_out');
+			mockGetToken.mockReturnValue(null);
+			await auth.init();
+			expect(auth.state.status).toBe('anonymous');
+		});
+
+		it('adopts only the workspace session returned by the switch endpoint', async () => {
+			await auth.login('test@example.com', 'password123');
+			const nextUser = createMockUser();
+			const nextId = nextUser.memberships[0].workspace.id;
+			mockSwitchWorkspace.mockResolvedValue({
+				access_token: 'switched-token',
+				active_workspace_id: nextId,
+				user: nextUser
+			});
+			await auth.switchWorkspace(nextId);
+			expect(mockSwitchWorkspace).toHaveBeenCalledWith({ body: { workspace_id: nextId }, throwOnError: true });
+			expect(mockSetToken).toHaveBeenLastCalledWith('switched-token');
+			expect(auth.activeWorkspaceId).toBe(nextId);
+			expect(auth.state.user).toEqual(nextUser);
+			mockSwitchWorkspace.mockRejectedValue(new Error('Unavailable'));
+			await expect(auth.switchWorkspace(workspaceId)).rejects.toThrow('Unavailable');
+			expect(auth.activeWorkspaceId).toBe(nextId);
+		});
+
 		it('clears state and calls logout endpoint', async () => {
 			await auth.login('test@example.com', 'password');
 			await auth.logout();

@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.services.call import CallSearchTimeout
+from src.services.knowledge import KnowledgeDeletionError
 from src.services.numbers import (
     InsufficientBalanceError,
     RentalCategoryUnavailableError,
@@ -88,6 +89,13 @@ def setup_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(PaymentRequestError)
     async def payment_request_error_handler(request: Request, exc: PaymentRequestError) -> JSONResponse:
         return error_response(status.HTTP_400_BAD_REQUEST, exc.detail)
+
+    @app.exception_handler(KnowledgeDeletionError)
+    async def knowledge_deletion_error_handler(request: Request, exc: KnowledgeDeletionError) -> JSONResponse:
+        return error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Не удалось обновить базу знаний. Повторите попытку",
+        )
 
     @app.exception_handler(WorkspaceNotFound)
     async def workspace_not_found_handler(request: Request, exc: WorkspaceNotFound) -> JSONResponse:

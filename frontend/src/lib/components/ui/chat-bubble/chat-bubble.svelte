@@ -57,8 +57,9 @@
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 			<div
 				{...props}
+				data-active-message={active || undefined}
 				class={cn(
-					'group/msg duration-fast relative max-w-[75%] px-3.5 py-2 text-sm leading-relaxed transition-transform',
+					'group/msg duration-fast relative max-w-[75%] px-3.5 py-2 text-sm leading-relaxed wrap-anywhere transition-transform',
 					isUser
 						? 'bg-primary text-primary-foreground'
 						: isOperator
@@ -67,7 +68,8 @@
 					borderRadiusClass,
 					tailClass,
 					active && ['scale-[1.03]', isUser ? 'origin-bottom-right' : 'origin-bottom-left'],
-					onclick && 'cursor-pointer'
+					onclick &&
+						'focus-visible:ring-ring cursor-pointer focus-visible:ring-2 focus-visible:outline-none pointer-coarse:min-h-11'
 				)}
 				role={onclick ? 'button' : undefined}
 				tabindex={onclick ? 0 : undefined}

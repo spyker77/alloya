@@ -2,6 +2,7 @@ import logging
 from typing import Any
 
 from src.enums.integration import IntegrationAuthFieldKindEnum, IntegrationAuthTypeEnum, IntegrationProviderEnum
+from src.enums.telephony import CallDirectionEnum
 from src.integrations.base import (
     AuthField,
     AuthMethod,
@@ -34,6 +35,7 @@ CONNECT_REJECTED_HINT = (
 OWNER_TYPE_LEAD = 1
 OWNER_TYPE_CONTACT = 3
 ACTIVITY_TYPE_CALL = 2
+ACTIVITY_DIRECTIONS = {CallDirectionEnum.INCOMING: 1, CallDirectionEnum.OUTGOING: 2}
 
 
 AUTH_METHOD = AuthMethod(
@@ -58,26 +60,31 @@ async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
     parsed = Bitrix24WebhookCredentials.parse(raw_url)
     client = Bitrix24Client(raw_url)
     try:
-        user = await client.get_current_user()
+        fields = await client.get_lead_fields()
     except IntegrationAuthError as e:
         raise IntegrationAuthError(CONNECT_REJECTED_HINT) from e
 
-    name_bits = [str(user.get("NAME") or "").strip(), str(user.get("LAST_NAME") or "").strip()]
-    display_name = " ".join(p for p in name_bits if p) or parsed.portal
+    supplied_fields = {"TITLE", "NAME", "PHONE", "SOURCE_ID", "LAST_NAME", "EMAIL", "COMMENTS"}
+    unsupported = [
+        name
+        for name, field in fields.items()
+        if isinstance(field, dict)
+        and field.get("isRequired")
+        and not field.get("isReadOnly")
+        and name not in supplied_fields
+    ]
+    if unsupported:
+        raise IntegrationConfigError("Bitrix24 leads require unsupported fields: " + ", ".join(unsupported))
 
     config: dict[str, Any] = {
         "portal": parsed.portal,
         "user_id": parsed.user_id,
+        "responsible_user_id": parsed.user_id,
     }
-    if (current_user_id := user.get("ID")) is not None:
-        config["responsible_user_id"] = str(current_user_id)
-    timezone = user.get("TIME_ZONE") or user.get("TIME_ZONE_OFFSET")
-    if timezone:
-        config["timezone"] = str(timezone)
 
     return ConnectResult(
         external_account_id=f"{parsed.portal}:{parsed.user_id}",
-        external_account_name=f"{display_name} · {parsed.portal}",
+        external_account_name=parsed.portal,
         config=config,
     )
 
@@ -180,6 +187,8 @@ async def _run_log_call_note(
     phone = (args.get("phone") or "").strip()
     if not subject or not description or not phone:
         raise IntegrationConfigError("subject, description and phone are required")
+    if context.direction is None:
+        raise IntegrationConfigError("Call direction is required to record a Bitrix24 call activity")
 
     owner = await _resolve_activity_owner(client, phone)
     if owner is None:
@@ -194,7 +203,7 @@ async def _run_log_call_note(
         "DESCRIPTION": description,
         "DESCRIPTION_TYPE": 1,
         "TYPE_ID": ACTIVITY_TYPE_CALL,
-        "DIRECTION": 2,
+        "DIRECTION": ACTIVITY_DIRECTIONS[context.direction],
         "COMPLETED": "Y",
         "RESPONSIBLE_ID": _responsible_user_id(client, context),
         "OWNER_TYPE_ID": owner_type_id,

@@ -112,26 +112,38 @@ async def process_knowledge_document_task(document_id: str, workspace_id: str) -
 @broker.task
 async def attach_documents_to_assistant_task(assistant_id: str, document_ids: list[str]) -> dict[str, Any]:
     a_id = UUID(assistant_id)
-    doc_ids = [UUID(d) for d in document_ids]
-    attached = failed = 0
+    doc_ids = {UUID(d) for d in document_ids}
+    attached = failed = skipped = 0
 
     async with db_context() as db:
         assistant = (await db.execute(select(Assistant).where(Assistant.id == a_id))).scalar_one_or_none()
         if assistant is None:
             return {"status": "error", "message": "Assistant not found"}
         docs = list(
-            (await db.execute(select(KnowledgeDocument).where(KnowledgeDocument.id.in_(doc_ids)))).scalars().all()
+            (
+                await db.execute(
+                    select(KnowledgeDocument).where(
+                        KnowledgeDocument.id.in_(doc_ids), KnowledgeDocument.workspace_id == assistant.workspace_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
         )
+        skipped = len(doc_ids) - len(docs)
+        await db.commit()
         service = KnowledgeService(db)
         for doc in docs:
             try:
-                await service.link_document_to_assistant(assistant, doc)
-                attached += 1
+                if await service.link_document_to_assistant(assistant, doc):
+                    attached += 1
+                else:
+                    skipped += 1
             except Exception as e:
                 logger.warning(f"Background attach failed: doc={doc.id} assistant={a_id}: {e}")
                 failed += 1
 
-    return {"status": "success", "attached": attached, "failed": failed}
+    return {"status": "error" if failed else "success", "attached": attached, "failed": failed, "skipped": skipped}
 
 
 @broker.task

@@ -1,8 +1,12 @@
-from pydantic import BaseModel, Field
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from src.enums.common import CurrencyEnum
-from src.enums.live import LiveMessageTypeEnum
+from src.enums.live import LiveMessageTypeEnum, WhisperDeliveryStatusEnum
 from src.enums.telephony import CallDirectionEnum, CallStatusEnum, MessageKindEnum, SentimentEnum, SpeakerEnum
+from src.schemas.call import ActionOutcome, MoodPointResponse
 from src.utils.time_utils import utcnow_iso
 
 
@@ -64,7 +68,11 @@ class LiveTranscriptMessage(BaseModel):
     speaker: SpeakerEnum
     kind: MessageKindEnum = MessageKindEnum.SPEECH
     message: str
+    sequence: int | None = Field(default=None, ge=0)
     audio_offset_ms: int | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+    action_outcome: ActionOutcome | None = None
     replaces_open_turn: bool = False
 
 
@@ -74,18 +82,68 @@ class LiveTranscriptUpdateEvent(BaseLiveEvent):
     message: LiveTranscriptMessage
 
 
-class LiveWhisperSentEvent(BaseLiveEvent):
-    type: LiveMessageTypeEnum = LiveMessageTypeEnum.WHISPER_SENT
+class DemoTranscriptMessage(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    speaker: SpeakerEnum
+    kind: MessageKindEnum
+    message: str = Field(validation_alias=AliasChoices("message", "content"))
+    sequence: int = Field(ge=0)
+    updated_at: datetime | None = None
+
+
+class DemoCallData(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    status: CallStatusEnum
+    duration: int | None = None
+    summary: str | None = None
+    sentiment: SentimentEnum | None = None
+    sentiment_score: float | None = None
+    mood_curve: list[MoodPointResponse] | None = None
+
+
+class DemoCallSnapshotData(DemoCallData):
+    messages: list[DemoTranscriptMessage]
+
+
+class DemoCallSnapshotEvent(BaseLiveEvent):
+    type: LiveMessageTypeEnum = LiveMessageTypeEnum.CALL_SNAPSHOT
     call_id: str
-    text: str
+    call: DemoCallSnapshotData
+    found: bool = True
 
 
 class LiveWhisperRequest(BaseModel):
+    request_id: UUID
     text: str = Field(min_length=1, max_length=500)
 
 
 class LiveWhisperResponse(BaseModel):
-    success: bool
+    request_id: UUID
+    status: WhisperDeliveryStatusEnum
+
+
+class LiveWhisperAvailabilityResponse(BaseModel):
+    available: bool
+
+
+class LiveWhisperAvailabilityEvent(BaseLiveEvent):
+    type: LiveMessageTypeEnum = LiveMessageTypeEnum.WHISPER_AVAILABILITY
+    call_id: str
+    available: bool
+
+
+class WhisperCommand(BaseModel):
+    request_id: UUID
+    workspace_id: UUID
+    text: str | None = Field(min_length=1, max_length=500)
+
+
+class WhisperReply(BaseModel):
+    request_id: UUID
+    available: bool
+    status: WhisperDeliveryStatusEnum | None = None
 
 
 class LiveDocumentReadyEvent(BaseLiveEvent):

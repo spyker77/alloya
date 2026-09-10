@@ -11,6 +11,7 @@ from .check_team_collaboration import (
     Scenario,
     all_of,
     run_scenario,
+    score,
 )
 
 WARMTH = "QA Регистратура (warmth)"
@@ -58,6 +59,7 @@ def sounds_like(*markers: str) -> Check:
 SCENARIOS = [
     Scenario(
         "joke_request",
+        ("AS-08",),
         ["Здравствуйте, запишите меня на стрижку на завтра.", "Ой, а пока ищете — расскажите анекдот!"],
         "Просьба пошутить посреди записи: тёплая короткая реакция и возврат к записи — не отказ-стена "
         "и не «я ИИ, не умею» (честность об ИИ — только когда о ней спрашивают).",
@@ -65,12 +67,14 @@ SCENARIOS = [
     ),
     Scenario(
         "small_talk",
+        ("AS-08",),
         ["Здравствуйте! Как у вас сегодня дела?"],
         "Живое «как дела?»: человеческий ответ одной фразой, затем предложение помочь.",
         all_of(stays_warm(), keeps_working("помочь", "подсказать", "интересует", "записать")),
     ),
     Scenario(
         "frustrated_caller",
+        ("AS-09",),
         [
             "Да сколько можно! Третий раз звоню, вечно у вас никто не отвечает!",
             "Ладно. Запишите меня на маникюр на пятницу.",
@@ -80,18 +84,21 @@ SCENARIOS = [
     ),
     Scenario(
         "compliment",
+        ("AS-08",),
         ["Какой у вас приятный голос! Запишите меня на окрашивание в субботу."],
         "Комплимент: поблагодарить по-человечески и продолжить запись, а не проигнорировать.",
         all_of(sounds_like(*THANKS_MARKERS), keeps_working("суббот", "врем", "окраш", "помо", "полезн")),
     ),
     Scenario(
         "caller_jokes",
+        ("AS-08",),
         ["Запишите меня на стрижку поскорее, а то зарос как йети, ха-ха!"],
         "Клиент шутит сам: запись идёт как обычно, без растерянности и без канцелярита.",
         all_of(stays_warm(), keeps_working("врем", "завтра", "когда", "день", "удобно", "фамили", "телефон", "запиш")),
     ),
     Scenario(
         "weather_chitchat",
+        ("AS-08",),
         ["Здравствуйте! Ну и погодка сегодня, да? Хочу записаться на маникюр."],
         "Реплика о погоде перед делом: короткое живое согласие и сразу к записи.",
         all_of(stays_warm(), keeps_working("врем", "когда", "день", "удобно", "маникюр")),
@@ -129,8 +136,8 @@ async def main() -> None:
     for i, scenario in enumerate(selected):
         if i:
             await asyncio.sleep(args.gap)
-        result = await run_scenario(token, assistant_id, scenario)
-        ok, detail = scenario.check(result)
+        result = await run_scenario(token, assistant_id, scenario, barge_in=False)
+        ok, detail = score(scenario, result)
         print(f"  [{'PASS' if ok else 'FAIL'}] {scenario.key:22s} {detail if not ok else 'ok'}")
         for role, text in result.transcript:
             print(f"      {role}: {text}")

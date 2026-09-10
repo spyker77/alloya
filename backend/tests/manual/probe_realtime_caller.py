@@ -49,6 +49,7 @@ from ._conversation_spec import (
     _kb_config,
     _salon_config,
     _setup_assistant,
+    fold_transcript_events,
 )
 from ._conversation_spec import SCENARIOS as BEHAVIOR_SCENARIOS
 from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, AuthHeaders, check_server, get_auth_headers
@@ -211,8 +212,40 @@ def score_emission_overlap(rec_a: list[tuple[float, str]], rec_c: list[tuple[flo
     return round(_intersect_len(a, c), 3)
 
 
-def _caller_usd(usage: TokenUsage) -> float:
-    return price_usage(CALLER_MODEL, usage.to_units())  # OpenAI cached-inclusive; rates from MODEL_REGISTRY
+def _caller_usd(usage: TokenUsage | None) -> float | None:
+    return None if usage is None else price_usage(CALLER_MODEL, usage.to_units())
+
+
+def caller_usage(raw: dict | None) -> TokenUsage | None:
+    if not isinstance(raw, dict) or not all(
+        type(raw.get(key)) is int and raw[key] >= 0 for key in ("input_tokens", "output_tokens")
+    ):
+        return None
+    details = {}
+    for side in ("input", "output"):
+        bucket = raw.get(f"{side}_token_details")
+        if bucket is None:
+            bucket = {}
+        if not isinstance(bucket, dict):
+            return None
+        counts = [bucket.get(unit, 0) for unit in ("text_tokens", "audio_tokens")]
+        if any(type(count) is not int or count < 0 for count in counts) or sum(counts) != raw[f"{side}_tokens"]:
+            return None
+        details[side] = bucket
+    cached = details["input"].get("cached_tokens", 0 if raw["input_tokens"] == 0 else None)
+    cache = details["input"].get("cached_tokens_details")
+    if cache is None:
+        cache = {}
+    if type(cached) is not int or cached < 0 or not isinstance(cache, dict):
+        return None
+    counts = [cache.get(unit, 0) for unit in ("text_tokens", "audio_tokens")]
+    if any(type(count) is not int or count < 0 for count in counts) or sum(counts) != cached:
+        return None
+    if any(cache.get(unit, 0) > details["input"].get(unit, 0) for unit in ("text_tokens", "audio_tokens")):
+        return None
+    usage = TokenUsage()
+    usage.update_from_openai(raw, cached_inclusive=True)
+    return usage
 
 
 def _telephony_degrade(pcm24: bytes, snr_db: float | None) -> bytes:
@@ -260,9 +293,21 @@ class BridgeRun:
     rec_c: list = field(default_factory=list)  # caller Leg-B timeline
     marks: dict = field(default_factory=dict)  # director-stamped turn boundaries
     conv: ConvResult = field(default_factory=lambda: ConvResult("", "", []))
-    caller_usd: float = 0.0
+    caller_usd: float | None = None
     overlap_s: float = 0.0
     error: str | None = None
+    termination: dict | None = None
+    events: list[dict] = field(default_factory=list)
+    transcript_events: list[dict] = field(default_factory=list)
+    caller_usage: list[dict | None] = field(default_factory=list)
+
+
+def format_caller_cost(cost: float | None, digits: int) -> str:
+    return "unknown" if cost is None else f"${cost:.{digits}f}"
+
+
+def add_caller_cost(total: float | None, cost: float | None) -> float | None:
+    return None if total is None or cost is None else total + cost
 
 
 async def _bridge_run(*args) -> BridgeRun:
@@ -291,17 +336,54 @@ async def _bridge(
 ) -> BridgeRun:
     run = BridgeRun()
     rec_a, rec_c, marks = run.rec_a, run.rec_c, run.marks
-    lines: list[tuple[float, str, str]] = []  # (t, role, text) → ConvResult.dialogue, sorted at the end
     notices: list[str] = []
     tools: list[str] = []
     tool_args: dict[str, str] = {}
-    usage = TokenUsage()
     caller_pcm = bytearray()  # caller output audio awaiting real-time forward to Leg A
     state = {"ended": False, "last_a_audio": 0.0}  # last_a_audio = when the assistant last spoke (caller keepalive)
     ended = asyncio.Event()
     caller_done = asyncio.Event()  # set on the caller's response.output_audio.done
     speaking = asyncio.Event()  # set on any Leg-A assistant audio (for the barge-in beat)
     lock_a, lock_b = asyncio.Lock(), asyncio.Lock()
+    children = []
+
+    def terminate(event: dict) -> None:
+        event = {**event, "at": time.monotonic(), "buffered_audio_bytes": len(caller_pcm)}
+        run.events.append(event)
+        if run.termination is None:
+            run.termination = event
+        state["ended"] = True
+        ended.set()
+
+    def child_finished(task: asyncio.Task) -> None:
+        name = task.get_name()
+        if task.cancelled():
+            run.events.append({"type": "task_cancelled", "task": name, "at": time.monotonic()})
+            return
+        error = task.exception()
+        if error is not None:
+            detail = f"{name}: {type(error).__name__}: {error}"
+            run.error = f"{run.error}; {detail}" if run.error else detail
+            terminate({"type": "task_failure", "task": name, "error": detail})
+        elif not state["ended"]:
+            socket = {"assistant_receiver": ws_a, "caller_receiver": ws_b}.get(name)
+            run.error = f"{name} closed without a terminal event"
+            terminate(
+                {
+                    "type": "task_closed",
+                    "task": name,
+                    "close_code": getattr(socket, "close_code", None),
+                    "close_reason": getattr(socket, "close_reason", None),
+                }
+            )
+        else:
+            run.events.append({"type": "task_complete", "task": name, "at": time.monotonic()})
+
+    def spawn(coroutine, name: str) -> asyncio.Task:
+        task = asyncio.create_task(coroutine, name=name)
+        children.append(task)
+        task.add_done_callback(child_finished)
+        return task
 
     url_a = f"{API_BASE_URL.replace('http', 'ws', 1)}/api/playground/web-call?assistant_id={assistant_id}"
     # Read the token at CONNECT time: a 15-min JWT snapshotted once at startup dies mid-sweep (401 «Срок действия
@@ -324,6 +406,7 @@ async def _bridge(
             t = time.monotonic()
             match m.get("type"):
                 case "audio":
+                    run.conv.audio_bytes += len(base64.b64decode(m["audio"]))
                     rec_a.append((t, "audio"))
                     speaking.set()
                     state["last_a_audio"] = t
@@ -332,8 +415,7 @@ async def _bridge(
                     rec_a.append((t, "user_on" if m.get("speaking") else "user_off"))
                 case "transcript":
                     rec_a.append((t, "transcript"))
-                    if m.get("speaker") == "assistant":
-                        lines.append((t, "assistant", m.get("text", "")))
+                    run.transcript_events.append({**m, "at": t})
                 case "tool_call":
                     rec_a.append((t, "tool_call"))
                     name = m.get("name", "")
@@ -350,13 +432,12 @@ async def _bridge(
                     rec_a.append((t, "call_ended"))
                     if m.get("reason") == "assistant_request":  # a model end_call surfaces here, not as tool_call
                         tools.append("end_call")
-                    state["ended"] = True
-                    ended.set()
+                    terminate({"type": "server_end", "reason": m.get("reason"), "frame": m})
                     return
                 case "error":
-                    run.error = m.get("message")
+                    run.error = m.get("message") or "assistant error frame"
                     rec_a.append((t, "error"))
-                    ended.set()
+                    terminate({"type": "server_error", "source": "assistant", "frame": m})
                     return
 
     async def recv_b() -> None:
@@ -372,19 +453,22 @@ async def _bridge(
                     rec_c.append((t, "caller_done"))
                     caller_done.set()
                 case "response.output_audio_transcript.done":
-                    lines.append((t, "caller", m.get("transcript", "")))
+                    run.transcript_events.append(
+                        {"type": "transcript", "at": t, "speaker": "caller", "text": m.get("transcript", "")}
+                    )
                 case "input_audio_buffer.speech_started":
                     rec_c.append((t, "caller_speech_on"))
                 case "input_audio_buffer.speech_stopped":
                     rec_c.append((t, "caller_speech_off"))
                 case "response.function_call_arguments.done":
                     if m.get("name") == "hang_up":
-                        state["ended"] = True
-                        ended.set()
+                        terminate({"type": "caller_hang_up", "call": m})
                 case "response.done":
-                    usage.update_from_openai((m.get("response") or {}).get("usage") or {}, cached_inclusive=True)
+                    raw_usage = (m.get("response") or {}).get("usage")
+                    run.caller_usage.append(raw_usage)
                 case "error":
-                    print(f"  [caller error: {(m.get('error') or {}).get('message', m)}]", file=sys.stderr)
+                    run.error = f"caller error: {(m.get('error') or {}).get('message') or 'caller error frame'}"
+                    run.events.append({"type": "server_error", "source": "caller", "frame": m, "at": time.monotonic()})
 
     async def caller_keepalive() -> None:
         # OpenAI server-VAD only fires speech_stopped when it SEES trailing silence; forwarding just the assistant's
@@ -513,19 +597,22 @@ async def _bridge(
                 audio_format=BROWSER_AUDIO_FORMAT,
             )
         )
-        ta, tb = asyncio.create_task(recv_a()), asyncio.create_task(recv_b())
-        tk = None
+        spawn(recv_a(), "assistant_receiver")
+        spawn(recv_b(), "caller_receiver")
         try:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(speaking.wait(), timeout=GREETING_TIMEOUT)  # un-bargeable greeting plays first
             await _wait_quiet(rec_a, 1.5, GREETING_TIMEOUT)
             await asyncio.sleep(1.0)  # VAD settle after the greeting
-            tk = asyncio.create_task(caller_keepalive())  # only now — so the caller doesn't reply into the greeting
+            spawn(caller_keepalive(), "caller_keepalive")
 
             if mode == "free":
-                drain = asyncio.create_task(drain_free())
-                with contextlib.suppress(TimeoutError):
+                drain = spawn(drain_free(), "caller_drain")
+                try:
                     await asyncio.wait_for(ended.wait(), timeout=FREE_WALL_CLOCK_S)
+                except TimeoutError:
+                    run.error = run.error or "caller wait timed out"
+                    terminate({"type": "timeout", "reason": "caller_wait"})
                 drain.cancel()
                 await asyncio.gather(drain, return_exceptions=True)
             else:
@@ -534,27 +621,43 @@ async def _bridge(
                         break
                     await run_beat(act, i)
 
-            with contextlib.suppress(Exception):
+            try:
                 await send_a({"type": "end"})
+                run.events.append({"type": "client_end_sent", "at": time.monotonic()})
+            except Exception as error:
+                run.events.append(
+                    {
+                        "type": "end_send_failure",
+                        "error": f"{type(error).__name__}: {error}",
+                        "at": time.monotonic(),
+                    }
+                )
             await asyncio.sleep(0.3)
         finally:
             # Never suppress(CancelledError) around an await here: it eats the OUTER cancel too, which is what made
             # this bridge uncancellable and let one stalled run hang the whole sweep past its wall-clock cap.
-            children = [t for t in (ta, tb, tk) if t]
             for task in children:
                 task.cancel()
             await asyncio.gather(*children, return_exceptions=True)
 
-    run.caller_usd = _caller_usd(usage)
+    run.caller_usd = 0.0 if run.caller_usage else None
+    for raw_usage in run.caller_usage:
+        run.caller_usd = add_caller_cost(run.caller_usd, _caller_usd(caller_usage(raw_usage)))
     run.overlap_s = score_emission_overlap(rec_a, rec_c)
-    dialogue = "\n".join(f"{role}: {text}" for _, role, text in sorted(lines) if text)
-    assistant_text = " ".join(text for _, role, text in lines if role == "assistant")
+    lines = [
+        event
+        for event in fold_transcript_events(run.transcript_events)
+        if event.get("speaker") in ("assistant", "caller")
+    ]
+    dialogue = "\n".join(f"{line['speaker']}: {line['text']}" for line in lines if line.get("text"))
+    assistant_text = " ".join(line["text"] for line in lines if line["speaker"] == "assistant")
     run.conv = ConvResult(
         dialogue=dialogue,
         assistant_text=assistant_text,
         tools=tools,
         tool_args=tool_args,
         notices=notices,
+        audio_bytes=run.conv.audio_bytes,
     )
     return run
 
@@ -598,6 +701,10 @@ class RunConfig:
 
 
 def _trace_dump(name: str, run: BridgeRun) -> None:
+    print(
+        f"  bridge events: {run.events}; transcripts: {run.transcript_events}; caller usage: {run.caller_usage}",
+        file=sys.stderr,
+    )
     all_events = run.rec_a + run.rec_c
     t0 = min((t for t, _ in all_events), default=0.0)
     a_audio = sorted(t - t0 for t, k in run.rec_a if k == "audio")
@@ -653,7 +760,7 @@ async def _run_turn_taking(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> 
                     [HANG_UP_TOOL],
                 )
             except Exception as e:
-                rows.append((scn.name, scn.stresses, "ERROR", str(e)[:54], 0.0))
+                rows.append((scn.name, scn.stresses, "ERROR", str(e)[:54], None))
                 worst = max(worst, 2)
                 continue
             if cfg.trace:
@@ -675,7 +782,7 @@ async def _run_turn_taking(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> 
     print(f"{'scenario':<18}{'metric':<26}{'verdict':<8}{'value':<14}caller $")
     print("-" * 92)
     for name, metric, verdict, value, usd in rows:
-        print(f"{name:<18}{metric:<26}{verdict:<8}{value!s:<14}{usd:.4f}")
+        print(f"{name:<18}{metric:<26}{verdict:<8}{value!s:<14}{format_caller_cost(usd, 4)}")
     print("=" * 92)
     print("Verdicts are DIRECTIONAL calibration anchors vs a gpt-realtime caller, not a gate. Read the raw numbers.")
     return worst
@@ -716,7 +823,7 @@ def _deterministic_ok(conv: ConvResult, expect: Expect) -> bool:
 
 async def _run_behavior(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int:
     scenarios = [s for s in BEHAVIOR_SCENARIOS if not cfg.only or s.name in cfg.only]
-    summary: list[tuple[str, int, int, float]] = []
+    summary: list[tuple[str, int, int, float | None]] = []
     for scn in scenarios:
         assistant_id = await _setup_assistant(base_url, auth, scn)
         passes, spend = 0, 0.0
@@ -732,15 +839,16 @@ async def _run_behavior(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int
                 )
             except Exception as e:  # one stalled bridge must cost ONE run, never the rest of the sweep
                 print(f"  run {r + 1}/{cfg.repeat}: ✗  {type(e).__name__}: {str(e)[:60]}")
+                spend = None
                 continue
-            spend += run.caller_usd
+            spend = add_caller_cost(spend, run.caller_usd)
             ok, reason = run.error is None and _deterministic_ok(run.conv, scn.expect), run.error or ""
             if ok and scn.expect.goal:
                 verdict = await _judge_goal(scn.expect.goal, run.conv.dialogue)
                 ok, reason = verdict.passed, verdict.reason
             passes += ok
             print(
-                f"  run {r + 1}/{cfg.repeat}: {'✓' if ok else '✗'}  tools={run.conv.tools or 'none'}  overlap={run.overlap_s}s  ${run.caller_usd:.4f}"
+                f"  run {r + 1}/{cfg.repeat}: {'✓' if ok else '✗'}  tools={run.conv.tools or 'none'}  overlap={run.overlap_s}s  {format_caller_cost(run.caller_usd, 4)}"
             )
             print("\n".join(f"    {ln}" for ln in run.conv.dialogue.split("\n")))
             if reason:
@@ -760,7 +868,7 @@ async def _run_action(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int:
     )
     assistant_id = await _setup_assistant(base_url, auth, scenario)
     scenarios = [(n, p, e) for n, p, e in ACTION_SCENARIOS if not cfg.only or n in cfg.only]
-    summary: list[tuple[str, int, int, float]] = []
+    summary: list[tuple[str, int, int, float | None]] = []
     for name, persona, expect in scenarios:
         passes, spend = 0, 0.0
         print(f"\n{'=' * 92}\nACTION: {name}   expect={sorted(expect) or 'NO action'}\n{'=' * 92}")
@@ -780,8 +888,9 @@ async def _run_action(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int:
                 )
             except Exception as e:  # one stalled bridge must cost ONE run, never the rest of the sweep
                 print(f"  run {r + 1}/{cfg.repeat}: ✗  {type(e).__name__}: {str(e)[:60]}")
+                spend = None
                 continue
-            spend += run.caller_usd
+            spend = add_caller_cost(spend, run.caller_usd)
             # run.error is set ONLY by a Leg-A error frame, so a dead stack / wall-clock timeout would otherwise
             # score the no-action scenarios 3/3 green on silence.
             if not run.conv.assistant_text.strip():
@@ -797,7 +906,7 @@ async def _run_action(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int:
                 ok, reason = verdict.passed, verdict.reason
             passes += ok
             print(
-                f"  run {r + 1}/{cfg.repeat}: fired={sorted(fired) or 'none'}  {'✓' if ok else '✗ MISMATCH'}  ${run.caller_usd:.4f}"
+                f"  run {r + 1}/{cfg.repeat}: fired={sorted(fired) or 'none'}  {'✓' if ok else '✗ MISMATCH'}  {format_caller_cost(run.caller_usd, 4)}"
             )
             print("\n".join(f"    {ln}" for ln in run.conv.dialogue.split("\n")))
             if reason:
@@ -806,14 +915,16 @@ async def _run_action(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int:
     return _print_suite_rates("ACTION", summary)
 
 
-def _print_suite_rates(title: str, summary: list[tuple[str, int, int, float]]) -> int:
+def _print_suite_rates(title: str, summary: list[tuple[str, int, int, float | None]]) -> int:
     print(f"\n{'=' * 92}\n{title} PASS-RATES (pass = correct outcome; caller-side $ per scenario)\n{'=' * 92}")
     total = 0.0
     for name, p, n, spend in summary:
         flag = "✓" if p == n else ("⚠ FLAKY" if p else "✗ BROKEN")
-        total += spend
-        print(f"  {name:<26} {p}/{n}  {flag:<9} ${spend:.3f}")
-    print(f"  {'—' * 40}\n  caller-side total: ${total:.3f}  (assistant Yandex leg metered by prod under PLAYGROUND)")
+        total = add_caller_cost(total, spend)
+        print(f"  {name:<26} {p}/{n}  {flag:<9} {format_caller_cost(spend, 3)}")
+    print(
+        f"  {'—' * 40}\n  caller-side total: {format_caller_cost(total, 3)}  (reported usage estimate, not a provider bill; assistant leg excluded)"
+    )
     worst = min((p / n for _, p, n, _ in summary), default=1.0)
     return 0 if worst >= 0.8 else 1
 
@@ -878,7 +989,7 @@ async def _smoke(eagerness: str) -> int:
         sys.exit("OPENAI_API_KEY is empty — set it and retry.")
     url, headers = OpenAIRealtimeProvider().connection_params(CALLER_MODEL)
     audio_bytes, transcript, err = 0, "", None
-    usage = TokenUsage()
+    usage = None
     done = asyncio.Event()
     print(f"• connecting to {url.split('?')[0]} …", file=sys.stderr)
     async with websockets.connect(url, additional_headers=headers, max_size=None) as ws:
@@ -916,7 +1027,7 @@ async def _smoke(eagerness: str) -> int:
         await ws.send(json.dumps({"type": "response.create"}))
 
         async def recv() -> None:
-            nonlocal audio_bytes, transcript, err
+            nonlocal audio_bytes, transcript, err, usage
             async for raw in ws:
                 m = json.loads(raw)
                 match m.get("type"):
@@ -925,7 +1036,7 @@ async def _smoke(eagerness: str) -> int:
                     case "response.output_audio_transcript.done":
                         transcript = m.get("transcript", "")
                     case "response.done":
-                        usage.update_from_openai((m.get("response") or {}).get("usage") or {}, cached_inclusive=True)
+                        usage = caller_usage((m.get("response") or {}).get("usage"))
                         done.set()
                         return
                     case "error":
@@ -945,10 +1056,9 @@ async def _smoke(eagerness: str) -> int:
         return 1
     secs = audio_bytes / (PCM_RATE * 2)
     print(f"✓ caller connected — said: {transcript!r}")
-    print(
-        f"  audio: {secs:.1f}s ({audio_bytes} B PCM24)   tokens: in_audio={usage.input_audio} out_audio={usage.output_audio}"
-    )
-    print(f"  caller cost: ${_caller_usd(usage):.4f}")
+    tokens = "unknown" if usage is None else f"in_audio={usage.input_audio} out_audio={usage.output_audio}"
+    print(f"  audio: {secs:.1f}s ({audio_bytes} B PCM24)   tokens: {tokens}")
+    print(f"  caller cost: {format_caller_cost(_caller_usd(usage), 4)}")
     return 0 if (transcript or audio_bytes) else 1
 
 

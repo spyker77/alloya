@@ -1,7 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-shared';
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
 	import { auth } from '$lib/stores/auth.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Spinner } from '$lib/components/ui/spinner';
@@ -11,9 +10,13 @@
 	import { Info } from '@lucide/svelte';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { getErrorMessage } from '$lib/utils';
+	import { authRoute, dashboardReturnTo, resumeDashboard } from '$lib/utils/auth-navigation';
+	import { onDestroy } from 'svelte';
 
 	let success = $state('');
 	let hasAttempted = $state(false);
+	let redirectTimer: ReturnType<typeof setTimeout> | undefined;
+	onDestroy(() => clearTimeout(redirectTimer));
 
 	const inviteCode = $derived(page.url.searchParams.get('invite'));
 
@@ -25,16 +28,16 @@
 			await auth.joinWorkspace(inviteCode);
 
 			success = m.settings_joinedworkspace();
-			setTimeout(() => {
-				goto('/dashboard');
+			redirectTimer = setTimeout(() => {
+				resumeDashboard(page.url);
 			}, 1500);
 		},
 		{ onError: (err) => getErrorMessage(err, m.errors_generic()) }
 	);
 
 	async function handleJoin() {
-		await joinWorkspace.run();
 		hasAttempted = true;
+		await joinWorkspace.run();
 	}
 
 	$effect(() => {
@@ -73,10 +76,10 @@
 <CardFooter class="flex flex-col gap-4">
 	{#if !isAuthenticated}
 		<div class="flex w-full gap-3">
-			<Button variant="outline" class="flex-1" href="/login?invite={inviteCode}">
+			<Button variant="outline" class="flex-1" href={authRoute('/login', page.url, { invite: inviteCode })}>
 				{m.auth_signin()}
 			</Button>
-			<Button class="flex-1" href="/register?invite={inviteCode}">
+			<Button class="flex-1" href={authRoute('/register', page.url, { invite: inviteCode })}>
 				{m.auth_signup()}
 			</Button>
 		</div>
@@ -88,7 +91,11 @@
 
 	<p class="text-muted-foreground text-center text-sm">
 		<a
-			href={auth.state.isAuthenticated ? (auth.state.hasWorkspace ? '/dashboard' : '/onboarding') : '/'}
+			href={auth.state.isAuthenticated
+				? auth.state.hasWorkspace
+					? dashboardReturnTo(page.url)
+					: authRoute('/onboarding', page.url, {})
+				: '/'}
 			class="text-primary font-medium transition-colors hover:brightness-125"
 		>
 			{m.settings_backtodashboard()}

@@ -47,6 +47,7 @@
 	import { EmailListInput } from '$lib/components/ui/email-list-input';
 	import { DEFAULT_VOICE, type VoiceType } from '$lib/constants';
 	import { toggleBuiltinTool } from './helpers';
+	import AssistantCapabilities from './AssistantCapabilities.svelte';
 	import { isValidE164 } from '$lib/utils';
 	import { Plus, FileText, ChevronDown, Plug, Server } from '@lucide/svelte';
 
@@ -71,7 +72,9 @@
 		selectedRoleKey = undefined,
 		disabled = false,
 		profileSlot = undefined,
-		hiredAtLabel = undefined
+		hiredAtLabel = undefined,
+		assistantId = null,
+		savedRevision = null
 	}: {
 		name: string;
 		description: string;
@@ -94,6 +97,8 @@
 		disabled?: boolean;
 		profileSlot?: Snippet;
 		hiredAtLabel?: string;
+		assistantId?: string | null;
+		savedRevision?: string | null;
 	} = $props();
 
 	let isLoadingKnowledge = $state(false);
@@ -558,6 +563,17 @@
 		{/if}
 	</CardContent>
 </Card>
+
+{#if assistantId}
+	<Card>
+		<CardHeader><CardTitle>{m.assistants_capabilities_inventory()}</CardTitle></CardHeader>
+		<CardContent>
+			{#key `${assistantId}:${savedRevision}`}
+				<AssistantCapabilities {assistantId} {disabled} />
+			{/key}
+		</CardContent>
+	</Card>
+{/if}
 
 <Card class={`transition-colors ${showAdvanced ? 'border-primary bg-primary/5 ring-primary/20 ring-2' : ''}`}>
 	<button

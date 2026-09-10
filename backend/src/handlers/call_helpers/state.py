@@ -94,6 +94,7 @@ class SpeechState:
 @dataclass(slots=True, kw_only=True)
 class ConversationState:
     messages: list[MessageInput] = field(default_factory=list)
+    response_start_offset_ms: int | None = None
     waiting_for_initial_greeting: bool = False
     finalized: bool = False
     monitoring: bool = False
@@ -119,7 +120,6 @@ class CallState(ConversationState):
     latest_media_timestamp: int = 0
     marks_pending: int = 0
     response_start_timestamp: int | None = None
-    response_start_offset_ms: int | None = None
     call_start_time: datetime | None = None
     call_end_time: datetime | None = None
     speech: SpeechState = field(default_factory=SpeechState)

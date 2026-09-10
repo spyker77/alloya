@@ -74,10 +74,23 @@ async def current_version_of(db: AsyncSession, slug: str) -> BillingPlan | None:
     ).scalar_one_or_none()
 
 
-async def payment_renews_this_subscription(db: AsyncSession, subscription: Subscription, plan_id: UUID | None) -> bool:
+async def renewal_plan_is_available(db: AsyncSession, subscription: Subscription, plan_id: UUID | None) -> bool:
     if plan_id is None:
         return False
     if subscription.plan_id == plan_id:
         return True
     scheduled = await load_scheduled_plan_change(db, subscription)
     return scheduled is not None and scheduled.plan.id == plan_id
+
+
+async def payment_renews_this_subscription(db: AsyncSession, subscription: Subscription, plan_id: UUID | None) -> bool:
+    if plan_id is None:
+        return False
+    if plan_id == subscription.plan_id:
+        return True
+    if subscription.pending_plan_id is None:
+        return False
+    intended_slug = select(BillingPlan.slug).where(BillingPlan.id == subscription.pending_plan_id).scalar_subquery()
+    return (
+        await db.execute(select(BillingPlan.id).where(BillingPlan.id == plan_id, BillingPlan.slug == intended_slug))
+    ).scalar_one_or_none() is not None

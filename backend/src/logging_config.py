@@ -24,7 +24,7 @@ SENSITIVE_QUERY_PARAMS = {
     "auth",
 }
 
-HTTP_CLIENT_LOGGERS = ("httpx", "httpx2", "httpx_sse")
+HTTP_CLIENT_LOGGERS = ("httpx", "httpx2", "httpx_sse", "botocore", "aiobotocore")
 
 
 def _redact_query(value: str) -> str:

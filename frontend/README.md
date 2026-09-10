@@ -117,6 +117,18 @@ Deploy the additive backend schema/conversion changes before the frontend: old b
 
 ## Live monitoring
 
+Call history keeps filters and pagination in the URL, and local sort in a SvelteKit snapshot. Same-tab list links record a typed list origin; the detail header returns through browser history only for that origin, preserving native scroll restoration. Direct-entry and modified-click links retain their ordinary href. Recording snapshots restore a paused position after readiness, scoped to the call; an explicit transcript `?t` takes precedence. Playback rejection and later media errors show an alert with retry, which fetches a fresh recording URL. WaveSurfer owns and stops the media on teardown. These UI states do not establish media delivery or override CSP.
+
+The calls layout loads assistant metadata and all-time statistics only for the list route. Query-only navigation reloads rows, not metadata; list re-entry, call mutations and retry refresh metadata separately. Workspace selection still performs a full document navigation. No API rows are stored in the route snapshot.
+
+A failed call load keeps its original error. Users with multiple workspace memberships can open the existing login workspace chooser with the same call destination; this neither probes other workspaces nor claims the call exists there.
+
 The dashboard's live view connects to the backend WebSocket at:
 
 - `WS /api/live/ws?token=<jwt>`
+
+Call detail and live monitoring amend the exact transcript `sequence`, retaining its original time and audio offset. Historical timeline entries identify an occurrence, so A → B → A remains three captured configurations. Handoffs split speech groups; whispers and typed action outcomes are separate rows, and raw internal tool results stay hidden. Action rows name their captured originating assistant, even when a later specialist is active. `read` means data was read, `accepted` is not a confirmed write, and other action statuses retain their distinct safe summaries.
+
+Whispers require owner/admin permissions and an availability response from the serving handler. The composer checks once on mount/reconnect, then uses owner availability events. A correlated `delivered` receipt confirms provider context injection, not that the instruction was followed; failed/unknown delivery retains the per-call draft and uncertain retries reuse their request UUID. Presets do not clear custom drafts. A completed call or human takeover does not imply availability.
+
+An existing assistant's form offers an on-demand action inventory from `GET /api/assistants/{assistant_id}/capabilities`. It reads saved configuration only, renders untrusted descriptions as text, and retains read/write/unknown classification and catalog issues. Saving invalidates the preview. Resource ceilings are not a model-quality guarantee; classified writes and unclassified attempts have separate limits. No workflow editor or local tool registry is involved.

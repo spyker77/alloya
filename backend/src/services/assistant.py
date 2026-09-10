@@ -30,7 +30,7 @@ from src.schemas.assistant import (
     validate_voice_amplua,
     validate_voice_serves_the_deployed_model,
 )
-from src.services.knowledge import KnowledgeService
+from src.services.knowledge import KnowledgeAttachmentTarget, KnowledgeService
 from src.taskiq.tasks.knowledge import attach_documents_to_assistant_task
 from src.utils.db_utils import paginate
 from src.utils.image import normalize_avatar
@@ -48,6 +48,15 @@ SUPPORTED_AVATAR_MIMES = {
     "image/jpeg": "jpg",
     "image/webp": "webp",
 }
+
+
+async def enqueue_document_attachments(assistant_id: UUID, document_ids: list[UUID]) -> None:
+    if not document_ids:
+        return
+    try:
+        await attach_documents_to_assistant_task.kiq(str(assistant_id), [str(doc_id) for doc_id in document_ids])
+    except Exception:
+        logger.exception(f"Failed to enqueue attach task for assistant {assistant_id}")
 
 
 def _rank_leaderboard_rows(rows) -> dict:
@@ -149,19 +158,12 @@ class AssistantService:
         assistant: Assistant,
         knowledge_document_ids: list[UUID],
         workspace_id: UUID,
-    ) -> None:
+    ) -> list[UUID]:
         prior_docs: list[KnowledgeDocument] = list(assistant.knowledge_documents)
         prior_ids = {d.id for d in prior_docs}
-        knowledge_service = KnowledgeService(self.db)
-
         if not knowledge_document_ids:
-            for doc in prior_docs:
-                try:
-                    await knowledge_service.unlink_document_from_assistant(assistant, doc)
-                except Exception as e:
-                    logger.warning(f"Failed to unlink doc {doc.id} from assistant {assistant.id}: {e}")
             assistant.knowledge_documents = []
-            return
+            return []
 
         result = await self.db.execute(
             select(KnowledgeDocument).where(
@@ -170,23 +172,12 @@ class AssistantService:
             )
         )
         valid_docs = list(result.scalars().all())
-        new_ids = {d.id for d in valid_docs}
         to_attach = [d for d in valid_docs if d.id not in prior_ids]
-        to_detach = [d for d in prior_docs if d.id not in new_ids]
-
-        for doc in to_detach:
-            try:
-                await knowledge_service.unlink_document_from_assistant(assistant, doc)
-            except Exception as e:
-                logger.warning(f"Failed to unlink doc {doc.id} from assistant {assistant.id}: {e}")
         assistant.knowledge_documents = valid_docs
 
         if to_attach:
             await self.db.flush()
-            try:
-                await attach_documents_to_assistant_task.kiq(str(assistant.id), [str(d.id) for d in to_attach])
-            except Exception:
-                logger.exception(f"Failed to enqueue attach task for assistant {assistant.id}")
+        return [doc.id for doc in to_attach]
 
     async def stage_assistant(self, data: AssistantCreate, workspace_id: UUID) -> Assistant:
         knowledge_document_ids = data.knowledge_document_ids
@@ -195,7 +186,7 @@ class AssistantService:
             if assistant_data.get(field_name) is not None:
                 assistant_data[field_name] = [str(cid) for cid in assistant_data[field_name]]
 
-        assistant = Assistant(workspace_id=workspace_id, **assistant_data)
+        assistant = Assistant(workspace_id=workspace_id, knowledge_documents=[], **assistant_data)
         self.db.add(assistant)
         await self.db.flush()
 
@@ -208,6 +199,7 @@ class AssistantService:
         assistant = await self.stage_assistant(data, workspace_id)
         assistant.specialty = await derive_specialty(assistant.system_prompt)
         await self.db.commit()
+        await enqueue_document_attachments(assistant.id, [doc.id for doc in assistant.knowledge_documents])
         return await self.get_assistant_by_id(assistant.id, workspace_id)
 
     async def update_assistant(self, assistant_id: UUID, data: AssistantUpdate, workspace_id: UUID) -> Assistant | None:
@@ -252,8 +244,22 @@ class AssistantService:
 
         has_changes = update_data or knowledge_docs_was_set
         if has_changes:
+            document_ids_to_attach = []
+            document_ids_to_remove = []
+            removal_targets = []
             if knowledge_docs_was_set:
-                await self._sync_knowledge_documents(assistant, knowledge_document_ids or [], workspace_id)
+                prior_documents = [(doc.id, doc.vector_store_file_id) for doc in assistant.knowledge_documents]
+                prior_store_id = assistant.vector_store_id
+                document_ids_to_attach = await self._sync_knowledge_documents(
+                    assistant, knowledge_document_ids or [], workspace_id
+                )
+                current_ids = {doc.id for doc in assistant.knowledge_documents}
+                document_ids_to_remove = [doc_id for doc_id, _ in prior_documents if doc_id not in current_ids]
+                removal_targets = [
+                    KnowledgeAttachmentTarget(assistant_id, doc_id, workspace_id, prior_store_id, file_id)
+                    for doc_id, file_id in prior_documents
+                    if doc_id not in current_ids and prior_store_id and file_id
+                ]
             if update_data:
                 await self.db.execute(
                     update(Assistant)
@@ -269,6 +275,14 @@ class AssistantService:
                 await self._rebuild_learning_prompt(assistant)
 
             await self.db.commit()
+            await enqueue_document_attachments(assistant_id, document_ids_to_attach)
+            if document_ids_to_remove:
+                await KnowledgeService(self.db).reconcile_removed_documents(
+                    assistant_id,
+                    workspace_id,
+                    document_ids_to_remove,
+                    removal_targets,
+                )
 
         logger.info(f"Updated assistant {assistant_id}")
         return await self.get_assistant_by_id(assistant_id, workspace_id)
@@ -279,9 +293,13 @@ class AssistantService:
             return False
 
         avatar_key = assistant.avatar_url
-        vector_store_id = assistant.vector_store_id
-
-        await self.db.execute(delete(Assistant).where(Assistant.id == assistant_id))
+        vector_store_id = (
+            await self.db.execute(
+                delete(Assistant)
+                .where(Assistant.id == assistant_id, Assistant.workspace_id == workspace_id)
+                .returning(Assistant.vector_store_id)
+            )
+        ).scalar_one_or_none()
         await self.db.commit()
 
         if avatar_key:
@@ -291,10 +309,7 @@ class AssistantService:
                 logger.exception(f"Failed to delete avatar object for assistant {assistant_id}: {avatar_key}")
 
         if vector_store_id:
-            try:
-                await KnowledgeService(self.db).backend.delete_store(vector_store_id)
-            except Exception:
-                logger.exception(f"Failed to delete Yandex Vector Store {vector_store_id} for assistant {assistant_id}")
+            await KnowledgeService(self.db).delete_retired_store(vector_store_id, workspace_id)
 
         logger.info(f"Deleted assistant {assistant_id}")
         return True
@@ -544,7 +559,7 @@ class AssistantService:
         result = await self.db.execute(select(clause))
         return bool(result.scalar())
 
-    async def clone_assistant(self, assistant_id: UUID, workspace_id: UUID) -> Assistant | None:
+    async def stage_clone_assistant(self, assistant_id: UUID, workspace_id: UUID) -> Assistant | None:
         source = await self.get_assistant_by_id(assistant_id, workspace_id)
         if not source:
             return None
@@ -563,14 +578,23 @@ class AssistantService:
             system_prompt=source.system_prompt,
             voice=source.voice,
             amplua=source.amplua,
-            enabled_builtin_tools=source.enabled_builtin_tools,
+            enabled_builtin_tools=list(source.enabled_builtin_tools),
+            enabled_integration_connection_ids=(
+                list(source.enabled_integration_connection_ids)
+                if source.enabled_integration_connection_ids is not None
+                else None
+            ),
+            enabled_mcp_connection_ids=(
+                list(source.enabled_mcp_connection_ids) if source.enabled_mcp_connection_ids is not None else None
+            ),
             first_message_mode=source.first_message_mode,
             first_message=source.first_message,
             recording_enabled=source.recording_enabled,
             recording_consent_message=source.recording_consent_message,
             role_type=source.role_type,
-            transcript_email_recipients=source.transcript_email_recipients,
+            transcript_email_recipients=list(source.transcript_email_recipients),
             forward_phone_number=source.forward_phone_number,
+            knowledge_documents=[],
         )
         self.db.add(clone)
         await self.db.flush()
@@ -578,8 +602,14 @@ class AssistantService:
         if source.knowledge_documents:
             await self._sync_knowledge_documents(clone, [d.id for d in source.knowledge_documents], workspace_id)
 
-        await self.db.commit()
+        return clone
 
+    async def clone_assistant(self, assistant_id: UUID, workspace_id: UUID) -> Assistant | None:
+        clone = await self.stage_clone_assistant(assistant_id, workspace_id)
+        if clone is None:
+            return None
+        await self.db.commit()
+        await enqueue_document_attachments(clone.id, [doc.id for doc in clone.knowledge_documents])
         return await self.get_assistant_by_id(clone.id, workspace_id)
 
     async def get_leaderboard(self, workspace_id: UUID, days: int) -> AssistantLeaderboardResponse:

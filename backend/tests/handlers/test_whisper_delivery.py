@@ -6,11 +6,13 @@ from uuid import uuid4
 import orjson
 from sqlalchemy import select
 
+from src.enums.live import WhisperDeliveryStatusEnum
 from src.enums.telephony import CallStatusEnum
 from src.handlers.call_helpers.control_plane import WHISPER_PREFIX
 from src.infrastructure.db import db_context
 from src.infrastructure.redis import REDIS_POOL_MAX_CONNECTIONS, redis_context
 from src.models.message import Message
+from src.schemas.live_events import LiveWhisperRequest
 from src.services.live import LiveConnectionManager, publish_whisper
 
 from ._factories import make_call_handler
@@ -72,7 +74,12 @@ async def test_whisper_reaches_only_the_addressed_call(live_manager, create_call
     await handler_a.register_whisper_listener()
     await handler_b.register_whisper_listener()
 
-    await publish_whisper(call_a.id, "Предложи скидку")
+    receipt = await publish_whisper(
+        call_a.id,
+        call_a.workspace_id,
+        LiveWhisperRequest(request_id=uuid4(), text="Предложи скидку"),
+    )
+    assert receipt.status is WhisperDeliveryStatusEnum.DELIVERED
 
     assert await until(lambda: bool(handler_a.state.messages))
     assert await until(lambda: _stored_count(call_a.id))
@@ -96,7 +103,12 @@ async def test_whisper_stops_when_the_call_ends(live_manager, create_call):
 
     assert str(call.id) not in live_manager.whisper_listeners
 
-    await publish_whisper(call.id, "Слишком поздно")
+    receipt = await publish_whisper(
+        call.id,
+        call.workspace_id,
+        LiveWhisperRequest(request_id=uuid4(), text="Слишком поздно"),
+    )
+    assert receipt.status is not WhisperDeliveryStatusEnum.DELIVERED
     await asyncio.sleep(0.3)
 
     assert await stored_messages(call.id) == []
@@ -113,7 +125,12 @@ async def test_whisper_stops_when_the_call_enters_monitor_mode(live_manager, cre
 
     assert str(call.id) not in live_manager.whisper_listeners
 
-    await publish_whisper(call.id, "Оператор уже говорит")
+    receipt = await publish_whisper(
+        call.id,
+        call.workspace_id,
+        LiveWhisperRequest(request_id=uuid4(), text="Оператор уже говорит"),
+    )
+    assert receipt.status is not WhisperDeliveryStatusEnum.DELIVERED
     await asyncio.sleep(0.3)
 
     assert await stored_messages(call.id) == []
@@ -125,7 +142,8 @@ async def test_whisper_delivery_resumes_after_valkey_drops_the_subscriber(live_m
     handler.live_manager = live_manager
     await handler.register_whisper_listener()
 
-    await publish_whisper(call.id, "До обрыва")
+    before = await publish_whisper(call.id, call.workspace_id, LiveWhisperRequest(request_id=uuid4(), text="До обрыва"))
+    assert before.status is WhisperDeliveryStatusEnum.DELIVERED
     assert await until(lambda: len(handler.state.messages) == 1)
 
     async with redis_context() as redis:
@@ -134,9 +152,11 @@ async def test_whisper_delivery_resumes_after_valkey_drops_the_subscriber(live_m
 
     assert await until(lambda: live_manager._sub_redis is None, timeout=5.0)
 
+    request = LiveWhisperRequest(request_id=uuid4(), text="После обрыва")
+
     async def whisper_lands() -> bool:
-        await publish_whisper(call.id, "После обрыва")
-        return await until(lambda: len(handler.state.messages) == 2, timeout=1.0)
+        receipt = await publish_whisper(call.id, call.workspace_id, request)
+        return receipt.status is WhisperDeliveryStatusEnum.DELIVERED
 
     resumed = False
     for _ in range(30):
@@ -144,7 +164,7 @@ async def test_whisper_delivery_resumes_after_valkey_drops_the_subscriber(live_m
             resumed = True
             break
     assert resumed
-
+    assert len(handler.state.messages) == 2
     assert await stored_messages(call.id) == ["До обрыва", "После обрыва"]
 
 
@@ -152,23 +172,39 @@ async def test_a_stuck_listener_does_not_deafen_the_other_calls(live_manager):
     live_manager.WHISPER_DELIVERY_TIMEOUT = 0.2
     stuck_entered = asyncio.Event()
     stuck_id, healthy_id = uuid4(), uuid4()
+    workspace_id = uuid4()
     healthy_received: list[str] = []
 
-    async def stuck(text: str) -> None:
+    async def stuck(text: str) -> WhisperDeliveryStatusEnum:
         stuck_entered.set()
         await asyncio.Event().wait()
 
-    async def healthy(text: str) -> None:
+    async def healthy(text: str) -> WhisperDeliveryStatusEnum:
         healthy_received.append(text)
+        return WhisperDeliveryStatusEnum.DELIVERED
 
-    await live_manager.add_whisper_listener(stuck_id, stuck)
-    await live_manager.add_whisper_listener(healthy_id, healthy)
+    await live_manager.add_whisper_listener(stuck_id, stuck, lambda: True, workspace_id)
+    await live_manager.add_whisper_listener(healthy_id, healthy, lambda: True, workspace_id)
 
-    await publish_whisper(stuck_id, "зависнет")
-    await asyncio.wait_for(stuck_entered.wait(), timeout=5.0)
-
-    await publish_whisper(healthy_id, "должно дойти")
-    assert await until(lambda: healthy_received == ["должно дойти"])
+    pending = asyncio.create_task(
+        publish_whisper(
+            stuck_id,
+            workspace_id,
+            LiveWhisperRequest(request_id=uuid4(), text="зависнет"),
+        ),
+    )
+    try:
+        await asyncio.wait_for(stuck_entered.wait(), timeout=5.0)
+        receipt = await publish_whisper(
+            healthy_id,
+            workspace_id,
+            LiveWhisperRequest(request_id=uuid4(), text="должно дойти"),
+        )
+        assert receipt.status is WhisperDeliveryStatusEnum.DELIVERED
+        assert healthy_received == ["должно дойти"]
+    finally:
+        stuck_receipt = await pending
+    assert stuck_receipt.status is WhisperDeliveryStatusEnum.TIMEOUT
 
 
 async def test_deregistering_twice_is_harmless(live_manager, create_call):
@@ -185,17 +221,19 @@ async def test_deregistering_twice_is_harmless(live_manager, create_call):
 
 async def test_whisper_listeners_do_not_consume_shared_pool_connections(live_manager):
     received: dict[str, list[str]] = {}
+    workspace_id = uuid4()
     call_ids = [uuid4() for _ in range(REDIS_POOL_MAX_CONNECTIONS + 10)]
 
     def sink_for(call_id):
-        async def sink(text: str) -> None:
+        async def sink(text: str) -> WhisperDeliveryStatusEnum:
             received.setdefault(str(call_id), []).append(text)
+            return WhisperDeliveryStatusEnum.DELIVERED
 
         return sink
 
     sinks = {call_id: sink_for(call_id) for call_id in call_ids}
     for call_id in call_ids:
-        await live_manager.add_whisper_listener(call_id, sinks[call_id])
+        await live_manager.add_whisper_listener(call_id, sinks[call_id], lambda: True, workspace_id)
 
     assert len(live_manager.whisper_listeners) == len(call_ids)
 
@@ -203,7 +241,12 @@ async def test_whisper_listeners_do_not_consume_shared_pool_connections(live_man
         assert await ping_through_shared_pool() is True
 
     for call_id in call_ids:
-        await publish_whisper(call_id, f"whisper-{call_id}")
+        receipt = await publish_whisper(
+            call_id,
+            workspace_id,
+            LiveWhisperRequest(request_id=uuid4(), text=f"whisper-{call_id}"),
+        )
+        assert receipt.status is WhisperDeliveryStatusEnum.DELIVERED
 
     assert await until(lambda: sum(len(v) for v in received.values()) == len(call_ids), timeout=30.0)
     assert all(received[str(call_id)] == [f"whisper-{call_id}"] for call_id in call_ids)

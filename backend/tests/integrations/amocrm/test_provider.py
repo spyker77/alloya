@@ -22,6 +22,7 @@ def _ok(payload) -> httpx2.Response:
 
 def _make_context() -> IntegrationContext:
     return IntegrationContext(
+        direction=None,
         workspace_id=uuid4(),
         connection_id=uuid4(),
         provider=IntegrationProviderEnum.AMOCRM,

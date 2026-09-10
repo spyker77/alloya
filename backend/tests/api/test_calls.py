@@ -8,11 +8,13 @@ from sqlalchemy.exc import DBAPIError
 
 from src.config import CONFIG
 from src.enums.telephony import CallDirectionEnum, CallSessionStatusEnum, CallStatusEnum
+from src.infrastructure.db import db_context
 from src.main import app
 from src.models.call import Call
 from src.models.call_session import CallSession
 from src.services import call as call_service
 from src.services.api_key import APIKeyService
+from src.services.call_state import claim_call_for_dialing
 from src.services.demo import (
     DEMO_CALLS_PER_NUMBER_PER_DAY,
     DemoAssistantInfo,
@@ -617,8 +619,9 @@ async def test_hangup_call_wrong_workspace(test_client, create_test_user, create
     assert response.status_code == 404
 
 
-async def test_cancel_call_success(test_client, auth_headers, create_call, db_session):
-    call = await create_call(status=CallStatusEnum.SCHEDULED)
+@pytest.mark.parametrize("initial_status", [CallStatusEnum.QUEUED, CallStatusEnum.SCHEDULED])
+async def test_cancel_call_success(test_client, auth_headers, create_call, db_session, initial_status):
+    call = await create_call(status=initial_status)
     await db_session.commit()
 
     response = await test_client.post(f"/calls/{call.id}/cancel", headers=auth_headers)
@@ -630,6 +633,34 @@ async def test_cancel_call_success(test_client, auth_headers, create_call, db_se
 
     await db_session.refresh(call)
     assert call.status == CallStatusEnum.CANCELLED
+
+
+async def test_cancel_call_losing_to_dial_claim_returns_conflict_without_false_cancellation(
+    test_client,
+    auth_headers,
+    create_call,
+    db_session,
+    fresh_session_db,
+    monkeypatch,
+):
+    call = await create_call(status=CallStatusEnum.QUEUED)
+    await db_session.commit()
+    original_cancel = call_service.CallService.cancel_call
+
+    async def claim_after_route_precheck(service, pending):
+        assert pending.status == CallStatusEnum.QUEUED
+        async with db_context() as claimant:
+            assert await claim_call_for_dialing(claimant, pending.id)
+        return await original_cancel(service, pending)
+
+    monkeypatch.setattr(call_service.CallService, "cancel_call", claim_after_route_precheck)
+    response = await test_client.post(f"/calls/{call.id}/cancel", headers=auth_headers)
+    assert response.status_code == 409
+    assert response.json()["error"]["message"] == "Статус звонка изменился. Обновите страницу"
+    async with db_context() as verification:
+        persisted = (await verification.execute(select(Call).where(Call.id == call.id))).scalar_one()
+        assert persisted.status == CallStatusEnum.PROCESSING
+        assert persisted.end_call_reason is None
 
 
 async def test_cancel_call_not_cancellable(test_client, auth_headers, create_call, db_session):

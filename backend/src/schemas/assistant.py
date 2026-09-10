@@ -11,6 +11,7 @@ from src.enums.assistant import (
     AgentRoleEnum,
     AssistantGuidelineStatusEnum,
     BuiltinToolEnum,
+    CapabilityIssueEnum,
     FirstMessageModeEnum,
     VoiceEnum,
     YandexAmpluaEnum,
@@ -25,6 +26,29 @@ class AssistantConfigurationError(ValueError):
     def __init__(self, detail: str) -> None:
         self.detail = detail
         super().__init__(detail)
+
+
+class ToolCapability(BaseModel):
+    name: str
+    description: str
+    writes_external: bool | None
+
+
+class CapabilityIssue(BaseModel):
+    source: str
+    reason: CapabilityIssueEnum
+
+
+class AssistantCapabilities(BaseModel):
+    tools: list[ToolCapability]
+    issues: list[CapabilityIssue]
+    catalog_bytes: int
+    max_catalog_bytes: int
+    max_tools: int
+    max_concurrent_calls: int
+    max_attempts_per_call: int
+    max_writes_per_call: int
+    max_unclassified_calls_per_call: int
 
 
 def validate_recording_consent(recording_enabled: bool, recording_consent_message: str | None) -> None:

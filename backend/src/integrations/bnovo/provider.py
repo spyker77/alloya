@@ -1,5 +1,4 @@
 import logging
-import re
 from datetime import date, timedelta
 from typing import Any
 
@@ -11,9 +10,10 @@ from src.integrations.base import (
     IntegrationBusinessError,
     IntegrationConfigError,
     IntegrationContext,
-    IntegrationError,
     IntegrationOutcome,
     ProviderSpec,
+    phone_identity_digits,
+    positive_vendor_id,
 )
 from src.integrations.bnovo.client import BOOKINGS_MAX_LIMIT, TARIFF_DENIED_MESSAGE, BnovoClient, meta_total
 from src.integrations.bnovo.tools import (
@@ -57,12 +57,10 @@ AUTH_METHOD = AuthMethod(
 
 
 def _parse_account_id(raw: Any) -> int:
-    if raw is None or raw == "":
-        raise IntegrationConfigError("Bnovo account_id is required")
-    try:
-        return int(str(raw).strip())
-    except (TypeError, ValueError) as e:
-        raise IntegrationConfigError("Bnovo account_id must be an integer") from e
+    account_id = positive_vendor_id(raw.strip() if isinstance(raw, str) else raw)
+    if account_id is None:
+        raise IntegrationConfigError("Bnovo account_id must be a positive integer")
+    return account_id
 
 
 async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
@@ -74,16 +72,8 @@ async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
     client = BnovoClient(account_id=account_id, api_password=api_password)
     await client._ensure_token()
 
-    tier = TIER_PROFESSIONAL
-    room_types: list[dict[str, Any]] = []
-    try:
-        envelope = await client.list_room_types(1, 0)
-    except IntegrationBusinessError:
-        tier = TIER_START
-    except IntegrationError as e:
-        logger.warning(f"bnovo_tier_probe_failed: account={account_id}: {e}")
-    else:
-        room_types = [rt for rt in (envelope.get("room_types") or []) if isinstance(rt, dict)]
+    envelope = await client.list_room_types(1, 0)
+    room_types = [rt for rt in (envelope.get("room_types") or []) if isinstance(rt, dict)]
 
     display_name = f"Bnovo #{account_id}"
     if room_types:
@@ -94,7 +84,7 @@ async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
     return ConnectResult(
         external_account_id=str(account_id),
         external_account_name=display_name,
-        config={"account_id": account_id, "tier": tier},
+        config={"account_id": account_id, "tier": TIER_PROFESSIONAL},
     )
 
 
@@ -108,7 +98,7 @@ def _build_client(context: IntegrationContext) -> BnovoClient:
 
 
 def _normalise_phone(phone: str) -> str:
-    return re.sub(r"\D+", "", phone or "")
+    return phone_identity_digits(phone or "")
 
 
 def _validate_iso_date(value: str) -> date:
@@ -200,8 +190,8 @@ async def _run_find_booking_by_phone(
     if not phone:
         raise IntegrationConfigError("phone is required")
     needle = _normalise_phone(phone)
-    if not needle:
-        raise IntegrationConfigError("phone must contain at least one digit")
+    if not 10 <= len(needle) <= 15:
+        raise IntegrationConfigError("phone must include the full country code and number")
 
     today = utcnow().date()
     date_from_raw = (args.get("date_from") or "").strip()
@@ -214,6 +204,7 @@ async def _run_find_booking_by_phone(
         raise IntegrationConfigError("date_to must be after date_from")
 
     scanned = 0
+    matches: dict[str, dict[str, Any]] = {}
     for page in range(BOOKINGS_MAX_PAGES):
         envelope = await client.list_bookings(
             date_from=date_from.isoformat(),
@@ -223,14 +214,26 @@ async def _run_find_booking_by_phone(
             offset=page * BOOKINGS_MAX_LIMIT,
         )
         bookings = envelope.get("bookings")
-        if not isinstance(bookings, list) or not bookings:
-            return IntegrationOutcome.read(f"Бронирований по номеру {phone} в этот период не нашлось.")
-        match = _match_booking(bookings, needle)
-        if match is not None:
-            return IntegrationOutcome.read(_describe_booking(match))
+        if not isinstance(bookings, list):
+            raise IntegrationConfigError("Bnovo returned no bookings collection")
+        for booking in bookings:
+            match = _match_booking([booking], needle)
+            if match is not None:
+                identity = str(match.get("id") or match.get("number") or "")
+                if not identity:
+                    raise IntegrationConfigError("Bnovo booking has no identity")
+                matches[identity] = match
+        if len(matches) > 1:
+            return IntegrationOutcome.read("Найдено несколько бронирований. Уточните даты проживания")
         scanned += len(bookings)
         total = meta_total(envelope)
-        if total is not None and scanned >= total:
+        if (
+            not bookings
+            or (total is not None and scanned >= total)
+            or (total is None and len(bookings) < BOOKINGS_MAX_LIMIT)
+        ):
+            if matches:
+                return IntegrationOutcome.read(_describe_booking(next(iter(matches.values()))))
             return IntegrationOutcome.read(f"Бронирований по номеру {phone} в этот период не нашлось.")
 
     logger.warning(f"bnovo_booking_scan_capped: pages={BOOKINGS_MAX_PAGES} scanned={scanned}")
@@ -246,7 +249,7 @@ def _match_booking(bookings: list[Any], needle: str) -> dict[str, Any] | None:
             continue
         customer = booking.get("customer") or {}
         candidate = _normalise_phone(str(customer.get("phone") or ""))
-        if candidate and candidate.endswith(needle[-10:]):
+        if 10 <= len(needle) <= 15 and candidate == needle:
             return booking
     return None
 
@@ -262,7 +265,14 @@ def _describe_booking(booking: dict[str, Any]) -> str:
     departure = str(dates.get("departure") or "?")[:10]
     number = booking.get("number") or booking.get("id")
     room_name = booking.get("room_name") or "(номер не назначен)"
-    return f"Найдено бронирование {number}: {name}, заезд {arrival} → выезд {departure}, номер {room_name}."
+    status = booking.get("status")
+    status_name = status.get("name") if isinstance(status, dict) else None
+    if dates.get("cancel_date"):
+        status_name = "отменено"
+    status_text = str(status_name or "статус не подтверждён")
+    return (
+        f"Найдено бронирование {number}: {name}, заезд {arrival} → выезд {departure}, номер {room_name}, {status_text}."
+    )
 
 
 TOOL_HANDLERS = {

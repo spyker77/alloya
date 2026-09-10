@@ -22,6 +22,8 @@ from openai import AsyncOpenAI
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 from redis.asyncio import Redis
+from redis.asyncio.lock import Lock
+from scripts.check_test_environment import UnsafeTestEnvironment, require_test_environment
 from sqlalchemy import Sequence, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -77,6 +79,7 @@ from src.infrastructure.redis import get_redis, redis_context
 from src.infrastructure.speechkit import get_ai_studio
 from src.infrastructure.storage import close_storage, init_storage, save_file
 from src.integrations import registry as integration_registry
+from src.integrations import token_cache
 from src.integrations.base import (
     AuthField,
     AuthMethod,
@@ -145,6 +148,13 @@ MONEY_TEST_AREAS = re.compile(
     r"|credit|unit_economics|trial|invoice|sbp_settlement|dual_bank_failover|large_payment_receipts|workspace))"
 )
 RETRY_DUE_SLACK = timedelta(minutes=1)
+
+
+def pytest_configure():
+    try:
+        require_test_environment()
+    except UnsafeTestEnvironment as error:
+        raise pytest.UsageError(str(error)) from error
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -373,10 +383,9 @@ class CommittedBillingWorld:
                 workspace_id=self.workspace_id,
                 currency=CurrencyEnum.RUB,
                 duration=duration,
-                started_at=utcnow(),
             )
             session.add(call)
-            await capture_call_billing(session, call, call.started_at)
+            await capture_call_billing(session, call)
             await session.commit()
             return call.id
 
@@ -859,8 +868,8 @@ async def create_call(db_session, test_user):
 @pytest.fixture
 async def create_billable_call(db_session, create_call):
     async def _create(duration: int) -> Call:
-        call = await create_call(status=CallStatusEnum.PROCESSING, started_at=utcnow(), duration=duration)
-        await capture_call_billing(db_session, call, call.started_at)
+        call = await create_call(status=CallStatusEnum.PROCESSING, duration=duration)
+        await capture_call_billing(db_session, call)
         await db_session.commit()
         return call
 
@@ -999,6 +1008,7 @@ def dtmf_handler(mock_call_handler):
 @pytest.fixture
 def tool_context(assistant_config_factory):
     return ToolContext(
+        caller_direction=None,
         assistant_config=assistant_config_factory(),
         assistant_id=uuid4(),
         session_id=str(uuid4()),
@@ -1706,6 +1716,67 @@ def fake_sip_trunks(monkeypatch):
     return manager
 
 
+class TokenCacheLock(Lock):
+    lua_release = None
+    lua_extend = None
+    lua_reacquire = None
+
+
+class TokenCacheRedis:
+    def __init__(self):
+        self.values = {}
+        self.lock_options = []
+
+    def _value(self, key):
+        entry = self.values.get(key)
+        if entry is None:
+            return None
+        value, deadline = entry
+        if deadline is not None and deadline <= asyncio.get_running_loop().time():
+            self.values.pop(key, None)
+            return None
+        return value
+
+    async def get(self, key):
+        return self._value(key)
+
+    async def set(self, key, value, ex=None, px=None, nx=False):
+        if nx and self._value(key) is not None:
+            return False
+        ttl = px / 1000 if px is not None else ex
+        self.values[key] = (value, asyncio.get_running_loop().time() + ttl if ttl is not None else None)
+        return True
+
+    async def delete(self, key):
+        self.values.pop(key, None)
+
+    def lock(self, name, **kwargs):
+        self.lock_options.append(kwargs)
+        return TokenCacheLock(self, name, **kwargs)
+
+    def register_script(self, script):
+        async def execute(keys, args, client):
+            assert script == Lock.LUA_RELEASE_SCRIPT
+            if client._value(keys[0]) != args[0]:
+                return 0
+            client.values.pop(keys[0], None)
+            return 1
+
+        return staticmethod(execute)
+
+
+@pytest.fixture
+def token_cache_backend(monkeypatch):
+    redis = TokenCacheRedis()
+
+    @asynccontextmanager
+    async def context():
+        yield redis
+
+    monkeypatch.setattr(token_cache, "redis_context", context)
+    return redis
+
+
 def _integration_fake_tool() -> ToolDefinition:
     return ToolDefinition(
         name="yclients_book_appointment",
@@ -1915,3 +1986,55 @@ async def _money_specification_holds(request, db_session):
     ]
 
     assert broken == []
+
+
+@pytest.fixture
+async def replay_boundaries(monkeypatch):
+    from types import SimpleNamespace  # noqa: PLC0415
+    from unittest.mock import Mock  # noqa: PLC0415
+
+    from tests.handlers import _replay  # noqa: PLC0415
+
+    from src.ai.agents.control_agent import ControlAction  # noqa: PLC0415
+    from src.ai.control import ControlOutcome  # noqa: PLC0415
+    from src.handlers.call_helpers import control_plane as control_plane_module  # noqa: PLC0415
+
+    handlers = []
+
+    def tracked(factory):
+        def make(**overrides):
+            handler = factory(**overrides)
+            handlers.append(handler)
+            return handler
+
+        return make
+
+    monkeypatch.setattr(_replay, "make_call_handler", tracked(_replay.make_call_handler))
+    monkeypatch.setattr(_replay, "make_web_handler", tracked(_replay.make_web_handler))
+    monkeypatch.setattr(
+        control_plane_module,
+        "decide_action",
+        AsyncMock(return_value=ControlOutcome(action=ControlAction.STAY, target=None, usage=None)),
+    )
+    db = SimpleNamespace(add=Mock(), execute=AsyncMock(), commit=AsyncMock())
+    context = MagicMock()
+    context.__aenter__ = AsyncMock(return_value=db)
+    context.__aexit__ = AsyncMock(return_value=False)
+    monkeypatch.setattr("src.handlers.call.db_context", Mock(return_value=context))
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.CostService.record_cost", AsyncMock())
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.CostService.record_chat_completion", AsyncMock())
+    yield
+    pending = set()
+    for handler in handlers:
+        handler.state.finalized = True
+        pending.update(value for value in vars(handler).values() if isinstance(value, asyncio.Future))
+        pending.update(handler._caller_side_tasks or ())
+    for task in pending:
+        if not task.done():
+            task.cancel()
+    results = await asyncio.gather(*pending, return_exceptions=True)
+    errors = [result for result in results if isinstance(result, Exception)]
+    for handler in handlers:
+        await handler.tool_runner.drain()
+    if errors:
+        raise ExceptionGroup("Replay background tasks failed", errors)

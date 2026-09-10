@@ -66,7 +66,10 @@ class Config(BaseSettings):
     KNOWLEDGE_BACKEND: KnowledgeBackendEnum = Field(default=KnowledgeBackendEnum.VECTOR_STORE)
     FAKE_KNOWLEDGE_DIR: str = Field(default="")
 
-    UNIONE_API_KEY: str = Field(default="")
+    POSTBOX_ACCESS_KEY: str = Field(default="")
+    POSTBOX_SECRET_KEY: str = Field(default="")
+    POSTBOX_ENDPOINT: str = Field(default="https://postbox.cloud.yandex.net")
+    POSTBOX_REGION: str = Field(default="ru-central1")
     EMAIL_ENABLED: bool = Field(default=True)
 
     METRICA_ENABLED: bool = Field(default=False)

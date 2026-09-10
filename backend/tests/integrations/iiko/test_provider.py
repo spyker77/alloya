@@ -18,12 +18,13 @@ def _make_context(config: dict | None = None) -> IntegrationContext:
     if config is None:
         config = {"organization_id": "org-1"}
     return IntegrationContext(
+        direction=None,
         workspace_id=uuid4(),
         connection_id=uuid4(),
         provider=IntegrationProviderEnum.IIKO,
         display_name="Cafe",
         config=config,
-        credentials={"api_login": "secret-login"},
+        credentials={"api_key": "secret-login", "app_id": "app-id", "client_secret": "app-secret"},
     )
 
 
@@ -54,13 +55,23 @@ async def test_validator_returns_connect_result(patch_integration_client):
             return _token_response()
         if request.url.path.endswith("/organizations"):
             return _organizations_response()
+        if request.url.path.endswith("/terminal_groups"):
+            return httpx2.Response(200, json={"terminalGroups": [{"items": [{"id": "tg-1"}]}]})
+        if request.url.path.endswith("/reserve/available_restaurant_sections"):
+            return httpx2.Response(200, json={"restaurantSections": [{"id": "sec-1"}]})
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
             probes.append(orjson.loads(request.read()))
-            return httpx2.Response(200, json={})
+            return _error_response(404)
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
-    result = await iiko_provider.validate_credentials({"api_login": "secret-login"})
+    result = await iiko_provider.validate_credentials(
+        {
+            "api_key": "secret-login",
+            "app_id": "app-id",
+            "client_secret": "app-secret",
+        }
+    )
     assert result.external_account_id == "org-1"
     assert result.external_account_name == "Cafe Pushkin"
     assert result.config["organization_id"] == "org-1"
@@ -75,20 +86,30 @@ async def test_validator_probes_the_guests_info_group(patch_integration_client):
             return _token_response()
         if request.url.path.endswith("/organizations"):
             return _organizations_response()
+        if request.url.path.endswith("/terminal_groups"):
+            return httpx2.Response(200, json={"terminalGroups": [{"items": [{"id": "tg-1"}]}]})
+        if request.url.path.endswith("/reserve/available_restaurant_sections"):
+            return httpx2.Response(200, json={"restaurantSections": [{"id": "sec-1"}]})
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
             probes.append(orjson.loads(request.read()))
-            return httpx2.Response(200, json={})
+            return _error_response(404)
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
-    await iiko_provider.validate_credentials({"api_login": "secret-login"})
+    await iiko_provider.validate_credentials(
+        {
+            "api_key": "secret-login",
+            "app_id": "app-id",
+            "client_secret": "app-secret",
+        }
+    )
 
     assert len(probes) == 1
     assert probes[0]["organizationId"] == "org-1"
     assert probes[0]["type"] == "phone"
 
 
-async def test_validator_treats_a_rejected_probe_as_group_present(patch_integration_client):
+async def test_validator_does_not_treat_an_invalid_probe_as_verified_access(patch_integration_client):
     probes: list[dict] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -96,14 +117,24 @@ async def test_validator_treats_a_rejected_probe_as_group_present(patch_integrat
             return _token_response()
         if request.url.path.endswith("/organizations"):
             return _organizations_response()
+        if request.url.path.endswith("/terminal_groups"):
+            return httpx2.Response(200, json={"terminalGroups": [{"items": [{"id": "tg-1"}]}]})
+        if request.url.path.endswith("/reserve/available_restaurant_sections"):
+            return httpx2.Response(200, json={"restaurantSections": [{"id": "sec-1"}]})
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
             probes.append(orjson.loads(request.read()))
             return _error_response(400)
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
-    result = await iiko_provider.validate_credentials({"api_login": "secret-login"})
-    assert result.external_account_id == "org-1"
+    with pytest.raises(IntegrationConfigError):
+        await iiko_provider.validate_credentials(
+            {
+                "api_key": "secret-login",
+                "app_id": "app-id",
+                "client_secret": "app-secret",
+            }
+        )
     assert len(probes) == 1
 
 
@@ -113,13 +144,23 @@ async def test_validator_fails_when_the_guests_info_group_is_missing(patch_integ
             return _token_response()
         if request.url.path.endswith("/organizations"):
             return _organizations_response()
+        if request.url.path.endswith("/terminal_groups"):
+            return httpx2.Response(200, json={"terminalGroups": [{"items": [{"id": "tg-1"}]}]})
+        if request.url.path.endswith("/reserve/available_restaurant_sections"):
+            return httpx2.Response(200, json={"restaurantSections": [{"id": "sec-1"}]})
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
             return _error_response(401)
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
     with pytest.raises(IntegrationAuthError) as exc_info:
-        await iiko_provider.validate_credentials({"api_login": "secret-login"})
+        await iiko_provider.validate_credentials(
+            {
+                "api_key": "secret-login",
+                "app_id": "app-id",
+                "client_secret": "app-secret",
+            }
+        )
     assert "Guests: info" in str(exc_info.value)
 
 
@@ -133,13 +174,19 @@ async def test_validator_raises_when_no_organizations(patch_integration_client):
 
     patch_integration_client(IikoCloudClient, handler)
     with pytest.raises(IntegrationAuthError):
-        await iiko_provider.validate_credentials({"api_login": "secret-login"})
+        await iiko_provider.validate_credentials(
+            {
+                "api_key": "secret-login",
+                "app_id": "app-id",
+                "client_secret": "app-secret",
+            }
+        )
 
 
 async def test_validator_rejects_blank_login(patch_integration_client):
     patch_integration_client(IikoCloudClient, lambda r: _token_response())
     with pytest.raises(IntegrationConfigError):
-        await iiko_provider.validate_credentials({"api_login": ""})
+        await iiko_provider.validate_credentials({"api_key": "", "app_id": "app-id", "client_secret": "app-secret"})
 
 
 async def test_executor_find_customer_returns_full_name(patch_integration_client):
@@ -161,7 +208,7 @@ async def test_executor_find_customer_handles_no_match(patch_integration_client)
     def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/access_token"):
             return _token_response()
-        return httpx2.Response(200, json={})
+        return _error_response(404)
 
     patch_integration_client(IikoCloudClient, handler)
     output = await iiko_provider.execute_tool(_make_context(), "iiko_find_customer", {"phone": "+79991234567"})
@@ -218,7 +265,7 @@ async def test_executor_find_customer_falls_back_through_variants(patch_integrat
             bodies.append(body)
             if body.get("phone") == "79991234567":
                 return httpx2.Response(200, json={"id": "c-1", "name": "Анна"})
-            return httpx2.Response(200, json={})
+            return _error_response(404)
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
@@ -271,7 +318,7 @@ async def test_executor_create_guest_returns_id(patch_integration_client):
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
-            return httpx2.Response(200, json={})
+            return _error_response(404)
         if request.url.path.endswith(CREATE_OR_UPDATE_PATH):
             captured["body"] = orjson.loads(request.read())
             return httpx2.Response(200, json={"id": "guest-7"})
@@ -296,7 +343,7 @@ async def test_executor_create_guest_opts_a_new_guest_out_of_marketing(patch_int
         if request.url.path.endswith("/access_token"):
             return _token_response()
         if request.url.path.endswith(CUSTOMER_INFO_PATH):
-            return httpx2.Response(200, json={})
+            return _error_response(404)
         if request.url.path.endswith(CREATE_OR_UPDATE_PATH):
             captured["body"] = orjson.loads(request.read())
             return httpx2.Response(200, json={"id": "guest-7"})
@@ -401,7 +448,7 @@ async def test_executor_create_guest_fills_in_a_missing_name(patch_integration_c
     assert "consentStatus" not in captured["body"]
 
 
-async def test_executor_create_guest_survives_a_rejected_lookup(patch_integration_client):
+async def test_executor_create_guest_refuses_when_existing_data_cannot_be_checked(patch_integration_client):
     lookups: list[dict] = []
     captured: dict = {}
 
@@ -417,16 +464,15 @@ async def test_executor_create_guest_survives_a_rejected_lookup(patch_integratio
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
-    output = await iiko_provider.execute_tool(
-        _make_context(),
-        "iiko_create_guest",
-        {"first_name": "Аня", "phone": "+79991234567"},
-    )
+    with pytest.raises(IntegrationConfigError):
+        await iiko_provider.execute_tool(
+            _make_context(),
+            "iiko_create_guest",
+            {"first_name": "Аня", "phone": "+79991234567"},
+        )
 
-    assert output.external_ref == "guest-9"
     assert _phones_sent(lookups) == ["+79991234567", "79991234567", "89991234567"]
-    assert captured["body"]["name"] == "Аня"
-    assert captured["body"]["consentStatus"] == 0
+    assert captured == {}
 
 
 @pytest.mark.parametrize(
@@ -463,7 +509,6 @@ async def test_spec_self_registers():
         "iiko_find_customer",
         "iiko_create_guest",
         "iiko_find_free_tables",
-        "iiko_book_table",
     }
 
 
@@ -493,7 +538,19 @@ async def test_find_free_tables_subtracts_existing_reserves(patch_integration_cl
             return _token_response()
         if request.url.path.endswith("/reserve/restaurant_sections_workload"):
             seen["body"] = orjson.loads(request.read())
-            return httpx2.Response(200, json={"reserves": [{"id": "r1", "tableIds": ["t-4"]}]})
+            return httpx2.Response(
+                200,
+                json={
+                    "reserves": [
+                        {
+                            "id": "r1",
+                            "tableIds": ["t-4"],
+                            "estimatedStartTime": "2026-05-01 18:30:00.000",
+                            "durationInMinutes": 120,
+                        }
+                    ]
+                },
+            )
         return _error_response(400)
 
     patch_integration_client(IikoCloudClient, handler)
@@ -503,82 +560,12 @@ async def test_find_free_tables_subtracts_existing_reserves(patch_integration_cl
 
     assert seen["body"]["restaurantSectionIds"] == ["sec-1"]
     # "yyyy-MM-dd HH:mm:ss.fff" local to the terminal — not ISO, not UTC.
-    assert seen["body"]["dateFrom"] == "2026-05-01 19:00:00.000"
+    assert seen["body"]["dateFrom"] < "2026-05-01 18:30:00.000"
     assert "t-4" not in output.text  # already reserved
     assert "t-6" in output.text  # free and big enough
     assert "t-2" not in output.text  # too small for four
     assert "t-old" not in output.text  # deleted
     assert output.wrote is False
-
-
-async def test_booking_sends_the_documented_required_set(patch_integration_client):
-    seen: dict = {}
-
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        if request.url.path.endswith("/access_token"):
-            return _token_response()
-        if request.url.path.endswith("/reserve/create"):
-            seen["body"] = orjson.loads(request.read())
-            return httpx2.Response(200, json={"reserveInfo": {"id": "res-9", "creationStatus": "Success"}})
-        return _error_response(400)
-
-    patch_integration_client(IikoCloudClient, handler)
-    output = await iiko_provider.execute_tool(
-        _make_context(RESERVE_CONTEXT),
-        "iiko_book_table",
-        {
-            "table_id": "t-4",
-            "datetime": "2026-05-01T19:00:00",
-            "guests": 4,
-            "name": "Дмитрий",
-            "phone": "+79991234567",
-        },
-    )
-
-    body = seen["body"]
-    # Every field the vendor marks required — the class of defect that silently broke three providers.
-    for field in ("organizationId", "customer", "phone", "durationInMinutes", "shouldRemind", "tableIds"):
-        assert field in body
-    assert body["estimatedStartTime"] == "2026-05-01 19:00:00.000"
-    assert body["tableIds"] == ["t-4"]
-    assert body["phone"].startswith("+")  # "Must begin with symbol \"+\""
-    assert body["id"]  # client-generated key, documented "Must be unique"
-    assert output.wrote is True
-    assert output.external_ref == "res-9"
-
-
-async def test_a_rejected_booking_is_not_reported_as_confirmed(patch_integration_client):
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        if request.url.path.endswith("/access_token"):
-            return _token_response()
-        if request.url.path.endswith("/reserve/create"):
-            return httpx2.Response(
-                200,
-                json={
-                    "reserveInfo": {
-                        "id": "res-9",
-                        "creationStatus": "Error",
-                        "errorInfo": {"description": "Стол уже занят"},
-                    }
-                },
-            )
-        return _error_response(400)
-
-    patch_integration_client(IikoCloudClient, handler)
-    output = await iiko_provider.execute_tool(
-        _make_context(RESERVE_CONTEXT),
-        "iiko_book_table",
-        {
-            "table_id": "t-4",
-            "datetime": "2026-05-01T19:00:00",
-            "guests": 4,
-            "name": "Дмитрий",
-            "phone": "+79991234567",
-        },
-    )
-
-    assert output.wrote is False
-    assert "Стол уже занят" in output.text
 
 
 async def test_a_connection_without_reserve_setup_says_so(patch_integration_client):
@@ -591,26 +578,10 @@ async def test_a_connection_without_reserve_setup_says_so(patch_integration_clie
         )
 
 
-async def test_an_unconfirmed_reserve_is_not_announced_as_booked(patch_integration_client):
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        if request.url.path.endswith("/access_token"):
-            return _token_response()
-        if request.url.path.endswith("/reserve/create"):
-            return httpx2.Response(200, json={"reserveInfo": {"id": "res-10", "creationStatus": "InProgress"}})
-        return _error_response(400)
-
-    patch_integration_client(IikoCloudClient, handler)
-    output = await iiko_provider.execute_tool(
-        _make_context(RESERVE_CONTEXT),
-        "iiko_book_table",
-        {
-            "table_id": "t-4",
-            "datetime": "2026-05-01T19:00:00",
-            "guests": 4,
-            "name": "Дмитрий",
-            "phone": "+79991234567",
-        },
-    )
-
-    assert "забронирован" not in output.text
-    assert output.wrote is True
+async def test_booking_is_withheld_until_the_vendor_customer_contract_is_verified(patch_integration_client):
+    requests = []
+    patch_integration_client(IikoCloudClient, lambda request: requests.append(request))
+    assert "iiko_book_table" not in {tool.name for tool in iiko_provider.SPEC.tools}
+    with pytest.raises(IntegrationConfigError):
+        await iiko_provider.execute_tool(_make_context(RESERVE_CONTEXT), "iiko_book_table", {})
+    assert requests == []

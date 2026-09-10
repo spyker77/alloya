@@ -6,13 +6,15 @@ import {
 	joinWorkspace as apiJoinWorkspace,
 	login as apiLogin,
 	logout as apiLogout,
-	register as apiRegister
+	register as apiRegister,
+	switchWorkspace as apiSwitchWorkspace
 } from '$lib/api/generated';
 import type { UserResponse } from '$lib/api/generated';
 import { clearAttribution, getRegistrationAttribution } from '$lib/utils/attribution';
 import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
 
-export type AuthStatus = 'loading' | 'authenticated' | 'onboarding' | 'anonymous' | 'expired' | 'unreachable';
+export type AuthStatus =
+	'loading' | 'authenticated' | 'onboarding' | 'anonymous' | 'signed_out' | 'expired' | 'unreachable';
 
 interface AuthState {
 	user: UserResponse | null;
@@ -158,12 +160,18 @@ async function createWorkspace(name: string) {
 	setAuthenticated(response.user, response.active_workspace_id);
 }
 
+async function switchWorkspace(workspaceId: string) {
+	const response = await apiSwitchWorkspace({ body: { workspace_id: workspaceId }, throwOnError: true });
+	setToken(response.access_token);
+	setAuthenticated(response.user, response.active_workspace_id);
+}
+
 async function logout() {
 	try {
 		await apiLogout({ throwOnError: true });
 	} catch {}
 	setToken(null);
-	clearUser('anonymous');
+	clearUser('signed_out');
 }
 
 function setUser(user: UserResponse) {
@@ -191,6 +199,7 @@ export const auth = {
 	register,
 	joinWorkspace,
 	createWorkspace,
+	switchWorkspace,
 	logout,
 	setUser,
 	refreshUser

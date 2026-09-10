@@ -2,6 +2,7 @@ import logging
 from typing import Any
 
 import httpx2
+import orjson
 
 from src.integrations.base import (
     VENDOR_TIMEOUT_SECONDS,
@@ -13,7 +14,7 @@ from src.integrations.base import (
     IntegrationTransientError,
     parse_retry_after,
 )
-from src.integrations.token_cache import cache_token, get_cached_token, invalidate_cached_token
+from src.integrations.token_cache import get_or_fetch_token, invalidate_cached_token
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,7 @@ class BnovoClient:
     ) -> None:
         if not account_id:
             raise IntegrationConfigError("Bnovo account id is required")
+        api_password = api_password.strip()
         if not api_password:
             raise IntegrationConfigError("Bnovo api password is required")
         self._account_id = int(account_id)
@@ -70,15 +72,21 @@ class BnovoClient:
 
     @property
     def _cache_credential(self) -> str:
-        return f"{self._account_id}:{self._api_password}"
+        return orjson.dumps([self._base_url, self._account_id, self._api_password]).decode()
 
     async def _ensure_token(self) -> str:
         if self._access_token:
             return self._access_token
-        cached = await get_cached_token(TOKEN_CACHE_PROVIDER, self._cache_credential)
-        if cached:
-            self._access_token = cached
-            return cached
+        self._access_token = await get_or_fetch_token(
+            TOKEN_CACHE_PROVIDER,
+            self._cache_credential,
+            TOKEN_CACHE_TTL_SECONDS,
+            self._fetch_token,
+            self._timeout,
+        )
+        return self._access_token
+
+    async def _fetch_token(self) -> str:
         async with httpx2.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
             try:
                 response = await http.post(
@@ -108,9 +116,7 @@ class BnovoClient:
         token = data.get("access_token") if isinstance(data, dict) else None
         if not token:
             raise IntegrationAuthError(f"Bnovo /auth response missing access_token: {payload!r}")
-        self._access_token = str(token)
-        await cache_token(TOKEN_CACHE_PROVIDER, self._cache_credential, self._access_token, TOKEN_CACHE_TTL_SECONDS)
-        return self._access_token
+        return str(token)
 
     async def _drop_token_caches(self) -> None:
         self._access_token = None
@@ -175,12 +181,13 @@ class BnovoClient:
         body_text = response.text[:500]
 
         if 200 <= status < 300:
-            if status == 204 or not response.content:
-                return None
             try:
-                return response.json()
+                payload = response.json()
             except ValueError as e:
                 raise IntegrationTransientError(f"Bnovo returned non-JSON body: {e}") from e
+            if not isinstance(payload, dict) or not isinstance(payload.get("data"), dict):
+                raise IntegrationTransientError("Bnovo returned an invalid response envelope")
+            return payload
 
         if status == 401:
             raise IntegrationAuthError(f"Bnovo rejected credentials ({status}): {body_text}")

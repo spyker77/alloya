@@ -12,10 +12,11 @@ from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt, fenc
 from src.config import CONFIG
 from src.enums.assistant import YandexVoiceEnum, default_amplua_for_voice
 from src.enums.integration import IntegrationProviderEnum
-from src.handlers.call_helpers.provider import blocked_action_command, trigger_response
+from src.handlers.call_helpers.provider import tool_outcome_command, trigger_response
 from src.handlers.call_helpers.session import build_yandex_session_update
 from src.handlers.call_helpers.test_mode import DESTRUCTIVE_REFUSED_MESSAGE
 from src.integrations import registry
+from src.integrations.base import IntegrationOutcome
 from src.utils.time_utils import utcnow
 
 from .eval_voice import _synth, _to_pcm24
@@ -238,7 +239,11 @@ async def run_chain(scenario: Scenario, constrain_blocked_turn: bool) -> Chain:
                 else:
                     result = _fake_result(scenario, name)
                 await ws.send(orjson.dumps(_tool_output(call.get("call_id") or "", result)).decode())
-            command = blocked_action_command() if (blocked and constrain_blocked_turn) else trigger_response()
+            command = (
+                tool_outcome_command(IntegrationOutcome.blocked(DESTRUCTIVE_REFUSED_MESSAGE))
+                if blocked and constrain_blocked_turn
+                else trigger_response()
+            )
             await ws.send(orjson.dumps(command).decode())
     return chain
 

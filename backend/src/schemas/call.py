@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from src.enums.assistant import AgentRoleEnum, FirstMessageModeEnum, VoiceEnum, YandexAmpluaEnum
 from src.enums.common import CurrencyEnum
+from src.enums.integration import IntegrationOutcomeStatusEnum
 from src.enums.telephony import (
     CallDirectionEnum,
     CallOutcomeEnum,
@@ -63,10 +64,24 @@ class CallMessage(BaseModel):
     time: str
 
 
+class ActionOutcome(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    assistant_id: UUID | None
+    assistant_name: str = Field(min_length=1, max_length=255)
+    tool_name: str = Field(min_length=1, max_length=128)
+    outcome: IntegrationOutcomeStatusEnum
+    summary: str = Field(min_length=1, max_length=500)
+
+
 class LiveCallMessage(BaseModel):
     speaker: SpeakerEnum
     kind: MessageKindEnum = MessageKindEnum.SPEECH
     message: str
+    sequence: int = Field(ge=0)
+    created_at: datetime
+    audio_offset_ms: int | None = None
+    action_outcome: ActionOutcome | None = None
 
 
 class LiveCallData(BaseModel):
@@ -94,7 +109,9 @@ class MessageResponse(BaseModel):
     content: str
     sequence: int
     created_at: datetime
+    updated_at: datetime
     audio_offset_ms: int | None
+    action_outcome: ActionOutcome | None = None
 
 
 class CallStatusResponse(BaseModel):

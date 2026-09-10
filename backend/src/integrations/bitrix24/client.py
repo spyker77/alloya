@@ -9,8 +9,10 @@ from src.integrations.base import (
     IntegrationAuthError,
     IntegrationConfigError,
     IntegrationNotFoundError,
+    IntegrationOutcomeUnknownError,
     IntegrationRateLimitError,
     IntegrationTransientError,
+    require_write_receipt_id,
 )
 from src.utils.ssrf import SafeResolvingTransport, UnsafeUrlError
 
@@ -23,6 +25,7 @@ WEBHOOK_PATH_RE = re.compile(r"/rest/(?P<user_id>\d+)/(?P<code>[A-Za-z0-9]+)/?$"
 AUTH_ERROR_CODES = frozenset({"INVALID_CREDENTIALS", "WRONG_AUTH_TYPE", "EXPIRED_TOKEN", "OAUTH"})
 RATE_LIMIT_ERROR_CODES = frozenset({"QUERY_LIMIT_EXCEEDED", "OPERATION_TIME_LIMIT"})
 NOT_FOUND_ERROR_CODES = frozenset({"NOT_FOUND", "ERROR_NOT_FOUND"})
+WRITE_METHODS = frozenset({"crm.lead.add", "crm.activity.add"})
 
 
 class Bitrix24WebhookCredentials:
@@ -117,7 +120,11 @@ class Bitrix24Client:
             self._raise_for_error(method, error_code, description, status)
 
         if 200 <= status < 300:
-            return payload.get("result") if isinstance(payload, dict) else payload
+            if not isinstance(payload, dict) or "result" not in payload:
+                if method in WRITE_METHODS:
+                    raise IntegrationOutcomeUnknownError("Bitrix24 write returned an invalid response envelope")
+                raise IntegrationTransientError("Bitrix24 returned an invalid response envelope")
+            return payload["result"]
 
         if status in (401, 403):
             raise IntegrationAuthError(f"Bitrix24 rejected the webhook ({status}): {body_text}")
@@ -150,36 +157,42 @@ class Bitrix24Client:
             raise IntegrationConfigError("Bitrix24 user.current returned unexpected payload")
         return data
 
+    async def get_lead_fields(self) -> dict[str, Any]:
+        data = await self.call("crm.lead.fields")
+        if not isinstance(data, dict) or not data:
+            raise IntegrationConfigError("Bitrix24 CRM fields are unavailable")
+        return data
+
     async def add_lead(self, fields: dict[str, Any]) -> int:
         result = await self.call("crm.lead.add", {"fields": fields})
-        if isinstance(result, int):
-            return result
-        if isinstance(result, str) and result.isdigit():
-            return int(result)
-        raise IntegrationConfigError(f"Bitrix24 crm.lead.add returned unexpected result: {result!r}")
+        return require_write_receipt_id(result, "Bitrix24 crm.lead.add")
 
     async def find_contact_by_phone(self, phone: str) -> dict[str, Any] | None:
         result = await self.call(
             "crm.duplicate.findbycomm",
             {"type": "PHONE", "values": [phone], "entity_type": "CONTACT"},
         )
+        if result == []:
+            return None
+        if not isinstance(result, dict):
+            raise IntegrationTransientError("Bitrix24 returned an invalid duplicate lookup")
         contact_ids = result.get("CONTACT") if isinstance(result, dict) else None
         if not contact_ids:
             return None
         contact_id = contact_ids[0]
         contact = await self.call("crm.contact.get", {"id": contact_id})
-        return contact if isinstance(contact, dict) else None
+        if not isinstance(contact, dict) or not contact.get("ID"):
+            raise IntegrationTransientError("Bitrix24 returned an invalid contact")
+        return contact
 
     async def find_duplicates_by_phone(self, phone: str) -> dict[str, list[Any]]:
         result = await self.call("crm.duplicate.findbycomm", {"type": "PHONE", "values": [phone]})
-        if not isinstance(result, dict):
+        if result == []:
             return {}
+        if not isinstance(result, dict):
+            raise IntegrationTransientError("Bitrix24 returned an invalid duplicate lookup")
         return {key: value for key, value in result.items() if isinstance(value, list)}
 
     async def add_call_activity(self, fields: dict[str, Any]) -> int:
         result = await self.call("crm.activity.add", {"fields": fields})
-        if isinstance(result, int):
-            return result
-        if isinstance(result, str) and result.isdigit():
-            return int(result)
-        raise IntegrationConfigError(f"Bitrix24 crm.activity.add returned unexpected result: {result!r}")
+        return require_write_receipt_id(result, "Bitrix24 crm.activity.add")

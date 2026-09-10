@@ -47,3 +47,15 @@ async def claim_call_for_dialing(db: AsyncSession, call_id: UUID) -> bool:
     )
     await db.commit()
     return result.rowcount == 1
+
+
+async def cancel_pending_call(db: AsyncSession, call_id: UUID) -> bool:
+    result = await db.execute(
+        update(Call)
+        .where(Call.id == call_id, Call.status.in_((CallStatusEnum.QUEUED, CallStatusEnum.SCHEDULED)))
+        .values(status=CallStatusEnum.CANCELLED)
+    )
+    await db.commit()
+    if result.rowcount == 1:
+        await kick_webhook_dispatch()
+    return result.rowcount == 1

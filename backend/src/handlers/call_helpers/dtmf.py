@@ -97,4 +97,4 @@ class CallDTMFHandler:
                 },
             }
             await provider_ws.send(orjson.dumps(conversation_item).decode())
-            await provider_ws.send(orjson.dumps({"type": "response.create"}).decode())
+            await self.handler._cp_send_provider(provider_ws, {"type": "response.create"})

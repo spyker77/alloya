@@ -700,7 +700,12 @@ describe('downloadBlob', () => {
 
 	it('creates an anchor, triggers it, and revokes the object URL', () => {
 		const blob = new Blob(['hello'], { type: 'text/plain' });
-		const appendSpy = vi.spyOn(document.body, 'appendChild');
+		const clickSpy = vi.fn((event: MouseEvent) => event.preventDefault());
+		const appendChild = document.body.appendChild.bind(document.body);
+		const appendSpy = vi.spyOn(document.body, 'appendChild').mockImplementation((node) => {
+			(node as HTMLAnchorElement).addEventListener('click', clickSpy, { once: true });
+			return appendChild(node);
+		});
 		const removeSpy = vi.spyOn(document.body, 'removeChild');
 
 		downloadBlob(blob, 'greeting.txt');
@@ -710,7 +715,10 @@ describe('downloadBlob', () => {
 		const anchor = appendSpy.mock.calls[0][0] as HTMLAnchorElement;
 		expect(anchor.tagName).toBe('A');
 		expect(anchor.getAttribute('download')).toBe('greeting.txt');
-		expect(anchor.href).toContain('blob:mock-url');
+		expect(anchor.href).toBe('blob:mock-url');
+		expect(clickSpy).toHaveBeenCalledOnce();
+		expect(clickSpy.mock.calls[0][0].target).toBe(anchor);
+		expect(clickSpy.mock.calls[0][0].defaultPrevented).toBe(true);
 		expect(removeSpy).toHaveBeenCalledWith(anchor);
 		expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock-url');
 	});

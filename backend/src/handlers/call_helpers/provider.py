@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+from collections.abc import Callable
 from typing import Any
 
 import orjson
@@ -9,7 +10,9 @@ from websockets.asyncio.client import ClientConnection
 
 from src.ai.prompt_assembler import fence_tool_result
 from src.ai.tool_call_parsing import is_unoffered_tool_error
+from src.enums.integration import IntegrationOutcomeStatusEnum
 from src.handlers.call_helpers.constants import REALTIME_WS
+from src.integrations.base import IntegrationOutcome
 
 logger = logging.getLogger(__name__)
 
@@ -78,26 +81,50 @@ BLOCKED_ACTION_INSTRUCTIONS = (
 )
 
 
-def blocked_action_command() -> dict:
-    return {
-        "type": "response.create",
-        "response": {"tool_choice": "none", "instructions": BLOCKED_ACTION_INSTRUCTIONS},
-    }
+UNKNOWN_ACTION_INSTRUCTIONS = (
+    "Результат запроса не подтверждён: действие могло выполниться. Скажи об этом прямо, не утверждай ни успех, "
+    "ни отказ. Не повторяй действие и не вызывай инструменты в этом ответе. Предложи проверить результат с сотрудником."
+)
+ACCEPTED_ACTION_INSTRUCTIONS = (
+    "Запрос принят внешней системой, но его выполнение ещё не подтверждено. Сообщи именно это: не называй "
+    "запись, заказ или изменение завершённым. Не повторяй действие и не вызывай инструменты в этом ответе."
+)
+READBACK_ACTION_INSTRUCTIONS = (
+    "Действие ещё не выполнено: нужно подтвердить данные с собеседником. Повтори нужные данные и спроси, "
+    "всё ли верно. Не вызывай инструменты в этом ответе. После нового подтверждения собеседника можно повторить запрос."
+)
+
+
+def tool_outcome_command(outcome: IntegrationOutcome) -> dict:
+    instructions = {
+        IntegrationOutcomeStatusEnum.READ: None,
+        IntegrationOutcomeStatusEnum.CONFIRMED: None,
+        IntegrationOutcomeStatusEnum.ACCEPTED: ACCEPTED_ACTION_INSTRUCTIONS,
+        IntegrationOutcomeStatusEnum.DECLINED: BLOCKED_ACTION_INSTRUCTIONS,
+        IntegrationOutcomeStatusEnum.UNKNOWN: UNKNOWN_ACTION_INSTRUCTIONS,
+        IntegrationOutcomeStatusEnum.BLOCKED: BLOCKED_ACTION_INSTRUCTIONS,
+        IntegrationOutcomeStatusEnum.READBACK_REQUIRED: READBACK_ACTION_INSTRUCTIONS,
+    }[outcome.status]
+    if instructions is None:
+        return trigger_response()
+    return {"type": "response.create", "response": {"tool_choice": "none", "instructions": instructions}}
 
 
 async def send_tool_response(
     ws: Any,
     tool_call_id: str,
     tool_name: str,
-    output: str,
+    outcome: IntegrationOutcome,
     call_id: str,
-    action_blocked: bool,
+    is_current: Callable[[], bool],
 ) -> None:
     if not ws or not tool_call_id:
         logger.warning(f"Call {call_id} - Cannot send tool response: missing ws or call_id")
         return
 
     try:
+        if not is_current():
+            return
         await ws.send(
             orjson.dumps(
                 {
@@ -105,12 +132,14 @@ async def send_tool_response(
                     "item": {
                         "type": "function_call_output",
                         "call_id": tool_call_id,
-                        "output": fence_tool_result(output),
+                        "output": fence_tool_result(outcome.text),
                     },
                 }
             ).decode()
         )
-        command = blocked_action_command() if action_blocked else trigger_response()
+        if not is_current():
+            return
+        command = tool_outcome_command(outcome)
         await ws.send(orjson.dumps(command).decode())
     except Exception:
         logger.exception(f"Call {call_id} - Error sending tool response for {tool_name}")

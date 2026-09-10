@@ -1,3 +1,5 @@
+import asyncio
+
 import httpx2
 import pytest
 
@@ -44,6 +46,49 @@ def test_constructor_accepts_valid_input():
     assert client.account_id == 32145
     assert client.base_url == "https://api.pms.bnovo.ru"
     assert client.access_token is None
+
+
+async def test_concurrent_cold_clients_mint_one_token(token_cache_backend):
+    started = asyncio.Event()
+    release = asyncio.Event()
+    auth_calls = []
+
+    async def handler(request):
+        auth_calls.append(request.url)
+        started.set()
+        await release.wait()
+        return _auth_response("shared-token")
+
+    clients = [BnovoClient(32145, "secret", transport=httpx2.MockTransport(handler)) for _ in range(12)]
+    tasks = [asyncio.create_task(client._ensure_token()) for client in clients]
+    try:
+        await asyncio.wait_for(started.wait(), 1)
+        assert len(auth_calls) == 1
+    finally:
+        release.set()
+        results = await asyncio.gather(*tasks)
+    assert results == ["shared-token"] * len(clients)
+    assert len(auth_calls) == 1
+
+
+async def test_token_cache_separates_region_account_and_password(token_cache_backend):
+    auth_calls = []
+
+    def handler(request):
+        auth_calls.append(request.url)
+        return _auth_response(f"token-{len(auth_calls)}")
+
+    transport = httpx2.MockTransport(handler)
+    clients = [
+        BnovoClient(32145, "secret", base_url="https://region-a.example", transport=transport),
+        BnovoClient(32145, "secret", base_url="https://region-b.example", transport=transport),
+        BnovoClient(54321, "secret", base_url="https://region-a.example", transport=transport),
+        BnovoClient(32145, "other", base_url="https://region-a.example", transport=transport),
+    ]
+    assert [await client._ensure_token() for client in clients] == ["token-1", "token-2", "token-3", "token-4"]
+    repeated = BnovoClient(32145, "secret", base_url="https://region-a.example/", transport=transport)
+    assert await repeated._ensure_token() == "token-1"
+    assert len(auth_calls) == 4
 
 
 async def test_auth_request_sends_id_and_password_in_body():

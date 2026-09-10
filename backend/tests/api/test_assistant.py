@@ -1,5 +1,6 @@
 import io
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock, call
 from uuid import uuid4
 
 import pytest
@@ -12,10 +13,161 @@ from src.enums.assistant import (
     YandexAmpluaEnum,
     YandexVoiceEnum,
 )
+from src.enums.common import WorkspaceRoleEnum
+from src.enums.integration import IntegrationAuthTypeEnum, IntegrationProviderEnum, IntegrationStatusEnum
+from src.enums.mcp import McpAuthTypeEnum, McpTransportEnum
+from src.infrastructure.rate_limiter import RateLimiter
 from src.infrastructure.storage import get_file
+from src.integrations.bitrix24.provider import SPEC as BITRIX24_SPEC
+from src.integrations.crypto import get_default_crypto
 from src.models.assistant import Assistant as AssistantModel
 from src.models.assistant_guideline import AssistantGuideline
+from src.models.integration import IntegrationConnection
+from src.models.mcp import McpConnection
 from src.services.assistant import MAX_AVATAR_SIZE, AssistantService
+
+
+@pytest.fixture
+async def capability_connections(
+    db_session,
+    test_user,
+    create_test_user,
+    integration_crypto_keys,
+    assistant_update_provider_mocks,
+):
+    other_user = await create_test_user()
+    ciphertext, version = get_default_crypto().encrypt({})
+    native = IntegrationConnection(
+        workspace_id=test_user.workspace_id,
+        provider=IntegrationProviderEnum.BITRIX24,
+        display_name="CRM",
+        external_account_id="capabilities-crm",
+        auth_type=IntegrationAuthTypeEnum.WEBHOOK_URL,
+        encrypted_credentials=ciphertext,
+        encryption_key_version=version,
+        status=IntegrationStatusEnum.ACTIVE,
+        config={},
+    )
+    servers = [
+        McpConnection(
+            workspace_id=owner.workspace_id,
+            display_name=label,
+            server_url=f"https://{label}.example.com/mcp",
+            transport=McpTransportEnum.STREAMABLE_HTTP,
+            auth_type=McpAuthTypeEnum.NONE,
+            encrypted_credentials=ciphertext,
+            encryption_key_version=version,
+        )
+        for owner, label in ((test_user, "mine"), (other_user, "foreign"))
+    ]
+    db_session.add_all([native, *servers])
+    await db_session.commit()
+    return servers[0], other_user
+
+
+async def test_capabilities_rejects_foreign_workspace_before_discovery(
+    test_client,
+    auth_headers,
+    create_assistant,
+    capability_connections,
+    monkeypatch,
+):
+    _server, other_user = capability_connections
+    assistant = await create_assistant(owner=other_user)
+    external = AsyncMock()
+    limiter = AsyncMock(return_value=(True, 0.0))
+    monkeypatch.setattr("src.handlers.call_helpers.tool_dispatch.get_mcp_client_service", lambda: external)
+    monkeypatch.setattr(RateLimiter, "acquire", limiter)
+
+    for assistant_id in (assistant.id, uuid4()):
+        response = await test_client.get(f"/assistants/{assistant_id}/capabilities", headers=auth_headers)
+        assert response.status_code == 404
+        assert response.json()["error"]["message"] == "Ассистент не найден"
+    external.discover_tools.assert_not_awaited()
+    limiter.assert_not_awaited()
+
+
+async def test_capabilities_viewer_sees_exact_saved_allowlists_without_holding_request_transaction(
+    test_client,
+    test_user,
+    auth_headers_for,
+    member_in_workspace,
+    create_assistant,
+    capability_connections,
+    db_session,
+    fresh_session_db,
+    monkeypatch,
+):
+    server, _other_user = capability_connections
+    viewer = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.VIEWER)
+    discovered = [
+        {"name": "lookup", "description": "Проверить запись", "annotations": {"read_only": True}},
+        {"name": "create", "description": "Создать запись", "annotations": {"read_only": False}},
+        {"name": "unclassified", "description": "Действие без классификации"},
+    ]
+
+    async def discover(server_url, transport, headers, timeout):
+        assert not db_session.in_transaction()
+        assert server_url == server.server_url
+        assert transport == server.transport
+        assert headers == {}
+        return discovered
+
+    external = AsyncMock()
+    external.discover_tools.side_effect = discover
+    limiter = AsyncMock(return_value=(True, 0.0))
+    monkeypatch.setattr("src.handlers.call_helpers.tool_dispatch.get_mcp_client_service", lambda: external)
+    monkeypatch.setattr(RateLimiter, "acquire", limiter)
+    native_tools = [
+        {"name": tool.name, "description": tool.description, "writes_external": tool.writes_external}
+        for tool in BITRIX24_SPEC.tools
+    ]
+    mcp_tools = [
+        {
+            "name": f"mcp_{server.id.hex[:8]}_{tool['name']}",
+            "description": tool["description"],
+            "writes_external": writes,
+        }
+        for tool, writes in zip(discovered, (False, True, None), strict=True)
+    ]
+    for native_allowlist, mcp_allowlist in ((None, None), ([], None), (None, []), ([], [])):
+        assistant = await create_assistant(
+            enabled_integration_connection_ids=native_allowlist,
+            enabled_mcp_connection_ids=mcp_allowlist,
+        )
+        before = external.discover_tools.await_count
+        response = await test_client.get(f"/assistants/{assistant.id}/capabilities", headers=auth_headers_for(viewer))
+        assert response.status_code == 200
+        expected = (native_tools if native_allowlist is None else []) + (mcp_tools if mcp_allowlist is None else [])
+        body = response.json()
+        assert sorted(body["tools"], key=lambda tool: tool["name"]) == sorted(expected, key=lambda tool: tool["name"])
+        assert body["issues"] == []
+        assert external.discover_tools.await_count == before + int(mcp_allowlist is None)
+    assert limiter.await_args_list == [call(f"capabilities:{test_user.workspace_id}", rate=1 / 15, capacity=3)] * 4
+
+
+async def test_capabilities_rate_limit_returns_retry_after_without_discovery(
+    test_client,
+    auth_headers,
+    test_user,
+    create_assistant,
+    capability_connections,
+    monkeypatch,
+):
+    assistant = await create_assistant()
+    external = AsyncMock()
+    limiter = AsyncMock()
+    monkeypatch.setattr("src.handlers.call_helpers.tool_dispatch.get_mcp_client_service", lambda: external)
+    monkeypatch.setattr(RateLimiter, "acquire", limiter)
+
+    for retry_after, header in ((0.0, "1"), (1.2, "2")):
+        limiter.return_value = (False, retry_after)
+        response = await test_client.get(f"/assistants/{assistant.id}/capabilities", headers=auth_headers)
+        assert response.status_code == 429
+        assert response.headers["Retry-After"] == header
+        assert response.json()["error"]["message"] == "Проверка уже выполнялась недавно — попробуйте чуть позже"
+    external.discover_tools.assert_not_awaited()
+    limiter.assert_awaited_with(f"capabilities:{test_user.workspace_id}", rate=1 / 15, capacity=3)
 
 
 @pytest.mark.parametrize("length", [400, 450, 500])

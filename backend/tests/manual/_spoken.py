@@ -1,8 +1,11 @@
 import re
+from decimal import Decimal
 
 NUMBER_WORDS = {
+    "ноль": 0,
     "один": 1,
     "одна": 1,
+    "одно": 1,
     "одну": 1,
     "два": 2,
     "две": 2,
@@ -25,8 +28,15 @@ NUMBER_WORDS = {
     "девять": 9,
     "девяти": 9,
     "десять": 10,
+    "одиннадцать": 11,
     "двенадцать": 12,
+    "тринадцать": 13,
+    "четырнадцать": 14,
     "пятнадцать": 15,
+    "шестнадцать": 16,
+    "семнадцать": 17,
+    "восемнадцать": 18,
+    "девятнадцать": 19,
     "двадцать": 20,
     "тридцать": 30,
     "сорок": 40,
@@ -59,11 +69,42 @@ NUMBER_WORDS = {
 THOUSAND_WORDS = ("тысяч", "тысячи", "тысяча", "тысячу", "тыс")
 HALF_THOUSAND_WORDS = ("полторы", "полутора")
 UNICODE_SPACES = str.maketrans({"\u202f": " ", "\u00a0": " ", "\u2009": " ", "\u2007": " "})
+RUBLE_NUMBER_TOKEN = (
+    "(?:"
+    + "|".join((*NUMBER_WORDS, *THOUSAND_WORDS, *HALF_THOUSAND_WORDS, r"\d+(?:[.,]\d+)?"))
+    + r")(?=\s|руб(?:лей|ля|ль)?\b|₽|$)"
+)
+RUBLE_AMOUNT_PATTERN = re.compile(
+    rf"(?<![\w.,])({RUBLE_NUMBER_TOKEN}(?:\s+{RUBLE_NUMBER_TOKEN})*)\s*(?:руб(?:лей|ля|ль)?(?!\w)|₽)"
+)
 
 
 def normalize_spoken(text: str) -> str:
     lowered = (text or "").translate(UNICODE_SPACES).lower()
     return re.sub(r"(?<=\d) (?=\d{3}(?!\d))", "", lowered)
+
+
+def normalize_ruble_amounts(text: str) -> str:
+    text = re.sub(r"(?<=\d)(?=[а-яё])|(?<=[а-яё])(?=\d)", " ", normalize_spoken(text))
+    text = re.sub(r"\bтыс\.(?=\s|руб|$)", "тыс ", text)
+
+    def replace_amount(match: re.Match) -> str:
+        total = Decimal(0)
+        pending = None
+        for word in match[1].split():
+            if word in THOUSAND_WORDS:
+                total += (Decimal(1) if pending is None else pending) * 1000
+                pending = None
+            else:
+                value = Decimal(
+                    "1.5" if word in HALF_THOUSAND_WORDS else str(NUMBER_WORDS.get(word, word)).replace(",", ".")
+                )
+                pending = (Decimal(0) if pending is None else pending) + value
+        value = total + (Decimal(0) if pending is None else pending)
+        amount = str(int(value)) if value == int(value) else format(value, "f")
+        return f" {amount} рублей "
+
+    return RUBLE_AMOUNT_PATTERN.sub(replace_amount, text)
 
 
 def spoken_values(text: str) -> set[int]:

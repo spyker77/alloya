@@ -10,12 +10,14 @@ from sqlalchemy.orm import joinedload
 from tests.billing._spec import report, usage_cycle_write_sites
 
 from src.ai.models import Unit, price_usage
-from src.enums.billing import BalanceReasonEnum, CostCategoryEnum, SubscriptionStatusEnum
+from src.enums.billing import BalanceReasonEnum, CostCategoryEnum, EntitlementHoldReasonEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
+from src.enums.telephony import CallDirectionEnum, CallStatusEnum
 from src.infrastructure.db import db_context
 from src.infrastructure.numbers.exolve_rental_manager import MINOR_UNITS_PER_MAJOR, _major_to_minor
 from src.models.balance_entry import BalanceEntry
-from src.models.billing import Subscription
+from src.models.billing import RENEWAL_GRACE, BillingPlan, Subscription
+from src.models.call import Call
 from src.models.cost_event import CostEvent
 from src.models.usage_cycle import SubscriptionUsageCycle
 from src.services.billing import (
@@ -28,6 +30,7 @@ from src.services.billing import (
 )
 from src.services.call_billing import checkpoint_usage_cycle, rebase_bundle_usage
 from src.services.cost_tracking import CostService
+from src.services.dial_errors import BillingNotAllowed
 from src.services.financial_lock import lock_workspace_subscription
 from src.services.ledger import apply_balance_delta
 from src.services.subscription_state import transition
@@ -539,15 +542,158 @@ async def test_no_cap_admits_regardless_of_spend(create_subscription, db_session
     assert (await resolve_entitlement(sub)).admits is True
 
 
+@pytest.mark.parametrize(
+    "hold_reason",
+    [None, EntitlementHoldReasonEnum.CARD_RETRY, EntitlementHoldReasonEnum.CHARGE_OUTCOME_UNKNOWN],
+)
+@pytest.mark.parametrize("capture_offset_us", [-1, 0])
+async def test_capture_uses_one_post_lock_instant_across_grace_and_hold_expiry(hold_reason, capture_offset_us):
+    paid_end = datetime(2026, 10, 9, tzinfo=UTC)
+    expires = paid_end + RENEWAL_GRACE + (timedelta(days=2) if hold_reason is not None else timedelta())
+    plan = BillingPlan(id=uuid4(), included_minutes=1_000, currency=CurrencyEnum.RUB)
+    sub = Subscription(
+        plan=plan,
+        plan_id=plan.id,
+        previous_plan_id=None,
+        status=SubscriptionStatusEnum.ACTIVE,
+        current_period_start=datetime(2026, 9, 9, tzinfo=UTC),
+        current_period_end=paid_end,
+        billing_anchor_day=9,
+        usage_anchor_day=1,
+        usage_cycle_start=datetime(2026, 10, 1, tzinfo=UTC),
+        cycle_bundle_seconds_used=120,
+        cycle_debit_minor=250,
+        credit_balance=100_000,
+        entitlement_hold_until=expires if hold_reason is not None else None,
+        entitlement_hold_reason=hold_reason,
+        access_suspended_at=None,
+    )
+    captured_at = expires + timedelta(microseconds=capture_offset_us)
+    call = Call(id=uuid4(), workspace_id=uuid4(), currency=plan.currency)
+    cycle = SubscriptionUsageCycle(starts_at=sub.usage_cycle_start, bundle_seconds_used=120)
+    persisted = (None, None, None, plan.currency, None)
+    locked = False
+
+    async def lock(db, workspace_id):
+        nonlocal locked
+        locked = True
+        return sub
+
+    def clock():
+        assert locked
+        return captured_at
+
+    async def execute(statement, **kwargs):
+        nonlocal persisted
+        if statement.is_update:
+            params = statement.compile().params
+            persisted = tuple(
+                params[name]
+                for name in (
+                    "billing_plan_id",
+                    "billing_cycle_start",
+                    "billing_included_seconds",
+                    "currency",
+                    "started_at",
+                )
+            )
+        return MagicMock(one=lambda: persisted, one_or_none=lambda: persisted)
+
+    db = AsyncMock()
+    db.execute.side_effect = execute
+    blocked = capture_offset_us == 0 and hold_reason is EntitlementHoldReasonEnum.CHARGE_OUTCOME_UNKNOWN
+    with (
+        patch("src.services.billing.lock_workspace_subscription", side_effect=lock),
+        patch("src.services.billing.utcnow", side_effect=clock) as read_clock,
+        patch("src.services.billing.checkpoint_usage_cycle", AsyncMock(return_value=cycle)) as checkpoint,
+        time_machine.travel(expires + timedelta(seconds=1), tick=False),
+    ):
+        if blocked:
+            with pytest.raises(BillingNotAllowed):
+                await capture_call_billing(db, call)
+            checkpoint.assert_not_awaited()
+            assert persisted == (None, None, None, plan.currency, None)
+        else:
+            assert await capture_call_billing(db, call) == captured_at
+            assert call.started_at == captured_at
+            assert call.billing_included_seconds == (60_000 if capture_offset_us < 0 else 120)
+            checkpoint.assert_awaited_once_with(db, sub, captured_at)
+            original = persisted
+            sub.status = SubscriptionStatusEnum.CANCELLED
+            replay = Call(id=call.id, workspace_id=call.workspace_id)
+            assert await capture_call_billing(db, replay) == captured_at
+            assert persisted == original
+            assert replay.started_at == call.started_at
+            assert replay.billing_plan_id == call.billing_plan_id
+        read_clock.assert_called_once_with()
+    assert sub.credit_balance == 100_000
+    assert sub.cycle_bundle_seconds_used == 120
+    assert sub.cycle_debit_minor == 250
+
+
+@pytest.mark.parametrize("blocked_by", ["cap", "empty_bundle_and_wallet", "cancelled", "expired_unknown_hold"])
+async def test_capture_refusal_keeps_start_terms_and_wallet_untouched(committed_billing_world, blocked_by):
+    world = committed_billing_world
+    at = utcnow()
+    async with db_context() as db:
+        subscription = await lock_workspace_subscription(db, world.workspace_id)
+        if blocked_by == "cap":
+            subscription.spend_cap = 250
+            subscription.cycle_debit_minor = 250
+        elif blocked_by == "empty_bundle_and_wallet":
+            subscription.cycle_bundle_seconds_used = 60_000
+            subscription.credit_balance = 0
+        elif blocked_by == "cancelled":
+            subscription.status = SubscriptionStatusEnum.CANCELLED
+        else:
+            subscription.current_period_end = at - RENEWAL_GRACE - timedelta(days=1)
+            subscription.entitlement_hold_until = at
+            subscription.entitlement_hold_reason = EntitlementHoldReasonEnum.CHARGE_OUTCOME_UNKNOWN
+        balance = subscription.credit_balance
+        call = Call(
+            workspace_id=world.workspace_id,
+            direction=CallDirectionEnum.INCOMING,
+            status=CallStatusEnum.PROCESSING,
+            called_number="+79990000001",
+            outgoing_number="+79990000002",
+            currency=CurrencyEnum.RUB,
+        )
+        db.add(call)
+        await db.commit()
+        call_id = call.id
+
+    with patch("src.services.billing.utcnow", return_value=at):
+        async with db_context() as db:
+            call = await db.get(Call, call_id)
+            with pytest.raises(BillingNotAllowed) as refused:
+                await capture_call_billing(db, call)
+            assert refused.value.reason
+            await db.commit()
+
+    async with db_context() as db:
+        call = await db.get(Call, call_id)
+        assert call.started_at is None
+        assert call.billing_plan_id is None
+        assert call.billing_cycle_start is None
+        assert call.billing_included_seconds is None
+        assert (await db.get(Subscription, world.subscription_id)).credit_balance == balance
+        assert (await db.execute(select(func.count()).select_from(SubscriptionUsageCycle))).scalar_one() == 0
+        assert (await db.execute(select(func.count()).select_from(CostEvent))).scalar_one() == 0
+
+
 async def test_spend_cap_does_not_alter_billing(create_subscription, create_billable_call):
     now = utcnow()
-    await create_subscription(
+    sub = await create_subscription(
         current_period_start=now - timedelta(days=1),
         current_period_end=now + timedelta(days=29),
-        spend_cap=1,  # already exceeded by any spend
-        cycle_debit_minor=1_000_000,
+        spend_cap=1,
+        cycle_debit_minor=0,
     )
     call = await create_billable_call(60)
+    async with db_context() as db:
+        subscription = await lock_workspace_subscription(db, sub.workspace_id)
+        await apply_balance_delta(db, subscription, -1, BalanceReasonEnum.PHONE_RENTAL)
+        await db.commit()
     cost = await price_running_total(CallUsage(call.workspace_id, call.id, 60))
 
     assert cost == 0  # bundle discount preserved; the cap did not force full-rate billing
@@ -785,7 +931,7 @@ async def test_late_call_uses_original_cycle_without_consuming_new_allowance_or_
             credit_balance=100_000,
         )
         call = await create_call(started_at=called_at, ended_at=called_at + timedelta(seconds=60), duration=60)
-        await capture_call_billing(db_session, call, called_at)
+        await capture_call_billing(db_session, call)
         await db_session.commit()
 
     with time_machine.travel(retry_at, tick=False):
@@ -838,12 +984,12 @@ async def test_a_call_keeps_its_original_rate_and_shared_allowance_through_plan_
     new_plan = await create_billing_plan(included_minutes=2_000, price_per_extra_minute=600)
     sub = await create_subscription(plan=old_plan, credit_balance=100_000, cycle_bundle_seconds_used=59_940)
     first = await create_call(started_at=utcnow(), duration=120)
-    await capture_call_billing(db_session, first, first.started_at)
+    await capture_call_billing(db_session, first)
     await rebase_bundle_usage(db_session, sub, 89_940)
     sub.plan_id = new_plan.id
     await db_session.flush()
     second = await create_call(started_at=utcnow(), duration=120)
-    await capture_call_billing(db_session, second, second.started_at)
+    await capture_call_billing(db_session, second)
     await db_session.commit()
 
     quoted = await price_running_total(CallUsage(test_user.workspace_id, first.id, 120))
@@ -898,7 +1044,7 @@ async def test_checkpoint_reconciles_direct_cycle_writes_without_counting_rebase
     await db_session.commit()
     await db_session.refresh(sub)
 
-    cycle = await checkpoint_usage_cycle(db_session, sub)
+    cycle = await checkpoint_usage_cycle(db_session, sub, utcnow())
     await db_session.commit()
 
     assert cycle.bundle_seconds_used == 10_060

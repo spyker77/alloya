@@ -178,6 +178,35 @@ describe('LiveCallsStore', () => {
 		expect(liveCalls.get('a')?.messages.map((msg) => msg.content)).toEqual(['здравствуйте', 'слушаю вас']);
 	});
 
+	it('amends a captured row after reconnect without replacing a newer assistant reply', async () => {
+		const { liveCalls } = await connectedStores();
+		deliver(sockets[0], {
+			type: 'active_calls',
+			calls: [
+				{
+					...liveCallFrame('a', '2026-08-14T10:00:00Z'),
+					messages: [
+						{ speaker: 'assistant', kind: 'speech', message: 'Первый ответ', sequence: 4 },
+						{ speaker: 'assistant', kind: 'speech', message: 'Второй ответ', sequence: 6 }
+					]
+				}
+			],
+			timestamp: '2026-08-14T10:00:01Z'
+		});
+		const correction = {
+			type: 'transcript_update',
+			call_id: 'a',
+			timestamp: '2026-08-14T10:00:02Z',
+			message: { speaker: 'assistant', kind: 'speech', message: 'Первый ответ…', sequence: 4, replaces_open_turn: true }
+		};
+		deliver(sockets[0], correction);
+		deliver(sockets[0], correction);
+		expect(liveCalls.get('a')?.messages.map((msg) => [msg.sequence, msg.content])).toEqual([
+			[4, 'Первый ответ…'],
+			[6, 'Второй ответ']
+		]);
+	});
+
 	it('collapses a growing prefix into one turn instead of appending duplicates', async () => {
 		const { liveCalls } = await connectedStores();
 

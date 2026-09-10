@@ -1,14 +1,19 @@
 # Telephony e2e — real-services inbound test
 
-Proves the inbound telephony chain end-to-end against the **real** production services with **test data + one
-mock** (Yandex). No PSTN, no Exolve, no human. Run: `make e2e-telephony`.
+Proves the inbound telephony chain end-to-end against the **real** production services with
+**test data and fake provider seams**. No PSTN, no Exolve, no human. Run: `make e2e-telephony`.
 
-Everything lives in `backend/tests/e2e/` and is excluded from the default `make backend-test` by the
+The full-stack suites in `backend/tests/e2e/` are excluded from the default `make backend-test` by the
 `pytest.mark.e2e` marker (`-m=not e2e` in `pyproject.toml`) — not by location. The heavy stack is the `e2e`
 profile in the root `compose.test.yml`: real `app` (`uvicorn src.main:app`) + real `dispatcher` (the helm
 command `uvicorn ...livekit_dispatcher:create_app`) + `livekit-server` + `livekit-sip` + `e2e-migrate` +
 `e2e-runner`, on a Docker **bridge** net (stack configs in `stack/`, `use_external_ip: false`). `fake-yandex`
-is the only mock, wired in via the `YANDEX_REALTIME_BASE_URL` seam. Backend and dispatcher share the explicit
+replaces realtime via `YANDEX_REALTIME_BASE_URL`; classifier, injected SpeechKit and vendor
+seams use the other fake services configured for the suite. `seed.py:_attach_price_list`
+temporarily overrides the KB qualifier model with a schema-valid local result when
+the KB backend is fake, preserving real normalization and ingest without a provider
+request from the runner. The override restores on exit and is not applied to the paid
+vector-store arm. Backend and dispatcher share the explicit
 `LIVEKIT_BACKEND_BASE_URL`: Docker and Kubernetes derive it from the private backend service, while
 `PUBLIC_BASE_URL` remains the public origin used in customer-facing links.
 
@@ -16,9 +21,8 @@ These suites are deliberately a **risk-triggered local gate**, not part of `make
 target after changing the path it owns (telephony signalling, media teardown/playback, VAD, control-plane
 recovery, provider protocol, recording or deployment wiring). Run `make e2e-matrix` when a cross-cutting
 change spans several of those seams. This keeps the fast gate fast without pretending the expensive stack
-has no value. The matrix runs `e2e-telephony` and `e2e-medialoss` under both VAD engines; the dedicated
-Standalone fake-stack targets default to `server_vad`, because their scripted caller turns are provider events.
-`e2e-manualturn` and `e2e-manualhandoff` pin manual VAD and publish real caller audio, so they run only once.
+has no value. The matrix runs every target in `E2E_MATRIX_SUITES` once with the shared manual-turn
+engine. Caller-driven tapes publish real audio; there is no second server-VAD matrix pass.
 
 ## Every suite, and what it is for
 
@@ -57,7 +61,11 @@ What the fake provider «hears» on a commit: `caller_speech_present` looks at t
 | `make e2e-webbarge` | Web-leg barge-in over an INJECTED clip on the manual engine: the caller's voice must stop our check-in within a second |
 | `make e2e-write` | Write-safety e2e: real writes hit a real (fake) vendor over TLS — dedupe, cap, read-back, unknown outcome |
 
-## Runs in the default suite (fast, no Docker)
+## Runs in the default suite (no telephony E2E stack)
+
+These checks use fake providers and do not start the telephony E2E stack. Ordinary pytest
+still loads the root service-dependent fixtures and test-environment guard, so run them
+with the isolated backend test services through `make backend-test`.
 
 - **`test_fake_yandex.py`** — verifies `fake_yandex.py` (the offline Yandex realtime stand-in) emits the real
   event shapes and the `GREETING` transcript, and that a scripted tool tape puts a `function_call` item in

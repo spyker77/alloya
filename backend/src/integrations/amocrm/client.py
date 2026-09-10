@@ -8,9 +8,11 @@ from src.integrations.base import (
     IntegrationAuthError,
     IntegrationConfigError,
     IntegrationNotFoundError,
+    IntegrationOutcomeUnknownError,
     IntegrationRateLimitError,
     IntegrationTransientError,
     parse_retry_after,
+    require_write_receipt_id,
     vendor_host,
 )
 
@@ -29,6 +31,7 @@ class AmocrmClient:
         timeout: float = VENDOR_TIMEOUT_SECONDS,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
+        access_token = access_token.strip()
         if not access_token:
             raise IntegrationConfigError("amoCRM access token is required")
 
@@ -90,6 +93,8 @@ class AmocrmClient:
             try:
                 return response.json()
             except ValueError as e:
+                if method != "GET":
+                    raise IntegrationOutcomeUnknownError("amoCRM write returned an invalid response envelope") from e
                 raise IntegrationTransientError(f"amoCRM returned non-JSON body: {e}") from e
 
         if status in (401, 403):
@@ -115,12 +120,13 @@ class AmocrmClient:
     async def create_lead(self, lead: dict[str, Any]) -> tuple[int, bool]:
         data = await self._request("POST", "/leads/complex", json=[lead])
         first = data[0] if isinstance(data, list) and data else None
-        if not isinstance(first, dict) or "id" not in first:
-            raise IntegrationConfigError(f"amoCRM POST /leads/complex returned unexpected payload: {data!r:.500}")
-        try:
-            return int(first["id"]), bool(first.get("merged"))
-        except (TypeError, ValueError) as e:
-            raise IntegrationConfigError(f"amoCRM POST /leads/complex returned a non-numeric lead id: {first!r}") from e
+        if not isinstance(first, dict):
+            raise IntegrationOutcomeUnknownError("amoCRM write returned no lead receipt")
+        lead_id = require_write_receipt_id(first.get("id"), "amoCRM")
+        merged = first.get("merged", False)
+        if not isinstance(merged, bool):
+            raise IntegrationOutcomeUnknownError("amoCRM write returned an invalid merge outcome")
+        return lead_id, merged
 
     async def find_contact_by_query(self, query: str) -> dict[str, Any] | None:
         try:

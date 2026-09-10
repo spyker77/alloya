@@ -20,6 +20,7 @@ from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers import clock as clock_module
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
+from src.handlers.call_helpers.control_plane import CONTEXT_PREFIX, NO_REGREET_WHISPER, WHISPER_PREFIX
 from src.handlers.call_helpers.lines import (
     ESCALATE_UNAVAILABLE_LINE,
     IDLE_FAREWELL_LINE,
@@ -37,6 +38,7 @@ from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tool_runner import ToolCallRunner
 from src.handlers.web_call import WebCallHandler, WebCallState
 from src.models.cost_event import CostEvent
+from src.services.cost_tracking import CostService
 from src.services.knowledge_backends import FakeKnowledgeBackend
 
 # Mirrors TEST_USD_TO_RUB seeded into Redis by the autouse _seed_fx_rate fixture in conftest.
@@ -69,16 +71,15 @@ def _make_handler(**overrides) -> WebCallHandler:
     handler._last_control_caller_msg = None
     handler._routed_this_utterance = False
     handler._cp_remedy_attempted = False
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")  # not a supervisor team
     handler.dispatcher = ToolDispatcher(
         ctx=ToolContext(
+            caller_direction=None,
             assistant_config=handler.assistant_config,
             assistant_id=uuid4(),
             session_id="leak-web",
         ),
         transcript=handler.state.messages,
     )
-    handler.provider_ws = AsyncMock()
     handler.send_to_browser = AsyncMock()
     handler._handle_tool_call = AsyncMock()
     return handler
@@ -554,6 +555,7 @@ async def test_spoken_turn_does_not_reprompt():
             "type": "transcript",
             "speaker": "assistant",
             "text": "Чем помочь?",
+            "sequence": 0,
             "replaces_open_turn": False,
         }
     )
@@ -612,6 +614,7 @@ async def test_narrated_filler_committed_when_actually_spoken():
             "type": "transcript",
             "speaker": "assistant",
             "text": "Минутку, уточню.",
+            "sequence": 0,
             "replaces_open_turn": False,
         }
     )
@@ -638,7 +641,16 @@ async def test_greeting_dead_turn_is_exempt():
     handler.state.waiting_for_initial_greeting = True
     handler._cp_enable_caller_vad = AsyncMock()
     await _run_response_done(handler, [])
-    handler.provider_ws.send.assert_not_awaited()  # greeting turn is never re-prompted
+
+    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    assert not any(message["type"] == "response.create" for message in sent)
+    assert [message["item"] for message in sent if message["type"] == "conversation.item.create"] == [
+        {
+            "type": "message",
+            "role": "user",
+            "content": [{"type": "input_text", "text": f"{WHISPER_PREFIX} {NO_REGREET_WHISPER}"}],
+        }
+    ]
 
 
 async def test_empty_text_error_reprompts_for_direct_answer():
@@ -740,11 +752,13 @@ async def test_barge_in_discards_interrupted_response_until_next(monkeypatch):
     handler.provider_ws = AsyncMock()
 
     # Assistant mid-response (item_1) → audio flows.
+    await handler._handle_openai_message({"type": "response.created", "response": {"id": "resp_1"}})
     await handler._handle_openai_message(
         {
             "type": "response.output_audio.delta",
             "delta": _AUDIO_CHUNK,
             "item_id": "item_1",
+            "response_id": "resp_1",
         }
     )
     # Caller barges in, then stops talking.
@@ -758,30 +772,50 @@ async def test_barge_in_discards_interrupted_response_until_next(monkeypatch):
             "type": "response.output_audio.delta",
             "delta": _AUDIO_CHUNK,
             "item_id": "item_1",
+            "response_id": "resp_1",
         }
     )
     assert not any(c.args[0].get("type") == "audio" for c in handler.send_to_browser.call_args_list)
     # A genuinely NEW response (item_2) → forwarding resumes.
+    await handler._handle_openai_message({"type": "response.created", "response": {"id": "resp_2"}})
     await handler._handle_openai_message(
         {
             "type": "response.output_audio.delta",
             "delta": _AUDIO_CHUNK,
             "item_id": "item_2",
+            "response_id": "resp_2",
         }
     )
     assert any(c.args[0].get("audio") == _AUDIO_CHUNK for c in handler.send_to_browser.call_args_list if c.args)
 
 
 async def test_new_response_recovers_stuck_caller_speaking():
-    handler = _make_handler()
+    handler = _make_handler(_cp_provider_vad_forced=True)
     handler.provider_ws = AsyncMock()
+    assert not handler._cp_owns_caller_turns
 
-    await handler._handle_openai_message({"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "A"})
+    await handler._handle_openai_message({"type": "response.created", "response": {"id": "resp_A"}})
+    await handler._handle_openai_message(
+        {
+            "type": "response.output_audio.delta",
+            "delta": _AUDIO_CHUNK,
+            "item_id": "A",
+            "response_id": "resp_A",
+        }
+    )
     await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})  # no speech_stopped follows
     assert handler.turn.caller_speaking is True
 
     handler.send_to_browser.reset_mock()
-    await handler._handle_openai_message({"type": "response.output_audio.delta", "delta": _AUDIO_CHUNK, "item_id": "B"})
+    await handler._handle_openai_message({"type": "response.created", "response": {"id": "resp_B"}})
+    await handler._handle_openai_message(
+        {
+            "type": "response.output_audio.delta",
+            "delta": _AUDIO_CHUNK,
+            "item_id": "B",
+            "response_id": "resp_B",
+        }
+    )
     assert handler.turn.caller_speaking is False  # new response cleared the stuck flag
     assert any(c.args[0].get("audio") == _AUDIO_CHUNK for c in handler.send_to_browser.call_args_list if c.args)
 
@@ -991,8 +1025,13 @@ async def test_max_duration_ends_session(monkeypatch):
 
 async def test_response_done_handles_function_call_with_null_content():
     handler = _make_handler()
+    response_id = str(uuid4())
+    await handler._cp_dispatch_provider_event(
+        orjson.dumps({"type": "response.created", "response": {"id": response_id}}).decode()
+    )
     response = {
         "response": {
+            "id": response_id,
             "output": [
                 {
                     "type": "function_call",
@@ -1001,10 +1040,11 @@ async def test_response_done_handles_function_call_with_null_content():
                     "arguments": "{}",
                     "content": None,
                 }
-            ]
+            ],
         }
     }
     await handler._handle_response_done(response)  # must not raise
+    await handler._cp_await_tail()
     await handler.tool_runner.drain()  # tool calls now run off the receive loop
     handler._handle_tool_call.assert_awaited_once()
 
@@ -1283,6 +1323,7 @@ async def test_produced_turn_resets_empty_text_streak():
         kb_query=None,
         verdict=TurnVerdictEnum.COMPLETE,
         response_text="",
+        origin=None,
     )
     assert handler._empty_text_streak == 0  # the session answered → streak cleared
 
@@ -1300,10 +1341,6 @@ def test_reconnect_summary_preserves_context_and_pending_turn():
     assert "Ассистент: Чем могу помочь?" in summary
     assert "Клиент: расскажи о сервисе" in summary
 
-    sm = handler.reconnect_system_message("BASE PROMPT")
-    assert sm.startswith("BASE PROMPT")  # base preserved
-    assert "НЕ здоровайся заново" in sm  # resume, don't re-greet
-    assert "Клиент: расскажи о сервисе" in sm  # context carried
     assert handler._cp_pending_caller_text() == "расскажи о сервисе"  # the unanswered turn to re-drive
 
 
@@ -1340,13 +1377,13 @@ async def test_web_reconnect_resumes_without_regreeting(monkeypatch):
     assert handler.provider_ws is new_ws  # fresh socket adopted
     assert handler.state.waiting_for_initial_greeting is False  # greeting suppressed
 
-    augmented = handler._cp_push_session_update.await_args.args[2]  # config re-sent with summary-augmented prompt
-    assert augmented.startswith("BASE PROMPT")
-    assert "НЕ здоровайся заново" in augmented and "расскажи о сервисе" in augmented
-    assert "Первая реплика" not in augmented  # the opening line never re-greets on reconnect
+    assert handler._cp_push_session_update.await_args.args[2] == "BASE PROMPT"
 
     assert handler._cp_push_session_update.await_args.args[0] is new_ws  # config pushed to the NEW socket
-    types = [orjson.loads(c.args[0])["type"] for c in new_ws.send.await_args_list]
+    sent = [orjson.loads(c.args[0]) for c in new_ws.send.await_args_list]
+    history = next(c["item"]["content"][0]["text"] for c in sent if c["type"] == "conversation.item.create")
+    assert "НЕ здоровайся заново" in history and "Клиент: расскажи о сервисе" in history
+    types = [c["type"] for c in sent]
     assert "conversation.item.create" in types and "response.create" in types  # pending turn re-driven
 
 
@@ -1365,16 +1402,13 @@ async def test_web_reconnect_skips_redrive_when_assistant_answered_last(monkeypa
 
     assert handler._cp_push_session_update.await_args.args[0] is new_ws  # config pushed to the NEW socket
     types = [orjson.loads(c.args[0])["type"] for c in new_ws.send.await_args_list]
-    assert "conversation.item.create" not in types  # no pending caller turn → nothing re-driven
+    assert "conversation.item.create" in types
+    assert "response.create" not in types
 
 
 async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monkeypatch):
     handler = _make_handler()
-    handler.assistant_config = SimpleNamespace(
-        teammates=[],
-        voice=YandexVoiceEnum.LERA,
-        amplua=YandexAmpluaEnum.FRIENDLY,
-    )
+    handler.assistant_config.voice = YandexVoiceEnum.LERA
     handler.system_message = "BASE PROMPT"
     handler.state.messages = [
         MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
@@ -1391,8 +1425,12 @@ async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monk
     new_ws.state.name = "OPEN"
     handler._cp_push_session_update = AsyncMock()
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=new_ws))
+    costs = AsyncMock()
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.CostService.record_cost", costs)
 
     await handler._cp_reconnect_session()
+    await handler._cp_drain_costs()
+    costs.assert_awaited_once()
 
     assert any(m.content == RECONNECT_BRIDGE_LINE for m in handler.state.messages)  # the buggy path was truly exercised
     driven = [orjson.loads(c.args[0]) for c in new_ws.send.await_args_list]
@@ -1488,7 +1526,11 @@ def _driven_instructions(handler) -> list[str]:
     return [m.get("response", {}).get("instructions", "") for m in messages if m.get("type") == "response.create"]
 
 
-async def test_empty_text_after_file_search_answers_the_caller_from_the_knowledge_base(monkeypatch):
+async def test_empty_text_after_file_search_redrives_grounded_facts_when_synthesis_fails(monkeypatch):
+    record_cost = AsyncMock()
+    monkeypatch.setattr(CostService, "record_chat_completion", record_cost)
+    synthesize = AsyncMock(side_effect=RuntimeError("synthetic synthesis failure"))
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_injected_line", synthesize)
     handler = _make_handler()
     handler.dispatcher = SimpleNamespace(vector_store_id="vs-1", generation=0)
     handler.turn.leak_guard.file_search_narrated = True
@@ -1496,8 +1538,13 @@ async def test_empty_text_after_file_search_answers_the_caller_from_the_knowledg
     await _seed_kb("vs-1")
 
     handled = await handler._recover_if_recoverable_error({"message": "INVALID_ARGUMENT: Empty text"})
+    await handler._cp_drain_costs()
 
     assert handled is True
+    assert record_cost.await_count == 2
+    assert all(item.args[2] == CostCategoryEnum.KB_RETRIEVAL for item in record_cost.await_args_list)
+    assert all(item.kwargs["file_search_requests"] == 1 for item in record_cost.await_args_list)
+    synthesize.assert_awaited()
     assert handler._empty_text_streak == 0
     assert any(KB_SEEDED_FACT in i for i in _driven_instructions(handler))
     sent = [orjson.loads(c.args[0]).get("type") for c in handler.provider_ws.send.await_args_list]
@@ -1552,13 +1599,32 @@ async def test_empty_text_flake_without_file_search_reprompts_and_climbs_streak(
     handler = _make_handler()
     handler.dispatcher = SimpleNamespace(vector_store_id="vs-1", generation=0)
     handler.turn.leak_guard.file_search_narrated = False
-    handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="спасибо, до свидания")]
+    question = "спасибо, до свидания"
+    handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content=question)]
     handled = await handler._recover_if_recoverable_error({"message": "INVALID_ARGUMENT: Empty text"})
 
     assert handled is True
     assert all(KB_SEEDED_FACT not in i for i in _driven_instructions(handler))
     assert handler._empty_text_streak == 1
-    handler.provider_ws.send.assert_awaited_once()
+    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    assert [message for message in sent if message["type"] == "response.create"] == [
+        {
+            "type": "response.create",
+            "response": {"tool_choice": "none", "instructions": DEAD_TURN_RECOVERY_INSTRUCTIONS},
+        }
+    ]
+    assert [message["item"] for message in sent if message["type"] == "conversation.item.create"] == [
+        {
+            "type": "message",
+            "role": "user",
+            "content": [
+                {
+                    "type": "input_text",
+                    "text": f"{CONTEXT_PREFIX} собеседник ждёт ответа на свой вопрос: «{question}»",
+                }
+            ],
+        }
+    ]
 
 
 async def test_web_initialize_session_folds_opening_line_into_first_push_only(monkeypatch):
@@ -1572,7 +1638,7 @@ async def test_web_initialize_session_folds_opening_line_into_first_push_only(mo
     )
     handler._cp_push_session_update = AsyncMock()
     handler._cp_inject_call_facts = AsyncMock()
-    ws = AsyncMock()
+    ws = _open_ws()
 
     await handler.initialize_session(ws)
 
@@ -1661,7 +1727,11 @@ async def test_web_speech_started_stops_injected_playback_without_crediting_a_tu
     assert handler.clock.elapsed_silence() >= 100.0
 
 
-async def test_web_kb_dead_turn_answers_the_caller_from_the_knowledge_base():
+async def test_web_kb_dead_turn_redrives_grounded_facts_when_synthesis_fails(monkeypatch):
+    record_cost = AsyncMock()
+    monkeypatch.setattr(CostService, "record_chat_completion", record_cost)
+    synthesize = AsyncMock(side_effect=RuntimeError("synthetic synthesis failure"))
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_injected_line", synthesize)
     handler = _make_handler()
     handler.dispatcher = SimpleNamespace(vector_store_id="vs-1", generation=0)
     handler._cp_remedy_attempted = False
@@ -1677,7 +1747,12 @@ async def test_web_kb_dead_turn_answers_the_caller_from_the_knowledge_base():
         response_text="",
         side_acted=False,
     )
+    await handler._cp_drain_costs()
 
+    assert record_cost.await_count == 2
+    assert all(item.args[2] == CostCategoryEnum.KB_RETRIEVAL for item in record_cost.await_args_list)
+    assert all(item.kwargs["file_search_requests"] == 1 for item in record_cost.await_args_list)
+    synthesize.assert_awaited()
     assert any(KB_SEEDED_FACT in i for i in _driven_instructions(handler))
     assert handler.send_to_browser.call_count == 0
 
@@ -1755,13 +1830,27 @@ async def test_a_running_tool_gets_a_filler_instead_of_a_competing_response():
     handler.turn.audio_forwarded = False
     handler._cp_play_reengagement = AsyncMock(return_value=True)
     still_running = asyncio.Event()
-    handler.tool_runner = ToolCallRunner(lambda call: still_running.wait(), "slow", handler._cp_tool_generation)
-    await handler.tool_runner.spawn({"name": "slow_mcp_tool"}, handler._cp_tool_generation())
+    entered = asyncio.Event()
 
-    handler._cp_on_caller_turn()
-    _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE)
-    await handler._cp_tick_response_debt()
-    still_running.set()
+    async def slow_tool(call, is_current):
+        entered.set()
+        await still_running.wait()
+
+    handler.tool_runner = ToolCallRunner(
+        slow_tool,
+        "slow",
+        handler._cp_tool_generation,
+        handler._cp_capture_tool_authority,
+    )
+    await handler.tool_runner.spawn({"name": "slow_mcp_tool"}, handler._cp_tool_generation())
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=1)
+        handler._cp_on_caller_turn()
+        _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE)
+        await handler._cp_tick_response_debt()
+    finally:
+        still_running.set()
+        await handler.tool_runner.drain()
 
     sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
     assert not [m for m in sent if m.get("type") == "response.create"]

@@ -31,6 +31,7 @@ from src.services.payment_errors import (
     NoScheduledPlanChange,
     PaidPeriodEnded,
     PlanChangeTargetUnavailable,
+    PrepaidPeriodChange,
     RenewalPaymentPending,
     SamePlanSelected,
     SubscriptionNotCancelling,
@@ -39,13 +40,15 @@ from src.services.payment_lifetime import pending_can_still_settle
 from src.services.phone_number import publish_phone_statuses
 from src.services.plan_catalog import plan_price
 from src.services.subscription_cancel import cancel_subscription
+from src.services.subscription_period import period_is_prepaid
 from src.services.subscription_schedule import (
     ScheduledPlanChange,
     clear_scheduled_plan_change,
     load_scheduled_plan_change,
+    payment_renews_this_subscription,
     schedule_plan_change,
 )
-from src.services.usage_cycle import bundle_seconds_used, cycle_end_for, cycle_start_for
+from src.services.usage_cycle import elapsed_share_of_bundle_delta
 from src.utils.billing_dates import prorate_amount
 from src.utils.time_utils import utcnow
 
@@ -97,29 +100,12 @@ def compute_plan_change_quote(
     )
 
 
-def plan_change_direction(quote: PlanChangeQuote) -> PlanChangeDirectionEnum:
-    if quote.net_charge > 0:
+def plan_change_direction(old_plan: BillingPlan, new_plan: BillingPlan) -> PlanChangeDirectionEnum:
+    if plan_price(new_plan) > plan_price(old_plan):
         return PlanChangeDirectionEnum.UPGRADE
-    if quote.net_credit > 0:
+    if plan_price(new_plan) < plan_price(old_plan):
         return PlanChangeDirectionEnum.DOWNGRADE
     return PlanChangeDirectionEnum.NO_CHANGE
-
-
-def elapsed_share_of_bundle_delta(
-    subscription: Subscription,
-    old_plan: BillingPlan,
-    new_plan: BillingPlan,
-    now: datetime,
-) -> int:
-    used = bundle_seconds_used(subscription, now)
-    cycle_start = cycle_start_for(subscription, now)
-    cycle = (cycle_end_for(subscription, now) - cycle_start).total_seconds()
-    if cycle <= 0:
-        return used
-    elapsed = min(max((now - cycle_start).total_seconds(), 0.0), cycle)
-    delta_seconds = (new_plan.included_minutes - old_plan.included_minutes) * 60
-    already_spent_share = int(delta_seconds * elapsed / cycle)
-    return max(0, used + already_spent_share)
 
 
 def _scheduled_change_response(scheduled: ScheduledPlanChange | None) -> ScheduledPlanChangeResponse | None:
@@ -171,18 +157,23 @@ class PlanChangeMixin:
         return subscription
 
     async def has_pending_renewal(self, subscription: Subscription) -> bool:
-        pending = (
+        return await self.pending_renewal(subscription) is not None
+
+    async def pending_renewal(self, subscription: Subscription) -> Payment | None:
+        return (
             await self.db.execute(
-                select(Payment.id).where(
+                select(Payment)
+                .where(
                     Payment.subscription_id == subscription.id,
                     Payment.plan_id.isnot(None),
                     Payment.status == PaymentStatusEnum.PENDING,
                     Payment.created_at >= subscription.current_period_start,
                     pending_can_still_settle(utcnow()),
                 )
+                .order_by(Payment.created_at.desc(), Payment.id.desc())
+                .limit(1)
             )
-        ).first()
-        return pending is not None
+        ).scalar_one_or_none()
 
     async def change_plan(self, workspace_id: UUID, new_plan_id: UUID) -> ChangePlanResponse:
         now = utcnow()
@@ -193,6 +184,8 @@ class PlanChangeMixin:
 
         if not has_paid_coverage(subscription, now):
             raise PaidPeriodEnded()
+        if period_is_prepaid(subscription, now):
+            raise PrepaidPeriodChange()
         if await self.has_pending_renewal(subscription):
             raise RenewalPaymentPending()
 
@@ -205,10 +198,10 @@ class PlanChangeMixin:
         if not new_plan or not new_plan.is_active or new_plan.currency != old_plan.currency:
             raise PlanChangeTargetUnavailable()
 
-        quote = compute_plan_change_quote(subscription, old_plan, new_plan, now)
-        if plan_change_direction(quote) == PlanChangeDirectionEnum.DOWNGRADE:
+        if plan_change_direction(old_plan, new_plan) == PlanChangeDirectionEnum.DOWNGRADE:
             return await self._schedule_downgrade(subscription, new_plan)
 
+        quote = compute_plan_change_quote(subscription, old_plan, new_plan, now)
         clear_scheduled_plan_change(subscription)
         credit_for_remaining = quote.credit_for_remaining
         new_prorated_cost = quote.new_prorated_cost
@@ -282,18 +275,41 @@ class PlanChangeMixin:
         subscription = await lock_workspace_subscription(self.db, workspace_id)
         if not subscription:
             return None
+        if period_is_prepaid(subscription, utcnow()):
+            raise PrepaidPeriodChange()
+        if await self.has_pending_renewal(subscription):
+            raise RenewalPaymentPending()
         if not clear_scheduled_plan_change(subscription):
             raise NoScheduledPlanChange()
         await self.db.commit()
         return subscription
 
-    async def scheduled_plan_change(self, subscription: Subscription) -> ScheduledPlanChange | None:
+    async def scheduled_plan_change(
+        self, subscription: Subscription, pending: Payment | None
+    ) -> ScheduledPlanChange | None:
+        if (
+            subscription.status in (SubscriptionStatusEnum.ACTIVE, SubscriptionStatusEnum.PAST_DUE)
+            and subscription.previous_plan_id is not None
+            and period_is_prepaid(subscription, utcnow())
+        ):
+            return ScheduledPlanChange(subscription.plan, subscription.current_period_start)
+        if (
+            pending is not None
+            and pending.plan_id != subscription.plan_id
+            and pending.service_period_start in (None, subscription.current_period_end)
+            and pending.currency == subscription.plan.currency
+            and await payment_renews_this_subscription(self.db, subscription, pending.plan_id)
+        ):
+            plan = await self.db.get(BillingPlan, pending.plan_id)
+            applies_at = pending.service_period_start or subscription.current_period_end
+            if plan is not None and applies_at is not None:
+                return ScheduledPlanChange(plan, applies_at)
         return await load_scheduled_plan_change(self.db, subscription)
 
     async def preview_plan_change(self, workspace_id: UUID, new_plan_id: UUID) -> PlanChangePreviewResponse:
         result = await self.db.execute(
             select(Subscription)
-            .options(selectinload(Subscription.plan))
+            .options(selectinload(Subscription.plan), selectinload(Subscription.previous_plan))
             .where(
                 Subscription.workspace_id == workspace_id,
                 Subscription.status == SubscriptionStatusEnum.ACTIVE,
@@ -304,6 +320,8 @@ class PlanChangeMixin:
             raise ActiveSubscriptionNotFound()
         if not has_paid_coverage(subscription, utcnow()):
             raise PaidPeriodEnded()
+        if period_is_prepaid(subscription, utcnow()):
+            raise PrepaidPeriodChange()
         if await self.has_pending_renewal(subscription):
             raise RenewalPaymentPending()
 
@@ -312,8 +330,12 @@ class PlanChangeMixin:
         if not new_plan or not new_plan.is_active or new_plan.currency != subscription.plan.currency:
             raise PlanChangeTargetUnavailable()
 
-        quote = compute_plan_change_quote(subscription, subscription.plan, new_plan, utcnow())
-        direction = plan_change_direction(quote)
+        direction = plan_change_direction(subscription.plan, new_plan)
+        quote = (
+            PlanChangeQuote(0, 0, 0, 0, False, 0)
+            if direction == PlanChangeDirectionEnum.DOWNGRADE
+            else compute_plan_change_quote(subscription, subscription.plan, new_plan, utcnow())
+        )
         return PlanChangePreviewResponse(
             direction=direction,
             applies_at=subscription.current_period_end if direction == PlanChangeDirectionEnum.DOWNGRADE else None,

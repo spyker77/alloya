@@ -29,7 +29,7 @@ from src.schemas.call import (
     RecordingResponse,
 )
 from src.schemas.dial import DemoCallRequest, DemoCallResponse, DialRequest, DialResponse
-from src.schemas.live_events import LiveWhisperRequest, LiveWhisperResponse
+from src.schemas.live_events import LiveWhisperAvailabilityResponse, LiveWhisperRequest, LiveWhisperResponse
 from src.security.bot_traps import looks_like_bot
 from src.security.destination_filter import allowed_country_codes_phrase, looks_like_bad_destination
 from src.security.jwt import create_demo_token
@@ -51,7 +51,7 @@ from src.services.dial import (
     place_outbound_call,
 )
 from src.services.do_not_call import DO_NOT_CALL_DETAIL
-from src.services.live import publish_whisper
+from src.services.live import get_whisper_availability, publish_whisper
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/calls", tags=["calls"])
@@ -392,7 +392,24 @@ async def cancel_call(call_id: UUID, ws: WorkspaceMember, call_service: CallSvc)
             "звонок",
         )
 
-    return await call_service.cancel_call(call)
+    current = await call_service.cancel_call(call)
+    if current.status != CallStatusEnum.CANCELLED:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Статус звонка изменился. Обновите страницу")
+    return current
+
+
+@router.get("/{call_id}/whisper")
+async def get_call_whisper_availability(
+    call_id: UUID,
+    ws: WorkspaceAdmin,
+    call_service: CallSvc,
+) -> LiveWhisperAvailabilityResponse:
+    """Проверяет, может ли обслуживающий звонок ассистент принять подсказку"""
+    call = await call_service.get_call_for_workspace(call_id, ws.workspace_id)
+    if not call:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Звонок не найден")
+    available = call.status == CallStatusEnum.PROCESSING and await get_whisper_availability(call_id, ws.workspace_id)
+    return LiveWhisperAvailabilityResponse(available=available)
 
 
 @router.post("/{call_id}/whisper")
@@ -418,6 +435,4 @@ async def send_whisper(
             detail="Подсказка доступна только для активных звонков",
         )
 
-    await publish_whisper(call_id, body.text)
-
-    return LiveWhisperResponse(success=True)
+    return await publish_whisper(call_id, ws.workspace_id, body)

@@ -3,7 +3,6 @@ from unittest.mock import AsyncMock
 
 from tests.handlers._factories import make_web_handler
 
-from src.handlers.call_helpers.compensation import CompensationEnum
 from src.handlers.call_helpers.lines import TOOL_FILLER_LINES
 
 
@@ -49,16 +48,34 @@ async def test_the_knowledge_bridge_speaks_while_the_answer_is_still_being_writt
     handler._cp_generate_off_band_answer = slow_answer
     handler._cp_play_reengagement = AsyncMock(side_effect=release_after_the_line)
 
-    await handler._cp_answer_while_bridging_once(handler.provider_ws, "сколько стоит", "")
+    await handler._cp_answer_while_bridging_once(
+        handler.provider_ws,
+        "сколько стоит",
+        "",
+        (handler._cp_tool_generation(), handler._cp_caller_turns),
+    )
 
     assert _lines_spoken(handler) == [TOOL_FILLER_LINES[0]]
 
 
-async def test_a_filler_the_caller_talked_over_sends_the_knowledge_answer_down_the_compensation_path():
+async def test_a_filler_interruption_retires_the_knowledge_answer():
     handler = _handler()
-    handler._cp_play_reengagement = AsyncMock(return_value=False)
-    handler._cp_generate_off_band_answer = AsyncMock(return_value=None)
-    handler.turn.caller_speaking = True
 
-    assert await handler._cp_answer_while_bridging_once(handler.provider_ws, "сколько стоит", "") is True
-    assert handler._cp_drain_compensations()[CompensationEnum.KB_OFF_BAND_ANSWER.value] == 1
+    async def interrupted_filler(text):
+        handler.turn.caller_speaking = True
+        return False
+
+    handler._cp_play_reengagement = AsyncMock(side_effect=interrupted_filler)
+    handler._cp_generate_off_band_answer = AsyncMock(return_value=None)
+
+    assert (
+        await handler._cp_answer_while_bridging_once(
+            handler.provider_ws,
+            "сколько стоит",
+            "",
+            (handler._cp_tool_generation(), handler._cp_caller_turns),
+        )
+        is True
+    )
+    assert _lines_spoken(handler) == [TOOL_FILLER_LINES[0]]
+    handler._cp_play_pcm.assert_not_awaited()

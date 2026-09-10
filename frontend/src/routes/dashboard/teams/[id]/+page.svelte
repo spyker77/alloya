@@ -12,10 +12,11 @@
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Avatar } from '$lib/components/ui/avatar';
+	import { Alert } from '$lib/components/ui/alert';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { TeamForm } from '$lib/components/team-form';
 	import { AssistantTestCard } from '$lib/components/assistant-test-card';
-	import { Copy, FlaskConical } from '@lucide/svelte';
+	import { ArrowRight, Copy, FlaskConical } from '@lucide/svelte';
 	import { getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { trackUnsaved } from '$lib/stores/unsaved-changes.svelte';
@@ -35,6 +36,12 @@
 	const unsavedTracker = trackUnsaved('team', () => ({ name, description, memberIds, entryAssistantId }));
 
 	const testAssistantId = $derived(data.team.entry_assistant_id ?? data.team.members[0]?.id ?? null);
+	const testAssistant = $derived(data.team.members.find((member) => member.id === testAssistantId));
+	const hasDraftSetupChanges = $derived(
+		entryAssistantId !== testAssistantId ||
+			memberIds.length !== data.team.members.length ||
+			data.team.members.some((member) => !memberIds.includes(member.id))
+	);
 	const testAssistantHasConnections = $derived.by(() => {
 		const a = data.assistants.find((item) => item.id === testAssistantId);
 		return (a?.enabled_integration_connection_ids?.length ?? 0) > 0 || (a?.enabled_mcp_connection_ids?.length ?? 0) > 0;
@@ -84,6 +91,7 @@
 	$effect(() => {
 		if (data.team.id === loadedTeamId) return;
 		loadedTeamId = data.team.id;
+		showTestPanel = false;
 		name = data.team.name;
 		description = data.team.description ?? '';
 		memberIds = data.team.members.map((member) => member.id);
@@ -92,6 +100,11 @@
 	});
 
 	const busy = $derived(saveAction.isLoading || deleteAction.isLoading || cloneAction.isLoading);
+	const testUnavailable = $derived(busy || hasDraftSetupChanges || !testAssistantId);
+
+	$effect(() => {
+		if (testUnavailable) showTestPanel = false;
+	});
 
 	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();
@@ -106,7 +119,12 @@
 <DashboardPageMeta title={data.team.name} />
 
 <div class="space-y-6">
-	<PageHeader backHref="/dashboard/teams" title={data.team.name} description={m.teams_editsubtitle()}>
+	<PageHeader
+		backHref="/dashboard/teams"
+		title={data.team.name}
+		description={m.teams_editsubtitle()}
+		class="wrap-anywhere"
+	>
 		{#snippet actions()}
 			<Button variant="outline" onclick={() => cloneAction.run()} disabled={busy}>
 				{#if cloneAction.isLoading}
@@ -116,8 +134,12 @@
 				{/if}
 				{m.teams_clone()}
 			</Button>
-			{#if testAssistantId}
-				<Button onclick={() => (showTestPanel = !showTestPanel)}>
+			{#if testAssistantId || memberIds.length > 0}
+				<Button
+					onclick={() => (showTestPanel = !showTestPanel)}
+					disabled={testUnavailable}
+					aria-describedby={hasDraftSetupChanges ? 'team-test-draft' : 'team-test-config'}
+				>
 					{#if showTestPanel}
 						{m.common_cancel()}
 					{:else}
@@ -129,7 +151,20 @@
 		{/snippet}
 	</PageHeader>
 
-	{#if showTestPanel && testAssistantId}
+	{#if testAssistant || hasDraftSetupChanges}
+		<div class="space-y-2">
+			{#if testAssistant}
+				<p id="team-test-config" class="text-muted-foreground text-sm wrap-anywhere">
+					{m.teams_testsavedentry({ name: testAssistant.name })}
+				</p>
+			{/if}
+			{#if hasDraftSetupChanges}
+				<Alert id="team-test-draft" variant="info">{m.teams_testsavefirst()}</Alert>
+			{/if}
+		</div>
+	{/if}
+
+	{#if showTestPanel && testAssistantId && !testUnavailable}
 		<AssistantTestCard
 			assistantId={testAssistantId}
 			subject="team"
@@ -152,25 +187,25 @@
 		{#if data.team.members.length > 0}
 			<Card>
 				<CardHeader>
-					<CardTitle>{m.teams_form_members()}</CardTitle>
-					<CardDescription>{m.teams_form_membershint()}</CardDescription>
+					<CardTitle>{m.teams_profiles_title()}</CardTitle>
+					<CardDescription>{m.teams_profiles_description()}</CardDescription>
 				</CardHeader>
 				<CardContent class="grid gap-2 @xl:grid-cols-2">
 					{#each data.team.members as member (member.id)}
 						<a
 							href="/dashboard/assistants/{member.id}"
-							class="hover:bg-muted/50 flex items-center gap-3 rounded-lg border p-3 transition-colors"
+							class="hover:bg-muted/50 flex min-w-0 items-center gap-3 rounded-lg border p-3 transition-colors"
 						>
 							<Avatar name={member.name} seed={member.id} size="sm" />
 							<span class="min-w-0 flex-1 truncate text-sm font-medium">{member.name}</span>
-							<FlaskConical class="text-muted-foreground h-4 w-4 shrink-0" />
+							<ArrowRight class="text-muted-foreground h-4 w-4 shrink-0" />
 						</a>
 					{/each}
 				</CardContent>
 			</Card>
 		{/if}
 
-		<div class="flex items-center justify-between">
+		<div class="flex flex-wrap items-center justify-between gap-3">
 			<div class="flex gap-4">
 				<Button type="submit" disabled={busy}>
 					{#if saveAction.isLoading}

@@ -1,20 +1,65 @@
+from uuid import uuid4
+
 import pytest
 
+from src.enums.integration import IntegrationOutcomeStatusEnum
 from src.enums.telephony import MessageKindEnum, SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers.constants import AUDIO
 from src.handlers.call_helpers.messages import (
+    ACTION_SUMMARIES,
     MessageBuilder,
     MessageInput,
     _rewind_offset,
     asked_to_hold,
-    asked_to_repeat,
     caller_transcript_delta,
     caller_turn_placement,
     is_meaningful_transcript,
-    repeats_our_last_line,
     revises_last_caller,
     worth_searching,
 )
+from src.integrations.base import IntegrationOutcome
+
+
+def test_tool_actions_preserve_every_outcome_without_exposing_vendor_content():
+    expected = {
+        IntegrationOutcomeStatusEnum.READ: "Данные получены",
+        IntegrationOutcomeStatusEnum.CONFIRMED: "Действие выполнено",
+        IntegrationOutcomeStatusEnum.ACCEPTED: "Запрос принят",
+        IntegrationOutcomeStatusEnum.DECLINED: "Действие не выполнено",
+        IntegrationOutcomeStatusEnum.UNKNOWN: "Результат не подтверждён",
+        IntegrationOutcomeStatusEnum.BLOCKED: "Действие не отправлено",
+        IntegrationOutcomeStatusEnum.READBACK_REQUIRED: "Нужно подтвердить данные",
+    }
+    assert set(ACTION_SUMMARIES) == set(IntegrationOutcomeStatusEnum) == set(expected)
+    assistant_id = uuid4()
+    for status, summary in expected.items():
+        result = MessageBuilder.tool_action_message(
+            "native_booking",
+            IntegrationOutcome(text="vendor secret and arbitrary success claim", status=status),
+            250,
+            assistant_id,
+            "Продажи",
+        )
+        assert result.speaker is SpeakerEnum.SYSTEM
+        assert result.kind is MessageKindEnum.ACTION
+        assert result.turn is TurnPlacementEnum.NEW_TURN
+        assert result.content == summary
+        assert result.audio_offset_ms == 250
+        assert result.action_outcome.model_dump(mode="json") == {
+            "assistant_id": str(assistant_id),
+            "assistant_name": "Продажи",
+            "tool_name": "native_booking",
+            "outcome": status.value,
+            "summary": summary,
+        }
+    with pytest.raises(KeyError):
+        MessageBuilder.tool_action_message(
+            "native_booking",
+            IntegrationOutcome(text="raw", status="future"),
+            None,
+            None,
+            "Продажи",
+        )
 
 
 @pytest.mark.parametrize("junk", ["", " ", "…", "м", "а", "?!", ". ."])
@@ -307,50 +352,6 @@ def test_the_cursor_never_eats_into_a_word_that_merely_starts_the_same_way():
 )
 def test_only_a_real_question_is_worth_a_knowledge_search(text, searchable):
     assert worth_searching(text) is searchable
-
-
-LINE = "Расскажите подробнее, чем именно занимается ваш бизнес — подскажу, как Аллоя поможет именно вам."
-
-
-@pytest.mark.parametrize(
-    ("streamed", "repeat"),
-    [
-        (LINE, True),
-        ("Не совсем поняла. " + LINE, True),
-        ("Расскажите, чем занимается ваш бизнес, и я подскажу, как Аллоя поможет.", False),
-        ("Понял.", False),
-    ],
-)
-def test_a_reply_is_a_repeat_only_when_it_is_our_previous_sentence_again(streamed, repeat):
-    assert repeats_our_last_line(streamed, LINE) is repeat
-
-
-CAPABILITIES = (
-    "Я могу принимать входящие звонки и звонить клиентам, говорить естественно по-русски "
-    "и работать круглосуточно. Кстати, то, что вы сейчас слышите, — это и есть аллоя."
-)
-
-
-def test_a_reply_that_re_says_only_the_first_half_of_our_last_line_is_still_a_repeat():
-    restated = (
-        "Я могу принимать входящие звонки и звонить клиентам, говорить естественно по-русски "
-        "и работать круглосуточно. Могу помочь настроить сценарии ответов."
-    )
-
-    assert repeats_our_last_line(restated, CAPABILITIES) is True
-
-
-def test_a_short_courtesy_that_shares_only_a_stock_phrase_is_not_a_repeat():
-    assert repeats_our_last_line("Да, я здесь. Чем ещё могу помочь?", CAPABILITIES) is False
-
-
-@pytest.mark.parametrize("caller", ["повторите", "ещё раз, пожалуйста", "что?", "плохо слышно", "не расслышал"])
-def test_a_request_to_repeat_is_recognised(caller):
-    assert asked_to_repeat(caller) is True
-
-
-def test_an_ordinary_line_is_not_a_request_to_repeat():
-    assert asked_to_repeat("хочу записаться на стрижку") is False
 
 
 @pytest.mark.parametrize(

@@ -134,7 +134,7 @@ JUDGEMENTS = {
     ("DerivedSpecialty", "specialty"),
     ("ExtractedCallback", "asap"),
     ("ExtractedCallback", "requested"),
-    ("ExtractedCallback", "phone_mentioned"),
+    ("ExtractedCallback", "destination"),
     ("ExtractedCallback", "notes"),
     ("FraudResult", "risk_level"),
     ("FraudResult", "risk_score"),

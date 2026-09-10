@@ -24,6 +24,7 @@ class Message(AbstractBase):
     sequence: Mapped[int] = mapped_column(Integer, nullable=False)
     audio_offset_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     citations: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    action_outcome: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     search_vector: Mapped[str | None] = mapped_column(
         TSVECTOR,
         Computed("to_tsvector('russian', replace(replace(content, 'ё', 'е'), 'Ё', 'Е'))", persisted=True),

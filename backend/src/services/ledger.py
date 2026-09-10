@@ -75,9 +75,9 @@ async def _apply_balance_delta(
     subscription = await lock_workspace_subscription(db, subscription.workspace_id)
     if subscription is None:
         raise RuntimeError("Cannot change a wallet without a subscription")
-    current_cycle = await checkpoint_usage_cycle(db, subscription)
+    current_cycle = await checkpoint_usage_cycle(db, subscription, utcnow())
     if roll_usage_cycle(subscription, utcnow()):
-        current_cycle = await checkpoint_usage_cycle(db, subscription)
+        current_cycle = await checkpoint_usage_cycle(db, subscription, utcnow())
     spending_cycle = cycle if cycle is not None else current_cycle
     balance = subscription.credit_balance
 

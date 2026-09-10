@@ -33,7 +33,7 @@ from src.models.workspace import Workspace
 from src.schemas.call import AssistantConfig, CallMatch, HangupResponse, QueueStatus, TeammateRef
 from src.services.billing import can_workspace_make_calls
 from src.services.call_session import CallSessionService
-from src.services.call_state import terminalize_call
+from src.services.call_state import cancel_pending_call, terminalize_call
 from src.services.phone_number import PhoneNumberService
 from src.services.telephony_termination import terminate_call_leg
 from src.utils.db_utils import paginate
@@ -132,11 +132,11 @@ class CallService:
         )
 
     async def cancel_call(self, call: Call) -> Call:
-        call.status = CallStatusEnum.CANCELLED
-        await self.db.commit()
+        await cancel_pending_call(self.db, call.id)
+        await self.db.refresh(call, attribute_names=["status"])
 
         refreshed = await self.get_call_for_workspace(call.id, call.workspace_id)
-        logger.info(f"Call {call.id} cancelled")
+        logger.info(f"Call {call.id} cancellation resolved as {call.status}")
         return refreshed or call
 
     @staticmethod

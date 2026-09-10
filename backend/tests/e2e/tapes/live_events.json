@@ -3,113 +3,150 @@
     {
       "type": "active_calls",
       "calls": [],
-      "timestamp": "2026-08-14T12:59:03.478929+00:00"
+      "timestamp": "2026-09-10T09:00:56.774620+00:00"
     },
     {
       "type": "call_started",
-      "timestamp": "2026-08-14T12:59:04.858308+00:00",
-      "call_id": "2c67cf12-8ac8-410a-89e3-ead58e908d3f",
+      "timestamp": "2026-09-10T09:00:58.071734+00:00",
+      "call_id": "c6fdf060-9d81-4420-9d54-ca56229dc2f6",
       "data": {
         "called_number": "+70000000001",
         "outgoing_number": "+70000000002",
         "direction": "incoming",
-        "assistant_id": "a4fe4585-972e-40f2-9649-a2045db724a9",
-        "started_at": "2026-08-14T12:59:04.809574+00:00",
+        "assistant_id": "ff5fa2a5-20e3-4173-91f8-3078a2b8101f",
+        "started_at": "2026-09-10T09:00:58.047146+00:00",
         "status": null,
         "messages": []
       }
     },
     {
+      "type": "whisper_availability",
+      "timestamp": "2026-09-10T09:00:58.071980+00:00",
+      "call_id": "c6fdf060-9d81-4420-9d54-ca56229dc2f6",
+      "available": false
+    },
+    {
+      "type": "whisper_availability",
+      "timestamp": "2026-09-10T09:00:58.121134+00:00",
+      "call_id": "c6fdf060-9d81-4420-9d54-ca56229dc2f6",
+      "available": true
+    },
+    {
       "type": "transcript_update",
-      "timestamp": "2026-08-14T12:59:04.885000+00:00",
-      "call_id": "2c67cf12-8ac8-410a-89e3-ead58e908d3f",
+      "timestamp": "2026-09-10T09:00:58.205326+00:00",
+      "call_id": "c6fdf060-9d81-4420-9d54-ca56229dc2f6",
       "message": {
         "speaker": "assistant",
         "kind": "speech",
         "message": "Здравствуйте! Чем могу помочь?",
+        "sequence": 0,
         "audio_offset_ms": null,
+        "created_at": "2026-09-10T09:00:58.186325Z",
+        "updated_at": "2026-09-10T09:00:58.200767Z",
+        "action_outcome": null,
         "replaces_open_turn": false
       }
     },
     {
       "type": "transcript_update",
-      "timestamp": "2026-08-14T12:59:05.091733+00:00",
-      "call_id": "2c67cf12-8ac8-410a-89e3-ead58e908d3f",
-      "message": {
-        "speaker": "caller",
-        "kind": "speech",
-        "message": "переведите меня на техподдержку, приложение выдаёт ошибку при входе",
-        "audio_offset_ms": null,
-        "replaces_open_turn": false
-      }
-    },
-    {
-      "type": "transcript_update",
-      "timestamp": "2026-08-14T12:59:08.899754+00:00",
-      "call_id": "2c67cf12-8ac8-410a-89e3-ead58e908d3f",
-      "message": {
-        "speaker": "assistant",
-        "kind": "speech",
-        "message": "Секунду, восстанавливаю связь.",
-        "audio_offset_ms": null,
-        "replaces_open_turn": false
-      }
-    },
-    {
-      "type": "transcript_update",
-      "timestamp": "2026-08-14T12:59:12.908682+00:00",
-      "call_id": "2c67cf12-8ac8-410a-89e3-ead58e908d3f",
-      "message": {
-        "speaker": "assistant",
-        "kind": "speech",
-        "message": "Извините, у меня технические неполадки. Пожалуйста, перезвоните чуть позже.",
-        "audio_offset_ms": null,
-        "replaces_open_turn": false
-      }
-    },
-    {
-      "type": "transcript_update",
-      "timestamp": "2026-08-14T12:59:13.666224+00:00",
-      "call_id": "2c67cf12-8ac8-410a-89e3-ead58e908d3f",
+      "timestamp": "2026-09-10T09:00:58.362075+00:00",
+      "call_id": "c6fdf060-9d81-4420-9d54-ca56229dc2f6",
       "message": {
         "speaker": "system",
-        "kind": "internal",
-        "message": "Запрошено завершение звонка ИИ (попытка 1)",
+        "kind": "whisper",
+        "message": "Уточните, когда клиенту удобно перезвонить",
+        "sequence": 1,
         "audio_offset_ms": null,
-        "replaces_open_turn": false
-      }
-    },
-    {
-      "type": "transcript_update",
-      "timestamp": "2026-08-14T12:59:13.687876+00:00",
-      "call_id": "2c67cf12-8ac8-410a-89e3-ead58e908d3f",
-      "message": {
-        "speaker": "system",
-        "kind": "internal",
-        "message": "Звонок call_+70000000002_etvEh3n3dZSc завершён",
-        "audio_offset_ms": null,
+        "created_at": "2026-09-10T09:00:58.346759Z",
+        "updated_at": "2026-09-10T09:00:58.358141Z",
+        "action_outcome": null,
         "replaces_open_turn": false
       }
     },
     {
       "type": "call_ended",
-      "timestamp": "2026-08-14T12:59:13.828099+00:00",
-      "call_id": "2c67cf12-8ac8-410a-89e3-ead58e908d3f",
+      "timestamp": "2026-09-10T09:00:58.862071+00:00",
+      "call_id": "c6fdf060-9d81-4420-9d54-ca56229dc2f6",
       "data": {
         "status": "completed",
-        "duration": 8,
+        "duration": 0,
         "billed_cost": 0,
         "currency": "RUB",
-        "messages_count": 6,
-        "sentiment": "positive",
-        "summary": "e2e-fake",
-        "sentiment_score": 0.0,
-        "mood_curve": [],
-        "outcome": "resolved",
+        "messages_count": 2,
+        "sentiment": null,
+        "summary": null,
+        "sentiment_score": null,
+        "mood_curve": null,
+        "outcome": "no_connection",
         "recording_peaks": null,
         "recording_duration": null,
         "error": null
       }
+    },
+    {
+      "type": "whisper_availability",
+      "timestamp": "2026-09-10T09:00:58.862983+00:00",
+      "call_id": "c6fdf060-9d81-4420-9d54-ca56229dc2f6",
+      "available": false
+    },
+    {
+      "type": "whisper_availability",
+      "timestamp": "2026-09-10T09:00:58.863366+00:00",
+      "call_id": "c6fdf060-9d81-4420-9d54-ca56229dc2f6",
+      "available": false
     }
-  ]
+  ],
+  "capture": {
+    "source_sha256": {
+      "src/main.py": "4cd2894a7ef0e4bc467775ac4a1f188560b072a8a8ec5edb0be149c40e9e4e09",
+      "src/middleware.py": "e962e14911c343a3a12e89d77f0799d8b753828695238a4888b3b217517a4a27",
+      "src/api/calls.py": "290c3dfc8fa942f54727559a3f29fbf6c3df6473bf47d18b63f7be38ae13f0be",
+      "src/services/live.py": "e392eaa07a1912da7483f53ab365679611a4fbc2dc96a6eb35c18e02e0613780",
+      "src/handlers/call.py": "52f798f0dacd36982b640f1e5ceb34ae0c934f5a5d4761c531e7f3c59a7a237d",
+      "src/handlers/call_helpers/control_plane.py": "6c5ab062087bdaf0d79f6cdcf647032fa29a12f432b7e791e67abbc24eacb6f6",
+      "src/handlers/call_helpers/messages.py": "319500ba720ec2a4ec5eee05956bc59cf77d252c9e82c9f94f5d9af26c49db8e",
+      "src/schemas/live_events.py": "ce25fe48a950dba806ad07aa126f1d8800287ccc5de4b740d6027f79c324919e",
+      "src/schemas/call.py": "af69fe4a62813369a4955a07fbc209b4a3ed60685cafe8e17db36a163240e72e",
+      "src/models/message.py": "fed96de3f08196c42f9f3f6cf5b36e7d587da28a68d7759864fa4adda6ced68a",
+      "tests/e2e/conftest.py": "fbe719425f5f9329570bdd49f8f4dfb1fad772f598a72b1fdc6bb72779fa8a93",
+      "tests/e2e/seed.py": "c5d40975fef6669cf14400c1f6b388d7c6f466ff9c3f66d30be6a24a23eb9d3d",
+      "tests/e2e/fake_yandex.py": "510451745b39d582cbe788ff19149ba358167e90178f1b4570e05d68d3dfc5c9",
+      "tests/e2e/test_live_events.py": "ac9f2857d6559bce9a05f557bc669db3c358344af60271106ed2c462408a493f"
+    },
+    "request": {
+      "request_id": "02fa0f54-1819-47ad-8559-91d5e9dd4ad6",
+      "text": "Уточните, когда клиенту удобно перезвонить"
+    },
+    "receipt": {
+      "request_id": "02fa0f54-1819-47ad-8559-91d5e9dd4ad6",
+      "status": "delivered"
+    },
+    "replay": {
+      "request_id": "02fa0f54-1819-47ad-8559-91d5e9dd4ad6",
+      "status": "delivered"
+    },
+    "persisted_whisper": [
+      {
+        "speaker": "system",
+        "kind": "whisper",
+        "content": "Уточните, когда клиенту удобно перезвонить",
+        "sequence": 1,
+        "created_at": "2026-09-10T09:00:58.346759Z",
+        "updated_at": "2026-09-10T09:00:58.358141Z",
+        "audio_offset_ms": null,
+        "action_outcome": null
+      }
+    ],
+    "after_hangup": {
+      "availability": {
+        "available": false
+      },
+      "refusal": {
+        "error": {
+          "code": "bad_request",
+          "message": "Подсказка доступна только для активных звонков"
+        }
+      }
+    }
+  }
 }

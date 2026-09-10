@@ -81,6 +81,31 @@ async def test_update_team_members(test_client, auth_headers, create_assistant, 
     assert {m["id"] for m in body["members"]} == {str(a2.id)}
 
 
+async def test_move_entry_directly_reports_both_valid_teams(test_client, auth_headers, create_assistant, create_team):
+    moving = await create_assistant(name="Moving entry")
+    remaining = await create_assistant(name="Remaining member")
+    resident = await create_assistant(name="Destination entry")
+    source = await create_team(member_ids=[moving.id, remaining.id], entry_assistant_id=moving.id)
+    destination = await create_team(member_ids=[resident.id])
+
+    response = await test_client.patch(
+        f"/teams/{destination.id}",
+        json={"member_ids": [str(resident.id), str(moving.id)]},
+        headers=auth_headers,
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["entry_assistant_id"] == str(resident.id)
+    for team_id, member_ids, entry_id in (
+        (source.id, {str(remaining.id)}, str(remaining.id)),
+        (destination.id, {str(moving.id), str(resident.id)}, str(resident.id)),
+    ):
+        fetched = await test_client.get(f"/teams/{team_id}", headers=auth_headers)
+        assert fetched.status_code == 200
+        assert {m["id"] for m in fetched.json()["members"]} == member_ids
+        assert fetched.json()["entry_assistant_id"] == entry_id
+
+
 async def test_update_team_duplicate_name_conflicts(test_client, auth_headers, create_team):
     await create_team(name="Taken")
     team = await create_team(name="Free")

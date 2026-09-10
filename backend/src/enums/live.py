@@ -6,8 +6,15 @@ class LiveMessageTypeEnum(StrEnum):
     CALL_ENDED = "call_ended"
     TRANSCRIPT_UPDATE = "transcript_update"
     CALL_STATUS_UPDATE = "call_status_update"
-    WHISPER_SENT = "whisper_sent"
+    WHISPER_AVAILABILITY = "whisper_availability"
     DOCUMENT_READY = "document_ready"
     DOCUMENT_FAILED = "document_failed"
     CALL_SNAPSHOT = "call_snapshot"
     PHONE_STATUS_CHANGED = "phone_status_changed"
+
+
+class WhisperDeliveryStatusEnum(StrEnum):
+    DELIVERED = "delivered"
+    UNAVAILABLE = "unavailable"
+    FAILED = "failed"
+    TIMEOUT = "timeout"

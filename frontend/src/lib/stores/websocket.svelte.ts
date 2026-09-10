@@ -10,6 +10,7 @@ import {
 	WS_CLOSE_AUTH_FAILED
 } from '$lib/constants';
 import type { SpeakerType } from '$lib/constants';
+import type { ActionOutcome } from '$lib/api/generated';
 
 export type WebSocketEvent =
 	| {
@@ -21,7 +22,17 @@ export type WebSocketEvent =
 				status?: string;
 				assistant_id?: string;
 				started_at?: string;
-				messages?: Array<{ speaker: SpeakerType; kind: string; time: string; message: string }>;
+				messages?: Array<{
+					speaker: SpeakerType;
+					kind: string;
+					time: string;
+					message: string;
+					sequence?: number | null;
+					created_at?: string | null;
+					updated_at?: string | null;
+					audio_offset_ms?: number | null;
+					action_outcome?: ActionOutcome | null;
+				}>;
 			};
 			timestamp: string;
 	  }
@@ -35,6 +46,10 @@ export type WebSocketEvent =
 				message: string;
 				audio_offset_ms?: number | null;
 				replaces_open_turn?: boolean;
+				sequence?: number | null;
+				created_at?: string | null;
+				updated_at?: string | null;
+				action_outcome?: ActionOutcome | null;
 			};
 			timestamp: string;
 	  }
@@ -85,9 +100,9 @@ export type WebSocketEvent =
 			timestamp: string;
 	  }
 	| {
-			type: 'whisper_sent';
+			type: 'whisper_availability';
 			call_id: string;
-			text: string;
+			available: boolean;
 			timestamp: string;
 	  }
 	| {

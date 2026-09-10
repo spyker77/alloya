@@ -10,7 +10,7 @@ import type {
 	SubscriptionWithPlanResponse
 } from '$lib/api/generated';
 import * as api from '$lib/api/generated';
-import { deriveRunway, formatCostMinor, formatDateShort, formatNumber } from '$lib/utils';
+import { deriveRunway, formatCostMinor, formatDate, formatDateShort, formatNumber } from '$lib/utils';
 import { RunwayCard } from '$lib/components/ui/runway-card';
 import * as m from '$lib/i18n/messages-dashboard';
 import * as mShared from '$lib/i18n/messages-shared';
@@ -28,6 +28,7 @@ import { createMockPhoneNumber } from '../../setup';
 import { toast } from 'svelte-sonner';
 import { downloadCsv } from '$lib/utils/csv';
 import { ApiValidationError } from '$lib/api/client';
+import { liveWebSocket } from '$lib/stores/websocket.svelte';
 
 vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/dashboard/settings') } }));
 const region = vi.hoisted(() => ({ COUNTRY_CODE: 'RU', DEFAULT_CURRENCY: 'RUB' }));
@@ -48,7 +49,8 @@ vi.mock('$lib/api/generated', async (original) => ({
 	subscribe: vi.fn(),
 	getLegalEntityProfile: vi.fn(),
 	upsertLegalEntityProfile: vi.fn(),
-	getBillingOverview: vi.fn()
+	getBillingOverview: vi.fn(),
+	checkPaymentStatus: vi.fn()
 }));
 
 const DATE = '2026-09-06T12:00:00Z';
@@ -87,6 +89,7 @@ const cardProps: ComponentProps<typeof CurrentPlanCard> = {
 	trialSummary: null,
 	runway: null,
 	canChangePlan: true,
+	canCancelScheduledChange: true,
 	canSubscribe: false,
 	wireInvoiceTermDays: 14,
 	canCancel: true,
@@ -139,6 +142,19 @@ afterEach(async () => {
 });
 
 describe('current contract and recovery actions', () => {
+	it('shows the server retry time without promising a charge after cancellation', () => {
+		const retryAt = '2026-09-07T11:15:00Z';
+		const target = show(CurrentPlanCard, {
+			...cardProps,
+			subscription: { ...subscription, next_retry_at: retryAt }
+		});
+		expect(target.textContent).toContain(m.billing_next_retry({ date: formatDate(retryAt) }));
+		const cancelled = show(CurrentPlanCard, {
+			...cardProps,
+			subscription: { ...subscription, next_retry_at: retryAt, cancel_at_period_end: true }
+		});
+		expect(cancelled.textContent).not.toContain(m.billing_next_retry({ date: formatDate(retryAt) }));
+	});
 	it('keeps the empty-state pricing CTA in the application with the internal-navigation icon', () => {
 		const target = show(CurrentPlanCard, { ...cardProps, subscription: null, plan: null });
 		const link = target.querySelector<HTMLAnchorElement>('a[href="/pricing"]');
@@ -218,6 +234,82 @@ describe('current contract and recovery actions', () => {
 		expect(cancelScheduled).toHaveBeenCalledOnce();
 	});
 
+	it.each(['active', 'past_due'] as const)(
+		'keeps an unpaid selection cancellable after %s coverage expires',
+		(status) => {
+			const cancelScheduled = vi.fn();
+			const target = show(CurrentPlanCard, {
+				...cardProps,
+				canChangePlan: false,
+				canCancelScheduledChange: true,
+				subscription: { ...subscription, status, current_period_end: '2026-09-05T12:00:00Z' },
+				scheduledChange: { plan: { ...plan, monthly_price: 990000 }, applies_at: '2026-09-05T12:00:00Z' },
+				onCancelScheduledClick: cancelScheduled
+			});
+			const button = target.querySelector<HTMLButtonElement>('[data-testid="scheduled-plan-change-note"] button');
+			expect(button).not.toBeNull();
+			button!.click();
+			expect(cancelScheduled).toHaveBeenCalledOnce();
+		}
+	);
+
+	it.each([false, true])(
+		'shows funded terms without a tariff-cancel control when renewal cancellation is %s',
+		(cancelling) => {
+			const target = show(CurrentPlanCard, {
+				...cardProps,
+				canChangePlan: false,
+				subscription: {
+					...subscription,
+					current_period_start: '2026-09-07T12:00:00Z',
+					cancel_at_period_end: cancelling
+				},
+				canCancelScheduledChange: false,
+				scheduledChange: {
+					plan: { ...plan, id: 'sprout-next', name: 'Росток', tier: 'sprout', monthly_price: 990000 },
+					applies_at: subscription.current_period_end!
+				}
+			});
+			const note = target.querySelector('[data-testid="scheduled-plan-change-note"]');
+			expect(note?.textContent).toContain('Росток');
+			expect(note?.querySelector('button')).toBeNull();
+			expect(target.textContent).toContain(m.settings_changeplan_prepaid());
+			if (cancelling) {
+				expect(target.textContent).toContain(
+					m.settings_subscription_ends_on({ date: formatDateShort(subscription.current_period_end!, true) })
+				);
+				expect(target.textContent).not.toContain(
+					m.settings_period_ends_on({ date: formatDateShort(subscription.current_period_end!, true) })
+				);
+			}
+		}
+	);
+
+	it.each([
+		{ status: 'active', cancelling: false, cycleEnd: subscription.current_period_end!, refreshes: true },
+		{ status: 'active', cancelling: true, cycleEnd: subscription.current_period_end!, refreshes: false },
+		{ status: 'active', cancelling: true, cycleEnd: cardProps.usageCycleEnd!, refreshes: true },
+		{ status: 'cancelled', cancelling: false, cycleEnd: cardProps.usageCycleEnd!, refreshes: false }
+	] as const)(
+		'only promises minutes through funded cancellation: %j',
+		({ status, cancelling, cycleEnd, refreshes }) => {
+			const target = show(CurrentPlanCard, {
+				...cardProps,
+				subscription: { ...subscription, status, cancel_at_period_end: cancelling },
+				usageCycleEnd: cycleEnd,
+				runway: deriveRunway({
+					subscription,
+					trial: null,
+					cycleSecondsUsed: 60,
+					includedSecondsRemaining: 120,
+					monthlyBurnMinor: 0
+				})
+			});
+			const notice = m.billing_usage_cycle_ends_on({ date: formatDateShort(cycleEnd, true) });
+			expect(target.textContent?.includes(notice)).toBe(refreshes);
+		}
+	);
+
 	it('never calls a cancelled future period an upcoming renewal', () => {
 		const target = show(CurrentPlanCard, {
 			...cardProps,
@@ -249,7 +341,9 @@ describe('billing overview readiness', () => {
 		access_terminates_at: null,
 		calls_admitted: true,
 		can_change_plan: true,
+		can_cancel_scheduled_change: false,
 		can_subscribe: false,
+		can_topup: true,
 		scheduled_change: null,
 		can_cancel: true,
 		can_resume: false,
@@ -264,6 +358,222 @@ describe('billing overview readiness', () => {
 			months_remaining: null,
 			days_remaining: null
 		});
+	});
+
+	const payment: PaymentResponse = {
+		id: 'pending-payment',
+		workspace_id: subscription.workspace_id,
+		subscription_id: subscription.id,
+		plan_id: null,
+		amount: 10000,
+		received_amount: null,
+		refunded_amount: 0,
+		wallet_credit_minor: 0,
+		reconciliation_required: false,
+		currency: 'RUB',
+		status: 'pending',
+		description: null,
+		payment_provider: 'cloudpayments',
+		provider_transaction_id: 'hosted-order',
+		paid_at: null,
+		created_at: DATE,
+		recovery: { state: 'awaiting_confirmation', can_check_status: true, action: null, action_url: null }
+	};
+
+	it.each([false, true])(
+		'exposes the old blocker once and recovers it without a new checkout (recent=%s)',
+		async (alreadyRecent) => {
+			const blocker = { ...payment, created_at: '2026-09-01T12:00:00Z' };
+			const recent: PaymentResponse[] = Array.from({ length: 10 }, (_, index) => ({
+				...payment,
+				id: `settled-${index}`,
+				status: 'failed',
+				recovery: { state: 'failed', can_check_status: false, action: null, action_url: null }
+			}));
+			if (alreadyRecent) recent[9] = blocker;
+			vi.mocked(api.getBillingOverview).mockResolvedValue({
+				...overview,
+				can_topup: false,
+				blocking_payment: blocker,
+				recent_payments: recent
+			});
+			const target = show(BillingTab, {});
+			await vi.waitFor(() => expect(target.querySelector('#billing-payment-history')).not.toBeNull());
+			expect(target.querySelector('[data-testid="billing-status-banner-cta"]')?.getAttribute('href')).toBe(
+				'#billing-payment-history'
+			);
+			expect(target.querySelector('[data-testid="billing-topup-button"]')).toBeNull();
+			const rows = target.querySelectorAll('#billing-payment-history tbody tr');
+			expect(rows).toHaveLength(alreadyRecent ? 10 : 11);
+			expect(rows[0].textContent).toContain(m.settings_payment_check());
+			const checkButtons = [...target.querySelectorAll<HTMLButtonElement>('#billing-payment-history button')].filter(
+				(button) => button.textContent?.trim() === m.settings_payment_check()
+			);
+			expect(checkButtons).toHaveLength(2);
+			const settled: PaymentResponse = {
+				...blocker,
+				status: 'failed',
+				recovery: { state: 'declined', can_check_status: false, action: null, action_url: null }
+			};
+			vi.mocked(api.checkPaymentStatus).mockResolvedValue(settled);
+			vi.mocked(api.getBillingOverview).mockResolvedValue({
+				...overview,
+				blocking_payment: null,
+				recent_payments: [settled, ...recent.filter((entry) => entry.id !== blocker.id)].slice(0, 10)
+			});
+			checkButtons[0].click();
+			await vi.waitFor(() => expect(target.querySelector('[data-testid="billing-topup-button"]')).not.toBeNull());
+			expect(api.checkPaymentStatus).toHaveBeenCalledExactlyOnceWith({
+				path: { payment_id: blocker.id },
+				throwOnError: true
+			});
+			expect(target.querySelector('[data-kind="payment_recovery"]')).toBeNull();
+			expect(api.subscribe).not.toHaveBeenCalled();
+			expect(api.topupBalance).not.toHaveBeenCalled();
+		}
+	);
+
+	it('refreshes webhook-only payment and retry facts while visible, without contacting the bank', async () => {
+		vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+		const pending = {
+			...payment,
+			payment_provider: 'tochka_business' as const,
+			recovery: { ...payment.recovery!, can_check_status: false }
+		};
+		vi.mocked(api.getBillingOverview).mockResolvedValue({ ...overview, recent_payments: [pending] });
+		const target = show(BillingTab, {});
+		await vi.waitFor(() => expect(target.textContent).toContain(m.settings_payment_confirmation()));
+		const retryAt = '2026-09-07T11:15:00Z';
+		vi.mocked(api.getBillingOverview).mockResolvedValue({
+			...overview,
+			subscription: { ...subscription, next_retry_at: retryAt },
+			recent_payments: [
+				{
+					...pending,
+					status: 'succeeded',
+					recovery: { state: 'paid', can_check_status: false, action: null, action_url: null }
+				}
+			]
+		});
+		await vi.advanceTimersByTimeAsync(30_000);
+		await vi.waitFor(() => expect(target.textContent).toContain(m.settings_payment_paid()));
+		expect(target.textContent).toContain(m.billing_next_retry({ date: formatDate(retryAt) }));
+		expect(api.getBillingOverview).toHaveBeenCalledTimes(2);
+		expect(api.checkPaymentStatus).not.toHaveBeenCalled();
+		expect(api.subscribe).not.toHaveBeenCalled();
+		expect(api.topupBalance).not.toHaveBeenCalled();
+	});
+
+	it('pauses hidden refreshes, coalesces return events, and aborts and unsubscribes on unmount', async () => {
+		vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+		const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+		let reconnect!: () => void;
+		const unsubscribe = vi.fn();
+		vi.spyOn(liveWebSocket, 'on').mockImplementation((_event, handler) => {
+			reconnect = () => handler({ type: 'reconnected', timestamp: DATE } as never);
+			return unsubscribe;
+		});
+		vi.mocked(api.getBillingOverview).mockResolvedValue(overview);
+		const target = show(BillingTab, {});
+		await vi.waitFor(() => expect(target.querySelector('#spend-cap-input')).not.toBeNull());
+		visibility.mockReturnValue('hidden');
+		document.dispatchEvent(new Event('visibilitychange'));
+		await vi.advanceTimersByTimeAsync(90_000);
+		window.dispatchEvent(new Event('focus'));
+		reconnect();
+		expect(api.getBillingOverview).toHaveBeenCalledTimes(1);
+		let resolve!: (value: BillingOverviewResponse) => void;
+		vi.mocked(api.getBillingOverview).mockReturnValueOnce(
+			new Promise((done) => {
+				resolve = done;
+			})
+		);
+		visibility.mockReturnValue('visible');
+		document.dispatchEvent(new Event('visibilitychange'));
+		for (const event of ['focus', 'pageshow', 'online']) window.dispatchEvent(new Event(event));
+		reconnect();
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(api.getBillingOverview).toHaveBeenCalledTimes(2);
+		const signal = vi.mocked(api.getBillingOverview).mock.calls[1][0]!.signal!;
+		expect(signal.aborted).toBe(false);
+		await unmount(mounted.pop()!);
+		expect(signal.aborted).toBe(true);
+		expect(unsubscribe).toHaveBeenCalledOnce();
+		resolve(overview);
+		await vi.advanceTimersByTimeAsync(60_000);
+		for (const event of ['focus', 'pageshow', 'online']) window.dispatchEvent(new Event(event));
+		document.dispatchEvent(new Event('visibilitychange'));
+		expect(api.getBillingOverview).toHaveBeenCalledTimes(2);
+	});
+
+	it('does not reuse a pre-check overview and withholds stale payment actions if the fresh read fails', async () => {
+		vi.mocked(api.getBillingOverview).mockResolvedValue({ ...overview, recent_payments: [payment] });
+		const target = show(BillingTab, {});
+		await vi.waitFor(() => expect(target.textContent).toContain(m.settings_payment_check()));
+		let resolveOld!: (value: BillingOverviewResponse) => void;
+		vi.mocked(api.getBillingOverview).mockReturnValueOnce(
+			new Promise((resolve) => {
+				resolveOld = resolve;
+			})
+		);
+		window.dispatchEvent(new Event('focus'));
+		const settled: PaymentResponse = {
+			...payment,
+			status: 'succeeded',
+			recovery: { state: 'paid', can_check_status: false, action: null, action_url: null }
+		};
+		vi.mocked(api.checkPaymentStatus).mockResolvedValue(settled);
+		[...target.querySelectorAll<HTMLButtonElement>('button')]
+			.find((button) => button.textContent?.trim() === m.settings_payment_check())!
+			.click();
+		await vi.waitFor(() => expect(api.checkPaymentStatus).toHaveBeenCalledOnce());
+		window.dispatchEvent(new Event('online'));
+		expect(api.getBillingOverview).toHaveBeenCalledTimes(2);
+		vi.mocked(api.getBillingOverview).mockRejectedValueOnce(new Error('DB read unavailable'));
+		resolveOld({ ...overview, recent_payments: [payment] });
+		await vi.waitFor(() => expect(target.textContent).toContain(mShared.common_retry()));
+		expect(api.getBillingOverview).toHaveBeenCalledTimes(3);
+		expect(target.textContent).not.toContain(m.settings_payment_check());
+		expect(target.querySelector('[data-testid="billing-balance-card"]')).toBeNull();
+		vi.mocked(api.getBillingOverview).mockResolvedValue({ ...overview, recent_payments: [settled] });
+		[...target.querySelectorAll<HTMLButtonElement>('button')]
+			.find((button) => button.textContent?.trim() === mShared.common_retry())!
+			.click();
+		await vi.waitFor(() => expect(target.textContent).toContain(m.settings_payment_paid()));
+		expect(api.checkPaymentStatus).toHaveBeenCalledTimes(1);
+		expect(api.subscribe).not.toHaveBeenCalled();
+		expect(api.topupBalance).not.toHaveBeenCalled();
+	});
+
+	it('checks the existing attempt, reloads settled facts, and never creates a new payment', async () => {
+		vi.mocked(api.getBillingOverview).mockResolvedValue({ ...overview, recent_payments: [payment] });
+		let resolveCheck!: (payment: PaymentResponse) => void;
+		vi.mocked(api.checkPaymentStatus).mockReturnValueOnce(
+			new Promise((resolve) => {
+				resolveCheck = resolve;
+			})
+		);
+		const target = show(BillingTab, {});
+		await vi.waitFor(() => expect(target.textContent).toContain(m.settings_payment_check()));
+		[...target.querySelectorAll<HTMLButtonElement>('button')]
+			.find((button) => button.textContent?.trim() === m.settings_payment_check())!
+			.click();
+		flushSync();
+		expect(api.checkPaymentStatus).toHaveBeenCalledWith({ path: { payment_id: payment.id }, throwOnError: true });
+		expect(target.textContent).toContain(m.settings_payment_checking());
+		const settled: PaymentResponse = {
+			...payment,
+			status: 'succeeded',
+			received_amount: payment.amount,
+			recovery: { state: 'paid', can_check_status: false, action: null, action_url: null }
+		};
+		vi.mocked(api.getBillingOverview).mockResolvedValue({ ...overview, recent_payments: [settled] });
+		resolveCheck(settled);
+		await vi.waitFor(() => expect(target.textContent).toContain(m.settings_payment_paid()));
+		expect(target.textContent).toContain(m.settings_payment_checked());
+		expect(target.textContent).not.toContain(m.settings_payment_check());
+		expect(api.subscribe).not.toHaveBeenCalled();
+		expect(api.topupBalance).not.toHaveBeenCalled();
 	});
 
 	it('withholds financial facts and controls until the overview resolves, then enables a real cap edit', async () => {
@@ -317,6 +627,7 @@ describe('billing overview readiness', () => {
 			subscription: null,
 			included_seconds_remaining: 0,
 			can_subscribe: true,
+			can_topup: false,
 			can_change_plan: false,
 			can_cancel: false
 		});
@@ -437,7 +748,9 @@ describe('admission banners', () => {
 		access_terminates_at: null,
 		calls_admitted: true,
 		can_change_plan: true,
+		can_cancel_scheduled_change: false,
 		can_subscribe: false,
+		can_topup: true,
 		scheduled_change: null,
 		can_cancel: true,
 		can_resume: false,
@@ -511,6 +824,94 @@ describe('payment history', () => {
 		expect(
 			target.textContent?.split(m.settings_payment_refunded({ amount: formatCostMinor(20001, 'BYN', 2) }))
 		).toHaveLength(3);
+	});
+	it.each(['authentication_required', 'awaiting_confirmation'] as const)(
+		'shows %s on both layouts without offering another payment',
+		(state) => {
+			const onCheckStatus = vi.fn();
+			const target = show(PaymentHistoryCard, {
+				recentPayments: [
+					{
+						...payment,
+						status: 'pending',
+						recovery: {
+							state,
+							can_check_status: true,
+							action: null,
+							action_url: null
+						}
+					}
+				],
+				isLoading: false,
+				onCheckStatus
+			});
+			const label =
+				state === 'authentication_required' ? m.settings_payment_authentication() : m.settings_payment_confirmation();
+			expect(target.textContent?.split(label)).toHaveLength(3);
+			expect(target.querySelectorAll('a')).toHaveLength(0);
+			const checks = [...target.querySelectorAll<HTMLButtonElement>('button')].filter(
+				(button) => button.textContent?.trim() === m.settings_payment_check()
+			);
+			expect(checks).toHaveLength(2);
+			checks[0].click();
+			expect(onCheckStatus).toHaveBeenCalledExactlyOnceWith(payment.id);
+		}
+	);
+	it('reopens only the server-provided invoice for that attempt', () => {
+		const invoiceUrl = 'https://business.tbank.ru/invoice/existing';
+		const target = show(PaymentHistoryCard, {
+			recentPayments: [
+				{
+					...payment,
+					payment_provider: 'tbank_business',
+					status: 'pending',
+					recovery: {
+						state: 'awaiting_payment',
+						can_check_status: true,
+						action: 'open_invoice',
+						action_url: invoiceUrl
+					}
+				}
+			],
+			isLoading: false
+		});
+		const links = [...target.querySelectorAll<HTMLAnchorElement>('a')];
+		expect(links).toHaveLength(2);
+		for (const link of links) {
+			expect(link.href).toBe(invoiceUrl);
+			expect(link.textContent).toContain(m.settings_payment_invoice());
+			expect(link.rel).toContain('noopener');
+		}
+	});
+	it('gives mobile recovery a full-width row independent of the amount and date', () => {
+		const target = show(PaymentHistoryCard, {
+			recentPayments: (['declined', 'processing', 'authentication_required'] as const).map((state, index) => ({
+				...payment,
+				id: `mobile-${index}`,
+				description: `mobile-${index}`,
+				recovery: {
+					state,
+					can_check_status: true,
+					action: null,
+					action_url: null
+				}
+			})),
+			isLoading: false,
+			onCheckStatus: vi.fn()
+		});
+		for (const purpose of target.querySelectorAll('.md\\:hidden [title]')) {
+			const recoveryRow = purpose.parentElement!;
+			const layout = recoveryRow.parentElement!;
+			expect(layout.classList.contains('grid')).toBe(true);
+			expect(layout.classList.contains('min-w-0')).toBe(true);
+			expect(recoveryRow.classList.contains('min-w-0')).toBe(true);
+			expect(recoveryRow.classList.contains('items-end')).toBe(false);
+			expect(layout.firstElementChild?.textContent).toContain(formatCostMinor(payment.amount, 'BYN', 2));
+			expect(layout.firstElementChild?.textContent).toContain(formatDate(DATE));
+			expect(recoveryRow.querySelector('button')?.textContent).toContain(m.settings_payment_check());
+		}
+		expect(target.querySelectorAll('.md\\:hidden [title]')).toHaveLength(3);
+		expect(target.querySelectorAll('tbody tr')).toHaveLength(3);
 	});
 	it('sorts partial payments by the actual received amount shown', () => {
 		const target = show(PaymentHistoryCard, {
@@ -1137,7 +1538,13 @@ describe('wallet and amount entry', () => {
 			days_remaining: 714
 		});
 		vi.mocked(api.setSpendCap).mockResolvedValue(subscription);
-		const target = show(BalanceCard, { subscription, rentalAtRisk: false, onReload: vi.fn(), onTopupClick: vi.fn() });
+		const target = show(BalanceCard, {
+			subscription,
+			canTopup: true,
+			rentalAtRisk: false,
+			onReload: vi.fn(),
+			onTopupClick: vi.fn()
+		});
 		await vi.waitFor(() => expect(target.textContent).toContain('714'));
 		expect(target.textContent).toContain('Оценка только для аренды номеров');
 		expect(target.textContent).toContain('продление подписки тоже расходуют этот баланс');

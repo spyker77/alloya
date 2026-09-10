@@ -25,10 +25,12 @@
 		| 'spend_cap'
 		| 'bundle_exhausted'
 		| 'payment_pending'
+		| 'payment_recovery'
 		| 'blocked'
 		| 'balance_low';
 
 	const banner = $derived.by<Kind | null>(() => {
+		if (overview?.blocking_payment) return 'payment_recovery';
 		const sub = overview?.subscription;
 		if (!sub) return null;
 
@@ -61,6 +63,14 @@
 	const view = $derived.by(() => {
 		if (!banner) return null;
 		switch (banner) {
+			case 'payment_recovery':
+				return {
+					variant: 'warning',
+					icon: TriangleAlert,
+					heading: m.settings_payment_recovery_title(),
+					body: m.settings_payment_recovery_help(),
+					action: 'review_payment'
+				} as const;
 			case 'grace':
 				return {
 					variant: 'warning',
@@ -146,7 +156,11 @@
 					<Button variant="default" size="sm" onclick={onResubscribeClick} data-testid="billing-status-banner-cta">
 						{recoveryActionLabel(overview?.subscription?.status)}
 					</Button>
-				{:else if view.action !== 'none'}
+				{:else if view.action === 'review_payment'}
+					<Button variant="outline" size="sm" href="#billing-payment-history" data-testid="billing-status-banner-cta">
+						{m.settings_paymenthistory()}
+					</Button>
+				{:else if view.action === 'topup' && overview?.can_topup}
 					<Button
 						variant={view.variant === 'error' ? 'default' : 'outline'}
 						size="sm"

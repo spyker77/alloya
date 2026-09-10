@@ -3,24 +3,43 @@ import contextlib
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from uuid import UUID
+from dataclasses import dataclass
+from time import monotonic
+from uuid import UUID, uuid4
 
 import orjson
 from fastapi import WebSocket
 from redis.asyncio import Redis
 from redis.asyncio.client import PubSub
-from sqlalchemy import select
 
 from src.config import CONFIG
-from src.enums.telephony import CallStatusEnum, PhoneNumberStatusEnum
-from src.infrastructure.db import db_context
-from src.infrastructure.redis import redis_context
-from src.models.call import Call
-from src.schemas.live_events import BaseLiveEvent, LivePhoneStatusChangedEvent
+from src.enums.live import WhisperDeliveryStatusEnum
+from src.enums.telephony import PhoneNumberStatusEnum
+from src.infrastructure.redis import redis_context, subscribe_confirmed
+from src.schemas.live_events import (
+    BaseLiveEvent,
+    LivePhoneStatusChangedEvent,
+    LiveWhisperAvailabilityEvent,
+    LiveWhisperRequest,
+    LiveWhisperResponse,
+    WhisperCommand,
+    WhisperReply,
+)
 
 logger = logging.getLogger(__name__)
 
-WhisperListener = Callable[[str], Awaitable[None]]
+WhisperListener = Callable[[str], Awaitable[WhisperDeliveryStatusEnum]]
+WhisperAvailability = Callable[[], bool]
+WHISPER_RECEIPT_TTL = 300.0
+WHISPER_RECEIPT_LIMIT = 512
+MAX_PENDING_WHISPER_REQUESTS = 128
+
+
+@dataclass
+class WhisperReceipt:
+    text: str
+    result: asyncio.Future[WhisperDeliveryStatusEnum]
+    expires_at: float
 
 
 async def publish_workspace_event(workspace_id: UUID, event: BaseLiveEvent) -> None:
@@ -33,10 +52,51 @@ async def publish_workspace_event(workspace_id: UUID, event: BaseLiveEvent) -> N
         logger.warning(f"Failed to publish workspace event {event.type}: {e}")
 
 
-async def publish_whisper(call_id: UUID, text: str) -> None:
-    async with redis_context() as redis:
-        channel = f"{LiveConnectionManager.WHISPER_CHANNEL_PREFIX}{call_id}"
-        await redis.publish(channel, text)
+async def _whisper_request(call_id: UUID, command: WhisperCommand) -> WhisperReply:
+    fallback = WhisperReply(request_id=command.request_id, available=False, status=WhisperDeliveryStatusEnum.TIMEOUT)
+    try:
+        async with asyncio.timeout(LiveConnectionManager.WHISPER_DELIVERY_TIMEOUT + 2), redis_context() as redis:
+            reply_channel = f"{LiveConnectionManager.WHISPER_REPLY_PREFIX}{call_id}:{command.request_id}"
+            async with redis.pubsub() as pubsub:
+                if not await subscribe_confirmed(pubsub, reply_channel):
+                    return fallback
+                await redis.publish(
+                    f"{LiveConnectionManager.WHISPER_CHANNEL_PREFIX}{call_id}",
+                    command.model_dump_json(),
+                )
+                async for message in pubsub.listen():
+                    if message["type"] != "message":
+                        continue
+                    reply = WhisperReply.model_validate_json(message["data"])
+                    if reply.request_id == command.request_id:
+                        return reply
+    except TimeoutError:
+        return fallback
+    except Exception:
+        logger.exception(f"Whisper request failed for call {call_id}")
+        return fallback.model_copy(update={"status": WhisperDeliveryStatusEnum.FAILED})
+    return fallback
+
+
+async def publish_whisper(call_id: UUID, workspace_id: UUID, request: LiveWhisperRequest) -> LiveWhisperResponse:
+    reply = await _whisper_request(
+        call_id,
+        WhisperCommand(
+            request_id=request.request_id,
+            workspace_id=workspace_id,
+            text=request.text,
+        ),
+    )
+    return LiveWhisperResponse(request_id=request.request_id, status=reply.status or WhisperDeliveryStatusEnum.FAILED)
+
+
+async def get_whisper_availability(call_id: UUID, workspace_id: UUID) -> bool:
+    reply = await _whisper_request(call_id, WhisperCommand(request_id=uuid4(), workspace_id=workspace_id, text=None))
+    return reply.available
+
+
+async def publish_whisper_availability(workspace_id: UUID, call_id: UUID, available: bool) -> None:
+    await publish_workspace_event(workspace_id, LiveWhisperAvailabilityEvent(call_id=str(call_id), available=available))
 
 
 async def publish_phone_status_changed(workspace_id: UUID, phone_id: UUID, status: PhoneNumberStatusEnum) -> None:
@@ -46,28 +106,11 @@ async def publish_phone_status_changed(workspace_id: UUID, phone_id: UUID, statu
     )
 
 
-async def hangup_demo_call(call_id: UUID) -> None:
-    try:
-        async with db_context() as db:
-            result = await db.execute(select(Call).where(Call.id == call_id))
-            call = result.scalar_one_or_none()
-
-            if not call:
-                return
-
-            if call.status == CallStatusEnum.QUEUED:
-                call.status = CallStatusEnum.CANCELLED
-                await db.commit()
-                logger.info(f"Demo call {call_id} cancelled (viewer disconnected)")
-
-    except Exception as e:
-        logger.warning(f"Error hanging up demo call {call_id}: {e}")
-
-
 class LiveConnectionManager:
     CHANNEL_PREFIX = "alloya:live:"
     AUDIO_CHANNEL_PREFIX = "alloya:audio:"
     WHISPER_CHANNEL_PREFIX = "alloya:whisper:"
+    WHISPER_REPLY_PREFIX = "alloya:whisper-reply:"
     WHISPER_DELIVERY_TIMEOUT = 10.0
     DASHBOARD_SEND_TIMEOUT = 5.0
     SUBSCRIBE_CONFIRM_TIMEOUT = 10.0
@@ -78,7 +121,9 @@ class LiveConnectionManager:
         self._subscribed = asyncio.Event()
 
         self.active_connections: dict[str, list[WebSocket]] = {}
-        self.whisper_listeners: dict[str, list[WhisperListener]] = {}
+        self.whisper_listeners: dict[str, list[tuple[WhisperListener, WhisperAvailability, UUID]]] = {}
+        self._whisper_receipts: dict[tuple[str, UUID, UUID], WhisperReceipt] = {}
+        self._whisper_tasks: set[asyncio.Task] = set()
         self._lock = asyncio.Lock()
 
     async def start(self) -> None:
@@ -116,6 +161,10 @@ class LiveConnectionManager:
             with suppress(asyncio.CancelledError):
                 await self._subscriber_task
 
+        tasks = list(self._whisper_tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         await self._close_sub_redis()
         logger.info("LiveConnectionManager stopped")
 
@@ -163,7 +212,16 @@ class LiveConnectionManager:
             channel = message["channel"]
 
             if channel.startswith(self.WHISPER_CHANNEL_PREFIX):
-                await self._deliver_whisper(channel[len(self.WHISPER_CHANNEL_PREFIX) :], message["data"])
+                if len(self._whisper_tasks) >= MAX_PENDING_WHISPER_REQUESTS:
+                    continue
+                call_id = channel[len(self.WHISPER_CHANNEL_PREFIX) :]
+                if call_id not in self.whisper_listeners and not any(
+                    key[0] == call_id for key in self._whisper_receipts
+                ):
+                    continue
+                task = asyncio.create_task(self._serve_whisper(call_id, message["data"]))
+                self._whisper_tasks.add(task)
+                task.add_done_callback(self._whisper_tasks.discard)
                 continue
 
             try:
@@ -176,10 +234,16 @@ class LiveConnectionManager:
                 workspace_id = channel.split(":ws:")[-1]
                 await self._deliver_to_local_connections(workspace_id, data)
 
-    async def add_whisper_listener(self, call_id: UUID, listener: WhisperListener) -> None:
+    async def add_whisper_listener(
+        self,
+        call_id: UUID,
+        listener: WhisperListener,
+        available: WhisperAvailability,
+        workspace_id: UUID,
+    ) -> None:
         cid = str(call_id)
         async with self._lock:
-            self.whisper_listeners.setdefault(cid, []).append(listener)
+            self.whisper_listeners.setdefault(cid, []).append((listener, available, workspace_id))
 
     async def remove_whisper_listener(self, call_id: UUID, listener: WhisperListener) -> None:
         cid = str(call_id)
@@ -187,23 +251,75 @@ class LiveConnectionManager:
             listeners = self.whisper_listeners.get(cid)
             if listeners is None:
                 return
-            if listener in listeners:
-                listeners.remove(listener)
+            listeners[:] = [entry for entry in listeners if entry[0] != listener]
             if not listeners:
                 del self.whisper_listeners[cid]
 
-    async def _deliver_whisper(self, call_id: str, text: str) -> None:
+    async def _serve_whisper(self, call_id: str, payload: str) -> None:
+        try:
+            command = WhisperCommand.model_validate_json(payload)
+            reply = await self._deliver_whisper(call_id, command)
+            if reply is not None:
+                async with redis_context() as redis:
+                    await redis.publish(
+                        f"{self.WHISPER_REPLY_PREFIX}{call_id}:{command.request_id}", reply.model_dump_json()
+                    )
+        except Exception:
+            logger.exception(f"Whisper command failed for call {call_id}")
+
+    async def _deliver_whisper(self, call_id: str, command: WhisperCommand) -> WhisperReply | None:
+        key = (call_id, command.workspace_id, command.request_id)
         async with self._lock:
             listeners = list(self.whisper_listeners.get(call_id, []))
+            if any(owner != command.workspace_id for _, _, owner in listeners):
+                return WhisperReply(
+                    request_id=command.request_id,
+                    available=False,
+                    status=WhisperDeliveryStatusEnum.UNAVAILABLE,
+                )
+            now = monotonic()
+            self._whisper_receipts = {
+                k: receipt
+                for k, receipt in self._whisper_receipts.items()
+                if not receipt.result.done() or receipt.expires_at > now
+            }
+            receipt = self._whisper_receipts.get(key)
+            if not listeners and receipt is None:
+                return None
+            available = len(listeners) == 1 and listeners[0][1]()
+            reply = WhisperReply(request_id=command.request_id, available=available)
+            if command.text is None:
+                return reply
+            if receipt is not None:
+                if receipt.text != command.text:
+                    return reply.model_copy(update={"status": WhisperDeliveryStatusEnum.FAILED})
+                owns_delivery = False
+            else:
+                if len(self._whisper_receipts) >= WHISPER_RECEIPT_LIMIT:
+                    return reply.model_copy(update={"status": WhisperDeliveryStatusEnum.UNAVAILABLE})
+                receipt = WhisperReceipt(command.text, asyncio.get_running_loop().create_future(), now)
+                self._whisper_receipts[key] = receipt
+                owns_delivery = True
 
-        for listener in listeners:
+        if owns_delivery:
+            status = WhisperDeliveryStatusEnum.UNAVAILABLE
             try:
-                async with asyncio.timeout(self.WHISPER_DELIVERY_TIMEOUT):
-                    await listener(text)
+                if available:
+                    async with asyncio.timeout(self.WHISPER_DELIVERY_TIMEOUT):
+                        status = WhisperDeliveryStatusEnum(await listeners[0][0](command.text))
             except TimeoutError:
-                logger.warning(f"Whisper delivery timed out after {self.WHISPER_DELIVERY_TIMEOUT}s for call {call_id}")
+                status = WhisperDeliveryStatusEnum.TIMEOUT
+            except asyncio.CancelledError:
+                receipt.result.set_result(WhisperDeliveryStatusEnum.TIMEOUT)
+                receipt.expires_at = monotonic() + WHISPER_RECEIPT_TTL
+                raise
             except Exception:
                 logger.exception(f"Whisper delivery failed for call {call_id}")
+                status = WhisperDeliveryStatusEnum.FAILED
+            receipt.result.set_result(status)
+            receipt.expires_at = monotonic() + WHISPER_RECEIPT_TTL
+        status = await asyncio.shield(receipt.result)
+        return reply.model_copy(update={"status": status})
 
     async def _deliver_to_local_connections(self, workspace_id: str, message: dict) -> None:
         async with self._lock:

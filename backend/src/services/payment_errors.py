@@ -37,6 +37,14 @@ class PaymentSetupPending(PaymentRequestError):
     detail = "Платёж ещё создаётся. Повторите попытку через несколько секунд"
 
 
+class PaymentStatusUnavailable(PaymentRequestError):
+    detail = "Не удалось проверить платёж. Не платите повторно до подтверждения результата"
+
+
+class PaymentOutcomePending(PaymentRequestError):
+    detail = "Предыдущий платёж ещё не подтверждён. Проверьте его статус в истории операций перед новой оплатой"
+
+
 class TooManyPendingWirePayments(PaymentRequestError):
     detail = (
         "Слишком много неоплаченных счетов и QR-кодов. Оплатите один из выставленных "
@@ -116,12 +124,16 @@ class RenewalPaymentPending(PaymentRequestError):
     detail = "По подписке уже выставлен счёт на продление. Дождитесь его оплаты или отмены перед сменой тарифа"
 
 
+class PrepaidPeriodChange(PaymentRequestError):
+    detail = "Следующий период уже оплачен. Сменить тариф можно после его начала"
+
+
 class ActiveSubscriptionNotFound(PaymentRequestError):
     detail = "Активная подписка не найдена"
 
 
 class SamePlanSelected(PaymentRequestError):
-    detail = "Вы уже используете этот тариф и период оплаты"
+    detail = "Вы уже используете этот тариф"
 
 
 class PlanChangeTargetUnavailable(PaymentRequestError):

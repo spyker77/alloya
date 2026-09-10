@@ -36,6 +36,8 @@ dependencies = [
     "cryptography==50.0.1",
     "pillow==12.3.0",
     "mcp==2.1.1",
+    "jsonschema==4.26.0",
+    "referencing==0.37.0",
     "sentry-sdk==2.68.1",
     "opentelemetry-distro==0.65b0",
     "opentelemetry-sdk==1.44.0",

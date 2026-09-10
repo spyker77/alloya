@@ -150,13 +150,12 @@ async def test_get_fetches_live_on_miss(monkeypatch):
 
 
 async def test_get_returns_stale_rate_with_alert(caplog):
-    # Last-known beats a live re-fetch mid-request — but it must scream in logs.
     payload = orjson.dumps({"rate": 95.5, "fetched_at": (utcnow() - timedelta(days=3)).isoformat()})
     async with redis_context() as redis:
         await redis.set(FX_REDIS_KEY, payload)
-    with caplog.at_level("ERROR"):
+    with caplog.at_level("WARNING"):
         assert await get_usd_to_rub() == pytest.approx(95.5)
-    assert any("stale" in r.message for r in caplog.records)
+    assert any(r.levelname == "WARNING" and "stale" in r.message for r in caplog.records)
     async with redis_context() as redis:
         await redis.delete(FX_REDIS_KEY)
 

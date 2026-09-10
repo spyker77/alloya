@@ -1,10 +1,14 @@
 from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import select
 
-from src.enums.assistant import FirstMessageModeEnum, YandexAmpluaEnum, YandexVoiceEnum
+from src.enums.assistant import BuiltinToolEnum, FirstMessageModeEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.telephony import CallStatusEnum, SentimentEnum
+from src.infrastructure.db import db_context
+from src.models.assistant import Assistant, assistant_knowledge_documents
+from src.models.knowledge_document import KnowledgeDocument
 from src.schemas.assistant import AssistantCreate, AssistantUpdate
 from src.services.assistant import AssistantService
 from src.services.knowledge import KnowledgeService
@@ -329,6 +333,104 @@ async def test_clone_assistant(db_session, create_assistant, test_user):
     assert clone.voice == source.voice
     assert clone.first_message == "Hello!"
     assert clone.workspace_id == test_user.workspace_id
+
+
+@pytest.mark.parametrize("integration_ids", [None, [], [uuid4()]], ids=["all", "none", "selected"])
+@pytest.mark.parametrize("mcp_ids", [None, [], [uuid4()]], ids=["all", "none", "selected"])
+async def test_clone_assistant_preserves_connection_allowlists(
+    db_session,
+    create_assistant,
+    test_user,
+    integration_ids,
+    mcp_ids,
+):
+    source = await create_assistant(
+        enabled_integration_connection_ids=integration_ids,
+        enabled_mcp_connection_ids=mcp_ids,
+    )
+
+    clone = await AssistantService(db_session).clone_assistant(source.id, test_user.workspace_id)
+    await db_session.refresh(clone)
+
+    expected_integration_ids = None if integration_ids is None else [str(cid) for cid in integration_ids]
+    expected_mcp_ids = None if mcp_ids is None else [str(cid) for cid in mcp_ids]
+    assert clone.enabled_integration_connection_ids == expected_integration_ids
+    assert clone.enabled_mcp_connection_ids == expected_mcp_ids
+    await db_session.refresh(source)
+    assert source.enabled_integration_connection_ids == expected_integration_ids
+    assert source.enabled_mcp_connection_ids == expected_mcp_ids
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    [
+        "enabled_builtin_tools",
+        "transcript_email_recipients",
+        "enabled_integration_connection_ids",
+        "enabled_mcp_connection_ids",
+    ],
+)
+async def test_staged_clone_list_edits_do_not_change_source(db_session, create_assistant, test_user, field_name):
+    source = await create_assistant(
+        enabled_builtin_tools=[BuiltinToolEnum.TRANSFER],
+        forward_phone_number="+79991234567",
+        transcript_email_recipients=["owner@example.com"],
+        enabled_integration_connection_ids=[uuid4()],
+        enabled_mcp_connection_ids=[uuid4()],
+    )
+    original = list(getattr(source, field_name))
+
+    clone = await AssistantService(db_session).stage_clone_assistant(source.id, test_user.workspace_id)
+    getattr(clone, field_name).clear()
+
+    assert getattr(source, field_name) == original
+
+
+@pytest.mark.parametrize("operation", ["create", "update", "clone"])
+async def test_knowledge_enqueue_observes_committed_assistant_and_links(
+    committed_billing_assistant,
+    committed_assistant_documents,
+    assistant_create_factory,
+    monkeypatch,
+    operation,
+):
+    source = committed_billing_assistant
+    document = committed_assistant_documents[0]
+    observed = []
+
+    async def consume_enqueue(assistant_id, document_ids):
+        async with db_context() as worker:
+            assistant = await worker.get(Assistant, UUID(assistant_id))
+            linked_ids = set(
+                await worker.scalars(
+                    select(assistant_knowledge_documents.c.knowledge_document_id).where(
+                        assistant_knowledge_documents.c.assistant_id == UUID(assistant_id)
+                    )
+                )
+            )
+            observed.append((assistant_id, assistant is not None, linked_ids, document_ids))
+
+    monkeypatch.setattr("src.services.assistant.attach_documents_to_assistant_task.kiq", consume_enqueue)
+    async with db_context() as db:
+        service = AssistantService(db)
+        if operation == "clone":
+            loaded = await service.get_assistant_by_id(source.id, source.workspace_id)
+            loaded.knowledge_documents = [await db.get(KnowledgeDocument, document.id)]
+            await db.commit()
+            result = await service.clone_assistant(source.id, source.workspace_id)
+        elif operation == "create":
+            result = await service.create_assistant(
+                assistant_create_factory(knowledge_document_ids=[document.id]),
+                source.workspace_id,
+            )
+        else:
+            result = await service.update_assistant(
+                source.id,
+                AssistantUpdate(knowledge_document_ids=[document.id]),
+                source.workspace_id,
+            )
+
+    assert observed == [(str(result.id), True, {document.id}, [str(document.id)])]
 
 
 async def test_clone_assistant_name_collision(db_session, create_assistant, test_user):
@@ -708,6 +810,9 @@ async def test_delete_assistant_drops_yandex_vector_store(
     doc = await create_knowledge_document(content_type="text/plain")
     await knowledge_service.process_document(doc, b"content")
     assistant = await create_assistant()
+    await db_session.execute(
+        assistant_knowledge_documents.insert().values(assistant_id=assistant.id, knowledge_document_id=doc.id)
+    )
     await knowledge_service.link_document_to_assistant(assistant, doc)
     store_id = assistant.vector_store_id
     assert store_id is not None
@@ -720,7 +825,7 @@ async def test_delete_assistant_drops_yandex_vector_store(
     assert not FakeKnowledgeBackend._store_path(store_id).exists()
 
 
-async def test_sync_knowledge_documents_enqueues_attach_task_and_commits_m2m(
+async def test_update_knowledge_documents_enqueues_attach_task_and_commits_m2m(
     db_session,
     create_assistant,
     create_knowledge_document,
@@ -738,14 +843,18 @@ async def test_sync_knowledge_documents_enqueues_attach_task_and_commits_m2m(
     mock_task = MagicMock()
     mock_task.kiq = AsyncMock()
     with patch("src.services.assistant.attach_documents_to_assistant_task", mock_task):
-        await assistant_service._sync_knowledge_documents(assistant, [doc.id], test_user.workspace_id)
+        await assistant_service.update_assistant(
+            assistant.id,
+            AssistantUpdate(knowledge_document_ids=[doc.id]),
+            test_user.workspace_id,
+        )
 
     await db_session.refresh(assistant, attribute_names=["knowledge_documents"])
     assert doc.id in {d.id for d in assistant.knowledge_documents}
     mock_task.kiq.assert_awaited_once_with(str(assistant.id), [str(doc.id)])
 
 
-async def test_sync_knowledge_documents_does_not_fail_if_kiq_errors(
+async def test_update_knowledge_documents_does_not_fail_if_kiq_errors(
     db_session,
     create_assistant,
     create_knowledge_document,
@@ -767,7 +876,11 @@ async def test_sync_knowledge_documents_does_not_fail_if_kiq_errors(
         patch("src.services.assistant.attach_documents_to_assistant_task", mock_task),
         caplog.at_level("WARNING"),
     ):
-        await assistant_service._sync_knowledge_documents(assistant, [doc.id], test_user.workspace_id)
+        await assistant_service.update_assistant(
+            assistant.id,
+            AssistantUpdate(knowledge_document_ids=[doc.id]),
+            test_user.workspace_id,
+        )
 
     await db_session.refresh(assistant, attribute_names=["knowledge_documents"])
     assert doc.id in {d.id for d in assistant.knowledge_documents}

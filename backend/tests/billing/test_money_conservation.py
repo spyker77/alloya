@@ -28,9 +28,9 @@ from ._spec import (
     _called_outside,
     _functions_writing,
     balance_mutation_sites,
+    money_test_modules,
     period_debit_mutation_sites,
     report,
-    test_modules_touching_money,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -403,7 +403,7 @@ MONEY_GATE_EXEMPT = {
 def test_every_test_that_touches_money_is_gated_by_the_money_specification():
     ungated = [
         module
-        for module in test_modules_touching_money()
+        for module in money_test_modules()
         if not MONEY_TEST_AREAS.match(module) and module not in MONEY_GATE_EXEMPT
     ]
 
@@ -411,7 +411,7 @@ def test_every_test_that_touches_money_is_gated_by_the_money_specification():
 
 
 def test_the_money_gate_claims_no_module_that_stopped_touching_money():
-    touching = set(test_modules_touching_money())
+    touching = set(money_test_modules())
     stale = [module for module in MONEY_GATE_EXEMPT if module not in touching]
 
     assert stale == []

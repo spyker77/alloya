@@ -6,6 +6,17 @@ const EMAIL = process.env.AUDIT_EMAIL ?? 'demo@alloya.ru';
 const PASSWORD = process.env.AUDIT_PASSWORD ?? 'DemoPass0+';
 const OUT = process.env.AUDIT_OUT ?? 'output/billing-states';
 const BASE_OVERVIEW = JSON.parse(readFileSync(process.env.AUDIT_OVERVIEW ?? 'output/overview.demo.json', 'utf8'));
+const catalogResponse = await fetch(new URL('/api/billing/plans', BASE));
+if (!catalogResponse.ok) throw new Error(`Billing catalogue HTTP ${catalogResponse.status}`);
+const catalog = await catalogResponse.json();
+const cheaperPlan = catalog.find(
+	(plan) =>
+		plan.is_active &&
+		plan.currency === BASE_OVERVIEW.subscription.plan.currency &&
+		plan.monthly_price > 0 &&
+		plan.monthly_price < BASE_OVERVIEW.subscription.plan.monthly_price
+);
+if (!cheaperPlan) throw new Error('Capture an overview with a paid tariff that has a cheaper catalogue alternative');
 
 const DAY = 24 * 3600 * 1000;
 const iso = (offsetDays) => new Date(Date.now() + offsetDays * DAY).toISOString();
@@ -26,7 +37,10 @@ function overview(patch = {}, subPatch = {}, planPatch = {}) {
 	const scheduledChange = patch.scheduled_change ?? null;
 	const renewalPlan = scheduledChange ? scheduledChange.plan : sub.plan;
 	const flags = {
-		can_change_plan: status === 'active' && paidThrough && !pendingRenewal,
+		can_change_plan:
+			status === 'active' && paidThrough && !pendingRenewal && new Date(sub.current_period_start) <= new Date(),
+		can_cancel_scheduled_change:
+			Boolean(scheduledChange) && !pendingRenewal && new Date(sub.current_period_start) <= new Date(),
 		can_subscribe: !(managed && paidThrough) && !pendingRenewal,
 		can_cancel: managed && !sub.cancel_at_period_end,
 		can_resume: status === 'active' && paidThrough && sub.cancel_at_period_end,
@@ -63,20 +77,33 @@ const TRIAL_PLAN = {
 };
 
 const SCHEDULED_DOWNGRADE = {
-	plan: {
-		...BASE_OVERVIEW.subscription.plan,
-		id: '00000000-0000-0000-0000-0000000000d0',
-		name: 'Дерево',
-		slug: 'derevo',
-		tier: 'derevo',
-		monthly_price: 4_990_000,
-		included_minutes: 3000
-	},
+	plan: cheaperPlan,
 	applies_at: iso(20)
 };
 
 const CELLS = [
 	{ key: 'real_demo_unstubbed', data: null },
+	...['active', 'past_due'].map((status) => ({
+		key: `${status}_expired_scheduled_downgrade`,
+		data: overview(
+			{ scheduled_change: { ...SCHEDULED_DOWNGRADE, applies_at: iso(-1) }, calls_admitted: false },
+			{ status, current_period_start: iso(-31), current_period_end: iso(-1) }
+		)
+	})),
+	{
+		key: 'active_prepaid_downgrade',
+		data: overview(
+			{ scheduled_change: { ...SCHEDULED_DOWNGRADE, applies_at: iso(1) }, usage_cycle_end: iso(1) },
+			{ current_period_start: iso(1), current_period_end: iso(31) }
+		)
+	},
+	{
+		key: 'active_prepaid_downgrade_cancelling',
+		data: overview(
+			{ scheduled_change: { ...SCHEDULED_DOWNGRADE, applies_at: iso(1) }, usage_cycle_end: iso(1) },
+			{ current_period_start: iso(1), current_period_end: iso(31), cancel_at_period_end: true }
+		)
+	},
 	{
 		key: 'trial_fresh',
 		dashboard: true,
@@ -118,6 +145,8 @@ const CELLS = [
 		)
 	},
 	{ key: 'active_card', dashboard: true, data: overview() },
+	{ key: 'active_empty_history', data: overview({ recent_payments: [] }) },
+	{ key: 'active_negative_balance', data: overview({}, { credit_balance: -125050 }) },
 	{
 		key: 'active_card_cancel_pending',
 		data: overview({ can_resume: true, can_cancel: false }, { cancel_at_period_end: true, cancelled_at: iso(-1) })
@@ -283,7 +312,9 @@ async function stub(page, data) {
 	await page.unrouteAll({ behavior: 'ignoreErrors' });
 	if (data === null) return;
 	await page.route('**/api/billing/overview', (route) => route.fulfill({ json: data }));
-	await page.route('**/api/billing/trial', (route) => route.fulfill({ json: data.trial }));
+	await page.route('**/api/billing/trial', (route) =>
+		route.fulfill({ contentType: 'application/json', body: JSON.stringify(data.trial) })
+	);
 	await page.route('**/api/phone-numbers/balance-runway', (route) => {
 		const balance = data.subscription?.credit_balance ?? 0;
 		const burn = data.monthly_burn_minor ?? 0;
@@ -364,46 +395,42 @@ if (!page.url().includes('/dashboard')) {
 }
 
 const report = {};
+const failures = [];
 for (const cell of CELLS) {
 	await stub(page, cell.data);
-	if (cell.data === null) {
-		const live = await page.request.get(`${BASE.replace('5173', '8000')}/api/billing/overview`);
-		void live;
-	}
-	const billingDesktop = await capture(
-		page,
-		'/dashboard/settings?tab=billing',
-		{ width: 1440, height: 1000 },
-		`${OUT}/${cell.key}.billing.desktop.png`
-	);
-	const billingMobile = await capture(
-		page,
-		'/dashboard/settings?tab=billing',
-		{ width: 390, height: 844 },
-		`${OUT}/${cell.key}.billing.mobile.png`
-	);
-	const entry = {
-		billing: billingDesktop,
-		billingMobile: {
-			controls: billingMobile.controls,
-			clipped: billingMobile.clipped,
-			overflow: billingMobile.overflow,
-			errors: billingMobile.errors
+	const entry = {};
+	for (const theme of ['light', 'dark']) {
+		await page.emulateMedia({ colorScheme: theme });
+		for (const width of [390, 768, 1440]) {
+			const key = `${theme}.${width}`;
+			const result = await capture(
+				page,
+				'/dashboard/settings?tab=billing',
+				{ width, height: 1000 },
+				`${OUT}/${cell.key}.${key}.png`
+			);
+			const actualTheme = await page.evaluate(() =>
+				document.documentElement.classList.contains('dark') ? 'dark' : 'light'
+			);
+			entry[key] = result;
+			if (result.overflow > 0 || result.errors.length || actualTheme !== theme) failures.push(`${cell.key}.${key}`);
 		}
-	};
-	{
-		entry.dashboard = await capture(
-			page,
-			'/dashboard',
-			{ width: 1440, height: 1000 },
-			`${OUT}/${cell.key}.dashboard.desktop.png`
-		);
 	}
+	entry.dashboard = await capture(
+		page,
+		'/dashboard',
+		{ width: 1440, height: 1000 },
+		`${OUT}/${cell.key}.dashboard.png`
+	);
+	if (entry.dashboard.overflow > 0 || entry.dashboard.errors.length) failures.push(`${cell.key}.dashboard`);
+	if (cell.data && !cell.data.trial && entry.dashboard.text.includes('Пробные минуты'))
+		failures.push(`${cell.key}.dashboard.trial-branch`);
 	report[cell.key] = entry;
-	console.log(`${cell.key}: ${billingDesktop.controls.map((c) => c.text + (c.disabled ? '⊘' : '')).join(' | ')}`);
-	if (billingDesktop.notices.length) console.log(`   notices: ${billingDesktop.notices.join(' || ')}`);
-	if (billingMobile.overflow > 0) console.log(`   MOBILE overflow ${billingMobile.overflow}px`);
-	if (billingDesktop.errors.length) console.log(`   console: ${billingDesktop.errors.join(' | ')}`);
+	console.log(`${cell.key}: ${entry['light.1440'].controls.map((c) => c.text + (c.disabled ? '⊘' : '')).join(' | ')}`);
 }
 writeFileSync(`${OUT}/report.json`, JSON.stringify(report, null, 1));
 await browser.close();
+if (failures.length) {
+	console.error(`Failed states: ${failures.join(', ')}`);
+	process.exitCode = 1;
+}

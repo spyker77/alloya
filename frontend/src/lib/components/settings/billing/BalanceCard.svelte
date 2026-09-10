@@ -8,7 +8,6 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Input } from '$lib/components/ui/input';
-	import { SubscriptionStatus } from '$lib/constants';
 	import { Label } from '$lib/components/ui/label';
 	import { SwitchRow } from '$lib/components/ui/switch-row';
 	import { CreditCard } from '@lucide/svelte';
@@ -25,19 +24,14 @@
 	interface Props {
 		subscription: SubscriptionWithPlanResponse | null;
 		rentalAtRisk: boolean;
+		canTopup: boolean;
 		onReload: () => Promise<void> | void;
 		onTopupClick: () => void;
 	}
 
-	let { subscription, rentalAtRisk, onReload, onTopupClick }: Props = $props();
+	let { subscription, rentalAtRisk, canTopup, onReload, onTopupClick }: Props = $props();
 
 	let creditBalance = $derived(subscription?.credit_balance ?? 0);
-	let canTopup = $derived(
-		subscription !== null &&
-			subscription !== undefined &&
-			subscription.status !== SubscriptionStatus.TRIALING &&
-			subscription.status !== SubscriptionStatus.CANCELLED
-	);
 
 	const currency = $derived(subscription?.plan?.currency ?? REGION.DEFAULT_CURRENCY);
 

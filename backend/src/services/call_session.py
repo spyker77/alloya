@@ -219,6 +219,10 @@ class CallSessionService:
                             "speaker": m.speaker.value,
                             "kind": m.kind,
                             "message": m.content,
+                            "sequence": m.sequence,
+                            "created_at": m.created_at,
+                            "audio_offset_ms": m.audio_offset_ms,
+                            "action_outcome": m.action_outcome,
                         }
                         for m in db_messages
                     ],

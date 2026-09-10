@@ -1,8 +1,6 @@
-import logging
 import re
 from datetime import datetime, timedelta
 from typing import Any
-from uuid import NAMESPACE_URL, uuid5
 
 from src.enums.integration import IntegrationAuthFieldKindEnum, IntegrationAuthTypeEnum, IntegrationProviderEnum
 from src.integrations.base import (
@@ -12,13 +10,12 @@ from src.integrations.base import (
     IntegrationAuthError,
     IntegrationConfigError,
     IntegrationContext,
-    IntegrationError,
     IntegrationOutcome,
     ProviderSpec,
+    positive_vendor_id,
 )
 from src.integrations.iiko.client import IikoCloudClient
 from src.integrations.iiko.tools import (
-    BOOK_TABLE,
     CREATE_GUEST,
     FIND_CUSTOMER,
     FIND_FREE_TABLES,
@@ -26,11 +23,9 @@ from src.integrations.iiko.tools import (
     IIKO_TOOLS,
 )
 
-logger = logging.getLogger(__name__)
-
-
 RESERVE_MINUTES = 120
-RESERVE_NAMESPACE = uuid5(NAMESPACE_URL, "https://alloya.ru/iiko/reserve")
+WORKLOAD_START = "1970-01-01 00:00:00.000"
+WORKLOAD_MAX_RESERVES = 500
 
 PROBE_PHONE = "+70000000000"
 GUESTS_INFO_GROUP_HINT = (
@@ -42,25 +37,32 @@ AUTH_METHOD = AuthMethod(
     type=IntegrationAuthTypeEnum.STATIC_TOKEN,
     fields=(
         AuthField(
-            key="api_login",
-            label_i18n_key="integrations_iiko_field_api_login",
+            key="api_key",
+            label_i18n_key="integrations_iiko_field_api_key",
             kind=IntegrationAuthFieldKindEnum.SECRET,
-            help_i18n_key="integrations_iiko_field_api_login_help",
         ),
+        AuthField(key="app_id", label_i18n_key="integrations_iiko_field_app_id"),
+        AuthField(
+            key="client_secret",
+            label_i18n_key="integrations_iiko_field_client_secret",
+            kind=IntegrationAuthFieldKindEnum.SECRET,
+        ),
+        AuthField(key="organization_id", label_i18n_key="integrations_iiko_field_organization_id", required=False),
     ),
 )
 
 
 async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
-    api_login = str(credentials.get("api_login") or "").strip()
-    if not api_login:
-        raise IntegrationConfigError("api_login is required")
-
-    client = IikoCloudClient(api_login=api_login)
+    client = _client_from_credentials(credentials)
     organizations = await client.list_organizations()
     if not organizations:
-        raise IntegrationAuthError("iiko apiLogin authenticated but no organisations were returned")
+        raise IntegrationAuthError("iiko authenticated but no organisations were returned")
 
+    requested = str(credentials.get("organization_id") or "").strip()
+    if requested:
+        organizations = [organization for organization in organizations if organization.get("id") == requested]
+    if len(organizations) != 1:
+        raise IntegrationConfigError("Select one permitted iiko organization using organization_id")
     first = organizations[0]
     organization_id = str(first.get("id") or "").strip()
     if not organization_id:
@@ -69,13 +71,14 @@ async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
     await _probe_guests_info(client, organization_id)
 
     config: dict[str, Any] = {"organization_id": organization_id, "organization_name": organization_name}
-    try:
-        terminal_group_ids = await client.list_terminal_groups(organization_id)
-        if terminal_group_ids:
-            config["terminal_group_ids"] = terminal_group_ids
-            config["restaurant_sections"] = await client.list_restaurant_sections(terminal_group_ids)
-    except IntegrationError as e:
-        logger.warning(f"iiko_reserve_setup_unavailable: organization={organization_id}: {e}")
+    terminal_group_ids = await client.list_terminal_groups(organization_id)
+    if not terminal_group_ids:
+        raise IntegrationConfigError("iiko free-table lookup requires accessible terminal groups")
+    sections = await client.list_restaurant_sections(terminal_group_ids)
+    if not sections:
+        raise IntegrationConfigError("iiko free-table lookup requires accessible restaurant sections")
+    config["terminal_group_ids"] = terminal_group_ids
+    config["restaurant_sections"] = sections
 
     return ConnectResult(external_account_id=organization_id, external_account_name=organization_name, config=config)
 
@@ -83,17 +86,20 @@ async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
 async def _probe_guests_info(client: IikoCloudClient, organization_id: str) -> None:
     try:
         await client.find_customer_by_phone(organization_id, PROBE_PHONE)
-    except IntegrationConfigError:
-        return
     except IntegrationAuthError as e:
         raise IntegrationAuthError(GUESTS_INFO_GROUP_HINT) from e
 
 
 def _build_client(context: IntegrationContext) -> IikoCloudClient:
-    api_login = context.credentials.get("api_login")
-    if not api_login:
-        raise IntegrationConfigError("iiko connection is missing api_login")
-    return IikoCloudClient(api_login=str(api_login))
+    return _client_from_credentials(context.credentials)
+
+
+def _client_from_credentials(credentials: dict[str, Any]) -> IikoCloudClient:
+    return IikoCloudClient(
+        api_key=str(credentials.get("api_key") or ""),
+        app_id=str(credentials.get("app_id") or ""),
+        client_secret=str(credentials.get("client_secret") or ""),
+    )
 
 
 def _organization_id(context: IntegrationContext) -> str:
@@ -174,11 +180,7 @@ async def _run_create_guest(
 
     last_name = (args.get("last_name") or "").strip() or None
     organization_id = _organization_id(context)
-    try:
-        existing = await _lookup_customer(client, organization_id, phone)
-    except (IntegrationConfigError, IntegrationAuthError) as e:
-        logger.warning(f"iiko_create_guest_lookup_rejected: {e}")
-        existing = None
+    existing = await _lookup_customer(client, organization_id, phone)
 
     existing_name = str((existing or {}).get("name") or "").strip()
     existing_surname = str((existing or {}).get("surname") or "").strip()
@@ -205,17 +207,12 @@ async def _run_create_guest(
 
 def _iiko_time(value: str) -> str:
     try:
-        parsed = datetime.fromisoformat(value.strip().replace("Z", ""))
+        parsed = datetime.fromisoformat(value.strip())
     except ValueError as e:
         raise IntegrationConfigError(f"Invalid datetime: {value!r}") from e
+    if parsed.tzinfo is not None:
+        raise IntegrationConfigError("iiko booking time must be local to the selected terminal")
     return parsed.strftime("%Y-%m-%d %H:%M:%S.000")
-
-
-def _terminal_group_id(context: IntegrationContext) -> str:
-    groups = context.config.get("terminal_group_ids")
-    if not isinstance(groups, list) or not groups:
-        raise IntegrationConfigError("iiko connection has no terminal group recorded — reconnect the integration.")
-    return str(groups[0])
 
 
 def _sections(context: IntegrationContext) -> list[dict[str, Any]]:
@@ -249,14 +246,28 @@ async def _run_find_free_tables(
     guests = args.get("guests")
     if not when or guests is None:
         raise IntegrationConfigError("datetime and guests are required")
-    guests = int(guests)
+    guests = positive_vendor_id(guests)
+    if guests is None:
+        raise IntegrationConfigError("guests must be a positive integer")
 
     sections = _sections(context)
     start = _iiko_time(when)
     end = _iiko_time((datetime.fromisoformat(when.replace("Z", "")) + timedelta(minutes=RESERVE_MINUTES)).isoformat())
-    reserves = await client.sections_workload([str(s["id"]) for s in sections if s.get("id")], start, end)
-
-    busy = {str(tid) for r in reserves for tid in (r.get("tableIds") or [])}
+    reserves = await client.sections_workload([str(s["id"]) for s in sections if s.get("id")], WORKLOAD_START, end)
+    if len(reserves) > WORKLOAD_MAX_RESERVES:
+        raise IntegrationConfigError("iiko workload exceeds the supported lookup size")
+    busy: set[str] = set()
+    for reserve in reserves:
+        try:
+            reserve_start = datetime.fromisoformat(reserve["estimatedStartTime"])
+            duration = positive_vendor_id(reserve.get("durationInMinutes"))
+            if duration is None:
+                raise ValueError("invalid duration")
+            reserve_end = reserve_start + timedelta(minutes=duration)
+            if reserve_start < datetime.fromisoformat(end) and reserve_end > datetime.fromisoformat(start):
+                busy.update(str(tid) for tid in reserve["tableIds"])
+        except (KeyError, TypeError, ValueError, OverflowError) as e:
+            raise IntegrationConfigError("iiko workload does not provide usable reservation intervals") from e
     free = _free_table_ids(sections, busy, guests)
     if not free:
         return IntegrationOutcome.read(
@@ -266,54 +277,10 @@ async def _run_find_free_tables(
     return IntegrationOutcome.read(f"Свободные столики: {listed}")
 
 
-async def _run_book_table(
-    client: IikoCloudClient,
-    context: IntegrationContext,
-    args: dict[str, Any],
-) -> IntegrationOutcome:
-    table_id = (args.get("table_id") or "").strip()
-    when = (args.get("datetime") or "").strip()
-    name = (args.get("name") or "").strip()
-    phone = _normalise_phone(args.get("phone") or "")
-    guests = args.get("guests")
-    if not table_id or not when or not name or not phone or guests is None:
-        raise IntegrationConfigError("table_id, datetime, guests, name and phone are required to book a table")
-
-    body: dict[str, Any] = {
-        "organizationId": _organization_id(context),
-        "id": str(uuid5(RESERVE_NAMESPACE, f"{table_id}|{_iiko_time(when)}|{phone}|{_terminal_group_id(context)}")),
-        "terminalGroupId": _terminal_group_id(context),
-        "customer": {"name": name},
-        "phone": phone,
-        "durationInMinutes": RESERVE_MINUTES,
-        "shouldRemind": True,
-        "tableIds": [table_id],
-        "estimatedStartTime": _iiko_time(when),
-    }
-    if comment := (args.get("comment") or "").strip():
-        body["comment"] = comment
-
-    info = await client.create_reserve(body)
-    status = str(info.get("creationStatus") or "")
-    if status.lower() == "error":
-        reason = (info.get("errorInfo") or {}).get("description") or "причина не указана"
-        return IntegrationOutcome.declined(f"Ресторан не принял бронь: {reason}. Предложите другое время.")
-
-    reserve_id = str(info.get("id") or body["id"])
-    spoken = when[:16].replace("T", " ")
-    if status.lower() != "success":
-        return IntegrationOutcome.written(
-            f"Заявка на бронь на {spoken}, на имя {name}, отправлена в ресторан. Подтверждение придёт отдельно.",
-            reserve_id,
-        )
-    return IntegrationOutcome.written(f"Столик забронирован на {spoken}, на имя {name}.", reserve_id)
-
-
 TOOL_HANDLERS = {
     FIND_CUSTOMER.name: _run_find_customer,
     CREATE_GUEST.name: _run_create_guest,
     FIND_FREE_TABLES.name: _run_find_free_tables,
-    BOOK_TABLE.name: _run_book_table,
 }
 
 

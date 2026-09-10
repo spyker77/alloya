@@ -72,6 +72,16 @@ export {
 
 export type CallStatusType = CallStatusEnum;
 
+export const CALL_TERMINAL_STATUS: Readonly<Record<CallStatusType, boolean>> = {
+	[CallStatus.SCHEDULED]: false,
+	[CallStatus.QUEUED]: false,
+	[CallStatus.PROCESSING]: false,
+	[CallStatus.COMPLETED]: true,
+	[CallStatus.CANCELLED]: true,
+	[CallStatus.REJECTED]: true,
+	[CallStatus.ERROR]: true
+};
+
 export const MessageRole = {
 	SYSTEM: 'system',
 	USER: 'user',

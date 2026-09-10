@@ -111,7 +111,7 @@
           "auth"
         ],
         "summary": "Refresh",
-        "description": "Выдаёт новый access-токен по refresh-cookie. Смена пароля или выход\nинвалидирует ранее выданные refresh-токены.",
+        "description": "Выдаёт новый access-токен по refresh-cookie. Смена пароля инвалидирует ранее\nвыданные refresh-токены. Выход удаляет refresh-cookie текущего браузера.",
         "operationId": "refresh",
         "responses": {
           "200": {
@@ -2761,6 +2761,58 @@
         }
       }
     },
+    "/api/assistants/{assistant_id}/capabilities": {
+      "get": {
+        "tags": [
+          "assistants"
+        ],
+        "summary": "Get Assistant Capabilities",
+        "description": "Проверяет доступные действия сохранённого ассистента и сообщает об ограничениях подключений.",
+        "operationId": "get_assistant_capabilities",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "assistant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Assistant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantCapabilities"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/assistants/{assistant_id}/calls": {
       "get": {
         "tags": [
@@ -4348,6 +4400,56 @@
       }
     },
     "/api/calls/{call_id}/whisper": {
+      "get": {
+        "tags": [
+          "calls"
+        ],
+        "summary": "Get Call Whisper Availability",
+        "description": "Проверяет, может ли обслуживающий звонок ассистент принять подсказку",
+        "operationId": "get_call_whisper_availability",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "call_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Call Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveWhisperAvailabilityResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "tags": [
           "calls"
@@ -4625,7 +4727,7 @@
           "knowledge"
         ],
         "summary": "Delete Document",
-        "description": "Удаляет документ и все его индексные записи. Ассистенты перестают использовать его в ответах сразу.",
+        "description": "Удаляет документ и его индексные записи. При сбое очистки требуется повторная попытка; немедленное прекращение использования в уже идущих звонках не гарантируется.",
         "operationId": "delete_document",
         "security": [
           {
@@ -6842,13 +6944,65 @@
         ]
       }
     },
+    "/api/billing/payments/{payment_id}/check-status": {
+      "post": {
+        "tags": [
+          "billing"
+        ],
+        "summary": "Check Payment Status",
+        "description": "Проверяет существующую попытку оплаты у её провайдера. Не создаёт платёж и не списывает деньги повторно.",
+        "operationId": "check_payment_status",
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "payment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Payment Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/billing/change-plan": {
       "post": {
         "tags": [
           "billing"
         ],
         "summary": "Change Plan",
-        "description": "Меняет тариф активной подписки с проратацией. Понижение зачисляется остатком\nна баланс рабочего пространства. Повышение с доплатой списывает разницу с\nбаланса сразу; если баланса не хватает — запрос отклоняется с суммой нехватки\n(нужно пополнить баланс). Для перехода с триала — subscribe.",
+        "description": "Повышает тариф сразу с доплатой за оставшуюся часть периода из баланса.\nЕсли средств не хватает, возвращает сумму нехватки. Понижение действует\nсо следующего периода: до его начала сохраняются оплаченные условия,\nбаланс при планировании понижения не меняется. Для триала нужна оплата подписки.",
         "operationId": "change_plan",
         "requestBody": {
           "content": {
@@ -6928,7 +7082,7 @@
           "billing"
         ],
         "summary": "Preview Change Plan",
-        "description": "Показывает точную сумму смены тарифа без применения: направление (повышение/\nпонижение), списание с баланса или зачисление, и сколько не хватает, если\nбаланса мало. Используется формой смены тарифа перед подтверждением.",
+        "description": "Показывает направление, дату применения и доплату из баланса без смены тарифа.\nДля понижения все суммы равны нулю: оно запланировано на следующий период,\nвозврата за текущий период нет. Для повышения указывает недостающую сумму.",
         "operationId": "preview_change_plan",
         "requestBody": {
           "content": {
@@ -8276,6 +8430,53 @@
         ],
         "title": "AccountProfile"
       },
+      "ActionOutcome": {
+        "properties": {
+          "assistant_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assistant Id"
+          },
+          "assistant_name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Assistant Name"
+          },
+          "tool_name": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Tool Name"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/IntegrationOutcomeStatusEnum"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Summary"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "assistant_id",
+          "assistant_name",
+          "tool_name",
+          "outcome",
+          "summary"
+        ],
+        "title": "ActionOutcome"
+      },
       "AgentRoleEnum": {
         "type": "string",
         "enum": [
@@ -8543,6 +8744,65 @@
         },
         "type": "object",
         "title": "ApplyTeamTemplateRequest"
+      },
+      "AssistantCapabilities": {
+        "properties": {
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/ToolCapability"
+            },
+            "type": "array",
+            "title": "Tools"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/CapabilityIssue"
+            },
+            "type": "array",
+            "title": "Issues"
+          },
+          "catalog_bytes": {
+            "type": "integer",
+            "title": "Catalog Bytes"
+          },
+          "max_catalog_bytes": {
+            "type": "integer",
+            "title": "Max Catalog Bytes"
+          },
+          "max_tools": {
+            "type": "integer",
+            "title": "Max Tools"
+          },
+          "max_concurrent_calls": {
+            "type": "integer",
+            "title": "Max Concurrent Calls"
+          },
+          "max_attempts_per_call": {
+            "type": "integer",
+            "title": "Max Attempts Per Call"
+          },
+          "max_writes_per_call": {
+            "type": "integer",
+            "title": "Max Writes Per Call"
+          },
+          "max_unclassified_calls_per_call": {
+            "type": "integer",
+            "title": "Max Unclassified Calls Per Call"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tools",
+          "issues",
+          "catalog_bytes",
+          "max_catalog_bytes",
+          "max_tools",
+          "max_concurrent_calls",
+          "max_attempts_per_call",
+          "max_writes_per_call",
+          "max_unclassified_calls_per_call"
+        ],
+        "title": "AssistantCapabilities"
       },
       "AssistantConfig": {
         "properties": {
@@ -9636,6 +9896,16 @@
             "type": "array",
             "title": "Recent Payments"
           },
+          "blocking_payment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaymentResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "included_seconds_remaining": {
             "type": "integer",
             "title": "Included Seconds Remaining"
@@ -9700,9 +9970,17 @@
             "type": "boolean",
             "title": "Can Change Plan"
           },
+          "can_cancel_scheduled_change": {
+            "type": "boolean",
+            "title": "Can Cancel Scheduled Change"
+          },
           "can_subscribe": {
             "type": "boolean",
             "title": "Can Subscribe"
+          },
+          "can_topup": {
+            "type": "boolean",
+            "title": "Can Topup"
           },
           "can_cancel": {
             "type": "boolean",
@@ -9760,7 +10038,9 @@
           "recent_payments",
           "included_seconds_remaining",
           "can_change_plan",
+          "can_cancel_scheduled_change",
           "can_subscribe",
+          "can_topup",
           "can_cancel",
           "can_resume",
           "scheduled_change",
@@ -11482,6 +11762,34 @@
         "type": "object",
         "title": "CampaignUpdate"
       },
+      "CapabilityIssue": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/CapabilityIssueEnum"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "reason"
+        ],
+        "title": "CapabilityIssue"
+      },
+      "CapabilityIssueEnum": {
+        "type": "string",
+        "enum": [
+          "unavailable",
+          "unsupported_schema",
+          "ambiguous_name",
+          "connection_limit",
+          "catalog_limit"
+        ],
+        "title": "CapabilityIssueEnum"
+      },
       "ChangePasswordRequest": {
         "properties": {
           "current_password": {
@@ -12500,6 +12808,19 @@
         },
         "type": "object",
         "title": "IntegrationConnectionUpdateRequest"
+      },
+      "IntegrationOutcomeStatusEnum": {
+        "type": "string",
+        "enum": [
+          "read",
+          "confirmed",
+          "accepted",
+          "declined",
+          "unknown",
+          "blocked",
+          "readback_required"
+        ],
+        "title": "IntegrationOutcomeStatusEnum"
       },
       "IntegrationProviderEnum": {
         "type": "string",
@@ -13522,17 +13843,68 @@
           "message": {
             "type": "string",
             "title": "Message"
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Sequence"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "audio_offset_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Offset Ms"
+          },
+          "action_outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActionOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
         "required": [
           "speaker",
-          "message"
+          "message",
+          "sequence",
+          "created_at"
         ],
         "title": "LiveCallMessage"
       },
+      "LiveWhisperAvailabilityResponse": {
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          }
+        },
+        "type": "object",
+        "required": [
+          "available"
+        ],
+        "title": "LiveWhisperAvailabilityResponse"
+      },
       "LiveWhisperRequest": {
         "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Request Id"
+          },
           "text": {
             "type": "string",
             "maxLength": 500,
@@ -13542,20 +13914,26 @@
         },
         "type": "object",
         "required": [
+          "request_id",
           "text"
         ],
         "title": "LiveWhisperRequest"
       },
       "LiveWhisperResponse": {
         "properties": {
-          "success": {
-            "type": "boolean",
-            "title": "Success"
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Request Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/WhisperDeliveryStatusEnum"
           }
         },
         "type": "object",
         "required": [
-          "success"
+          "request_id",
+          "status"
         ],
         "title": "LiveWhisperResponse"
       },
@@ -13862,7 +14240,8 @@
           "handover",
           "handoff",
           "handover_failed",
-          "internal"
+          "internal",
+          "action"
         ],
         "title": "MessageKindEnum"
       },
@@ -13887,6 +14266,11 @@
             "format": "date-time",
             "title": "Created At"
           },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
           "audio_offset_ms": {
             "anyOf": [
               {
@@ -13897,6 +14281,16 @@
               }
             ],
             "title": "Audio Offset Ms"
+          },
+          "action_outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActionOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -13906,6 +14300,7 @@
           "content",
           "sequence",
           "created_at",
+          "updated_at",
           "audio_offset_ms"
         ],
         "title": "MessageResponse"
@@ -14389,6 +14784,67 @@
         ],
         "title": "PaymentProviderEnum"
       },
+      "PaymentRecoveryActionEnum": {
+        "type": "string",
+        "enum": [
+          "open_payment",
+          "open_invoice"
+        ],
+        "title": "PaymentRecoveryActionEnum"
+      },
+      "PaymentRecoveryResponse": {
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/PaymentRecoveryStateEnum"
+          },
+          "can_check_status": {
+            "type": "boolean",
+            "title": "Can Check Status"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaymentRecoveryActionEnum"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "action_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "can_check_status",
+          "action",
+          "action_url"
+        ],
+        "title": "PaymentRecoveryResponse"
+      },
+      "PaymentRecoveryStateEnum": {
+        "type": "string",
+        "enum": [
+          "awaiting_payment",
+          "processing",
+          "authentication_required",
+          "awaiting_confirmation",
+          "paid",
+          "declined",
+          "failed"
+        ],
+        "title": "PaymentRecoveryStateEnum"
+      },
       "PaymentResponse": {
         "properties": {
           "id": {
@@ -14499,6 +14955,16 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "recovery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PaymentRecoveryResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -15950,6 +16416,18 @@
             ],
             "title": "Cancelled At"
           },
+          "next_retry_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Retry At"
+          },
           "spend_cap": {
             "anyOf": [
               {
@@ -16071,6 +16549,18 @@
               }
             ],
             "title": "Cancelled At"
+          },
+          "next_retry_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Retry At"
           },
           "spend_cap": {
             "anyOf": [
@@ -16524,6 +17014,36 @@
           "livekit"
         ],
         "title": "TelephonyProviderEnum"
+      },
+      "ToolCapability": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "writes_external": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Writes External"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "writes_external"
+        ],
+        "title": "ToolCapability"
       },
       "TopupInvoiceResponse": {
         "properties": {
@@ -17198,6 +17718,16 @@
           "balance.low"
         ],
         "title": "WebhookEventTypeEnum"
+      },
+      "WhisperDeliveryStatusEnum": {
+        "type": "string",
+        "enum": [
+          "delivered",
+          "unavailable",
+          "failed",
+          "timeout"
+        ],
+        "title": "WhisperDeliveryStatusEnum"
       },
       "WireTopupRequest": {
         "properties": {

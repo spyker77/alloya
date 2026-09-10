@@ -16,7 +16,7 @@ BALANCE_FIELD = "credit_balance"
 CYCLE_DEBIT_FIELD = "cycle_debit_minor"
 CYCLE_ANCHOR_FIELD = "usage_cycle_start"
 STATUS_FIELD = "status"
-PERIOD_FIELDS = ("current_period_start", "current_period_end")
+PERIOD_FIELDS = ("current_period_start", "current_period_end", "previous_plan_id", "previous_plan")
 RENTAL_CLOCK_FIELD = "next_charged_at"
 RENTAL_ANCHOR_FIELD = "rental_anchor_day"
 DUNNING_ANCHOR_FIELD = "next_retry_at"
@@ -183,7 +183,7 @@ def live_plan_write_sites() -> list[Site]:
     return _deduped([site for field in LIVE_PLAN_FIELDS for site in _writes_to(field, skip=not_a_subscription)])
 
 
-def test_modules_touching_money() -> list[str]:
+def money_test_modules() -> list[str]:
     found = []
     for path in sorted(TESTS.rglob("test_*.py")):
         names = set()

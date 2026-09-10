@@ -1,5 +1,10 @@
 export const CALL_MOMENT_PARAM = 't';
 
+export function isPlainCallNavigation(event: MouseEvent | KeyboardEvent): boolean {
+	if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return false;
+	return event instanceof MouseEvent ? event.button === 0 : event.key === 'Enter' || event.key === ' ';
+}
+
 interface MatchLike {
 	field?: string;
 	audio_offset_ms?: number | null;

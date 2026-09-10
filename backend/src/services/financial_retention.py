@@ -150,7 +150,7 @@ async def stage_financial_archive(db: AsyncSession, workspace: Workspace, now: d
     if latest_activity is None and not wallet and not has_unused_service and not unsettled and not has_partner_terms:
         return None
     if subscription is not None:
-        await checkpoint_usage_cycle(db, subscription)
+        await checkpoint_usage_cycle(db, subscription, now)
 
     profile = (
         await db.execute(select(LegalEntityProfile).where(LegalEntityProfile.workspace_id == workspace.id))

@@ -1,4 +1,5 @@
 import logging
+from math import ceil
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
@@ -13,7 +14,9 @@ from src.dependencies import (
     WorkspaceViewer,
 )
 from src.enums.billing import SubscriptionStatusEnum
-from src.infrastructure.payments.base import wire_provider_configured
+from src.infrastructure.payments.base import SAVED_CARD_CHARGE_PROVIDERS, wire_provider_configured
+from src.infrastructure.rate_limiter import RateLimiter
+from src.models.billing import Subscription
 from src.schemas.billing import (
     BillingOverviewResponse,
     BillingPlanResponse,
@@ -41,7 +44,9 @@ from src.services.billing import (
     renewal_price,
     resolve_entitlement,
 )
+from src.services.payment_recovery import payment_response
 from src.services.plan_catalog import plan_price
+from src.services.subscription_period import effective_plan, period_is_prepaid
 from src.services.subscription_renewal import WIRE_RENEWAL_GRACE_DAYS
 from src.services.subscription_state import termination_at
 from src.services.trial import get_trial_summary
@@ -50,6 +55,13 @@ from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/billing", tags=["billing"])
+
+
+def subscription_response(subscription: Subscription) -> SubscriptionWithPlanResponse:
+    plan = effective_plan(subscription, utcnow())
+    return SubscriptionWithPlanResponse.model_validate(subscription).model_copy(
+        update={"plan_id": plan.id, "plan": BillingPlanResponse.model_validate(plan)}
+    )
 
 
 @router.get("/plans")
@@ -76,8 +88,12 @@ async def get_billing_overview(ws: WorkspaceOwner, payment_service: PaymentSvc) 
         SubscriptionStatusEnum.ACTIVE,
         SubscriptionStatusEnum.PAST_DUE,
     )
-    pending_renewal = subscription is not None and await payment_service.has_pending_renewal(subscription)
-    scheduled_change = await payment_service.scheduled_plan_change(subscription) if subscription else None
+    pending_renewal = await payment_service.pending_renewal(subscription) if subscription else None
+    unresolved_card_payment = await payment_service.unresolved_card_payment(ws.workspace_id)
+    blocking_payment = unresolved_card_payment or pending_renewal
+    scheduled_change = (
+        await payment_service.scheduled_plan_change(subscription, pending_renewal) if subscription else None
+    )
 
     renewal_price_minor = 0
     renewal_credit_minor = 0
@@ -86,8 +102,9 @@ async def get_billing_overview(ws: WorkspaceOwner, payment_service: PaymentSvc) 
         renewal_credit_minor = renewal_credit_for(subscription, renewal_price_minor)
 
     return BillingOverviewResponse(
-        subscription=subscription,
-        recent_payments=recent_payments,
+        subscription=subscription_response(subscription) if subscription else None,
+        recent_payments=[payment_response(payment, utcnow()) for payment in recent_payments],
+        blocking_payment=payment_response(blocking_payment, utcnow()) if blocking_payment else None,
         trial=get_trial_summary(subscription),
         cycle_billed_minor=cycle_billed,
         cycle_seconds_used=cycle_seconds,
@@ -97,15 +114,33 @@ async def get_billing_overview(ws: WorkspaceOwner, payment_service: PaymentSvc) 
         calls_blocked_i18n_key=entitlement.blocked_i18n_key,
         renewal_price_minor=renewal_price_minor,
         renewal_credit_minor=renewal_credit_minor,
-        autopay_enabled=bool(subscription and subscription.provider_token),
+        autopay_enabled=bool(
+            subscription
+            and subscription.provider_token
+            and subscription.payment_provider in SAVED_CARD_CHARGE_PROVIDERS
+        ),
         card_provider=CONFIG.PRIMARY_CARD_PROVIDER,
         can_change_plan=bool(
             subscription
             and subscription.status == SubscriptionStatusEnum.ACTIVE
             and paid_through
             and not pending_renewal
+            and not period_is_prepaid(subscription, utcnow())
         ),
-        can_subscribe=not (managed_subscription and paid_through) and not pending_renewal,
+        can_subscribe=not (managed_subscription and paid_through)
+        and not pending_renewal
+        and not unresolved_card_payment,
+        can_topup=bool(
+            subscription
+            and subscription.status not in (SubscriptionStatusEnum.TRIALING, SubscriptionStatusEnum.CANCELLED)
+            and unresolved_card_payment is None
+        ),
+        can_cancel_scheduled_change=bool(
+            subscription
+            and subscription.pending_plan_id is not None
+            and not pending_renewal
+            and not period_is_prepaid(subscription, utcnow())
+        ),
         can_cancel=bool(managed_subscription and not subscription.cancel_at_period_end),
         can_resume=bool(
             subscription
@@ -129,7 +164,8 @@ async def get_workspace_trial(ws: WorkspaceViewer, payment_service: PaymentSvc) 
 @router.get("/subscription")
 async def get_subscription(ws: WorkspaceViewer, payment_service: PaymentSvc) -> SubscriptionWithPlanResponse | None:
     """Возвращает текущую подписку рабочего пространства. `null`, если пользователь ещё не оплачивал."""
-    return await payment_service.get_subscription(ws.workspace_id)
+    subscription = await payment_service.get_subscription(ws.workspace_id)
+    return subscription_response(subscription) if subscription else None
 
 
 @router.post("/subscribe", status_code=status.HTTP_201_CREATED)
@@ -250,7 +286,7 @@ async def set_spend_cap(
     subscription = await payment_service.set_spend_cap(ws.workspace_id, data.spend_cap)
     if not subscription:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Подписка не найдена")
-    return subscription
+    return subscription_response(subscription)
 
 
 @router.post("/cancel")
@@ -259,7 +295,7 @@ async def cancel_subscription(ws: WorkspaceOwner, payment_service: PaymentSvc) -
     subscription = await payment_service.cancel_subscription(ws.workspace_id)
     if not subscription:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Активная подписка не найдена")
-    return subscription
+    return subscription_response(subscription)
 
 
 @router.post("/resume")
@@ -268,13 +304,29 @@ async def resume_subscription(ws: WorkspaceOwner, payment_service: PaymentSvc) -
     subscription = await payment_service.resume_subscription(ws.workspace_id)
     if not subscription:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Активная подписка не найдена")
-    return subscription
+    return subscription_response(subscription)
 
 
 @router.get("/payments")
 async def list_payments(ws: WorkspaceViewer, payment_service: PaymentSvc) -> list[PaymentResponse]:
     """Возвращает историю платежей рабочего пространства (подписки и пополнения) в обратном хронологическом порядке."""
-    return await payment_service.list_payments(ws.workspace_id)
+    return [payment_response(payment, utcnow()) for payment in await payment_service.list_payments(ws.workspace_id)]
+
+
+@router.post("/payments/{payment_id}/check-status")
+async def check_payment_status(payment_id: UUID, ws: WorkspaceOwner, payment_service: PaymentSvc) -> PaymentResponse:
+    """Проверяет существующую попытку оплаты у её провайдера. Не создаёт платёж и не списывает деньги повторно."""
+    allowed, retry_after = await RateLimiter.acquire(f"payment-status:{ws.workspace_id}", rate=1 / 15, capacity=3)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Статус недавно проверяли. Повторите проверку чуть позже",
+            headers={"Retry-After": str(max(1, ceil(retry_after)))},
+        )
+    payment = await payment_service.check_payment_status(ws.workspace_id, payment_id)
+    if payment is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Платёж не найден")
+    return payment_response(payment, utcnow())
 
 
 @router.post("/change-plan")
@@ -284,10 +336,10 @@ async def change_plan(
     payment_service: PaymentSvc,
 ) -> ChangePlanResponse:
     """
-    Меняет тариф активной подписки с проратацией. Понижение зачисляется остатком
-    на баланс рабочего пространства. Повышение с доплатой списывает разницу с
-    баланса сразу; если баланса не хватает — запрос отклоняется с суммой нехватки
-    (нужно пополнить баланс). Для перехода с триала — subscribe.
+    Повышает тариф сразу с доплатой за оставшуюся часть периода из баланса.
+    Если средств не хватает, возвращает сумму нехватки. Понижение действует
+    со следующего периода: до его начала сохраняются оплаченные условия,
+    баланс при планировании понижения не меняется. Для триала нужна оплата подписки.
     """
     return await payment_service.change_plan(workspace_id=ws.workspace_id, new_plan_id=data.new_plan_id)
 
@@ -298,7 +350,7 @@ async def cancel_scheduled_plan_change(ws: WorkspaceOwner, payment_service: Paym
     subscription = await payment_service.cancel_scheduled_plan_change(ws.workspace_id)
     if not subscription:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Активная подписка не найдена")
-    return subscription
+    return subscription_response(subscription)
 
 
 @router.post("/change-plan/preview")
@@ -308,9 +360,9 @@ async def preview_change_plan(
     payment_service: PaymentSvc,
 ) -> PlanChangePreviewResponse:
     """
-    Показывает точную сумму смены тарифа без применения: направление (повышение/
-    понижение), списание с баланса или зачисление, и сколько не хватает, если
-    баланса мало. Используется формой смены тарифа перед подтверждением.
+    Показывает направление, дату применения и доплату из баланса без смены тарифа.
+    Для понижения все суммы равны нулю: оно запланировано на следующий период,
+    возврата за текущий период нет. Для повышения указывает недостающую сумму.
     """
     return await payment_service.preview_plan_change(workspace_id=ws.workspace_id, new_plan_id=data.new_plan_id)
 

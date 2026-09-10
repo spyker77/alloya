@@ -13,6 +13,7 @@ export interface PlaygroundMessage {
 	audio?: string;
 	injected?: boolean;
 	replaces_open_turn?: boolean;
+	sequence?: number;
 	message?: string;
 	name?: string;
 	reason?: string;

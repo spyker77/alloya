@@ -1,13 +1,16 @@
 import asyncio
 import logging
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from uuid import UUID
 
+import orjson
 from sqlalchemy import select
 
+from src.enums.assistant import CapabilityIssueEnum
 from src.enums.integration import IntegrationStatusEnum
-from src.enums.telephony import SpeakerEnum
+from src.enums.telephony import CallDirectionEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.readback import (
     MAX_READBACK_REFUSALS,
@@ -23,6 +26,8 @@ from src.handlers.call_helpers.test_mode import (
 from src.handlers.call_helpers.tool_classification import classify_tools
 from src.handlers.call_helpers.write_ledger import (
     IN_FLIGHT_FAILED_MESSAGE,
+    MAX_UNKNOWN_CALLS_PER_CALL,
+    MAX_WRITES_PER_CALL,
     UNCONFIRMED_WRITE_MESSAGE,
     WriteLedger,
     write_key,
@@ -34,10 +39,12 @@ from src.integrations.crypto import get_default_crypto
 from src.integrations.dispatch import dispatch_integration_tool
 from src.models.integration import IntegrationConnection
 from src.models.mcp import McpConnection
+from src.schemas.assistant import AssistantCapabilities, CapabilityIssue, ToolCapability
 from src.schemas.call import AssistantConfig
 from src.services.knowledge import KnowledgeService
 from src.services.mcp import connection_auth_headers
-from src.services.mcp_client import McpClientError, get_mcp_client_service
+from src.services.mcp_client import McpClientError, McpToolExecutionError, get_mcp_client_service
+from src.services.mcp_schema import McpArgumentsError, McpSchemaError, validate_tool_arguments, validate_tool_schema
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +53,14 @@ MCP_TOOL_PREFIX = "mcp_"
 MCP_DISCOVER_TIMEOUT = 5.0
 MCP_MAX_CONNECTIONS = 5
 MCP_UNREACHABLE_MESSAGE = "Сейчас это не получилось — попробуйте, пожалуйста, чуть позже."
+TOOL_ARGUMENTS_INVALID_MESSAGE = "Не хватает корректных данных для этого действия. Уточни их у собеседника."
+TOOL_WORK_LIMIT_MESSAGE = (
+    "Сейчас нельзя выполнить ещё одно действие. Используй уже полученные результаты или предложи помощь сотрудника."
+)
+MAX_CONCURRENT_TOOL_CALLS = 4
+MAX_TOOL_CALLS_PER_CALL = 32
+MAX_CATALOG_BYTES = 65536
+MAX_CATALOG_TOOLS = 64
 
 
 def retain_read_tool_defs(tools: list[dict], writes: frozenset[str], unknown: frozenset[str]) -> list[dict]:
@@ -75,11 +90,12 @@ def _mcp_writes_external(annotations: dict | None) -> bool | None:
 FILE_SEARCH_TOOL_NAME = "file_search"
 
 
-@dataclass
+@dataclass(frozen=True)
 class ToolContext:
     assistant_config: AssistantConfig
     assistant_id: UUID
     session_id: str
+    caller_direction: CallDirectionEnum | None
     caller_phone: str | None = None
     test_mode: bool = False
 
@@ -99,31 +115,98 @@ class ToolDispatcher:
     write_tools: frozenset[str] = field(default=frozenset(), init=False)
     unknown_tools: frozenset[str] = field(default=frozenset(), init=False)
     generation: int = field(default=0, init=False)
+    offered_tools: dict[str, dict] = field(default_factory=dict, init=False)
+    active_tool_calls: int = field(default=0, init=False)
+    tool_attempts: int = field(default=0, init=False)
+    catalog_issues: list[CapabilityIssue] = field(default_factory=list, init=False)
 
     def retarget(self, ctx: ToolContext) -> None:
         self.ctx = ctx
         self.generation += 1
+        self.read_tool_defs = []
+        self.offered_tools = {}
+        self.write_tools = frozenset()
+        self.unknown_tools = frozenset()
+        self.catalog_issues = []
         self.has_knowledge = False
         self.knowledge_checked = False
         self.vector_store_id = None
 
     async def build_tools(self) -> list[dict]:
+        generation = self.generation
+        self.catalog_issues = []
         tools: list[dict] = []
 
-        if await self.check_knowledge() and self.vector_store_id:
+        has_knowledge = await self.check_knowledge()
+        if generation != self.generation:
+            return []
+        if has_knowledge and self.vector_store_id:
             tools.append(file_search_realtime(self.vector_store_id))
 
+        integration_tools = await self._integration_tool_definitions()
+        if generation != self.generation:
+            return []
         tools.extend(
-            {**_to_realtime(tool_def), "writes_external": tool_def.writes_external}
-            for tool_def in await self._integration_tool_definitions()
+            {**_to_realtime(tool_def), "writes_external": tool_def.writes_external} for tool_def in integration_tools
         )
-        tools.extend(await self._mcp_tool_definitions())
+        mcp_tools = await self._mcp_tool_definitions()
+        if generation != self.generation:
+            return []
+        tools.extend(mcp_tools)
 
+        counts = Counter(tool["name"] for tool in tools)
+        accepted = []
+        for tool in tools:
+            if counts[tool["name"]] != 1:
+                self.catalog_issues.append(
+                    CapabilityIssue(
+                        source=tool["name"],
+                        reason=CapabilityIssueEnum.AMBIGUOUS_NAME,
+                    )
+                )
+                continue
+            if tool["name"] != FILE_SEARCH_TOOL_NAME:
+                try:
+                    tool = {**tool, "parameters": validate_tool_schema(tool["parameters"])}
+                except McpSchemaError:
+                    logger.warning(f"Session {self.ctx.session_id} - unsupported tool schema: {tool['name']}")
+                    self.catalog_issues.append(
+                        CapabilityIssue(
+                            source=tool["name"],
+                            reason=CapabilityIssueEnum.UNSUPPORTED_SCHEMA,
+                        )
+                    )
+                    continue
+            accepted.append(tool)
+        tools = accepted
+        if len(tools) > MAX_CATALOG_TOOLS or len(orjson.dumps(tools)) > MAX_CATALOG_BYTES:
+            self.catalog_issues.append(
+                CapabilityIssue(
+                    source=self.ctx.assistant_config.name,
+                    reason=CapabilityIssueEnum.CATALOG_LIMIT,
+                )
+            )
+            tools = [tool for tool in tools if tool["name"] == FILE_SEARCH_TOOL_NAME]
+        self.offered_tools = {tool["name"]: tool for tool in tools if tool["name"] != FILE_SEARCH_TOOL_NAME}
         classified = classify_tools(tools)
-        self.write_tools |= classified.writes
-        self.unknown_tools |= classified.unknown
+        self.write_tools = classified.writes
+        self.unknown_tools = classified.unknown
         self.read_tool_defs = retain_read_tool_defs(tools, self.write_tools, self.unknown_tools)
         return tools
+
+    def capabilities(self) -> AssistantCapabilities:
+        tools = list(self.offered_tools.values())
+        return AssistantCapabilities(
+            tools=[ToolCapability.model_validate(tool) for tool in tools],
+            issues=self.catalog_issues,
+            catalog_bytes=len(orjson.dumps(tools)),
+            max_catalog_bytes=MAX_CATALOG_BYTES,
+            max_tools=MAX_CATALOG_TOOLS,
+            max_concurrent_calls=MAX_CONCURRENT_TOOL_CALLS,
+            max_attempts_per_call=MAX_TOOL_CALLS_PER_CALL,
+            max_writes_per_call=MAX_WRITES_PER_CALL,
+            max_unclassified_calls_per_call=MAX_UNKNOWN_CALLS_PER_CALL,
+        )
 
     async def prewarm(self, config: AssistantConfig) -> None:
         try:
@@ -131,7 +214,9 @@ class ToolDispatcher:
         except Exception as e:
             logger.warning(f"Session {self.ctx.session_id} - mcp prewarm lookup failed: {e}")
             return
-        await asyncio.gather(*(self._discover_mcp_tools(conn) for conn in connections[:MCP_MAX_CONNECTIONS]))
+        if len(connections) > MCP_MAX_CONNECTIONS:
+            return
+        await asyncio.gather(*(self._discover_mcp_tools(conn) for conn in connections))
 
     async def _load_mcp_connections(self, config: AssistantConfig) -> list[McpConnection]:
         allowlist = config.enabled_mcp_connection_ids
@@ -149,23 +234,56 @@ class ToolDispatcher:
             return list(result.scalars().all())
 
     async def _mcp_tool_definitions(self) -> list[dict]:
+        generation = self.generation
         try:
             connections = await self._load_mcp_connections(self.ctx.assistant_config)
         except Exception as e:
             logger.warning(f"Session {self.ctx.session_id} - mcp connection lookup failed: {e}")
+            if generation == self.generation:
+                self.catalog_issues.append(
+                    CapabilityIssue(
+                        source=self.ctx.assistant_config.name,
+                        reason=CapabilityIssueEnum.UNAVAILABLE,
+                    )
+                )
             return []
 
+        if generation != self.generation:
+            return []
         if len(connections) > MCP_MAX_CONNECTIONS:
             logger.warning(
                 f"Session {self.ctx.session_id} - {len(connections)} mcp connections, "
-                f"probing the first {MCP_MAX_CONNECTIONS}"
+                f"exceeds the {MCP_MAX_CONNECTIONS}-connection limit"
             )
-            connections = connections[:MCP_MAX_CONNECTIONS]
+            self.catalog_issues.append(
+                CapabilityIssue(
+                    source=self.ctx.assistant_config.name,
+                    reason=CapabilityIssueEnum.CONNECTION_LIMIT,
+                )
+            )
+            return []
 
+        prefix_counts = Counter(_mcp_prefix(conn.id) for conn in connections)
+        self.catalog_issues.extend(
+            CapabilityIssue(source=conn.display_name, reason=CapabilityIssueEnum.AMBIGUOUS_NAME)
+            for conn in connections
+            if prefix_counts[_mcp_prefix(conn.id)] > 1
+        )
+        connections = [conn for conn in connections if prefix_counts[_mcp_prefix(conn.id)] == 1]
         discovered_per_connection = await asyncio.gather(*(self._discover_mcp_tools(conn) for conn in connections))
+        if generation != self.generation:
+            return []
 
         tools: list[dict] = []
         for conn, discovered in zip(connections, discovered_per_connection, strict=True):
+            if discovered is None:
+                self.catalog_issues.append(
+                    CapabilityIssue(
+                        source=conn.display_name,
+                        reason=CapabilityIssueEnum.UNAVAILABLE,
+                    )
+                )
+                continue
             prefix = _mcp_prefix(conn.id)
             tools.extend(
                 {
@@ -179,7 +297,7 @@ class ToolDispatcher:
             )
         return tools
 
-    async def _discover_mcp_tools(self, conn: McpConnection) -> list[dict]:
+    async def _discover_mcp_tools(self, conn: McpConnection) -> list[dict] | None:
         if (cached := self.mcp_discovered.get(conn.id)) is not None:
             return cached
         try:
@@ -191,7 +309,7 @@ class ToolDispatcher:
             )
         except Exception as e:
             logger.warning(f"Session {self.ctx.session_id} - mcp discover failed for {conn.id}: {e}")
-            return []
+            return None
         self.mcp_discovered[conn.id] = discovered
         return discovered
 
@@ -215,34 +333,72 @@ class ToolDispatcher:
         self.tool_metrics.clear()
         return counted
 
-    async def execute_mcp_tool(self, tool_name: str, arguments: dict) -> IntegrationOutcome | None:
-        outcome = await self._execute_mcp_tool(tool_name, arguments)
+    async def execute_mcp_tool(
+        self,
+        tool_name: str,
+        arguments: dict,
+        generation: int,
+        is_current: Callable[[], bool],
+    ) -> IntegrationOutcome | None:
+        outcome = await self._execute_mcp_tool(tool_name, arguments, generation, is_current)
         self._meter_tool(tool_name, outcome)
         return outcome
 
-    async def _execute_mcp_tool(self, tool_name: str, arguments: dict) -> IntegrationOutcome | None:
-        if not tool_name or not tool_name.startswith(MCP_TOOL_PREFIX):
+    async def _execute_mcp_tool(
+        self,
+        tool_name: str,
+        arguments: dict,
+        generation: int,
+        is_current: Callable[[], bool],
+    ) -> IntegrationOutcome | None:
+        ctx = self.ctx
+        if (
+            generation != self.generation
+            or not is_current()
+            or tool_name not in self.offered_tools
+            or not tool_name.startswith(MCP_TOOL_PREFIX)
+        ):
             return None
 
+        if not self._arguments_valid(tool_name, arguments):
+            return IntegrationOutcome.declined(TOOL_ARGUMENTS_INVALID_MESSAGE)
+
         is_write = tool_name in self.write_tools
-        if self.ctx.test_mode and is_write:
-            logger.info(f"Session {self.ctx.session_id} - refusing MCP write '{tool_name}' in test mode")
+        if ctx.test_mode and is_write:
+            logger.info(f"Session {ctx.session_id} - refusing MCP write '{tool_name}' in test mode")
             return IntegrationOutcome.blocked(MCP_WRITE_REFUSED_MESSAGE)
 
         try:
-            connections = await self._load_mcp_connections(self.ctx.assistant_config)
+            connections = await self._load_mcp_connections(ctx.assistant_config)
         except Exception as e:
             logger.warning(f"Session {self.ctx.session_id} - mcp connection lookup failed: {e}")
             return None
 
-        match = next((c for c in connections if tool_name.startswith(_mcp_prefix(c.id))), None)
-        if match is None:
+        if generation != self.generation or not is_current():
             return None
+        matches = [connection for connection in connections if tool_name.startswith(_mcp_prefix(connection.id))]
+        if len(matches) > 1:
+            self.catalog_issues.append(CapabilityIssue(source=tool_name, reason=CapabilityIssueEnum.AMBIGUOUS_NAME))
+            return IntegrationOutcome.blocked(
+                "Не удалось однозначно определить подключение. Предложи помощь сотрудника"
+            )
+        if not matches:
+            return None
+        match = matches[0]
         original = tool_name[len(_mcp_prefix(match.id)) :]
 
         key, blocked, reserved = await self._guard_write(tool_name, arguments, frozenset())
+        if generation != self.generation or not is_current():
+            if reserved:
+                self.ledger.abandon(key)
+            return None
         if blocked is not None:
             return blocked
+
+        if not self._admit_tool_call():
+            if reserved:
+                self.ledger.abandon(key)
+            return IntegrationOutcome.blocked(TOOL_WORK_LIMIT_MESSAGE)
 
         try:
             headers = connection_auth_headers(match, get_default_crypto())
@@ -252,23 +408,60 @@ class ToolDispatcher:
                 headers,
                 original,
                 arguments,
+                lambda: generation == self.generation and is_current(),
             )
-        except McpClientError as e:
+        except McpToolExecutionError as e:
             logger.warning(f"Session {self.ctx.session_id} - mcp tool '{tool_name}' failed: {e}")
             if not reserved:
                 return IntegrationOutcome.declined(MCP_UNREACHABLE_MESSAGE)
             self.ledger.settle_unknown(key, UNCONFIRMED_WRITE_MESSAGE)
-            return IntegrationOutcome.blocked(UNCONFIRMED_WRITE_MESSAGE)
+            return IntegrationOutcome.unknown(UNCONFIRMED_WRITE_MESSAGE)
+        except McpClientError as e:
+            logger.warning(f"Session {ctx.session_id} - MCP tool refused before execution: {e}")
+            if reserved:
+                self.ledger.abandon(key)
+            return IntegrationOutcome.declined(MCP_UNREACHABLE_MESSAGE)
+        except asyncio.CancelledError:
+            if reserved:
+                self.ledger.settle_unknown(key, UNCONFIRMED_WRITE_MESSAGE)
+            raise
         except Exception:
             logger.exception(f"Session {self.ctx.session_id} - mcp tool '{tool_name}' raised before the vendor")
             if reserved:
                 self.ledger.abandon(key)
             return IntegrationOutcome.declined(MCP_UNREACHABLE_MESSAGE)
+        finally:
+            self.active_tool_calls -= 1
+        if result is None:
+            if reserved:
+                self.ledger.abandon(key)
+            return None
+        if result.is_error:
+            outcome = IntegrationOutcome.declined(result.text)
+        elif reserved:
+            outcome = IntegrationOutcome.accepted(result.text)
+        else:
+            outcome = IntegrationOutcome.read(result.text)
         if reserved:
-            self.ledger.settle(key, not result.is_error, result.text)
-        return IntegrationOutcome(text=result.text, wrote=reserved and not result.is_error)
+            self.ledger.settle(key, outcome)
+        return outcome
+
+    def _arguments_valid(self, tool_name: str, arguments: dict) -> bool:
+        try:
+            validate_tool_arguments(self.offered_tools[tool_name]["parameters"], arguments)
+        except McpArgumentsError, McpSchemaError:
+            return False
+        return True
+
+    def _admit_tool_call(self) -> bool:
+        if self.active_tool_calls >= MAX_CONCURRENT_TOOL_CALLS or self.tool_attempts >= MAX_TOOL_CALLS_PER_CALL:
+            return False
+        self.active_tool_calls += 1
+        self.tool_attempts += 1
+        return True
 
     async def _integration_tool_definitions(self) -> list:
+        generation = self.generation
         config = self.ctx.assistant_config
         allowlist = config.enabled_integration_connection_ids
         if allowlist is not None and not allowlist:
@@ -286,6 +479,8 @@ class ToolDispatcher:
                 providers = [row[0] for row in result.all()]
         except Exception as e:
             logger.warning(f"Session {self.ctx.session_id} - integration tool lookup failed: {e}")
+            if generation == self.generation:
+                self.catalog_issues.append(CapabilityIssue(source=config.name, reason=CapabilityIssueEnum.UNAVAILABLE))
             return []
 
         tool_defs = []
@@ -319,18 +514,14 @@ class ToolDispatcher:
 
         if (previous := self.ledger.replay_of(key)) is not None:
             logger.info(f"Session {self.ctx.session_id} - repeat write '{tool_name}' replayed, vendor not called")
-            if self.ledger.outcome_unknown(key):
-                return key, IntegrationOutcome.blocked(previous), False
-            return key, IntegrationOutcome.written(previous), False
+            return key, previous, False
 
         if (running := self.ledger.in_flight(key)) is not None:
             logger.info(f"Session {self.ctx.session_id} - duplicate '{tool_name}' joined the in-flight call")
             settled = await asyncio.shield(running)
             if settled is None:
                 return key, IntegrationOutcome.blocked(IN_FLIGHT_FAILED_MESSAGE), False
-            if self.ledger.outcome_unknown(key):
-                return key, IntegrationOutcome.blocked(settled), False
-            return key, IntegrationOutcome.written(settled), False
+            return key, settled, False
 
         spoken_args = {k: v for k, v in arguments.items() if k not in server_supplied}
         if declared_write and (missing := missing_readbacks(spoken_args, self._recent_speech())):
@@ -362,16 +553,41 @@ class ToolDispatcher:
             return arguments, frozenset()
         return {**arguments, "phone": self.ctx.caller_phone}, frozenset({"phone"})
 
-    async def execute_integration_tool(self, tool_name: str, arguments: dict) -> IntegrationOutcome | None:
-        outcome = await self._execute_integration_tool(tool_name, arguments)
+    async def execute_integration_tool(
+        self,
+        tool_name: str,
+        arguments: dict,
+        generation: int,
+        is_current: Callable[[], bool],
+    ) -> IntegrationOutcome | None:
+        outcome = await self._execute_integration_tool(tool_name, arguments, generation, is_current)
         self._meter_tool(tool_name, outcome)
         return outcome
 
-    async def _execute_integration_tool(self, tool_name: str, arguments: dict) -> IntegrationOutcome | None:
-        if integration_registry.find_by_tool_name(tool_name) is None:
+    async def _execute_integration_tool(
+        self,
+        tool_name: str,
+        arguments: dict,
+        generation: int,
+        is_current: Callable[[], bool],
+    ) -> IntegrationOutcome | None:
+        ctx = self.ctx
+        if (
+            generation != self.generation
+            or not is_current()
+            or tool_name not in self.offered_tools
+            or integration_registry.find_by_tool_name(tool_name) is None
+        ):
             return None
+        config = ctx.assistant_config
+        allowlist = config.enabled_integration_connection_ids
+        allowlist = list(allowlist) if allowlist is not None else None
+        if not isinstance(arguments, dict):
+            return IntegrationOutcome.declined(TOOL_ARGUMENTS_INVALID_MESSAGE)
         arguments, server_supplied = self._with_caller_phone(tool_name, arguments)
-        if self.ctx.test_mode:
+        if not self._arguments_valid(tool_name, arguments):
+            return IntegrationOutcome.declined(TOOL_ARGUMENTS_INVALID_MESSAGE)
+        if ctx.test_mode:
             tool = self._integration_tool(tool_name)
             if tool is not None and tool.destructive:
                 logger.warning(f"Session {self.ctx.session_id} - refusing destructive '{tool_name}' in test mode")
@@ -379,15 +595,24 @@ class ToolDispatcher:
             if tool is not None and tool.writes_external:
                 arguments = mark_test_arguments(arguments, tool.parameters.get("properties") or {})
         key, blocked, reserved = await self._guard_write(tool_name, arguments, server_supplied)
+        if generation != self.generation or not is_current():
+            if reserved:
+                self.ledger.abandon(key)
+            return None
         if blocked is not None:
             return blocked
-        config = self.ctx.assistant_config
+        if not self._admit_tool_call():
+            if reserved:
+                self.ledger.abandon(key)
+            return IntegrationOutcome.blocked(TOOL_WORK_LIMIT_MESSAGE)
         try:
             outcome = await dispatch_integration_tool(
                 workspace_id=config.workspace_id,
                 tool_name=tool_name,
                 arguments=arguments,
-                enabled_connection_ids=config.enabled_integration_connection_ids,
+                enabled_connection_ids=allowlist,
+                direction=ctx.caller_direction,
+                is_current=lambda: generation == self.generation and is_current(),
             )
         except IntegrationTransientError as e:
             logger.warning(f"Session {self.ctx.session_id} - integration tool '{tool_name}' transient: {e}")
@@ -396,7 +621,11 @@ class ToolDispatcher:
                     "Сейчас это сделать не получается. Скажи собеседнику прямо и предложи записать просьбу для сотрудника."
                 )
             self.ledger.settle_unknown(key, UNCONFIRMED_WRITE_MESSAGE)
-            return IntegrationOutcome.blocked(UNCONFIRMED_WRITE_MESSAGE)
+            return IntegrationOutcome.unknown(UNCONFIRMED_WRITE_MESSAGE)
+        except asyncio.CancelledError:
+            if reserved:
+                self.ledger.settle_unknown(key, UNCONFIRMED_WRITE_MESSAGE)
+            raise
         except Exception as e:
             if reserved:
                 self.ledger.abandon(key)
@@ -404,12 +633,14 @@ class ToolDispatcher:
             return IntegrationOutcome.declined(
                 "Сейчас это сделать не получается. Скажи собеседнику прямо и предложи записать просьбу для сотрудника."
             )
+        finally:
+            self.active_tool_calls -= 1
         if outcome is None:
             if reserved:
                 self.ledger.abandon(key)
             return None
         if reserved:
-            self.ledger.settle(key, outcome.wrote, outcome.text)
+            self.ledger.settle(key, outcome)
         if outcome.wrote:
             logger.info(
                 f"Session {self.ctx.session_id} - integration write: tool={tool_name} ref={outcome.external_ref}"
@@ -420,13 +651,18 @@ class ToolDispatcher:
         if self.knowledge_checked:
             return self.has_knowledge
 
+        ctx, generation = self.ctx, self.generation
         try:
             async with db_context() as db:
                 ks = KnowledgeService(db)
-                self.has_knowledge = await ks.assistant_has_documents(self.ctx.assistant_id)
-                if self.has_knowledge:
-                    self.vector_store_id = await ks.get_assistant_vector_store_id(self.ctx.assistant_id)
-            if self.has_knowledge and not self.vector_store_id:
+                has_knowledge = await ks.assistant_has_documents(ctx.assistant_id)
+                if generation != self.generation:
+                    return False
+                store_id = await ks.get_assistant_vector_store_id(ctx.assistant_id) if has_knowledge else None
+            if generation != self.generation:
+                return False
+            self.has_knowledge, self.vector_store_id = has_knowledge, store_id
+            if has_knowledge and not store_id:
                 logger.warning(
                     f"Session {self.ctx.session_id} - knowledge linked but the vector store is not provisioned yet; "
                     "retrying next turn instead of serving the whole call without file_search"
@@ -435,6 +671,8 @@ class ToolDispatcher:
             self.knowledge_checked = True
         except Exception:
             logger.warning(f"Session {self.ctx.session_id} - Failed to check knowledge availability")
+            if generation != self.generation:
+                return False
             self.has_knowledge = False
 
         return self.has_knowledge

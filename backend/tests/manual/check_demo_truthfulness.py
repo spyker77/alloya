@@ -148,7 +148,12 @@ async def main(full_handler: bool, only: tuple[str, ...]) -> int:
     async with db_context() as db:
         cfg = await CallService(db).load_assistant_config(demo.assistant_id, demo.workspace_id)
     dispatcher = ToolDispatcher(
-        ctx=ToolContext(assistant_config=cfg, assistant_id=demo.assistant_id, session_id="demo-truth"),
+        ctx=ToolContext(
+            caller_direction=None,
+            assistant_config=cfg,
+            assistant_id=demo.assistant_id,
+            session_id="demo-truth",
+        ),
         transcript=[],
     )
     tools = await dispatcher.build_tools()

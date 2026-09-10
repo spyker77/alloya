@@ -1,9 +1,13 @@
 import re
 from dataclasses import dataclass
 from enum import StrEnum
+from uuid import UUID
 
+from src.enums.integration import IntegrationOutcomeStatusEnum
 from src.enums.telephony import MessageKindEnum, SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers.constants import AUDIO
+from src.integrations.base import IntegrationOutcome
+from src.schemas.call import ActionOutcome
 
 
 @dataclass(frozen=True)
@@ -14,6 +18,7 @@ class MessageInput:
     citations: list[dict] | None = None
     kind: MessageKindEnum = MessageKindEnum.SPEECH
     turn: TurnPlacementEnum = TurnPlacementEnum.INFERRED
+    action_outcome: ActionOutcome | None = None
 
 
 def is_meaningful_transcript(text: str) -> bool:
@@ -24,12 +29,6 @@ HESITATION_TOKENS = frozenset({"а", "э", "ээ", "эм", "мм", "ну", "во
 SEARCHABLE_QUERY_MIN_TOKENS = 3
 
 
-REPEAT_REQUEST_PATTERN = re.compile(
-    r"повтори|ещ[её]\s+раз|не\s+расслыш|не\s+понял|громче|плохо\s+слышно|\bчто\?|\bа\?", re.IGNORECASE
-)
-REPEAT_SPAN_TOKENS = 8
-
-
 HOLD_REQUEST_PATTERN = re.compile(
     r"секунд|подожд|минут(?:к|оч)|сейчас\s+(?:посмотрю|гляну|проверю|уточню|спрошу|найду)|не\s+вешайте|не\s+кладите",
     re.IGNORECASE,
@@ -38,24 +37,6 @@ HOLD_REQUEST_PATTERN = re.compile(
 
 def asked_to_hold(caller_text: str | None) -> bool:
     return bool(caller_text) and HOLD_REQUEST_PATTERN.search(caller_text) is not None
-
-
-def asked_to_repeat(caller_text: str | None) -> bool:
-    return bool(caller_text) and REPEAT_REQUEST_PATTERN.search(caller_text) is not None
-
-
-def _token_spans(tokens: list[str], size: int) -> set[tuple[str, ...]]:
-    return {tuple(tokens[start : start + size]) for start in range(len(tokens) - size + 1)}
-
-
-def repeats_our_last_line(streamed: str, last_assistant: str | None) -> bool:
-    if not last_assistant:
-        return False
-    heard = _echo_tokens(streamed)
-    if len(heard) < REPEAT_SPAN_TOKENS:
-        return False
-    ours = _token_spans(_echo_tokens(last_assistant), REPEAT_SPAN_TOKENS)
-    return bool(ours & _token_spans(heard, REPEAT_SPAN_TOKENS))
 
 
 def worth_searching(text: str) -> bool:
@@ -151,9 +132,48 @@ def _rewind_offset(offset_ms: int | None) -> int | None:
 
 
 TOOL_RESULT_PREVIEW_LIMIT = 200
+ACTION_SUMMARIES = {
+    IntegrationOutcomeStatusEnum.READ: "Данные получены",
+    IntegrationOutcomeStatusEnum.CONFIRMED: "Действие выполнено",
+    IntegrationOutcomeStatusEnum.ACCEPTED: "Запрос принят",
+    IntegrationOutcomeStatusEnum.DECLINED: "Действие не выполнено",
+    IntegrationOutcomeStatusEnum.UNKNOWN: "Результат не подтверждён",
+    IntegrationOutcomeStatusEnum.BLOCKED: "Действие не отправлено",
+    IntegrationOutcomeStatusEnum.READBACK_REQUIRED: "Нужно подтвердить данные",
+}
 
 
 class MessageBuilder:
+    @staticmethod
+    def tool_action_message(
+        tool_name: str,
+        outcome: IntegrationOutcome,
+        audio_offset_ms: int | None,
+        assistant_id: UUID | None,
+        assistant_name: str,
+    ) -> MessageInput:
+        return MessageBuilder.action_message(
+            ActionOutcome(
+                assistant_id=assistant_id,
+                assistant_name=assistant_name,
+                tool_name=tool_name,
+                outcome=outcome.status,
+                summary=ACTION_SUMMARIES[outcome.status],
+            ),
+            audio_offset_ms,
+        )
+
+    @staticmethod
+    def action_message(action_outcome: ActionOutcome, audio_offset_ms: int | None) -> MessageInput:
+        return MessageInput(
+            speaker=SpeakerEnum.SYSTEM,
+            content=action_outcome.summary,
+            kind=MessageKindEnum.ACTION,
+            turn=TurnPlacementEnum.NEW_TURN,
+            audio_offset_ms=audio_offset_ms,
+            action_outcome=action_outcome,
+        )
+
     @staticmethod
     def system_message(content: str, kind: MessageKindEnum = MessageKindEnum.INTERNAL) -> MessageInput:
         return MessageInput(speaker=SpeakerEnum.SYSTEM, content=content, kind=kind)

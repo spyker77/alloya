@@ -5,6 +5,7 @@ import orjson
 import pytest
 
 from src.enums.integration import IntegrationProviderEnum
+from src.enums.telephony import CallDirectionEnum
 from src.integrations import registry
 from src.integrations.base import (
     IntegrationAuthError,
@@ -39,6 +40,7 @@ def _assert_activity_contract(fields: dict) -> None:
 
 def _make_context() -> IntegrationContext:
     return IntegrationContext(
+        direction=CallDirectionEnum.OUTGOING,
         workspace_id=uuid4(),
         connection_id=uuid4(),
         provider=IntegrationProviderEnum.BITRIX24,
@@ -50,20 +52,20 @@ def _make_context() -> IntegrationContext:
 
 async def test_validator_returns_connect_result(patch_integration_client):
     def handler(request: httpx2.Request) -> httpx2.Response:
-        assert request.url.path.endswith("/user.current.json")
-        return _ok({"ID": 12, "NAME": "Иван", "LAST_NAME": "Петров", "TIME_ZONE": "Europe/Moscow"})
+        assert request.url.path.endswith("/crm.lead.fields.json")
+        return _ok({"TITLE": {"isRequired": False}, "NAME": {"isRequired": False}})
 
     patch_integration_client(Bitrix24Client, handler)
     result = await bitrix24_provider.validate_credentials({"webhook_url": VALID_WEBHOOK})
     assert result.external_account_id == "acme.bitrix24.ru:12"
-    assert "Иван Петров" in (result.external_account_name or "")
+    assert result.external_account_name == "acme.bitrix24.ru"
     assert result.config["portal"] == "acme.bitrix24.ru"
     assert result.config["user_id"] == "12"
-    assert result.config["timezone"] == "Europe/Moscow"
+    assert result.config["responsible_user_id"] == "12"
 
 
-async def test_validator_falls_back_to_portal_name_when_user_anonymous(patch_integration_client):
-    patch_integration_client(Bitrix24Client, lambda r: _ok({"ID": 1}))
+async def test_validator_does_not_require_user_scope(patch_integration_client):
+    patch_integration_client(Bitrix24Client, lambda r: _ok({"TITLE": {"isRequired": False}}))
     result = await bitrix24_provider.validate_credentials({"webhook_url": VALID_WEBHOOK})
     assert "acme.bitrix24.ru" in (result.external_account_name or "")
 

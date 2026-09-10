@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers, get_or_create_assistant_by_name
 from .check_hard_calls import RECEPTION_PROMPT
 from .check_team_collaboration import API_BASE_URL, RunResult, Scenario, run_scenario
+from .check_team_collaboration import score as score_journey
 
 DISCIPLINE = "QA Регистратура (discipline)"
 MAX_SENTENCES = 3  # prompt_assembler.py TTS_FORMAT_RULES: «Говори коротко: одно-три предложения, не больше»
@@ -85,6 +86,11 @@ class Stats:
 
 
 def score(probe: Probe, r: RunResult, st: Stats) -> None:
+    scenario = Scenario(probe.key, ("AS-11", "AS-16"), list(probe.turns), probe.intent, lambda _r: (True, ""))
+    complete, detail = score_journey(scenario, r)
+    if not complete:
+        st.errors += 1
+        print(f"    run failed: {detail}", flush=True)
     for turn in r.assistant_turns():
         n = sentences(turn)
         st.turns += 1
@@ -129,7 +135,10 @@ async def main_async(repeats: int, only: list[str], gap: float) -> int:
         for _ in range(repeats):
             try:
                 r = await run_scenario(
-                    token, assistant_id, Scenario(probe.key, list(probe.turns), "", lambda _r: (True, ""))
+                    token,
+                    assistant_id,
+                    Scenario(probe.key, ("AS-11", "AS-16"), list(probe.turns), "", lambda _r: (True, "")),
+                    barge_in=False,
                 )
             except Exception as exc:  # a dropped socket must not void the whole measurement
                 st.errors += 1
@@ -153,7 +162,7 @@ async def main_async(repeats: int, only: list[str], gap: float) -> int:
     print(f"  re-scoped caller words   : {len(st.parrots)}")
     for p in st.parrots:
         print(f"      {p}")
-    return 0
+    return 1 if st.errors else 0
 
 
 def main() -> None:

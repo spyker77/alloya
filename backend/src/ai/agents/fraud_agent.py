@@ -15,18 +15,18 @@ class FraudResult(BaseModel):
         description="Метки сценариев из таксономии, если применимо. Пустой список, если признаков нет.",
     )
 
-    @field_validator("categories", mode="before")
-    @classmethod
-    def keep_only_known_labels(cls, value: object) -> list[str]:
-        known = {member.value for member in FraudCategoryEnum}
-        return [label for label in value if label in known] if isinstance(value, list) else []
-
     evidence_quote: str = Field(
         default="",
         max_length=400,
         description="Дословная фраза ИЗ РЕПЛИКИ АССИСТЕНТА, подтверждающая риск; пустая строка, если её нет.",
     )
     rationale: str = Field(max_length=300, description="Одно короткое предложение с обоснованием.")
+
+    @field_validator("categories", mode="before")
+    @classmethod
+    def keep_only_known_labels(cls, value: object) -> list[str]:
+        known = {member.value for member in FraudCategoryEnum}
+        return [label for label in value if label in known] if isinstance(value, list) else []
 
 
 INSTRUCTIONS = """\

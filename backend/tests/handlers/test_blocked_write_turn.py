@@ -1,17 +1,20 @@
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import orjson
 import pytest
-from tests.handlers._factories import make_web_handler
+from tests.handlers._factories import make_call_handler, make_web_handler
 
 from src.enums.integration import IntegrationProviderEnum
-from src.handlers.call_helpers.provider import BLOCKED_ACTION_INSTRUCTIONS
+from src.handlers.call_helpers.provider import (
+    ACCEPTED_ACTION_INSTRUCTIONS,
+    BLOCKED_ACTION_INSTRUCTIONS,
+    READBACK_ACTION_INSTRUCTIONS,
+    UNKNOWN_ACTION_INSTRUCTIONS,
+)
 from src.handlers.call_helpers.readback import READBACK_REQUIRED_MESSAGE
 from src.handlers.call_helpers.test_mode import DESTRUCTIVE_REFUSED_MESSAGE
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
-from src.handlers.call_helpers.tools import CallToolsExecutor
 from src.handlers.call_helpers.write_ledger import CAP_REACHED_MESSAGE
 from src.integrations import registry as integration_registry
 from src.integrations.base import IntegrationOutcome
@@ -26,25 +29,19 @@ def _web_handler():
     handler = make_web_handler()
     handler.send_to_browser = AsyncMock()
     handler.provider_ws = AsyncMock()
-    handler.dispatcher = SimpleNamespace(
-        execute_integration_tool=AsyncMock(return_value=None),
-        execute_mcp_tool=AsyncMock(return_value=None),
-        generation=0,
-    )
+    handler.dispatcher.execute_integration_tool = AsyncMock(return_value=None)
+    handler.dispatcher.execute_mcp_tool = AsyncMock(return_value=None)
     return handler
 
 
 def _telephony_executor():
-    handler = MagicMock()
-    handler.call_id = "test-call"
-    handler.update_call_messages = AsyncMock()
-    handler.provider_ws = AsyncMock()
-    executor = CallToolsExecutor(handler)
-    executor.dispatcher = SimpleNamespace(
-        execute_integration_tool=AsyncMock(return_value=None),
-        execute_mcp_tool=AsyncMock(return_value=None),
-        generation=0,
-    )
+    handler = make_call_handler(update_call_messages=AsyncMock())
+    handler.call.called_number = "+79991234567"
+    handler.call.outgoing_number = "+79990000000"
+    executor = handler.tools_executor
+    dispatcher = executor._ensure_dispatcher()
+    dispatcher.execute_integration_tool = AsyncMock(return_value=None)
+    dispatcher.execute_mcp_tool = AsyncMock(return_value=None)
     return executor
 
 
@@ -64,7 +61,7 @@ async def test_a_blocked_write_constrains_the_follow_up_turn_on_the_browser_leg(
         return_value=IntegrationOutcome.blocked(DESTRUCTIVE_REFUSED_MESSAGE)
     )
 
-    await handler._handle_tool_call({"name": RESCHEDULE, "call_id": "c1", "arguments": "{}"})
+    await handler._handle_tool_call({"name": RESCHEDULE, "call_id": "c1", "arguments": "{}"}, lambda: True)
 
     turn = _follow_up_turn(handler.provider_ws)
     assert turn["response"]["tool_choice"] == "none"
@@ -77,52 +74,70 @@ async def test_a_blocked_write_constrains_the_follow_up_turn_on_the_telephony_le
         return_value=IntegrationOutcome.blocked(CAP_REACHED_MESSAGE)
     )
 
-    await executor.handle_tool_call({"name": BOOK, "call_id": "c1", "arguments": "{}"})
+    await executor.handle_tool_call({"name": BOOK, "call_id": "c1", "arguments": "{}"}, lambda: True)
 
     turn = _follow_up_turn(executor.handler.provider_ws)
     assert turn["response"]["tool_choice"] == "none"
     assert turn["response"]["instructions"] == BLOCKED_ACTION_INSTRUCTIONS
 
 
-async def test_a_blocked_mcp_write_constrains_the_follow_up_turn_on_both_legs():
+@pytest.mark.parametrize(
+    ("outcome", "instructions"),
+    [
+        (IntegrationOutcome.read("Получены данные"), None),
+        (IntegrationOutcome.written("Запись подтверждена", "7"), None),
+        (IntegrationOutcome.accepted("Запрос принят", "7"), ACCEPTED_ACTION_INSTRUCTIONS),
+        (IntegrationOutcome.unknown("Подтверждение не получено", "7"), UNKNOWN_ACTION_INSTRUCTIONS),
+        (IntegrationOutcome.declined("Нет свободных мест"), BLOCKED_ACTION_INSTRUCTIONS),
+        (IntegrationOutcome.blocked("нельзя в тестовом звонке"), BLOCKED_ACTION_INSTRUCTIONS),
+        (IntegrationOutcome.readback_required(READBACK_REQUIRED_MESSAGE, ("phone",)), READBACK_ACTION_INSTRUCTIONS),
+    ],
+)
+async def test_typed_outcomes_keep_truthful_follow_up_instructions_on_both_legs(outcome, instructions):
     web = _web_handler()
-    web.dispatcher.execute_mcp_tool = AsyncMock(return_value=IntegrationOutcome.blocked("нельзя в тестовом звонке"))
-    await web._handle_tool_call({"name": "mcp_abcd1234_create", "call_id": "c1", "arguments": "{}"})
+    web.dispatcher.execute_mcp_tool = AsyncMock(return_value=outcome)
+    await web._handle_tool_call({"name": "mcp_abcd1234_create", "call_id": "c1", "arguments": "{}"}, lambda: True)
 
     telephony = _telephony_executor()
-    telephony.dispatcher.execute_mcp_tool = AsyncMock(
-        return_value=IntegrationOutcome.blocked("нельзя в тестовом звонке")
-    )
-    await telephony.handle_tool_call({"name": "mcp_abcd1234_create", "call_id": "c1", "arguments": "{}"})
+    telephony.dispatcher.execute_mcp_tool = AsyncMock(return_value=outcome)
+    await telephony.handle_tool_call({"name": "mcp_abcd1234_create", "call_id": "c1", "arguments": "{}"}, lambda: True)
 
     for ws in (web.provider_ws, telephony.handler.provider_ws):
-        assert _follow_up_turn(ws)["response"]["tool_choice"] == "none"
+        outputs = [f["item"] for f in _sent_frames(ws) if f.get("item", {}).get("type") == "function_call_output"]
+        assert len(outputs) == 1
+        assert outputs[0]["call_id"] == "c1"
+        assert outputs[0]["output"] == f"<tool_result>\n{outcome.text}\n</tool_result>"
+        expected = {"type": "response.create"}
+        if instructions is not None:
+            expected["response"] = {"tool_choice": "none", "instructions": instructions}
+        assert _follow_up_turn(ws) == expected
 
 
 async def test_a_successful_tool_result_drives_an_unconstrained_follow_up_turn():
     handler = _web_handler()
     handler.dispatcher.execute_integration_tool = AsyncMock(return_value=IntegrationOutcome.read("Свободно: 15:00"))
 
-    await handler._handle_tool_call({"name": SEARCH, "call_id": "c1", "arguments": "{}"})
+    await handler._handle_tool_call({"name": SEARCH, "call_id": "c1", "arguments": "{}"}, lambda: True)
 
     turn = _follow_up_turn(handler.provider_ws)
     assert turn == {"type": "response.create"}
 
 
-async def test_a_read_back_nudge_is_not_treated_as_a_blocked_write():
+async def test_a_declined_tool_does_not_allow_an_unconstrained_retry():
     handler = _web_handler()
     handler.dispatcher.execute_integration_tool = AsyncMock(
         return_value=IntegrationOutcome.declined(READBACK_REQUIRED_MESSAGE)
     )
 
-    await handler._handle_tool_call({"name": BOOK, "call_id": "c1", "arguments": "{}"})
+    await handler._handle_tool_call({"name": BOOK, "call_id": "c1", "arguments": "{}"}, lambda: True)
 
-    assert _follow_up_turn(handler.provider_ws) == {"type": "response.create"}
+    assert _follow_up_turn(handler.provider_ws)["response"]["tool_choice"] == "none"
 
 
 @pytest.mark.parametrize("test_mode", [True, False])
 async def test_the_playground_never_offers_a_tool_it_will_always_refuse(assistant_config_factory, test_mode):
     ctx = ToolContext(
+        caller_direction=None,
         assistant_config=assistant_config_factory(),
         assistant_id=uuid4(),
         session_id="test",
@@ -134,7 +149,11 @@ async def test_the_playground_never_offers_a_tool_it_will_always_refuse(assistan
     mock_result = MagicMock()
     mock_result.all.return_value = [(IntegrationProviderEnum.YCLIENTS,)]
     mock_db.execute = AsyncMock(return_value=mock_result)
-    with patch(f"{DISPATCH_MODULE}.db_context") as mock_db_ctx:
+    with (
+        patch(f"{DISPATCH_MODULE}.db_context") as mock_db_ctx,
+        patch.object(dispatcher, "check_knowledge", AsyncMock(return_value=False)),
+        patch.object(dispatcher, "_load_mcp_connections", AsyncMock(return_value=[])),
+    ):
         mock_db_ctx.return_value.__aenter__ = AsyncMock(return_value=mock_db)
         mock_db_ctx.return_value.__aexit__ = AsyncMock(return_value=False)
         offered = {tool.get("name") for tool in await dispatcher.build_tools()}

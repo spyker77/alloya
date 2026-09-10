@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Card } from '$lib/components/ui/card';
 	import VoiceOrb from '$lib/components/ui/voice-orb/VoiceOrb.svelte';
+	import { auth } from '$lib/stores/auth.svelte';
 
 	let { children } = $props();
 </script>
@@ -12,7 +13,9 @@
 
 	<main id="main-content" class="w-full max-w-md">
 		<Card class="glass-frosted border-border shadow-soft-lg w-full border">
-			{@render children()}
+			<fieldset disabled={auth.state.isLoading} class="min-w-0">
+				{@render children()}
+			</fieldset>
 		</Card>
 	</main>
 </div>

@@ -5,18 +5,20 @@ import re
 import time
 from abc import ABC, abstractmethod
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import datetime, timedelta
 from types import MappingProxyType
-from typing import Any
+from typing import Any, assert_never
 from zoneinfo import ZoneInfo
 
 import orjson
+from pydantic_ai.usage import RunUsage
 
 from src.ai.agents.callback_extract_agent import CallbackDeps, ExtractedCallback, callback_extract_agent
 from src.ai.agents.control_agent import ControlAction, SideActionEnum
-from src.ai.agents.tool_intent_agent import ToolIntentDeps, read_tools_json, tool_intent_agent
-from src.ai.control import ControlOutcome, decide_action
+from src.ai.agents.tool_intent_agent import ToolIntentDeps, tool_intent_agent, tool_intent_prompt
+from src.ai.control import CONTROL_TIMEOUT, ControlOutcome, decide_action
 from src.ai.models import (
     DEFAULT_AGENT_MODEL,
     REALTIME_TO_CHAT_MODEL,
@@ -26,18 +28,25 @@ from src.ai.models import (
 )
 from src.ai.prompt_assembler import (
     HANDOFF_ANNOUNCE_PATTERN,
+    HANDOFF_RECHECK_PATTERN,
     KB_CLARIFICATION_PATTERN,
     KB_FACT_DENIAL_PATTERN,
+    ROUTING_DISABLED_INSTRUCTION,
     RU_MONTHS,
     RU_WEEKDAYS_ACC,
     build_opening_directive,
     kb_synth_instructions,
 )
-from src.ai.tool_call_parsing import contains_spoken_json_object, contains_tool_result_tag, has_speakable_content
+from src.ai.tool_call_parsing import (
+    contains_realtime_tool_leak,
+    contains_spoken_json_object,
+    contains_tool_result_tag,
+    has_speakable_content,
+)
 from src.config import CONFIG
 from src.enums.assistant import EndpointReasonEnum, VadEngineEnum
 from src.enums.billing import CostCategoryEnum
-from src.enums.telephony import CallDirectionEnum, SpeakerEnum, TurnPlacementEnum
+from src.enums.telephony import CallbackDestinationEnum, CallDirectionEnum, SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers.caller_turn_engine import (
     CallerIntent,
     CallerResumedAfterCommit,
@@ -83,22 +92,22 @@ from src.handlers.call_helpers.lines import (
     PROVIDER_STALLED_LINE,
     RECONNECT_BRIDGE_LINE,
     RESTATE_AFTER_CUT_PREFIX,
+    ROUTE_ANNOUNCEMENT_LINE,
     ROUTE_UNAVAILABLE_LINE,
     TOOL_FILLER_LINES,
     SpokenLineEnum,
     spoken_line,
 )
 from src.handlers.call_helpers.messages import (
+    MessageBuilder,
     MessageInput,
     asked_to_hold,
-    asked_to_repeat,
     caller_transcript_delta,
     caller_turn_placement,
     duplicates_last_caller,
     echoes_our_words,
     is_meaningful_transcript,
     is_self_echo,
-    repeats_our_last_line,
     revises_transcript,
     worth_searching,
 )
@@ -108,23 +117,29 @@ from src.handlers.call_helpers.provider import (
     is_recoverable_provider_error,
     is_transient_server_error,
     recoverable_error_should_reprompt,
+    send_tool_response,
     trigger_response,
 )
 from src.handlers.call_helpers.readback import offered_tool, readback_whisper
 from src.handlers.call_helpers.realtime_provider import RealtimeProvider
 from src.handlers.call_helpers.response_output import (
+    CUT_MARKER,
+    ResponseOrigin,
     TurnVerdictEnum,
     dead_turn_recovery_command,
-    fabricated_result_recovery_command,
+    extract_file_citations,
+    extract_response_text,
     fragment_continuation_command,
     kb_dead_turn_recovery_command,
     kb_grounded_recovery_command,
     midstream_continue_command,
     process_response_output,
-    rephrase_command,
+    route_recovery_command,
     tool_grounded_recovery_command,
+    visible_response_text,
 )
 from src.handlers.call_helpers.state import ConversationState
+from src.handlers.call_helpers.tool_dispatch import TOOL_WORK_LIMIT_MESSAGE, ToolDispatcher
 from src.handlers.call_helpers.tool_runner import ToolCallRunner
 from src.handlers.call_helpers.turn_engine import (
     PATIENCE_HOLD_MS,
@@ -140,6 +155,7 @@ from src.infrastructure.speechkit import (
     TTS_INJECTED_TIMEOUT_SECONDS,
     synthesize_injected_line,
 )
+from src.integrations.base import IntegrationOutcome
 from src.schemas.call import AssistantConfig, TeammateRef, covered_zone
 from src.services.billing import can_workspace_make_calls
 from src.services.call import CallService
@@ -157,7 +173,7 @@ CALLBACK_CANCELLED_WHISPER = (
     "перезвон отменён по просьбе собеседника — забудь про ранее назначенное время и больше не подтверждай его."
 )
 CALLBACK_DONE_WHISPER = (
-    "обратный звонок уже оформлен ({when}), собеседнику это подтверждено вслух. НЕ спрашивай время и номер "
+    "обратный звонок уже оформлен ({when}). НЕ спрашивай время и номер "
     "повторно и не обещай оформить ещё раз — просто продолжай разговор или попрощайся."
 )
 CALLBACK_ASAP_KEY = "asap"
@@ -218,7 +234,7 @@ TTS_SHORT_LINE_MAX_CHARS = 200
 SELF_ECHO_TAIL_SECONDS = TIMEOUTS.IDLE_ECHO_TAIL + MANUAL_PROVISIONAL_WAIT_MS / 1000
 RECONNECT_SUMMARY_PREAMBLE = (
     "Связь с моделью на секунду прервалась и восстановлена. НЕ здоровайся заново, не представляйся и не упоминай "
-    "сбой — просто продолжи разговор и ответь на ПОСЛЕДНЮЮ реплику собеседника. Краткая история разговора до сбоя:"
+    "сбой — просто продолжи разговор и ответь на ПОСЛЕДНЮЮ реплику собеседника. История разговора до сбоя:"
 )
 
 
@@ -256,7 +272,8 @@ class ControlPlaneMixin(ABC):
     _cp_self_speech: str | None = None
     _cp_echo_reference: tuple[str, float] | None = None
     _cp_reply_text: str = ""
-    _cp_rephrased_turn: int = -1
+    _cp_route_repaired_turn: int = -1
+    _cp_route_preparing_turn: int | None = None
     _cp_reply_reference: tuple[str, float] | None = None
     _cp_orphan_until: float = 0.0
     _cp_hold_until: float = 0.0
@@ -300,6 +317,9 @@ class ControlPlaneMixin(ABC):
     _cp_denial_task: asyncio.Task | None = None
     _cp_correction_pending: bool = False
     _cp_response_turn: int = 0
+    _cp_response_origins: dict[str | None, ResponseOrigin] | None = None
+    _cp_active_response_id: str | None = None
+    _cp_contaminated_ws: Any = None
     _cp_compensations: Counter | None = None
     _cp_kb_prefetch: asyncio.Task | None = None
     _cp_kb_prefetch_query: str = ""
@@ -308,6 +328,37 @@ class ControlPlaneMixin(ABC):
     _cp_kb_answer_key: tuple[int, int] | None = None
     _cp_kb_answer_task: asyncio.Task[bool] | None = None
     _cp_supports_dtmf: bool = False
+    _cp_cost_tasks: set[asyncio.Task] | None = None
+
+    def _cp_record_chat_cost(self, category: CostCategoryEnum, usage: RunUsage) -> None:
+        task = asyncio.create_task(
+            CostService.record_chat_completion(
+                self.assistant_config.workspace_id,
+                self._cp_cost_call_id,
+                category,
+                DEFAULT_AGENT_MODEL,
+                usage.input_tokens or 0,
+                usage.output_tokens or 0,
+                cached_tokens=usage.cache_read_tokens or 0,
+            )
+        )
+        self._cp_track_cost(task)
+
+    def _cp_track_cost(self, task: asyncio.Task) -> None:
+        if self._cp_cost_tasks is None:
+            self._cp_cost_tasks = set()
+        self._cp_cost_tasks.add(task)
+        task.add_done_callback(self._cp_cost_finished)
+
+    def _cp_cost_finished(self, task: asyncio.Task) -> None:
+        if self._cp_cost_tasks is not None:
+            self._cp_cost_tasks.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logger.error(f"{self._cp_label} - cost persistence failed", exc_info=error)
+
+    async def _cp_drain_costs(self) -> None:
+        if self._cp_cost_tasks:
+            await asyncio.gather(*self._cp_cost_tasks, return_exceptions=True)
 
     def _cp_compensate(self, kind: CompensationEnum, why: str) -> None:
         if self._cp_compensations is None:
@@ -355,12 +406,51 @@ class ControlPlaneMixin(ABC):
     @abstractmethod
     def _cp_read_tool_defs(self) -> list[dict]: ...
 
+    @property
     @abstractmethod
-    async def _cp_dispatch_off_band_tool(self, tool_name: str, arguments: dict) -> Any: ...
+    def _cp_tool_dispatcher(self) -> ToolDispatcher: ...
+
+    @abstractmethod
+    async def _cp_record_tool_message(self, message: MessageInput) -> None: ...
+
+    async def _cp_dispatch_off_band_tool(
+        self,
+        tool_name: str,
+        arguments: dict,
+        generation: int,
+        is_current: Callable[[], bool],
+    ) -> IntegrationOutcome | None:
+        dispatcher = self._cp_tool_dispatcher
+        context = dispatcher.ctx
+        if not is_current():
+            return None
+        await self._cp_record_tool_message(
+            MessageBuilder.tool_call_message(tool_name, orjson.dumps(arguments).decode())
+        )
+        for execute in (dispatcher.execute_integration_tool, dispatcher.execute_mcp_tool):
+            if not is_current():
+                return None
+            outcome = await execute(tool_name, arguments, generation, is_current)
+            if outcome is not None:
+                await self._cp_record_tool_message(MessageBuilder.tool_result_message(tool_name, outcome.text))
+                await self._cp_record_tool_message(
+                    MessageBuilder.tool_action_message(
+                        tool_name,
+                        outcome,
+                        None,
+                        context.assistant_id,
+                        context.assistant_config.name,
+                    )
+                )
+                return outcome
+        return None
 
     @property
     def _cp_swap_settling(self) -> bool:
-        return self._cp_tool_generation() != self._cp_settled_tool_generation
+        return (
+            self._cp_route_preparing_turn == self._cp_caller_turns
+            or self._cp_tool_generation() != self._cp_settled_tool_generation
+        )
 
     def _cp_session_ack_gate(self) -> asyncio.Event:
         if self._cp_session_acked is None:
@@ -419,6 +509,8 @@ class ControlPlaneMixin(ABC):
     ) -> None: ...
 
     async def _cp_push_session(self, ws: Any, turn_detection: dict | None, system_message: str) -> None:
+        if self.transfer_count >= LIMITS.MAX_TRANSFERS_PER_CALL:
+            system_message = f"{system_message}\n\n{ROUTING_DISABLED_INSTRUCTION}"
         arm = (
             ws is not self._cp_session_ws
             or not self._cp_turn_detection_armed
@@ -436,11 +528,66 @@ class ControlPlaneMixin(ABC):
     @abstractmethod
     def _cp_tools(self) -> Any: ...
 
-    @abstractmethod
-    def _cp_spawn_tool_call(self, call: dict, generation: int) -> Any: ...
+    async def _cp_spawn_tool_call(self, call: dict, generation: int) -> None:
+        is_current = self._cp_capture_tool_authority()
+        if await self.tool_runner.spawn(call, generation) or not is_current():
+            return
+        await send_tool_response(
+            self.provider_ws,
+            call.get("call_id") or call.get("id") or "",
+            call.get("name") or "",
+            IntegrationOutcome.blocked(TOOL_WORK_LIMIT_MESSAGE),
+            self._cp_label,
+            is_current,
+        )
 
     @abstractmethod
     async def _cp_commit_assistant_turn(self, text: str, citations: list | None) -> None: ...
+
+    @abstractmethod
+    async def _cp_commit_response_history(self, message: MessageInput, origin: ResponseOrigin | None) -> None: ...
+
+    async def _cp_record_response_history(self, message: MessageInput, origin: ResponseOrigin | None) -> None:
+        if origin is None:
+            await self._cp_commit_response_history(message, None)
+            return
+        async with origin.history_lock:
+            if origin.retired:
+                message = replace(
+                    message,
+                    content=message.content if message.content.endswith(CUT_MARKER) else message.content + CUT_MARKER,
+                )
+            await self._cp_commit_response_history(message, origin)
+
+    async def _cp_amend_interrupted_history(self, origin: ResponseOrigin | None) -> None:
+        if origin is None or not origin.completed:
+            return
+        async with origin.history_lock:
+            if origin.history is None or origin.history_sequence is None or origin.history.content.endswith(CUT_MARKER):
+                return
+            await self._cp_commit_response_history(
+                replace(origin.history, content=origin.history.content + CUT_MARKER),
+                origin,
+            )
+
+    async def _cp_record_interrupted_response_history(self, response: dict, origin: ResponseOrigin | None) -> None:
+        if origin is None or origin.history is None:
+            return
+        history = origin.history
+        items = response.get("response", {}).get("output", [])
+        text = visible_response_text(
+            history.content if origin.contaminated else history.content or extract_response_text(items),
+            origin.tools.names,
+        )
+        if text:
+            await self._cp_record_response_history(
+                replace(
+                    history,
+                    content=text if text.endswith(CUT_MARKER) else text + CUT_MARKER,
+                    citations=extract_file_citations(items) or None,
+                ),
+                origin,
+            )
 
     @abstractmethod
     async def _cp_commit_injected_line(self, text: str) -> None: ...
@@ -494,7 +641,27 @@ class ControlPlaneMixin(ABC):
         self._cp_note_cap_fragment(transcript)
         placement = caller_turn_placement(messages[-1] if messages else None, transcript)
         self._cp_open_transcript_span = heard_so_far
+        response_id = self._cp_active_response_id
+        origin = (self._cp_response_origins or {}).get(response_id)
+        current_origin = (self._cp_tool_generation(), self._cp_caller_turns)
         self._cp_on_caller_turn()
+        if (
+            origin is not None
+            and (origin.generation, origin.caller_turn) == current_origin
+            and not origin.retired
+            and not self.turn.condemn_response
+            and (
+                not origin.completed
+                or (
+                    self.turn.held_response_done
+                    and self.turn.held_deltas
+                    and not self.turn.audio_forwarded
+                    and origin.history_sequence is None
+                )
+            )
+        ):
+            origin.caller_turn = self._cp_caller_turns
+            self._cp_response_turn = self._cp_caller_turns
         if spoke_over_injected_line:
             await self._cp_discard_queued_playback()
         await self._cp_commit_caller_turn(transcript, placement)
@@ -512,7 +679,7 @@ class ControlPlaneMixin(ABC):
     async def _cp_record_response_usage(self, response: dict) -> None: ...
 
     @abstractmethod
-    async def _deliver_released_audio(self, released: list[Intent]) -> None: ...
+    async def _deliver_released_audio(self, released: list[Intent]) -> tuple[bool, int | None]: ...
 
     def _cp_next_filler_line(self) -> str:
         line = TOOL_FILLER_LINES[self._cp_filler_uses % len(TOOL_FILLER_LINES)]
@@ -532,15 +699,40 @@ class ControlPlaneMixin(ABC):
         await self._cp_release_patience_now()
 
     async def _cp_release_patience_now(self) -> None:
+        origin = (self._cp_response_origins or {}).get(self._cp_active_response_id)
+        if origin is not None and not self._cp_response_origin_is_current(origin):
+            return
+        turn = self.turn
         released = self.turn.release_due()
         if released and not self._cp_call_over:
-            self._cp_mark_turn_answered(self._cp_caller_turns)
-            await self._deliver_released_audio(released)
+            forwarded, offset = await self._deliver_released_audio(released)
+            if not forwarded:
+                return
+            current = (
+                self.turn is turn
+                and not self._cp_call_over
+                and (origin is None or self._cp_response_origin_is_current(origin))
+            )
+            if current:
+                self._cp_mark_turn_answered(self._cp_caller_turns)
             for intent in released:
                 if isinstance(intent, CommitText):
                     self._cp_observe_commit(intent.text)
-                    self._cp_reply_text = intent.text
-                    await self._cp_commit_assistant_turn(intent.text, intent.citations)
+                    if current:
+                        self._cp_reply_text = intent.text
+                        await self._cp_commit_assistant_turn(intent.text, intent.citations)
+                    elif origin is not None and origin.retired:
+                        await self._cp_record_response_history(
+                            replace(
+                                MessageBuilder.assistant_message(
+                                    intent.text,
+                                    audio_offset_ms=offset,
+                                    citations=intent.citations,
+                                ),
+                                turn=TurnPlacementEnum.NEW_TURN,
+                            ),
+                            origin,
+                        )
 
     async def _cp_arm_greeting_vad(self) -> None:
         if self._cp_greeting_vad_armed or not self.state.waiting_for_initial_greeting:
@@ -550,6 +742,56 @@ class ControlPlaneMixin(ABC):
             await self._cp_enable_caller_vad()
 
     async def _cp_finish_response(self, response: dict) -> None:
+        response_id = response.get("response", {}).get("id")
+        origins = self._cp_response_origins
+        origin = (origins or {}).get(response_id)
+        if response_id is None and origin is None and origins:
+            pending = [(key, value) for key, value in origins.items() if not value.completed]
+            if not pending:
+                return
+            if len(origins) == 1:
+                response_id, origin = pending[0]
+        if origin is not None and origin.completed:
+            return
+        output_items = response.get("response", {}).get("output", [])
+        text = extract_response_text(output_items)
+        tool_names = origin.tools.names if origin is not None else self._cp_tools.names
+        if (origin is not None or (response_id is None and not origins)) and (
+            contains_tool_result_tag(text)
+            or (contains_spoken_json_object(text) and not contains_realtime_tool_leak(text, tool_names))
+        ):
+            self._cp_contaminate_response(text, origin)
+        current = not self._cp_swap_settling and (
+            (origin is None and response_id is None and not origins)
+            or (
+                origin is not None
+                and response_id == self._cp_active_response_id
+                and (origin.generation, origin.caller_turn) == (self._cp_tool_generation(), self._cp_caller_turns)
+                and not origin.retired
+            )
+        )
+        if origin is not None:
+            origin.completed = True
+        if not current:
+            with contextlib.suppress(Exception):
+                await self._cp_record_response_usage(response)
+            await self._cp_record_interrupted_response_history(response, origin)
+            return
+        generation = origin.generation if origin is not None and response.get("response", {}).get("id") else -1
+        turn = self.turn
+        caller_turn = self._cp_caller_turns
+
+        def current_response() -> bool:
+            return (
+                self.turn is turn
+                and caller_turn == self._cp_caller_turns
+                and not self._cp_call_over
+                and (
+                    self._cp_response_origin_is_current(origin) if origin is not None else not self._cp_response_origins
+                )
+            )
+
+        self.turn.mark_provider_event("response.done")
         is_greeting = self.state.waiting_for_initial_greeting
         produced = False
         kb_query: str | None = None
@@ -558,8 +800,6 @@ class ControlPlaneMixin(ABC):
         spoken_denial = ""
         response_text = ""
         try:
-            output_items = response.get("response", {}).get("output", [])
-            generation = self._cp_tool_generation()
             out = await process_response_output(
                 output_items,
                 self._cp_tools,
@@ -567,53 +807,74 @@ class ControlPlaneMixin(ABC):
                 response.get("response", {}).get("status"),
                 log_id=self._cp_label,
             )
+            if not current_response():
+                await self._cp_record_interrupted_response_history(response, origin)
+                return
             kb_query = self._cp_kb_recovery_query(out.narrated_search)
             response_text = out.text
             heard = self.turn.audio_reaches_caller()
             if out.narrated_search:
                 self._cp_compensate(CompensationEnum.KB_NATIVE_SEARCH_SKIPPED, "narrated_not_executed")
-            verdict = out.verdict(heard, self.turn.was_interrupted())
+            contaminated = self.provider_ws is not None and self.provider_ws is self._cp_contaminated_ws
+            verdict = TurnVerdictEnum.FABRICATED if contaminated else out.verdict(heard, self.turn.was_interrupted())
             if verdict is TurnVerdictEnum.TRUNCATED:
                 signal = "status" if out.status_incomplete else "text_shape"
                 logger.info(f"{self._cp_label} - truncated response detected by {signal}")
-            if out.answered_the_caller(self.turn.audio_forwarded):
+            announced_handoff = self.assistant_config.teammates and HANDOFF_RECHECK_PATTERN.search(out.text)
+            if not contaminated and not announced_handoff and out.answered_the_caller(self.turn.audio_forwarded):
                 self._cp_mark_turn_answered(self._cp_response_turn)
-            produced = out.produced_real_turn(heard)
-            committable = out.committable_text(heard, self.turn.was_interrupted(), verdict is TurnVerdictEnum.TRUNCATED)
+            produced = not contaminated and out.produced_real_turn(heard)
+            committable = out.committable_text(
+                heard, self.turn.was_interrupted() or contaminated, verdict is TurnVerdictEnum.TRUNCATED
+            )
+            if origin is not None and origin.contaminated:
+                committable = origin.history.content if origin.history is not None else ""
+                if committable and not committable.endswith(CUT_MARKER):
+                    committable += CUT_MARKER
             self._cp_settle_correction(out, heard, committable)
-            unverified_denial = self._cp_denial_to_verify(out, committable)
+            unverified_denial = None if self.turn.routing_pending else self._cp_denial_to_verify(out, committable)
             spoken_denial = committable if unverified_denial else ""
-            if self.turn.denial_suppressed:
+            if announced_handoff:
+                unverified_denial = None
+                produced = False
+                if self.turn.leak_guard.suppress_audio:
+                    committable = ""
+            elif self.turn.denial_suppressed:
                 unverified_denial = None
                 committable = ""
-                if await self._cp_replace_suppressed_denial(out.text):
+                if (
+                    not self.turn.routing_pending
+                    and await self._cp_replace_suppressed_denial(out.text)
+                    and current_response()
+                ):
                     produced = True
                     self._cp_mark_turn_answered(self._cp_response_turn)
-            elif self.turn.repeat_suppressed:
-                unverified_denial = None
-                committable = ""
-                produced = True
-                self._cp_continuation_expected = True
-                await self._cp_send_provider(rephrase_command())
+            if not current_response():
+                await self._cp_record_interrupted_response_history(response, origin)
+                return
             if committable and not self.turn.hold_commit(committable, out.citations or None):
                 self._cp_observe_commit(committable)
                 self._cp_reply_text = committable
                 await self._cp_commit_assistant_turn(committable, out.citations or None)
-            await self._cp_record_response_usage(response)
         except Exception:
             logger.exception(f"{self._cp_label} - error handling response.done")
         finally:
-            self.turn.on_response_done()
-            await self._cp_caller_turns_reply_finished()
-            if self.state.waiting_for_initial_greeting:
-                await self._cp_arm_greeting_vad()
-                self.state.waiting_for_initial_greeting = False
-                await self._cp_inject_context(
-                    self.provider_ws,
-                    f"{WHISPER_PREFIX} {self._cp_greeting_follow_up_whisper()}",
-                )
+            with contextlib.suppress(Exception):
+                await self._cp_record_response_usage(response)
+            if current_response():
+                self.turn.on_response_done()
+                await self._cp_caller_turns_reply_finished()
+                if self.state.waiting_for_initial_greeting:
+                    await self._cp_arm_greeting_vad()
+                    self.state.waiting_for_initial_greeting = False
+                    await self._cp_inject_context(
+                        self.provider_ws,
+                        f"{WHISPER_PREFIX} {self._cp_greeting_follow_up_whisper()}",
+                    )
+        if not current_response():
+            return
         self._cp_spawn_control_tail(is_greeting, produced, kb_query, verdict, response_text)
-        if unverified_denial is not None:
+        if unverified_denial is not None and not self.turn.routing_pending:
             self._cp_denial_checked = True
             self._cp_spawn_denial_check(unverified_denial, spoken_denial)
 
@@ -771,7 +1032,7 @@ class ControlPlaneMixin(ABC):
                     f"{'provisionally ' if intent.provisional else ''}committed: "
                     f"reason={intent.reason.value} rescores={intent.rescores}"
                 )
-                await self._cp_send_provider({"type": "input_audio_buffer.commit"})
+                await self._cp_send_provider(self.provider_ws, {"type": "input_audio_buffer.commit"})
                 if not intent.provisional:
                     self._cp_count_caller_turn(intent.reason, intent.rescores)
                     self._cp_cap_cut_pending = intent.reason is EndpointReasonEnum.CAP
@@ -780,11 +1041,14 @@ class ControlPlaneMixin(ABC):
                 self._cp_count_caller_turn(intent.reason, intent.rescores)
                 record_caller_turn(intent)
             case RequestReply():
+                if self.assistant_config.teammates and intent.kind is ReplyKindEnum.TURN:
+                    self.turn.routing_pending = True
+                    self._cp_owe_the_caller()
                 if intent.kind is ReplyKindEnum.TURN and intent.continues_a_cut_fragment:
                     self._cp_compensate(CompensationEnum.FRAGMENT_CONTINUATION, f"turn={self._cp_caller_turns}")
-                    await self._cp_send_provider(fragment_continuation_command())
+                    await self._cp_send_provider(self.provider_ws, fragment_continuation_command())
                 else:
-                    await self._cp_send_provider({"type": "response.create"})
+                    await self._cp_send_provider(self.provider_ws, {"type": "response.create"})
                 if intent.kind is ReplyKindEnum.REASK:
                     logger.info(f"{self._cp_label} - manual turn stalled, re-asked once")
             case NotifyCallerSpeaking():
@@ -826,10 +1090,19 @@ class ControlPlaneMixin(ABC):
                 self.state.caller_eou_score_rungs[str(intent.rung)] += 1
                 await self._cp_run_caller_intents(scored)
 
-    async def _cp_send_provider(self, payload: dict) -> None:
-        ws = self.provider_ws
+    async def _cp_send_provider(self, ws: Any, payload: dict) -> None:
         if ws is None or ws.state.name != "OPEN":
             return
+        if payload.get("type") == "response.create" and self._cp_route_repaired_turn == self._cp_caller_turns:
+            if self._cp_answered_turn == self._cp_caller_turns:
+                return
+            payload = route_recovery_command()
+        if payload.get("type") == "response.create" and ws is self._cp_contaminated_ws:
+            if ws is self.provider_ws and not self._reconnect_requested:
+                await self._cp_escalate_unresponsive_session()
+            return
+        if payload.get("type") == "response.create" and self._cp_route_repaired_turn == self._cp_caller_turns:
+            self._cp_continuation_expected = True
         await ws.send(orjson.dumps(payload).decode())
 
     async def _cp_negotiate_caller_voice_source(self, voice_events: bool, echo_free_input: bool) -> None:
@@ -872,6 +1145,9 @@ class ControlPlaneMixin(ABC):
     async def _cp_provider_speech_stopped(self) -> None:
         if not self._idle_nudge_in_flight:
             await self._cp_leg_speech_stopped()
+            if self.assistant_config.teammates:
+                self.turn.routing_pending = True
+                self._cp_owe_the_caller()
 
     async def _cp_abort_self_speech(self) -> bool:
         stopped = self._cp_stop_self_speech()
@@ -910,7 +1186,7 @@ class ControlPlaneMixin(ABC):
         await self._cp_await_session_ack()
         self.state.waiting_for_initial_greeting = True
         self._cp_owe_the_caller()
-        await ws.send(orjson.dumps(trigger_response()).decode())
+        await self._cp_send_provider(ws, trigger_response())
 
     async def _cp_enable_caller_vad(self) -> None:
         await self._cp_push_active_config()
@@ -963,6 +1239,9 @@ class ControlPlaneMixin(ABC):
     async def _cp_on_receive_fatal(self) -> None:
         return
 
+    async def _cp_provider_availability_changed(self) -> None:
+        return
+
     async def _cp_pump_provider(self) -> None:
         while not self.state.finalized:
             ws = self.provider_ws
@@ -977,10 +1256,12 @@ class ControlPlaneMixin(ABC):
                         break
             except Exception:
                 logger.exception(f"{self._cp_label} - provider receive loop error")
+                await self._cp_provider_availability_changed()
                 if not self._reconnect_requested:
                     await self._cp_on_receive_fatal()
                     return
             if not self._reconnect_requested:
+                await self._cp_provider_availability_changed()
                 logger.info(
                     f"{self._cp_label} - provider socket closed "
                     f"(finalized={self.state.finalized} owed={bool(self._cp_owed_since)})"
@@ -997,35 +1278,74 @@ class ControlPlaneMixin(ABC):
             f"{self._cp_label} - reconnecting realtime session ({self._reconnect_count}/{LIMITS.MAX_CONSECUTIVE_RECONNECTS})"
         )
 
-        pending = self._cp_pending_caller_text()
-        augmented = self.reconnect_system_message(self.system_message)
-
-        await self._cp_play_reengagement(RECONNECT_BRIDGE_LINE)
+        for origin in (self._cp_response_origins or {}).values():
+            if origin.history is not None and origin.history_sequence is None:
+                await self._cp_record_interrupted_response_history({}, origin)
+        if self._cp_answered_turn != self._cp_caller_turns:
+            await self._cp_play_reengagement(RECONNECT_BRIDGE_LINE)
+        if self._cp_call_over:
+            return
 
         old = self.provider_ws
         self.provider_ws = None
+        await self._cp_provider_availability_changed()
         if old is not None:
             with contextlib.suppress(Exception):
                 await old.close()
 
         self.turn = TurnEngine(self.clock.now)
+        self._cp_response_origins = None
+        self._cp_active_response_id = None
         self._cp_cancel_caller_turn_tasks()
         self._cp_init_caller_turns()
         self._cp_reset_pending_control()
         self.state.waiting_for_initial_greeting = False
         self._idle_reengaged = False
-        self._cp_answered_turn = -1
-        self._cp_owe_the_caller()
 
+        ws = None
         try:
             ws_url, ws_headers = self.realtime.connection_params(CONFIG.REALTIME_MODEL)
             ws = await connect_realtime_ws(ws_url, ws_headers)
-            await self._cp_send_reconnect_config(ws, augmented)
+            if self._cp_call_over:
+                await ws.close()
+                return
+            prefetch = self._cp_tool_prefetch
+            if prefetch is not None and not prefetch.done():
+                await asyncio.wait((prefetch,), timeout=TOOL_SELECTION_DEADLINE)
+            if self._cp_call_over:
+                await ws.close()
+                return
+            await self._cp_send_reconnect_config(ws, self.system_message)
+            summary = self._build_reconnect_summary()
+            if not await self._cp_inject_context(ws, f"{CONTEXT_PREFIX} {RECONNECT_SUMMARY_PREAMBLE}\n{summary}"):
+                raise ConnectionError("Could not restore conversation history")
             await self._cp_inject_call_facts(ws)
+            if self._cp_call_over:
+                await ws.close()
+                return
+            pending = self._cp_last_caller_text() if self._cp_answered_turn != self._cp_caller_turns else None
             if pending:
-                await self._cp_redrive_answer(ws, {"type": "response.create"}, pending)
+                self._cp_owe_the_caller()
+                prefetched = self._cp_prefetched_tool_result()
+                if self._cp_route_repaired_turn == self._cp_caller_turns:
+                    command = route_recovery_command()
+                elif prefetched is not None:
+                    command = tool_grounded_recovery_command(prefetched[1], self._cp_spoken_this_turn())
+                else:
+                    command = {"type": "response.create"}
+                await self._cp_redrive_answer(ws, command, pending)
+            if self._cp_call_over:
+                await ws.close()
+                return
             self.provider_ws = ws
+            self._cp_transcript_consumed = ""
+            self._cp_open_transcript_span = ""
+            self._cp_contaminated_ws = None
+            await self._cp_provider_availability_changed()
         except Exception:
+            if ws is not None:
+                with contextlib.suppress(Exception):
+                    await ws.close()
             logger.exception(f"{self._cp_label} - reconnect could not resume a fresh session → ending")
             await self._cp_on_reopen_failure()
 
@@ -1041,11 +1361,24 @@ class ControlPlaneMixin(ABC):
         self._cp_self_speech_aborted = True
         return True
 
-    def _cp_note_response_started(self) -> None:
+    def _cp_note_response_started(self, response_id: str | None) -> None:
+        if self._cp_response_origins is None:
+            self._cp_response_origins = {}
+        if response_id is not None and response_id in self._cp_response_origins:
+            return
+        self.turn.on_response_started()
+        self.state.response_start_offset_ms = None
+        self._cp_active_response_id = response_id
+        self._cp_response_origins[response_id] = ResponseOrigin(
+            -1 if self._cp_swap_settling else self._cp_tool_generation(),
+            self._cp_caller_turns,
+            self._cp_tools,
+        )
         if self._cp_owns_caller_turns and self._cp_caller_speaking:
             self.turn.condemn_response = True
         if (
             self._cp_answered_turn == self._cp_caller_turns
+            and not (self._cp_owns_caller_turns and self.caller_turn.state is CallerTurnState.AWAITING_REPLY)
             and not self.state.waiting_for_initial_greeting
             and not self._pending_post_swap_reply
             and not self._cp_swap_settling
@@ -1055,18 +1388,121 @@ class ControlPlaneMixin(ABC):
         self._cp_continuation_expected = False
         self._cp_response_turn = self._cp_caller_turns
 
+    def _cp_response_event_is_current(self, response: dict) -> bool:
+        kind = response.get("type", "")
+        response_id = response.get("response_id")
+        if not kind.startswith("response.") or kind == "response.done":
+            return True
+        if kind == "response.created":
+            response_id = response.get("response", {}).get("id")
+            if (self.provider_ws is not None and self.provider_ws is self._cp_contaminated_ws) or (
+                self._cp_route_repaired_turn == self._cp_caller_turns and not self._cp_continuation_expected
+            ):
+                if self._cp_response_origins is None:
+                    self._cp_response_origins = {}
+                self._cp_response_origins.setdefault(
+                    response_id,
+                    ResponseOrigin(self._cp_tool_generation(), self._cp_caller_turns, self._cp_tools, retired=True),
+                )
+                return False
+            return response_id is None or response_id not in (self._cp_response_origins or {})
+        if self._cp_swap_settling:
+            return False
+        if not response_id:
+            if self._cp_response_origins and len(self._cp_response_origins) > 1:
+                return False
+            response_id = self._cp_active_response_id
+            if not self._cp_response_origins:
+                return True
+        origin = (self._cp_response_origins or {}).get(response_id)
+        return (
+            origin is not None
+            and not origin.retired
+            and not origin.completed
+            and response_id == self._cp_active_response_id
+            and (origin.generation, origin.caller_turn) == (self._cp_tool_generation(), self._cp_caller_turns)
+        )
+
     def _cp_on_caller_turn(self) -> None:
         self._cp_caller_turns += 1
+        self._cp_drop_tool_prefetch()
         if self._cp_stop_self_speech():
             self.clock.release_audible()
         self._cp_mark_activity()
         self._idle_reengaged = False
         self._cp_owe_the_caller()
 
-    def _cp_on_caller_speech(self) -> None:
+    def _cp_response_origin_is_current(self, origin: ResponseOrigin) -> bool:
+        return (
+            not origin.retired
+            and origin is (self._cp_response_origins or {}).get(self._cp_active_response_id)
+            and (origin.generation, origin.caller_turn) == (self._cp_tool_generation(), self._cp_caller_turns)
+            and not self._cp_swap_settling
+        )
+
+    def _cp_capture_tool_authority(self) -> Callable[[], bool]:
+        origin = (self._cp_response_origins or {}).get(self._cp_active_response_id)
+        generation, caller_turn, ws = self._cp_tool_generation(), self._cp_caller_turns, self.provider_ws
+
+        def is_current() -> bool:
+            return (
+                not self._cp_call_over
+                and ws is self.provider_ws
+                and ws is not self._cp_contaminated_ws
+                and self._cp_route_repaired_turn != caller_turn
+                and generation == self._cp_tool_generation()
+                and (
+                    self._cp_response_origin_is_current(origin)
+                    if origin is not None
+                    else caller_turn == self._cp_caller_turns
+                )
+            )
+
+        return is_current
+
+    def _cp_retire_response(self) -> ResponseOrigin | None:
+        origin = (self._cp_response_origins or {}).get(self._cp_active_response_id)
+        if origin is not None:
+            origin.retired = True
+        self._cp_active_response_id = None
+        return origin
+
+    def _cp_on_caller_speech(self) -> ResponseOrigin | None:
+        if self._cp_response_origins is None:
+            self._cp_response_origins = {}
+        origin = self._cp_response_origins.get(self._cp_active_response_id)
+        if not self._cp_response_origins and (
+            self.turn.audio_forwarded or self.turn.response_in_flight or self.turn.held_deltas
+        ):
+            origin = ResponseOrigin(self._cp_tool_generation(), self._cp_caller_turns, self._cp_tools)
+            self._cp_response_origins[self._cp_active_response_id] = origin
+        audible = (
+            self.turn.still_reaching_the_caller()
+            if origin is not None and origin.completed
+            else self.turn.audio_forwarded
+        )
+        if (
+            origin is not None
+            and not origin.retired
+            and self.turn.audio_forwarded
+            and not self.turn.leak_guard.suppress_audio
+            and origin.history is None
+        ):
+            origin.history = replace(
+                MessageBuilder.assistant_message(
+                    self.turn.streamed_text(),
+                    audio_offset_ms=self.state.response_start_offset_ms,
+                ),
+                turn=TurnPlacementEnum.NEW_TURN,
+            )
+        self._cp_retire_response()
+        self._cp_caller_turns += 1
+        self._cp_drop_tool_prefetch()
+        self._cancel_pending_control()
         self.clock.release_audible()
         self._cp_mark_activity()
         self._idle_reengaged = False
+        return origin if audible else None
 
     async def _maybe_recover_dead_turn(
         self,
@@ -1086,19 +1522,32 @@ class ControlPlaneMixin(ABC):
             or self._cp_caller_speaking
         ):
             return
+        if self._cp_route_repaired_turn == self._cp_caller_turns:
+            if self._cp_answered_turn == self._cp_caller_turns or produced or self._cp_remedy_attempted:
+                return
+            self._cp_remedy_attempted = True
+            await self._cp_redrive_answer(self.provider_ws, route_recovery_command(), None)
+            return
         if verdict is TurnVerdictEnum.TRUNCATED:
             await self._cp_finish_truncated_answer(response_text)
             return
-        if produced or self._cp_answered_turn == self._cp_caller_turns:
+        if produced:
             return
         if kb_query is not None:
+            if self._cp_off_band_turn == self._cp_caller_turns:
+                return
             recovery_key = (self._cp_tool_generation(), self._cp_caller_turns)
             if self._cp_kb_recovery_key == recovery_key:
                 return
             self._cp_kb_recovery_key = recovery_key
+            if self._cp_answered_turn == self._cp_caller_turns:
+                self._cp_answered_turn = -1
+                self._cp_owe_the_remedy()
             self._cp_remedy_attempted = True
             self._cp_compensate(CompensationEnum.KB_DEAD_TURN, f"query={kb_query!r}")
             await self._cp_recover_narrated_search(self.provider_ws, kb_query)
+            return
+        if self._cp_answered_turn == self._cp_caller_turns:
             return
         if self._cp_remedy_attempted:
             return
@@ -1112,7 +1561,8 @@ class ControlPlaneMixin(ABC):
                 command = tool_grounded_recovery_command(result_text, self._cp_spoken_this_turn())
             else:
                 self._cp_compensate(CompensationEnum.TOOL_RESULT_FABRICATED, f"pending={pending!r}")
-                command = fabricated_result_recovery_command()
+                await self._cp_escalate_unresponsive_session()
+                return
             await self._cp_redrive_answer(self.provider_ws, command, pending)
             return
         if side_acted:
@@ -1185,6 +1635,7 @@ class ControlPlaneMixin(ABC):
                 if self._cp_call_over:
                     break
                 await self._cp_tick_response_debt()
+                await self._cp_tick_caller_turns()
                 if self._cp_caller_speaking:
                     continue
                 elapsed_silence = self._cp_elapsed_silence()
@@ -1194,7 +1645,6 @@ class ControlPlaneMixin(ABC):
                     await self._cp_end_for_silence(silence_timeout)
                     break
                 await self._cp_tick_input_channels()
-                await self._cp_tick_caller_turns()
                 await self._maybe_idle_reengage(elapsed_silence, silence_timeout)
         except asyncio.CancelledError:
             pass
@@ -1311,27 +1761,48 @@ class ControlPlaneMixin(ABC):
     def _cp_playback_stopped(self) -> bool:
         return self.state.finalized or self._cp_ending or self._cp_self_speech_aborted
 
-    async def _cp_inject_context(self, ws: Any, text: str) -> None:
+    async def _cp_inject_context(self, ws: Any, text: str) -> bool:
         if ws is None or ws.state.name != "OPEN":
-            return
+            return False
         item = {
             "type": "conversation.item.create",
             "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]},
         }
-        with contextlib.suppress(Exception):
+        try:
             await ws.send(orjson.dumps(item).decode())
+        except Exception:
+            return False
+        return True
 
     async def _cp_request_readback(self, tool_name: str, arguments: dict, missing: tuple[str, ...]) -> None:
         whisper = readback_whisper(tool_name, arguments, list(missing))
         await self._cp_inject_context(self.provider_ws, f"{WHISPER_PREFIX} {whisper}")
 
     async def _cp_redrive_answer(self, ws: Any, command: dict, pending: str | None) -> None:
+        provider_ws = self.provider_ws
+        origin = (self._cp_tool_generation(), self._cp_caller_turns)
+        if (
+            ws is None
+            or (provider_ws is not None and ws is not provider_ws)
+            or self._cp_call_over
+            or self._cp_ending
+            or self._cp_caller_voice_active
+        ):
+            return
         if self._cp_answered_turn == self._cp_caller_turns and not self._cp_continuation_expected:
             self._cp_compensate(CompensationEnum.INVARIANT_REMEDY_ON_ANSWERED, f"pending={pending!r}")
         if pending:
             await self._cp_inject_context(ws, f"{CONTEXT_PREFIX} собеседник ждёт ответа на свой вопрос: «{pending}»")
+        if (
+            provider_ws is not self.provider_ws
+            or origin != (self._cp_tool_generation(), self._cp_caller_turns)
+            or self._cp_call_over
+            or self._cp_ending
+            or self._cp_caller_voice_active
+        ):
+            return
         with contextlib.suppress(Exception):
-            await ws.send(orjson.dumps(command).decode())
+            await self._cp_send_provider(ws, command)
 
     async def _cp_inject_call_facts(self, ws: Any) -> None:
         try:
@@ -1353,14 +1824,16 @@ class ControlPlaneMixin(ABC):
         pcm = await self._cp_synthesize_unbilled(text)
         if pcm is None:
             return None
-        with contextlib.suppress(Exception):
-            await CostService.record_cost(
+        task = asyncio.create_task(
+            CostService.record_cost(
                 self.assistant_config.workspace_id,
                 self._cp_cost_call_id,
                 CostCategoryEnum.SPEECH_SYNTHESIS,
                 SYNTHESIS_MODEL,
                 {Unit.SYNTHESIS_REQUEST: synthesis_requests(text)},
             )
+        )
+        self._cp_track_cost(task)
         return pcm
 
     async def _cp_synthesize_unbilled(self, text: str) -> bytes | None:
@@ -1399,10 +1872,27 @@ class ControlPlaneMixin(ABC):
         finally:
             self._cp_speech_in_flight -= 1
 
+    def _cp_kb_origin_is_current(self, ws: Any, origin: tuple[int, int]) -> bool:
+        return (
+            origin == (self._cp_tool_generation(), self._cp_caller_turns)
+            and ws is self.provider_ws
+            and self._reflex_session_live
+            and not self._cp_caller_speaking
+            and not self._cp_caller_voice_active
+            and not self._cp_swap_settling
+        )
+
     async def _cp_recover_narrated_search(self, ws: Any, query: str) -> None:
+        origin = (self._cp_tool_generation(), self._cp_caller_turns)
+        if not self._cp_kb_origin_is_current(ws, origin):
+            return
         if await self._cp_deliver_speculation(ws, query, "narrated_search"):
             return
+        if not self._cp_kb_origin_is_current(ws, origin):
+            return
         snippets = await self._cp_kb_snippets(query) if query else ""
+        if not self._cp_kb_origin_is_current(ws, origin):
+            return
         if not snippets:
             if query:
                 logger.warning(
@@ -1425,18 +1915,26 @@ class ControlPlaneMixin(ABC):
             evidence=snippets,
         ):
             return
+        if not self._cp_kb_origin_is_current(ws, origin):
+            return
         with contextlib.suppress(Exception):
-            await ws.send(orjson.dumps(kb_grounded_recovery_command(snippets, spoken)).decode())
-        self._cp_owe_the_remedy()
+            await self._cp_send_provider(ws, kb_grounded_recovery_command(snippets, spoken))
+        if self._cp_kb_origin_is_current(ws, origin):
+            self._cp_owe_the_remedy()
 
     async def _cp_replace_suppressed_denial(self, denied_text: str) -> bool:
+        ws = self.provider_ws
+        origin = (self._cp_tool_generation(), self._cp_caller_turns)
+        if not self._cp_kb_origin_is_current(ws, origin):
+            return False
         query = self._cp_pending_caller_text() or self._cp_response_prefetch_query()
         self._cp_compensate(CompensationEnum.KB_DENIAL_SUPPRESSED, f"query={query!r}")
-        turns_at_start = self._cp_caller_turns
         snippets = await self._cp_kb_snippets(query) if query else ""
-        if query and await self._cp_answer_while_bridging(self.provider_ws, query, snippets):
+        if not self._cp_kb_origin_is_current(ws, origin):
+            return False
+        if query and await self._cp_answer_while_bridging(ws, query, snippets):
             return True
-        if denied_text.strip() and self._cp_caller_turns == turns_at_start:
+        if denied_text.strip() and self._cp_kb_origin_is_current(ws, origin):
             return await self._cp_play_reengagement(denied_text.strip())
         return False
 
@@ -1453,30 +1951,38 @@ class ControlPlaneMixin(ABC):
         self._cp_tool_prefetch = asyncio.create_task(self._cp_select_and_run_read_tool(tool_defs))
 
     async def _cp_select_and_run_read_tool(self, tool_defs: list[dict]) -> tuple[str, str] | None:
+        generation = self._cp_tool_generation()
+        caller_turn = self._cp_caller_turns
+
+        def is_current() -> bool:
+            return (
+                not self._cp_call_over
+                and generation == self._cp_tool_generation()
+                and caller_turn == self._cp_caller_turns
+            )
+
         try:
             async with asyncio.timeout(TOOL_SELECTION_DEADLINE):
                 result = await tool_intent_agent.run(
-                    f"Разговор:\n\n{self._build_transcript_tail(LIMITS.TOOL_SELECTION_TURNS)}",
-                    deps=ToolIntentDeps(current_time=current_business_time(), tools_json=read_tools_json(tool_defs)),
+                    tool_intent_prompt(self._build_transcript_tail(LIMITS.TOOL_SELECTION_TURNS), tool_defs),
+                    deps=ToolIntentDeps(current_time=current_business_time()),
                 )
         except Exception:
             logger.exception(f"{self._cp_label} - tool intent selection failed")
             return None
         if result.usage is not None:
-            with contextlib.suppress(Exception):
-                await CostService.record_chat_completion(
-                    self.assistant_config.workspace_id,
-                    self._cp_cost_call_id,
-                    CostCategoryEnum.TOOL_SELECTION,
-                    DEFAULT_AGENT_MODEL,
-                    result.usage.input_tokens or 0,
-                    result.usage.output_tokens or 0,
-                    cached_tokens=result.usage.cache_read_tokens or 0,
-                )
+            self._cp_record_chat_cost(CostCategoryEnum.TOOL_SELECTION, result.usage)
         intent = result.output
-        if offered_tool(intent.tool_name, tool_defs) is None:
+        if not is_current() or offered_tool(intent.tool_name, tool_defs) is None:
             return None
-        outcome = await self._cp_dispatch_off_band_tool(intent.tool_name, dict(intent.arguments))
+        outcome = await self._cp_dispatch_off_band_tool(
+            intent.tool_name,
+            dict(intent.arguments),
+            generation,
+            is_current,
+        )
+        if not is_current():
+            return None
         if outcome is None or outcome.action_blocked or outcome.readback_missing or outcome.failed:
             return None
         return intent.tool_name, outcome.text
@@ -1506,19 +2012,22 @@ class ControlPlaneMixin(ABC):
 
     async def _cp_search_with_cost(self, store_id: str, query: str) -> str:
         found = await get_knowledge_backend().search(store_id, query)
-        await self._cp_record_kb_search_cost()
+        self._cp_record_kb_cost(0, 0)
         return found
 
-    async def _cp_record_kb_search_cost(self) -> None:
-        with contextlib.suppress(Exception):
-            await CostService.record_chat_completion(
+    def _cp_record_kb_cost(self, input_tokens: int, output_tokens: int) -> None:
+        task = asyncio.create_task(
+            CostService.record_chat_completion(
                 self.assistant_config.workspace_id,
                 self._cp_cost_call_id,
                 CostCategoryEnum.KB_RETRIEVAL,
                 REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL],
-                0,
+                input_tokens,
+                output_tokens,
                 file_search_requests=1,
             )
+        )
+        self._cp_track_cost(task)
 
     def _cp_drop_kb_speculation(self) -> None:
         if self._cp_kb_speculation is not None and not self._cp_kb_speculation.done():
@@ -1532,7 +2041,14 @@ class ControlPlaneMixin(ABC):
             return
         turn = self._cp_caller_turns
         self._cp_kb_speculation_turn = turn
-        self._cp_kb_speculation = asyncio.create_task(self._cp_speculate_kb_answer(turn, query, self.clock.now()))
+        self._cp_kb_speculation = asyncio.create_task(
+            self._cp_speculate_kb_answer(
+                self.provider_ws,
+                (self._cp_tool_generation(), turn),
+                query,
+                self.clock.now(),
+            )
+        )
 
     def _cp_turn_still_owed(self, turn: int, since: float) -> bool:
         if self._cp_caller_turns != turn or self._cp_answered_turn == turn or self.state.finalized:
@@ -1541,36 +2057,48 @@ class ControlPlaneMixin(ABC):
 
     async def _cp_speculate_kb_answer(
         self,
-        turn: int,
+        ws: Any,
+        origin: tuple[int, int],
         query: str,
         armed_at: float,
     ) -> tuple[tuple[KbAnswer, int, int], bytes] | None:
+        turn = origin[1]
+        if not self._cp_kb_origin_is_current(ws, origin):
+            return None
         snippets = await self._cp_kb_snippets(query)
-        if not snippets or not self._cp_turn_still_owed(turn, armed_at):
+        if (
+            not snippets
+            or not self._cp_kb_origin_is_current(ws, origin)
+            or not self._cp_turn_still_owed(turn, armed_at)
+        ):
             return None
         generated = await self._cp_generate_off_band_answer(query, turn, snippets)
         if generated is None or not generated[0].text:
             return None
-        if not self._cp_turn_still_owed(turn, armed_at):
+        if not self._cp_kb_origin_is_current(ws, origin) or not self._cp_turn_still_owed(turn, armed_at):
             self._cp_compensate(
                 CompensationEnum.KB_SPECULATIVE_ANSWER,
                 f"outcome=native_won generation_ms={generated[1]}",
             )
             return None
         pcm = await self._cp_synthesize_line(generated[0].text)
-        return None if pcm is None else (generated, pcm)
+        return None if pcm is None or not self._cp_kb_origin_is_current(ws, origin) else (generated, pcm)
 
     async def _cp_deliver_speculation(self, ws: Any, query: str, trigger: str) -> bool:
         task = self._cp_kb_speculation
         turn = self._cp_caller_turns
+        origin = (self._cp_tool_generation(), turn)
         if task is None or self._cp_kb_speculation_turn != turn or ws is None or not query:
+            return False
+        if not self._cp_kb_origin_is_current(ws, origin):
             return False
         try:
             async with asyncio.timeout(TIMEOUTS.KB_SPECULATION_WAIT):
                 prepared = await asyncio.shield(task)
         except TimeoutError:
             self._cp_compensate(CompensationEnum.KB_SPECULATIVE_ANSWER, f"outcome=not_ready trigger={trigger}")
-            self._cp_drop_kb_speculation()
+            if self._cp_kb_speculation is task:
+                self._cp_drop_kb_speculation()
             return False
         except asyncio.CancelledError:
             if task.cancelled():
@@ -1579,7 +2107,7 @@ class ControlPlaneMixin(ABC):
         except Exception:
             logger.exception(f"{self._cp_label} - speculative KB answer failed")
             return False
-        if self._cp_caller_turns != turn:
+        if not self._cp_kb_origin_is_current(ws, origin):
             return False
         if self._cp_answered_turn == turn:
             return True
@@ -1635,11 +2163,19 @@ class ControlPlaneMixin(ABC):
 
     def _cp_on_text_delta(self, delta: str, tool_names: frozenset[str]) -> None:
         self.turn.on_text_delta(delta, tool_names)
+        if contains_tool_result_tag(self.turn.streamed_text()):
+            self._cp_contaminate_response(
+                self.turn.streamed_text(),
+                (self._cp_response_origins or {}).get(self._cp_active_response_id),
+            )
         if self.turn.leak_guard.suppress_audio:
+            return
+        streamed = self.turn.streamed_text()
+        if self.assistant_config.teammates and HANDOFF_ANNOUNCE_PATTERN.search(streamed):
+            self.turn.suppress_audio()
             return
         if self._cp_answered_turn == self._cp_caller_turns:
             return
-        streamed = self.turn.streamed_text()
         if self._cp_vector_store_id and (
             KB_FACT_DENIAL_PATTERN.search(streamed)
             or (
@@ -1648,14 +2184,31 @@ class ControlPlaneMixin(ABC):
             )
         ):
             self.turn.suppress_as_denial()
-        elif (
-            self._cp_rephrased_turn != self._cp_caller_turns
-            and not asked_to_repeat(self._cp_last_caller_text())
-            and repeats_our_last_line(streamed, self._cp_last_assistant_text())
-        ):
-            self._cp_rephrased_turn = self._cp_caller_turns
-            self._cp_compensate(CompensationEnum.REPEAT_SUPPRESSED, f"turn={self._cp_caller_turns}")
-            self.turn.suppress_as_repeat()
+
+    def _cp_contaminate_response(self, text: str, origin: ResponseOrigin | None) -> None:
+        if self.provider_ws is None:
+            return
+        self._cp_contaminated_ws = self.provider_ws
+        active = (self._cp_response_origins or {}).get(self._cp_active_response_id)
+        for affected in (origin, active):
+            if affected is None or affected.contaminated:
+                continue
+            affected.contaminated = True
+            if affected.history is not None:
+                affected.history = replace(
+                    affected.history, content=visible_response_text(affected.history.content, affected.tools.names)
+                )
+            elif affected is active and self.turn.audio_forwarded:
+                affected.history = replace(
+                    MessageBuilder.assistant_message(
+                        visible_response_text(
+                            text if affected is origin else self.turn.streamed_text(), affected.tools.names
+                        ),
+                        audio_offset_ms=self.state.response_start_offset_ms,
+                    ),
+                    turn=TurnPlacementEnum.NEW_TURN,
+                )
+        self.turn.suppress_audio()
 
     async def _cp_generate_off_band_answer(
         self,
@@ -1684,16 +2237,7 @@ class ControlPlaneMixin(ABC):
             logger.exception(f"{self._cp_label} - off-band KB answer failed")
             return None
         generation_ms = int((time.monotonic() - generation_started) * 1000)
-        with contextlib.suppress(Exception):
-            await CostService.record_chat_completion(
-                self.assistant_config.workspace_id,
-                self._cp_cost_call_id,
-                CostCategoryEnum.KB_RETRIEVAL,
-                REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL],
-                answer.input_tokens,
-                answer.output_tokens,
-                file_search_requests=1,
-            )
+        self._cp_record_kb_cost(answer.input_tokens, answer.output_tokens)
         return answer, generation_ms, turns_at_start
 
     async def _cp_answer_while_bridging(self, ws: Any, query: str, evidence: str) -> bool:
@@ -1702,17 +2246,21 @@ class ControlPlaneMixin(ABC):
         if self._cp_kb_answer_key == key and task is not None:
             return await asyncio.shield(task)
         self._cp_kb_answer_key = key
-        task = asyncio.create_task(self._cp_answer_while_bridging_once(ws, query, evidence))
+        task = asyncio.create_task(self._cp_answer_while_bridging_once(ws, query, evidence, key))
         self._cp_kb_answer_task = task
         return await asyncio.shield(task)
 
-    async def _cp_answer_while_bridging_once(self, ws: Any, query: str, evidence: str) -> bool:
-        turn = self._cp_caller_turns
+    async def _cp_answer_while_bridging_once(self, ws: Any, query: str, evidence: str, origin: tuple[int, int]) -> bool:
+        turn = origin[1]
+        if not self._cp_kb_origin_is_current(ws, origin):
+            return True
         answer_task = asyncio.create_task(self._cp_generate_off_band_answer(query, turn, evidence))
         bridge_task = asyncio.create_task(self._cp_bridge_the_wait())
         pcm_task: asyncio.Task[bytes | None] | None = None
         try:
             generated = await answer_task
+            if not self._cp_kb_origin_is_current(ws, origin):
+                return True
             if generated is not None and generated[0].text and self._cp_caller_turns == turn:
                 pcm_task = asyncio.create_task(self._cp_synthesize_reengagement(generated[0].text))
             if not await bridge_task:
@@ -1720,7 +2268,11 @@ class ControlPlaneMixin(ABC):
                     self._cp_compensate(CompensationEnum.KB_OFF_BAND_ANSWER, f"stale=barged_filler query={query!r}")
                     return True
                 return False
+            if not self._cp_kb_origin_is_current(ws, origin):
+                return True
             pcm = await pcm_task if pcm_task is not None else None
+            if not self._cp_kb_origin_is_current(ws, origin):
+                return True
             if generated is None or not generated[0].text:
                 return False
             return await self._cp_deliver_off_band_answer(ws, query, generated, pcm, "recovered")
@@ -1735,10 +2287,17 @@ class ControlPlaneMixin(ABC):
 
     async def _cp_answer_off_band(self, ws: Any, query: str, evidence: str) -> bool:
         turn = self._cp_caller_turns
+        origin = (self._cp_tool_generation(), turn)
+        if not self._cp_kb_origin_is_current(ws, origin):
+            return True
         generated = await self._cp_generate_off_band_answer(query, turn, evidence)
+        if not self._cp_kb_origin_is_current(ws, origin):
+            return True
         if generated is None or not generated[0].text:
             return False
         pcm = await self._cp_synthesize_reengagement(generated[0].text) if self._cp_caller_turns == turn else None
+        if not self._cp_kb_origin_is_current(ws, origin):
+            return True
         return await self._cp_deliver_off_band_answer(ws, query, generated, pcm, "recovered")
 
     async def _cp_deliver_off_band_answer(
@@ -1750,15 +2309,11 @@ class ControlPlaneMixin(ABC):
         source: str,
     ) -> bool:
         answer, generation_ms, turns_at_start = generated
+        origin = (self._cp_tool_generation(), turns_at_start)
+        if not self._cp_kb_origin_is_current(ws, origin):
+            return True
         if self._cp_off_band_turn == turns_at_start:
             self._cp_compensate(CompensationEnum.KB_OFF_BAND_ANSWER, f"stale=already_answered source={source}")
-            return True
-        if self._cp_caller_turns != turns_at_start or self._cp_caller_voice_active:
-            self._cp_compensate(CompensationEnum.KB_OFF_BAND_ANSWER, f"stale=turn_moved_on source={source}")
-            await self._cp_inject_context(
-                ws,
-                f"{CONTEXT_PREFIX} на предыдущий вопрос («{query}») ответ нашёлся: {answer.text}",
-            )
             return True
         if pcm is None:
             return False
@@ -1774,17 +2329,19 @@ class ControlPlaneMixin(ABC):
             f"source={source} query={query!r} chars={len(answer.text)} generation_ms={generation_ms} "
             f"lead_ms={lead_ms} speak_ms={speak_ms} barged={not heard_whole}",
         )
-        await self._cp_inject_context(ws, f"{CONTEXT_PREFIX} собеседник уже услышал этот ответ: {answer.text}")
+        if self._cp_kb_origin_is_current(ws, origin):
+            await self._cp_inject_context(ws, f"{CONTEXT_PREFIX} собеседник уже услышал этот ответ: {answer.text}")
         return True
 
     async def _cp_verify_denial(self, ws: Any, question: str, already_heard: str) -> None:
-        if not self._reflex_session_live or self._cp_caller_speaking:
+        origin = (self._cp_tool_generation(), self._cp_caller_turns)
+        if not self._cp_kb_origin_is_current(ws, origin):
             return
         snippets = await self._cp_kb_snippets(question)
         if not snippets:
             logger.info(f"{self._cp_label} - denial verified: the KB really has nothing for {question!r}")
             return
-        if not self._reflex_session_live or self._cp_caller_speaking:
+        if not self._cp_kb_origin_is_current(ws, origin):
             logger.info(f"{self._cp_label} - denial correction dropped: the turn moved on while we searched")
             return
         self._cp_compensate(CompensationEnum.KB_UNSEARCHED_DENIAL, f"question={question!r}")
@@ -1829,7 +2386,7 @@ class ControlPlaneMixin(ABC):
         if not allowed:
             logger.warning(f"{self._cp_label} - callback refused, workspace cannot place calls: {reason}")
             self._cp_callback_ineligible = True
-            return await self._cp_callback_not_booked(CALLBACK_INELIGIBLE_LINE, CALLBACK_INELIGIBLE_WHISPER)
+            return await self._cp_callback_notice(CALLBACK_INELIGIBLE_LINE, CALLBACK_INELIGIBLE_WHISPER)
         extract_task = asyncio.create_task(self._cp_extract_callback_time(transcript))
         if not await self._cp_settled_within_dead_air(extract_task):
             await self._cp_play_reengagement(CALLBACK_FILLER_LINE)
@@ -1844,19 +2401,24 @@ class ControlPlaneMixin(ABC):
         if asap:
             callback_dt = utcnow() + timedelta(minutes=CALLBACK_ASAP_LEAD_MINUTES)
         if callback_dt is None:
-            return await self._cp_callback_not_booked(CALLBACK_UNAVAILABLE_LINE, CALLBACK_FAILED_WHISPER)
+            return await self._cp_callback_notice(CALLBACK_UNAVAILABLE_LINE, CALLBACK_FAILED_WHISPER)
         callback_dt = callback_dt.replace(second=0, microsecond=0)
-        dictated = extracted_callback_number(extracted.phone)
-        if dictated is None and (extracted.phone or extracted.phone_mentioned):
+        match extracted.destination:
+            case CallbackDestinationEnum.CURRENT_LINE:
+                target_number = None
+            case CallbackDestinationEnum.ALTERNATE:
+                target_number = extracted_callback_number(extracted.phone)
+            case CallbackDestinationEnum.UNCHANGED:
+                target_number = self._cp_confirmed_callback_number
+            case _:
+                assert_never(extracted.destination)
+        if extracted.destination is CallbackDestinationEnum.ALTERNATE and target_number is None:
             repeat_line = self._cp_spoken_line(
                 SpokenLineEnum.CALLBACK_NUMBER_REPEAT_DTMF
                 if self._cp_supports_dtmf
                 else SpokenLineEnum.CALLBACK_NUMBER_REPEAT
             )
-            return await self._cp_callback_not_booked(repeat_line, CALLBACK_FAILED_WHISPER)
-        target_number = dictated or self._cp_confirmed_callback_number
-        if target_number is not None:
-            self._cp_confirmed_callback_number = target_number
+            return await self._cp_callback_notice(repeat_line, CALLBACK_FAILED_WHISPER)
         when = CALLBACK_ASAP_KEY if asap else callback_dt.isoformat()
         committed_key = f"{when}|{target_number or ''}"
         if self._cp_callback_lock is None:
@@ -1866,21 +2428,17 @@ class ControlPlaneMixin(ABC):
                 return False
             rescheduling = self._side_action_value(SideActionEnum.SCHEDULE_CALLBACK) is not None
             if not await self._cp_create_callback(callback_dt, extracted.notes, target_number, rescheduling):
-                return await self._cp_callback_not_booked(CALLBACK_UNAVAILABLE_LINE, CALLBACK_FAILED_WHISPER)
+                return await self._cp_callback_notice(CALLBACK_UNAVAILABLE_LINE, CALLBACK_FAILED_WHISPER)
+            self._cp_confirmed_callback_number = target_number
             self._mark_side_action_committed(SideActionEnum.SCHEDULE_CALLBACK, committed_key)
         local_dt = callback_dt.astimezone(ZoneInfo(CONFIG.TIMEZONE))
-        spoken = await self._cp_play_reengagement(
-            callback_scheduled_line(local_dt, datetime.now(local_dt.tzinfo), target_number is not None, rescheduling)
+        when = f"{local_dt:%d.%m в %H:%M}" + (f", номер {target_number}" if target_number else "")
+        return await self._cp_callback_notice(
+            callback_scheduled_line(local_dt, datetime.now(local_dt.tzinfo), target_number is not None, rescheduling),
+            CALLBACK_DONE_WHISPER.format(when=when),
         )
-        if self.provider_ws is not None:
-            when = f"{local_dt:%d.%m в %H:%M}" + (f", номер {target_number}" if target_number else "")
-            await self._cp_inject_context(
-                self.provider_ws,
-                f"{WHISPER_PREFIX} {CALLBACK_DONE_WHISPER.format(when=when)}",
-            )
-        return spoken
 
-    async def _cp_callback_not_booked(self, line: str, whisper: str) -> bool:
+    async def _cp_callback_notice(self, line: str, whisper: str) -> bool:
         spoken = await self._cp_play_reengagement(line)
         if self.provider_ws is not None:
             told = CALLBACK_TOLD_SUFFIX if spoken else CALLBACK_NOT_TOLD_SUFFIX
@@ -1916,16 +2474,7 @@ class ControlPlaneMixin(ABC):
             logger.exception(f"{self._cp_label} - callback time extraction failed")
             return None
         if result.usage is not None:
-            with contextlib.suppress(Exception):
-                await CostService.record_chat_completion(
-                    self.assistant_config.workspace_id,
-                    self._cp_cost_call_id,
-                    CostCategoryEnum.TIME_PARSING,
-                    DEFAULT_AGENT_MODEL,
-                    result.usage.input_tokens or 0,
-                    result.usage.output_tokens or 0,
-                    cached_tokens=result.usage.cache_read_tokens or 0,
-                )
+            self._cp_record_chat_cost(CostCategoryEnum.TIME_PARSING, result.usage)
         return result.output
 
     async def _recover_if_recoverable_error(self, error: Any) -> bool:
@@ -1952,6 +2501,7 @@ class ControlPlaneMixin(ABC):
                 kb_query=kb_query,
                 verdict=TurnVerdictEnum.EMPTY,
                 response_text="",
+                origin=None,
             )
             return True
         self._cp_compensate(CompensationEnum.PROVIDER_ERROR_SWALLOWED, f"error={str(error)[:200]!r}")
@@ -2003,12 +2553,6 @@ class ControlPlaneMixin(ABC):
                 return msg.content
         return None
 
-    def _cp_last_assistant_text(self) -> str | None:
-        for msg in reversed(self.state.messages):
-            if msg.speaker == SpeakerEnum.ASSISTANT:
-                return msg.content
-        return None
-
     def _build_transcript_tail(self, turns: int) -> str:
         tail = [m for m in self.state.messages if m.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)]
         return "\n".join(
@@ -2016,12 +2560,7 @@ class ControlPlaneMixin(ABC):
         )
 
     def _build_reconnect_summary(self) -> str:
-        return self._build_transcript_tail(LIMITS.RECONNECT_SUMMARY_TURNS)
-
-    def reconnect_system_message(self, base_system_message: str) -> str:
-        summary = self._build_reconnect_summary()
-        block = f"{RECONNECT_SUMMARY_PREAMBLE}\n{summary}" if summary else RECONNECT_SUMMARY_PREAMBLE
-        return f"{base_system_message}\n\n{block}"
+        return self._build_transcript_tail(len(self.state.messages))
 
     def _launch_control_decision(self, messages: list[MessageInput]) -> None:
         last_caller = next((m.content for m in reversed(messages) if m.speaker == SpeakerEnum.CALLER), None)
@@ -2038,26 +2577,20 @@ class ControlPlaneMixin(ABC):
         if self._control_task is not None and not self._control_task.done():
             self._control_task.cancel()
         self._control_task = asyncio.create_task(self._run_control(messages, announced_handoff=False))
+        if self.assistant_config.teammates:
+            self.turn.routing_pending = True
+            self._cp_spawn_control_tail(False, False, None, None, "")
 
     async def _run_control(self, messages: list[MessageInput], announced_handoff: bool) -> ControlOutcome:
         outcome = await decide_action(
             messages,
-            self.assistant_config.teammates,
+            self.assistant_config.teammates if self.transfer_count < LIMITS.MAX_TRANSFERS_PER_CALL else [],
             self.assistant_config.name,
             covered_zone(self.assistant_config.specialty, self.assistant_config.description),
             announced_handoff,
         )
         if outcome.usage is not None:
-            with contextlib.suppress(Exception):
-                await CostService.record_chat_completion(
-                    self.assistant_config.workspace_id,
-                    self._cp_cost_call_id,
-                    CostCategoryEnum.CONTROL_PLANE,
-                    DEFAULT_AGENT_MODEL,
-                    outcome.usage.input_tokens or 0,
-                    outcome.usage.output_tokens or 0,
-                    cached_tokens=outcome.usage.cache_read_tokens or 0,
-                )
+            self._cp_record_chat_cost(CostCategoryEnum.CONTROL_PLANE, outcome.usage)
         self._cp_note_control_health(outcome)
         return outcome
 
@@ -2076,10 +2609,14 @@ class ControlPlaneMixin(ABC):
     async def _resolve_pending_control(self) -> ControlOutcome | None:
         if self._control_task is None:
             return None
-        task, self._control_task = self._control_task, None
+        task = self._control_task
         outcome: ControlOutcome | None = None
-        with contextlib.suppress(asyncio.CancelledError):
-            outcome = await task
+        try:
+            with contextlib.suppress(asyncio.CancelledError):
+                outcome = await task
+        finally:
+            if self._control_task is task:
+                self._control_task = None
         return outcome
 
     def _cancel_pending_control(self) -> None:
@@ -2105,18 +2642,22 @@ class ControlPlaneMixin(ABC):
         is_greeting: bool,
         produced: bool,
         kb_query: str | None,
-        verdict: TurnVerdictEnum,
+        verdict: TurnVerdictEnum | None,
         response_text: str,
     ) -> None:
+        origin = (self._cp_response_origins or {}).get(self._cp_active_response_id) if verdict is not None else None
         if self._cp_tail_lock is None:
             self._cp_tail_lock = asyncio.Lock()
         self._cp_tail_task = asyncio.create_task(
             self._cp_run_control_tail(
+                self._cp_caller_turns,
                 is_greeting,
                 produced,
                 kb_query,
                 verdict,
                 response_text,
+                origin,
+                self._cp_tool_generation(),
             )
         )
 
@@ -2136,15 +2677,25 @@ class ControlPlaneMixin(ABC):
 
     async def _cp_run_control_tail(
         self,
+        caller_turn: int,
         is_greeting: bool,
         produced: bool,
         kb_query: str | None,
-        verdict: TurnVerdictEnum,
+        verdict: TurnVerdictEnum | None,
         response_text: str,
+        origin: ResponseOrigin | None,
+        generation: int,
     ) -> None:
         async with self._cp_tail_lock:
+            if (
+                caller_turn != self._cp_caller_turns
+                or generation != self._cp_tool_generation()
+                or self._cp_call_over
+                or (origin is not None and not self._cp_response_origin_is_current(origin))
+            ):
+                return
             try:
-                await self._cp_apply_control_tail(is_greeting, produced, kb_query, verdict, response_text)
+                await self._cp_apply_control_tail(is_greeting, produced, kb_query, verdict, response_text, origin)
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -2204,6 +2755,17 @@ class ControlPlaneMixin(ABC):
 
     async def _cp_tick_response_debt(self) -> None:
         try:
+            if (
+                self.provider_ws is not None
+                and self.provider_ws is self._cp_contaminated_ws
+                and self._cp_answered_turn == self._cp_caller_turns
+                and not self._reconnect_requested
+                and not self._cp_speech_in_flight
+                and not self._cp_caller_voice_active
+                and not self._cp_call_over
+            ):
+                await self._cp_escalate_unresponsive_session()
+                return
             await self._cp_settle_response_debt()
             await self._cp_rescue_midstream_stall()
         except Exception:
@@ -2259,6 +2821,16 @@ class ControlPlaneMixin(ABC):
         if self._cp_caller_speaking or self._cp_ending or self._cp_swap_settling or self._cp_speech_in_flight:
             return
         now = self.clock.now()
+        if self.turn.routing_pending:
+            if now - owed_since >= CONTROL_TIMEOUT + TIMEOUTS.PROVIDER_QUIET_DEADLINE:
+                self._cancel_pending_control()
+                self._cp_retire_response()
+                await self._cp_supersede_playback()
+                self.turn.suppress_audio()
+                self.turn.routing_pending = False
+                self._cp_owed_since = 0.0
+                await self._cp_escalate_unresponsive_session()
+            return
         if now - owed_since >= TIMEOUTS.DEAD_AIR_BUDGET and await self._cp_bridge_dead_air(ws):
             return
         quiet_since = max(owed_since, self.turn.last_provider_event_monotonic)
@@ -2310,23 +2882,66 @@ class ControlPlaneMixin(ABC):
         is_greeting: bool,
         produced: bool,
         kb_query: str | None,
-        verdict: TurnVerdictEnum,
+        verdict: TurnVerdictEnum | None,
         response_text: str,
+        origin: ResponseOrigin | None,
     ) -> None:
-        if self.state.monitoring:
+        if self.state.monitoring or (origin is not None and not self._cp_response_origin_is_current(origin)):
             return
         if produced:
             self._empty_text_streak = 0
             self._reconnect_count = 0
+        caller_turn = self._cp_caller_turns
+        generation = self._cp_tool_generation()
+
+        def current() -> bool:
+            return (
+                caller_turn == self._cp_caller_turns
+                and generation == self._cp_tool_generation()
+                and not self._cp_caller_voice_active
+                and not self._cp_call_over
+                and (origin is None or self._cp_response_origin_is_current(origin))
+            )
+
         decision = await self._resolve_pending_control()
+        if not current() or (verdict is None and decision is None):
+            return
         control_acted = decision is not None and decision.acted
         acted_side = False
         for action in decision.actions if decision is not None else []:
-            if not self.state.finalized:
-                acted_side = await self._cp_dispatch_side_action(action, decision) or acted_side
+            if not current():
+                return
+            acted_side = await self._cp_dispatch_side_action(action, decision) or acted_side
+            if not current():
+                return
+        if not current():
+            return
         if decision is not None and not self.state.finalized and not self._cp_ending:
+            if caller_turn != self._cp_caller_turns:
+                return
             await self._apply_control_decision(decision)
-        control_acted = await self._cp_recheck_announced_handoff(control_acted)
+        if not current():
+            return
+        if (
+            decision is not None
+            and decision.failed
+            and self.assistant_config.teammates
+            and (verdict is None or not produced or HANDOFF_RECHECK_PATTERN.search(response_text))
+        ):
+            control_acted = await self._cp_keep_current_assistant()
+        else:
+            control_acted = await self._cp_recheck_announced_handoff(control_acted, response_text)
+        if not current():
+            return
+        if decision is not None and not control_acted and caller_turn == self._cp_caller_turns:
+            self.turn.routing_pending = False
+            await self._cp_release_patience_now()
+            if not current():
+                return
+            if acted_side:
+                self._cp_mark_turn_answered(caller_turn)
+        if verdict is None or self.turn.routing_pending:
+            return
         await self._maybe_recover_dead_turn(
             is_greeting,
             produced,
@@ -2337,26 +2952,59 @@ class ControlPlaneMixin(ABC):
             side_acted=acted_side,
         )
 
-    async def _cp_recheck_announced_handoff(self, control_acted: bool) -> bool:
+    async def _cp_recheck_announced_handoff(self, control_acted: bool, response_text: str) -> bool:
         if control_acted or self._routed_this_utterance or not self.assistant_config.teammates:
             return control_acted
         if self.state.finalized or self._cp_ending or self.state.monitoring:
             return control_acted
-        spoken = self._cp_spoken_this_turn().strip()
-        if not spoken or not HANDOFF_ANNOUNCE_PATTERN.search(spoken):
+        spoken = response_text.strip()
+        if not spoken or not HANDOFF_RECHECK_PATTERN.search(spoken):
             return control_acted
+        caller_turn = self._cp_caller_turns
         messages = list(self.state.messages)
         if not messages or messages[-1].content != spoken:
             messages.append(MessageInput(speaker=SpeakerEnum.ASSISTANT, content=spoken))
         recheck = await self._run_control(messages, announced_handoff=True)
+        if caller_turn != self._cp_caller_turns or self._cp_caller_voice_active or self._cp_call_over:
+            return control_acted
         self._cp_compensate(CompensationEnum.ROUTE_ANNOUNCE_RECHECK, f"action={recheck.action}")
         if not recheck.acted:
             self._cp_compensate(CompensationEnum.ROUTE_ANNOUNCED_NOT_EXECUTED, f"spoken={spoken[:60]!r}")
-            return control_acted
+            return await self._cp_keep_current_assistant()
         if not self.state.finalized and not self._cp_ending:
             await self._apply_control_decision(recheck)
             return True
         return control_acted
+
+    async def _cp_keep_current_assistant(self) -> bool:
+        caller_turn = self._cp_caller_turns
+        if self._cp_call_over or self._cp_caller_voice_active:
+            return False
+        if self._cp_route_repaired_turn == caller_turn:
+            return True
+        self._cp_route_repaired_turn = caller_turn
+        self._cp_continuation_expected = False
+        self._cp_retire_response()
+        await self._cp_supersede_playback()
+        self.turn.suppress_audio()
+        self.turn.routing_pending = False
+        if caller_turn != self._cp_caller_turns or self._cp_caller_voice_active or self._cp_call_over:
+            return False
+        played = await self._cp_play_reengagement(ROUTE_UNAVAILABLE_LINE)
+        if caller_turn != self._cp_caller_turns or self._cp_caller_voice_active or self._cp_call_over:
+            return True
+        if played:
+            self._cp_mark_turn_answered(caller_turn)
+            self._cp_continuation_expected = False
+            if self.provider_ws is not None:
+                await self._cp_inject_context(self.provider_ws, f"{CONTEXT_PREFIX} {ROUTE_UNAVAILABLE_LINE}")
+            return True
+        self._cp_answered_turn = -1
+        self._cp_owe_the_caller()
+        if self.provider_ws is not None:
+            self._cp_continuation_expected = True
+            await self._cp_send_provider(self.provider_ws, route_recovery_command())
+        return True
 
     async def _cp_drain_side_actions(self) -> None:
         decision = await self._resolve_pending_control()
@@ -2380,6 +3028,7 @@ class ControlPlaneMixin(ABC):
         if not await self._cp_drop_callback():
             return await self._cp_play_reengagement(CALLBACK_CANCEL_FAILED_LINE)
         self._forget_side_action(SideActionEnum.SCHEDULE_CALLBACK)
+        self._cp_confirmed_callback_number = None
         self._cp_compensate(CompensationEnum.CALLBACK_CANCELLED, f"turn={self._cp_caller_turns}")
         logger.info(f"{self._cp_label} - caller cancelled the callback → row dropped")
         spoken = await self._cp_play_reengagement(self._cp_spoken_line(SpokenLineEnum.CALLBACK_CANCELLED))
@@ -2484,29 +3133,59 @@ class ControlPlaneMixin(ABC):
         reason: str | None = None,
         confidence: float | None = None,
     ) -> None:
-        if self._cp_caller_voice_active:
+        caller_turn = self._cp_caller_turns
+        if self._cp_caller_voice_active or self._cp_call_over:
             logger.info(f"{self._cp_label} - skipped route to {teammate.name} (caller mid-utterance)")
             return
         if self.transfer_count >= LIMITS.MAX_TRANSFERS_PER_CALL:
             logger.warning(f"{self._cp_label} - ROUTE refused: transfer cap ({LIMITS.MAX_TRANSFERS_PER_CALL}) reached")
-            await self._cp_play_reengagement(ROUTE_UNAVAILABLE_LINE)
+            await self._cp_keep_current_assistant()
             return
-        async with db_context() as db:
-            target_config = await CallService(db).load_assistant_config(
-                teammate.assistant_id,
-                self.assistant_config.workspace_id,
-            )
+        try:
+            async with db_context() as db:
+                target_config = await CallService(db).load_assistant_config(
+                    teammate.assistant_id,
+                    self.assistant_config.workspace_id,
+                )
+        except Exception:
+            logger.exception(f"{self._cp_label} - handoff target lookup failed")
+            if caller_turn == self._cp_caller_turns:
+                await self._cp_keep_current_assistant()
+            return
+        if caller_turn != self._cp_caller_turns or self._cp_caller_voice_active or self._cp_call_over:
+            return
         if target_config is None or target_config.team_id != self.assistant_config.team_id:
             logger.warning(f"{self._cp_label} - ROUTE refused: {teammate.name} is not on this team")
-            await self._cp_play_reengagement(ROUTE_UNAVAILABLE_LINE)
+            await self._cp_keep_current_assistant()
+            return
+        self._cp_route_preparing_turn = caller_turn
+        try:
+            async with asyncio.TaskGroup() as preparation:
+                preparation.create_task(self._cp_prewarm_tools(target_config))
+                announcement = preparation.create_task(self._cp_announce_route(target_config.name, caller_turn))
+            survived = announcement.result()
+        except Exception:
+            logger.exception(f"{self._cp_label} - handoff preparation failed")
+            survived = False
+        finally:
+            self._cp_route_preparing_turn = None
+        if caller_turn != self._cp_caller_turns or self._cp_caller_voice_active or self._cp_call_over:
+            return
+        if not survived:
+            await self._cp_keep_current_assistant()
             return
         self._cp_on_caller_turn()
-        await asyncio.gather(self._cp_supersede_playback(), self._cp_prewarm_tools(target_config))
         self.clock.release_audible()
-        await self._cp_swap(target_config, reason, confidence)
-        self._cp_drop_kb_prefetch()
-        self._cp_drop_tool_prefetch()
         self.transfer_count += 1
+        self._cp_drop_kb_prefetch()
+        try:
+            await self._cp_swap(target_config, reason, confidence)
+        except Exception:
+            logger.exception(f"{self._cp_label} - handoff session update failed; recovering the active configuration")
+            self._pending_post_swap_reply = False
+            self._cp_settled_tool_generation = self._cp_tool_generation()
+            await self._cp_escalate_unresponsive_session()
+            return
         self._routed_this_utterance = True
         logger.info(f"{self._cp_label} - *** CONTROL ROUTE -> {target_config.name} ***")
         self._pending_post_swap_reply = self.provider_ws is not None and not self._cp_caller_voice_active
@@ -2515,6 +3194,19 @@ class ControlPlaneMixin(ABC):
         if self._post_swap_fallback_task is not None and not self._post_swap_fallback_task.done():
             self._post_swap_fallback_task.cancel()
         self._post_swap_fallback_task = asyncio.create_task(self._post_swap_reply_fallback())
+
+    async def _cp_announce_route(self, name: str, caller_turn: int) -> bool:
+        if caller_turn != self._cp_caller_turns or self._cp_caller_voice_active or self._cp_call_over:
+            return False
+        self._cp_retire_response()
+        await self._cp_supersede_playback()
+        self.turn.suppress_audio()
+        self.turn.routing_pending = False
+        if caller_turn != self._cp_caller_turns or self._cp_caller_voice_active or self._cp_call_over:
+            return False
+        lapsed = self._cp_orphan_until
+        played = await self._cp_play_reengagement(ROUTE_ANNOUNCEMENT_LINE.format(name=name))
+        return played and await self._cp_floor_stayed_ours(caller_turn, lapsed, played)
 
     async def _post_swap_reply_fallback(self) -> None:
         with contextlib.suppress(asyncio.CancelledError):
@@ -2533,4 +3225,4 @@ class ControlPlaneMixin(ABC):
         self._pending_post_swap_reply = False
         if not self._reflex_session_live or self._cp_caller_speaking:
             return
-        await self.provider_ws.send(orjson.dumps({"type": "response.create"}).decode())
+        await self._cp_send_provider(self.provider_ws, {"type": "response.create"})

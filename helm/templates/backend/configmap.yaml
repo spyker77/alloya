@@ -11,6 +11,8 @@ data:
   ENVIRONMENT: {{ required "config.environment required" .Values.config.environment | quote }}
   DEBUG: {{ .Values.config.debug | quote }}
   EMAIL_ENABLED: {{ .Values.config.emailEnabled | quote }}
+  POSTBOX_ENDPOINT: {{ .Values.config.postboxEndpoint | quote }}
+  POSTBOX_REGION: {{ .Values.config.postboxRegion | quote }}
   DOMAIN: {{ required "config.domain required" .Values.config.domain | quote }}
   ALLOWED_ORIGINS: {{ .Values.config.allowedOrigins | quote }}
   INTEGRATION_ENCRYPTION_CURRENT_VERSION: {{ .Values.config.integrationEncryptionCurrentVersion | quote }}

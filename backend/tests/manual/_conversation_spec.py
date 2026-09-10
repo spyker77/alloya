@@ -127,6 +127,36 @@ class ConvResult:
     notices: list[str] = field(default_factory=list)  # web-leg test_mode messages (simulated side-effects, verbatim)
 
 
+def fold_transcript_events(events: list[dict]) -> list[dict]:
+    folded = []
+    sequences = {}
+    last_transcript = None
+    for event in events:
+        if event["type"] != "transcript":
+            folded.append(event)
+            continue
+        sequence = event.get("sequence")
+        index = sequences.get(sequence) if sequence is not None else None
+        if (
+            sequence is None
+            and event.get("replaces_open_turn")
+            and last_transcript is not None
+            and folded[last_transcript].get("speaker") == event.get("speaker")
+        ):
+            index = last_transcript
+        if index is None:
+            if sequence is not None:
+                sequences[sequence] = len(folded)
+            last_transcript = len(folded)
+            folded.append(event)
+        elif folded[index].get("speaker") == event.get("speaker") and folded[index].get("text") != event.get("text"):
+            amended = {**folded[index], "text": event.get("text", "")}
+            if "at" in event:
+                amended["amended_at"] = event["at"]
+            folded[index] = amended
+    return folded
+
+
 # A BROAD, multi-topic KB — the production shape. A vague "tell me about it" has no single obvious
 # retrieval target here, unlike a 5-line price list where every question maps to one row.
 BROAD_KB_MD = (

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-dashboard';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { getCallRecording } from '$lib/api/generated';
 	import { AUDIO_SKIP_SECONDS } from '$lib/constants';
@@ -32,6 +32,8 @@
 	let isPlaying = $state(false);
 	let duration = $derived(audioDuration > 0 ? audioDuration : recordingDuration || 0);
 	let error = $state('');
+	let loadVersion = 0;
+	let sourceKey: string | undefined;
 
 	const SPEED_OPTIONS = [0.5, 1, 1.5, 2] as const;
 	let playbackRate = $state(1);
@@ -79,11 +81,25 @@
 		wavesurfer.seekTo(Math.max(0, Math.min(seconds, d)) / d);
 	}
 
-	export function playPause() {
-		if (!wavesurfer || !isLoaded) return;
+	function failAudio() {
+		loadVersion += 1;
+		const previous = wavesurfer;
+		wavesurfer = null;
+		previous?.destroy();
+		error = m.audioplayer_loaderror();
+		isLoaded = false;
+		isLoading = false;
+		isPlaying = false;
+	}
+
+	export async function playPause() {
+		const player = wavesurfer;
+		if (!player || !isLoaded) return;
 		try {
-			wavesurfer.playPause();
-		} catch {}
+			await player.playPause();
+		} catch {
+			if (wavesurfer === player) failAudio();
+		}
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
@@ -92,7 +108,7 @@
 		switch (e.key) {
 			case ' ':
 				e.preventDefault();
-				wavesurfer?.playPause();
+				void playPause();
 				break;
 			case 'ArrowLeft':
 				e.preventDefault();
@@ -110,6 +126,7 @@
 
 		isLoading = true;
 		error = '';
+		const version = ++loadVersion;
 
 		if (wavesurfer) {
 			wavesurfer.destroy();
@@ -118,6 +135,7 @@
 
 		try {
 			await tick();
+			if (version !== loadVersion) return;
 			if (!containerRef) throw new Error('No container');
 
 			let resolvedUrl: string;
@@ -130,14 +148,12 @@
 			}
 
 			const WaveSurfer = (await import('wavesurfer.js')).default;
+			if (version !== loadVersion || !containerRef) return;
 			const { primary, muted } = getThemeColors();
-			const media = new Audio();
-			media.preload = 'auto';
-			media.src = resolvedUrl;
 
 			const options: Parameters<typeof WaveSurfer.create>[0] = {
 				container: containerRef,
-				media,
+				url: resolvedUrl,
 				waveColor: muted,
 				progressColor: primary,
 				cursorColor: primary,
@@ -158,9 +174,12 @@
 			wavesurfer = ws;
 
 			ws.on('ready', () => {
+				if (wavesurfer !== ws) return;
 				isLoading = false;
 				isLoaded = true;
 				audioDuration = ws.getDuration();
+				ws.setPlaybackRate(playbackRate);
+				if (currentTime > 0) seekTo(currentTime);
 			});
 			ws.on('decode', () => {
 				audioDuration = ws.getDuration();
@@ -182,16 +201,29 @@
 				currentTime = duration;
 			});
 			ws.on('error', () => {
-				if (!isLoaded) {
-					error = m.audioplayer_loaderror();
-					isLoading = false;
-				}
+				if (wavesurfer === ws) failAudio();
 			});
 		} catch {
-			error = m.audioplayer_loaderror();
-			isLoading = false;
+			if (version === loadVersion) failAudio();
 		}
 	}
+
+	$effect(() => {
+		const next = JSON.stringify([callId, audioUrl]);
+		if (sourceKey === next) return;
+		sourceKey = next;
+		untrack(() => {
+			loadVersion += 1;
+			wavesurfer?.destroy();
+			wavesurfer = null;
+			isLoaded = false;
+			isLoading = false;
+			isPlaying = false;
+			currentTime = 0;
+			audioDuration = 0;
+			error = '';
+		});
+	});
 
 	$effect(() => {
 		if (hasPeaks && !isLoaded && !isLoading && !error) {
@@ -201,7 +233,9 @@
 
 	onMount(() => {
 		return () => {
+			loadVersion += 1;
 			wavesurfer?.destroy();
+			wavesurfer = null;
 		};
 	});
 </script>
@@ -216,7 +250,7 @@
 	onkeydown={handleKeydown}
 >
 	{#if error}
-		<div class="flex flex-col items-center justify-center gap-3 py-6">
+		<div role="alert" class="flex flex-col items-center justify-center gap-3 py-6">
 			<CircleAlert class="text-error-700 h-8 w-8" />
 			<p class="text-error-700 text-sm">{error}</p>
 			<Button variant="outline" size="sm" onclick={loadAudio}>{m.audioplayer_retry()}</Button>
@@ -253,7 +287,7 @@
 
 				<button
 					type="button"
-					onclick={isLoaded ? () => wavesurfer?.playPause() : loadAudio}
+					onclick={isLoaded ? playPause : loadAudio}
 					disabled={isLoading}
 					class="bg-primary text-primary-foreground hover:bg-primary/90 flex h-11 w-11 cursor-pointer items-center justify-center rounded-full transition-colors disabled:opacity-50 sm:h-10 sm:w-10"
 					aria-label={isPlaying ? m.audioplayer_pause() : m.audioplayer_play()}

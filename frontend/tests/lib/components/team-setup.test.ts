@@ -1,0 +1,362 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushSync, mount, unmount, type Component } from 'svelte';
+import { goto } from '$app/navigation';
+import { toast } from 'svelte-sonner';
+import * as api from '$lib/api/generated';
+import type { AssistantResponse, KnowledgeDocumentResponse, TeamResponse } from '$lib/api/generated';
+import { TeamForm } from '$lib/components/team-form';
+import { MarkdownEditor } from '$lib/components/ui/markdown-editor';
+import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
+import TeamEdit from '../../../src/routes/dashboard/teams/[id]/+page.svelte';
+import TeamNew from '../../../src/routes/dashboard/teams/new/+page.svelte';
+import * as m from '$lib/i18n/messages-dashboard';
+import * as shared from '$lib/i18n/messages-shared';
+import { openSocket, closeSocket } from '$lib/utils/socket';
+
+vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('$lib/utils/socket', () => ({ openSocket: vi.fn(), closeSocket: vi.fn() }));
+vi.mock('$lib/utils/metrika', () => ({ reachGoal: vi.fn(), MetrikaGoal: { TestCallStarted: 'test' } }));
+vi.mock('$lib/api/generated', async (original) => ({
+	...(await original<typeof api>()),
+	updateTeam: vi.fn(),
+	createTeam: vi.fn(),
+	applyTeamTemplate: vi.fn(),
+	cloneTeam: vi.fn(),
+	deleteTeam: vi.fn(),
+	queueTestCall: vi.fn()
+}));
+
+const DATE = '2026-09-09T00:00:00Z';
+const documentFixture: KnowledgeDocumentResponse = {
+	id: 'document',
+	filename: 'prices.md',
+	original_filename: 'Прайс.md',
+	content_type: 'text/markdown',
+	file_size: 100,
+	status: api.KnowledgeDocumentStatusEnum.READY,
+	error_message: null,
+	created_at: DATE,
+	updated_at: DATE
+};
+
+function assistant(id: string, name: string, documents: KnowledgeDocumentResponse[]): AssistantResponse {
+	return {
+		id,
+		name,
+		description: null,
+		system_prompt: 'Уточните имя и цель обращения.',
+		voice: api.YandexVoiceEnum.ALEXANDER,
+		amplua: api.YandexAmpluaEnum.NEUTRAL,
+		first_message: null,
+		first_message_mode: api.FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
+		enabled_builtin_tools: [],
+		recording_enabled: false,
+		recording_consent_message: null,
+		role_type: api.AgentRoleEnum.CUSTOM,
+		transcript_email_recipients: [],
+		forward_phone_number: null,
+		avatar_url: null,
+		team_id: 'team',
+		knowledge_documents: documents,
+		self_improve_enabled: false,
+		enhanced_system_prompt: null,
+		enabled_integration_connection_ids: [],
+		enabled_mcp_connection_ids: [],
+		created_at: DATE,
+		updated_at: DATE
+	};
+}
+
+const assistants = [
+	assistant('entry', 'Анна', []),
+	assistant('specialist', 'Борис', [documentFixture]),
+	assistant('other', 'Вера', [])
+];
+const team: TeamResponse = {
+	id: 'team',
+	name: 'Команда',
+	description: null,
+	entry_assistant_id: 'entry',
+	members: assistants.slice(0, 2),
+	created_at: DATE,
+	updated_at: DATE
+};
+const mounted: Record<string, unknown>[] = [];
+
+function show<Props extends object>(component: Component<Props>, props: NoInfer<Props>) {
+	const target = document.createElement('div');
+	document.body.append(target);
+	mounted.push(mount(component, { target, props, intro: false }));
+	flushSync();
+	return target;
+}
+
+function button(target: HTMLElement, label: string) {
+	const found = [...target.querySelectorAll('button')].find((item) => item.textContent?.trim() === label);
+	expect(found, label).toBeDefined();
+	return found!;
+}
+
+function selectMember(target: HTMLElement, name: string) {
+	const found = [...target.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].find((item) =>
+		item.textContent?.includes(name)
+	);
+	expect(found).toBeDefined();
+	found!.click();
+	flushSync();
+}
+
+function selectEntry(target: HTMLElement, id: string) {
+	const radio = target.querySelector<HTMLInputElement>(`input[type="radio"][value="${id}"]`);
+	expect(radio).not.toBeNull();
+	radio!.click();
+	flushSync();
+}
+
+function fill(target: HTMLElement, selector: string, value: string) {
+	const input = target.querySelector<HTMLInputElement>(selector)!;
+	input.value = value;
+	input.dispatchEvent(new Event('input', { bubbles: true }));
+	flushSync();
+}
+
+beforeEach(() => {
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		}
+	);
+	vi.mocked(openSocket).mockReturnValue({ readyState: WebSocket.CONNECTING } as WebSocket);
+});
+
+afterEach(async () => {
+	for (const component of mounted.splice(0)) await unmount(component);
+	document.body.replaceChildren();
+	vi.unstubAllGlobals();
+});
+
+describe('setup shared controls', () => {
+	it('keeps both editor modes named when their visible labels are hidden', () => {
+		vi.stubGlobal(
+			'IntersectionObserver',
+			class {
+				observe() {}
+				disconnect() {}
+			}
+		);
+		const target = show(MarkdownEditor, { value: 'Инструкция QA' });
+		const radios = [...target.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+		expect(radios).toHaveLength(2);
+		for (const [index, label] of [shared.common_edit(), shared.common_preview()].entries()) {
+			const radio = radios[index];
+			radio.querySelector('span')!.hidden = true;
+			expect(radio.getAttribute('aria-label')).toBe(label);
+			radio.click();
+			flushSync();
+			expect(radio.getAttribute('aria-checked')).toBe('true');
+			expect(radios[1 - index].getAttribute('aria-checked')).toBe('false');
+		}
+		expect(target.querySelector('.markdown-preview')?.textContent?.trim()).toBe('Инструкция QA');
+	});
+
+	it('gives the dialog close a coarse-pointer target without confirming the action', async () => {
+		const onConfirm = vi.fn();
+		const title = 'Несохранённые изменения команды Сверхдлинноенеразрывноеназвание';
+		show(ConfirmDialog, { open: true, title, onConfirm });
+		await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
+		const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+		const close = button(dialog, shared.common_close());
+		for (const token of ['pointer-coarse:h-11', 'pointer-coarse:w-11', 'shrink-0', 'p-1.5']) {
+			expect(close.classList.contains(token), token).toBe(true);
+		}
+		const heading = dialog.querySelector('[data-dialog-title]')!;
+		expect(heading.textContent).toBe(title);
+		expect(heading.classList.contains('break-words')).toBe(true);
+		expect(close.querySelector('svg')?.classList.contains('h-4')).toBe(true);
+		close.click();
+		flushSync();
+		await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+		expect(onConfirm).not.toHaveBeenCalled();
+	});
+});
+
+describe('selected members knowledge guidance', () => {
+	it('links only selected members without files and follows membership edits', () => {
+		const target = show(TeamForm, {
+			name: '',
+			description: '',
+			memberIds: ['entry', 'specialist'],
+			entryAssistantId: 'entry',
+			assistants
+		});
+		const warning = target.querySelector('[role="alert"]')!;
+		expect(warning.textContent).toContain(m.teams_form_noknowledge());
+		expect(warning.textContent).toContain(m.teams_form_noknowledgehint());
+		expect([...warning.querySelectorAll('a')].map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+			['Анна', '/dashboard/assistants/entry']
+		]);
+		expect(target.querySelector('button a')).toBeNull();
+		selectMember(target, 'Анна');
+		expect(target.querySelector('[role="alert"]')).toBeNull();
+		selectMember(target, 'Вера');
+		expect(target.querySelector('[role="alert"] a')?.getAttribute('href')).toBe('/dashboard/assistants/other');
+	});
+
+	it.each([{ available: [] }, { available: assistants }])(
+		'does not warn when no member is selected',
+		({ available }) => {
+			const target = show(TeamForm, {
+				name: '',
+				description: '',
+				memberIds: [],
+				entryAssistantId: null,
+				assistants: available
+			});
+			expect(target.querySelector('[role="alert"]')).toBeNull();
+		}
+	);
+
+	it.each(Object.values(api.KnowledgeDocumentStatusEnum))(
+		'does not confuse selected %s files with no files or claim readiness',
+		(status) => {
+			const target = show(TeamForm, {
+				name: '',
+				description: '',
+				memberIds: ['entry'],
+				entryAssistantId: 'entry',
+				assistants: [assistant('entry', 'Анна', [{ ...documentFixture, status }])]
+			});
+			expect(target.querySelector('[role="alert"]')).toBeNull();
+			expect(target.textContent).not.toMatch(/готов[а-яё]* к|не готов/iu);
+		}
+	);
+
+	it('allows creating a prompt-only team and explains template setup before selection', async () => {
+		vi.mocked(api.createTeam).mockResolvedValue(team);
+		const target = show(TeamNew, { data: { assistants, templates: [] } });
+		expect(target.textContent).toContain(m.teams_templates_description());
+		fill(target, '#team-name', 'Приём обращений');
+		selectMember(target, 'Анна');
+		expect(target.querySelector('[role="alert"]')).not.toBeNull();
+		expect(button(target, shared.common_create()).disabled).toBe(false);
+		button(target, shared.common_create()).click();
+		await vi.waitFor(() =>
+			expect(api.createTeam).toHaveBeenCalledWith(
+				expect.objectContaining({
+					body: expect.objectContaining({ member_ids: ['entry'], entry_assistant_id: 'entry' })
+				})
+			)
+		);
+		expect(api.queueTestCall).not.toHaveBeenCalled();
+		expect(openSocket).not.toHaveBeenCalled();
+	});
+});
+
+describe('saved team test boundary', () => {
+	it('names and tests the saved entry even when it is not the first member and has no files', () => {
+		const target = show(TeamEdit, { data: { team: { ...team, members: [...team.members].reverse() }, assistants } });
+		expect(target.textContent).toContain(m.teams_testsavedentry({ name: 'Анна' }));
+		expect(target.textContent).toContain(m.teams_profiles_title());
+		expect(target.textContent).toContain(m.teams_profiles_description());
+		for (const member of team.members) {
+			expect(target.querySelector(`a[href="/dashboard/assistants/${member.id}"]`)?.textContent).toContain(member.name);
+		}
+		expect(button(target, m.teams_test()).disabled).toBe(false);
+		button(target, m.teams_test()).click();
+		flushSync();
+		button(target, m.playground_webcall()).click();
+		flushSync();
+		expect(openSocket).toHaveBeenCalledWith(expect.stringContaining('assistant_id=entry'), null);
+	});
+
+	it.each(['entry', 'membership'])('gates a changed %s and unmounts an already open test', (change) => {
+		const target = show(TeamEdit, { data: { team, assistants } });
+		button(target, m.teams_test()).click();
+		flushSync();
+		button(target, m.playground_webcall()).click();
+		flushSync();
+		const socket = vi.mocked(openSocket).mock.results[0].value;
+		vi.mocked(closeSocket).mockClear();
+		if (change === 'entry') selectEntry(target, 'specialist');
+		else selectMember(target, 'Борис');
+		expect(button(target, m.teams_test()).disabled).toBe(true);
+		expect(target.querySelector('#team-test-draft')?.textContent).toBe(m.teams_testsavefirst());
+		expect(target.querySelector('#team-test-config')?.textContent).toContain('Анна');
+		expect(target.textContent).not.toContain(m.teams_testpanel_title());
+		expect(closeSocket).toHaveBeenCalledWith(socket, expect.any(String));
+		if (change === 'entry') selectEntry(target, 'entry');
+		else selectMember(target, 'Борис');
+		expect(button(target, m.teams_test()).disabled).toBe(false);
+		expect(target.querySelector('#team-test-draft')).toBeNull();
+		expect(target.textContent).not.toContain(m.teams_testpanel_title());
+	});
+
+	it('compares membership as a set and does not gate metadata-only drafts', () => {
+		const target = show(TeamEdit, { data: { team: { ...team, members: assistants }, assistants } });
+		selectMember(target, 'Борис');
+		expect(button(target, m.teams_test()).disabled).toBe(true);
+		selectMember(target, 'Борис');
+		fill(target, '#team-name', 'Другое название');
+		fill(target, '#team-description', 'Другое описание');
+		expect(button(target, m.teams_test()).disabled).toBe(false);
+		expect(target.querySelector('#team-test-draft')).toBeNull();
+	});
+
+	it('requires saving a new member in an empty saved team', () => {
+		const target = show(TeamEdit, { data: { team: { ...team, members: [], entry_assistant_id: null }, assistants } });
+		expect(target.textContent).not.toContain(m.teams_test());
+		selectMember(target, 'Анна');
+		expect(button(target, m.teams_test()).disabled).toBe(true);
+		expect(target.querySelector('#team-test-draft')).not.toBeNull();
+		expect(openSocket).not.toHaveBeenCalled();
+	});
+
+	it('normalizes the existing null-entry fallback without a false draft gate', () => {
+		const target = show(TeamEdit, { data: { team: { ...team, entry_assistant_id: null }, assistants } });
+		expect(button(target, m.teams_test()).disabled).toBe(false);
+		expect(target.querySelector('#team-test-config')?.textContent).toContain('Анна');
+	});
+
+	it('keeps the draft blocked while saving and after a failed save', async () => {
+		let fail!: (error: Error) => void;
+		vi.mocked(api.updateTeam).mockReturnValue(
+			new Promise((_, reject) => {
+				fail = reject;
+			})
+		);
+		const target = show(TeamEdit, { data: { team, assistants } });
+		selectEntry(target, 'specialist');
+		button(target, shared.common_save()).click();
+		flushSync();
+		expect(button(target, shared.common_save()).disabled).toBe(true);
+		expect(button(target, m.teams_test()).disabled).toBe(true);
+		fail(new Error('Не удалось сохранить команду'));
+		await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith('Не удалось сохранить команду'));
+		flushSync();
+		expect(button(target, shared.common_save()).disabled).toBe(false);
+		expect(button(target, m.teams_test()).disabled).toBe(true);
+		expect(goto).not.toHaveBeenCalled();
+	});
+
+	it('enables the newly saved entry on reopening, never by submitting the old target', async () => {
+		vi.mocked(api.updateTeam).mockResolvedValue({ ...team, entry_assistant_id: 'specialist' });
+		const target = show(TeamEdit, { data: { team, assistants } });
+		selectEntry(target, 'specialist');
+		button(target, shared.common_save()).click();
+		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/dashboard/teams'));
+		expect(api.updateTeam).toHaveBeenCalledWith(
+			expect.objectContaining({ body: expect.objectContaining({ entry_assistant_id: 'specialist' }) })
+		);
+		const reopened = show(TeamEdit, { data: { team: { ...team, entry_assistant_id: 'specialist' }, assistants } });
+		expect(button(reopened, m.teams_test()).disabled).toBe(false);
+		expect(reopened.querySelector('#team-test-config')?.textContent).toContain('Борис');
+		button(reopened, m.teams_test()).click();
+		flushSync();
+		button(reopened, m.playground_webcall()).click();
+		flushSync();
+		expect(openSocket).toHaveBeenCalledWith(expect.stringContaining('assistant_id=specialist'), null);
+	});
+});

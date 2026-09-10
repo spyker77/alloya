@@ -155,6 +155,44 @@ describe('buildTranscriptRows', () => {
 	it('returns no rows for an empty transcript', () => {
 		expect(buildTranscriptRows([])).toEqual([]);
 	});
+
+	it('authority boundaries split adjacent assistant groups and use only the captured specialist name', () => {
+		for (const kind of [MessageKind.HANDOFF, MessageKind.HANDOVER, MessageKind.HANDOVER_FAILED]) {
+			const rows = buildTranscriptRows(
+				[msg('assistant', 'До', 0), msg('system', 'Поддержка', 1, kind), msg('assistant', 'После', 2)],
+				'Продажи'
+			);
+			const turns = rows.filter((row) => row.kind === 'message');
+			expect(turns.map((row) => [row.isFirstInGroup, row.isLastInGroup])).toEqual([
+				[true, true],
+				[true, true]
+			]);
+			expect(turns.map((row) => row.assistantName)).toEqual([
+				'Продажи',
+				kind === MessageKind.HANDOFF ? 'Поддержка' : 'Продажи'
+			]);
+		}
+	});
+
+	it('typed actions stay separate from speech and never expose an untyped raw action result', () => {
+		const raw = msg('system', 'vendor secret', 1, MessageKind.ACTION);
+		expect(buildTranscriptRows([raw])).toEqual([]);
+		const outcome = {
+			assistant_id: null,
+			assistant_name: 'Продажи',
+			tool_name: 'lookup',
+			outcome: 'read' as const,
+			summary: 'Данные получены'
+		};
+		const rows = buildTranscriptRows([
+			msg('assistant', 'До', 0),
+			{ ...raw, action_outcome: outcome },
+			msg('assistant', 'После', 2)
+		]);
+		expect(rows[1]).toEqual({ kind: 'action', key: 1, outcome });
+		expect(rows.filter((row) => row.kind === 'message').map((row) => row.convIndex)).toEqual([0, 1]);
+		expect(JSON.stringify(rows)).not.toContain('vendor secret');
+	});
 });
 
 describe('buildTranscriptRows — internal lines stay out of the transcript', () => {

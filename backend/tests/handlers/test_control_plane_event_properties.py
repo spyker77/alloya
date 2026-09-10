@@ -5,10 +5,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from tests.handlers._factories import make_call_handler
-from tests.handlers.test_realtime_replay import (
+from tests.handlers import _replay
+from tests.handlers._replay import (
     _EMPTY_RESPONSE,
     _audio,
     _caller_said,
@@ -22,6 +23,9 @@ from src.ai.models import SYNTHESIS_MODEL, Unit
 from src.enums.billing import CostCategoryEnum
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.constants import TIMEOUTS
+from src.handlers.call_helpers.dtmf import DTMF_INPUT_PREFIX
+
+pytestmark = pytest.mark.usefixtures("replay_boundaries")
 
 settings.register_profile(
     "event_soup",
@@ -179,7 +183,15 @@ async def _drive(leg: str, events: list[tuple]) -> None:
         for token in MACHINERY_TOKENS:
             assert token not in text
 
-    caller_turns = h._cp_caller_turns  # spoken turns AND keypad flushes; every accepted turn may drive one create
+    caller_inputs = sum(event[0] == "caller" for event in events)
+    keypad_commits = sum(
+        message.get("type") == "conversation.item.create"
+        and any(
+            part.get("type") == "input_text" and part.get("text", "").startswith(DTMF_INPUT_PREFIX)
+            for part in message.get("item", {}).get("content", [])
+        )
+        for message in tape.sent
+    )
     compensations = dict(h._cp_compensations or {})
     assert [k for k in compensations if k.startswith("invariant_")] == []
     continuations = compensations.get("provider_truncated_done", 0)
@@ -187,7 +199,7 @@ async def _drive(leg: str, events: list[tuple]) -> None:
     reprompts = compensations.get("dead_turn_reprompt", 0) + compensations.get("empty_text_reprompt", 0)
     remedies = compensations.get("response_owed", 0)
     redrives = sum(1 for m in tape.sent if m.get("type") == "response.create")
-    assert redrives <= caller_turns + continuations + stalls + reprompts + remedies + 1
+    assert redrives <= caller_inputs + keypad_commits + continuations + stalls + reprompts + remedies + 1
 
     assert h.turn.played_ms() >= 0
     assert h.turn.heard_ms is None or h.turn.heard_ms >= 0
@@ -204,7 +216,7 @@ async def test_any_event_soup_leaves_the_telephony_control_plane_coherent(events
 
 
 async def test_an_injected_line_meters_its_synthesis_as_vendor_spend(monkeypatch):
-    handler = make_call_handler()
+    handler = _replay.make_call_handler()
     handler.assistant_config.workspace_id = uuid4()
     handler.assistant_config.amplua = SimpleNamespace(value="neutral")
     handler.assistant_config.voice = SimpleNamespace(value="marina")
@@ -221,6 +233,7 @@ async def test_an_injected_line_meters_its_synthesis_as_vendor_spend(monkeypatch
     spoken = await handler._cp_play_reengagement("x" * 300)
 
     assert spoken is True
+    await handler._cp_drain_costs()
     recorded.assert_awaited_once()
     args = recorded.await_args.args
     assert args[0] == handler.assistant_config.workspace_id
@@ -231,7 +244,7 @@ async def test_an_injected_line_meters_its_synthesis_as_vendor_spend(monkeypatch
 
 
 async def test_synthesis_is_metered_even_when_the_caller_takes_the_turn(monkeypatch):
-    handler = make_call_handler()
+    handler = _replay.make_call_handler()
     handler.assistant_config.workspace_id = uuid4()
     handler.assistant_config.amplua = SimpleNamespace(value="neutral")
     handler.assistant_config.voice = SimpleNamespace(value="marina")
@@ -258,11 +271,18 @@ async def test_synthesis_is_metered_even_when_the_caller_takes_the_turn(monkeypa
 
     assert spoken is False
     played.assert_not_awaited()
-    recorded.assert_awaited_once()
+    await handler._cp_drain_costs()
+    recorded.assert_awaited_once_with(
+        handler.assistant_config.workspace_id,
+        handler._cp_cost_call_id,
+        CostCategoryEnum.SPEECH_SYNTHESIS,
+        SYNTHESIS_MODEL,
+        {Unit.SYNTHESIS_REQUEST: 1},
+    )
 
 
 async def test_a_failed_synthesis_is_never_metered(monkeypatch):
-    handler = make_call_handler()
+    handler = _replay.make_call_handler()
     handler.assistant_config.workspace_id = uuid4()
     handler.assistant_config.amplua = SimpleNamespace(value="neutral")
     handler.assistant_config.voice = SimpleNamespace(value="marina")
@@ -280,6 +300,7 @@ async def test_a_failed_synthesis_is_never_metered(monkeypatch):
     spoken = await handler._cp_play_reengagement("текст")
 
     assert spoken is False
+    await handler._cp_drain_costs()
     recorded.assert_not_awaited()
 
 

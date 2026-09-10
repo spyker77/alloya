@@ -10,13 +10,17 @@ from sqlalchemy import delete
 from src.enums.billing import (
     EntitlementHoldReasonEnum,
     InvoiceStatusEnum,
+    PaymentProviderEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
 )
 from src.enums.common import CurrencyEnum, WorkspaceRoleEnum
 from src.infrastructure.payments.base import CardProvider, CheckoutResult
+from src.infrastructure.payments.cloudpayments import CloudPaymentsProvider
 from src.models.billing import Invoice, Subscription
 from src.schemas.billing import BillingOverviewResponse
+from src.services.payment import PaymentService
+from src.services.payment_lifetime import UNKNOWN_OUTCOME_KEY
 from src.utils.time_utils import utcnow
 
 
@@ -25,7 +29,9 @@ from src.utils.time_utils import utcnow
     [
         "included_seconds_remaining",
         "can_change_plan",
+        "can_cancel_scheduled_change",
         "can_subscribe",
+        "can_topup",
         "can_cancel",
         "can_resume",
         "usage_cycle_end",
@@ -145,6 +151,117 @@ async def test_list_payments_empty(test_client, auth_headers):
     response = await test_client.get("/billing/payments", headers=auth_headers)
     assert response.status_code == 200
     assert response.json() == []
+
+
+async def test_payment_status_check_is_owner_scoped_and_does_not_spend(
+    test_client,
+    auth_headers,
+    create_auth_headers,
+    create_payment,
+    create_test_user,
+):
+    payment = await create_payment(status=PaymentStatusEnum.SUCCEEDED, provider_data={"token": "private-card-token"})
+    foreign = await create_payment(owner=await create_test_user())
+    with (
+        patch("src.api.billing.RateLimiter.acquire", new=AsyncMock(return_value=(True, 0))),
+        patch("src.services.payment.create_card_provider") as provider,
+    ):
+        response = await test_client.post(f"/billing/payments/{payment.id}/check-status", headers=auth_headers)
+        assert response.status_code == 200
+        assert response.json()["recovery"] == {
+            "state": "paid",
+            "can_check_status": False,
+            "action": None,
+            "action_url": None,
+        }
+        assert "private-card-token" not in response.text
+        response = await test_client.post(f"/billing/payments/{foreign.id}/check-status", headers=auth_headers)
+        assert response.status_code == 404
+        provider.assert_not_called()
+    member = await create_auth_headers(workspace_role=WorkspaceRoleEnum.MEMBER)
+    response = await test_client.post(f"/billing/payments/{payment.id}/check-status", headers=member)
+    assert response.status_code == 403
+
+
+async def test_payment_status_check_is_rate_limited(test_client, auth_headers, create_payment):
+    payment = await create_payment()
+    with (
+        patch("src.api.billing.RateLimiter.acquire", new=AsyncMock(return_value=(False, 2.1))),
+        patch("src.services.payment.create_card_provider") as provider,
+    ):
+        response = await test_client.post(f"/billing/payments/{payment.id}/check-status", headers=auth_headers)
+        assert response.status_code == 429
+        assert response.headers["Retry-After"] == "3"
+        provider.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["unknown", "renewal"])
+async def test_overview_exposes_the_real_blocker_beyond_recent_history_and_clears_it_after_settlement(
+    db_session,
+    test_client,
+    auth_headers,
+    create_subscription,
+    create_payment,
+    create_test_user,
+    kind,
+):
+    now = utcnow()
+    subscription = await create_subscription(current_period_start=now - timedelta(days=5))
+    blocker = await create_payment(
+        subscription_id=subscription.id,
+        plan_id=subscription.plan_id if kind == "renewal" else None,
+        created_at=now - timedelta(hours=2),
+        provider_data={UNKNOWN_OUTCOME_KEY: "lookup_timeout", "token": "never_expose"} if kind == "unknown" else {},
+    )
+    for index in range(10):
+        await create_payment(status=PaymentStatusEnum.FAILED, created_at=now - timedelta(minutes=index))
+    await create_payment(owner=await create_test_user(), provider_data={UNKNOWN_OUTCOME_KEY: "foreign"})
+    response = await test_client.get("/billing/overview", headers=auth_headers)
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data["recent_payments"]) == 10
+    assert str(blocker.id) not in {payment["id"] for payment in data["recent_payments"]}
+    assert data["blocking_payment"]["id"] == str(blocker.id)
+    assert data["blocking_payment"]["recovery"]["can_check_status"]
+    assert data["can_subscribe"] is False
+    assert data["can_topup"] is (kind == "renewal")
+    assert "never_expose" not in response.text
+    event = CloudPaymentsProvider._parse_notification(
+        {
+            "InvoiceId": str(blocker.id),
+            "TransactionId": 765432,
+            "Amount": blocker.amount / 100,
+            "Currency": blocker.currency.value,
+            "Status": "Cancelled",
+        }
+    )
+    await PaymentService(db_session).process_payment_webhook(event, blocker.payment_provider)
+    response = await test_client.get("/billing/overview", headers=auth_headers)
+    assert response.status_code == 200
+    assert response.json()["blocking_payment"] is None
+    assert response.json()["can_topup"] is True
+
+
+async def test_overview_reports_retry_clock_and_implemented_autopay_capability(
+    test_client,
+    auth_headers,
+    create_subscription,
+    db_session,
+):
+    retry_at = utcnow() + timedelta(hours=3)
+    subscription = await create_subscription(
+        payment_provider=PaymentProviderEnum.BEPAID,
+        provider_token="saved-but-not-chargeable",
+        next_retry_at=retry_at,
+    )
+    response = await test_client.get("/billing/overview", headers=auth_headers)
+    assert response.status_code == 200
+    assert datetime.fromisoformat(response.json()["subscription"]["next_retry_at"]) == retry_at
+    assert response.json()["autopay_enabled"] is False
+    subscription.payment_provider = PaymentProviderEnum.CLOUDPAYMENTS
+    await db_session.flush()
+    response = await test_client.get("/billing/overview", headers=auth_headers)
+    assert response.json()["autopay_enabled"] is True
 
 
 async def test_overview_with_data(
@@ -661,7 +778,7 @@ async def test_preview_change_plan_upgrade_shows_debit(
     assert body["requires_topup"] is False
 
 
-async def test_preview_change_plan_downgrade_shows_credit(
+async def test_preview_change_plan_downgrade_moves_no_money(
     test_client,
     auth_headers,
     create_billing_plan,
@@ -679,7 +796,7 @@ async def test_preview_change_plan_downgrade_shows_credit(
     assert response.status_code == 200
     body = response.json()
     assert body["direction"] == "downgrade"
-    assert body["net_credit"] > 0
+    assert body["net_credit"] == 0
     assert body["net_charge"] == 0
 
 

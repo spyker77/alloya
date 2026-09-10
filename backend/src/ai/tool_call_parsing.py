@@ -68,7 +68,7 @@ def _hold_index(text: str, token: str) -> int:
 
 def visible_prefix_len(text: str) -> int:
     cuts = [_hold_index(text, INLINE_TOOL_CALL_MARKER), _hold_index(text, CODE_FENCE)]
-    for ch in ("[", "{"):
+    for ch in ("[", "{", "<", "`"):
         idx = text.find(ch)
         cuts.append(idx if idx != -1 else len(text))
     return min(cuts)

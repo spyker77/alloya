@@ -164,7 +164,7 @@ async def test_create_lead_rejects_payload_without_a_lead_id(payload):
         access_token="t",
         transport=httpx2.MockTransport(lambda r: _ok(payload)),
     )
-    with pytest.raises(IntegrationConfigError, match="/leads/complex"):
+    with pytest.raises(IntegrationTransientError):
         await client.create_lead({"name": "x"})
 
 

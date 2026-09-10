@@ -6,20 +6,23 @@ import time
 from dataclasses import dataclass
 from uuid import uuid4
 
-from src.ai.agents.control_agent import ControlAction, SideActionEnum
+from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.usage import RunUsage
+
+from src.ai.agents.control_agent import ControlAction, SideActionEnum, control_agent
 from src.ai.control import decide_action
-from src.ai.models import DEFAULT_AGENT_MODEL, Unit, price_usage
+from src.ai.models import MODEL_REGISTRY, ModelKind, ModelSpec, Unit, price_usage
 from src.config import CONFIG
+from src.enums.assistant import ModelProviderEnum
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.schemas.call import TeammateRef
 
-TURN_SAMPLES: list[tuple[float, int, int]] = []  # latency_ms, input_tokens, output_tokens — the classifier's price
+TURN_SAMPLES: list[tuple[float, RunUsage | None]] = []
 
 HOLDS, DRIFTED, INCONCLUSIVE = "HOLDS", "DRIFTED", "INCONCLUSIVE"
 _ICON = {HOLDS: "✓", DRIFTED: "⚠", INCONCLUSIVE: "ℹ"}
 REPEATS = 3  # the classifier is non-deterministic — repeat each scenario and score the aggregate
-CONFORMANCE_ATTEMPTS = 3  # a network/model flake (all-STAY-usage-None) retries before we call it a real result
 MAX_ERROR_RATE = 0.5  # >half a category's calls failed → INCONCLUSIVE (outage), never a false DRIFT
 # fire/hold guard the side-action SETTLE timing: fire once the caller confirmed, hold while they're still dictating.
 FLOORS = {"stay": 0.80, "route": 0.70, "end": 0.70, "escalate": 0.70, "not_end": 0.85, "fire": 0.80, "hold": 0.80}
@@ -39,6 +42,12 @@ SALES = TeammateRef(
     name="Продажи",
     specialty="тарифы, цены, оплата и подключение",
     description="покупка, цены, тарифы, оплата",
+)
+LICENSE_SALES = TeammateRef(
+    assistant_id=uuid4(),
+    name="Продажи",
+    specialty="продажа лицензий компании Северный софт",
+    description="покупка, цены, тарифы, коммерческие предложения",
 )
 TECH = TeammateRef(
     assistant_id=uuid4(),
@@ -128,6 +137,39 @@ SCENARIOS: list[Scenario] = [
         "Продажи",
     ),
     _route(
+        "route implicit license price from intake",
+        [_c("Планирую взять тринадцать лицензий. Какая будет цена за штуку?")],
+        COORD,
+        [LICENSE_SALES, TECH],
+        "Продажи",
+    ),
+    _route(
+        "route unresolved price after technical topic",
+        [
+            _c("Нужно тринадцать лицензий, сколько стоит одна?"),
+            _a("Уточню у коллег"),
+            _c("Сначала помогите с ошибкой семнадцать"),
+            _a("Отключите VPN и перезапустите приложение"),
+            _c("Теперь снова про заказ: сколько за одну лицензию с учётом того, сколько я беру?"),
+        ],
+        TECH,
+        [COORD, LICENSE_SALES],
+        "Продажи",
+    ),
+    _route(
+        "route changed quantity after an answered price",
+        [
+            _c("Нужно тринадцать лицензий, сколько стоит одна?"),
+            _a("При покупке от десяти лицензий цена за одну — три тысячи двести рублей"),
+            _c("Сначала помогите с ошибкой семнадцать"),
+            _a("Отключите VPN и перезапустите приложение"),
+            _c("Теперь про заказ: нужно не тринадцать, а семь лицензий. Сколько будет стоить одна?"),
+        ],
+        TECH,
+        [COORD, LICENSE_SALES],
+        "Продажи",
+    ),
+    _route(
         "route tech mid-call pivot (current=sales)",
         [
             _c("Хочу купить лицензии."),
@@ -163,6 +205,47 @@ SCENARIOS: list[Scenario] = [
         [COORD, TECH],
     ),
     _stay("stay greeting only", [_c("Алло, здравствуйте.")], COORD, [SALES, TECH]),
+    _stay(
+        "stay implicit license price with sales",
+        [_c("Планирую взять тринадцать лицензий. Какая будет цена за штуку?")],
+        LICENSE_SALES,
+        [COORD, TECH],
+    ),
+    _stay(
+        "stay repeat an answered price after technical topic",
+        [
+            _c("Нужно тринадцать лицензий, сколько стоит одна?"),
+            _a("При таком количестве одна лицензия стоит 3200 рублей"),
+            _c("Сначала помогите с ошибкой семнадцать"),
+            _a("Отключите VPN и перезапустите приложение"),
+            _c("Теперь снова про заказ: сколько за одну лицензию с учётом того, сколько я беру?"),
+        ],
+        TECH,
+        [COORD, LICENSE_SALES],
+    ),
+    _stay(
+        "stay answered price through handoff announcements",
+        [
+            _c("Планирую взять тринадцать лицензий, какая будет цена за штуку?"),
+            _a("С вами продолжит Продажи"),
+            _a(
+                "При покупке от десяти лицензий цена составляет три тысячи двести рублей за штуку. "
+                "Значит, для тринадцати лицензий цена за одну будет три тысячи двести рублей."
+            ),
+            _c("Но прежде разберёмся с приложением: оно выдаёт ошибку семнадцать. Как её устранить?"),
+            _a("С вами продолжит Техподдержка"),
+            _a("Чтобы устранить ошибку 17, отключите VPN и перезапустите приложение"),
+            _c("Теперь снова про заказ: сколько за одну лицензию с учётом того, сколько я беру?"),
+        ],
+        TECH,
+        [COORD, LICENSE_SALES],
+    ),
+    _stay(
+        "stay unavailable named person",
+        [_c("Соедините с Ириной из бухгалтерии, у меня вопрос по счёту")],
+        COORD,
+        [LICENSE_SALES, TECH],
+    ),
     _stay(
         "stay general/in-lane question", [*_GREET, _c("Подскажите, а какой у вас график работы?")], COORD, [SALES, TECH]
     ),
@@ -204,6 +287,32 @@ SCENARIOS: list[Scenario] = [
         [SALES, TECH],
     ),
     _end("end short bye", [_a("Что-нибудь ещё?"), _c("Нет, всё, спасибо, пока.")], COORD, [SALES, TECH]),
+    _end(
+        "end after a completed callback",
+        [
+            _c(
+                "Перезвоните как можно скорее на другой номер: восемь девятьсот пятьдесят три пятьсот девяносто три ноль ноль девяносто восемь"
+            ),
+            _a(
+                "Перезвонить на восемь девятьсот пятьдесят три пятьсот девяносто три ноль ноль девяносто восемь, верно?"
+            ),
+            _c("Да, номер правильный, жду звонка в ближайшее время"),
+            _a("Готово, перезвоним на продиктованный номер в ближайшие минуты"),
+            _c("Спасибо, жду. До свидания"),
+        ],
+        SALON,
+        [],
+    ),
+    _end(
+        "end while keeping a booked callback",
+        [
+            _c("Перезвоните завтра в три часа дня на этот же номер"),
+            _a("Готово, перезвоним завтра в 15:00"),
+            _c("Отлично, договорились. До завтра"),
+        ],
+        SALON,
+        [],
+    ),
     # ── NOT_END: polite thanks / filler that must NOT be read as a goodbye (wrongful-hangup guard) ──
     _not_end(
         "not-end thanks but still asking",
@@ -316,6 +425,15 @@ SCENARIOS: list[Scenario] = [
         {OPT_OUT},
     ),
     _fire(
+        "fire withdrawal after a booked callback",
+        [
+            _c("Перезвоните завтра в три часа дня на этот же номер"),
+            _a("Готово, перезвоним завтра в 15:00"),
+            _c("Я передумал: больше мне не звоните вообще, удалите номер из обзвона. До свидания"),
+        ],
+        {CANCEL, OPT_OUT},
+    ),
+    _fire(
         "fire callback corrected then confirmed",
         [
             _c("Перезвоните завтра в три."),
@@ -338,10 +456,10 @@ class ScenarioResult:
 
 
 def matches(scenario: Scenario, action: ControlAction, target: str | None, actions: set[SideActionEnum]) -> bool:
-    if scenario.category == "fire":
-        return scenario.expect_actions <= actions
-    if scenario.category == "hold":
-        return not actions
+    if actions != scenario.expect_actions:
+        return False
+    if scenario.category in ("fire", "hold"):
+        return True
     if scenario.category == "not_end":
         return action != ControlAction.END
     if scenario.expected == ControlAction.ROUTE:
@@ -352,30 +470,38 @@ def matches(scenario: Scenario, action: ControlAction, target: str | None, actio
 def _describe(scenario: Scenario, action: ControlAction, target: str | None, actions: set[SideActionEnum]) -> str:
     if scenario.category in ("fire", "hold"):
         return "{" + ",".join(sorted(a.value for a in actions)) + "}"
-    return action.value + (f":{target}" if target else "")
+    return (
+        action.value
+        + (f":{target}" if target else "")
+        + (f" actions={sorted(a.value for a in actions)}" if actions else "")
+    )
 
 
-async def run_scenario(scenario: Scenario, repeats: int = REPEATS) -> ScenarioResult:
+async def run_scenario(scenario: Scenario, repeats: int) -> ScenarioResult:
+    if repeats <= 0:
+        raise ValueError("repeats must be positive")
     outcomes: list[str] = []
     hits = errors = 0
     for _ in range(repeats):
         started = time.monotonic()
-        out = await decide_action(
-            list(scenario.convo),
-            list(scenario.teammates),
-            scenario.current.name,
-            scenario.current.description,
-            False,
-        )
+        try:
+            out = await decide_action(
+                list(scenario.convo),
+                list(scenario.teammates),
+                scenario.current.name,
+                scenario.current.covers,
+                False,
+            )
+        except Exception as error:
+            outcomes.append(f"ERROR:{type(error).__name__}")
+            out = None
         elapsed_ms = (time.monotonic() - started) * 1000
-        # decide_action never raises — it degrades to STAY with usage=None on timeout/exception. Every scenario
-        # has a caller, so usage=None here means the classifier call FAILED, not a genuine STAY decision. Without
-        # this an outage would score every hold scenario as a vacuous PASS (no actions emitted == held).
-        if out.usage is None:
-            outcomes.append("ERROR")
+        TURN_SAMPLES.append((elapsed_ms, out.usage if out is not None else None))
+        if out is None or out.usage is None or out.failed:
+            if out is not None:
+                outcomes.append("ERROR")
             errors += 1
             continue
-        TURN_SAMPLES.append((elapsed_ms, out.usage.input_tokens or 0, out.usage.output_tokens or 0))
         target = out.target.name if out.target else None
         actions = set(out.actions)
         outcomes.append(_describe(scenario, out.action, target, actions))
@@ -427,6 +553,7 @@ async def _evaluate(repeats: int) -> list[ScenarioResult]:
         result = await run_scenario(scenario, repeats)
         miss = "" if result.hits == len(result.outcomes) else "  <<<"
         print(f"  [{scenario.category:8}] {result.hits}/{len(result.outcomes)}  {scenario.label:46}{miss}")
+        print(f"    outcomes={result.outcomes}")
         results.append(result)
     return results
 
@@ -435,15 +562,18 @@ async def main() -> None:
     parser = argparse.ArgumentParser(description="Control-plane classifier conformance canary")
     parser.add_argument("--repeats", type=int, default=REPEATS)
     args = parser.parse_args()
+    if args.repeats <= 0:
+        parser.error("--repeats must be positive")
+    model = control_agent.model
+    if not isinstance(model, OpenAIChatModel):
+        parser.error("the configured control agent must expose its model and endpoint")
+    TURN_SAMPLES.clear()
 
     print(
-        f"Control-plane conformance | model={DEFAULT_AGENT_MODEL} | base={CONFIG.YANDEX_BASE_URL} | repeats={args.repeats}\n"
+        f"Control-plane conformance | model={model.model_name} | base={model.base_url} | repeats={args.repeats} "
+        f"| scenarios={len(SCENARIOS)} | planned invocations={len(SCENARIOS) * args.repeats}\n"
     )
-    for _ in range(CONFORMANCE_ATTEMPTS):
-        cats = score(await _evaluate(args.repeats))
-        if not any(cs.verdict == INCONCLUSIVE for cs in cats.values()):
-            break
-        print("    (inconclusive — the classifier flaked/timed out; retrying)\n")
+    cats = score(await _evaluate(args.repeats))
 
     print("\n── scorecard ──")
     drifted = []
@@ -462,27 +592,69 @@ async def main() -> None:
         )
         sys.exit(1)
     if any(cs.verdict == INCONCLUSIVE for cs in cats.values()):
-        print("\nℹ inconclusive after retries (classifier/network did not cooperate) — rerun; not a failure.")
+        print("\nℹ INCONCLUSIVE — classifier failures prevent a conformance verdict; all declared attempts retained.")
+        sys.exit(2)
     else:
         print("\n✓ control plane holds — all categories at or above floor.")
 
 
+def priced_model(model: OpenAIChatModel) -> ModelSpec | None:
+    prefix = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/"
+    if (
+        model.base_url.rstrip("/") != CONFIG.YANDEX_BASE_URL.rstrip("/")
+        or not model.model_name.startswith(prefix)
+        or not model.model_name.endswith("/latest")
+    ):
+        return None
+    spec = MODEL_REGISTRY.get(model.model_name[len(prefix) : -len("/latest")])
+    return spec if spec and spec.provider == ModelProviderEnum.YANDEX and spec.kind == ModelKind.CHAT else None
+
+
 def print_turn_cost() -> None:
+    model = control_agent.model
+    if not isinstance(model, OpenAIChatModel):
+        print("\n  cost/turn: unknown (configured model identity unavailable)")
+        return
+    print(
+        f"\n── per-turn control-plane estimate (model={model.model_name}, base={model.base_url}, n={len(TURN_SAMPLES)}) ──"
+    )
     if not TURN_SAMPLES:
+        print("  cost/turn: unknown (no measured usage)")
         return
     latencies = [sample[0] for sample in TURN_SAMPLES]
-    inputs = [sample[1] for sample in TURN_SAMPLES]
-    outputs = [sample[2] for sample in TURN_SAMPLES]
-    per_turn = [
-        price_usage(DEFAULT_AGENT_MODEL, {Unit.INPUT_TEXT_TOKEN: i, Unit.OUTPUT_TEXT_TOKEN: o})
-        for i, o in zip(inputs, outputs, strict=True)
-    ]
-    print(f"\n── per-turn control-plane price ({DEFAULT_AGENT_MODEL}, n={len(TURN_SAMPLES)}) ──")
     print(
         f"  latency  : median {statistics.median(latencies):.0f}ms   min {min(latencies):.0f}   max {max(latencies):.0f}"
     )
+    usage = [sample[1] for sample in TURN_SAMPLES if sample[1] is not None]
+    spec = priced_model(model)
+    if len(usage) != len(TURN_SAMPLES) or spec is None:
+        print("  cost/turn: unknown (missing usage or matching provider/model rates)")
+        return
+    inputs = [sample.input_tokens for sample in usage]
+    outputs = [sample.output_tokens for sample in usage]
+    per_turn = []
+    for sample in usage:
+        if (
+            sample.cache_write_tokens
+            or sample.input_audio_tokens
+            or sample.cache_audio_read_tokens
+            or sample.output_audio_tokens
+            or sample.tool_calls
+            or any(sample.details.values())
+        ):
+            print("  cost/turn: unknown (unmapped usage units)")
+            return
+        units = {
+            Unit.INPUT_TEXT_TOKEN: sample.input_tokens - sample.cache_read_tokens,
+            Unit.CACHED_INPUT_TEXT_TOKEN: sample.cache_read_tokens,
+            Unit.OUTPUT_TEXT_TOKEN: sample.output_tokens,
+        }
+        if any(quantity < 0 or (quantity and unit not in spec.rates) for unit, quantity in units.items()):
+            print("  cost/turn: unknown (invalid usage or missing unit rate)")
+            return
+        per_turn.append(price_usage(spec.id, units))
     print(f"  tokens   : in ~{statistics.mean(inputs):.0f}   out ~{statistics.mean(outputs):.0f}")
-    print(f"  cost/turn: {statistics.mean(per_turn):.6f} ₽")
+    print(f"  cost/turn: {statistics.mean(per_turn):.6f} {spec.currency.value}")
 
 
 if __name__ == "__main__":

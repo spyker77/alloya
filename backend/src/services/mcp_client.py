@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -13,6 +13,13 @@ from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 
 from src.enums.mcp import McpTransportEnum
+from src.services.mcp_schema import MCP_MAX_SCHEMA_BYTES as MCP_MAX_SCHEMA_BYTES
+from src.services.mcp_schema import MCP_MAX_SCHEMA_DEPTH as MCP_MAX_SCHEMA_DEPTH
+from src.services.mcp_schema import (
+    LocalToolValidator,
+    McpSchemaError,
+    validate_tool_schema,
+)
 from src.utils.ssrf import SafeResolvingTransport, UnsafeUrlError, assert_safe_url
 
 logger = logging.getLogger(__name__)
@@ -23,8 +30,6 @@ MCP_MAX_TOOLS = 50
 MCP_MAX_DESC_LEN = 1024
 MCP_MAX_NAME_LEN = 48
 MCP_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+$")
-MCP_MAX_SCHEMA_BYTES = 8192
-MCP_MAX_SCHEMA_DEPTH = 8
 MCP_MAX_RESULT_LEN = 8192
 MCP_MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 
@@ -35,6 +40,58 @@ class McpClientError(Exception):
 
 class McpUrlNotAllowedError(McpClientError):
     pass
+
+
+class McpToolExecutionError(McpClientError):
+    pass
+
+
+class BoundedMcpStream(httpx2.AsyncByteStream):
+    def __init__(self, stream: httpx2.AsyncByteStream) -> None:
+        self.stream = stream
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        size = 0
+        async for chunk in self.stream:
+            size += len(chunk)
+            if size > MCP_MAX_RESPONSE_BYTES:
+                raise McpClientError("Ответ MCP-сервера превышает допустимый размер")
+            yield chunk
+
+    async def aclose(self) -> None:
+        await self.stream.aclose()
+
+
+class BoundedMcpResponse(httpx2.Response):
+    async def aiter_bytes(self, chunk_size: int | None = None) -> AsyncIterator[bytes]:
+        size = 0
+        if chunk_size is not None:
+            chunk_size = min(chunk_size, MCP_MAX_RESPONSE_BYTES + 1)
+        try:
+            async for chunk in super().aiter_bytes(chunk_size):
+                size += len(chunk)
+                if size > MCP_MAX_RESPONSE_BYTES:
+                    raise McpClientError("Ответ MCP-сервера превышает допустимый размер")
+                yield chunk
+        finally:
+            await self.aclose()
+
+
+class BoundedMcpTransport(httpx2.AsyncBaseTransport):
+    def __init__(self) -> None:
+        self.transport = SafeResolvingTransport()
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        response = await self.transport.handle_async_request(request)
+        return BoundedMcpResponse(
+            response.status_code,
+            headers=response.headers,
+            stream=BoundedMcpStream(response.stream),
+            extensions=response.extensions,
+        )
+
+    async def aclose(self) -> None:
+        await self.transport.aclose()
 
 
 async def _refuse_oversized_response(response: httpx2.Response) -> None:
@@ -56,7 +113,7 @@ def _no_redirect_http_client(
 ) -> httpx2.AsyncClient:
     kwargs: dict[str, Any] = {
         "follow_redirects": False,
-        "transport": SafeResolvingTransport(),
+        "transport": BoundedMcpTransport(),
         "event_hooks": {"response": [_refuse_oversized_response]},
     }
     if timeout is not None:
@@ -80,30 +137,11 @@ def is_valid_tool_name(name: Any) -> bool:
     return isinstance(name, str) and 0 < len(name) <= MCP_MAX_NAME_LEN and bool(MCP_NAME_RE.match(name))
 
 
-def _sanitize_schema(node: Any, depth: int = 0) -> Any:
-    if depth > MCP_MAX_SCHEMA_DEPTH:
-        return None
-    if isinstance(node, str):
-        return _strip_control_chars(node)[:MCP_MAX_DESC_LEN]
-    if isinstance(node, list):
-        return [cleaned for item in node if (cleaned := _sanitize_schema(item, depth + 1)) is not None]
-    if isinstance(node, dict):
-        return {
-            str(key)[:MCP_MAX_DESC_LEN]: cleaned
-            for key, value in node.items()
-            if (cleaned := _sanitize_schema(value, depth + 1)) is not None
-        }
-    return node
-
-
 def sanitize_tool_schema(schema: Any) -> dict:
-    empty = {"type": "object", "properties": {}}
-    if not isinstance(schema, dict):
-        return empty
-    cleaned = _sanitize_schema(schema)
-    if not isinstance(cleaned, dict) or not cleaned or len(orjson.dumps(cleaned)) > MCP_MAX_SCHEMA_BYTES:
-        return empty
-    return cleaned
+    try:
+        return validate_tool_schema(schema)
+    except McpSchemaError as exc:
+        raise McpClientError(str(exc)) from exc
 
 
 def _field(obj: Any, *names: str) -> Any:
@@ -143,7 +181,7 @@ class McpToolResult:
 
 def _result_to_text(result: Any) -> McpToolResult:
     structured = _field(result, "structured_content", "structuredContent")
-    if structured:
+    if structured is not None:
         text = orjson.dumps(structured).decode()
     else:
         parts = [part for item in (result.content or []) if (part := getattr(item, "text", None))]
@@ -155,7 +193,15 @@ def _result_to_text(result: Any) -> McpToolResult:
 
 MCP_HTTP_CLIENT_LIMIT = 32
 
-_http_clients: dict[tuple, httpx2.AsyncClient] = {}
+
+@dataclass
+class McpHttpClientEntry:
+    client: httpx2.AsyncClient
+    borrowers: int = 0
+    retiring: bool = False
+
+
+_http_clients: dict[tuple, McpHttpClientEntry] = {}
 _http_clients_lock = asyncio.Lock()
 
 
@@ -163,29 +209,55 @@ def _client_key(server_url: str, headers: dict[str, str]) -> tuple:
     return (server_url, tuple(sorted(headers.items())))
 
 
-async def shared_http_client(server_url: str, headers: dict[str, str], timeout: float) -> httpx2.AsyncClient:
+@asynccontextmanager
+async def shared_http_client(
+    server_url: str,
+    headers: dict[str, str],
+    timeout: float,
+) -> AsyncIterator[httpx2.AsyncClient]:
     key = _client_key(server_url, headers)
-    client = _http_clients.get(key)
-    if client is not None and not client.is_closed:
-        return client
-
+    evicted = None
     async with _http_clients_lock:
-        existing = _http_clients.get(key)
-        if existing is not None and not existing.is_closed:
-            return existing
-        if len(_http_clients) >= MCP_HTTP_CLIENT_LIMIT:
-            evicted = _http_clients.pop(next(iter(_http_clients)))
-            if not evicted.is_closed:
-                await evicted.aclose()
-        fresh = _no_redirect_http_client(headers=headers, timeout=httpx2.Timeout(timeout))
-        _http_clients[key] = fresh
-        return fresh
+        entry = _http_clients.get(key)
+        if entry is not None and entry.retiring:
+            raise McpClientError("Подключение к MCP-серверу завершается")
+        if entry is None or entry.client.is_closed:
+            if entry is not None:
+                if entry.borrowers:
+                    raise McpClientError("Подключение к MCP-серверу закрыто")
+                del _http_clients[key]
+            idle_key = None
+            if len(_http_clients) >= MCP_HTTP_CLIENT_LIMIT:
+                idle_key = next((k for k, item in _http_clients.items() if not item.borrowers), None)
+                if idle_key is None:
+                    raise McpClientError("Достигнут предел одновременных подключений к MCP-серверам")
+            entry = McpHttpClientEntry(_no_redirect_http_client(headers=headers, timeout=httpx2.Timeout(timeout)))
+            if idle_key is not None:
+                evicted = _http_clients.pop(idle_key).client
+            _http_clients[key] = entry
+        entry.borrowers += 1
+    try:
+        if evicted is not None:
+            await evicted.aclose()
+        yield entry.client
+    finally:
+        async with _http_clients_lock:
+            entry.borrowers -= 1
+            close = entry.retiring and not entry.borrowers
+            if close:
+                del _http_clients[key]
+        if close:
+            await entry.client.aclose()
 
 
 async def close_mcp_http_clients() -> None:
     async with _http_clients_lock:
-        clients = list(_http_clients.values())
-        _http_clients.clear()
+        clients = []
+        for key, entry in list(_http_clients.items()):
+            entry.retiring = True
+            if not entry.borrowers:
+                clients.append(entry.client)
+                del _http_clients[key]
     for client in clients:
         if not client.is_closed:
             await client.aclose()
@@ -214,13 +286,17 @@ class McpClientService:
                     httpx_client_factory=_no_redirect_http_client,
                 )
             else:
-                transport_cm = streamable_http_client(
-                    server_url,
-                    http_client=await shared_http_client(server_url, headers, timeout),
-                )
+                http_client = await stack.enter_async_context(shared_http_client(server_url, headers, timeout))
+                transport_cm = streamable_http_client(server_url, http_client=http_client)
             client = await stack.enter_async_context(
-                Client(transport_cm, mode=mode, cache=None, input_required_max_rounds=0)
+                Client(
+                    transport_cm,
+                    mode=mode,
+                    cache=None,
+                    input_required_max_rounds=0,
+                )
             )
+            client.session._output_schema_validator = lambda name, schema: LocalToolValidator(schema)
             yield client
 
     async def _run(
@@ -245,7 +321,24 @@ class McpClientService:
         timeout: float,
         mode: str,
     ):
-        return await self._run(server_url, transport, headers, lambda c: c.list_tools(), timeout, mode)
+        return await self._run(server_url, transport, headers, self._list_all_tools, timeout, mode)
+
+    @staticmethod
+    async def _list_all_tools(client: Client):
+        result = await client.list_tools()
+        tools = list(result.tools)
+        cursor = result.next_cursor
+        seen = set()
+        while cursor is not None:
+            if cursor in seen or len(seen) >= MCP_MAX_TOOLS or len(tools) >= MCP_MAX_TOOLS:
+                raise McpClientError(f"Сократите каталог MCP-сервера до {MCP_MAX_TOOLS} инструментов")
+            seen.add(cursor)
+            page = await client.list_tools(cursor=cursor)
+            tools.extend(page.tools)
+            cursor = page.next_cursor
+        if len(tools) > MCP_MAX_TOOLS:
+            raise McpClientError(f"Сократите каталог MCP-сервера до {MCP_MAX_TOOLS} инструментов")
+        return result.model_copy(update={"tools": tools, "next_cursor": None})
 
     async def discover_tools(
         self,
@@ -270,16 +363,24 @@ class McpClientService:
         except Exception as e:
             raise McpClientError(f"failed to list tools: {type(e).__name__}: {e}") from e
 
-        return [
-            {
-                "name": tool.name,
-                "description": _sanitize_description(tool.description or ""),
-                "parameters": sanitize_tool_schema(_field(tool, "input_schema", "inputSchema")),
-                "annotations": _tool_annotations(tool),
-            }
-            for tool in result.tools[:MCP_MAX_TOOLS]
-            if is_valid_tool_name(tool.name)
-        ]
+        tools = []
+        if len(result.tools) > MCP_MAX_TOOLS:
+            raise McpClientError("Сократите каталог MCP-сервера до 50 инструментов")
+        for tool in result.tools:
+            if not is_valid_tool_name(tool.name):
+                continue
+            output_schema = _field(tool, "output_schema", "outputSchema")
+            if output_schema is not None:
+                sanitize_tool_schema(output_schema)
+            tools.append(
+                {
+                    "name": tool.name,
+                    "description": _sanitize_description(tool.description or ""),
+                    "parameters": sanitize_tool_schema(_field(tool, "input_schema", "inputSchema")),
+                    "annotations": _tool_annotations(tool),
+                }
+            )
+        return tools
 
     async def call_tool(
         self,
@@ -288,17 +389,37 @@ class McpClientService:
         headers: dict[str, str],
         name: str,
         arguments: dict,
-    ) -> McpToolResult:
-        def op(client: Client):
-            return client.call_tool(name, arguments, read_timeout_seconds=float(MCP_CALL_TIMEOUT))
+        is_current: Callable[[], bool],
+    ) -> McpToolResult | None:
+        attempted = False
+
+        async def op(client: Client):
+            nonlocal attempted
+            listing = await self._list_all_tools(client)
+            offered = [tool for tool in listing.tools if tool.name == name]
+            if len(offered) != 1:
+                raise McpClientError("Инструмент больше недоступен")
+            LocalToolValidator(_field(offered[0], "input_schema", "inputSchema")).validate_arguments(arguments)
+            output_schema = _field(offered[0], "output_schema", "outputSchema")
+            if output_schema is not None:
+                LocalToolValidator(output_schema)
+            if not is_current():
+                return None
+            try:
+                attempted = True
+                return await client.call_tool(name, arguments, read_timeout_seconds=float(MCP_CALL_TIMEOUT))
+            except Exception as exc:
+                raise McpToolExecutionError(f"tool call outcome unknown: {type(exc).__name__}") from exc
 
         try:
             result = await self._run(server_url, transport, headers, op, MCP_CALL_TIMEOUT, default_mode(transport))
-        except McpClientError:
+            return _result_to_text(result) if result is not None else None
+        except McpToolExecutionError, McpUrlNotAllowedError:
             raise
         except Exception as e:
+            if attempted:
+                raise McpToolExecutionError(f"tool call outcome unknown: {type(e).__name__}") from e
             raise McpClientError(f"tool call failed: {type(e).__name__}: {e}") from e
-        return _result_to_text(result)
 
 
 def get_mcp_client_service() -> McpClientService:

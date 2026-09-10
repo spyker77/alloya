@@ -10,9 +10,12 @@ from src.integrations.base import (
     IntegrationBusinessError,
     IntegrationConfigError,
     IntegrationNotFoundError,
+    IntegrationOutcomeUnknownError,
     IntegrationRateLimitError,
     IntegrationTransientError,
     parse_retry_after,
+    phone_identity_digits,
+    require_write_receipt_id,
 )
 
 logger = logging.getLogger(__name__)
@@ -20,6 +23,8 @@ logger = logging.getLogger(__name__)
 
 YCLIENTS_ACCEPT = "application/vnd.yclients.v2+json"
 DEFAULT_RETRIES = 2
+LOOKUP_PAGE_SIZE = 50
+LOOKUP_MAX_PAGES = 5
 
 
 class YclientsClient:
@@ -31,10 +36,10 @@ class YclientsClient:
         timeout: float = VENDOR_TIMEOUT_SECONDS,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
-        if not user_token and not partner_token:
-            raise IntegrationConfigError("YCLIENTS requires at least a partner_token or user_token")
-        self._user_token = user_token or ""
-        self._partner_token = partner_token or None
+        if not partner_token or not partner_token.strip():
+            raise IntegrationConfigError("YCLIENTS requires a partner_token; user_token alone is unsupported")
+        self._user_token = (user_token or "").strip()
+        self._partner_token = partner_token.strip()
         self._company_id = company_id
         self._timeout = timeout
         self._transport = transport
@@ -42,10 +47,8 @@ class YclientsClient:
     def _headers(self) -> dict[str, str]:
         if self._partner_token and self._user_token:
             auth = f"Bearer {self._partner_token}, User {self._user_token}"
-        elif self._partner_token:
-            auth = f"Bearer {self._partner_token}"
         else:
-            auth = f"Bearer {self._user_token}"
+            auth = f"Bearer {self._partner_token}"
         return {"Accept": YCLIENTS_ACCEPT, "Authorization": auth, "Content-Type": "application/json"}
 
     async def _request(
@@ -81,18 +84,22 @@ class YclientsClient:
         status = response.status_code
         if 200 <= status < 300:
             if status == 204 or not response.content:
-                return None
+                if method == "DELETE" and status == 204:
+                    return None
+                raise IntegrationTransientError("YCLIENTS returned no response envelope")
             try:
                 payload = response.json()
             except ValueError as e:
                 raise IntegrationTransientError(f"YCLIENTS returned non-JSON body: {e}") from e
             if isinstance(payload, dict) and "success" in payload:
-                if not payload.get("success", True):
+                if payload.get("success") is False:
                     meta = payload.get("meta") or {}
                     message = meta.get("message") or "YCLIENTS request rejected"
                     raise IntegrationConfigError(str(message))
+                if payload.get("success") is not True:
+                    raise IntegrationTransientError("YCLIENTS returned an invalid response envelope")
                 return payload.get("data")
-            return payload
+            raise IntegrationTransientError("YCLIENTS returned an invalid response envelope")
 
         body_text = response.text[:500]
         business = _business_error(response)
@@ -172,15 +179,29 @@ class YclientsClient:
         cid = company_id or self._company_id
         if cid is None:
             raise IntegrationConfigError("company_id is required to find a client")
-        digits = phone.lstrip("+").strip()
-        data = await self._request("GET", f"/api/v1/clients/{cid}", {"phone": digits, "count": 50})
-        for client in _ensure_list(data):
-            if not isinstance(client, dict):
-                continue
-            stored = str(client.get("phone") or "").lstrip("+")
-            if stored and digits and stored[-10:] == digits[-10:]:
-                return client
-        return None
+        digits = phone_identity_digits(phone)
+        if not 10 <= len(digits) <= 15:
+            raise IntegrationConfigError("phone must include the full country code and number")
+        clients = await self._list_pages(f"/api/v1/clients/{cid}", {"phone": digits})
+        matches = [client for client in clients if phone_identity_digits(str(client.get("phone") or "")) == digits]
+        if len(matches) > 1:
+            raise IntegrationConfigError("YCLIENTS phone matches multiple clients")
+        return matches[0] if matches else None
+
+    async def _list_pages(self, path: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        previous = None
+        for page in range(1, LOOKUP_MAX_PAGES + 1):
+            data = await self._request("GET", path, {**params, "count": LOOKUP_PAGE_SIZE, "page": page})
+            if not isinstance(data, list) or any(not isinstance(row, dict) for row in data):
+                raise IntegrationTransientError("YCLIENTS returned an invalid paginated collection")
+            if data and data == previous:
+                raise IntegrationConfigError("YCLIENTS lookup pagination did not advance")
+            rows.extend(data)
+            if len(data) < LOOKUP_PAGE_SIZE:
+                return rows
+            previous = data
+        raise IntegrationConfigError("YCLIENTS lookup is incomplete; narrow the search")
 
     async def list_client_records(
         self,
@@ -191,8 +212,8 @@ class YclientsClient:
         cid = company_id or self._company_id
         if cid is None:
             raise IntegrationConfigError("company_id is required to list records")
-        params = {"client_id": client_id, "start_date": start_date, "count": 50}
-        return _ensure_list(await self._request("GET", f"/api/v1/records/{cid}", params))
+        params = {"client_id": client_id, "start_date": start_date}
+        return await self._list_pages(f"/api/v1/records/{cid}", params)
 
     async def reschedule_record(
         self,
@@ -208,7 +229,9 @@ class YclientsClient:
         if comment:
             body["comment"] = comment
         data = await self._request("PUT", f"/api/v1/book_record/{cid}/{record_id}", json=body)
-        return dict(data) if isinstance(data, dict) else {}
+        if not isinstance(data, dict):
+            raise IntegrationOutcomeUnknownError("YCLIENTS reschedule returned no receipt")
+        return data
 
     async def delete_record(self, record_id: int, company_id: int | None = None) -> None:
         cid = company_id or self._company_id
@@ -232,11 +255,11 @@ class YclientsClient:
         if clean_email:
             body["email"] = clean_email
         data = await self._request("POST", f"/api/v1/book_record/{cid}", json=body)
-        if isinstance(data, list) and data:
-            return dict(data[0])
-        if isinstance(data, dict):
-            return data
-        raise IntegrationConfigError("YCLIENTS book_record returned unexpected payload")
+        record = data[0] if isinstance(data, list) and len(data) == 1 else data
+        if not isinstance(record, dict):
+            raise IntegrationOutcomeUnknownError("YCLIENTS booking returned no receipt")
+        require_write_receipt_id(record.get("record_id"), "YCLIENTS booking")
+        return record
 
 
 YCLIENTS_BUSINESS_ERRORS = {
@@ -267,8 +290,6 @@ def _business_error(response: httpx2.Response) -> str | None:
 
 
 def _ensure_list(data: Any) -> list[dict[str, Any]]:
-    if data is None:
-        return []
-    if isinstance(data, list):
-        return [dict(item) for item in data if isinstance(item, dict)]
-    return []
+    if not isinstance(data, list) or any(not isinstance(item, dict) for item in data):
+        raise IntegrationTransientError("YCLIENTS returned an invalid collection")
+    return data

@@ -1,6 +1,7 @@
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 from src.ai.prompt_assembler import KB_DENIAL_PATTERN
@@ -14,7 +15,10 @@ from src.ai.tool_call_parsing import (
     strip_narrated_control_tags,
     strip_spoken_json_blobs,
     strip_tool_result_tags,
+    visible_prefix_len,
 )
+from src.handlers.call_helpers.lines import ROUTE_UNAVAILABLE_LINE
+from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.tool_classification import ToolClassification
 
 logger = logging.getLogger(__name__)
@@ -22,6 +26,19 @@ logger = logging.getLogger(__name__)
 CUT_MARKER = "…"
 SPEECH_TERMINALS = ".!?…»)"
 RESPONSE_STATUS_INCOMPLETE = "incomplete"
+
+
+@dataclass(slots=True)
+class ResponseOrigin:
+    generation: int
+    caller_turn: int
+    tools: ToolClassification
+    retired: bool = False
+    history: MessageInput | None = None
+    history_sequence: int | None = None
+    history_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    completed: bool = False
+    contaminated: bool = False
 
 
 class TurnVerdictEnum(StrEnum):
@@ -95,6 +112,19 @@ def dead_turn_recovery_command() -> dict:
     }
 
 
+ROUTE_RECOVERY_INSTRUCTIONS = (
+    f"Переключения не произошло. Скажи только: «{ROUTE_UNAVAILABLE_LINE}» и жди ответа. "
+    "Не отвечай на предыдущий вопрос, не называй цены, не обещай передать сообщение или перезвонить."
+)
+
+
+def route_recovery_command() -> dict:
+    return {
+        "type": "response.create",
+        "response": {"tool_choice": "none", "instructions": ROUTE_RECOVERY_INSTRUCTIONS},
+    }
+
+
 FRAGMENT_CONTINUATION_INSTRUCTIONS = (
     "Реплика собеседника, возможно, оборвалась на полуслове: пауза затянулась, и её приняли за конец фразы. "
     "Ответь ОДНОЙ короткой репликой-приглашением договорить — подхвати последнее слово и дай понять, что слушаешь "
@@ -107,20 +137,6 @@ def fragment_continuation_command() -> dict:
     return {
         "type": "response.create",
         "response": {"tool_choice": "auto", "instructions": FRAGMENT_CONTINUATION_INSTRUCTIONS},
-    }
-
-
-REPHRASE_INSTRUCTIONS = (
-    "Собеседник не понял или не расслышал твою прошлую реплику, а ты собираешься повторить её теми же словами. "
-    "Скажи то же самое ДРУГИМИ, более простыми словами: сузь вопрос или предложи два-три варианта на выбор. "
-    "Одна-две короткие фразы, без повтора предыдущей формулировки."
-)
-
-
-def rephrase_command() -> dict:
-    return {
-        "type": "response.create",
-        "response": {"tool_choice": "none", "instructions": REPHRASE_INSTRUCTIONS},
     }
 
 
@@ -183,20 +199,6 @@ def tool_grounded_recovery_command(result_text: str, already_heard: str) -> dict
     }
 
 
-FABRICATED_RESULT_RECOVERY_INSTRUCTIONS = (
-    "Ты придумал результат инструмента, НЕ вызвав его — собеседник ответа ещё не получил. "
-    "Вызови нужный инструмент ПО-НАСТОЯЩЕМУ и МОЛЧА, отдельной репликой: без слов, без тегов, без JSON. "
-    "Заговоришь уже после его результата — только реальными данными."
-)
-
-
-def fabricated_result_recovery_command() -> dict:
-    return {
-        "type": "response.create",
-        "response": {"tool_choice": "auto", "instructions": FABRICATED_RESULT_RECOVERY_INSTRUCTIONS},
-    }
-
-
 MIDSTREAM_CONTINUE_INSTRUCTIONS = (
     "Твой ответ оборвался на полуслове — собеседник услышал только начало. Договори ответ до конца "
     "СВОИМИ словами: продолжи ровно с того места, где оборвалось, НЕ повторяя уже сказанное и не "
@@ -241,6 +243,24 @@ def extract_file_citations(output_items: list[dict]) -> list[dict]:
     return citations
 
 
+def extract_response_text(output_items: list[dict]) -> str:
+    transcripts: list[str] = []
+    for item in output_items:
+        for content in item.get("content") or []:
+            if content.get("type") == "output_audio" and "transcript" in content:
+                transcripts.append(content["transcript"])
+            elif content.get("type") == "output_text" and "text" in content:
+                transcripts.append(content["text"])
+    return heal_excision_seam(" ".join(t.strip() for t in transcripts if t and t.strip()))
+
+
+def visible_response_text(text: str, tool_names: frozenset[str]) -> str:
+    if contains_tool_result_tag(text) or contains_spoken_json_object(text):
+        text = text[: visible_prefix_len(text)].rstrip()
+    visible, _ = extract_realtime_tool_leak(text, tool_names)
+    return strip_spoken_json_blobs(strip_narrated_control_tags(strip_tool_result_tags(strip_code_fences(visible))))
+
+
 async def process_response_output(
     output_items: list[dict],
     tools: ToolClassification,
@@ -248,7 +268,6 @@ async def process_response_output(
     response_status: str | None,
     log_id: str = "",
 ) -> ResponseOutput:
-    transcripts: list[str] = []
     had_structured_call = False
     dispatched_real_tool = False
 
@@ -266,16 +285,12 @@ async def process_response_output(
 
         for content in item.get("content") or []:
             ctype = content.get("type")
-            if ctype == "output_audio" and "transcript" in content:
-                transcripts.append(content["transcript"])
-            elif ctype == "output_text" and "text" in content:
-                transcripts.append(content["text"])
-            elif ctype in ("tool_call", "function_call"):
+            if ctype in ("tool_call", "function_call"):
                 had_structured_call = True
                 await dispatch_unless_server_side(content)
 
     citations = extract_file_citations(output_items)
-    full_text = heal_excision_seam(" ".join(t.strip() for t in transcripts if t and t.strip()))
+    full_text = extract_response_text(output_items)
 
     narrated_server_tool = False
     refused_write = False
@@ -302,8 +317,8 @@ async def process_response_output(
     machinery_spoken = contains_tool_result_tag(full_text) or contains_spoken_json_object(full_text)
     fabricated = machinery_spoken and not had_structured_call and not dispatched_real_tool and not narrated_server_tool
     if fabricated:
-        logger.warning(f"{log_id} - fabricated tool result in speech (no tool was called) → re-driving a real call")
-    visible = strip_spoken_json_blobs(strip_narrated_control_tags(strip_tool_result_tags(strip_code_fences(full_text))))
+        logger.warning(f"{log_id} - fabricated tool result in speech (no tool was called)")
+    visible = visible_response_text(full_text, tools.names)
     leaked_names = [n for n in tools.names if n in visible]
     if leaked_names:
         logger.warning(f"{log_id} - tool name leaked into transcript (unrecovered): {sorted(leaked_names)}")

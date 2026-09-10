@@ -84,8 +84,7 @@ export const assistants_form_description = (): string => 'Зона ответс�
 export const assistants_form_descriptionplaceholder = (): string =>
 	'Например: запись на приём, перенос и отмена визитов';
 export const calls_handover_failed_label = (): string => 'Перевод не удался';
-export const calls_handover_failed_note = (): string => 'Никто не ответил — разговор продолжил ассистент';
-export const calls_handover_failed_reason = (): string => 'нет ответа';
+export const calls_handover_failed_note = (): string => 'Звонок не был передан человеку';
 export const calls_handover_label = (): string => 'Перевод';
 export const calls_handover_live = (): string => 'Сейчас говорит человек';
 export const calls_handover_seek = (): string => 'Перемотать к моменту перевода';
@@ -290,12 +289,9 @@ export const billing_banner_cancelled_body = (): string =>
 export const billing_banner_cancelled_heading = (): string => 'Подписка отменена';
 export const billing_banner_cta_adjust_cap = (): string => 'Изменить лимит';
 export const billing_banner_cta_topup = (): string => 'Пополнить';
-export const billing_return_topup_success = (): string => 'Платёж принят. Баланс обновится в течение минуты.';
-export const billing_return_topup_fail = (): string =>
-	'Оплата не завершена. Прежде чем платить снова, проверьте историю платежей — списание может появиться с задержкой.';
-export const billing_return_checkout_success = (): string => 'Оплата принята. Тариф активируется в течение минуты.';
-export const billing_return_checkout_fail = (): string =>
-	'Оплата не завершена. Прежде чем платить снова, проверьте историю платежей — списание может появиться с задержкой.';
+export const billing_return_check_status = (): string =>
+	'Вы вернулись со страницы оплаты. Результат указан в истории операций. Если подтверждение ещё не пришло, проверьте статус — не платите повторно.';
+export const billing_next_retry = (p: { date: string }): string => `Следующая попытка продления: ${p.date}`;
 export const billing_banner_past_due_terminates = (p: { date: string }): string =>
 	`Новые звонки остановлены, номера приостановлены. Оплатите подписку до ${p.date} — иначе она будет завершена, а номера отключены.`;
 export const billing_banner_past_due_body = (): string =>
@@ -360,6 +356,7 @@ export const billing_renewal_by_invoice = (p: { date: string; days: number }): s
 		other: `Счёт на продление придёт на почту накануне ${p.date}. На оплату — ${p.days} календарных дня.`
 	});
 export const calls_calldetails = (): string => 'О звонке';
+export const calls_choose_workspace = (): string => 'Выбрать рабочее пространство';
 export const calls_calling = (): string => 'Вызов...';
 export const calls_details_aiassistant = (): string => 'ИИ-ассистент';
 export const calls_details_assistantconfig = (): string => 'Ассистент';
@@ -765,16 +762,19 @@ export const integrations_displayname = (): string => 'Название';
 export const integrations_displaynamehelp = (): string => 'Видно только в этом кабинете — выберите узнаваемое имя.';
 export const integrations_displaynameplaceholder = (): string => 'Салон — главный филиал';
 export const integrations_iiko_description = (): string =>
-	'Создавайте брони столов и принимайте заказы на доставку в iiko Cloud.';
-export const integrations_iiko_field_api_login = (): string => 'API-логин';
-export const integrations_iiko_field_api_login_help = (): string =>
-	'Запросите его в iikoWeb в разделе «Внешние приложения».';
+	'Находите свободные столы и работайте с карточками гостей в iiko.';
+export const integrations_iiko_field_api_key = (): string => 'API-ключ';
+export const integrations_iiko_field_app_id = (): string => 'ID приложения';
+export const integrations_iiko_field_client_secret = (): string => 'Секрет приложения';
+export const integrations_iiko_field_organization_id = (): string => 'ID организации';
 export const integrations_iiko_name = (): string => 'iiko';
 export const integrations_loaderror = (): string => 'Не удалось загрузить интеграции';
 export const integrations_opensinnewtab = (): string => 'Откроется в новой вкладке';
 export const integrations_retailcrm_description = (): string =>
 	'Создавайте заказы и ищите клиентов в retailCRM прямо во время звонка.';
 export const integrations_retailcrm_field_api_key = (): string => 'API-ключ';
+export const integrations_retailcrm_field_site_code = (): string => 'Код магазина';
+export const integrations_retailcrm_field_performer_id = (): string => 'ID ответственного сотрудника';
 export const integrations_retailcrm_field_api_key_help = (): string =>
 	'Создайте его в retailCRM в разделе «Настройки → Интеграции → Ключи доступа к API».';
 export const integrations_retailcrm_field_subdomain = (): string => 'Поддомен retailCRM';
@@ -976,6 +976,9 @@ export const settings_changeplan_success = (): string => 'Тариф измен�
 export const settings_changeplan_scheduled_success = (p: { date: string }): string => `Тариф сменится ${p.date}`;
 export const settings_changeplan_scheduled_note = (p: { plan: string; price: string; date: string }): string =>
 	`С ${p.date} — тариф «${p.plan}», ${p.price}.`;
+export const settings_changeplan_prepaid = (): string =>
+	'Следующий период уже оплачен. Сменить тариф можно после его начала.';
+export const settings_subscription_ends_on = (p: { date: string }): string => `Подписка закончится ${p.date}.`;
 export const settings_changeplan_scheduled_plan = (): string => 'Запланирован';
 export const settings_changeplan_scheduled_cancel = (): string => 'Оставить текущий тариф';
 export const settings_changeplan_scheduled_cancel_success = (): string => 'Смена тарифа отменена';
@@ -1220,10 +1223,30 @@ export const settings_paymentamount = (): string => 'Сумма';
 export const settings_paymentdate = (): string => 'Дата';
 export const settings_paymenthistory = (): string => 'История операций';
 export const settings_paymenthistorydesc = (): string => 'Ваши недавние платежи и счета.';
+export const settings_payment_recovery_title = (): string => 'Незавершённый платёж';
+export const settings_payment_recovery_help = (): string =>
+	'Проверьте предыдущий платёж в истории операций перед новой оплатой.';
 export const settings_paymentpurpose = (): string => 'Назначение';
 export const settings_paymentpurpose_subscription = (): string => 'Оплата тарифа';
 export const settings_paymentpurpose_topup = (): string => 'Пополнение баланса';
 export const settings_paymentstatus = (): string => 'Статус';
+export const settings_payment_awaiting = (): string => 'Ожидает оплаты';
+export const settings_payment_processing = (): string => 'Статус уточняется';
+export const settings_payment_authentication = (): string => 'Требуется подтверждение в банке';
+export const settings_payment_confirmation = (): string => 'Ожидаем подтверждения';
+export const settings_payment_paid = (): string => 'Оплачен';
+export const settings_payment_declined = (): string => 'Оплата отклонена';
+export const settings_payment_failed = (): string => 'Не завершён';
+export const settings_payment_authentication_help = (): string =>
+	'Завершите подтверждение в открытом окне банка, затем проверьте статус. Не начинайте новую оплату.';
+export const settings_payment_confirmation_help = (): string =>
+	'Результат ещё не подтверждён. Не платите повторно. Если статус долго не меняется, обратитесь в поддержку.';
+export const settings_payment_declined_help = (): string => 'Проверьте ограничения карты в банке перед новой оплатой.';
+export const settings_payment_check = (): string => 'Проверить статус';
+export const settings_payment_checking = (): string => 'Проверяем…';
+export const settings_payment_checked = (): string => 'Статус проверен';
+export const settings_payment_open = (): string => 'Продолжить оплату';
+export const settings_payment_invoice = (): string => 'Открыть счёт';
 export const settings_perminute = (): string => '/мин';
 export const settings_permonth = (): string => '/мес';
 export const settings_plan_remaining = (): string => 'Осталось минут';
@@ -1462,6 +1485,8 @@ export const teams_createsubtitle = (): string => 'Объедините асси
 export const teams_createteam = (): string => 'Собрать команду';
 export const teams_clone = (): string => 'Клонировать';
 export const teams_test = (): string => 'Тестировать';
+export const teams_testsavedentry = (p: { name: string }): string => `Тестовый звонок начнёт ${p.name}.`;
+export const teams_testsavefirst = (): string => 'Сохраните команду, чтобы её протестировать.';
 export const teams_delete = (): string => 'Удалить команду';
 export const teams_deleteconfirm_description = (): string => 'Команда будет удалена. Ассистенты-участники сохранятся.';
 export const teams_deleteconfirm_title = (): string => 'Удалить команду?';
@@ -1472,16 +1497,19 @@ export const teams_empty_title = (): string => 'Пока нет команд';
 export const teams_form_description = (): string => 'Описание';
 export const teams_form_descriptionplaceholder = (): string => 'Чем занимается эта команда';
 export const teams_form_carddesc = (): string => 'Название, описание и состав команды.';
-export const teams_form_entry = (): string => 'Входящий ассистент';
-export const teams_form_entrybadge = (): string => 'Входящий';
-export const teams_form_entryhint = (): string =>
-	'С него начинается разговор. Привяжите входящий номер к этому ассистенту.';
+export const teams_form_entry = (): string => 'Кто начнёт разговор';
+export const teams_form_entrybadge = (): string => 'Начинает разговор';
+export const teams_form_entryhint = (): string => 'Для входящих звонков назначьте этого ассистента нужному номеру.';
 export const teams_form_inotherteam = (): string => 'в другой команде — будет перемещён';
 export const teams_form_members = (): string => 'Участники команды';
-export const teams_form_membershint = (): string => 'Выберите ассистентов, между которыми возможен перевод разговора.';
+export const teams_form_membershint = (): string =>
+	'Выберите ассистентов, которые будут передавать разговор друг другу.';
 export const teams_form_name = (): string => 'Название';
 export const teams_form_nameplaceholder = (): string => 'Например: Отдел продаж';
 export const teams_form_noassistants = (): string => 'Сначала создайте ассистентов, чтобы добавить их в команду.';
+export const teams_form_noknowledge = (): string => 'Без файлов знаний';
+export const teams_form_noknowledgehint = (): string =>
+	'Если нужны ответы по документам, добавьте файлы в настройках этих ассистентов.';
 export const teams_memberscount = (p: { count: number }): string =>
 	plural(p.count, {
 		one: `${p.count} участник`,
@@ -1492,8 +1520,10 @@ export const teams_memberscount = (p: { count: number }): string =>
 export const teams_new_title = (): string => 'Новая команда';
 export const teams_templates_title = (): string => 'Начните с шаблона';
 export const teams_templates_description = (): string =>
-	'Готовая команда для вашей отрасли — ассистенты нанимаются автоматически.';
+	'Команда с готовыми ролями. Добавьте каждому ассистенту инструкции о вашей компании.';
 export const teams_orcreatemanually = (): string => 'Или соберите команду вручную';
+export const teams_profiles_description = (): string => 'Настройте инструкции и знания каждого ассистента.';
+export const teams_profiles_title = (): string => 'Профили ассистентов';
 export const teams_searchplaceholder = (): string => 'Поиск по названию...';
 export const teams_subtitle = (): string => 'Группы ассистентов, которые передают звонок друг другу.';
 export const teams_title = (): string => 'Команды';
@@ -1555,6 +1585,53 @@ export const whisper_presets_transferinstruction = (): string => 'Перевед
 export const whisper_presets_wrapup = (): string => 'Завершить';
 export const whisper_presets_wrapupinstruction = (): string => 'Вежливо завершите разговор и закончите звонок';
 export const whisper_send = (): string => 'Отправить';
+export const whisper_sending = (): string => 'Доставляем подсказку…';
+export const whisper_checking = (): string => 'Проверяем доступность подсказок…';
+export const whisper_delivered = (): string => 'Подсказка доставлена в контекст ассистента';
+export const whisper_unavailable = (): string => 'Ассистент сейчас не может принять подсказку';
+export const whisper_failed = (): string => 'Не удалось подтвердить доставку подсказки';
+export const whisper_timeout = (): string => 'Доставка не подтверждена за отведённое время';
+export const whisper_role_required = (): string => 'Подсказки доступны владельцу и администратору';
+export const whisper_delivery_boundary = (): string =>
+	'Подсказка не озвучивается клиенту. Доставка не гарантирует, что ассистент её выполнит';
+export const calls_snapshot_enabled = (): string => 'Включена';
+export const calls_snapshot_disabled = (): string => 'Отключена';
+export const calls_snapshot_assistant_first = (): string => 'Ассистент начинает разговор';
+export const calls_snapshot_caller_first = (): string => 'Ассистент ждёт клиента';
+export const calls_snapshot_full_instructions = (): string => 'Полные инструкции звонка';
+export const calls_snapshot_mcp = (): string => 'MCP-серверы';
+export const calls_snapshot_access_all = (): string => 'Без ограничения списка подключений';
+export const calls_snapshot_access_none = (): string => 'Доступ отключён';
+export const calls_snapshot_access_selected = (p: { count: number }): string => `Выбрано подключений: ${p.count}`;
+export const calls_snapshot_access_boundary = (): string =>
+	'Настройки сохранены на момент звонка. Список доступа не подтверждает готовность подключений или выполнение действий';
+export const assistants_capabilities_check = (): string => 'Проверить действия';
+export const assistants_capabilities_inventory = (): string => 'Доступные действия';
+export const assistants_capabilities_saved_only = (): string =>
+	'Проверяется сохранённая конфигурация. Несохранённые изменения формы не учитываются';
+export const assistants_capabilities_boundary = (): string =>
+	'Снимок текущего каталога сервера, не гарантия доступности или результата в следующем звонке';
+export const assistants_capabilities_issues = (): string => 'Проблемы подключений';
+export const assistants_capabilities_empty = (): string => 'В текущем каталоге нет действий';
+export const assistants_capabilities_reads = (): string => 'Читает данные';
+export const assistants_capabilities_writes = (): string => 'Изменяет данные';
+export const assistants_capabilities_may_write = (): string => 'Может изменять данные';
+export const assistants_capabilities_unavailable = (): string => 'Подключение недоступно';
+export const assistants_capabilities_unsupported = (): string => 'Неподдерживаемая схема';
+export const assistants_capabilities_ambiguous = (): string => 'Совпадают имена действий';
+export const assistants_capabilities_connection_limit = (): string => 'Достигнут лимит подключений';
+export const assistants_capabilities_catalog_limit = (): string => 'Достигнут лимит каталога';
+export const assistants_capabilities_limits = (): string => 'Технические ограничения';
+export const assistants_capabilities_resource_limits = (p: {
+	tools: number;
+	bytes: number;
+	maxBytes: number;
+	concurrent: number;
+	attempts: number;
+}): string =>
+	`Каталог: до ${p.tools} действий, ${p.bytes} из ${p.maxBytes} байт. В звонке: до ${p.concurrent} одновременных обращений и ${p.attempts} попыток. Это пределы ресурсов, не показатель качества ответов`;
+export const assistants_capabilities_write_limits = (p: { writes: number; unclassified: number }): string =>
+	`Отдельные лимиты на звонок: классифицированные изменения — ${p.writes}, обращения без классификации — ${p.unclassified}. Действия без сведений о записи могут изменять данные`;
 export const settings_partner = (): string => 'Партнёрство';
 export const partner_referrallink = (): string => 'Реферальная ссылка';
 export const partner_referralhint = (): string =>

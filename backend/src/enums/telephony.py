@@ -11,6 +11,12 @@ class TelephonyCarrierEnum(StrEnum):
     EXOLVE = "exolve"
 
 
+class CallbackDestinationEnum(StrEnum):
+    CURRENT_LINE = "current_line"
+    ALTERNATE = "alternate"
+    UNCHANGED = "unchanged"
+
+
 REGION_CARRIERS: dict[CountryCodeEnum, TelephonyCarrierEnum] = {CountryCodeEnum.RU: TelephonyCarrierEnum.EXOLVE}
 
 DEFAULT_TELEPHONY_PROVIDER = TelephonyProviderEnum.LIVEKIT
@@ -125,6 +131,7 @@ class MessageKindEnum(StrEnum):
     HANDOFF = "handoff"
     HANDOVER_FAILED = "handover_failed"
     INTERNAL = "internal"
+    ACTION = "action"
 
 
 class TurnPlacementEnum(StrEnum):

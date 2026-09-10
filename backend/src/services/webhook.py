@@ -29,6 +29,7 @@ from src.models.integration import IntegrationConnection
 from src.models.phone_number import PhoneNumber
 from src.models.webhook import WebhookDelivery, WebhookEndpoint, WebhookEvent
 from src.services.phone_number_state import CUSTOMER_VISIBLE_STATUSES
+from src.services.subscription_period import effective_plan
 from src.utils.phone import counterparty_number
 from src.utils.ssrf import SafeResolvingTransport, UnsafeUrlError, assert_safe_url
 from src.utils.time_utils import utcnow
@@ -167,7 +168,7 @@ def subscription_status_changed_payload(subscription: Subscription) -> dict[str,
         "subscription_id": str(subscription.id),
         "status": subscription.status.value,
         "reason": subscription.status_reason,
-        "plan": subscription.plan.slug,
+        "plan": effective_plan(subscription, utcnow()).slug,
         "currency": subscription.plan.currency.value,
         "current_period_end": (
             subscription.current_period_end.isoformat() if subscription.current_period_end else None
@@ -310,7 +311,7 @@ EVENT_SPECS = (
         natural_key=("subscription_id", "event_type", "occurred_at"),
         dated_fallback=None,
         criteria=(),
-        options=(selectinload(Subscription.plan),),
+        options=(selectinload(Subscription.plan), selectinload(Subscription.previous_plan)),
         payload=subscription_status_changed_payload,
     ),
     EventSpec(

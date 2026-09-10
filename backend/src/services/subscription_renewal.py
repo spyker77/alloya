@@ -148,7 +148,7 @@ def _renewed_from_credit_body(plan_name: str, credit_applied: int, currency: Cur
 
 async def _walk_retry_ladder(db: AsyncSession, subscription: Subscription, reason: str) -> list[PhoneNumber]:
     clear_entitlement_hold(subscription)
-    if not is_paid_through(subscription):
+    if not is_paid_through(subscription, utcnow()):
         transition(subscription, SubscriptionStatusEnum.PAST_DUE, reason)
     if schedule_dunning_retry(subscription):
         logger.warning(
@@ -420,7 +420,7 @@ async def process_subscription_renewal(subscription_id: str) -> dict:
 
             if charge_amount > 0:
                 if subscription.provider_token is None or subscription.payment_provider is None:
-                    if is_paid_through(subscription):
+                    if is_paid_through(subscription, utcnow()):
                         logger.info(f"Card renewal for subscription {sub_id}: no saved token yet, holding within grace")
                         return {"status": "skipped", "reason": "no_token_within_grace"}
 
@@ -557,6 +557,7 @@ async def _charge_card_renewal(ctx: CardChargeContext) -> dict:
                     metadata={
                         "payment_id": str(ctx.payment_id),
                         "error": "unsupported" if result.outcome is ChargeOutcome.UNSUPPORTED else result.error,
+                        "declined": result.outcome is ChargeOutcome.DECLINED,
                     },
                 ),
                 ctx.provider,

@@ -5,7 +5,7 @@ from uuid import uuid4
 from src.enums.assistant import BuiltinToolEnum
 from src.enums.telephony import CallDirectionEnum, MessageKindEnum
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
-from src.handlers.call_helpers.lines import TRANSFER_NO_ANSWER_LINE, TRANSFER_UNAVAILABLE_LINE, spoken_line
+from src.handlers.call_helpers.lines import TRANSFER_FAILED_LINE, TRANSFER_UNAVAILABLE_LINE, spoken_line
 from src.handlers.call_helpers.telephony.livekit_control import TRANSFER_RING_TIMEOUT, LiveKitControlClient
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tools import CallToolsExecutor
@@ -13,7 +13,10 @@ from src.schemas.call import TeammateRef
 
 
 def _dispatcher(config):
-    return ToolDispatcher(ctx=ToolContext(assistant_config=config, assistant_id=uuid4(), session_id="s"), transcript=[])
+    return ToolDispatcher(
+        ctx=ToolContext(caller_direction=None, assistant_config=config, assistant_id=uuid4(), session_id="s"),
+        transcript=[],
+    )
 
 
 async def test_team_gets_no_control_tools(assistant_config_factory):
@@ -94,7 +97,7 @@ async def test_a_transfer_nobody_answers_keeps_the_caller_with_the_assistant():
 
     handler.enter_monitor_mode.assert_not_awaited()
     spoken = [c.args[0] for c in handler._cp_play_reengagement.await_args_list]
-    assert spoken == [TRANSFER_NO_ANSWER_LINE]
+    assert spoken == [TRANSFER_FAILED_LINE]
 
     kinds = [c.args[0].kind for c in handler.update_call_messages.await_args_list]
     assert MessageKindEnum.HANDOVER not in kinds

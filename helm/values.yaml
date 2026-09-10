@@ -126,6 +126,8 @@ config:
   environment: ""
   debug: false
   emailEnabled: true
+  postboxEndpoint: "https://postbox.cloud.yandex.net"
+  postboxRegion: "ru-central1"
   domain: ""
   allowedOrigins: "[]"
   # asyncpg TLS mode for MANAGED Postgres ("require"/"verify-full"). Ignored when
@@ -298,7 +300,8 @@ secrets:
   metricaCounterId: ""
 
   sentryDsn: ""
-  unioneApiKey: ""
+  postboxAccessKey: ""
+  postboxSecretKey: ""
   yclientsPartnerToken: ""
   yclientsApiKey: ""
   yclientsUserToken: ""

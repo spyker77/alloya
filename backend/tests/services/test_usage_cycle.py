@@ -1,11 +1,12 @@
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from src.enums.billing import EntitlementHoldReasonEnum
-from src.models.billing import Subscription
+from src.models.billing import BillingPlan, Subscription
 from src.services.usage_cycle import (
     bundle_seconds_used,
     cycle_end_for,
@@ -219,3 +220,59 @@ def test_rolling_a_february_cycle_keeps_the_month_end_anchor():
     assert roll_usage_cycle(subscription, datetime(2027, 3, 31, 13, tzinfo=UTC)) is True
     assert subscription.usage_anchor_day == 31
     assert subscription.usage_cycle_start.day == 31
+
+
+@pytest.mark.parametrize("used,expected", [(120_000, 0), (174_000, 30_000), (240_000, 96_000)])
+def test_prepaid_tariff_rebases_only_at_its_boundary(used, expected):
+    boundary = datetime(2026, 9, 9, tzinfo=UTC)
+    old = BillingPlan(id=uuid4(), included_minutes=10_000)
+    new = BillingPlan(id=uuid4(), included_minutes=1_000)
+    sub = Subscription(
+        plan=new,
+        plan_id=new.id,
+        previous_plan=old,
+        previous_plan_id=old.id,
+        billing_anchor_day=9,
+        usage_anchor_day=1,
+        current_period_start=boundary,
+        current_period_end=datetime(2026, 10, 9, tzinfo=UTC),
+        usage_cycle_start=datetime(2026, 9, 1, tzinfo=UTC),
+        cycle_bundle_seconds_used=used,
+        cycle_debit_minor=250,
+    )
+
+    assert bundle_seconds_used(sub, boundary - timedelta(microseconds=1)) == used
+    assert bundle_seconds_used(sub, boundary) == expected
+    assert bundle_seconds_used(sub, boundary + timedelta(days=10)) == expected
+    assert bundle_seconds_used(sub, datetime(2026, 10, 1, tzinfo=UTC)) == 0
+    assert sub.cycle_bundle_seconds_used == used
+    assert sub.cycle_debit_minor == debit_minor(sub, boundary) == 250
+    assert sub.previous_plan_id == old.id
+
+
+def test_a_pending_tariff_adjustment_projects_over_an_unpersisted_monthly_roll():
+    boundary = datetime(2026, 9, 9, tzinfo=UTC)
+    old = BillingPlan(id=uuid4(), included_minutes=1_000)
+    new = BillingPlan(id=uuid4(), included_minutes=10_000)
+    sub = Subscription(
+        plan=new,
+        plan_id=new.id,
+        previous_plan=old,
+        previous_plan_id=old.id,
+        billing_anchor_day=9,
+        usage_anchor_day=1,
+        current_period_start=boundary,
+        current_period_end=datetime(2026, 10, 9, tzinfo=UTC),
+        usage_cycle_start=datetime(2026, 8, 1, tzinfo=UTC),
+        cycle_bundle_seconds_used=60_000,
+        cycle_debit_minor=250,
+    )
+
+    assert bundle_seconds_used(sub, boundary - timedelta(microseconds=1)) == 0
+    assert bundle_seconds_used(sub, boundary) == 144_000
+    assert bundle_seconds_used(sub, boundary + timedelta(days=10)) == 144_000
+    assert debit_minor(sub, boundary) == 0
+    assert roll_usage_cycle(sub, boundary) is True
+    assert bundle_seconds_used(sub, boundary) == 144_000
+    assert sub.cycle_bundle_seconds_used == 0
+    assert bundle_seconds_used(sub, datetime(2026, 10, 1, tzinfo=UTC)) == 0

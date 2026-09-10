@@ -5,10 +5,13 @@
 	import {
 		cancelScheduledPlanChange,
 		cancelSubscription,
+		checkPaymentStatus,
 		getBillingOverview,
 		resumeSubscription
 	} from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
+	import { onMount } from 'svelte';
+	import { liveWebSocket } from '$lib/stores/websocket.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Card, CardContent } from '$lib/components/ui/card';
 	import { Dialog } from '$lib/components/ui/dialog';
@@ -26,14 +29,75 @@
 	import PaymentHistoryCard from './billing/PaymentHistoryCard.svelte';
 	import TopupDialog from './billing/TopupDialog.svelte';
 
-	const billing = createResource(() => getBillingOverview({ throwOnError: true }), {
-		immediate: true,
+	const BILLING_REFRESH_MS = 30_000;
+	const billing = createResource((signal) => getBillingOverview({ signal, throwOnError: true }), {
 		onError: () => m.errors_loadingdata()
 	});
+	let refreshTask: Promise<void> | null = null;
+	let disposed = false;
 
 	let showTopupDialog = $state(false);
 	let showCancelDialog = $state(false);
 	let showChangePlanDialog = $state(false);
+	let checkingPaymentId = $state<string | null>(null);
+	let checkedPaymentId = $state<string | null>(null);
+
+	function refreshBilling(): Promise<void> {
+		if (disposed) return Promise.resolve();
+		if (refreshTask) return refreshTask;
+		refreshTask = billing
+			.run({ silent: billing.data !== null })
+			.then((result) => {
+				if (!disposed) billing.setError(result ? '' : m.errors_loadingdata());
+			})
+			.finally(() => {
+				refreshTask = null;
+			});
+		return refreshTask;
+	}
+
+	async function reloadBilling(): Promise<void> {
+		await refreshTask;
+		await refreshBilling();
+	}
+
+	onMount(() => {
+		const refreshVisible = () => {
+			if (document.visibilityState !== 'hidden' && !checkingPaymentId) void refreshBilling();
+		};
+		refreshVisible();
+		const timer = setInterval(refreshVisible, BILLING_REFRESH_MS);
+		const unsubscribe = liveWebSocket.on('reconnected', refreshVisible);
+		window.addEventListener('focus', refreshVisible);
+		window.addEventListener('pageshow', refreshVisible);
+		window.addEventListener('online', refreshVisible);
+		document.addEventListener('visibilitychange', refreshVisible);
+		return () => {
+			disposed = true;
+			clearInterval(timer);
+			unsubscribe();
+			window.removeEventListener('focus', refreshVisible);
+			window.removeEventListener('pageshow', refreshVisible);
+			window.removeEventListener('online', refreshVisible);
+			document.removeEventListener('visibilitychange', refreshVisible);
+			billing.reset();
+		};
+	});
+
+	async function handleCheckPayment(paymentId: string) {
+		if (checkingPaymentId || billing.error) return;
+		checkingPaymentId = paymentId;
+		checkedPaymentId = null;
+		try {
+			await checkPaymentStatus({ path: { payment_id: paymentId }, throwOnError: true });
+			await reloadBilling();
+			if (!disposed && !billing.error) checkedPaymentId = paymentId;
+		} catch (err) {
+			toast.error(getErrorMessage(err, m.errors_generic()));
+		} finally {
+			checkingPaymentId = null;
+		}
+	}
 
 	function handlePlanAction(): void {
 		if (!billing.data) return;
@@ -55,8 +119,16 @@
 	let subscription = $derived(billing.data?.subscription ?? null);
 	let plan = $derived(subscription?.plan ?? null);
 	let currency = $derived(plan?.currency ?? REGION.DEFAULT_CURRENCY);
-	let recentPayments = $derived(billing.data?.recent_payments ?? []);
+	let recentPayments = $derived.by(() => {
+		const recent = billing.data?.recent_payments ?? [];
+		const blocking = billing.data?.blocking_payment;
+		return blocking ? [blocking, ...recent.filter((payment) => payment.id !== blocking.id)] : recent;
+	});
 	let trialSummary = $derived(billing.data?.trial ?? null);
+
+	$effect(() => {
+		if (!billing.data?.can_topup) showTopupDialog = false;
+	});
 
 	let runway = $derived(
 		deriveRunway({
@@ -73,7 +145,7 @@
 			await cancelSubscription({ throwOnError: true });
 			showCancelDialog = false;
 			toast.success(m.settings_cancelsubscription_success());
-			await billing.refresh();
+			await reloadBilling();
 		},
 		{
 			onError: (err) => {
@@ -88,7 +160,7 @@
 		async () => {
 			await resumeSubscription({ throwOnError: true });
 			toast.success(m.settings_resumesubscription_success());
-			await billing.refresh();
+			await reloadBilling();
 		},
 		{
 			onError: (err) => {
@@ -103,7 +175,7 @@
 		async () => {
 			await cancelScheduledPlanChange({ throwOnError: true });
 			toast.success(m.settings_changeplan_scheduled_cancel_success());
-			await billing.refresh();
+			await reloadBilling();
 		},
 		{
 			onError: (err) => {
@@ -120,10 +192,10 @@
 </script>
 
 <div class="space-y-6">
-	{#if billing.error && !billing.data}
+	{#if billing.error}
 		<Card>
 			<CardContent>
-				<LoadError onRetry={() => billing.run()} />
+				<LoadError onRetry={refreshBilling} />
 			</CardContent>
 		</Card>
 	{:else if !billing.data}
@@ -150,6 +222,7 @@
 			autopayEnabled={billing.data?.autopay_enabled ?? false}
 			wireInvoiceTermDays={billing.data.wire_invoice_term_days}
 			canChangePlan={billing.data.can_change_plan}
+			canCancelScheduledChange={billing.data.can_cancel_scheduled_change}
 			canSubscribe={billing.data.can_subscribe}
 			canCancel={billing.data.can_cancel}
 			canResume={billing.data.can_resume}
@@ -166,24 +239,34 @@
 
 		<BalanceCard
 			{subscription}
+			canTopup={billing.data.can_topup}
 			rentalAtRisk={runway?.rentalAtRisk ?? false}
-			onReload={billing.refresh}
+			onReload={reloadBilling}
 			onTopupClick={() => (showTopupDialog = true)}
 		/>
 
-		<LegalEntityProfileCard canSubscribe={billing.data.can_subscribe} onBillingChanged={billing.refresh} />
+		<LegalEntityProfileCard canSubscribe={billing.data.can_subscribe} onBillingChanged={reloadBilling} />
 
-		<PaymentHistoryCard {recentPayments} isLoading={billing.isLoading} />
+		<PaymentHistoryCard
+			{recentPayments}
+			blockingPaymentId={billing.data.blocking_payment?.id}
+			isLoading={billing.isLoading}
+			{checkingPaymentId}
+			{checkedPaymentId}
+			onCheckStatus={handleCheckPayment}
+		/>
 	{/if}
 </div>
 
-{#if billing.data}
-	<TopupDialog
-		bind:open={showTopupDialog}
-		{currency}
-		cardProvider={billing.data.card_provider}
-		onReload={billing.refresh}
-	/>
+{#if billing.data && !billing.error}
+	{#if billing.data.can_topup}
+		<TopupDialog
+			bind:open={showTopupDialog}
+			{currency}
+			cardProvider={billing.data.card_provider}
+			onReload={reloadBilling}
+		/>
+	{/if}
 
 	<ChangePlanDialog
 		bind:open={showChangePlanDialog}
@@ -193,7 +276,7 @@
 		cancelAtPeriodEnd={subscription?.cancel_at_period_end ?? false}
 		canChangePlan={billing.data.can_change_plan}
 		cardProvider={billing.data.card_provider}
-		onChanged={billing.refresh}
+		onChanged={reloadBilling}
 	/>
 
 	<Dialog bind:open={showCancelDialog} title={m.settings_cancelsubscription()}>

@@ -501,8 +501,8 @@
 					disabled={!canEdit || saveAction.isLoading}
 				/>
 
-				<div class="flex items-center justify-between">
-					<div class="flex gap-4">
+				<div class="flex flex-wrap items-center justify-between gap-3">
+					<div class="flex flex-wrap gap-4">
 						{#if canEdit}
 							<Button type="submit" disabled={saveAction.isLoading || deleteAction.isLoading || isActioning}>
 								{#if saveAction.isLoading}

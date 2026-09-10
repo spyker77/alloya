@@ -47,7 +47,8 @@ def all_providers() -> list[ProviderSpec]:
 def find_by_tool_name(tool_name: str) -> ProviderSpec | None:
     for prefix, provider in TOOL_PREFIXES.items():
         if tool_name.startswith(prefix):
-            return PROVIDERS[provider]
+            spec = PROVIDERS[provider]
+            return spec if any(tool.name == tool_name for tool in spec.tools) else None
     return None
 
 

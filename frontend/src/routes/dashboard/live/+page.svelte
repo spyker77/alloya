@@ -10,6 +10,7 @@
 	import { AudioListenStore } from '$lib/stores/audio-listen.svelte';
 	import { toast } from 'svelte-sonner';
 	import WhisperComposer from '$lib/components/calls/whisper-composer.svelte';
+	import ActionOutcomeRow from '$lib/components/calls/action-outcome.svelte';
 	import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '$lib/components/ui/card';
 	import { PageHeader } from '$lib/components/ui/page-header';
 	import { StatusBadge } from '$lib/components/ui/status-badge';
@@ -148,7 +149,7 @@
 		<Alert variant="error">{wsState.error}</Alert>
 	{/if}
 
-	<div class="grid gap-6 @4xl:grid-cols-3">
+	<div class="grid grid-cols-1 gap-6 @4xl:grid-cols-3">
 		<Card class="@4xl:col-span-1">
 			<CardHeader>
 				<CardTitle class="text-lg">{m.live_callslist()}</CardTitle>
@@ -281,11 +282,13 @@
 							{#each messageRows as row (row.key)}
 								{#if row.kind === 'whisper'}
 									<div
-										class="border-muted/50 text-muted-foreground flex items-center justify-center gap-1.5 border-b border-dashed py-1.5 text-xs"
+										class="border-muted/50 text-muted-foreground flex min-w-0 flex-wrap items-center justify-center gap-1.5 border-b border-dashed py-1.5 text-xs wrap-anywhere"
 									>
 										<span class="font-semibold tracking-wide uppercase">{m.whisper_label()}</span>
 										<span>{row.whisperText}</span>
 									</div>
+								{:else if row.kind === 'action'}
+									<ActionOutcomeRow outcome={row.outcome} />
 								{:else if row.kind === 'handover'}
 									<HandoverDivider
 										variant={row.variant}
@@ -297,6 +300,9 @@
 												: m.calls_handover_live()}
 									/>
 								{:else}
+									{#if row.isFirstInGroup && row.assistantName}
+										<p class="text-muted-foreground mt-3 pl-2 text-xs wrap-anywhere">{row.assistantName}</p>
+									{/if}
 									<ChatBubble
 										content={row.content}
 										role={speakerRole(row.speaker)}
@@ -308,10 +314,9 @@
 							{/each}
 						</div>
 					</MessageList>
-
-					{#if selectedCall.status === CallStatus.PROCESSING}
-						<WhisperComposer callId={selectedCallId} />
-					{/if}
+				{/if}
+				{#if selectedCall?.status === CallStatus.PROCESSING}
+					<WhisperComposer callId={selectedCallId} />
 				{/if}
 
 				{#if selectedCall && selectedCall.status !== CallStatus.PROCESSING}

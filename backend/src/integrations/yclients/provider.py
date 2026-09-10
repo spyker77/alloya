@@ -3,7 +3,9 @@ import binascii
 import hashlib
 import hmac
 import logging
+from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import orjson
 
@@ -16,8 +18,11 @@ from src.integrations.base import (
     IntegrationConfigError,
     IntegrationContext,
     IntegrationOutcome,
+    IntegrationOutcomeUnknownError,
     MarketplaceInstall,
     ProviderSpec,
+    positive_vendor_id,
+    require_write_receipt_id,
 )
 from src.integrations.yclients.client import YclientsClient
 from src.integrations.yclients.tools import (
@@ -30,7 +35,7 @@ from src.integrations.yclients.tools import (
     YCLIENTS_TOOL_PREFIX,
     YCLIENTS_TOOLS,
 )
-from src.utils.time_utils import utcnow
+from src.utils.time_utils import parse_local_future_iso, utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -40,12 +45,10 @@ YCLIENTS_MARKETPLACE_LISTING_URL = "https://www.yclients.com/marketplace/"
 
 
 def _coerce_company_id(raw: Any) -> int:
-    if isinstance(raw, int):
-        return raw
-    try:
-        return int(str(raw).strip())
-    except (TypeError, ValueError) as e:
-        raise IntegrationConfigError("company_id must be a positive integer") from e
+    company_id = positive_vendor_id(raw.strip() if isinstance(raw, str) else raw)
+    if company_id is None:
+        raise IntegrationConfigError("company_id must be a positive integer")
+    return company_id
 
 
 def _require_partner_config() -> tuple[str, int, str | None]:
@@ -54,6 +57,8 @@ def _require_partner_config() -> tuple[str, int, str | None]:
         raise IntegrationConfigError("YCLIENTS_PARTNER_TOKEN is not configured")
     if CONFIG.YCLIENTS_APPLICATION_ID is None:
         raise IntegrationConfigError("YCLIENTS_APPLICATION_ID is not configured")
+    if not (CONFIG.YCLIENTS_USER_TOKEN or "").strip():
+        raise IntegrationConfigError("YCLIENTS_USER_TOKEN is required for the installed branch")
     api_key = (CONFIG.YCLIENTS_API_KEY or "").strip() or None
     return partner_token, int(CONFIG.YCLIENTS_APPLICATION_ID), api_key
 
@@ -178,7 +183,7 @@ async def _run_search_services(client: YclientsClient, args: dict[str, Any]) -> 
         duration = s.get("seance_length") or s.get("duration")
         bits = [f"id={sid}", title]
         if price_min:
-            bits.append(f"от {price_min} ₽")
+            bits.append(f"от {price_min} в валюте салона")
         if duration:
             try:
                 minutes = int(duration) // 60
@@ -249,10 +254,8 @@ async def _run_book_appointment(client: YclientsClient, args: dict[str, Any]) ->
         if hint is None:
             raise
         return IntegrationOutcome.declined(hint)
-    record_id = record.get("id") or record.get("record_id") or record.get("hash")
-    if record_id:
-        return IntegrationOutcome.written(f"Запись подтверждена. Номер брони: {record_id}.", str(record_id))
-    return IntegrationOutcome.written("Запись подтверждена.")
+    record_id = require_write_receipt_id(record.get("record_id"), "YCLIENTS booking")
+    return IntegrationOutcome.written(f"Запись подтверждена. Номер брони: {record_id}.", str(record_id))
 
 
 async def _run_find_my_appointment(client: YclientsClient, args: dict[str, Any]) -> IntegrationOutcome:
@@ -282,21 +285,44 @@ def _describe_record(record: dict[str, Any]) -> str:
     return "• " + ", ".join(p for p in parts if p)
 
 
-async def _run_reschedule_appointment(client: YclientsClient, args: dict[str, Any]) -> IntegrationOutcome:
+async def _run_reschedule_appointment(
+    client: YclientsClient,
+    args: dict[str, Any],
+    context: IntegrationContext,
+) -> IntegrationOutcome:
     record_id = args.get("record_id")
     when = (args.get("datetime") or "").strip()
     if record_id is None or not when:
         raise IntegrationConfigError("record_id and datetime are required to reschedule")
 
-    updated = await client.reschedule_record(int(record_id), when)
-    confirmed = updated.get("datetime")
+    timezone_name = context.config.get("timezone")
+    if not isinstance(timezone_name, str) or not timezone_name:
+        raise IntegrationConfigError("YCLIENTS branch timezone is required to reschedule")
+    try:
+        timezone = ZoneInfo(timezone_name)
+    except (ZoneInfoNotFoundError, ValueError) as e:
+        raise IntegrationConfigError("YCLIENTS branch timezone is invalid") from e
+    requested = parse_local_future_iso(when, timezone.key)
+    if requested is None:
+        raise IntegrationConfigError("YCLIENTS reschedule requires a valid future datetime")
+    local = requested.astimezone(timezone)
+    updated = await client.reschedule_record(int(record_id), local.isoformat())
+    confirmed = updated.get("date") or updated.get("datetime")
     if not confirmed:
-        return IntegrationOutcome.written(
-            "Перенос отправлен, но подтверждения по нему пока нет. Скажи собеседнику, что новое время "
-            "нужно уточнить, и предложи соединить с сотрудником. НЕ обещай, что с ним свяжутся сами.",
-            str(record_id),
+        raise IntegrationOutcomeUnknownError("YCLIENTS reschedule returned no confirmed time")
+    try:
+        actual = (
+            datetime.fromtimestamp(confirmed, UTC)
+            if type(confirmed) in (int, float)
+            else datetime.fromisoformat(str(confirmed))
         )
-    moved_to = str(confirmed)[:16].replace("T", " ")
+        if actual.tzinfo is None:
+            actual = actual.replace(tzinfo=timezone)
+        if requested != actual.astimezone(UTC):
+            raise IntegrationOutcomeUnknownError("YCLIENTS reschedule returned a different time")
+    except (ValueError, OverflowError, OSError) as e:
+        raise IntegrationOutcomeUnknownError("YCLIENTS reschedule returned an invalid time") from e
+    moved_to = local.strftime("%Y-%m-%d %H:%M")
     return IntegrationOutcome.written(f"Запись №{record_id} перенесена на {moved_to}.", str(record_id))
 
 
@@ -324,6 +350,8 @@ async def execute_tool(context: IntegrationContext, tool_name: str, arguments: d
     if handler is None:
         raise IntegrationConfigError(f"Unknown YCLIENTS tool: {tool_name}")
     client = _build_client(context)
+    if tool_name == RESCHEDULE_APPOINTMENT.name:
+        return await _run_reschedule_appointment(client, arguments, context)
     return await handler(client, arguments)
 
 

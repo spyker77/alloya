@@ -134,12 +134,21 @@ class Subscription(AbstractBase):
         ForeignKey("billing_plans.id", ondelete="RESTRICT"),
         nullable=True,
     )
+    previous_plan_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("billing_plans.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
 
     workspace: Mapped["Workspace"] = relationship("Workspace", back_populates="subscription", lazy="raise")
     plan: Mapped["BillingPlan"] = relationship(
         "BillingPlan",
         back_populates="subscriptions",
         foreign_keys=[plan_id],
+        lazy="raise",
+    )
+    previous_plan: Mapped["BillingPlan | None"] = relationship(
+        "BillingPlan",
+        foreign_keys=[previous_plan_id],
         lazy="raise",
     )
 

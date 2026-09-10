@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import hmac
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import httpx2
@@ -14,6 +15,7 @@ from src.integrations.base import (
     IntegrationConfigError,
     IntegrationContext,
     IntegrationNotFoundError,
+    IntegrationOutcomeUnknownError,
 )
 from src.integrations.yclients import provider as yclients_provider
 from src.integrations.yclients.client import YclientsClient
@@ -43,6 +45,7 @@ def _signed_install_query(
 
 def _make_context(config: dict | None = None) -> IntegrationContext:
     return IntegrationContext(
+        direction=None,
         workspace_id=uuid4(),
         connection_id=uuid4(),
         provider=IntegrationProviderEnum.YCLIENTS,
@@ -198,7 +201,7 @@ async def test_executor_search_services_returns_lines(monkeypatch, patch_integra
     assert "Маникюр" in output.text
     assert "Стрижка" in output.text
     assert "id=1" in output.text
-    assert "1500 ₽" in output.text
+    assert "1500 в валюте салона" in output.text
 
 
 async def test_executor_search_services_filters_by_query(monkeypatch, patch_integration_client):
@@ -266,7 +269,7 @@ async def test_executor_book_appointment_returns_record_id(monkeypatch, patch_in
         assert request.method == "POST"
         assert request.url.path == "/api/v1/book_record/42"
         seen_body.update(orjson.loads(request.content))
-        return _ok([{"id": 9999}])
+        return _ok([{"id": 1, "record_id": 9999}])
 
     patch_integration_client(YclientsClient, handler)
     output = await yclients_provider.execute_tool(
@@ -323,7 +326,7 @@ async def test_executor_book_appointment_includes_email_when_provided(monkeypatc
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         seen_body.update(orjson.loads(request.content))
-        return _ok([{"id": 1}])
+        return _ok([{"id": 1, "record_id": 2820023}])
 
     patch_integration_client(YclientsClient, handler)
     await yclients_provider.execute_tool(
@@ -418,6 +421,7 @@ async def test_spec_self_registers():
 
 def _make_uninstall_context(config: dict) -> IntegrationContext:
     return IntegrationContext(
+        direction=None,
         workspace_id=uuid4(),
         connection_id=uuid4(),
         provider=IntegrationProviderEnum.YCLIENTS,
@@ -499,7 +503,7 @@ async def test_book_appointment_always_sends_staff_id():
     class FakeClient:
         async def book_record(self, phone, fullname, email, appointments):
             sent.update({"phone": phone, "appointments": appointments})
-            return {"id": 555}
+            return {"id": 1, "record_id": 555}
 
     await _run_book_appointment(
         FakeClient(),
@@ -523,7 +527,7 @@ async def test_book_appointment_keeps_a_requested_master():
     class FakeClient:
         async def book_record(self, phone, fullname, email, appointments):
             sent.update({"appointments": appointments})
-            return {"id": 556}
+            return {"id": 1, "record_id": 556}
 
     await _run_book_appointment(
         FakeClient(),
@@ -586,26 +590,65 @@ async def test_find_my_appointment_does_not_claim_someone_elses_booking(monkeypa
 
 async def test_reschedule_sends_a_put_to_the_documented_transfer_endpoint(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
+    monkeypatch.setattr("src.utils.time_utils.utcnow", lambda: datetime(2026, 1, 1, tzinfo=UTC))
     seen: dict = {}
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         seen["method"] = request.method
         seen["path"] = request.url.path
         seen["body"] = orjson.loads(request.content)
-        return _ok({"id": 9999, "datetime": "2026-05-02T11:00:00"})
+        return _ok({"id": 9999, "date": receipt})
 
     patch_integration_client(YclientsClient, handler)
-    output = await yclients_provider.execute_tool(
-        _make_context(),
-        "yclients_reschedule_appointment",
-        {"record_id": 9999, "datetime": "2026-05-02T11:00:00"},
-    )
+    for timezone, offset in (("Europe/Moscow", "+03:00"), ("Asia/Yekaterinburg", "+05:00")):
+        local = f"2026-05-02T11:00:00{offset}"
+        instant = datetime.fromisoformat(local)
+        utc = instant.astimezone(UTC).isoformat()
+        for requested in ("2026-05-02T11:00:00", local, utc):
+            for receipt in ("2026-05-02 11:00:00", local, utc, int(instant.timestamp()), instant.timestamp()):
+                output = await yclients_provider.execute_tool(
+                    _make_context({"company_id": 42, "timezone": timezone}),
+                    "yclients_reschedule_appointment",
+                    {"record_id": 9999, "datetime": requested},
+                )
+                assert seen["method"] == "PUT"
+                assert seen["path"] == "/api/v1/book_record/42/9999"
+                assert seen["body"] == {"datetime": local}
+                assert output.wrote is True, (timezone, requested, receipt)
+                assert output.external_ref == "9999"
+                assert "2026-05-02 11:00" in output.text
 
-    assert seen["method"] == "PUT"
-    assert seen["path"] == "/api/v1/book_record/42/9999"
-    assert seen["body"] == {"datetime": "2026-05-02T11:00:00"}
-    assert output.wrote is True
-    assert output.external_ref == "9999"
+
+async def test_reschedule_requires_branch_timezone_and_valid_future_time_before_write(
+    monkeypatch,
+    patch_integration_client,
+):
+    _set_yclients_env(monkeypatch)
+    monkeypatch.setattr("src.utils.time_utils.utcnow", lambda: datetime(2026, 1, 1, tzinfo=UTC))
+    seen = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return _ok({"id": 9999, "date": "2026-05-02T11:00:00+03:00"})
+
+    patch_integration_client(YclientsClient, handler)
+    for timezone in (None, "", "0", "Not/AZone", "/Europe/Moscow", 3, {}):
+        for requested in ("2026-05-02T11:00:00", "2026-05-02T11:00:00+03:00"):
+            with pytest.raises(IntegrationConfigError):
+                await yclients_provider.execute_tool(
+                    _make_context({"company_id": 42, "timezone": timezone}),
+                    "yclients_reschedule_appointment",
+                    {"record_id": 9999, "datetime": requested},
+                )
+            assert seen == []
+    for requested in ("not-a-date", "2025-12-31T11:00:00"):
+        with pytest.raises(IntegrationConfigError):
+            await yclients_provider.execute_tool(
+                _make_context(),
+                "yclients_reschedule_appointment",
+                {"record_id": 9999, "datetime": requested},
+            )
+        assert seen == []
 
 
 async def test_cancel_sends_a_delete_and_reports_the_write(monkeypatch, patch_integration_client):
@@ -628,16 +671,21 @@ async def test_cancel_sends_a_delete_and_reports_the_write(monkeypatch, patch_in
 
 async def test_reschedule_does_not_confirm_a_time_the_salon_never_echoed(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
+    monkeypatch.setattr("src.utils.time_utils.utcnow", lambda: datetime(2026, 1, 1, tzinfo=UTC))
+    seen = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
-        return _ok({"id": 9999})
+        seen.append(request)
+        return _ok({"id": 9999, "date": receipt})
 
     patch_integration_client(YclientsClient, handler)
-    output = await yclients_provider.execute_tool(
-        _make_context(),
-        "yclients_reschedule_appointment",
-        {"record_id": 9999, "datetime": "2026-05-02T11:00:00"},
-    )
-
-    assert "перенесена на" not in output.text
-    assert output.wrote is True
+    wrong_epoch = int(datetime.fromisoformat("2026-05-02T12:00:00+03:00").timestamp())
+    for receipt in (None, False, "invalid", "2026-05-02T12:00:00+03:00", "2026-05-02T11:00:00+02:00", wrong_epoch):
+        seen.clear()
+        with pytest.raises(IntegrationOutcomeUnknownError):
+            await yclients_provider.execute_tool(
+                _make_context(),
+                "yclients_reschedule_appointment",
+                {"record_id": 9999, "datetime": "2026-05-02T11:00:00"},
+            )
+        assert len(seen) == 1, receipt

@@ -2,14 +2,15 @@ import asyncio
 import base64
 import contextlib
 import logging
+from collections.abc import Callable
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import orjson
 from fastapi import WebSocket
 from fastapi.websockets import WebSocketDisconnect
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ai.call_analyst import analyze_post_call
@@ -31,6 +32,7 @@ from src.config import CONFIG
 from src.enums.billing import CostCategoryEnum
 from src.enums.campaign import ScheduleTypeEnum
 from src.enums.conversion import ConversionGoalEnum
+from src.enums.live import WhisperDeliveryStatusEnum
 from src.enums.telephony import (
     AudioSourceEnum,
     CallDirectionEnum,
@@ -61,6 +63,7 @@ from src.handlers.call_helpers.pcm_audio import lin2ulaw, resample_pcm16, ulaw2l
 from src.handlers.call_helpers.persistence import persist_call_record
 from src.handlers.call_helpers.provider import connect_realtime_ws
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
+from src.handlers.call_helpers.response_output import ResponseOrigin
 from src.handlers.call_helpers.session import TELEPHONY_AUDIO_FORMAT, TELEPHONY_BYTES_PER_MS, build_opening_line
 from src.handlers.call_helpers.state import (
     CallState,
@@ -104,7 +107,6 @@ from src.schemas.live_events import (
     LiveCallStatusUpdateEvent,
     LiveTranscriptMessage,
     LiveTranscriptUpdateEvent,
-    LiveWhisperSentEvent,
 )
 from src.services.billing import (
     SETTLEMENT_FAILED_KEY,
@@ -116,7 +118,7 @@ from src.services.billing import (
 from src.services.call_session import HEARTBEAT_INTERVAL_SECONDS, HEARTBEAT_RETRY_SECONDS, CallSessionService
 from src.services.conversion import emit_attributed_conversion
 from src.services.cost_tracking import CostService
-from src.services.live import LiveConnectionManager, publish_workspace_event
+from src.services.live import LiveConnectionManager, publish_whisper_availability, publish_workspace_event
 from src.services.telephony_cost import TransferLeg
 from src.services.webhook import kick_webhook_dispatch
 from src.taskiq.tasks.email import send_transcript_email_task
@@ -177,6 +179,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.system_message = call_system_message(assistant_config, call)
 
         self.state = CallState()
+        self._transcript_write_lock = asyncio.Lock()
         self.hangup_state = HangupState()
         self.tasks = TaskState()
         self.tokens = TokenUsage()
@@ -192,7 +195,12 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.turn = TurnEngine(self.clock.now)
 
         self.tools_executor = CallToolsExecutor(self)
-        self.tool_runner = ToolCallRunner(self.handle_tool_call, f"Call {self.call_id}", self._cp_tool_generation)
+        self.tool_runner = ToolCallRunner(
+            self.handle_tool_call,
+            f"Call {self.call_id}",
+            self._cp_tool_generation,
+            self._cp_capture_tool_authority,
+        )
         self.lifecycle_manager = CallLifecycleManager(self)
         self.dtmf_handler = CallDTMFHandler(self)
         self._cp_init_caller_turns()
@@ -249,6 +257,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             self.provider_ws = await connect_realtime_ws(ws_url, ws_headers)
             provider_pump = asyncio.create_task(self.receive_from_provider())
             await self.initialize_session(self.provider_ws)
+            await self._cp_provider_availability_changed()
 
             async with self._call_resources():
                 await asyncio.gather(self.receive_from_caller(), provider_pump)
@@ -275,31 +284,64 @@ class CallWebSocketHandler(ControlPlaneMixin):
         return None
 
     async def update_call_messages(self, message: MessageInput) -> bool:
-        if self.state.messages:
+        return await self._update_call_messages(message, None)
+
+    async def _update_call_messages(self, message: MessageInput, origin: ResponseOrigin | None) -> bool:
+        async with self._transcript_write_lock:
+            persisted = await self._persist_call_message(message, origin)
+        if persisted is None:
+            return False
+        row, updated_at, replaces_open_turn = persisted
+        await self._publish_live_transcript(row, message.content, updated_at, replaces_open_turn=replaces_open_turn)
+        return True
+
+    async def _persist_call_message(
+        self,
+        message: MessageInput,
+        origin: ResponseOrigin | None,
+    ) -> tuple[Message, datetime | None, bool] | None:
+        open_turn = None
+        if origin is not None and origin.history_sequence is not None:
+            open_turn = self.state.messages[origin.history_sequence]
+            if open_turn.content == message.content:
+                return None
+        elif self.state.messages and message.kind is MessageKindEnum.SPEECH:
             last_msg = self.state.messages[-1]
             if message.turn is TurnPlacementEnum.INFERRED:
                 action = transcript_action(last_msg, message.speaker, message.content)
                 if action is TranscriptAction.DROP:
-                    return False
+                    return None
                 open_turn = last_msg if action is TranscriptAction.REPLACE else None
             else:
                 own_last = self._own_row_since_handover(message.speaker)
                 if own_last is not None and own_last.content == message.content:
-                    return False
+                    return None
                 open_turn = own_last if message.turn is TurnPlacementEnum.OPEN_TURN else None
-            if open_turn is not None:
-                open_turn.content = message.content
-                try:
-                    async with db_context() as db:
-                        await db.execute(
-                            update(Message).where(Message.id == open_turn.id).values(content=message.content),
-                            execution_options={"synchronize_session": False},
+        if open_turn is not None:
+            open_turn.content = message.content
+            if origin is not None:
+                origin.history_sequence = open_turn.sequence
+                origin.history = message
+            committed_at = None
+            try:
+                async with db_context() as db:
+                    result = await db.execute(
+                        update(Message)
+                        .where(Message.id == open_turn.id)
+                        .values(
+                            content=message.content,
+                            updated_at=func.greatest(Message.updated_at + timedelta(microseconds=1), utcnow()),
                         )
-                        await db.commit()
-                except Exception:
-                    logger.exception(f"Call {self.call_id} - transcript row not persisted; the call continues")
-                await self._publish_live_transcript(open_turn, replaces_open_turn=True)
-                return True
+                        .returning(Message.updated_at),
+                        execution_options={"synchronize_session": False},
+                    )
+                    updated_at = result.scalar_one()
+                    await db.commit()
+                    committed_at = updated_at
+                    open_turn.updated_at = updated_at
+            except Exception:
+                logger.exception(f"Call {self.call_id} - transcript row not persisted; the call continues")
+            return open_turn, committed_at, True
 
         sequence = len(self.state.messages)
         new_message = Message(
@@ -310,21 +352,33 @@ class CallWebSocketHandler(ControlPlaneMixin):
             sequence=sequence,
             audio_offset_ms=message.audio_offset_ms,
             citations=message.citations,
+            action_outcome=message.action_outcome.model_dump(mode="json") if message.action_outcome else None,
+            created_at=utcnow(),
         )
 
         self.state.messages.append(new_message)
+        if origin is not None:
+            origin.history_sequence = sequence
+            origin.history = message
 
+        committed_at = None
         try:
             async with db_context() as db:
                 db.add(new_message)
                 await db.commit()
+                committed_at = new_message.updated_at
         except Exception:
             logger.exception(f"Call {self.call_id} - transcript row not persisted; the call continues")
 
-        await self._publish_live_transcript(new_message, replaces_open_turn=False)
-        return True
+        return new_message, committed_at, False
 
-    async def _publish_live_transcript(self, msg: Message, replaces_open_turn: bool) -> None:
+    async def _publish_live_transcript(
+        self,
+        msg: Message,
+        content: str,
+        updated_at: datetime | None,
+        replaces_open_turn: bool,
+    ) -> None:
         if not self.call.workspace_id:
             return
         await publish_workspace_event(
@@ -334,9 +388,13 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 message=LiveTranscriptMessage(
                     speaker=msg.speaker.value,
                     kind=msg.kind,
-                    message=msg.content,
+                    message=content,
                     audio_offset_ms=msg.audio_offset_ms,
+                    sequence=msg.sequence,
                     replaces_open_turn=replaces_open_turn,
+                    created_at=msg.created_at,
+                    updated_at=updated_at,
+                    action_outcome=msg.action_outcome,
                 ),
             ),
         )
@@ -353,8 +411,8 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.active_assistant_id = target_config.assistant_id
         self.tools_executor.retarget()
 
-        await self._cp_push_active_config()
         await self._record_config_segment(target_config, reason, confidence)
+        await self._cp_push_active_config()
         await self.update_call_messages(MessageBuilder.handoff_message(target_config.name))
 
     def _callback_owner(self) -> tuple[Any, dict | None]:
@@ -470,13 +528,12 @@ class CallWebSocketHandler(ControlPlaneMixin):
     async def _handle_start_event(self, event: TelephonyStreamStarted) -> None:
         if self.state.call_start_time is not None:
             return
-        self.state.call_start_time = utcnow()
         logger.info(f"Telephony stream started for call {self.call_id}: stream_id={event.stream_id}")
-        self.call.status = CallStatusEnum.PROCESSING
-        self.call.started_at = self.state.call_start_time
         async with db_context() as db:
-            await capture_call_billing(db, self.call, self.state.call_start_time)
+            started_at = await capture_call_billing(db, self.call)
             await db.commit()
+        self.state.call_start_time = started_at
+        self.call.status = CallStatusEnum.PROCESSING
         await persist_call_record(self.call)
         await self._cp_negotiate_caller_voice_source(event.voice_events, event.echo_free_input)
         await kick_webhook_dispatch()
@@ -536,31 +593,47 @@ class CallWebSocketHandler(ControlPlaneMixin):
             pass
 
     async def register_whisper_listener(self) -> None:
-        if not self.live_manager:
+        if not self.live_manager or not self.call.workspace_id:
             logger.warning(f"Call {self.call_id} - no live manager, supervisor whisper is unavailable")
             return
-        await self.live_manager.add_whisper_listener(self.call.id, self.deliver_whisper)
+        await self.live_manager.add_whisper_listener(
+            self.call.id,
+            self.deliver_whisper,
+            self.whisper_available,
+            self.call.workspace_id,
+        )
+        if self.call.workspace_id:
+            await publish_whisper_availability(self.call.workspace_id, self.call.id, self.whisper_available())
 
     async def unregister_whisper_listener(self) -> None:
         if not self.live_manager:
             return
         await self.live_manager.remove_whisper_listener(self.call.id, self.deliver_whisper)
+        if self.call.workspace_id:
+            await publish_whisper_availability(self.call.workspace_id, self.call.id, False)
 
-    async def deliver_whisper(self, text: str) -> None:
-        if self.state.finalized:
-            return
+    def whisper_available(self) -> bool:
+        return (
+            not self.state.finalized
+            and not self.state.monitoring
+            and self.provider_ws is not None
+            and self.provider_ws.state.name == "OPEN"
+        )
+
+    async def _cp_provider_availability_changed(self) -> None:
+        if self.call.workspace_id:
+            await publish_whisper_availability(self.call.workspace_id, self.call.id, self.whisper_available())
+
+    async def deliver_whisper(self, text: str) -> WhisperDeliveryStatusEnum:
+        if not self.whisper_available():
+            return WhisperDeliveryStatusEnum.UNAVAILABLE
 
         logger.info(f"Call {self.call_id} - Whisper received ({len(text)} chars)")
 
+        if not await self._cp_inject_context(self.provider_ws, f"{WHISPER_PREFIX} {text}"):
+            return WhisperDeliveryStatusEnum.FAILED
         await self.update_call_messages(MessageBuilder.whisper_message(text))
-
-        await self._cp_inject_context(self.provider_ws, f"{WHISPER_PREFIX} {text}")
-
-        if self.call.workspace_id:
-            await publish_workspace_event(
-                self.call.workspace_id,
-                LiveWhisperSentEvent(call_id=str(self.call.id), text=text),
-            )
+        return WhisperDeliveryStatusEnum.DELIVERED
 
     async def _cp_leg_speech_started(self) -> None:
         await self.handle_speech_started_event()
@@ -596,10 +669,19 @@ class CallWebSocketHandler(ControlPlaneMixin):
     async def _cp_dispatch_provider_event(self, raw_message: str) -> None:
         response = orjson.loads(raw_message)
         kind = response.get("type", "")
+        if self.realtime.meters_audio_seconds and kind in ("response.audio.delta", "response.output_audio.delta"):
+            self.tokens.add_output_audio(len(base64.b64decode(response.get("delta", ""))), 24000)
+        if not self._cp_response_event_is_current(response):
+            return
         if kind == "response.created":
-            self._cp_note_response_started()
+            self._cp_note_response_started(response.get("response", {}).get("id"))
             await self._cp_caller_turns_reply_started()
-        self.turn.mark_provider_event(kind)
+        if kind in ("response.audio.delta", "response.output_audio.delta") and (
+            self.state.finalized or self._cp_ending or self.turn.is_audio_dropped(response.get("item_id"))
+        ):
+            return
+        if kind != "response.done":
+            self.turn.mark_provider_event(kind)
         if self.realtime.speaks_pcm:
             response = await self._normalize_yandex_event(response)
         await self.openai_dispatcher.dispatch_openai_event(response)
@@ -615,7 +697,6 @@ class CallWebSocketHandler(ControlPlaneMixin):
             if audio_b64:
                 try:
                     pcm_data = base64.b64decode(audio_b64)
-                    self.tokens.add_output_audio(len(pcm_data), 24000)
                     pcm8k = resample_pcm16(pcm_data, 24000, 8000)
                     mulaw = lin2ulaw(pcm8k)
                     return {
@@ -718,9 +799,6 @@ class CallWebSocketHandler(ControlPlaneMixin):
     def _cp_tools(self):
         return self.tools_executor.tools
 
-    def _cp_spawn_tool_call(self, call: dict, generation: int):
-        return self.tool_runner.spawn(call, generation)
-
     async def _cp_commit_injected_line(self, text: str) -> None:
         offset = self.recorder.get_offset_ms() if self.recorder else None
         await self.update_call_messages(MessageBuilder.assistant_message(text, audio_offset_ms=offset))
@@ -730,9 +808,21 @@ class CallWebSocketHandler(ControlPlaneMixin):
         audio_offset = self.state.response_start_offset_ms
         if audio_offset is None and self.recorder:
             audio_offset = self.recorder.get_offset_ms()
-        await self.update_call_messages(
-            MessageBuilder.assistant_message(text, audio_offset_ms=audio_offset, citations=citations)
+        origin = (self._cp_response_origins or {}).get(self._cp_active_response_id)
+        await self._cp_record_response_history(
+            MessageBuilder.assistant_message(
+                text,
+                audio_offset_ms=audio_offset,
+                citations=citations,
+            ),
+            origin,
         )
+
+    async def _cp_commit_response_history(self, message: MessageInput, origin: ResponseOrigin | None) -> None:
+        if origin is None:
+            await self.update_call_messages(message)
+        else:
+            await self._update_call_messages(message, origin)
 
     async def _cp_record_response_usage(self, response: dict) -> None:
         await self.update_token_usage(response.get("response", {}).get("usage", {}))
@@ -754,8 +844,8 @@ class CallWebSocketHandler(ControlPlaneMixin):
             except Exception as e:
                 logger.info(f"Failed to broadcast running cost for call {self.call_id}: {e}")
 
-    async def handle_tool_call(self, item: dict[str, Any]) -> None:
-        await self.tools_executor.handle_tool_call(item)
+    async def handle_tool_call(self, item: dict[str, Any], is_current: Callable[[], bool]) -> None:
+        await self.tools_executor.handle_tool_call(item, is_current)
 
     @property
     def _cp_vector_store_id(self) -> str | None:
@@ -895,12 +985,12 @@ class CallWebSocketHandler(ControlPlaneMixin):
         dispatcher = self.tools_executor.dispatcher
         return dispatcher.read_tool_defs if dispatcher else []
 
-    async def _cp_dispatch_off_band_tool(self, tool_name: str, arguments: dict):
-        dispatcher = self.tools_executor._ensure_dispatcher()
-        outcome = await dispatcher.execute_integration_tool(tool_name, arguments)
-        if outcome is None:
-            outcome = await dispatcher.execute_mcp_tool(tool_name, arguments)
-        return outcome
+    @property
+    def _cp_tool_dispatcher(self):
+        return self.tools_executor._ensure_dispatcher()
+
+    async def _cp_record_tool_message(self, message: MessageInput) -> None:
+        await self.update_call_messages(message)
 
     async def _cp_prewarm_tools(self, target_config: AssistantConfig) -> None:
         await self.tools_executor.prewarm(target_config)
@@ -1042,38 +1132,46 @@ class CallWebSocketHandler(ControlPlaneMixin):
     async def handle_speech_started_event(self) -> None:
         self.state.speech.started_count += 1
         self.state.speech.last_speech_start_offset_ms = self.recorder.get_offset_ms() if self.recorder else None
-        self._cp_on_caller_speech()
+        origin = self._cp_on_caller_speech()
         cut = next((i for i in self.turn.on_speech_started() if isinstance(i, TruncateResponse)), None)
         if cut is None:
             await self._clear_carrier_queue()
-            return
-        if cut.audio_end_ms == 0 and not self.turn.audio_forwarded:
+        elif cut.audio_end_ms == 0 and not self.turn.audio_forwarded:
             await self._send_zero_truncate(cut.item_id)
             await self._clear_carrier_queue()
-            return
-        await self._truncate_and_clear(cut.item_id)
+        else:
+            await self._truncate_and_clear(cut.item_id)
+        await self._cp_amend_interrupted_history(origin)
 
     async def _send_zero_truncate(self, item: str) -> None:
         await send_truncate(self.provider_ws, TruncateResponse(item, 0), self._cp_label)
 
-    async def _deliver_released_audio(self, released: list[Intent]) -> None:
+    async def _deliver_released_audio(self, released: list[Intent]) -> tuple[bool, int | None]:
         if self.state.finalized or self._cp_ending:
-            return
+            return False, None
+        turn = self.turn
+        origin = (self._cp_response_origins or {}).get(self._cp_active_response_id)
         self.state.response_start_timestamp = self.state.latest_media_timestamp
-        self.state.response_start_offset_ms = self.recorder.get_offset_ms() if self.recorder else None
+        offset = self.recorder.get_offset_ms() if self.recorder else None
+        self.state.response_start_offset_ms = offset
+        forwarded = False
         for intent in released:
-            if isinstance(intent, ForwardAudio) and not await self._emit_audio_frame(intent.delta):
-                return
-        self.clock.mark_activity()
-        self._cp_hold_through_playback()
+            if self.turn is not turn or (origin is not None and not self._cp_response_origin_is_current(origin)):
+                break
+            if isinstance(intent, ForwardAudio):
+                if not await self._emit_audio_frame(intent.delta):
+                    break
+                forwarded = True
+        if forwarded and self.turn is turn and (origin is None or self._cp_response_origin_is_current(origin)):
+            self.clock.mark_activity()
+            self._cp_hold_through_playback()
+        return forwarded, offset
 
     async def _truncate_and_clear(self, item: str) -> None:
-        self.turn.heard_ms = 0
-
-        if self.provider_ws and self.state.response_start_timestamp is not None:
-            elapsed_time = self.state.latest_media_timestamp - self.state.response_start_timestamp
-            self.turn.heard_ms = max(0, elapsed_time)
-            await send_truncate(self.provider_ws, TruncateResponse(item, elapsed_time), self._cp_label)
+        started = self.state.response_start_timestamp
+        self.turn.heard_ms = max(0, self.state.latest_media_timestamp - started) if started is not None else 0
+        if self.provider_ws:
+            await send_truncate(self.provider_ws, TruncateResponse(item, self.turn.heard_ms), self._cp_label)
 
         await self._clear_carrier_queue()
         self.state.response_start_timestamp = None
@@ -1174,6 +1272,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             return
 
         await self.tool_runner.drain()
+        await self._cp_drain_costs()
         if self.state.finalized:
             return
 

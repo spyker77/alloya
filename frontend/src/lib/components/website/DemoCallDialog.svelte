@@ -9,6 +9,7 @@
 	export interface DemoTranscriptMessage {
 		speaker: SpeakerType;
 		content: string;
+		sequence?: number | null;
 	}
 
 	export interface DemoCallState {

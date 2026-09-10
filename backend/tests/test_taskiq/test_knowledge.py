@@ -2,7 +2,7 @@ import ast
 import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
@@ -350,6 +350,10 @@ async def test_attach_documents_to_assistant_task_links_each_doc(
         status=KnowledgeDocumentStatusEnum.READY,
         vector_store_file_id="file-fake-2",
     )
+    await db_session.execute(
+        assistant_knowledge_documents.insert(),
+        [{"assistant_id": assistant.id, "knowledge_document_id": doc.id} for doc in [doc1, doc2]],
+    )
     await db_session.commit()
 
     @asynccontextmanager
@@ -359,7 +363,7 @@ async def test_attach_documents_to_assistant_task_links_each_doc(
     with patch("src.taskiq.tasks.knowledge.db_context", side_effect=_scope):
         result = await attach_documents_to_assistant_task(str(assistant.id), [str(doc1.id), str(doc2.id)])
 
-    assert result == {"status": "success", "attached": 2, "failed": 0}
+    assert result == {"status": "success", "attached": 2, "failed": 0, "skipped": 0}
     await db_session.refresh(assistant)
     assert assistant.vector_store_id is not None
 
@@ -391,6 +395,10 @@ async def test_attach_documents_to_assistant_task_counts_failures_and_continues(
         status=KnowledgeDocumentStatusEnum.READY,
         vector_store_file_id="file-fake-bad",
     )
+    await db_session.execute(
+        assistant_knowledge_documents.insert(),
+        [{"assistant_id": assistant.id, "knowledge_document_id": doc.id} for doc in [doc_good, doc_bad]],
+    )
     await db_session.commit()
 
     real_link = KnowledgeService.link_document_to_assistant
@@ -398,7 +406,7 @@ async def test_attach_documents_to_assistant_task_counts_failures_and_continues(
     async def _selective_fail(self, assistant_arg, doc_arg):
         if doc_arg.id == doc_bad.id:
             raise RuntimeError("attach failed for bad doc")
-        await real_link(self, assistant_arg, doc_arg)
+        return await real_link(self, assistant_arg, doc_arg)
 
     monkeypatch.setattr(KnowledgeService, "link_document_to_assistant", _selective_fail)
 
@@ -409,7 +417,45 @@ async def test_attach_documents_to_assistant_task_counts_failures_and_continues(
     with patch("src.taskiq.tasks.knowledge.db_context", side_effect=_scope):
         result = await attach_documents_to_assistant_task(str(assistant.id), [str(doc_good.id), str(doc_bad.id)])
 
-    assert result == {"status": "success", "attached": 1, "failed": 1}
+    assert result == {"status": "error", "attached": 1, "failed": 1, "skipped": 0}
+
+
+async def test_attach_task_skips_stale_foreign_unready_and_duplicate_hints(
+    db_session,
+    create_assistant,
+    create_knowledge_document,
+    create_test_user,
+    monkeypatch,
+):
+    assistant = await create_assistant()
+    stale = await create_knowledge_document(vector_store_file_id="fve-stale")
+    other = await create_test_user()
+    foreign = await create_knowledge_document(owner=other, vector_store_file_id="fve-foreign")
+    unready = await create_knowledge_document(
+        status=KnowledgeDocumentStatusEnum.PROCESSING,
+        vector_store_file_id="fve-processing",
+    )
+    await db_session.execute(
+        assistant_knowledge_documents.insert().values(assistant_id=assistant.id, knowledge_document_id=unready.id)
+    )
+    await db_session.commit()
+    backend = get_knowledge_backend()
+    attach, create_store = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(backend, "attach", attach)
+    monkeypatch.setattr(backend, "create_store", create_store)
+    monkeypatch.setattr("src.services.knowledge.get_knowledge_backend", lambda: backend)
+
+    @asynccontextmanager
+    async def scope():
+        yield db_session
+
+    with patch.object(knowledge_task_module, "db_context", scope):
+        result = await attach_documents_to_assistant_task(
+            str(assistant.id), [str(doc.id) for doc in [stale, stale, foreign, unready]] + [str(uuid4())]
+        )
+    assert result == {"status": "success", "attached": 0, "failed": 0, "skipped": 4}
+    attach.assert_not_awaited()
+    create_store.assert_not_awaited()
 
 
 def vendor_calls_inside_a_session(source: str) -> list[str]:

@@ -203,7 +203,7 @@ async def test_initialize_session_folds_opening_line_into_first_push_only():
         recording_consent_message="Звонок записывается.",
         first_message="Здравствуйте!",
     )
-    ws = AsyncMock()
+    ws = handler.provider_ws
 
     await handler._cp_open_session(ws)
 
@@ -223,7 +223,7 @@ async def test_initialize_session_folds_opening_line_into_first_push_only():
 
 async def test_initialize_session_user_speaks_first_no_greeting_no_trigger():
     handler = _real_handler(first_message_mode=FirstMessageModeEnum.USER_SPEAKS_FIRST)
-    ws = AsyncMock()
+    ws = handler.provider_ws
 
     await handler._cp_open_session(ws)
 

@@ -25,6 +25,16 @@ class IntegrationStatusEnum(StrEnum):
     ERROR = "error"
 
 
+class IntegrationOutcomeStatusEnum(StrEnum):
+    READ = "read"
+    CONFIRMED = "confirmed"
+    ACCEPTED = "accepted"
+    DECLINED = "declined"
+    UNKNOWN = "unknown"
+    BLOCKED = "blocked"
+    READBACK_REQUIRED = "readback_required"
+
+
 class IntegrationAuthFieldKindEnum(StrEnum):
     TEXT = "text"
     SECRET = "secret"

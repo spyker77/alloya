@@ -1,10 +1,13 @@
+from contextlib import nullcontext
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
+from pydantic_ai.models.test import TestModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from tests._kb import require_attached_kb
 from tests.e2e.fake_vendor import VENDOR_HOST
 
+from src.ai.agents.kb_qualifier_agent import kb_qualifier_agent
 from src.enums.assistant import FirstMessageModeEnum, YandexVoiceEnum
 from src.enums.billing import SubscriptionStatusEnum
 from src.enums.common import CountryCodeEnum, CurrencyEnum, WorkspaceRoleEnum
@@ -23,6 +26,7 @@ from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
 from src.security.password import get_password_hash
 from src.services.knowledge import KnowledgeService
+from src.services.knowledge_backends import FakeKnowledgeBackend
 from src.utils.time_utils import utcnow
 
 COORDINATOR_NAME = "Координатор"
@@ -200,7 +204,7 @@ async def seed_writing_assistant(number: str) -> UUID:
                 auth_type=IntegrationAuthTypeEnum.STATIC_TOKEN,
                 encrypted_credentials=encrypted,
                 encryption_key_version=key_version,
-                config={"subdomain": VENDOR_HOST},
+                config={"subdomain": VENDOR_HOST, "site_code": "e2e"},
                 status=IntegrationStatusEnum.ACTIVE,
             )
         )
@@ -300,9 +304,16 @@ async def _attach_price_list(db: AsyncSession, workspace_id: UUID, assistant: As
         ),
     )
     await db.commit()
-    await service.process_document(doc, payload)
-    await service.link_document_to_assistant(assistant, doc)
+    normalization = (
+        kb_qualifier_agent.override(model=TestModel(call_tools=[], custom_output_args={"links": []}))
+        if isinstance(service.backend, FakeKnowledgeBackend)
+        else nullcontext()
+    )
+    with normalization:
+        await service.process_document(doc, payload)
     doc.status = KnowledgeDocumentStatusEnum.READY
+    await db.commit()
+    await service.link_document_to_assistant(assistant, doc)
     await db.commit()
     await db.refresh(assistant)
     await require_attached_kb(assistant.id, doc.id)

@@ -14,7 +14,7 @@
 	import { SectionEmpty } from '$lib/components/ui/empty-state';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { ArrowLeftRight, ArrowRight, CreditCard, Sparkles } from '@lucide/svelte';
-	import { formatDateShort, formatNumber, formatPriceMinor } from '$lib/utils';
+	import { formatDate, formatDateShort, formatNumber, formatPriceMinor } from '$lib/utils';
 	import { SubscriptionStatus } from '$lib/constants';
 	import { paysByWire, planPriceLabel, recoveryActionLabel } from './helpers';
 	import { pricingTierMessages } from '$lib/i18n/lookups-website';
@@ -26,6 +26,7 @@
 		trialSummary: TrialSummaryResponse | null;
 		runway: Runway | null;
 		canChangePlan: boolean;
+		canCancelScheduledChange: boolean;
 		canSubscribe: boolean;
 		canCancel: boolean;
 		canResume: boolean;
@@ -50,6 +51,7 @@
 		trialSummary,
 		runway,
 		canChangePlan,
+		canCancelScheduledChange,
 		canSubscribe,
 		canCancel,
 		canResume,
@@ -69,6 +71,7 @@
 	}: Props = $props();
 
 	let isOnTrial = $derived(subscription?.status === SubscriptionStatus.TRIALING);
+	let periodPrepaid = $derived(subscription !== null && new Date(subscription.current_period_start) > new Date());
 
 	let needsPayment = $derived(canSubscribe && !canChangePlan && !isOnTrial);
 	let showChangePlanAction = $derived(!isLoading && subscription !== null && (canChangePlan || canSubscribe));
@@ -82,6 +85,14 @@
 			: null
 	);
 	let planRunway = $derived(runway?.kind === 'plan' ? runway : null);
+	let usageRenewsOn = $derived(
+		usageCycleEnd &&
+			subscription?.status !== SubscriptionStatus.CANCELLED &&
+			(!subscription?.cancel_at_period_end ||
+				(subscription.current_period_end && new Date(usageCycleEnd) < new Date(subscription.current_period_end)))
+			? usageCycleEnd
+			: null
+	);
 	let scheduledPlanName = $derived(
 		scheduledChange
 			? (pricingTierMessages(scheduledChange.plan.tier as PricingTierKey)?.name() ?? scheduledChange.plan.name)
@@ -168,7 +179,7 @@
 							&nbsp;· <span class="whitespace-nowrap"
 								>{m.settings_renews_on({ date: formatDateShort(renewsOn, true) })}</span
 							>
-						{:else if !renewsOn && subscription.current_period_end}
+						{:else if !renewsOn && subscription.current_period_end && !scheduledChange}
 							&nbsp;· <span class="whitespace-nowrap"
 								>{m.settings_period_ends_on({ date: formatDateShort(subscription.current_period_end, true) })}</span
 							>
@@ -181,14 +192,24 @@
 								price: planPriceLabel(scheduledChange.plan),
 								date: formatDateShort(scheduledChange.applies_at, true)
 							})}
-							<button
-								type="button"
-								class="text-muted-foreground hover:text-foreground focus-visible:ring-ring ml-1 rounded-sm underline underline-offset-4 focus:outline-none focus-visible:ring-2 disabled:opacity-60"
-								disabled={isCancellingScheduled}
-								onclick={onCancelScheduledClick}
-							>
-								{m.settings_changeplan_scheduled_cancel()}
-							</button>
+							{#if canCancelScheduledChange}
+								<button
+									type="button"
+									class="text-muted-foreground hover:text-foreground focus-visible:ring-ring ml-1 rounded-sm underline underline-offset-4 focus:outline-none focus-visible:ring-2 disabled:opacity-60"
+									disabled={isCancellingScheduled}
+									onclick={onCancelScheduledClick}
+								>
+									{m.settings_changeplan_scheduled_cancel()}
+								</button>
+							{/if}
+						</p>
+					{/if}
+					{#if periodPrepaid && subscription.status === SubscriptionStatus.ACTIVE}
+						<p class="text-muted-foreground mt-0.5 text-xs">{m.settings_changeplan_prepaid()}</p>
+					{/if}
+					{#if scheduledChange && subscription.cancel_at_period_end && subscription.current_period_end}
+						<p class="text-muted-foreground mt-0.5 text-xs">
+							{m.settings_subscription_ends_on({ date: formatDateShort(subscription.current_period_end, true) })}
 						</p>
 					{/if}
 					{#if renewalSplit}
@@ -202,6 +223,11 @@
 							{renewalSplit}
 						</p>
 					{/if}
+					{#if subscription.next_retry_at && !subscription.cancel_at_period_end && subscription.status !== SubscriptionStatus.CANCELLED}
+						<p class="text-warning-700 mt-0.5 text-xs">
+							{m.billing_next_retry({ date: formatDate(subscription.next_retry_at) })}
+						</p>
+					{/if}
 				</div>
 
 				<div class="grid gap-3 {planRunway ? '@xl:grid-cols-3' : '@xl:grid-cols-2'}">
@@ -211,9 +237,9 @@
 							<p class="mt-1 text-lg font-semibold" class:text-error-700={!planRunway.bundleAvailable}>
 								{formatNumber(planRunway.remainingMinutes)}
 							</p>
-							{#if usageCycleEnd}
+							{#if usageRenewsOn}
 								<p class="text-muted-foreground mt-1 text-xs">
-									{m.billing_usage_cycle_ends_on({ date: formatDateShort(usageCycleEnd, true) })}
+									{m.billing_usage_cycle_ends_on({ date: formatDateShort(usageRenewsOn, true) })}
 								</p>
 							{/if}
 						</div>

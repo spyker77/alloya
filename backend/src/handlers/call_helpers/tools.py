@@ -1,13 +1,14 @@
 import logging
+from collections.abc import Callable
 
 import orjson
 
-from src.enums.telephony import SpeakerEnum
-from src.handlers.call_helpers.lines import TRANSFER_NO_ANSWER_LINE, SpokenLineEnum
+from src.handlers.call_helpers.lines import TRANSFER_FAILED_LINE, SpokenLineEnum
 from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.provider import send_tool_response
 from src.handlers.call_helpers.tool_classification import NO_TOOLS, ToolClassification, classify_tools
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
+from src.integrations.base import IntegrationOutcome
 from src.schemas.call import AssistantConfig
 
 logger = logging.getLogger(__name__)
@@ -24,6 +25,7 @@ class CallToolsExecutor:
             assistant_config=self.handler.assistant_config,
             assistant_id=self.handler.active_assistant_id,
             session_id=str(self.handler.call_id),
+            caller_direction=self.handler.call.direction,
             caller_phone=self.handler._cp_caller_number,
             test_mode=False,
         )
@@ -51,8 +53,20 @@ class CallToolsExecutor:
         self.tools = classify_tools(tools)
         return tools
 
-    async def handle_tool_call(self, item: dict) -> None:
+    async def handle_tool_call(self, item: dict, origin_is_current: Callable[[], bool]) -> None:
         try:
+            dispatcher = self._ensure_dispatcher()
+            generation = dispatcher.generation
+            ws = self.handler.provider_ws
+
+            def is_current() -> bool:
+                return (
+                    dispatcher is self.dispatcher
+                    and generation == dispatcher.generation
+                    and ws is self.handler.provider_ws
+                    and origin_is_current()
+                )
+
             name = item.get("name") or (item.get("function") or {}).get("name")
             args_raw = item.get("arguments")
 
@@ -60,50 +74,28 @@ class CallToolsExecutor:
                 try:
                     args = orjson.loads(args_raw) if args_raw else {}
                 except Exception:
-                    args = {}
+                    args = None
             else:
                 args = args_raw or {}
 
-            args_text = orjson.dumps(args).decode() if args else None
-
-            await self.handler.update_call_messages(
-                MessageBuilder.tool_call_message(name or SpeakerEnum.TOOL_CALL, args_text)
-            )
-
             tool_call_id = item.get("call_id") or item.get("id")
-            integration_output = await self._ensure_dispatcher().execute_integration_tool(name or "", args)
-            if integration_output is not None:
-                logger.info(f"Call {self.handler.call_id} - *** INTEGRATION TOOL: {name} ***")
-                if integration_output.readback_missing:
-                    await self.handler._cp_request_readback(name or "", args, integration_output.readback_missing)
-                await self.handler.update_call_messages(
-                    MessageBuilder.tool_result_message(name or "integration", integration_output.text)
-                )
-                await self._send_tool_response(
-                    tool_call_id,
-                    name,
-                    integration_output.text,
-                    integration_output.action_blocked,
-                )
+            outcome = await self.handler._cp_dispatch_off_band_tool(name or "", args, generation, is_current)
+            if outcome is not None:
+                if not is_current():
+                    return
+                if outcome.readback_missing:
+                    await self.handler._cp_request_readback(name or "", args, outcome.readback_missing)
+                await self._send_tool_response(tool_call_id, name, outcome, is_current)
                 return
 
-            mcp_output = await self._ensure_dispatcher().execute_mcp_tool(name or "", args)
-            if mcp_output is not None:
-                logger.info(f"Call {self.handler.call_id} - *** MCP TOOL: {name} ***")
-                if mcp_output.readback_missing:
-                    await self.handler._cp_request_readback(name or "", args, mcp_output.readback_missing)
-                await self.handler.update_call_messages(
-                    MessageBuilder.tool_result_message(name or "mcp", mcp_output.text)
-                )
-                await self._send_tool_response(tool_call_id, name, mcp_output.text, mcp_output.action_blocked)
+            if not is_current():
                 return
-
             logger.warning(f"Call {self.handler.call_id} - unknown tool '{name}' — no provider claimed it")
             await self._send_tool_response(
                 tool_call_id,
                 name,
-                orjson.dumps({"status": "not_available"}).decode(),
-                False,
+                IntegrationOutcome.blocked(orjson.dumps({"status": "not_available"}).decode()),
+                is_current,
             )
 
         except Exception:
@@ -122,11 +114,11 @@ class CallToolsExecutor:
                     await self.handler.update_call_messages(MessageBuilder.transfer_message(phone_number))
                     await self.handler.enter_monitor_mode(phone_number)
                 else:
-                    logger.error(f"Call {self.handler.call_id} - Transfer not answered, keeping the caller")
+                    logger.error(f"Call {self.handler.call_id} - Transfer failed, keeping the caller")
                     await self.handler.update_call_messages(
                         MessageBuilder.transfer_failed_message("Перевод не выполнен")
                     )
-                    await self.handler._cp_play_reengagement(TRANSFER_NO_ANSWER_LINE)
+                    await self.handler._cp_play_reengagement(TRANSFER_FAILED_LINE)
             else:
                 logger.error(f"Call {self.handler.call_id} - Cannot transfer: no call_sid")
                 await self.handler.update_call_messages(
@@ -136,17 +128,25 @@ class CallToolsExecutor:
                     self.handler._cp_spoken_line(SpokenLineEnum.TRANSFER_UNAVAILABLE)
                 )
 
-        except Exception as e:
+        except Exception:
             logger.exception(f"Error transferring call {self.handler.call_id}")
-            await self.handler.update_call_messages(MessageBuilder.transfer_failed_message(str(e)))
+            await self.handler.update_call_messages(
+                MessageBuilder.transfer_failed_message("Не удалось выполнить перевод из-за технической ошибки")
+            )
             await self.handler._cp_play_reengagement(self.handler._cp_spoken_line(SpokenLineEnum.TRANSFER_UNAVAILABLE))
 
-    async def _send_tool_response(self, tool_call_id: str | None, tool_name: str, output: str, action_blocked: bool):
+    async def _send_tool_response(
+        self,
+        tool_call_id: str | None,
+        tool_name: str,
+        outcome: IntegrationOutcome,
+        is_current: Callable[[], bool],
+    ):
         await send_tool_response(
             ws=self.handler.provider_ws,
             tool_call_id=tool_call_id or "",
             tool_name=tool_name,
-            output=output,
+            outcome=outcome,
             call_id=str(self.handler.call_id),
-            action_blocked=action_blocked,
+            is_current=is_current,
         )

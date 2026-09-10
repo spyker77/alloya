@@ -161,7 +161,7 @@ services:
       [
         "bash",
         "-c",
-        "./scripts/wait-for-it.sh db-test:5432 -s -t 60 --strict -- alembic upgrade head",
+        "python -m scripts.check_test_environment && ./scripts/wait-for-it.sh db-test:5432 -s -t 60 --strict -- alembic upgrade head",
       ]
 
   app:

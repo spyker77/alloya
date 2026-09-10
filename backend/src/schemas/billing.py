@@ -6,6 +6,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from src.enums.billing import (
     InvoiceStatusEnum,
     PaymentProviderEnum,
+    PaymentRecoveryActionEnum,
+    PaymentRecoveryStateEnum,
     PaymentStatusEnum,
     PlanChangeDirectionEnum,
     SubscriptionStatusEnum,
@@ -39,6 +41,7 @@ class SubscriptionResponse(BaseModel):
     current_period_end: datetime | None
     cancel_at_period_end: bool
     cancelled_at: datetime | None
+    next_retry_at: datetime | None = None
     spend_cap: int | None
     credit_balance: int
     plan_id: UUID
@@ -71,6 +74,13 @@ class CheckoutResponse(BaseModel):
     payment_id: UUID
 
 
+class PaymentRecoveryResponse(BaseModel):
+    state: PaymentRecoveryStateEnum
+    can_check_status: bool
+    action: PaymentRecoveryActionEnum | None
+    action_url: str | None
+
+
 class PaymentResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -90,6 +100,7 @@ class PaymentResponse(BaseModel):
     subscription_id: UUID | None
     plan_id: UUID | None
     created_at: datetime
+    recovery: PaymentRecoveryResponse | None = None
 
 
 class InvoiceLineItemResponse(BaseModel):
@@ -194,6 +205,7 @@ class TrialSummaryResponse(BaseModel):
 class BillingOverviewResponse(BaseModel):
     subscription: SubscriptionWithPlanResponse | None
     recent_payments: list[PaymentResponse]
+    blocking_payment: PaymentResponse | None = None
     included_seconds_remaining: int
     trial: TrialSummaryResponse | None = None
     cycle_billed_minor: int = 0
@@ -205,7 +217,9 @@ class BillingOverviewResponse(BaseModel):
     renewal_credit_minor: int = 0
     autopay_enabled: bool = False
     can_change_plan: bool
+    can_cancel_scheduled_change: bool
     can_subscribe: bool
+    can_topup: bool
     can_cancel: bool
     can_resume: bool
     scheduled_change: ScheduledPlanChangeResponse | None

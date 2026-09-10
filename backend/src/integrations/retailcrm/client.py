@@ -1,5 +1,4 @@
 import logging
-import re
 from typing import Any
 
 import httpx2
@@ -10,9 +9,12 @@ from src.integrations.base import (
     IntegrationAuthError,
     IntegrationConfigError,
     IntegrationNotFoundError,
+    IntegrationOutcomeUnknownError,
     IntegrationRateLimitError,
     IntegrationTransientError,
     parse_retry_after,
+    phone_identity_digits,
+    require_write_receipt_id,
     vendor_host,
 )
 
@@ -26,7 +28,7 @@ SUPPORTED_TLDS = ("retailcrm.ru", "retailcrm.pro", "retailcrm.es")
 API_V5 = "/api/v5"
 CREDENTIALS_PATH = "/api/credentials"
 PAGE_LIMIT = 20
-PHONE_MATCH_DIGITS = 10
+LOOKUP_MAX_PAGES = 5
 
 
 class RetailcrmClient:
@@ -37,6 +39,7 @@ class RetailcrmClient:
         timeout: float = VENDOR_TIMEOUT_SECONDS,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
+        api_key = api_key.strip()
         if not api_key:
             raise IntegrationConfigError("retailCRM api_key is required")
 
@@ -95,6 +98,10 @@ class RetailcrmClient:
             payload = None
 
         if 200 <= status < 300:
+            if not isinstance(payload, dict) or not isinstance(payload.get("success"), bool):
+                if method != "GET":
+                    raise IntegrationOutcomeUnknownError("retailCRM write returned an invalid response envelope")
+                raise IntegrationTransientError("retailCRM returned an invalid response envelope")
             if isinstance(payload, dict) and payload.get("success") is False:
                 error_msg = str(payload.get("errorMsg") or "retailCRM rejected request")
                 raise IntegrationConfigError(f"retailCRM {method} {path}: {error_msg}")
@@ -133,7 +140,8 @@ class RetailcrmClient:
             return []
         users = data.get("users")
         if not isinstance(users, list):
-            return []
+            raise IntegrationTransientError("retailCRM returned no users collection")
+        _require_complete_page(data, len(users))
         return [user for user in users if isinstance(user, dict)]
 
     async def list_status_names(self) -> dict[str, str]:
@@ -150,29 +158,40 @@ class RetailcrmClient:
     async def list_orders(self, filters: dict[str, Any]) -> list[dict[str, Any]]:
         params: dict[str, Any] = {"limit": ORDERS_PAGE_SIZE, **filters}
         data = await self._request("GET", f"{API_V5}/orders", params=params)
-        orders = (data or {}).get("orders") or []
+        orders = data.get("orders")
+        if not isinstance(orders, list):
+            raise IntegrationTransientError("retailCRM returned no orders collection")
+        _require_complete_page(data, len(orders))
         return [o for o in orders if isinstance(o, dict)]
 
-    async def find_customer_by_phone(self, phone: str) -> dict[str, Any] | None:
+    async def find_customer_by_phone(self, phone: str, site: str) -> dict[str, Any] | None:
         needle = normalise_phone(phone)
         if not needle:
             return None
-        params = {"filter[name]": phone, "limit": PAGE_LIMIT}
-        try:
+        found = None
+        for page in range(1, LOOKUP_MAX_PAGES + 1):
+            params = {"filter[name]": phone, "filter[sites][]": site, "limit": PAGE_LIMIT, "page": page}
             data = await self._request("GET", f"{API_V5}/customers", params=params)
-        except IntegrationNotFoundError:
-            return None
-        if not isinstance(data, dict):
-            return None
-        customers = data.get("customers")
-        if not isinstance(customers, list):
-            return None
-        for customer in customers:
-            if not isinstance(customer, dict):
-                continue
-            if any(phones_match(number, needle) for number in customer_phone_digits(customer)):
-                return customer
-        return None
+            customers = data.get("customers")
+            if not isinstance(customers, list):
+                raise IntegrationTransientError("retailCRM returned no customers collection")
+            for customer in customers:
+                if not isinstance(customer, dict):
+                    raise IntegrationTransientError("retailCRM returned an invalid customer")
+                if any(phones_match(number, needle) for number in customer_phone_digits(customer)):
+                    if found is not None and found.get("id") != customer.get("id"):
+                        raise IntegrationConfigError("retailCRM phone matches multiple customers")
+                    found = customer
+            pagination = data.get("pagination") or {}
+            total_pages = pagination.get("totalPageCount")
+            if total_pages is not None:
+                if type(total_pages) is not int or total_pages < 0:
+                    raise IntegrationTransientError("retailCRM returned invalid pagination")
+                if page >= total_pages:
+                    return found
+            elif len(customers) < PAGE_LIMIT:
+                return found
+        raise IntegrationConfigError("retailCRM customer lookup is incomplete; narrow the search")
 
     async def create_order(self, order: dict[str, Any], site: str | None = None) -> int:
         body: dict[str, Any] = {"order": orjson.dumps(order).decode()}
@@ -180,25 +199,19 @@ class RetailcrmClient:
             body["site"] = site
         data = await self._request("POST", f"{API_V5}/orders/create", data=body)
         if not isinstance(data, dict):
-            raise IntegrationConfigError("retailCRM /orders/create returned unexpected payload")
-        order_id = data.get("id")
-        if order_id is None:
-            raise IntegrationConfigError(f"retailCRM /orders/create missing id: {data!r}")
-        return int(order_id)
+            raise IntegrationOutcomeUnknownError("retailCRM write returned no order receipt")
+        return require_write_receipt_id(data.get("id"), "retailCRM order")
 
     async def create_customer_task(self, task: dict[str, Any]) -> int:
         body = {"task": orjson.dumps(task).decode()}
         data = await self._request("POST", f"{API_V5}/tasks/create", data=body)
         if not isinstance(data, dict):
-            raise IntegrationConfigError("retailCRM /tasks/create returned unexpected payload")
-        task_id = data.get("id")
-        if task_id is None:
-            raise IntegrationConfigError(f"retailCRM /tasks/create missing id: {data!r}")
-        return int(task_id)
+            raise IntegrationOutcomeUnknownError("retailCRM write returned no task receipt")
+        return require_write_receipt_id(data.get("id"), "retailCRM task")
 
 
 def normalise_phone(phone: str) -> str:
-    return re.sub(r"\D+", "", phone or "")
+    return phone_identity_digits(phone or "")
 
 
 def customer_phone_digits(customer: dict[str, Any]) -> list[str]:
@@ -209,8 +222,17 @@ def customer_phone_digits(customer: dict[str, Any]) -> list[str]:
 
 
 def phones_match(left: str, right: str) -> bool:
-    if not left or not right:
-        return False
-    if len(left) < PHONE_MATCH_DIGITS or len(right) < PHONE_MATCH_DIGITS:
-        return left == right
-    return left[-PHONE_MATCH_DIGITS:] == right[-PHONE_MATCH_DIGITS:]
+    return 10 <= len(left) <= 15 and left == right
+
+
+def _require_complete_page(data: dict[str, Any], count: int) -> None:
+    pagination = data.get("pagination") or {}
+    pages = pagination.get("totalPageCount")
+    if pages is not None:
+        if type(pages) is not int or pages < 0:
+            raise IntegrationTransientError("retailCRM returned invalid pagination")
+        if pages <= 1:
+            return
+    elif count < PAGE_LIMIT:
+        return
+    raise IntegrationConfigError("retailCRM lookup is incomplete; select a narrower account scope")

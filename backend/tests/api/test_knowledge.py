@@ -1,11 +1,20 @@
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
+import pytest
+from fastapi import FastAPI
+from httpx2 import ASGITransport, AsyncClient
+
+from src.api.assistants import router as assistants_router
+from src.api.knowledge import router as knowledge_router
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.knowledge import KnowledgeDocumentStatusEnum
 from src.infrastructure.storage import save_file
+from src.middleware import setup_exception_handlers
 from src.models.knowledge_document import KnowledgeDocument
-from src.services.knowledge import MAX_FILE_SIZE, KnowledgeDeletionError
+from src.security.auth import ActiveWorkspace, require_workspace_admin, require_workspace_member
+from src.services.assistant import AssistantService, get_assistant_service
+from src.services.knowledge import MAX_FILE_SIZE, KnowledgeDeletionError, KnowledgeService, get_knowledge_service
 
 
 async def test_list_documents_empty(test_client, auth_headers):
@@ -140,25 +149,43 @@ async def test_delete_document_member_forbidden(test_client, create_auth_headers
     assert response.status_code == 403
 
 
-async def test_delete_document_returns_retryable_error_instead_of_claiming_partial_deletion(
-    test_client,
-    auth_headers,
-    create_knowledge_document,
-    monkeypatch,
-):
-    doc = await create_knowledge_document()
-    monkeypatch.setattr(
-        "src.services.knowledge.KnowledgeService.delete_document",
-        AsyncMock(side_effect=KnowledgeDeletionError("provider secret must not cross the API boundary")),
-    )
+@pytest.mark.parametrize(
+    ("method", "path", "service_type", "dependency", "operation"),
+    [
+        ("DELETE", "/knowledge", KnowledgeService, get_knowledge_service, "delete_document"),
+        ("PATCH", "/assistants", AssistantService, get_assistant_service, "update_assistant"),
+        ("DELETE", "/assistants", AssistantService, get_assistant_service, "delete_assistant"),
+    ],
+    ids=["knowledge-delete", "assistant-update", "assistant-delete"],
+)
+async def test_knowledge_mutations_share_retryable_cleanup_error(method, path, service_type, dependency, operation):
+    target_id, workspace_id = uuid4(), uuid4()
+    service = AsyncMock(spec=service_type)
+    mutation = getattr(service, operation)
+    mutation.side_effect = KnowledgeDeletionError("provider secret must not cross the API boundary")
+    workspace = ActiveWorkspace(workspace_id, WorkspaceRoleEnum.ADMIN)
+    app = FastAPI()
+    app.include_router(knowledge_router)
+    app.include_router(assistants_router)
+    setup_exception_handlers(app)
+    app.dependency_overrides[dependency] = lambda: service
+    app.dependency_overrides[require_workspace_admin] = lambda: workspace
+    app.dependency_overrides[require_workspace_member] = lambda: workspace
+    async with AsyncClient(
+        transport=ASGITransport(app=app, raise_app_exceptions=False), base_url="http://test"
+    ) as client:
+        response = await client.request(
+            method, f"{path}/{target_id}", json={"knowledge_document_ids": []} if method == "PATCH" else None
+        )
 
-    response = await test_client.delete(f"/knowledge/{doc.id}", headers=auth_headers)
-
+    mutation.assert_awaited_once()
+    assert mutation.await_args.args[0] == target_id
+    assert mutation.await_args.args[-1] == workspace_id
     assert response.status_code == 503
     assert response.json() == {
         "error": {
             "code": "service_unavailable",
-            "message": "Не удалось полностью удалить документ. Повторите попытку",
+            "message": "Не удалось обновить базу знаний. Повторите попытку",
         }
     }
 

@@ -58,9 +58,8 @@ FIND_FREE_TABLES = ToolDefinition(
     name="iiko_find_free_tables",
     writes_external=False,
     description=(
-        "Показать, какие столики свободны в нужное время. Вызывайте этот инструмент раньше, "
-        "чем iiko_book_table: так вы предложите собеседнику реальный вариант и передадите его "
-        "table_id в iiko_book_table. Если свободных столиков нет, предложите ближайшее другое время."
+        "Показать, какие столики свободны в нужное время. Инструмент только проверяет доступность: "
+        "оформить бронь должен сотрудник ресторана. Если свободных столиков нет, предложите другое время."
     ),
     parameters={
         "type": "object",
@@ -81,39 +80,4 @@ FIND_FREE_TABLES = ToolDefinition(
 )
 
 
-BOOK_TABLE = ToolDefinition(
-    name="iiko_book_table",
-    writes_external=True,
-    description=(
-        "Забронировать столик. Сначала вызовите iiko_find_free_tables и передайте сюда "
-        "возвращённый им table_id. Прежде чем вызывать этот инструмент, повторите собеседнику "
-        "время, количество гостей и имя и получите от него явное согласие."
-    ),
-    parameters={
-        "type": "object",
-        "properties": {
-            "table_id": {
-                "type": "string",
-                "description": "Идентификатор столика для брони, полученный от iiko_find_free_tables.",
-            },
-            "datetime": {
-                "type": "string",
-                "description": "Время начала в формате ISO 8601 по местному времени (например, 2026-05-01T19:00:00).",
-            },
-            "guests": {"type": "integer", "description": "Количество гостей."},
-            "name": {"type": "string", "description": "Имя, на которое бронируется столик."},
-            "phone": {
-                "type": "string",
-                "description": "Номер телефона собеседника в формате E.164 (например, +79991234567).",
-            },
-            "comment": {
-                "type": "string",
-                "description": "Необязательная пометка для хостес — детский стульчик, место у окна, повод визита.",
-            },
-        },
-        "required": ["table_id", "datetime", "guests", "name", "phone"],
-    },
-)
-
-
-IIKO_TOOLS = (FIND_CUSTOMER, CREATE_GUEST, FIND_FREE_TABLES, BOOK_TABLE)
+IIKO_TOOLS = (FIND_CUSTOMER, CREATE_GUEST, FIND_FREE_TABLES)

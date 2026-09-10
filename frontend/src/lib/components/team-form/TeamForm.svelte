@@ -7,6 +7,7 @@
 	import { Label } from '$lib/components/ui/label';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { Avatar } from '$lib/components/ui/avatar';
+	import { Alert } from '$lib/components/ui/alert';
 	import { Check, UsersRound } from '@lucide/svelte';
 	import type { AssistantResponse } from '$lib/api/generated';
 
@@ -31,6 +32,7 @@
 	}: Props = $props();
 
 	const members = $derived(assistants.filter((a) => memberIds.includes(a.id)));
+	const membersWithoutKnowledge = $derived(members.filter((member) => member.knowledge_documents.length === 0));
 
 	$effect(() => {
 		if (entryAssistantId && !memberIds.includes(entryAssistantId)) {
@@ -94,7 +96,7 @@
 							onclick={() => toggleMember(assistant.id)}
 							{disabled}
 							aria-pressed={selected}
-							class="group relative flex items-center gap-3 rounded-lg border p-3 text-left transition-colors {selected
+							class="group relative flex min-w-0 items-center gap-3 rounded-lg border p-3 text-left transition-colors {selected
 								? 'border-primary bg-primary/5 ring-primary/20 ring-2'
 								: 'border-input hover:border-primary/50'}"
 						>
@@ -122,6 +124,24 @@
 					<UsersRound class="h-4 w-4" />
 					{m.teams_memberscount({ count: memberIds.length })}
 				</p>
+
+				{#if membersWithoutKnowledge.length > 0}
+					<Alert variant="info" class="mt-4 space-y-2">
+						<p class="font-medium">{m.teams_form_noknowledge()}</p>
+						<p>{m.teams_form_noknowledgehint()}</p>
+						<ul class="space-y-1">
+							{#each membersWithoutKnowledge as member (member.id)}
+								<li>
+									<a
+										href="/dashboard/assistants/{member.id}"
+										class="focus-visible:ring-ring inline-flex min-w-0 items-center rounded-sm wrap-anywhere underline underline-offset-4 focus-visible:ring-2 focus-visible:outline-none pointer-coarse:min-h-11"
+										>{member.name}</a
+									>
+								</li>
+							{/each}
+						</ul>
+					</Alert>
+				{/if}
 
 				{#if members.length > 0}
 					<div class="mt-6 space-y-2 border-t pt-4">

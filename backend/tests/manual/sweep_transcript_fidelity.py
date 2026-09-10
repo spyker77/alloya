@@ -93,6 +93,7 @@ async def main() -> None:
         cfg = await CallService(db).load_assistant_config(demo.assistant_id, demo.workspace_id)
     dispatcher = ToolDispatcher(
         ctx=ToolContext(
+            caller_direction=None,
             assistant_config=cfg,
             assistant_id=demo.assistant_id,
             session_id="sweep",

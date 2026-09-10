@@ -25,7 +25,7 @@
 				? m.calls_handover_teammate_label()
 				: m.calls_handover_label()
 	);
-	const caption = $derived(variant === 'failed' ? m.calls_handover_failed_reason() : target);
+	const caption = $derived(variant === 'failed' ? '' : target);
 	const tone = $derived(
 		variant === 'failed'
 			? 'border-warning/40 bg-warning-muted text-warning-700'
@@ -39,25 +39,23 @@
 		{#if onseek}
 			<button
 				type="button"
-				class="focus-visible:ring-ring flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors hover:brightness-95 focus-visible:ring-2 focus-visible:outline-none {tone}"
+				class="focus-visible:ring-ring flex max-w-full min-w-0 cursor-pointer flex-wrap items-center justify-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors hover:brightness-95 focus-visible:ring-2 focus-visible:outline-none pointer-coarse:min-h-11 {tone}"
 				aria-label={m.calls_handover_seek()}
 				title={caption}
 				onclick={onseek}
 			>
 				<Icon class="size-3.5 shrink-0" aria-hidden="true" />
 				<span class="tracking-wide uppercase">{label}</span>
-				<span aria-hidden="true">·</span>
-				<span class="truncate tabular-nums">{caption}</span>
+				{#if caption}<span aria-hidden="true">·</span><span class="wrap-anywhere tabular-nums">{caption}</span>{/if}
 			</button>
 		{:else}
 			<span
-				class="flex max-w-full min-w-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium {tone}"
+				class="flex max-w-full min-w-0 flex-wrap items-center justify-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium {tone}"
 				title={caption}
 			>
 				<Icon class="size-3.5 shrink-0" aria-hidden="true" />
 				<span class="tracking-wide uppercase">{label}</span>
-				<span aria-hidden="true">·</span>
-				<span class="truncate tabular-nums">{caption}</span>
+				{#if caption}<span aria-hidden="true">·</span><span class="wrap-anywhere tabular-nums">{caption}</span>{/if}
 			</span>
 		{/if}
 		<span class="bg-border h-px flex-1"></span>

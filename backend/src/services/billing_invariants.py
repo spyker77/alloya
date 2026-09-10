@@ -11,6 +11,7 @@ from src.models.billing import Invoice, Payment, PaymentRefund, Subscription
 from src.services.billing import RENEWAL_GRACE, is_paid_through, resolve_entitlement
 from src.services.invoice import bills_a_period
 from src.services.payment_receipts import received_amount
+from src.services.subscription_period import effective_plan
 from src.services.subscription_schedule import load_scheduled_plan_change
 from src.services.usage_cycle import bundle_seconds_used, debit_minor, service_until_for
 from src.utils.time_utils import utcnow
@@ -29,7 +30,7 @@ async def billing_violations(db: AsyncSession, workspace_id: UUID) -> list[Viola
         (
             await db.execute(
                 select(Subscription)
-                .options(joinedload(Subscription.plan))
+                .options(joinedload(Subscription.plan), joinedload(Subscription.previous_plan))
                 .where(Subscription.workspace_id == workspace_id)
             )
         )
@@ -64,11 +65,13 @@ async def billing_violations(db: AsyncSession, workspace_id: UUID) -> list[Viola
 
     if subscription.plan is not None and subscription.status != SubscriptionStatusEnum.CANCELLED:
         entitlement = await resolve_entitlement(subscription)
-        bundle_left = subscription.plan.included_minutes * 60 - bundle_seconds_used(subscription, utcnow())
+        bundle_left = effective_plan(subscription, utcnow()).included_minutes * 60 - bundle_seconds_used(
+            subscription, utcnow()
+        )
         out_of_everything = bundle_left <= 0 and subscription.credit_balance <= 0
         capped = subscription.spend_cap is not None and debit_minor(subscription, utcnow()) >= subscription.spend_cap
         promised_until = subscription.entitlement_hold_until
-        still_owed_service = is_paid_through(subscription)
+        still_owed_service = is_paid_through(subscription, utcnow())
         if still_owed_service and not entitlement.admits and not out_of_everything and not capped:
             found.append(
                 Violation(
@@ -178,7 +181,7 @@ async def billing_violations(db: AsyncSession, workspace_id: UUID) -> list[Viola
 
     held_for_payment = (
         subscription.next_retry_at is not None and subscription.next_retry_at > utcnow()
-    ) or is_paid_through(subscription)
+    ) or is_paid_through(subscription, utcnow())
     if (
         subscription.status == SubscriptionStatusEnum.ACTIVE
         and subscription.current_period_end is not None

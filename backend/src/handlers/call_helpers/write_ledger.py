@@ -6,6 +6,9 @@ from typing import Any
 
 import orjson
 
+from src.enums.integration import IntegrationOutcomeStatusEnum
+from src.integrations.base import IntegrationOutcome
+
 logger = logging.getLogger(__name__)
 
 
@@ -36,22 +39,21 @@ def write_key(tool_name: str, arguments: dict[str, Any]) -> str:
 class WriteLedger:
     max_writes: int = MAX_WRITES_PER_CALL
     max_unknown: int = MAX_UNKNOWN_CALLS_PER_CALL
-    replays: dict[str, str] = field(default_factory=dict)
-    unconfirmed: set[str] = field(default_factory=set)
-    pending: dict[str, asyncio.Future] = field(default_factory=dict)
+    replays: dict[str, IntegrationOutcome] = field(default_factory=dict)
+    pending: dict[str, asyncio.Future[IntegrationOutcome | None]] = field(default_factory=dict)
     charged_as_write: dict[str, bool] = field(default_factory=dict)
     writes: int = 0
     unknown_calls: int = 0
 
-    def replay_of(self, key: str) -> str | None:
+    def replay_of(self, key: str) -> IntegrationOutcome | None:
         return self.replays.get(key)
 
     def outcome_unknown(self, key: str) -> bool:
-        return key in self.unconfirmed
+        outcome = self.replays.get(key)
+        return outcome is not None and outcome.status is IntegrationOutcomeStatusEnum.UNKNOWN
 
     def settle_unknown(self, key: str, text: str) -> None:
-        self.unconfirmed.add(key)
-        self.settle(key, True, text)
+        self.settle(key, IntegrationOutcome.unknown(text))
 
     def in_flight(self, key: str) -> asyncio.Future | None:
         return self.pending.get(key)
@@ -78,14 +80,15 @@ class WriteLedger:
         else:
             self.unknown_calls = max(0, self.unknown_calls - 1)
 
-    def settle(self, key: str, wrote: bool, text: str) -> None:
-        if wrote:
-            self.replays[key] = text
+    def settle(self, key: str, outcome: IntegrationOutcome) -> None:
+        retained = outcome.wrote or outcome.status is IntegrationOutcomeStatusEnum.UNKNOWN
+        if retained:
+            self.replays[key] = outcome
             self.charged_as_write.pop(key, None)
         else:
             self._refund(key)
         if (future := self.pending.pop(key, None)) is not None and not future.done():
-            future.set_result(text if wrote else None)
+            future.set_result(outcome if retained else None)
 
     def abandon(self, key: str) -> None:
         self._refund(key)

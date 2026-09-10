@@ -92,7 +92,7 @@ async def get_usd_to_rub() -> float:
             data = orjson.loads(raw)
             fetched_at = data.get("fetched_at")
             if fetched_at and utcnow() - datetime.fromisoformat(fetched_at) > FX_STALE_AFTER:
-                logger.error(f"Stored FX rate is stale (fetched_at={fetched_at}) — check refresh_usd_rate_task")
+                logger.warning(f"Stored FX rate is stale (fetched_at={fetched_at}) — check refresh_usd_rate_task")
             return float(data["rate"])
     except Exception:
         logger.exception("FX rate lookup failed; falling through to a live fetch")

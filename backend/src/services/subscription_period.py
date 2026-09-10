@@ -1,7 +1,7 @@
 import logging
 from datetime import datetime
 
-from src.models.billing import RENEWAL_DUE_LEAD, Subscription
+from src.models.billing import RENEWAL_DUE_LEAD, BillingPlan, Subscription
 from src.services.subscription_state import clear_entitlement_hold, hold_until, restore_access
 from src.services.usage_cycle import roll_usage_cycle, start_usage_cycle
 from src.utils.billing_dates import next_billing_date
@@ -10,9 +10,32 @@ from src.utils.time_utils import utcnow
 logger = logging.getLogger(__name__)
 
 
+def period_is_prepaid(subscription: Subscription, at: datetime) -> bool:
+    return at < subscription.current_period_start
+
+
+def effective_plan(subscription: Subscription, at: datetime) -> BillingPlan:
+    if subscription.previous_plan_id is not None and period_is_prepaid(subscription, at):
+        return subscription.previous_plan
+    return subscription.plan
+
+
+def preserve_prepaid_terms(subscription: Subscription, plan: BillingPlan, starts_at: datetime) -> None:
+    now = utcnow()
+    current = effective_plan(subscription, now)
+    subscription.previous_plan = current if starts_at > now and current.id != plan.id else None
+
+
+def clear_prepaid_terms(subscription: Subscription) -> None:
+    subscription.previous_plan = None
+    subscription.previous_plan_id = None
+
+
 def retime_period(subscription: Subscription, starts_at: datetime) -> tuple[datetime, datetime]:
     period_end = next_billing_date(subscription.billing_anchor_day, starts_at)
     now = utcnow()
+    if starts_at <= now:
+        clear_prepaid_terms(subscription)
     while period_end <= now:
         period_end = next_billing_date(subscription.billing_anchor_day, period_end)
 

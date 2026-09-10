@@ -1,11 +1,11 @@
 import { chromium } from 'playwright';
 
-const BASE = process.env.SYNC_BASE_URL ?? 'http://localhost';
+const BASE = process.env.SYNC_BASE_URL ?? 'http://localhost:5173';
 const API = process.env.SYNC_API_URL ?? 'http://localhost:8000';
 const EMAIL = process.env.SYNC_EMAIL ?? 'demo@alloya.ru';
 const PASSWORD = process.env.SYNC_PASSWORD ?? 'DemoPass0+';
 
-const ACTIVE_BUBBLE = '[class*="ring-2"][class*="ring-offset-1"]';
+const ACTIVE_BUBBLE = '[data-active-message="true"]';
 const HANDOVER_PILL = '[aria-label*="Перемотать"]';
 
 const failures = [];
@@ -90,8 +90,6 @@ try {
 		JSON.stringify(beforePlay) !== JSON.stringify(afterSeek.active),
 		`before=${JSON.stringify(beforePlay)} after=${JSON.stringify(afterSeek.active)}`
 	);
-	// On the handoff tick itself the last spoken line is still the active one; it is the seconds AFTER the
-	// handover that the transcript no longer covers. Play through it rather than asserting on the boundary.
 	check(
 		'a line is still highlighted ON the handover tick',
 		afterSeek.active.length === 1,
@@ -122,8 +120,8 @@ try {
 		`${afterSeek.clock} -> ${afterPlay.clock}`
 	);
 	check(
-		'nothing is highlighted once playback runs past the handover',
-		afterPlay.active.length === 0,
+		'operator transcription remains seekable; an untranscribed human leg has no highlight',
+		afterPlay.active.length === (call.messages.some((message) => message.speaker === 'operator') ? 1 : 0),
 		`clock=${afterPlay.clock} active=${JSON.stringify(afterPlay.active)}`
 	);
 

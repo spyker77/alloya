@@ -766,6 +766,7 @@ async def test_compute_plan_change_quote_upgrade_math(
     assert quote.shortfall == 50_000
 
 
+@time_machine.travel(datetime(2026, 9, 8, 12, tzinfo=UTC), tick=False)
 async def test_paid_upgrade_exact_balance_boundary(
     db_session,
     test_user,
@@ -777,8 +778,8 @@ async def test_paid_upgrade_exact_balance_boundary(
     now = utcnow()
     sub = await create_subscription(
         plan=old_plan,
-        current_period_start=now + timedelta(hours=1),
-        current_period_end=now + timedelta(hours=1) + timedelta(days=30),
+        current_period_start=now,
+        current_period_end=now + timedelta(days=30),
     )
     sub.credit_balance = 100_000
     await db_session.flush()
@@ -795,6 +796,7 @@ async def test_paid_upgrade_exact_balance_boundary(
     assert refreshed.scalar_one().credit_balance == 0
 
 
+@time_machine.travel(datetime(2026, 9, 8, 12, tzinfo=UTC), tick=False)
 async def test_paid_upgrade_one_kopeck_short_rejected(
     db_session,
     test_user,
@@ -806,8 +808,8 @@ async def test_paid_upgrade_one_kopeck_short_rejected(
     now = utcnow()
     sub = await create_subscription(
         plan=old_plan,
-        current_period_start=now + timedelta(hours=1),
-        current_period_end=now + timedelta(hours=1) + timedelta(days=30),
+        current_period_start=now,
+        current_period_end=now + timedelta(days=30),
     )
     sub.credit_balance = 99_999  # exactly one kopeck short of the 100_000 net charge
     await db_session.flush()

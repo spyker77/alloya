@@ -1,11 +1,12 @@
 import asyncio
-import contextlib
 import logging
+from dataclasses import dataclass
 from uuid import UUID, uuid4
 
 from fastapi import Depends
-from sqlalchemy import exists, select, update
+from sqlalchemy import Row, delete, exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
 
 from src.ai.agents.kb_qualifier_agent import normalize_knowledge_text
 from src.enums.compliance import ExternalObjectKindEnum
@@ -18,6 +19,7 @@ from src.infrastructure.db import get_db, lock_rows
 from src.infrastructure.storage import delete_file, save_file
 from src.models.assistant import Assistant, assistant_knowledge_documents
 from src.models.knowledge_document import KnowledgeDocument
+from src.models.pending_external_deletion import PendingExternalDeletion
 from src.schemas.knowledge import KnowledgeReindexResult
 from src.services.compliance import defer_external_deletion
 from src.services.knowledge_backends import KnowledgeBackend, get_knowledge_backend
@@ -33,6 +35,7 @@ from src.utils.uploads import sanitize_filename
 logger = logging.getLogger(__name__)
 
 MAX_CONCURRENT_STORE_CALLS = 4
+MAX_ATTACHMENT_RECONCILIATIONS = 4
 MAX_FILE_SIZE = 20 * 1024 * 1024
 
 SUPPORTED_MIMES = {
@@ -59,6 +62,15 @@ class KnowledgeDeletionError(RuntimeError):
 
 class KnowledgeDocumentDisappeared(RuntimeError):
     pass
+
+
+@dataclass(frozen=True)
+class KnowledgeAttachmentTarget:
+    assistant_id: UUID
+    document_id: UUID
+    workspace_id: UUID
+    store_id: str
+    file_id: str
 
 
 async def indexable_payload(filename: str, content_type: str, doc_id: UUID, file_data: bytes) -> IndexablePayload:
@@ -96,6 +108,7 @@ class KnowledgeService:
     def __init__(self, db: AsyncSession):
         self.db = db
         self.backend: KnowledgeBackend = get_knowledge_backend()
+        self._state_lock = asyncio.Lock()
 
     async def upload_document(
         self,
@@ -125,6 +138,7 @@ class KnowledgeService:
 
     async def process_document(self, doc: KnowledgeDocument, file_data: bytes) -> list[UUID]:
         if not doc.vector_store_file_id:
+            await self.db.commit()
             payload = await indexable_payload(doc.filename, doc.content_type, doc.id, file_data)
             file_id = await self.backend.upload_file(payload.filename, payload.data, payload.content_type)
             await self.record_indexed(doc, file_id)
@@ -191,46 +205,200 @@ class KnowledgeService:
             return []
         return [assistant_id for assistant_id, _ in await self._linked_assistant_stores(doc)]
 
-    async def _ensure_assistant_store(self, assistant: Assistant) -> str:
-        if assistant.vector_store_id:
-            return assistant.vector_store_id
-
-        current = (
-            await lock_rows(self.db, select(Assistant.vector_store_id).where(Assistant.id == assistant.id))
-        ).scalar_one()
-        if current:
-            assistant.vector_store_id = current
+    async def _retire_store(self, assistant_id: UUID, workspace_id: UUID, store_id: str, error: Exception) -> None:
+        async with self._state_lock:
+            await self.db.execute(
+                update(Assistant)
+                .where(
+                    Assistant.id == assistant_id,
+                    Assistant.workspace_id == workspace_id,
+                    Assistant.vector_store_id == store_id,
+                )
+                .values(vector_store_id=None)
+            )
+            await defer_external_deletion(self.db, ExternalObjectKindEnum.VECTOR_STORE, store_id, workspace_id, error)
             await self.db.commit()
+
+    async def delete_retired_store(self, store_id: str, workspace_id: UUID) -> None:
+        try:
+            await self.backend.delete_store(store_id)
+        except Exception as exc:
+            async with self._state_lock:
+                await defer_external_deletion(self.db, ExternalObjectKindEnum.VECTOR_STORE, store_id, workspace_id, exc)
+                await self.db.commit()
+            raise KnowledgeDeletionError() from exc
+        async with self._state_lock:
+            await self.db.execute(
+                delete(PendingExternalDeletion).where(
+                    PendingExternalDeletion.kind == ExternalObjectKindEnum.VECTOR_STORE,
+                    PendingExternalDeletion.reference == store_id,
+                )
+            )
+            await self.db.commit()
+
+    async def _ensure_assistant_store(self, assistant: Assistant) -> str | None:
+        assistant_id, workspace_id = assistant.id, assistant.workspace_id
+        current = await self.get_assistant_vector_store_id(assistant_id)
+        await self.db.commit()
+        if current:
+            set_committed_value(assistant, "vector_store_id", current)
             return current
 
-        store_id = await self.backend.create_store(label=f"assistant_{assistant.id}")
+        store_id = await self.backend.create_store(label=f"assistant_{assistant_id}")
+        eligible = exists(
+            select(assistant_knowledge_documents.c.assistant_id)
+            .join(KnowledgeDocument, KnowledgeDocument.id == assistant_knowledge_documents.c.knowledge_document_id)
+            .where(
+                assistant_knowledge_documents.c.assistant_id == assistant_id,
+                KnowledgeDocument.workspace_id == workspace_id,
+                KnowledgeDocument.status == KnowledgeDocumentStatusEnum.READY,
+                KnowledgeDocument.vector_store_file_id.isnot(None),
+            )
+        )
         try:
-            assistant.vector_store_id = store_id
+            await self.db.execute(
+                update(Assistant)
+                .where(
+                    Assistant.id == assistant_id,
+                    Assistant.workspace_id == workspace_id,
+                    Assistant.vector_store_id.is_(None),
+                    eligible,
+                )
+                .values(vector_store_id=store_id)
+            )
+            current = await self.get_assistant_vector_store_id(assistant_id)
             await self.db.commit()
         except Exception:
-            with contextlib.suppress(Exception):
-                await self.backend.delete_store(store_id)
+            await self.db.rollback()
+            current = await self.get_assistant_vector_store_id(assistant_id)
+            await self.db.commit()
+            if current != store_id:
+                await self.delete_retired_store(store_id, workspace_id)
             raise
-        logger.info(f"Created Yandex Vector Store {store_id} for assistant {assistant.id}")
-        return store_id
+        if current != store_id:
+            await self.delete_retired_store(store_id, workspace_id)
+        set_committed_value(assistant, "vector_store_id", current)
+        return current
 
-    async def link_document_to_assistant(self, assistant: Assistant, doc: KnowledgeDocument) -> None:
-        if not doc.vector_store_file_id:
-            logger.info(f"Deferring attach: doc {doc.id} not uploaded yet (status={doc.status.value})")
-            return
-        store_id = await self._ensure_assistant_store(assistant)
+    async def _selected_attachment(
+        self,
+        assistant_id: UUID,
+        document_id: UUID,
+        workspace_id: UUID,
+    ) -> Row[tuple[str | None, str]] | None:
+        async with self._state_lock:
+            row = (
+                await self.db.execute(
+                    select(Assistant.vector_store_id, KnowledgeDocument.vector_store_file_id)
+                    .select_from(Assistant)
+                    .join(assistant_knowledge_documents, assistant_knowledge_documents.c.assistant_id == Assistant.id)
+                    .join(
+                        KnowledgeDocument, KnowledgeDocument.id == assistant_knowledge_documents.c.knowledge_document_id
+                    )
+                    .where(
+                        Assistant.id == assistant_id,
+                        Assistant.workspace_id == workspace_id,
+                        KnowledgeDocument.id == document_id,
+                        KnowledgeDocument.workspace_id == workspace_id,
+                        KnowledgeDocument.status == KnowledgeDocumentStatusEnum.READY,
+                        KnowledgeDocument.vector_store_file_id.isnot(None),
+                    )
+                )
+            ).one_or_none()
+            await self.db.commit()
+            return row
+
+    async def _attachment_selected(self, target: KnowledgeAttachmentTarget) -> bool:
+        row = await self._selected_attachment(target.assistant_id, target.document_id, target.workspace_id)
+        return row is not None and row.vector_store_id == target.store_id and row.vector_store_file_id == target.file_id
+
+    async def reconcile_attachment(self, target: KnowledgeAttachmentTarget) -> bool:
         try:
-            await self.backend.attach(store_id, doc.vector_store_file_id)
-            logger.info(f"Attached doc {doc.id} to assistant {assistant.id} store {store_id}")
-        except Exception as e:
-            logger.warning(f"Failed to attach doc {doc.id} to assistant {assistant.id}: {e}")
-            raise
+            desired = await self._attachment_selected(target)
+            for _ in range(MAX_ATTACHMENT_RECONCILIATIONS):
+                if desired:
+                    await self.backend.attach(target.store_id, target.file_id)
+                else:
+                    await self.backend.detach(target.store_id, target.file_id)
+                current = await self._attachment_selected(target)
+                if current == desired:
+                    return current
+                desired = current
+            raise KnowledgeDeletionError()
+        except Exception as exc:
+            await self._retire_store(target.assistant_id, target.workspace_id, target.store_id, exc)
+            raise KnowledgeDeletionError() from exc
 
-    async def unlink_document_from_assistant(self, assistant: Assistant, doc: KnowledgeDocument) -> None:
+    async def link_document_to_assistant(self, assistant: Assistant, doc: KnowledgeDocument) -> bool:
+        assistant_id, document_id, workspace_id = assistant.id, doc.id, assistant.workspace_id
+        row = await self._selected_attachment(assistant_id, document_id, workspace_id)
+        if row is None:
+            return False
+        if not row.vector_store_id:
+            await self._ensure_assistant_store(assistant)
+            row = await self._selected_attachment(assistant_id, document_id, workspace_id)
+        if row is None or not row.vector_store_id:
+            return False
+        set_committed_value(assistant, "vector_store_id", row.vector_store_id)
+        return await self.reconcile_attachment(
+            KnowledgeAttachmentTarget(
+                assistant_id,
+                document_id,
+                workspace_id,
+                row.vector_store_id,
+                row.vector_store_file_id,
+            )
+        )
+
+    async def unlink_document_from_assistant(self, assistant: Assistant, doc: KnowledgeDocument) -> bool:
         if not assistant.vector_store_id or not doc.vector_store_file_id:
-            return
-        await self.backend.detach(assistant.vector_store_id, doc.vector_store_file_id)
-        logger.info(f"Detached doc {doc.id} from assistant {assistant.id} store {assistant.vector_store_id}")
+            return False
+        target = KnowledgeAttachmentTarget(
+            assistant.id,
+            doc.id,
+            assistant.workspace_id,
+            assistant.vector_store_id,
+            doc.vector_store_file_id,
+        )
+        await self.db.commit()
+        return await self.reconcile_attachment(target)
+
+    async def reconcile_removed_documents(
+        self,
+        assistant_id: UUID,
+        workspace_id: UUID,
+        document_ids: list[UUID],
+        prior_targets: list[KnowledgeAttachmentTarget],
+    ) -> None:
+        targets = set(prior_targets)
+        rows = await self.db.execute(
+            select(Assistant.vector_store_id, KnowledgeDocument.id, KnowledgeDocument.vector_store_file_id)
+            .select_from(Assistant)
+            .join(KnowledgeDocument, KnowledgeDocument.workspace_id == Assistant.workspace_id)
+            .where(
+                Assistant.id == assistant_id,
+                Assistant.workspace_id == workspace_id,
+                KnowledgeDocument.id.in_(document_ids),
+                Assistant.vector_store_id.isnot(None),
+                KnowledgeDocument.vector_store_file_id.isnot(None),
+            )
+        )
+        targets.update(
+            KnowledgeAttachmentTarget(assistant_id, row.id, workspace_id, row.vector_store_id, row.vector_store_file_id)
+            for row in rows
+        )
+        await self.db.commit()
+        failed = False
+        for target in targets:
+            try:
+                await self.reconcile_attachment(target)
+            except KnowledgeDeletionError:
+                logger.exception(
+                    f"Knowledge removal incomplete for assistant {assistant_id}, document {target.document_id}"
+                )
+                failed = True
+        if failed:
+            raise KnowledgeDeletionError()
 
     async def get_assistant_vector_store_id(self, assistant_id: UUID) -> str | None:
         result = await self.db.execute(select(Assistant.vector_store_id).where(Assistant.id == assistant_id))
@@ -250,6 +418,7 @@ class KnowledgeService:
         result = await self.db.execute(select(Assistant).where(Assistant.id == assistant_id))
         assistant = result.scalar_one_or_none()
         if assistant is None:
+            await self.db.commit()
             return KnowledgeReindexResult(
                 status=KnowledgeSyncStatusEnum.ERROR,
                 processed=0,
@@ -272,6 +441,7 @@ class KnowledgeService:
         )
         docs = list(linked_docs_result.scalars().all())
         if not docs:
+            await self.db.commit()
             return KnowledgeReindexResult(
                 status=KnowledgeSyncStatusEnum.SKIPPED,
                 processed=0,
@@ -280,6 +450,17 @@ class KnowledgeService:
             )
 
         store_id = await self._ensure_assistant_store(assistant)
+        if store_id is None:
+            return KnowledgeReindexResult(
+                status=KnowledgeSyncStatusEnum.SKIPPED,
+                processed=0,
+                failed=0,
+                reason=KnowledgeSyncReasonEnum.NO_READY_DOCS,
+            )
+        targets = [
+            KnowledgeAttachmentTarget(assistant_id, doc.id, assistant.workspace_id, store_id, doc.vector_store_file_id)
+            for doc in docs
+        ]
         try:
             already_attached = await self.backend.attached_file_ids(store_id)
         except Exception as e:
@@ -290,20 +471,22 @@ class KnowledgeService:
                 failed=0,
                 reason=KnowledgeSyncReasonEnum.STORE_UNREADABLE,
             )
-        pending = [d for d in docs if d.vector_store_file_id not in already_attached]
+        pending = [target for target in targets if target.file_id not in already_attached]
         limit = asyncio.Semaphore(MAX_CONCURRENT_STORE_CALLS)
 
-        async def attach_one(doc: KnowledgeDocument) -> None:
+        async def attach_one(target: KnowledgeAttachmentTarget) -> bool:
             async with limit:
-                await self.backend.attach(store_id, doc.vector_store_file_id)
+                return await self.reconcile_attachment(target)
 
         outcomes = await asyncio.gather(*(attach_one(d) for d in pending), return_exceptions=True)
         processed = failed = 0
-        for doc, outcome in zip(pending, outcomes, strict=True):
-            if isinstance(outcome, Exception):
-                logger.error(f"Failed to attach doc {doc.id} to assistant {assistant_id} store", exc_info=outcome)
+        for target, outcome in zip(pending, outcomes, strict=True):
+            if isinstance(outcome, BaseException):
+                logger.error(
+                    f"Failed to attach doc {target.document_id} to assistant {assistant_id} store", exc_info=outcome
+                )
                 failed += 1
-            else:
+            elif outcome:
                 processed += 1
 
         return KnowledgeReindexResult(
@@ -317,12 +500,15 @@ class KnowledgeService:
         result = await self.db.execute(select(Assistant).where(Assistant.id == assistant_id))
         assistant = result.scalar_one_or_none()
         if assistant is None:
+            await self.db.commit()
             return None
 
-        if assistant.vector_store_id:
-            await self.backend.delete_store(assistant.vector_store_id)
-            await self.db.execute(update(Assistant).where(Assistant.id == assistant_id).values(vector_store_id=None))
-            await self.db.commit()
+        workspace_id = assistant.workspace_id
+        store_id = await self.get_assistant_vector_store_id(assistant_id)
+        await self.db.commit()
+        if store_id:
+            await self._retire_store(assistant_id, workspace_id, store_id, KnowledgeDeletionError())
+            await self.delete_retired_store(store_id, workspace_id)
         logger.warning(f"Purged knowledge index for assistant {assistant_id}")
 
         if reindex:
@@ -330,44 +516,82 @@ class KnowledgeService:
         return None
 
     async def delete_document(self, doc_id: UUID, workspace_id: UUID) -> bool:
-        result = await lock_rows(
-            self.db,
-            select(KnowledgeDocument).where(
-                KnowledgeDocument.id == doc_id,
-                KnowledgeDocument.workspace_id == workspace_id,
-            ),
-        )
-        doc = result.scalar_one_or_none()
-        if not doc:
-            return False
-
+        found = False
         try:
-            if doc.vector_store_file_id:
-                stores = sorted({store for _, store in await self._linked_assistant_stores(doc) if store})
-                limit = asyncio.Semaphore(MAX_CONCURRENT_STORE_CALLS)
-
-                async def detach_one(store_id: str) -> None:
-                    async with limit:
-                        await self.backend.detach(store_id, doc.vector_store_file_id)
-
-                outcomes = await asyncio.gather(*(detach_one(s) for s in stores), return_exceptions=True)
-                failures = [outcome for outcome in outcomes if isinstance(outcome, BaseException)]
-                if failures:
-                    raise failures[0]
-
-                await self.backend.delete_file(doc.vector_store_file_id)
-
-            await delete_file(doc.storage_key)
+            for _ in range(MAX_ATTACHMENT_RECONCILIATIONS):
+                row = (
+                    await lock_rows(
+                        self.db,
+                        select(KnowledgeDocument.vector_store_file_id, KnowledgeDocument.storage_key).where(
+                            KnowledgeDocument.id == doc_id,
+                            KnowledgeDocument.workspace_id == workspace_id,
+                        ),
+                    )
+                ).one_or_none()
+                if row is None:
+                    await self.db.commit()
+                    return found
+                found = True
+                file_id, storage_key = row
+                stores = list(
+                    (
+                        await self.db.execute(
+                            select(Assistant.id, Assistant.vector_store_id)
+                            .join(
+                                assistant_knowledge_documents,
+                                Assistant.id == assistant_knowledge_documents.c.assistant_id,
+                            )
+                            .where(assistant_knowledge_documents.c.knowledge_document_id == doc_id)
+                        )
+                    ).all()
+                )
+                await self.db.execute(
+                    delete(assistant_knowledge_documents).where(
+                        assistant_knowledge_documents.c.knowledge_document_id == doc_id
+                    )
+                )
+                await self.db.commit()
+                failed = False
+                for assistant_id, store_id in stores:
+                    targets = (
+                        [KnowledgeAttachmentTarget(assistant_id, doc_id, workspace_id, store_id, file_id)]
+                        if store_id and file_id
+                        else []
+                    )
+                    try:
+                        await self.reconcile_removed_documents(assistant_id, workspace_id, [doc_id], targets)
+                    except KnowledgeDeletionError:
+                        failed = True
+                if failed:
+                    raise KnowledgeDeletionError()
+                if file_id:
+                    await self.backend.delete_file(file_id)
+                await delete_file(storage_key)
+                current = (
+                    await lock_rows(
+                        self.db,
+                        select(KnowledgeDocument.vector_store_file_id).where(
+                            KnowledgeDocument.id == doc_id, KnowledgeDocument.workspace_id == workspace_id
+                        ),
+                    )
+                ).one_or_none()
+                linked = await self.db.scalar(
+                    select(exists().where(assistant_knowledge_documents.c.knowledge_document_id == doc_id))
+                )
+                if current is None:
+                    await self.db.commit()
+                    return True
+                if current.vector_store_file_id == file_id and not linked:
+                    await self.db.execute(delete(KnowledgeDocument).where(KnowledgeDocument.id == doc_id))
+                    await self.db.commit()
+                    logger.info(f"Deleted knowledge document {doc_id}")
+                    return True
+                await self.db.commit()
+            raise KnowledgeDeletionError()
         except Exception as exc:
             await self.db.rollback()
             logger.exception(f"Knowledge deletion incomplete for document {doc_id}; keeping its DB record")
             raise KnowledgeDeletionError() from exc
-
-        await self.db.delete(doc)
-        await self.db.commit()
-
-        logger.info(f"Deleted knowledge document {doc.filename} ({doc_id})")
-        return True
 
     async def list_documents(
         self,

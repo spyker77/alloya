@@ -1,13 +1,17 @@
 import asyncio
 import contextlib
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
 
-from src.enums.live import LiveMessageTypeEnum
+from src.enums.live import LiveMessageTypeEnum, WhisperDeliveryStatusEnum
 from src.enums.telephony import CallStatusEnum
+from src.infrastructure.db import db_context
+from src.models.call import Call
 from src.schemas.live_events import (
     BaseLiveEvent,
     LiveCallEndedData,
@@ -20,8 +24,255 @@ from src.schemas.live_events import (
     LiveDocumentReadyEvent,
     LiveTranscriptMessage,
     LiveTranscriptUpdateEvent,
+    WhisperCommand,
 )
-from src.services.live import LiveConnectionManager, hangup_demo_call, publish_workspace_event
+from src.services.call_state import cancel_pending_call, claim_call_for_dialing
+from src.services.live import LiveConnectionManager, publish_workspace_event
+
+
+async def test_whisper_receipts_preserve_actual_delivery_status_and_fail_closed():
+    for outcome in WhisperDeliveryStatusEnum:
+        manager = LiveConnectionManager()
+        call_id = uuid4()
+        listener = AsyncMock(return_value=outcome)
+        request = WhisperCommand(request_id=uuid4(), workspace_id=uuid4(), text="Подсказка")
+        await manager.add_whisper_listener(call_id, listener, lambda: True, request.workspace_id)
+        reply = await manager._deliver_whisper(str(call_id), request)
+        assert reply.request_id == request.request_id
+        assert reply.status is outcome
+        listener.assert_awaited_once_with(request.text)
+
+    for available, error, expected in (
+        (False, None, WhisperDeliveryStatusEnum.UNAVAILABLE),
+        (True, RuntimeError("provider rejected"), WhisperDeliveryStatusEnum.FAILED),
+        (True, TimeoutError(), WhisperDeliveryStatusEnum.TIMEOUT),
+        (True, None, WhisperDeliveryStatusEnum.FAILED),
+    ):
+        manager = LiveConnectionManager()
+        listener = AsyncMock(return_value=None, side_effect=error)
+        await manager.add_whisper_listener(call_id, listener, partial(bool, available), request.workspace_id)
+        reply = await manager._deliver_whisper(str(call_id), request)
+        assert reply.status is expected
+        assert listener.await_count == int(available)
+
+
+async def test_whisper_retry_shares_pending_and_settled_receipt_without_reinjection():
+    manager = LiveConnectionManager()
+    entered, release = asyncio.Event(), asyncio.Event()
+    call_id = uuid4()
+    request = WhisperCommand(request_id=uuid4(), workspace_id=uuid4(), text="Подсказка")
+
+    async def inject(_text):
+        entered.set()
+        await release.wait()
+        return WhisperDeliveryStatusEnum.DELIVERED
+
+    listener = AsyncMock(side_effect=inject)
+    await manager.add_whisper_listener(call_id, listener, lambda: True, request.workspace_id)
+    wrong_workspace = await manager._deliver_whisper(str(call_id), request.model_copy(update={"workspace_id": uuid4()}))
+    assert wrong_workspace.status is WhisperDeliveryStatusEnum.UNAVAILABLE
+    assert wrong_workspace.available is False
+    listener.assert_not_awaited()
+    first = asyncio.create_task(manager._deliver_whisper(str(call_id), request))
+    await asyncio.wait_for(entered.wait(), 1)
+    second = asyncio.create_task(manager._deliver_whisper(str(call_id), request))
+    release.set()
+    replies = await asyncio.wait_for(asyncio.gather(first, second), 1)
+    assert all(reply.status is WhisperDeliveryStatusEnum.DELIVERED for reply in replies)
+    listener.assert_awaited_once()
+    changed = await manager._deliver_whisper(str(call_id), request.model_copy(update={"text": "Другое"}))
+    assert changed.status is WhisperDeliveryStatusEnum.FAILED
+    await manager.remove_whisper_listener(call_id, listener)
+    replay = await manager._deliver_whisper(str(call_id), request)
+    assert replay.status is WhisperDeliveryStatusEnum.DELIVERED
+    assert replay.available is False
+    assert await manager._deliver_whisper(str(uuid4()), request) is None
+    listener.assert_awaited_once()
+
+
+async def test_whisper_capacity_never_evicts_an_active_receipt(monkeypatch):
+    manager = LiveConnectionManager()
+    monkeypatch.setattr("src.services.live.WHISPER_RECEIPT_LIMIT", 1)
+    entered, release = asyncio.Event(), asyncio.Event()
+    request = WhisperCommand(request_id=uuid4(), workspace_id=uuid4(), text="Подсказка")
+    call_id = uuid4()
+
+    async def inject(_text):
+        entered.set()
+        await release.wait()
+        return WhisperDeliveryStatusEnum.DELIVERED
+
+    listener = AsyncMock(side_effect=inject)
+    await manager.add_whisper_listener(call_id, listener, lambda: True, request.workspace_id)
+    first = asyncio.create_task(manager._deliver_whisper(str(call_id), request))
+    await asyncio.wait_for(entered.wait(), 1)
+    monkeypatch.setattr("src.services.live.monotonic", lambda: 1e15)
+    try:
+        extra = await manager._deliver_whisper(str(call_id), request.model_copy(update={"request_id": uuid4()}))
+        assert extra.status is WhisperDeliveryStatusEnum.UNAVAILABLE
+        duplicate = asyncio.create_task(manager._deliver_whisper(str(call_id), request))
+        release.set()
+        replies = await asyncio.wait_for(asyncio.gather(first, duplicate), 1)
+        assert all(reply.status is WhisperDeliveryStatusEnum.DELIVERED for reply in replies)
+        listener.assert_awaited_once()
+    finally:
+        release.set()
+        await first
+
+
+async def test_whisper_probe_checks_owner_without_injecting_and_delivery_timeout_is_bounded():
+    manager = LiveConnectionManager()
+    manager.WHISPER_DELIVERY_TIMEOUT = 0.01
+    call_id = uuid4()
+    available = True
+    listener = AsyncMock(side_effect=lambda _text: None)
+    probe = WhisperCommand(request_id=uuid4(), workspace_id=uuid4(), text=None)
+    await manager.add_whisper_listener(call_id, listener, lambda: available, probe.workspace_id)
+    for expected in (True, False):
+        available = expected
+        reply = await manager._deliver_whisper(str(call_id), probe)
+        assert reply.available is expected
+        assert reply.status is None
+    listener.assert_not_awaited()
+    available = True
+    cancelled = asyncio.Event()
+
+    async def stall(_text):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    listener.side_effect = stall
+    reply = await asyncio.wait_for(
+        manager._deliver_whisper(str(call_id), probe.model_copy(update={"text": "Подсказка"})), 1
+    )
+    assert reply.status is WhisperDeliveryStatusEnum.TIMEOUT
+    assert cancelled.is_set()
+
+
+async def test_whisper_subscriber_keeps_receiving_and_stop_drains_delivery_tasks(monkeypatch):
+    manager = LiveConnectionManager()
+    entered, cancelled = asyncio.Event(), asyncio.Event()
+    call_id = uuid4()
+    request = WhisperCommand(request_id=uuid4(), workspace_id=uuid4(), text="Подсказка")
+
+    async def stall(_text):
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    await manager.add_whisper_listener(call_id, stall, lambda: True, request.workspace_id)
+
+    async def events():
+        yield {
+            "type": "pmessage",
+            "channel": f"{manager.WHISPER_CHANNEL_PREFIX}{call_id}",
+            "data": request.model_dump_json(),
+        }
+        await entered.wait()
+        yield {"type": "pmessage", "channel": f"{manager.CHANNEL_PREFIX}ws:workspace", "data": '{"type":"later"}'}
+
+    deliver = AsyncMock()
+    monkeypatch.setattr(manager, "_deliver_to_local_connections", deliver)
+    await asyncio.wait_for(manager._listen(SimpleNamespace(listen=events)), 1)
+    deliver.assert_awaited_once_with("workspace", {"type": "later"})
+    await asyncio.wait_for(manager.stop(), 1)
+    assert cancelled.is_set()
+    assert not manager._whisper_tasks
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+async def test_whisper_burst_is_bounded_before_task_creation(monkeypatch, duplicate):
+    manager = LiveConnectionManager()
+    entered, release = asyncio.Event(), asyncio.Event()
+    call_id, workspace_id = uuid4(), uuid4()
+    request = WhisperCommand(request_id=uuid4(), workspace_id=workspace_id, text="Подсказка")
+    requests = [request if duplicate else request.model_copy(update={"request_id": uuid4()}) for _ in range(600)]
+
+    async def inject(_text):
+        entered.set()
+        await release.wait()
+        return WhisperDeliveryStatusEnum.DELIVERED
+
+    listener = AsyncMock(side_effect=inject)
+    await manager.add_whisper_listener(call_id, listener, lambda: True, workspace_id)
+    publish = AsyncMock()
+
+    @contextlib.asynccontextmanager
+    async def reply_redis():
+        yield SimpleNamespace(publish=publish)
+
+    monkeypatch.setattr("src.services.live.redis_context", reply_redis)
+    deliver = AsyncMock()
+    monkeypatch.setattr(manager, "_deliver_to_local_connections", deliver)
+
+    async def events():
+        for command in requests:
+            yield {
+                "type": "pmessage",
+                "channel": f"{manager.WHISPER_CHANNEL_PREFIX}{call_id}",
+                "data": command.model_dump_json(),
+            }
+        yield {"type": "pmessage", "channel": f"{manager.CHANNEL_PREFIX}ws:workspace", "data": '{"type":"later"}'}
+
+    try:
+        await asyncio.wait_for(manager._listen(SimpleNamespace(listen=events)), 1)
+        await asyncio.wait_for(entered.wait(), 1)
+        assert len(manager._whisper_tasks) == 128
+        assert len(manager._whisper_receipts) == (1 if duplicate else 128)
+        deliver.assert_awaited_once_with("workspace", {"type": "later"})
+        publish.assert_not_awaited()
+    finally:
+        release.set()
+        await asyncio.wait_for(asyncio.gather(*manager._whisper_tasks), 1)
+        await manager.stop()
+
+    assert listener.await_count == (1 if duplicate else 128)
+    assert publish.await_count == 128
+    assert {call.args[0] for call in publish.await_args_list} == {
+        f"{manager.WHISPER_REPLY_PREFIX}{call_id}:{command.request_id}" for command in requests[:128]
+    }
+    assert all('"status":"delivered"' in call.args[1] for call in publish.await_args_list)
+    assert not manager._whisper_tasks
+
+
+async def test_whisper_listener_skips_other_pods_but_replays_after_unregister(monkeypatch):
+    manager = LiveConnectionManager()
+    call_id = uuid4()
+    request = WhisperCommand(request_id=uuid4(), workspace_id=uuid4(), text="Подсказка")
+    listener = AsyncMock(return_value=WhisperDeliveryStatusEnum.DELIVERED)
+    await manager.add_whisper_listener(call_id, listener, lambda: True, request.workspace_id)
+    await manager._deliver_whisper(str(call_id), request)
+    await manager.remove_whisper_listener(call_id, listener)
+    publish = AsyncMock()
+
+    @contextlib.asynccontextmanager
+    async def reply_redis():
+        yield SimpleNamespace(publish=publish)
+
+    monkeypatch.setattr("src.services.live.redis_context", reply_redis)
+    serve = AsyncMock(wraps=manager._serve_whisper)
+    monkeypatch.setattr(manager, "_serve_whisper", serve)
+
+    async def events():
+        for target in (uuid4(), call_id):
+            yield {
+                "type": "pmessage",
+                "channel": f"{manager.WHISPER_CHANNEL_PREFIX}{target}",
+                "data": request.model_dump_json(),
+            }
+
+    await asyncio.wait_for(manager._listen(SimpleNamespace(listen=events)), 1)
+    await asyncio.wait_for(asyncio.gather(*manager._whisper_tasks), 1)
+    await manager.stop()
+    serve.assert_awaited_once_with(str(call_id), request.model_dump_json())
+    publish.assert_awaited_once()
+    assert '"status":"delivered"' in publish.await_args.args[1]
+    assert '"available":false' in publish.await_args.args[1]
+    listener.assert_awaited_once()
 
 
 async def test_connect(live_manager, mock_websocket):
@@ -387,32 +638,54 @@ async def test_publish_audio_suppresses_exceptions():
         await manager.publish_audio(uuid4(), "some-audio-data")
 
 
-async def test_hangup_demo_call_cancels_queued_call(create_call, db_session):
+@pytest.mark.parametrize("cancel_first", [True, False])
+async def test_demo_cancel_and_dial_claim_respect_the_first_transition(
+    create_call,
+    db_session,
+    fresh_session_db,
+    monkeypatch,
+    cancel_first,
+):
     call = await create_call(status=CallStatusEnum.QUEUED)
     await db_session.commit()
+    monkeypatch.setattr("src.services.call_state.kick_webhook_dispatch", AsyncMock())
+    first, second = (
+        (cancel_pending_call, claim_call_for_dialing) if cancel_first else (claim_call_for_dialing, cancel_pending_call)
+    )
+    async with db_context() as first_session:
+        assert await first(first_session, call.id) is True
+    async with db_context() as second_session:
+        assert await second(second_session, call.id) is False
+    async with db_context() as verification:
+        status = (await verification.execute(select(Call.status).where(Call.id == call.id))).scalar_one()
+    assert status == (CallStatusEnum.CANCELLED if cancel_first else CallStatusEnum.PROCESSING)
 
-    await hangup_demo_call(call.id)
 
-    await db_session.refresh(call)
-    assert call.status == CallStatusEnum.CANCELLED
-
-
-async def test_hangup_demo_call_leaves_a_processing_call_running(create_call, db_session):
-    call = await create_call(status=CallStatusEnum.PROCESSING, call_sid="CA_demo_sid")
+@pytest.mark.parametrize("status", list(CallStatusEnum))
+async def test_pending_cancel_is_idempotent_and_never_cancels_claimed_or_terminal_calls(
+    create_call,
+    db_session,
+    fresh_session_db,
+    monkeypatch,
+    status,
+):
+    call = await create_call(status=status)
     await db_session.commit()
-
-    await hangup_demo_call(call.id)
-
-    await db_session.refresh(call)
-    assert call.status == CallStatusEnum.PROCESSING
-    assert call.end_call_reason is None
-
-
-async def test_hangup_demo_call_missing_call_is_noop(db_session, caplog):
-    with caplog.at_level("WARNING", logger="src.services.live"):
-        await hangup_demo_call(uuid4())
-
-    assert [r.getMessage() for r in caplog.records] == []
+    kick = AsyncMock()
+    monkeypatch.setattr("src.services.call_state.kick_webhook_dispatch", kick)
+    async with db_context() as session:
+        assert await cancel_pending_call(session, call.id) is (
+            status in (CallStatusEnum.QUEUED, CallStatusEnum.SCHEDULED)
+        )
+        assert await cancel_pending_call(session, call.id) is False
+        assert await cancel_pending_call(session, uuid4()) is False
+    async with db_context() as verification:
+        persisted = (await verification.execute(select(Call).where(Call.id == call.id))).scalar_one()
+        assert persisted.status == (
+            CallStatusEnum.CANCELLED if status in (CallStatusEnum.QUEUED, CallStatusEnum.SCHEDULED) else status
+        )
+        assert persisted.end_call_reason is None
+    assert kick.await_count == int(status in (CallStatusEnum.QUEUED, CallStatusEnum.SCHEDULED))
 
 
 async def test_a_stalled_dashboard_socket_never_holds_the_manager_lock():
@@ -430,7 +703,7 @@ async def test_a_stalled_dashboard_socket_never_holds_the_manager_lock():
     await asyncio.wait_for(sending.wait(), timeout=1)
 
     async with asyncio.timeout(1):
-        await manager.add_whisper_listener(uuid4(), lambda _t: None)
+        await manager.add_whisper_listener(uuid4(), AsyncMock(), lambda: True, uuid4())
 
     delivery.cancel()
     with contextlib.suppress(asyncio.CancelledError):

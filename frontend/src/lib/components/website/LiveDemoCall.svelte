@@ -6,16 +6,31 @@
 	import { getLocale } from '$lib/i18n/runtime';
 	import { onDestroy, onMount } from 'svelte';
 	import { browser } from '$app/environment';
-	import { cn, getErrorMessage, isConversationMessage, isValidE164, resolveTurnPlacement } from '$lib/utils';
+	import { cn, getErrorMessage, isValidE164, resolveTurnPlacement } from '$lib/utils';
 	import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
 	import { demoCallOrb } from '$lib/stores/demo-call-orb.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import HoneypotField from '$lib/components/HoneypotField.svelte';
 	import { Phone } from '@lucide/svelte';
-	import { PUBLIC_API_TIMEOUT_MS, LIVE_STREAM_UNAVAILABLE_CODE, type SpeakerType } from '$lib/constants';
+	import {
+		CallStatus,
+		CALL_TERMINAL_STATUS,
+		MessageKind,
+		Speaker,
+		PUBLIC_API_TIMEOUT_MS,
+		LIVE_STREAM_UNAVAILABLE_CODE,
+		WS_CLOSE_AUTH_FAILED,
+		WS_CLOSE_NOT_FOUND,
+		WS_CLOSE_INTERNAL_ERROR,
+		type CallStatusType,
+		type SpeakerType
+	} from '$lib/constants';
 	import { type DemoCallState } from './DemoCallDialog.svelte';
 	import type { Component } from 'svelte';
+
+	type DemoMessage = { speaker: SpeakerType; content: string; sequence: number; updated_at?: string | null };
+	type DemoWireMessage = Omit<DemoMessage, 'content'> & { message: string; kind: string };
 
 	let DemoCallDialog: Component<{
 		callState: DemoCallState;
@@ -43,12 +58,11 @@
 
 	function reconnectOnReturn() {
 		if (document.visibilityState !== 'visible') return;
-		if (ws !== null || !callId) return;
-		if (callState.step !== 'ringing' && callState.step !== 'connected') return;
+		if (!callId || !wsToken || !['ringing', 'connected', 'ended'].includes(callState.step)) return;
 		connectWebSocket();
 	}
 
-	const callState: DemoCallState = $state({
+	const callState: Omit<DemoCallState, 'messages'> & { messages: DemoMessage[] } = $state({
 		step: 'idle',
 		errorMessage: '',
 		transcriptUnavailable: false,
@@ -62,6 +76,7 @@
 	let ws: WebSocket | null = null;
 	let callId = '';
 	let wsToken = '';
+	let cancelSubmission: (() => void) | null = null;
 
 	let dialogOpen = $state(false);
 	let phoneNumber = $state('');
@@ -74,6 +89,44 @@
 		}
 	}
 
+	function publicMessage(message: DemoWireMessage): DemoMessage | null {
+		if (
+			message.kind !== MessageKind.SPEECH ||
+			!Number.isInteger(message.sequence) ||
+			(message.speaker !== Speaker.CALLER &&
+				message.speaker !== Speaker.ASSISTANT &&
+				message.speaker !== Speaker.OPERATOR)
+		)
+			return null;
+		return {
+			speaker: message.speaker,
+			content: message.message,
+			sequence: message.sequence,
+			updated_at: message.updated_at
+		};
+	}
+
+	function applyAnalysis(data: {
+		summary?: string | null;
+		sentiment?: string | null;
+		sentiment_score?: number | null;
+		mood_curve?: DemoCallState['moodPoints'] | null;
+	}) {
+		callState.summary = data.summary ?? null;
+		callState.sentiment = data.sentiment ?? null;
+		callState.sentimentScore = data.sentiment_score ?? null;
+		callState.moodPoints = data.mood_curve ?? [];
+	}
+
+	function transcriptUnavailable() {
+		callState.transcriptUnavailable = true;
+		callState.step = 'error';
+		callState.errorMessage = m.errors_serviceunavailable();
+		demoCallOrb.stop();
+		wsToken = '';
+		closeWebSocket();
+	}
+
 	function connectWebSocket() {
 		if (!browser) return;
 
@@ -82,21 +135,39 @@
 		const baseUrl = window.location.origin.replace(/^http/, 'ws');
 		const wsUrl = `${baseUrl}/api/live/ws/demo/${callId}`;
 
-		ws = openSocket(wsUrl, wsToken);
+		const socket = openSocket(wsUrl, wsToken);
+		ws = socket;
 
-		ws.onmessage = (event) => {
+		socket.onmessage = (event) => {
+			if (ws !== socket) return;
 			try {
 				const data = JSON.parse(event.data);
+				if (data.call_id !== callId) return;
 
-				if (data.type === 'transcript_update' && data.message) {
-					const speaker = data.message.speaker as SpeakerType;
-					const msg = { speaker, content: data.message.message };
-
-					if (!isConversationMessage(msg)) return;
+				if (data.type === 'call_snapshot') {
+					if (!data.found || !data.call) {
+						transcriptUnavailable();
+						return;
+					}
+					callState.messages = (data.call.messages as DemoWireMessage[])
+						.map(publicMessage)
+						.filter((row): row is DemoMessage => row !== null)
+						.sort((a, b) => a.sequence - b.sequence);
+					applyAnalysis(data.call);
+					if (CALL_TERMINAL_STATUS[data.call.status as CallStatusType] === true) {
+						callState.step = 'ended';
+						demoCallOrb.stop();
+					} else if (data.call.status === CallStatus.PROCESSING) {
+						callState.step = 'connected';
+						demoCallOrb.start();
+					}
+				} else if (data.type === 'transcript_update' && data.message) {
+					const msg = publicMessage(data.message);
+					if (!msg) return;
 
 					const placement = resolveTurnPlacement(
 						callState.messages,
-						{ speaker, content: msg.content },
+						msg,
 						Boolean(data.message.replaces_open_turn),
 						(row) => row
 					);
@@ -112,33 +183,52 @@
 					}
 					demoCallOrb.speak();
 				} else if (data.type === 'call_ended') {
-					if (data.data) {
-						callState.summary = data.data.summary ?? null;
-						callState.sentiment = data.data.sentiment ?? null;
-						callState.sentimentScore = data.data.sentiment_score ?? null;
-						if (data.data.mood_curve?.length) {
-							callState.moodPoints = data.data.mood_curve;
-						}
-					}
+					if (data.data) applyAnalysis(data.data);
 					callState.step = 'ended';
 					demoCallOrb.stop();
+					wsToken = '';
 					closeWebSocket();
 				}
 			} catch {}
 		};
 
-		ws.onerror = () => {};
+		socket.onerror = () => {};
 
-		ws.onclose = (event) => {
-			if (event.code === LIVE_STREAM_UNAVAILABLE_CODE) {
-				callState.transcriptUnavailable = true;
+		socket.onclose = (event) => {
+			if (ws !== socket) return;
+			if (event.code === 1000 && callState.step === 'ended') wsToken = '';
+			if (
+				[LIVE_STREAM_UNAVAILABLE_CODE, WS_CLOSE_AUTH_FAILED, WS_CLOSE_NOT_FOUND, WS_CLOSE_INTERNAL_ERROR].includes(
+					event.code
+				)
+			) {
+				transcriptUnavailable();
 			}
 			ws = null;
 		};
 	}
 
+	async function requestDemoCancellation(data: { call_id: string; ws_token: string }) {
+		try {
+			await fetch(`/api/live/demo/${data.call_id}/cancel`, {
+				method: 'POST',
+				credentials: 'omit',
+				headers: { Authorization: `Bearer ${data.ws_token}` },
+				signal: AbortSignal.timeout(PUBLIC_API_TIMEOUT_MS)
+			});
+		} catch {}
+	}
+
 	async function submitDemoCall() {
 		if (!browser) return;
+		let data: { call_id: string; ws_token: string } | null = null;
+		let cancelled = false;
+		const cancel = () => {
+			if (cancelled) return;
+			cancelled = true;
+			if (data) void requestDemoCancellation(data);
+		};
+		cancelSubmission = cancel;
 
 		callState.step = 'ringing';
 		callState.errorMessage = '';
@@ -177,13 +267,20 @@
 				throw new Error(backendMessage);
 			}
 
-			const data: { call_id: string; ws_token: string } = await response.json();
+			data = await response.json();
+			if (!data) return;
+			if (cancelled) {
+				await requestDemoCancellation(data);
+				return;
+			}
+			if (cancelSubmission !== cancel) return;
 			callId = data.call_id;
 			wsToken = data.ws_token;
 
 			reachGoal(MetrikaGoal.DemoCall);
 			connectWebSocket();
 		} catch (err) {
+			if (cancelled || cancelSubmission !== cancel) return;
 			demoCallOrb.stop();
 			callState.step = 'error';
 			callState.errorMessage = getErrorMessage(err, m.errors_generic()) || m.errors_generic();
@@ -216,11 +313,14 @@
 
 	function handleDialogClose(open: boolean) {
 		if (!open) {
+			if (callState.step === 'ringing') cancelSubmission?.();
+			cancelSubmission = null;
 			resetDemoCall();
 		}
 	}
 
 	onDestroy(() => {
+		cancelSubmission = null;
 		demoCallOrb.stop();
 		closeWebSocket();
 	});

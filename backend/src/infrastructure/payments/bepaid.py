@@ -30,6 +30,7 @@ API_VERSION = "2"
 class _BePaidTxStatus(StrEnum):
     SUCCESSFUL = "successful"
     FAILED = "failed"
+    INCOMPLETE = "incomplete"
 
 
 class _BePaidTxType(StrEnum):
@@ -61,7 +62,7 @@ class BePaidProvider:
             return resp.json()
 
     @retry_transient
-    async def _gateway_get(self, path: str) -> dict[str, Any]:
+    async def _gateway_get(self, path: str) -> dict[str, Any] | list[dict[str, Any]]:
         async with httpx2.AsyncClient(timeout=HTTP_TIMEOUT, transport=self._transport) as client:
             resp = await client.get(
                 f"{GATEWAY_URL}{path}",
@@ -153,16 +154,26 @@ class BePaidProvider:
 
     async def get_status(self, transaction_id: str) -> WebhookEvent | None:
         try:
-            result = await self._gateway_get(f"/transactions/tracking_id/{transaction_id}")
+            result = await self._gateway_get(f"/v2/transactions/tracking_id/{transaction_id}")
         except httpx2.HTTPError as e:
             logger.warning(f"bePaid tracking_id lookup failed for transaction_id={transaction_id}: {e}")
-            return None
+            raise
 
+        if isinstance(result, list):
+            result = {"transactions": result}
         transaction: dict[str, Any] | None
         if isinstance(result.get("transaction"), dict):
             transaction = result["transaction"]
-        elif isinstance(result.get("transactions"), list) and result["transactions"]:
+        elif isinstance(result.get("transactions"), list) and len(result["transactions"]) == 1:
             transaction = result["transactions"][0]
+        elif isinstance(result.get("transactions"), list) and len(result["transactions"]) > 1:
+            return WebhookEvent(
+                event_type=WebhookEventType.PAYMENT_UNRESOLVED,
+                provider_transaction_id="",
+                amount=0,
+                currency="",
+                metadata={"tracking_id": transaction_id},
+            )
         else:
             transaction = None
 
@@ -170,7 +181,7 @@ class BePaidProvider:
             return None
 
         status = transaction.get("status")
-        if status not in (_BePaidTxStatus.SUCCESSFUL, _BePaidTxStatus.FAILED):
+        if status not in _BePaidTxStatus:
             return None
 
         return self._parse_webhook_data(transaction)
@@ -229,6 +240,8 @@ class BePaidProvider:
             event_type = WebhookEventType.REFUND
         elif status == _BePaidTxStatus.FAILED:
             event_type = WebhookEventType.PAYMENT_FAILED
+        elif status == _BePaidTxStatus.INCOMPLETE:
+            event_type = WebhookEventType.PAYMENT_UNRESOLVED
         else:
             logger.warning(f"bePaid webhook: unrecognized status={status!r} type={tx_type!r}")
             event_type = f"payment.{status.lower()}" if status else "payment.unknown"
@@ -243,6 +256,8 @@ class BePaidProvider:
         card_expiry_year = parse_int_or_none(card_info.get("exp_year"))
 
         metadata: dict = {}
+        if status == _BePaidTxStatus.FAILED:
+            metadata["declined"] = True
         tracking_id = transaction.get("tracking_id")
         if tracking_id:
             metadata["tracking_id"] = tracking_id

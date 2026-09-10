@@ -25,6 +25,8 @@ class WebhookEventType(StrEnum):
     PAYMENT_SUCCEEDED = "payment.succeeded"
     PAYMENT_FAILED = "payment.failed"
     PAYMENT_AUTHORIZED = "payment.authorized"
+    PAYMENT_AUTHENTICATION_REQUIRED = "payment.authentication_required"
+    PAYMENT_UNRESOLVED = "payment.unresolved"
     REFUND = "payment.refund"
 
 
@@ -113,6 +115,8 @@ CARD_PROVIDERS: tuple[PaymentProviderEnum, ...] = (
     PaymentProviderEnum.CLOUDPAYMENTS,
     PaymentProviderEnum.BEPAID,
 )
+
+SAVED_CARD_CHARGE_PROVIDERS = (PaymentProviderEnum.CLOUDPAYMENTS,)
 
 
 def wire_provider_configured(provider: PaymentProviderEnum) -> bool:

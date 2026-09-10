@@ -1,14 +1,18 @@
 import asyncio
 import logging
+from math import ceil
 from uuid import UUID
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile, status
 
 from src.dependencies import AssistantSvc, CallSvc, WorkspaceAdmin, WorkspaceMember, WorkspaceViewer
 from src.enums.assistant import AssistantGuidelineStatusEnum
+from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
+from src.infrastructure.rate_limiter import RateLimiter
 from src.infrastructure.storage import get_file_url
 from src.models.assistant import Assistant
 from src.schemas.assistant import (
+    AssistantCapabilities,
     AssistantConfigurationError,
     AssistantCreate,
     AssistantGuidelineListResponse,
@@ -97,6 +101,39 @@ async def get_assistant(assistant_id: UUID, ws: WorkspaceViewer, assistant_servi
     if not assistant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ассистент не найден")
     return await _build_response(assistant)
+
+
+@router.get("/{assistant_id}/capabilities")
+async def get_assistant_capabilities(
+    assistant_id: UUID,
+    ws: WorkspaceViewer,
+    call_service: CallSvc,
+) -> AssistantCapabilities:
+    """Проверяет доступные действия сохранённого ассистента и сообщает об ограничениях подключений."""
+    config = await call_service.load_assistant_config(assistant_id, ws.workspace_id)
+    if config is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ассистент не найден")
+    await call_service.db.commit()
+    allowed, retry_after = await RateLimiter.acquire(f"capabilities:{ws.workspace_id}", rate=1 / 15, capacity=3)
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Проверка уже выполнялась недавно — попробуйте чуть позже",
+            headers={"Retry-After": str(max(1, ceil(retry_after)))},
+        )
+    dispatcher = ToolDispatcher(
+        ctx=ToolContext(
+            assistant_config=config,
+            assistant_id=assistant_id,
+            session_id=f"capabilities-{assistant_id}",
+            caller_direction=None,
+            caller_phone=None,
+            test_mode=False,
+        ),
+        transcript=[],
+    )
+    await dispatcher.build_tools()
+    return dispatcher.capabilities()
 
 
 @router.get("/{assistant_id}/calls")

@@ -1,6 +1,14 @@
 from enum import StrEnum
 
 
+class CapabilityIssueEnum(StrEnum):
+    UNAVAILABLE = "unavailable"
+    UNSUPPORTED_SCHEMA = "unsupported_schema"
+    AMBIGUOUS_NAME = "ambiguous_name"
+    CONNECTION_LIMIT = "connection_limit"
+    CATALOG_LIMIT = "catalog_limit"
+
+
 class OpenAIVoiceEnum(StrEnum):
     ALLOY = "alloy"
     ASH = "ash"

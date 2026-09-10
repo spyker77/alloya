@@ -4,6 +4,7 @@ from base64 import b64encode
 
 import httpx2
 import orjson
+import pytest
 
 from src.enums.billing import PaymentProviderEnum
 from src.infrastructure.payments.base import WebhookEvent, WebhookEventType, parse_int_or_none
@@ -554,8 +555,7 @@ async def test_cp_get_status_pending_returns_none(monkeypatch, mock_json_handler
     assert await provider.get_status("order-3") is None
 
 
-async def test_cp_get_status_authorized_returns_none(monkeypatch, mock_json_handler):
-    # Authorized is a 3-DS hold still in flight — must not be replayed as terminal.
+async def test_cp_get_status_authorized_returns_unsettled_event(monkeypatch, mock_json_handler):
     _cp_config(monkeypatch)
     handler = mock_json_handler(
         {
@@ -564,13 +564,16 @@ async def test_cp_get_status_authorized_returns_none(monkeypatch, mock_json_hand
         }
     )
     provider = CloudPaymentsProvider(transport=httpx2.MockTransport(handler))
-    assert await provider.get_status("order-4") is None
+    event = await provider.get_status("order-4")
+    assert event is not None
+    assert event.event_type == WebhookEventType.PAYMENT_AUTHORIZED
 
 
-async def test_cp_get_status_http_error_returns_none(monkeypatch):
+async def test_cp_get_status_http_error_is_not_a_missing_transaction(monkeypatch):
     _cp_config(monkeypatch)
     provider = CloudPaymentsProvider(transport=httpx2.MockTransport(_raising_handler(httpx2.ConnectError("down"))))
-    assert await provider.get_status("order-5") is None
+    with pytest.raises(httpx2.HTTPError):
+        await provider.get_status("order-5")
 
 
 async def test_bp_get_status_transaction_dict_shape(monkeypatch, mock_json_handler):
@@ -621,12 +624,13 @@ async def test_bp_get_status_transactions_list_shape(monkeypatch, mock_json_hand
     assert event.provider_transaction_id == "bp-2"
 
 
-async def test_bp_get_status_pending_returns_none(monkeypatch, mock_json_handler):
+async def test_bp_get_status_incomplete_preserves_unresolved_evidence(monkeypatch, mock_json_handler):
     _bp_config(monkeypatch)
     handler = mock_json_handler(
         {
             "transaction": {
                 "uid": "bp-3",
+                "tracking_id": "pay-3",
                 "status": "incomplete",
                 "type": "payment",
                 "amount": 1000,
@@ -635,7 +639,11 @@ async def test_bp_get_status_pending_returns_none(monkeypatch, mock_json_handler
         }
     )
     provider = BePaidProvider(transport=httpx2.MockTransport(handler))
-    assert await provider.get_status("pay-3") is None
+    event = await provider.get_status("pay-3")
+    assert event.event_type == WebhookEventType.PAYMENT_UNRESOLVED
+    assert event.provider_transaction_id == "bp-3"
+    assert event.metadata == {"tracking_id": "pay-3"}
+    assert (event.amount, event.currency) == (1000, "BYN")
 
 
 async def test_bp_get_status_no_transaction_returns_none(monkeypatch, mock_json_handler):
@@ -645,10 +653,11 @@ async def test_bp_get_status_no_transaction_returns_none(monkeypatch, mock_json_
     assert await provider.get_status("pay-4") is None
 
 
-async def test_bp_get_status_http_error_returns_none(monkeypatch):
+async def test_bp_get_status_http_error_is_not_a_missing_transaction(monkeypatch):
     _bp_config(monkeypatch)
     provider = BePaidProvider(transport=httpx2.MockTransport(_raising_handler(httpx2.ConnectError("down"))))
-    assert await provider.get_status("pay-5") is None
+    with pytest.raises(httpx2.HTTPError):
+        await provider.get_status("pay-5")
 
 
 def test_a_notification_carries_our_payment_id_even_without_pass_through_data():
@@ -720,7 +729,8 @@ def test_a_cancelled_notification_never_credits_the_wallet():
         }
     )
 
-    assert event.event_type == "payment.cancelled"
+    assert event.event_type == WebhookEventType.PAYMENT_FAILED
+    assert event.metadata.get("declined") is not True
     assert event.event_type != WebhookEventType.PAYMENT_SUCCEEDED
 
 

@@ -29,6 +29,8 @@ class _CloudPaymentsStatus(StrEnum):
     COMPLETED = "Completed"
     DECLINED = "Declined"
     AUTHORIZED = "Authorized"
+    AWAITING_AUTHENTICATION = "AwaitingAuthentication"
+    CANCELLED = "Cancelled"
 
 
 def _decode_pass_through(raw: Any) -> dict:
@@ -168,7 +170,7 @@ class CloudPaymentsProvider:
             result = await self._post("/payments/find", {"InvoiceId": transaction_id})
         except httpx2.HTTPError as e:
             logger.warning(f"CloudPayments /payments/find failed for transaction_id={transaction_id}: {e}")
-            return None
+            raise
 
         if not result.get("Success"):
             return None
@@ -178,7 +180,7 @@ class CloudPaymentsProvider:
             return None
 
         status = model.get("Status")
-        if status not in (_CloudPaymentsStatus.COMPLETED, _CloudPaymentsStatus.DECLINED):
+        if status not in _CloudPaymentsStatus:
             return None
 
         return self._parse_transaction_model(model)
@@ -249,10 +251,12 @@ class CloudPaymentsProvider:
     def _event_type_from_status(status: str) -> WebhookEventType | str:
         if status == _CloudPaymentsStatus.COMPLETED:
             return WebhookEventType.PAYMENT_SUCCEEDED
-        if status == _CloudPaymentsStatus.DECLINED:
+        if status in (_CloudPaymentsStatus.DECLINED, _CloudPaymentsStatus.CANCELLED):
             return WebhookEventType.PAYMENT_FAILED
         if status == _CloudPaymentsStatus.AUTHORIZED:
             return WebhookEventType.PAYMENT_AUTHORIZED
+        if status == _CloudPaymentsStatus.AWAITING_AUTHENTICATION:
+            return WebhookEventType.PAYMENT_AUTHENTICATION_REQUIRED
         return ""
 
     @staticmethod
@@ -273,9 +277,12 @@ class CloudPaymentsProvider:
             event_type = f"payment.{status.lower()}" if status else "payment.unknown"
 
         metadata = _decode_pass_through(data.get("Data"))
+        metadata.pop("declined", None)
+        if status == _CloudPaymentsStatus.DECLINED or _is_failure_reason(data.get("ReasonCode")):
+            metadata["declined"] = True
         invoice_id = data.get("InvoiceId")
         if invoice_id:
-            metadata.setdefault("payment_id", str(invoice_id))
+            metadata["payment_id"] = str(invoice_id)
         reason = data.get("Reason")
         if reason:
             metadata.setdefault("error", str(reason))
@@ -300,9 +307,12 @@ class CloudPaymentsProvider:
             event_type = f"payment.{status.lower()}" if status else "payment.unknown"
 
         metadata = _decode_pass_through(model.get("JsonData"))
+        metadata.pop("declined", None)
+        if status == _CloudPaymentsStatus.DECLINED:
+            metadata["declined"] = True
         invoice_id = model.get("InvoiceId")
         if invoice_id:
-            metadata.setdefault("payment_id", str(invoice_id))
+            metadata["payment_id"] = str(invoice_id)
 
         return WebhookEvent(
             event_type=event_type,

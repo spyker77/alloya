@@ -10,50 +10,20 @@ from src.models.call import Call
 from src.security.destination_filter import looks_like_bad_destination
 from src.services.billing import can_workspace_make_calls
 from src.services.call import CallService
-from src.services.do_not_call import DO_NOT_CALL_DETAIL, is_do_not_call
+from src.services.dial_errors import AssistantNotFound as AssistantNotFound
+from src.services.dial_errors import BillingNotAllowed as BillingNotAllowed
+from src.services.dial_errors import ClientReferenceConflict as ClientReferenceConflict
+from src.services.dial_errors import DestinationBlocked as DestinationBlocked
+from src.services.dial_errors import DialError as DialError
+from src.services.dial_errors import DoNotCall as DoNotCall
+from src.services.dial_errors import NoPhoneNumber as NoPhoneNumber
+from src.services.dial_errors import ScheduledInPast as ScheduledInPast
+from src.services.do_not_call import is_do_not_call
 from src.taskiq.tasks.call import process_call_task
 from src.utils.phone import normalize_to_e164
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
-
-
-class DialError(Exception):
-    pass
-
-
-class DestinationBlocked(DialError):
-    def __init__(self, reason: str) -> None:
-        self.reason = reason
-        super().__init__(reason)
-
-
-class AssistantNotFound(DialError):
-    pass
-
-
-class DoNotCall(DialError):
-    def __init__(self) -> None:
-        super().__init__(DO_NOT_CALL_DETAIL)
-
-
-class BillingNotAllowed(DialError):
-    def __init__(self, reason: str) -> None:
-        self.reason = reason
-        super().__init__(reason)
-
-
-class NoPhoneNumber(DialError):
-    pass
-
-
-class ScheduledInPast(DialError):
-    pass
-
-
-class ClientReferenceConflict(DialError):
-    def __init__(self, existing_call_id: UUID):
-        self.existing_call_id = existing_call_id
 
 
 def _matching_replay(existing: Call, called_number: str, assistant_id: UUID) -> Call:

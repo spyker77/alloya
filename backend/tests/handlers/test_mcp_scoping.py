@@ -26,7 +26,7 @@ async def _add(db_session, workspace_id, url: str) -> McpConnection:
 
 def _dispatcher(config) -> ToolDispatcher:
     return ToolDispatcher(
-        ctx=ToolContext(assistant_config=config, assistant_id=uuid4(), session_id="scoping"),
+        ctx=ToolContext(caller_direction=None, assistant_config=config, assistant_id=uuid4(), session_id="scoping"),
         transcript=[],
     )
 

@@ -232,6 +232,7 @@ def manual_handler(monkeypatch, complete: bool = True, make=make_call_handler):
     handler = make()
     handler.provider_ws = AsyncMock()
     handler.provider_ws.state = SimpleNamespace(name="OPEN")
+    handler._launch_control_decision = MagicMock()
     return handler
 
 
@@ -662,6 +663,59 @@ async def test_a_stalled_reply_is_reasked_even_when_no_audio_frames_arrive(monke
     assert sent(handler) == ["response.create"]
 
 
+@pytest.mark.parametrize("make", [make_call_handler, make_web_handler])
+@pytest.mark.parametrize("probability", [0.2, 0.9], ids=["extended", "ordinary"])
+@pytest.mark.parametrize("score_before_last_frame", [False, True])
+async def test_the_monitor_settles_a_detected_pause_after_audio_frames_stop(
+    monkeypatch,
+    make,
+    probability,
+    score_before_last_frame,
+):
+    handler = manual_handler(monkeypatch, complete=False, make=lambda: make(clock=DrivenClock()))
+    release = threading.Event()
+
+    def scored(frames, rate, threshold):
+        assert release.wait(2)
+        return EndOfUtterance(complete=False, probability=probability)
+
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.score_caller_window", scored)
+    if score_before_last_frame:
+        release.set()
+    await handler._cp_caller_turns_frame(_pcm8k(100), 8000)
+    await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
+    handler.clock.advance(MANUAL_SPECULATIVE_SILENCE_MS / 1000)
+    await handler._cp_caller_vad_event(VadEvent.SILENCE_STARTED)
+    if score_before_last_frame:
+        await settle(handler)
+    handler.clock.advance((MANUAL_ENDPOINT_SILENCE_MS - MANUAL_SPECULATIVE_SILENCE_MS) / 1000)
+    await handler._cp_caller_vad_event(VadEvent.SPEECH_ENDED)
+    handler.clock.advance(0.3)
+    await handler._cp_caller_turns_frame(bytes(640), 8000)
+    if score_before_last_frame:
+        await settle(handler)
+    assert handler.caller_turn.state is CallerTurnState.ENDPOINTING
+    handler.provider_ws.send.reset_mock()
+
+    async def monitor_wait(seconds):
+        release.set()
+        await settle(handler)
+        if "input_audio_buffer.commit" in sent(handler) or handler.clock.now() >= 2.4:
+            handler.state.finalized = True
+
+    handler.clock.on_wait = monitor_wait
+    try:
+        await asyncio.wait_for(handler._cp_silence_monitor_loop(), 2)
+        assert sent(handler) == ["input_audio_buffer.commit", "response.create"]
+        assert handler.caller_turn.state is CallerTurnState.AWAITING_REPLY
+        assert handler.caller_turn.committed_reason is EndpointReasonEnum.CAP
+    finally:
+        release.set()
+        await settle(handler)
+        await handler.tool_runner.drain()
+        await handler._cp_drain_costs()
+
+
 async def test_a_reconnect_mid_reply_does_not_leave_the_caller_muted(monkeypatch):
     handler = manual_handler(monkeypatch, complete=True)
     await speak_and_stop(handler)
@@ -818,7 +872,6 @@ async def carrier_turn_handler(monkeypatch, create_call):
     handler.call_id = str(call_row.id)
     handler.assistant_config.workspace_id = call_row.workspace_id
     handler.state.waiting_for_initial_greeting = False
-    handler._launch_control_decision = MagicMock()
     yield handler
     handler._cp_cancel_caller_turn_tasks()
 
@@ -1041,27 +1094,27 @@ async def _cap_cut(handler, fragment: str) -> None:
     await handler._cp_ingest_caller_transcript(fragment)
 
 
-async def test_a_fragment_the_cap_cut_is_rejoined_whichever_order_the_events_arrive(monkeypatch):
-    for resume_first in (False, True):
-        handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
-        handler.update_call_messages = AsyncMock()
-        handler._cp_send_provider = AsyncMock()
-        resume = CallerResumedAfterCommit(EndpointReasonEnum.CAP, 180.0, None)
+@pytest.mark.parametrize("resume_first", [False, True])
+async def test_a_fragment_the_cap_cut_is_rejoined_whichever_order_the_events_arrive(monkeypatch, resume_first):
+    handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
+    handler.update_call_messages = AsyncMock()
+    handler._cp_send_provider = AsyncMock()
+    resume = CallerResumedAfterCommit(EndpointReasonEnum.CAP, 180.0, None)
 
-        if resume_first:
-            await handler._cp_run_caller_intent(CommitCallerTurn(EndpointReasonEnum.CAP, 0.0, 0.0, 0, False))
-            await handler._cp_run_caller_intent(resume)
-            await handler._cp_ingest_caller_transcript("мы занимаемся")
-        else:
-            await _cap_cut(handler, "мы занимаемся")
-            await handler._cp_run_caller_intent(resume)
-        handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="мы занимаемся")]
+    if resume_first:
+        await handler._cp_run_caller_intent(CommitCallerTurn(EndpointReasonEnum.CAP, 0.0, 0.0, 0, False))
+        await handler._cp_run_caller_intent(resume)
+        await handler._cp_ingest_caller_transcript("мы занимаемся")
+    else:
+        await _cap_cut(handler, "мы занимаемся")
+        await handler._cp_run_caller_intent(resume)
+    handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="мы занимаемся")]
 
-        await handler._cp_ingest_caller_transcript("ремонтом квартир")
+    await handler._cp_ingest_caller_transcript("ремонтом квартир")
 
-        committed = [c.args[0] for c in handler.update_call_messages.await_args_list]
-        assert committed[-1].content == "мы занимаемся ремонтом квартир"
-        assert committed[-1].turn is TurnPlacementEnum.OPEN_TURN
+    committed = [c.args[0] for c in handler.update_call_messages.await_args_list]
+    assert committed[-1].content == "мы занимаемся ремонтом квартир"
+    assert committed[-1].turn is TurnPlacementEnum.OPEN_TURN
 
 
 async def test_a_growing_prefix_transcript_is_never_doubled_when_rejoined(monkeypatch):
@@ -1304,6 +1357,7 @@ async def test_authoritative_caller_speech_rejects_a_late_response_on_both_legs(
                 {
                     "type": "response.output_audio.delta",
                     "item_id": item,
+                    "response_id": item,
                     "delta": base64.b64encode(b"\x10\x27" * 2400).decode(),
                 }
             ).decode()

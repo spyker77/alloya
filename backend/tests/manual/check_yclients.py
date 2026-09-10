@@ -74,6 +74,7 @@ async def main() -> None:
     if args.uninstall:
         _section(f"uninstall salon={salon_id} app={application_id}")
         context = IntegrationContext(
+            direction=None,
             workspace_id=uuid4(),
             connection_id=uuid4(),
             provider=IntegrationProviderEnum.YCLIENTS,
@@ -99,6 +100,7 @@ async def main() -> None:
     print("✅ install OK")
 
     context = IntegrationContext(
+        direction=None,
         workspace_id=uuid4(),
         connection_id=uuid4(),
         provider=IntegrationProviderEnum.YCLIENTS,

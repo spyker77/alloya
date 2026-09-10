@@ -28,6 +28,7 @@ def _wrap(payload: dict) -> dict:
 
 def _make_context(config: dict | None = None) -> IntegrationContext:
     return IntegrationContext(
+        direction=None,
         workspace_id=uuid4(),
         connection_id=uuid4(),
         provider=IntegrationProviderEnum.BNOVO,
@@ -538,7 +539,7 @@ async def test_check_availability_skips_the_call_when_start_tier_was_recorded(pa
     assert not [path for path in calls if "availability" in path]
 
 
-async def test_validator_records_start_tier_when_paid_probe_is_denied(patch_integration_client):
+async def test_validator_refuses_access_without_the_advertised_availability_capability(patch_integration_client):
     def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/api/v1/auth"):
             return _auth_response()
@@ -547,9 +548,8 @@ async def test_validator_records_start_tier_when_paid_probe_is_denied(patch_inte
         return httpx2.Response(404)
 
     patch_integration_client(BnovoClient, handler)
-    result = await bnovo_provider.validate_credentials({"account_id": 32145, "api_password": "secret"})
-    assert result.external_account_id == "32145"
-    assert result.config["tier"] == bnovo_provider.TIER_START
+    with pytest.raises(IntegrationBusinessError):
+        await bnovo_provider.validate_credentials({"account_id": 32145, "api_password": "secret"})
 
 
 async def test_validator_records_professional_tier_when_paid_probe_succeeds(patch_integration_client):

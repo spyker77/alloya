@@ -37,6 +37,7 @@ from src.services.payment_errors import (
     InvoiceProviderError,
     LegalEntityProfileIncomplete,
     LegalEntityProfileRequired,
+    PaymentOutcomePending,
     PaymentSetupPending,
     RenewalPaymentPending,
     RubSbpPlanRequired,
@@ -50,11 +51,11 @@ from src.services.payment_errors import (
     TopupSubscriptionRequired,
     TrialTopupUnavailable,
 )
-from src.services.payment_lifetime import pending_can_still_settle
+from src.services.payment_lifetime import UNKNOWN_OUTCOME_KEY, pending_can_still_settle
 from src.services.payment_metadata import PARTNER_ATTRIBUTION_CAPTURED_KEY, retain_financial_metadata
 from src.services.plan_catalog import plan_display_name, plan_price
 from src.services.renewal_settlement import renewal_bounds
-from src.services.subscription_schedule import payment_renews_this_subscription
+from src.services.subscription_schedule import renewal_plan_is_available
 from src.services.workspace import WorkspaceNotFound
 from src.utils.currency import format_amount
 from src.utils.time_utils import utcnow
@@ -131,12 +132,33 @@ class PurchaseMixin:
         existing = await lock_workspace_subscription(self.db, workspace_id)
         if existing is not None and await self.has_pending_renewal(existing):
             raise RenewalPaymentPending()
+        if await self.has_unresolved_card_payment(workspace_id):
+            raise PaymentOutcomePending()
         if (
             existing is not None
             and existing.status in (SubscriptionStatusEnum.ACTIVE, SubscriptionStatusEnum.PAST_DUE)
             and has_paid_coverage(existing, utcnow())
         ):
             raise ActiveSubscriptionExists()
+
+    async def has_unresolved_card_payment(self, workspace_id: UUID) -> bool:
+        return await self.unresolved_card_payment(workspace_id) is not None
+
+    async def unresolved_card_payment(self, workspace_id: UUID) -> Payment | None:
+        return (
+            await self.db.execute(
+                select(Payment)
+                .where(
+                    Payment.workspace_id == workspace_id,
+                    Payment.status == PaymentStatusEnum.PENDING,
+                    Payment.payment_provider.in_(CARD_PROVIDERS),
+                    Payment.provider_data[UNKNOWN_OUTCOME_KEY].astext.is_not(None),
+                )
+                .order_by(Payment.created_at, Payment.id)
+                .limit(1)
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
 
     async def create_checkout(
         self,
@@ -175,7 +197,7 @@ class PurchaseMixin:
                 Payment.currency == plan.currency,
                 Payment.subscription_id.is_(None),
                 Payment.status == PaymentStatusEnum.PENDING,
-                Payment.created_at >= now - CHECKOUT_DEBOUNCE,
+                pending_can_still_settle(now),
             )
             .order_by(Payment.created_at.desc())
             .limit(1)
@@ -186,7 +208,7 @@ class PurchaseMixin:
             if not (setup.get("checkout_token") or setup.get("redirect_url")):
                 raise PaymentSetupPending()
             logger.info(
-                f"Checkout debounce: returning in-flight Payment {existing_payment.id} for workspace {workspace_id}"
+                f"Checkout reuse: returning in-flight Payment {existing_payment.id} for workspace {workspace_id}"
             )
             return CheckoutResponse(
                 checkout_token=setup.get("checkout_token"),
@@ -523,7 +545,7 @@ class PurchaseMixin:
                     ),
                 )
             ).scalar_one_or_none()
-            if subscription is None or not await payment_renews_this_subscription(self.db, subscription, plan_id):
+            if subscription is None or not await renewal_plan_is_available(self.db, subscription, plan_id):
                 raise BillingPlanUnavailable()
             service_period_start, service_period_end = renewal_bounds(subscription)
         elif not plan.is_active or subscription_id is not None:
@@ -585,6 +607,8 @@ class PurchaseMixin:
 
     async def _ensure_topup_allowed(self, workspace_id: UUID, amount: int) -> CurrencyEnum:
         workspace = await self._lock_purchase_workspace(workspace_id)
+        if await self.has_unresolved_card_payment(workspace_id):
+            raise PaymentOutcomePending()
         currency = workspace.billing_currency
         if amount < TOPUP_MIN_KOPECKS:
             raise TopupAmountTooLow(TOPUP_MIN_KOPECKS, currency)

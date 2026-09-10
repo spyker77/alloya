@@ -250,6 +250,7 @@ class IntegrationService:
                 display_name=connection.display_name,
                 config=dict(connection.config),
                 credentials=plaintext,
+                direction=None,
             )
             try:
                 await spec.marketplace_uninstaller(context)

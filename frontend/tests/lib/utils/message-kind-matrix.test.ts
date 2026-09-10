@@ -7,11 +7,25 @@ const message = (kind: string) => ({
 	speaker: Speaker.ASSISTANT,
 	kind,
 	content: kind === MessageKind.WHISPER ? '[WHISPER] тише, клиент раздражён' : 'реплика для матрицы',
+	action_outcome:
+		kind === MessageKind.ACTION
+			? {
+					assistant_id: null,
+					assistant_name: 'Продажи',
+					tool_name: 'lookup',
+					outcome: 'read' as const,
+					summary: 'Данные получены'
+				}
+			: null,
 	sequence: 1,
 	created_at: '2026-08-12T10:00:00Z'
 });
 
 const RENDERING_INTENT: Record<string, (rows: TranscriptRow[]) => void> = {
+	[MessageKind.ACTION]: (rows) => {
+		expect(rows).toHaveLength(1);
+		expect(rows[0]).toMatchObject({ kind: 'action', outcome: { outcome: 'read', summary: 'Данные получены' } });
+	},
 	[MessageKind.SPEECH]: (rows) => {
 		expect(rows).toHaveLength(1);
 		expect(rows[0].kind).toBe('message');

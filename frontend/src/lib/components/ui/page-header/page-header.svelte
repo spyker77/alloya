@@ -8,6 +8,7 @@
 	interface Props {
 		title: string;
 		backHref?: string;
+		onBackClick?: (event: MouseEvent) => void;
 		description?: string;
 		class?: string;
 		leading?: Snippet;
@@ -20,6 +21,7 @@
 	let {
 		title,
 		backHref,
+		onBackClick,
 		description,
 		class: className,
 		leading,
@@ -33,7 +35,7 @@
 <div class={cn('mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between', className)}>
 	<div class="flex items-center gap-4">
 		{#if backHref}
-			<Button variant="ghost" size="icon" href={backHref} aria-label={m.common_goback()}>
+			<Button variant="ghost" size="icon" href={backHref} onclick={onBackClick} aria-label={m.common_goback()}>
 				<ChevronLeft class="h-5 w-5" />
 			</Button>
 		{/if}

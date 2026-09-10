@@ -52,6 +52,8 @@ export const auth_invitedetected = (): string => 'Вас пригласили в
 export const auth_loginsubtitle = (): string => 'Войдите в свой профиль.';
 export const auth_loginwithinvite = (): string => 'Войдите, чтобы присоединиться к рабочему пространству';
 export const auth_onboarding_title = (): string => 'Выберите, как продолжить';
+export const auth_choose_workspace_title = (): string => 'Выберите рабочее пространство';
+export const auth_choose_workspace_desc = (): string => 'Где продолжить работу?';
 export const auth_onboarding_desc = (): string =>
 	'Ваш профиль сохранён. Присоединитесь по приглашению или создайте новое рабочее пространство.';
 export const auth_onboarding_create_title = (): string => 'Создать рабочее пространство';

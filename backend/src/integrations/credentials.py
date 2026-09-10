@@ -42,4 +42,5 @@ async def load_integration_context(
         display_name=connection.display_name,
         config=dict(connection.config),
         credentials=plaintext,
+        direction=None,
     )

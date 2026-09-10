@@ -206,7 +206,7 @@ async def test_a_call_delivered_before_cancellation_is_still_billed(
 ):
     sub = await create_subscription(credit_balance=5_000_000, cycle_bundle_seconds_used=60_000)
     call = await create_call(started_at=utcnow())
-    await capture_call_billing(db_session, call, call.started_at)
+    await capture_call_billing(db_session, call)
     transition(sub, SubscriptionStatusEnum.CANCELLED, "cancelled after call started")
     await db_session.commit()
 

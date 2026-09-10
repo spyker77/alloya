@@ -9,7 +9,6 @@
 	}
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { goto } from '$app/navigation';
-	import { toast } from 'svelte-sonner';
 	import { page } from '$app/state';
 	import { type WorkspaceResponse as WorkspaceType } from '$lib/api/generated';
 	import { auth } from '$lib/stores/auth.svelte';
@@ -45,18 +44,13 @@
 
 	let activeTab = $state<Tab>(getInitialTab());
 
-	let announcedOutcome = false;
+	let returnedFromPayment = $state(false);
 	$effect(() => {
-		if (announcedOutcome) return;
+		if (returnedFromPayment) return;
 		const topup = page.url.searchParams.get('topup');
 		const checkout = page.url.searchParams.get('checkout');
 		if (!topup && !checkout) return;
-		announcedOutcome = true;
-
-		if (topup === 'success') toast.success(m.billing_return_topup_success());
-		else if (topup === 'fail') toast.error(m.billing_return_topup_fail());
-		else if (checkout === 'success') toast.success(m.billing_return_checkout_success());
-		else if (checkout === 'fail') toast.error(m.billing_return_checkout_fail());
+		returnedFromPayment = true;
 
 		const url = new URL(page.url);
 		url.searchParams.delete('topup');
@@ -188,6 +182,9 @@
 	{/if}
 
 	{#if activeTab === 'billing' && isOwner}
+		{#if returnedFromPayment}
+			<Alert>{m.billing_return_check_status()}</Alert>
+		{/if}
 		<BillingTab />
 	{/if}
 

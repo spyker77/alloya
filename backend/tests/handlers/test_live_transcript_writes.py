@@ -1,17 +1,44 @@
-from unittest.mock import AsyncMock
+import asyncio
+from contextlib import asynccontextmanager, nullcontext
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from tests.handlers._factories import make_call_handler
 
+from src.enums.common import CurrencyEnum
 from src.enums.telephony import SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers.messages import MessageBuilder
+from src.infrastructure.db import db_context
+from src.models.call import Call
 from src.models.message import Message
+from src.models.workspace import Workspace
+from src.schemas.call import MessageResponse
 
 
 @pytest.fixture
 async def handler(create_call):
     call = await create_call()
+    return make_call_handler(call=call)
+
+
+@pytest.fixture
+async def committed_handler(committed_billing_database, monkeypatch):
+    async with db_context() as db:
+        workspace = Workspace(name="Transcript ordering", slug=f"transcript-{uuid4().hex}")
+        db.add(workspace)
+        await db.flush()
+        call = Call(
+            workspace_id=workspace.id,
+            called_number="+79991234567",
+            outgoing_number="+79997654321",
+            currency=CurrencyEnum.RUB,
+        )
+        db.add(call)
+        await db.commit()
+    monkeypatch.setattr("src.handlers.call.publish_workspace_event", AsyncMock())
     return make_call_handler(call=call)
 
 
@@ -137,3 +164,238 @@ async def test_a_rewrite_publishes_the_replace_flag_and_an_append_does_not(handl
 
     flags = [call.kwargs["replaces_open_turn"] for call in handler._publish_live_transcript.await_args_list]
     assert flags == [False, True]
+
+
+async def test_live_revisions_match_committed_sql_rows_with_microsecond_ordering(
+    handler,
+    db_session,
+    fresh_session_db,
+    monkeypatch,
+):
+    published = AsyncMock()
+    monkeypatch.setattr("src.handlers.call.publish_workspace_event", published)
+    await db_session.commit()
+    await speak(handler, SpeakerEnum.CALLER, "первая реплика", False)
+    message_id = handler.state.messages[0].id
+
+    async with db_context() as db:
+        persisted = await db.get(Message, message_id)
+        initial_revision = persisted.updated_at
+        assert published.await_args.args[1].message.updated_at == initial_revision
+        assert MessageResponse.model_validate(persisted).updated_at == initial_revision
+        base = datetime(2099, 1, 1, microsecond=123400, tzinfo=UTC)
+        await db.execute(update(Message).where(Message.id == message_id).values(updated_at=base))
+        await db.commit()
+
+    monkeypatch.setattr("src.handlers.call.utcnow", lambda: base - timedelta(seconds=1))
+    for index, content in enumerate(["первая правка", "вторая правка"], 1):
+        await speak(handler, SpeakerEnum.CALLER, content, True)
+        async with db_context() as db:
+            persisted = await db.get(Message, message_id)
+            snapshot = MessageResponse.model_validate(persisted)
+        event = published.await_args.args[1].message
+        expected = base + timedelta(microseconds=index)
+        assert event.updated_at == snapshot.updated_at == expected
+        assert handler.state.messages[0].updated_at == expected
+        assert event.message == snapshot.content == content
+        assert event.sequence == snapshot.sequence == 0
+        assert event.model_dump(mode="json")["updated_at"] == snapshot.model_dump(mode="json")["updated_at"]
+    assert published.await_count == 3
+
+
+@pytest.mark.parametrize("turn_open", [False, True], ids=["append", "rewrite"])
+async def test_a_failed_commit_never_publishes_an_uncommitted_message_revision(
+    handler,
+    db_session,
+    fresh_session_db,
+    monkeypatch,
+    turn_open,
+):
+    published = AsyncMock()
+    monkeypatch.setattr("src.handlers.call.publish_workspace_event", published)
+    await db_session.commit()
+    await speak(handler, SpeakerEnum.CALLER, "сохранённый текст", False)
+    message_id = handler.state.messages[0].id
+    initial_revision = published.await_args.args[1].message.updated_at
+    assert initial_revision is not None
+
+    @asynccontextmanager
+    async def failing_commit():
+        async with db_context() as db:
+
+            async def reject_commit():
+                await db.flush()
+                raise OSError("commit rejected")
+
+            with patch.object(db, "commit", reject_commit):
+                yield db
+
+    monkeypatch.setattr("src.handlers.call.db_context", failing_commit)
+    assert await speak(handler, SpeakerEnum.CALLER, "несохранённый текст", turn_open)
+    event = published.await_args.args[1].message
+    assert event.message == "несохранённый текст"
+    assert event.updated_at is None
+    async with db_context() as db:
+        persisted = await db.get(Message, message_id)
+        assert persisted.content == "сохранённый текст"
+        assert persisted.updated_at == initial_revision
+        stored = (await db.execute(select(Message).where(Message.call_id == handler.call.id))).scalars().all()
+        assert len(stored) == 1
+
+
+@pytest.mark.parametrize("existing", [False, True], ids=["pending-insert", "existing-row"])
+@pytest.mark.parametrize("pause", ["before_sql", "before_commit", "after_commit"])
+async def test_concurrent_transcript_writes_keep_arrival_and_commit_order(
+    committed_handler,
+    monkeypatch,
+    existing,
+    pause,
+):
+    handler = committed_handler
+    if existing:
+        await speak(handler, SpeakerEnum.CALLER, "начало", False)
+    published = AsyncMock()
+    monkeypatch.setattr("src.handlers.call.publish_workspace_event", published)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    second_started = asyncio.Event()
+    second_entered_db = asyncio.Event()
+    first = None
+
+    @asynccontextmanager
+    async def paused_session():
+        is_first = asyncio.current_task() is first
+        if not is_first:
+            second_entered_db.set()
+        if is_first and pause == "before_sql":
+            entered.set()
+            await release.wait()
+        async with db_context() as db:
+            commit = db.commit
+
+            async def paused_commit():
+                if pause == "after_commit":
+                    await commit()
+                entered.set()
+                await release.wait()
+                if pause == "before_commit":
+                    await commit()
+
+            if is_first and pause != "before_sql":
+                with patch.object(db, "commit", paused_commit):
+                    yield db
+            else:
+                yield db
+
+    monkeypatch.setattr("src.handlers.call.db_context", paused_session)
+
+    async def second_write():
+        second_started.set()
+        return await speak(handler, SpeakerEnum.CALLER, "последняя правка", True)
+
+    first = asyncio.create_task(speak(handler, SpeakerEnum.CALLER, "первая правка", existing))
+    second = None
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        second = asyncio.create_task(second_write())
+        await asyncio.wait_for(second_started.wait(), 5)
+        assert not second_entered_db.is_set()
+        assert handler.state.messages[0].content == "первая правка"
+        release.set()
+        assert await asyncio.wait_for(asyncio.gather(first, second), 5) == [True, True]
+        async with db_context() as db:
+            stored = (await db.execute(select(Message).where(Message.call_id == handler.call.id))).scalars().all()
+        assert len(stored) == 1
+        first_event, second_event = [entry.args[1].message for entry in published.await_args_list]
+        assert first_event.message == "первая правка"
+        assert second_event.message == stored[0].content == handler.state.messages[0].content == "последняя правка"
+        assert first_event.updated_at < second_event.updated_at
+        assert second_event.updated_at == stored[0].updated_at == handler.state.messages[0].updated_at
+        assert first_event.sequence == second_event.sequence == 0
+    finally:
+        release.set()
+        pending = [task for task in (first, second) if task is not None]
+        for task in pending:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+
+
+async def test_delayed_live_publication_cannot_hold_or_rewind_a_newer_sql_revision(committed_handler, monkeypatch):
+    handler = committed_handler
+    await speak(handler, SpeakerEnum.CALLER, "начало", False)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    delivered = []
+
+    async def publish(workspace_id, event):
+        if event.message.message == "первая правка":
+            entered.set()
+            await release.wait()
+        delivered.append(event.message)
+
+    monkeypatch.setattr("src.handlers.call.publish_workspace_event", publish)
+    first = asyncio.create_task(speak(handler, SpeakerEnum.CALLER, "первая правка", True))
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        assert await asyncio.wait_for(speak(handler, SpeakerEnum.CALLER, "последняя правка", True), 5)
+        async with db_context() as db:
+            stored = (await db.execute(select(Message).where(Message.call_id == handler.call.id))).scalar_one()
+        assert stored.content == handler.state.messages[0].content == "последняя правка"
+        revision = stored.updated_at
+        assert delivered[0].updated_at == handler.state.messages[0].updated_at == revision
+        release.set()
+        assert await asyncio.wait_for(first, 5)
+        assert [event.message for event in delivered] == ["последняя правка", "первая правка"]
+        assert delivered[1].updated_at < revision
+        assert handler.state.messages[0].content == "последняя правка"
+        assert handler.state.messages[0].updated_at == revision
+    finally:
+        release.set()
+        if not first.done():
+            first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+
+
+async def test_older_sql_write_reproduces_rollback_without_handler_serialization(committed_handler, monkeypatch):
+    handler = committed_handler
+    await speak(handler, SpeakerEnum.CALLER, "начало", False)
+    handler._transcript_write_lock = nullcontext()
+    published = AsyncMock()
+    monkeypatch.setattr("src.handlers.call.publish_workspace_event", published)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    first = None
+
+    @asynccontextmanager
+    async def delayed_first_session():
+        if asyncio.current_task() is first:
+            entered.set()
+            await release.wait()
+        async with db_context() as db:
+            yield db
+
+    monkeypatch.setattr("src.handlers.call.db_context", delayed_first_session)
+    first = asyncio.create_task(speak(handler, SpeakerEnum.CALLER, "устаревшая правка", True))
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        assert await asyncio.wait_for(speak(handler, SpeakerEnum.CALLER, "свежая правка", True), 5)
+        async with db_context() as db:
+            stored = (await db.execute(select(Message).where(Message.call_id == handler.call.id))).scalar_one()
+            assert stored.content == "свежая правка"
+            newer_input_revision = stored.updated_at
+        release.set()
+        assert await asyncio.wait_for(first, 5)
+        async with db_context() as db:
+            stored = (await db.execute(select(Message).where(Message.call_id == handler.call.id))).scalar_one()
+            assert stored.content == "устаревшая правка"
+            assert stored.updated_at > newer_input_revision
+        events = [entry.args[1].message for entry in published.await_args_list]
+        assert [event.message for event in events] == ["свежая правка", "устаревшая правка"]
+        assert events[0].updated_at == newer_input_revision
+        assert events[1].updated_at == stored.updated_at
+    finally:
+        release.set()
+        if not first.done():
+            first.cancel()
+        await asyncio.gather(first, return_exceptions=True)

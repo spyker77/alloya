@@ -9,9 +9,7 @@ const SINK = readFileSync(resolve(__dirname, '../../src/routes/dashboard/kitchen
 const EXCLUDED: Record<string, string> = {
 	'bottom-tab-bar': 'reads the router and live route state; visible on every mobile dashboard page',
 	'command-palette': 'portal plus global hotkey plus focus trap; cannot sit inline in a gallery',
-	'confirm-dialog': 'interactive overlay; opening it inline hijacks the page',
 	dialog: 'interactive overlay; opening it inline hijacks the page',
-	'markdown-editor': 'heavy editor; the knowledge page is its home',
 	'mobile-sort-selector': 'wraps table sort state; exercised on every list page',
 	'navigation-progress': 'fires only during route transitions',
 	'trial-banner': 'store-driven wrapper; its layout lives in notice-banner, which the gallery shows',

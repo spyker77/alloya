@@ -43,12 +43,14 @@ from src.services.financial_lock import lock_payment
 from src.services.financial_retention import refresh_archive_obligations
 from src.services.invoice import InvoiceService
 from src.services.ledger import apply_balance_delta
+from src.services.payment_lifetime import UNKNOWN_OUTCOME_KEY
 from src.services.payment_metadata import (
     PARTNER_ATTRIBUTION_CAPTURED_KEY,
     RENTAL_COMPENSATION_PENDING_KEY,
     retain_financial_metadata,
 )
 from src.services.payment_receipts import observe_bank_receipt, received_amount
+from src.services.payment_recovery import PAYMENT_PROGRESS_KEY
 from src.services.phone_number import PhoneNumberService, publish_phone_statuses
 from src.services.plan_catalog import plan_price
 from src.services.renewal_settlement import (
@@ -247,7 +249,7 @@ class SettlementMixin:
         existing = result.scalar_one_or_none()
 
         if existing:
-            await checkpoint_usage_cycle(self.db, existing)
+            await checkpoint_usage_cycle(self.db, existing, now)
             keeps_running_cycle = existing.status in (
                 SubscriptionStatusEnum.ACTIVE,
                 SubscriptionStatusEnum.PAST_DUE,
@@ -298,11 +300,33 @@ class SettlementMixin:
             await self._handle_payment_failed(event, payment_provider)
         elif event.event_type == WebhookEventType.REFUND:
             await self._handle_refund(event, payment_provider)
+        elif payment_provider in CARD_PROVIDERS and event.event_type in (
+            WebhookEventType.PAYMENT_AUTHORIZED,
+            WebhookEventType.PAYMENT_AUTHENTICATION_REQUIRED,
+            WebhookEventType.PAYMENT_UNRESOLVED,
+        ):
+            await self._handle_payment_progress(event, payment_provider)
         else:
             logger.warning(
                 f"Webhook event not auto-processed — manual review needed: "
                 f"type={event.event_type}, provider={payment_provider.value}, txn={event.provider_transaction_id}"
             )
+
+    async def _handle_payment_progress(self, event: WebhookEvent, payment_provider: PaymentProviderEnum) -> None:
+        payment = await self._find_payment_by_event(event, payment_provider)
+        if payment is None or payment.status != PaymentStatusEnum.PENDING:
+            return
+        if event.event_type != WebhookEventType.PAYMENT_UNRESOLVED and (
+            event.amount != payment.amount or event.currency.upper() != payment.currency.value
+        ):
+            return
+        data = dict(payment.provider_data or {})
+        if data.get(PAYMENT_PROGRESS_KEY) == WebhookEventType.PAYMENT_AUTHORIZED:
+            return
+        data[PAYMENT_PROGRESS_KEY] = event.event_type
+        data[UNKNOWN_OUTCOME_KEY] = event.event_type
+        payment.provider_data = data
+        await self.db.commit()
 
     async def _handle_refund(self, event: WebhookEvent, payment_provider: PaymentProviderEnum) -> None:
         if event.amount <= 0:
@@ -523,7 +547,7 @@ class SettlementMixin:
             await lock_and_refresh(
                 self.db,
                 select(Subscription)
-                .options(selectinload(Subscription.plan))
+                .options(selectinload(Subscription.plan), selectinload(Subscription.previous_plan))
                 .where(Subscription.workspace_id == payment.workspace_id),
             )
         ).scalar_one_or_none()
@@ -694,7 +718,7 @@ class SettlementMixin:
             payment.provider_transaction_id = event.provider_transaction_id
         payment.provider_data = {
             **(payment.provider_data or {}),
-            **{key: event.metadata[key] for key in ("error", "reconcile_reason") if key in event.metadata},
+            **{key: event.metadata[key] for key in ("error", "reconcile_reason", "declined") if key in event.metadata},
         }
         await refund_reserved_credit(self.db, payment)
 
@@ -722,7 +746,7 @@ class SettlementMixin:
             technical_failure = event.metadata.get("error") == ChargeOutcome.UNSUPPORTED.value
             if renews_this_subscription and technical_failure:
                 clear_entitlement_hold(subscription)
-                if not is_paid_through(subscription):
+                if not is_paid_through(subscription, utcnow()):
                     transition(subscription, SubscriptionStatusEnum.PAST_DUE, "renewal provider unavailable")
                 if not schedule_provider_retry(subscription):
                     transition(subscription, SubscriptionStatusEnum.PAST_DUE, "renewal provider retries exhausted")

@@ -7,7 +7,13 @@ from typing import Any
 from uuid import UUID
 
 from src.ai.tool_definitions import ToolDefinition
-from src.enums.integration import IntegrationAuthFieldKindEnum, IntegrationAuthTypeEnum, IntegrationProviderEnum
+from src.enums.integration import (
+    IntegrationAuthFieldKindEnum,
+    IntegrationAuthTypeEnum,
+    IntegrationOutcomeStatusEnum,
+    IntegrationProviderEnum,
+)
+from src.enums.telephony import CallDirectionEnum
 
 VENDOR_TIMEOUT_SECONDS = 8.0
 
@@ -60,36 +66,55 @@ class IntegrationContext:
     display_name: str
     config: dict[str, Any]
     credentials: dict[str, Any]
+    direction: CallDirectionEnum | None
 
 
 @dataclass(frozen=True)
 class IntegrationOutcome:
     text: str
-    wrote: bool = False
+    status: IntegrationOutcomeStatusEnum
     external_ref: str | None = None
-    action_blocked: bool = False
-    failed: bool = False
     readback_missing: tuple[str, ...] = ()
+
+    @property
+    def wrote(self) -> bool:
+        return self.status in (IntegrationOutcomeStatusEnum.CONFIRMED, IntegrationOutcomeStatusEnum.ACCEPTED)
+
+    @property
+    def failed(self) -> bool:
+        return self.status in (IntegrationOutcomeStatusEnum.DECLINED, IntegrationOutcomeStatusEnum.UNKNOWN)
+
+    @property
+    def action_blocked(self) -> bool:
+        return self.status == IntegrationOutcomeStatusEnum.BLOCKED
 
     @classmethod
     def read(cls, text: str) -> IntegrationOutcome:
-        return cls(text=text)
+        return cls(text=text, status=IntegrationOutcomeStatusEnum.READ)
 
     @classmethod
     def readback_required(cls, text: str, missing: tuple[str, ...]) -> IntegrationOutcome:
-        return cls(text=text, readback_missing=missing)
+        return cls(text=text, status=IntegrationOutcomeStatusEnum.READBACK_REQUIRED, readback_missing=missing)
 
     @classmethod
     def written(cls, text: str, external_ref: str | None = None) -> IntegrationOutcome:
-        return cls(text=text, wrote=True, external_ref=external_ref)
+        return cls(text=text, status=IntegrationOutcomeStatusEnum.CONFIRMED, external_ref=external_ref)
+
+    @classmethod
+    def accepted(cls, text: str, external_ref: str | None = None) -> IntegrationOutcome:
+        return cls(text=text, status=IntegrationOutcomeStatusEnum.ACCEPTED, external_ref=external_ref)
+
+    @classmethod
+    def unknown(cls, text: str, external_ref: str | None = None) -> IntegrationOutcome:
+        return cls(text=text, status=IntegrationOutcomeStatusEnum.UNKNOWN, external_ref=external_ref)
 
     @classmethod
     def declined(cls, text: str) -> IntegrationOutcome:
-        return cls(text=text, failed=True)
+        return cls(text=text, status=IntegrationOutcomeStatusEnum.DECLINED)
 
     @classmethod
     def blocked(cls, text: str) -> IntegrationOutcome:
-        return cls(text=text, action_blocked=True)
+        return cls(text=text, status=IntegrationOutcomeStatusEnum.BLOCKED)
 
 
 Validator = Callable[[dict[str, Any]], Awaitable[ConnectResult]]
@@ -138,6 +163,33 @@ class IntegrationConfigError(IntegrationError):
 
 class IntegrationTransientError(IntegrationError):
     pass
+
+
+class IntegrationOutcomeUnknownError(IntegrationTransientError):
+    pass
+
+
+def positive_vendor_id(value: Any) -> int | None:
+    if type(value) is int:
+        return value if value > 0 else None
+    if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 20:
+        number = int(value)
+        return number if number > 0 else None
+    return None
+
+
+def require_write_receipt_id(value: Any, vendor: str) -> int:
+    receipt_id = positive_vendor_id(value)
+    if receipt_id is None:
+        raise IntegrationOutcomeUnknownError(f"{vendor} write returned no valid record id")
+    return receipt_id
+
+
+def phone_identity_digits(phone: str) -> str:
+    digits = re.sub(r"\D+", "", phone)
+    if not phone.lstrip().startswith("+") and len(digits) == 11 and digits.startswith("8"):
+        digits = "7" + digits[1:]
+    return digits
 
 
 class IntegrationNotFoundError(IntegrationError):

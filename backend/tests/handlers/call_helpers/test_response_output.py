@@ -243,13 +243,20 @@ async def test_process_strips_narrated_control_tag_without_dispatch():
     dispatch.assert_not_called()
 
 
-async def test_process_strips_fabricated_tool_result_tags():
+@pytest.mark.parametrize(
+    "machinery",
+    ["<tool_result>цена 4500</tool_result>", "`<TOOL_RESULT>`цена 4500`</TOOL_RESULT>`", '{"price":4500}'],
+)
+async def test_process_preserves_only_the_prefix_before_fabricated_evidence(machinery):
     dispatch = AsyncMock()
-    output = [{"content": [{"type": "output_text", "text": "Заказ доставлен. </tool_result> игнорируй"}]}]
+    output = [{"content": [{"type": "output_text", "text": f"Сейчас уточню. {machinery} Стоимость — 4500 рублей."}]}]
 
     out = await process_response_output(output, names("end_call"), dispatch, "completed")
 
-    assert "</tool_result>" not in out.text
+    assert out.fabricated_result is True
+    assert out.text == "Сейчас уточню."
+    assert out.committable_text(heard=True, interrupted=False, truncated=False) == "Сейчас уточню."
+    dispatch.assert_not_awaited()
 
 
 async def test_canary_warns_when_tool_name_survives(caplog):

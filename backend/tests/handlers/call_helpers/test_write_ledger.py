@@ -1,10 +1,12 @@
 import asyncio
+from dataclasses import replace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
+from tests.handlers._tool_catalog import offer_integrations
 
-from src.enums.integration import IntegrationProviderEnum
+from src.enums.integration import IntegrationOutcomeStatusEnum, IntegrationProviderEnum
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.tool_classification import classify_tools
@@ -24,7 +26,20 @@ from src.integrations.yclients import provider as yclients_provider
 
 DISPATCH_MODULE = "src.handlers.call_helpers.tool_dispatch"
 BOOK = "yclients_book_appointment"
-BOOK_ARGS = {"service_id": 42, "datetime": "2026-05-01T11:00:00", "phone": "+79991234567"}
+BOOK_ARGS = {
+    "service_id": 42,
+    "datetime": "2026-05-01T11:00:00",
+    "phone": "+79991234567",
+    "fullname": "Иван Иванов",
+}
+
+
+@pytest.fixture
+def fake_integration_spec_factory(fake_integration_spec_factory):
+    def factory(**kwargs):
+        return replace(fake_integration_spec_factory(**kwargs), tools=yclients_provider.SPEC.tools)
+
+    return factory
 
 
 def _read_back_transcript() -> list[MessageInput]:
@@ -36,10 +51,12 @@ def _read_back_transcript() -> list[MessageInput]:
     ]
 
 
-def _dispatcher(assistant_config_factory) -> ToolDispatcher:
-    ctx = ToolContext(assistant_config=assistant_config_factory(), assistant_id=uuid4(), session_id="test")
+async def _dispatcher(assistant_config_factory) -> ToolDispatcher:
+    ctx = ToolContext(
+        caller_direction=None, assistant_config=assistant_config_factory(), assistant_id=uuid4(), session_id="test"
+    )
     dispatcher = ToolDispatcher(ctx=ctx, transcript=_read_back_transcript())
-    dispatcher.write_tools = frozenset({BOOK})
+    await offer_integrations(dispatcher, yclients_provider.SPEC.tools)
     return dispatcher
 
 
@@ -54,7 +71,7 @@ async def test_a_write_that_did_not_happen_gives_its_budget_back():
     for _ in range(10):
         key = write_key("yclients_book_appointment", {"n": 1})
         ledger.reserve(key, True)
-        ledger.settle(key, wrote=False, text="Это время уже заняли.")
+        ledger.settle(key, IntegrationOutcome.declined("Это время уже заняли."))
     assert ledger.writes == 0
     assert ledger.at_cap(True) is False
 
@@ -65,15 +82,20 @@ async def test_an_identical_repeat_does_not_reach_the_vendor_twice(
     clean_integration_registry,
 ):
     integration_registry.register(fake_integration_spec_factory())
-    dispatcher = _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory)
     booked = IntegrationOutcome.written("Запись подтверждена. Номер брони: 9999.", "9999")
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(return_value=booked)) as vendor:
-        first = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
-        second = await dispatcher.execute_integration_tool(BOOK, dict(reversed(list(BOOK_ARGS.items()))))
+        first = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
+        second = await dispatcher.execute_integration_tool(
+            BOOK,
+            dict(reversed(list(BOOK_ARGS.items()))),
+            dispatcher.generation,
+            lambda: True,
+        )
 
     assert vendor.await_count == 1
-    assert first.text == second.text  # the caller hears the same booking, not a new one
+    assert first == second == booked
     assert dispatcher.ledger.writes == 1
 
 
@@ -83,18 +105,23 @@ async def test_a_different_request_is_not_treated_as_a_repeat(
     clean_integration_registry,
 ):
     integration_registry.register(fake_integration_spec_factory())
-    dispatcher = _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory)
     booked = IntegrationOutcome.written("Запись подтверждена.", "1")
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(return_value=booked)) as vendor:
-        await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
+        await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
         dispatcher.transcript.append(
             MessageInput(
                 speaker=SpeakerEnum.ASSISTANT,
                 content="Тогда переношу на 12:00, телефон 999 123 45 67.",
             )
         )
-        await dispatcher.execute_integration_tool(BOOK, {**BOOK_ARGS, "datetime": "2026-05-01T12:00:00"})
+        await dispatcher.execute_integration_tool(
+            BOOK,
+            {**BOOK_ARGS, "datetime": "2026-05-01T12:00:00"},
+            dispatcher.generation,
+            lambda: True,
+        )
 
     assert vendor.await_count == 2  # a genuinely different slot must still book
 
@@ -105,12 +132,12 @@ async def test_a_failed_write_can_be_retried(
     clean_integration_registry,
 ):
     integration_registry.register(fake_integration_spec_factory())
-    dispatcher = _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory)
     results = [IntegrationOutcome.declined("Сервис временно недоступен."), IntegrationOutcome.written("Готово.", "7")]
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(side_effect=results)) as vendor:
-        await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
-        second = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
+        await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
+        second = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
 
     assert vendor.await_count == 2
     assert second.wrote is True
@@ -122,12 +149,17 @@ async def test_the_cap_stops_a_runaway_before_it_reaches_the_customers_system(
     clean_integration_registry,
 ):
     integration_registry.register(fake_integration_spec_factory())
-    dispatcher = _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory)
     outcomes = [IntegrationOutcome.written(f"Готово {i}.", str(i)) for i in range(10)]
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(side_effect=outcomes)) as vendor:
         results = [
-            await dispatcher.execute_integration_tool(BOOK, {**BOOK_ARGS, "n": i})
+            await dispatcher.execute_integration_tool(
+                BOOK,
+                {**BOOK_ARGS, "service_id": i},
+                dispatcher.generation,
+                lambda: True,
+            )
             for i in range(MAX_WRITES_PER_CALL + 2)
         ]
 
@@ -144,12 +176,17 @@ async def test_the_cap_does_not_block_reads(
     clean_integration_registry,
 ):
     integration_registry.register(fake_integration_spec_factory())
-    dispatcher = _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory)
     dispatcher.ledger.writes = MAX_WRITES_PER_CALL
     looked_up = IntegrationOutcome.read("Свободные слоты: 11:00, 12:00")
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(return_value=looked_up)) as vendor:
-        out = await dispatcher.execute_integration_tool("yclients_find_slots", {"date": "2026-05-01"})
+        out = await dispatcher.execute_integration_tool(
+            "yclients_find_available_slots",
+            {"service_id": 42, "date": "2026-05-01"},
+            dispatcher.generation,
+            lambda: True,
+        )
 
     assert vendor.await_count == 1
     assert "11:00" in out.text
@@ -170,7 +207,7 @@ async def test_two_concurrent_identical_calls_write_once(
     clean_integration_registry,
 ):
     integration_registry.register(fake_integration_spec_factory())
-    dispatcher = _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory)
     release = asyncio.Event()
 
     async def slow_book(**_kwargs):
@@ -179,8 +216,8 @@ async def test_two_concurrent_identical_calls_write_once(
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(side_effect=slow_book)) as vendor:
         both = asyncio.gather(
-            dispatcher.execute_integration_tool(BOOK, BOOK_ARGS),
-            dispatcher.execute_integration_tool(BOOK, BOOK_ARGS),
+            dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True),
+            dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True),
         )
         await asyncio.sleep(0)  # let both reach the guard
         release.set()
@@ -197,7 +234,7 @@ async def test_a_concurrent_duplicate_of_a_failed_write_is_not_left_hanging(
     clean_integration_registry,
 ):
     integration_registry.register(fake_integration_spec_factory())
-    dispatcher = _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory)
     release = asyncio.Event()
 
     async def slow_boom(**_kwargs):
@@ -206,8 +243,8 @@ async def test_a_concurrent_duplicate_of_a_failed_write_is_not_left_hanging(
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(side_effect=slow_boom)):
         both = asyncio.gather(
-            dispatcher.execute_integration_tool(BOOK, BOOK_ARGS),
-            dispatcher.execute_integration_tool(BOOK, BOOK_ARGS),
+            dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True),
+            dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True),
         )
         await asyncio.sleep(0)
         release.set()
@@ -220,14 +257,17 @@ async def test_a_concurrent_duplicate_of_a_failed_write_is_not_left_hanging(
 LOOKUP = "yclients_find_my_appointment"
 
 
-def _dispatcher_with_caller(assistant_config_factory, caller_phone: str | None) -> ToolDispatcher:
+async def _dispatcher_with_caller(assistant_config_factory, caller_phone: str | None) -> ToolDispatcher:
     ctx = ToolContext(
+        caller_direction=None,
         assistant_config=assistant_config_factory(),
         assistant_id=uuid4(),
         session_id="test",
         caller_phone=caller_phone,
     )
-    return ToolDispatcher(ctx=ctx, transcript=_read_back_transcript())
+    dispatcher = ToolDispatcher(ctx=ctx, transcript=_read_back_transcript())
+    await offer_integrations(dispatcher, yclients_provider.SPEC.tools)
+    return dispatcher
 
 
 async def test_the_caller_number_is_filled_in_when_the_model_omits_it(
@@ -235,7 +275,7 @@ async def test_the_caller_number_is_filled_in_when_the_model_omits_it(
     clean_integration_registry,
 ):
     registry.register(yclients_provider.SPEC)
-    dispatcher = _dispatcher_with_caller(assistant_config_factory, "+79991234567")
+    dispatcher = await _dispatcher_with_caller(assistant_config_factory, "+79991234567")
     seen: dict = {}
 
     async def capture(**kwargs):
@@ -243,14 +283,14 @@ async def test_the_caller_number_is_filled_in_when_the_model_omits_it(
         return IntegrationOutcome.read("ok")
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(side_effect=capture)):
-        await dispatcher.execute_integration_tool(LOOKUP, {})
+        await dispatcher.execute_integration_tool(LOOKUP, {}, dispatcher.generation, lambda: True)
 
     assert seen["arguments"]["phone"] == "+79991234567"
 
 
 async def test_a_number_the_model_supplied_is_never_overridden(assistant_config_factory, clean_integration_registry):
     registry.register(yclients_provider.SPEC)
-    dispatcher = _dispatcher_with_caller(assistant_config_factory, "+79991234567")
+    dispatcher = await _dispatcher_with_caller(assistant_config_factory, "+79991234567")
     seen: dict = {}
 
     async def capture(**kwargs):
@@ -258,14 +298,19 @@ async def test_a_number_the_model_supplied_is_never_overridden(assistant_config_
         return IntegrationOutcome.read("ok")
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(side_effect=capture)):
-        await dispatcher.execute_integration_tool(LOOKUP, {"phone": "+79990000000"})
+        await dispatcher.execute_integration_tool(
+            LOOKUP,
+            {"phone": "+79990000000"},
+            dispatcher.generation,
+            lambda: True,
+        )
 
     assert seen["arguments"]["phone"] == "+79990000000"
 
 
 async def test_a_tool_without_a_phone_parameter_is_left_alone(assistant_config_factory, clean_integration_registry):
     registry.register(yclients_provider.SPEC)
-    dispatcher = _dispatcher_with_caller(assistant_config_factory, "+79991234567")
+    dispatcher = await _dispatcher_with_caller(assistant_config_factory, "+79991234567")
     seen: dict = {}
 
     async def capture(**kwargs):
@@ -273,40 +318,50 @@ async def test_a_tool_without_a_phone_parameter_is_left_alone(assistant_config_f
         return IntegrationOutcome.read("ok")
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(side_effect=capture)):
-        await dispatcher.execute_integration_tool("yclients_search_services", {"query": "стрижка"})
+        await dispatcher.execute_integration_tool(
+            "yclients_search_services",
+            {"query": "стрижка"},
+            dispatcher.generation,
+            lambda: True,
+        )
 
     assert "phone" not in seen["arguments"]
 
 
 async def test_the_browser_leg_has_no_number_to_inject(assistant_config_factory, clean_integration_registry):
     registry.register(yclients_provider.SPEC)
-    dispatcher = _dispatcher_with_caller(assistant_config_factory, None)
+    dispatcher = await _dispatcher_with_caller(assistant_config_factory, None)
     seen: dict = {}
 
     async def capture(**kwargs):
         seen.update(kwargs)
         return IntegrationOutcome.read("ok")
 
-    with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(side_effect=capture)):
-        await dispatcher.execute_integration_tool(LOOKUP, {})
+    with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(side_effect=capture)) as vendor:
+        outcome = await dispatcher.execute_integration_tool(LOOKUP, {}, dispatcher.generation, lambda: True)
 
-    assert "phone" not in seen["arguments"]
+    vendor.assert_not_awaited()
+    assert outcome.status is IntegrationOutcomeStatusEnum.DECLINED
+    assert seen == {}
 
 
-def _playground_dispatcher(assistant_config_factory) -> ToolDispatcher:
+async def _playground_dispatcher(assistant_config_factory) -> ToolDispatcher:
     ctx = ToolContext(
+        caller_direction=None,
         assistant_config=assistant_config_factory(),
         assistant_id=uuid4(),
         session_id="test",
         caller_phone=None,
         test_mode=True,
     )
-    return ToolDispatcher(ctx=ctx, transcript=_read_back_transcript())
+    dispatcher = ToolDispatcher(ctx=ctx, transcript=_read_back_transcript())
+    await offer_integrations(dispatcher, [tool for spec in registry.PROVIDERS.values() for tool in spec.tools])
+    return dispatcher
 
 
 async def test_a_playground_write_is_real_but_marked(assistant_config_factory, clean_integration_registry):
     registry.register(bitrix24_provider.SPEC)
-    dispatcher = _playground_dispatcher(assistant_config_factory)
+    dispatcher = await _playground_dispatcher(assistant_config_factory)
     seen: dict = {}
 
     async def capture(**kwargs):
@@ -321,6 +376,8 @@ async def test_a_playground_write_is_real_but_marked(assistant_config_factory, c
                 "name": "Иван",
                 "phone": "+79991234567",
             },
+            dispatcher.generation,
+            lambda: True,
         )
 
     assert seen["arguments"]["title"].startswith("[ТЕСТ]")
@@ -330,10 +387,15 @@ async def test_a_playground_write_is_real_but_marked(assistant_config_factory, c
 
 async def test_a_playground_call_cannot_cancel_a_real_appointment(assistant_config_factory, clean_integration_registry):
     registry.register(yclients_provider.SPEC)
-    dispatcher = _playground_dispatcher(assistant_config_factory)
+    dispatcher = await _playground_dispatcher(assistant_config_factory)
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock()) as vendor:
-        out = await dispatcher.execute_integration_tool("yclients_cancel_appointment", {"record_id": 9999})
+        out = await dispatcher.execute_integration_tool(
+            "yclients_cancel_appointment",
+            {"record_id": 9999},
+            dispatcher.generation,
+            lambda: True,
+        )
 
     vendor.assert_not_awaited()
     assert out.wrote is False
@@ -342,13 +404,18 @@ async def test_a_playground_call_cannot_cancel_a_real_appointment(assistant_conf
 
 async def test_a_real_call_still_cancels(assistant_config_factory, clean_integration_registry):
     registry.register(yclients_provider.SPEC)
-    dispatcher = _dispatcher_with_caller(assistant_config_factory, "+79991234567")  # test_mode defaults False
+    dispatcher = await _dispatcher_with_caller(assistant_config_factory, "+79991234567")  # test_mode defaults False
 
     with patch(
         f"{DISPATCH_MODULE}.dispatch_integration_tool",
         new=AsyncMock(return_value=IntegrationOutcome.written("Запись отменена.", "9999")),
     ) as vendor:
-        out = await dispatcher.execute_integration_tool("yclients_cancel_appointment", {"record_id": 9999})
+        out = await dispatcher.execute_integration_tool(
+            "yclients_cancel_appointment",
+            {"record_id": 9999},
+            dispatcher.generation,
+            lambda: True,
+        )
 
     vendor.assert_awaited_once()
     assert out.wrote is True
@@ -356,7 +423,7 @@ async def test_a_real_call_still_cancels(assistant_config_factory, clean_integra
 
 async def test_a_playground_read_is_untouched(assistant_config_factory, clean_integration_registry):
     registry.register(yclients_provider.SPEC)
-    dispatcher = _playground_dispatcher(assistant_config_factory)
+    dispatcher = await _playground_dispatcher(assistant_config_factory)
     seen: dict = {}
 
     async def capture(**kwargs):
@@ -364,7 +431,12 @@ async def test_a_playground_read_is_untouched(assistant_config_factory, clean_in
         return IntegrationOutcome.read("Услуги: …")
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(side_effect=capture)):
-        await dispatcher.execute_integration_tool("yclients_search_services", {"query": "стрижка"})
+        await dispatcher.execute_integration_tool(
+            "yclients_search_services",
+            {"query": "стрижка"},
+            dispatcher.generation,
+            lambda: True,
+        )
 
     assert seen["arguments"]["query"] == "стрижка"
 
@@ -375,14 +447,14 @@ async def test_a_transient_integration_write_is_not_retried_into_a_double_write(
     clean_integration_registry,
 ):
     integration_registry.register(fake_integration_spec_factory())
-    dispatcher = _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory)
 
     with patch(
         f"{DISPATCH_MODULE}.dispatch_integration_tool",
         new=AsyncMock(side_effect=IntegrationTransientError("504 from vendor")),
     ) as vendor:
-        first = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
-        second = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
+        first = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
+        second = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
 
     assert vendor.await_count == 1
     assert first.text == second.text
@@ -396,15 +468,24 @@ async def test_a_transient_integration_read_may_still_be_retried(
     clean_integration_registry,
 ):
     integration_registry.register(fake_integration_spec_factory())
-    dispatcher = _dispatcher(assistant_config_factory)
-    dispatcher.write_tools = frozenset()  # a read
+    dispatcher = await _dispatcher(assistant_config_factory)
 
     with patch(
         f"{DISPATCH_MODULE}.dispatch_integration_tool",
         new=AsyncMock(side_effect=IntegrationTransientError("504 from vendor")),
     ) as vendor:
-        await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
-        await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
+        await dispatcher.execute_integration_tool(
+            LOOKUP,
+            {"phone": BOOK_ARGS["phone"]},
+            dispatcher.generation,
+            lambda: True,
+        )
+        await dispatcher.execute_integration_tool(
+            LOOKUP,
+            {"phone": BOOK_ARGS["phone"]},
+            dispatcher.generation,
+            lambda: True,
+        )
 
     assert vendor.await_count == 2
 
@@ -415,33 +496,42 @@ async def test_the_ledger_survives_a_handoff(
     clean_integration_registry,
 ):
     integration_registry.register(fake_integration_spec_factory())
-    dispatcher = _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory)
     booked = IntegrationOutcome.written("Запись подтверждена.", "9999")
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(return_value=booked)) as vendor:
-        first = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
+        first = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
         dispatcher.retarget(
             ToolContext(
+                caller_direction=None,
                 assistant_config=assistant_config_factory(),
                 assistant_id=uuid4(),
                 session_id="test",
             )
         )
-        second = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
+        await offer_integrations(dispatcher, yclients_provider.SPEC.tools)
+        second = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
 
     assert vendor.await_count == 1
-    assert first.text == second.text
+    assert first == second == booked
     assert dispatcher.ledger.writes == 1
 
 
 async def test_a_handoff_drops_the_previous_assistants_knowledge(assistant_config_factory):
-    dispatcher = _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory)
     dispatcher.knowledge_checked = True
     dispatcher.has_knowledge = True
     dispatcher.vector_store_id = "vs_previous"
     target = assistant_config_factory()
 
-    dispatcher.retarget(ToolContext(assistant_config=target, assistant_id=uuid4(), session_id="test"))
+    dispatcher.retarget(
+        ToolContext(
+            caller_direction=None,
+            assistant_config=target,
+            assistant_id=uuid4(),
+            session_id="test",
+        )
+    )
 
     assert dispatcher.knowledge_checked is False
     assert dispatcher.has_knowledge is False
@@ -449,22 +539,29 @@ async def test_a_handoff_drops_the_previous_assistants_knowledge(assistant_confi
     assert dispatcher.ctx.assistant_config is target
 
 
-async def test_a_handoff_keeps_the_previous_write_classification_until_tools_are_rebuilt(assistant_config_factory):
-    dispatcher = _dispatcher(assistant_config_factory)
+async def test_a_handoff_revokes_previous_tools_until_the_new_catalogue_is_built(assistant_config_factory):
+    dispatcher = await _dispatcher(assistant_config_factory)
+    assert BOOK in dispatcher.offered_tools
 
     dispatcher.retarget(
         ToolContext(
+            caller_direction=None,
             assistant_config=assistant_config_factory(),
             assistant_id=uuid4(),
             session_id="test",
         )
     )
 
-    assert BOOK in dispatcher.write_tools
+    with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock()) as vendor:
+        outcome = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
+    vendor.assert_not_awaited()
+    assert outcome is None
+    assert not dispatcher.offered_tools
+    assert not dispatcher.write_tools
 
 
 async def test_an_unannotated_mcp_read_does_not_spend_the_write_budget(assistant_config_factory):
-    dispatcher = _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory)
     unknown = "mcp_abcd1234_search"
     dispatcher.write_tools = frozenset({BOOK, unknown})
     dispatcher.unknown_tools = frozenset({unknown})
@@ -472,14 +569,14 @@ async def test_an_unannotated_mcp_read_does_not_spend_the_write_budget(assistant
     for n in range(MAX_WRITES_PER_CALL + 2):
         _key, blocked, _reserved = await dispatcher._guard_write(unknown, {"q": n}, frozenset())
         assert blocked is None
-        dispatcher.ledger.settle(_key, True, "ok")
+        dispatcher.ledger.settle(_key, IntegrationOutcome.written("ok"))
 
     assert dispatcher.ledger.writes == 0  # the write budget is untouched
     assert dispatcher.ledger.at_cap(True) is False  # a real booking can still happen
 
 
 async def test_an_unannotated_tool_is_still_bounded(assistant_config_factory):
-    dispatcher = _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory)
     unknown = "mcp_abcd1234_do_something"
     dispatcher.write_tools = frozenset({unknown})
     dispatcher.unknown_tools = frozenset({unknown})
@@ -490,14 +587,14 @@ async def test_an_unannotated_tool_is_still_bounded(assistant_config_factory):
         if blocked is not None:
             refused += 1
         elif reserved:
-            dispatcher.ledger.settle(key, True, "ok")
+            dispatcher.ledger.settle(key, IntegrationOutcome.written("ok"))
 
     assert refused == 3
     assert dispatcher.ledger.unknown_calls == MAX_UNKNOWN_CALLS_PER_CALL
 
 
 async def test_a_declared_write_still_caps_at_three(assistant_config_factory):
-    dispatcher = _dispatcher(assistant_config_factory)  # write_tools = {BOOK}, unknown_tools empty
+    dispatcher = await _dispatcher(assistant_config_factory)  # write_tools = {BOOK}, unknown_tools empty
 
     refused = 0
     for n in range(MAX_WRITES_PER_CALL + 2):
@@ -505,35 +602,35 @@ async def test_a_declared_write_still_caps_at_three(assistant_config_factory):
         if blocked is not None:
             refused += 1
         elif reserved:
-            dispatcher.ledger.settle(key, True, "ok")
+            dispatcher.ledger.settle(key, IntegrationOutcome.written("ok"))
 
     assert refused == 2
     assert dispatcher.ledger.writes == MAX_WRITES_PER_CALL
 
 
 async def test_an_unannotated_tool_still_gets_idempotency(assistant_config_factory):
-    dispatcher = _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory)
     unknown = "mcp_abcd1234_maybe_writes"
     dispatcher.write_tools = frozenset({unknown})
     dispatcher.unknown_tools = frozenset({unknown})
 
     key, _blocked, reserved = await dispatcher._guard_write(unknown, {"a": 1}, frozenset())
     assert reserved is True
-    dispatcher.ledger.settle(key, True, "Готово.")
+    dispatcher.ledger.settle(key, IntegrationOutcome.written("Готово."))
 
     _key, replay, _reserved = await dispatcher._guard_write(unknown, {"a": 1}, frozenset())
     assert replay.text == "Готово."
 
 
 async def test_the_cap_message_for_a_read_does_not_promise_an_operator(assistant_config_factory):
-    dispatcher = _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory)
     unknown = "mcp_abcd1234_search"
     dispatcher.write_tools = frozenset({unknown})
     dispatcher.unknown_tools = frozenset({unknown})
 
     for n in range(MAX_UNKNOWN_CALLS_PER_CALL):
         key, _blocked, _r = await dispatcher._guard_write(unknown, {"n": n}, frozenset())
-        dispatcher.ledger.settle(key, True, "ok")
+        dispatcher.ledger.settle(key, IntegrationOutcome.written("ok"))
     _key, blocked, _r = await dispatcher._guard_write(unknown, {"n": "over"}, frozenset())
 
     assert blocked is not None
@@ -546,11 +643,11 @@ async def test_a_write_is_refused_until_the_number_has_been_said_out_loud(
     clean_integration_registry,
 ):
     integration_registry.register(fake_integration_spec_factory())
-    dispatcher = _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory)
     dispatcher.transcript.clear()  # nothing said yet
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock()) as vendor:
-        out = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
+        out = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
 
     assert vendor.await_count == 0
     assert "повтори" in out.text
@@ -563,17 +660,17 @@ async def test_refusing_for_a_missing_read_back_costs_no_budget(
     clean_integration_registry,
 ):
     integration_registry.register(fake_integration_spec_factory())
-    dispatcher = _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory)
     dispatcher.transcript.clear()
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock()) as vendor:
-        refused = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
+        refused = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
         assert vendor.await_count == 0
         assert dispatcher.ledger.writes == 0
 
         dispatcher.transcript.extend(_read_back_transcript())
         vendor.return_value = IntegrationOutcome.written("Готово.", "1")
-        out = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
+        out = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
 
     assert "повтори" in refused.text
     assert vendor.await_count == 1
@@ -586,12 +683,17 @@ async def test_a_read_only_tool_is_never_gated_on_read_back(
     clean_integration_registry,
 ):
     integration_registry.register(fake_integration_spec_factory())
-    dispatcher = _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory)
     dispatcher.transcript.clear()
     looked_up = IntegrationOutcome.read("Свободно: 11:00")
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(return_value=looked_up)) as vendor:
-        out = await dispatcher.execute_integration_tool("yclients_find_slots", {"date": "2026-05-01"})
+        out = await dispatcher.execute_integration_tool(
+            "yclients_find_available_slots",
+            {"service_id": 42, "date": "2026-05-01"},
+            dispatcher.generation,
+            lambda: True,
+        )
 
     assert vendor.await_count == 1
     assert "11:00" in out.text
@@ -603,22 +705,27 @@ async def test_the_read_back_gate_nudges_once_and_then_gets_out_of_the_way(
     clean_integration_registry,
 ):
     integration_registry.register(fake_integration_spec_factory())
-    dispatcher = _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory)
     dispatcher.transcript.clear()
     booked = IntegrationOutcome.written("Готово.", "1")
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock(return_value=booked)) as vendor:
-        first = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
+        first = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
         assert vendor.await_count == 0 and "повтори" in first.text
 
-        second = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS)
+        second = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
 
     assert vendor.await_count == 1
     assert second.wrote is True
 
 
 async def test_a_declared_write_survives_build_tools_as_a_declared_write(assistant_config_factory):
-    ctx = ToolContext(assistant_config=assistant_config_factory(), assistant_id=uuid4(), session_id="wiring")
+    ctx = ToolContext(
+        caller_direction=None,
+        assistant_config=assistant_config_factory(),
+        assistant_id=uuid4(),
+        session_id="wiring",
+    )
     dispatcher = ToolDispatcher(ctx=ctx, transcript=[])
     spec = registry.get(IntegrationProviderEnum.YCLIENTS)
     declared_write = next(t for t in spec.tools if t.writes_external)
@@ -626,7 +733,9 @@ async def test_a_declared_write_survives_build_tools_as_a_declared_write(assista
 
     with (
         patch.object(
-            ToolDispatcher, "_integration_tool_definitions", AsyncMock(return_value=[declared_write, declared_read])
+            ToolDispatcher,
+            "_integration_tool_definitions",
+            AsyncMock(return_value=[declared_write, declared_read]),
         ),
         patch.object(ToolDispatcher, "_mcp_tool_definitions", AsyncMock(return_value=[])),
         patch.object(ToolDispatcher, "check_knowledge", AsyncMock(return_value=False)),
@@ -640,7 +749,7 @@ async def test_a_declared_write_survives_build_tools_as_a_declared_write(assista
 
 
 async def test_a_duplicate_joining_an_unconfirmed_write_is_not_told_it_succeeded(assistant_config_factory):
-    dispatcher = _dispatcher(assistant_config_factory)
+    dispatcher = await _dispatcher(assistant_config_factory)
     key = write_key(BOOK, BOOK_ARGS)
     dispatcher.ledger.reserve(key, True)
     dispatcher.ledger.pending[key] = asyncio.get_running_loop().create_future()
@@ -651,7 +760,7 @@ async def test_a_duplicate_joining_an_unconfirmed_write_is_not_told_it_succeeded
     _key, outcome, _reserved = await joined
 
     assert outcome is not None
-    assert outcome.action_blocked is True
+    assert outcome.status is IntegrationOutcomeStatusEnum.UNKNOWN
     assert outcome.wrote is False
 
 

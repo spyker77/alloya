@@ -42,6 +42,8 @@
 	import { PhoneInput } from '$lib/components/ui/phone-input';
 	import { SearchSelect } from '$lib/components/ui/search-select';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
+	import { MarkdownEditor } from '$lib/components/ui/markdown-editor';
+	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { SectionHeader } from '$lib/components/ui/section-header';
 	import { Select } from '$lib/components/ui/select';
 	import { Slider } from '$lib/components/ui/slider';
@@ -66,6 +68,7 @@
 		Trash2
 	} from '@lucide/svelte';
 	import * as m from '$lib/i18n/messages-dashboard';
+	import * as shared from '$lib/i18n/messages-shared';
 	import { browser } from '$app/environment';
 	import {
 		AUDIO_WAV_B64,
@@ -96,6 +99,7 @@
 	let inputValue = $state('Стоматология «Улыбка»');
 	let invalidValue = $state('не телефон');
 	let textareaValue = $state('Многострочный текст для проверки автоподбора высоты.');
+	let confirmOpen = $state(false);
 	let selectValue = $state('a');
 	let searchSelectValue = $state('');
 	let checkboxOn = $state(true);
@@ -643,7 +647,11 @@
 		<h2 class="text-xl font-semibold">Navigation and structure</h2>
 		<Card>
 			<CardContent class="space-y-5 p-6">
-				<PageHeader title="Заголовок страницы" description="Подзаголовок с пояснением, чем эта страница занята." />
+				<PageHeader
+					backHref="/dashboard"
+					title="Заголовок страницы"
+					description="Подзаголовок с пояснением, чем эта страница занята."
+				/>
 				<TabNavigation tabs={TABS} {activeTab} onTabChange={(id) => (activeTab = id)} />
 				<div class="flex flex-wrap items-center gap-4">
 					<SegmentedControl segments={SEGMENTS} value={segment} onchange={(id) => (segment = id)} />
@@ -652,7 +660,17 @@
 						expanded={disclosureOpen}
 						onclick={() => (disclosureOpen = !disclosureOpen)}
 					/>
+					<Button variant="outline" onclick={() => (confirmOpen = true)}>
+						{shared.common_unsavedchanges_title()}
+					</Button>
 				</div>
+				<ConfirmDialog
+					bind:open={confirmOpen}
+					title={shared.common_unsavedchanges_title()}
+					description={shared.common_unsavedchanges_description()}
+					onConfirm={() => (confirmOpen = false)}
+				/>
+				<MarkdownEditor value={textareaValue} />
 				<FilterBar
 					bind:searchValue
 					searchPlaceholder="Поиск по звонкам"

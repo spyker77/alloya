@@ -93,7 +93,7 @@ async def test_find_customer_sends_a_legal_pagination_limit():
         seen["params"] = dict(request.url.params)
         return ok({"customers": [], "pagination": {"limit": 20, "totalCount": 0}})
 
-    await make_client(handler).find_customer_by_phone("+79991234567")
+    await make_client(handler).find_customer_by_phone("+79991234567", "main")
     assert seen["path"] == "/api/v5/customers"
     assert seen["params"]["filter[name]"] == "+79991234567"
     # PaginationFilter.limit is required and enumerated as 20 | 50 | 100 — 1 is a 400.
@@ -105,7 +105,7 @@ async def test_find_customer_ignores_a_fuzzy_hit_that_does_not_own_the_number():
         # filter[name] searches ФИО *or* phone, so a name collision comes back looking like a hit.
         return ok({"customers": [{"id": 1, "firstName": "Анна", "phones": [{"number": "+79995550000"}]}]})
 
-    assert await make_client(handler).find_customer_by_phone("+79991234567") is None
+    assert await make_client(handler).find_customer_by_phone("+79991234567", "main") is None
 
 
 async def test_find_customer_picks_the_row_that_owns_the_number():
@@ -119,7 +119,7 @@ async def test_find_customer_picks_the_row_that_owns_the_number():
             }
         )
 
-    customer = await make_client(handler).find_customer_by_phone("+79991234567")
+    customer = await make_client(handler).find_customer_by_phone("+79991234567", "main")
     assert customer is not None
     assert customer["id"] == 2
 
@@ -128,7 +128,7 @@ async def test_find_customer_returns_none_for_empty_result():
     def handler(_request: httpx2.Request) -> httpx2.Response:
         return ok({"customers": []})
 
-    assert await make_client(handler).find_customer_by_phone("+79991234567") is None
+    assert await make_client(handler).find_customer_by_phone("+79991234567", "main") is None
 
 
 async def test_list_manager_users_filters_to_active_managers():

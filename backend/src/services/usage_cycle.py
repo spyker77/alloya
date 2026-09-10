@@ -1,7 +1,7 @@
 import logging
 from datetime import datetime
 
-from src.models.billing import Subscription
+from src.models.billing import BillingPlan, Subscription
 from src.models.usage_cycle import SubscriptionUsageCycle
 from src.utils.billing_dates import add_months
 
@@ -49,7 +49,40 @@ def is_stale(subscription: Subscription, now: datetime) -> bool:
 
 
 def bundle_seconds_used(subscription: Subscription, now: datetime) -> int:
-    return 0 if is_stale(subscription, now) else subscription.cycle_bundle_seconds_used
+    used = 0 if is_stale(subscription, now) else subscription.cycle_bundle_seconds_used
+    boundary = subscription.current_period_start
+    if (
+        subscription.previous_plan_id is not None
+        and subscription.usage_cycle_start <= boundary <= now
+        and cycle_start_for(subscription, boundary) == cycle_start_for(subscription, now)
+    ):
+        return rebased_bundle_seconds(subscription, subscription.previous_plan, subscription.plan, boundary, used)
+    return used
+
+
+def rebased_bundle_seconds(
+    subscription: Subscription,
+    old_plan: BillingPlan,
+    new_plan: BillingPlan,
+    at: datetime,
+    used: int,
+) -> int:
+    cycle_start = cycle_start_for(subscription, at)
+    cycle = (cycle_end_for(subscription, at) - cycle_start).total_seconds()
+    if cycle <= 0:
+        return used
+    elapsed = min(max((at - cycle_start).total_seconds(), 0.0), cycle)
+    delta_seconds = (new_plan.included_minutes - old_plan.included_minutes) * 60
+    return max(0, used + int(delta_seconds * elapsed / cycle))
+
+
+def elapsed_share_of_bundle_delta(
+    subscription: Subscription,
+    old_plan: BillingPlan,
+    new_plan: BillingPlan,
+    now: datetime,
+) -> int:
+    return rebased_bundle_seconds(subscription, old_plan, new_plan, now, bundle_seconds_used(subscription, now))
 
 
 def debit_minor(subscription: Subscription, now: datetime) -> int:

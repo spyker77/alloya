@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 from src.config import CONFIG
+from src.enums.assistant import YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.telephony import CallDirectionEnum
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers.caller_vad import CallerVoiceProbe
@@ -61,7 +62,7 @@ class DrivenClock(ConversationClock):
 
 def make_call_handler(**overrides) -> CallWebSocketHandler:
     handler = object.__new__(CallWebSocketHandler)
-    handler.call_id = "test-call"
+    handler.call_id = overrides.pop("call_id", "test-call")
     handler.call = SimpleNamespace(
         id=uuid4(),
         direction=CallDirectionEnum.INCOMING,
@@ -76,28 +77,31 @@ def make_call_handler(**overrides) -> CallWebSocketHandler:
         forward_phone_number=None,
         name="Тест",
         specialty=None,
-        voice="marina",
-        amplua="friendly",
+        voice=YandexVoiceEnum.MARINA,
+        amplua=YandexAmpluaEnum.FRIENDLY,
         workspace_id=None,
         description=None,
     )
+    handler.assistant_config = overrides.pop("assistant_config", handler.assistant_config)
     handler.telephony = make_telephony_provider()
     handler.telephony_control = AsyncMock()
     handler.live_manager = AsyncMock()
     handler.system_message = ""
-    handler.state = CallState()
+    handler.state = overrides.pop("state", CallState())
+    handler._transcript_write_lock = asyncio.Lock()
     handler.hangup_state = HangupState()
     handler.tasks = TaskState()
     handler.tokens = TokenUsage()
     handler.realtime = YandexRealtimeProvider()
-    handler.active_assistant_id = handler.call.assistant_id
+    handler.active_assistant_id = overrides.pop("active_assistant_id", handler.call.assistant_id)
     handler.clock = overrides.pop("clock", ConversationClock())
     handler.turn = TurnEngine(handler.clock.now)
     handler.tools_executor = CallToolsExecutor(handler)
     handler.tool_runner = ToolCallRunner(
-        lambda call: handler.handle_tool_call(call),
+        lambda call, is_current: handler.handle_tool_call(call, is_current),
         "Call test-call",
         lambda: handler.tools_executor.generation,
+        handler._cp_capture_tool_authority,
     )
     handler.lifecycle_manager = CallLifecycleManager(handler)
     handler.dtmf_handler = CallDTMFHandler(handler)
@@ -118,21 +122,22 @@ def make_call_handler(**overrides) -> CallWebSocketHandler:
 
 
 def make_web_handler(**overrides) -> WebCallHandler:
-    session_id = overrides.get("session_id", "test-web")
+    session_id = overrides.pop("session_id", "test-web")
     handler = object.__new__(WebCallHandler)
     handler.session_id = session_id
-    handler.state = WebCallState(session_id=session_id)
+    handler.state = overrides.pop("state", WebCallState(session_id=session_id))
     handler.assistant_config = SimpleNamespace(
         teammates=[],
         system_prompt="",
         name="Тест",
         specialty=None,
-        voice="marina",
-        amplua="friendly",
+        voice=YandexVoiceEnum.MARINA,
+        amplua=YandexAmpluaEnum.FRIENDLY,
         workspace_id=None,
         description=None,
     )
-    handler.assistant_id = uuid4()
+    handler.assistant_config = overrides.pop("assistant_config", handler.assistant_config)
+    handler.assistant_id = overrides.pop("assistant_id", uuid4())
     handler.websocket = AsyncMock()
     handler.user_id = uuid4()
     handler.system_message = handler.assistant_config.system_prompt
@@ -145,12 +150,14 @@ def make_web_handler(**overrides) -> WebCallHandler:
     handler.turn_latency = TurnLatencyTracker()
     handler._latency_observer = CallLatencyObserver(handler.turn_latency, call_id=session_id)
     handler.tool_runner = ToolCallRunner(
-        lambda call: handler._handle_tool_call(call),
+        lambda call, is_current: handler._handle_tool_call(call, is_current),
         f"Web call {session_id}",
         lambda: handler.dispatcher.generation,
+        handler._cp_capture_tool_authority,
     )
     handler.dispatcher = ToolDispatcher(
         ctx=ToolContext(
+            caller_direction=None,
             assistant_config=handler.assistant_config,
             assistant_id=handler.assistant_id,
             session_id=session_id,

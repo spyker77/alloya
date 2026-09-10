@@ -96,8 +96,10 @@ e2e-identity:  ## Browser E2E for invite/session/offboarding recovery. Local sta
 	@set -e; \
 	export DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/alloya"; \
 	export REDIS_URL="redis://localhost:6379/0"; \
-	fixture=$$(uv run --directory backend python -m tests.manual.identity_e2e_fixture setup | tail -n 1); \
-	trap 'uv run --directory backend python -m tests.manual.identity_e2e_fixture cleanup' EXIT INT TERM; \
+	trap 'identity_status=$$?; uv run --directory backend python -m tests.manual.identity_e2e_fixture cleanup || { cleanup_status=$$?; [ "$$identity_status" -ne 0 ] || identity_status=$$cleanup_status; }; exit $$identity_status' EXIT; \
+	trap 'exit 130' INT; trap 'exit 143' TERM; \
+	fixture_output=$$(uv run --directory backend python -m tests.manual.identity_e2e_fixture setup); \
+	fixture=$$(printf '%s\n' "$$fixture_output" | tail -n 1); \
 	IDENTITY_E2E_FIXTURE="$$fixture" npm --prefix frontend run e2e:identity
 
 manual:  ## Run a manual harness: make manual M=check_web_call [ARGS="..."] — see backend/tests/manual/README.md

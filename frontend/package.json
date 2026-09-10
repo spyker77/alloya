@@ -12,7 +12,7 @@
 		"preview": "vite preview",
 		"test:watch": "vitest",
 		"test:coverage": "vitest run --coverage",
-		"lint": "eslint . && node scripts/detect-orphan-messages.mjs --count && node scripts/detect-missing-translations.mjs --count && node scripts/detect-cyrillic-literals.mjs --count && node scripts/detect-enum-literals.mjs --count && node scripts/detect-untranslated-ui-strings.mjs --count && node scripts/detect-mirror-drift.mjs && node scripts/detect-unguarded-forms.mjs",
+		"lint": "npm run generate:api && eslint . && node scripts/detect-orphan-messages.mjs --count && node scripts/detect-missing-translations.mjs --count && node scripts/detect-cyrillic-literals.mjs --count && node scripts/detect-enum-literals.mjs --count && node scripts/detect-untranslated-ui-strings.mjs --count && node scripts/detect-mirror-drift.mjs && node scripts/detect-unguarded-forms.mjs",
 		"lint:fix": "eslint . --fix",
 		"format:check": "prettier --check .",
 		"check": "npm run generate:api && svelte-check --tsconfig ./tsconfig.json",

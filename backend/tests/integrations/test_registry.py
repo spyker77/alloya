@@ -61,13 +61,15 @@ def test_all_providers_in_enum_order(fake_integration_spec_factory, clean_integr
 
 
 def test_every_integration_tool_declares_whether_it_writes():
-    writes = {t.name for spec in all_providers() for t in spec.tools if t.writes_external}
+    tools = [tool for spec in all_providers() for tool in spec.tools]
+    assert len(tools) == 20
+    assert sum(not tool.writes_external for tool in tools) == 11
+    writes = {tool.name for tool in tools if tool.writes_external}
     assert writes == {
         "amocrm_create_lead",
         "bitrix24_create_lead",
         "bitrix24_log_call_note",
         "iiko_create_guest",
-        "iiko_book_table",
         "retailcrm_create_order",
         "retailcrm_log_call_note",
         "yclients_book_appointment",

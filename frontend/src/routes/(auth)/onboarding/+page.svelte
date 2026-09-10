@@ -11,6 +11,7 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { Logo } from '$lib/components/ui/logo';
+	import { authRedirect, resumeDashboard } from '$lib/utils/auth-navigation';
 
 	let workspaceName = $state('');
 	let inviteCode = $state(page.url.searchParams.get('invite') ?? '');
@@ -18,7 +19,6 @@
 	const createWorkspace = createResource(
 		async () => {
 			await auth.createWorkspace(workspaceName.trim());
-			await goto('/dashboard');
 		},
 		{ onError: (error) => getErrorMessage(error, m.errors_generic()) }
 	);
@@ -26,14 +26,17 @@
 	const joinWorkspace = createResource(
 		async () => {
 			await auth.joinWorkspace(inviteCode.trim());
-			await goto('/dashboard');
 		},
 		{ onError: (error) => getErrorMessage(error, m.errors_generic()) }
 	);
 
 	$effect(() => {
-		if (auth.state.status === 'anonymous' || auth.state.status === 'expired') void goto('/login');
-		else if (auth.state.hasWorkspace) void goto('/dashboard');
+		if (createWorkspace.isLoading || joinWorkspace.isLoading) return;
+		if (auth.state.hasWorkspace) resumeDashboard(page.url);
+		else if (auth.state.status !== 'onboarding') {
+			const target = authRedirect(auth.state.status, page.url);
+			if (target) void goto(target, { replaceState: true });
+		}
 	});
 
 	async function handleCreate(event: SubmitEvent) {

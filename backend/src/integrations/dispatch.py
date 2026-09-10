@@ -1,4 +1,6 @@
 import logging
+from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
@@ -6,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.enums.integration import IntegrationStatusEnum
+from src.enums.telephony import CallDirectionEnum
 from src.infrastructure.db import db_context
 from src.integrations import registry
 from src.integrations.base import (
@@ -15,6 +18,7 @@ from src.integrations.base import (
     IntegrationError,
     IntegrationNotFoundError,
     IntegrationOutcome,
+    IntegrationOutcomeUnknownError,
     IntegrationRateLimitError,
     IntegrationTransientError,
 )
@@ -45,23 +49,36 @@ async def resolve_connection_for_tool(
         if not enabled_connection_ids:
             return None
         stmt = stmt.where(IntegrationConnection.id.in_(enabled_connection_ids))
-    stmt = stmt.order_by(IntegrationConnection.created_at)
-    result = await db.execute(stmt)
-    return result.scalars().first()
+    result = await db.execute(stmt.limit(2))
+    connections = result.scalars().all()
+    if len(connections) > 1:
+        raise IntegrationConfigError("Select exactly one connection per provider for this assistant")
+    return connections[0] if connections else None
 
 
 async def dispatch_integration_tool(
     workspace_id: UUID,
     tool_name: str,
     arguments: dict[str, Any],
-    enabled_connection_ids: list[UUID] | None = None,
+    enabled_connection_ids: list[UUID] | None,
+    direction: CallDirectionEnum | None,
+    is_current: Callable[[], bool],
 ) -> IntegrationOutcome | None:
     spec = registry.find_by_tool_name(tool_name)
     if spec is None:
         return None
 
     async with db_context() as db:
-        connection = await resolve_connection_for_tool(db, workspace_id, tool_name, enabled_connection_ids)
+        try:
+            connection = await resolve_connection_for_tool(db, workspace_id, tool_name, enabled_connection_ids)
+        except IntegrationConfigError:
+            return (
+                IntegrationOutcome.declined("Не удалось определить нужный филиал. Предложи соединить с сотрудником")
+                if is_current()
+                else None
+            )
+        if not is_current():
+            return None
         if connection is None:
             return IntegrationOutcome.declined(
                 "Эта возможность сейчас недоступна. Скажи собеседнику, что запишешь просьбу и её передадут сотруднику."
@@ -72,18 +89,24 @@ async def dispatch_integration_tool(
         try:
             context = await load_integration_context(db, workspace_id, connection_id)
         except IntegrationAuthError as e:
+            if not is_current():
+                return None
             await _flip_status(db, connection, IntegrationStatusEnum.NEEDS_REAUTH, str(e))
             logger.warning(
                 f"integration_credentials_invalid: provider={spec.provider.value} connection={connection_id}: {e}"
             )
             return IntegrationOutcome.declined(_stale_credentials_message(spec.provider.value))
         except LookupError:
+            if not is_current():
+                return None
             return IntegrationOutcome.declined(
                 "Эта возможность сейчас недоступна. Скажи собеседнику, что запишешь просьбу и её передадут сотруднику."
             )
 
     try:
-        return await spec.executor(context, tool_name, arguments)
+        if not is_current():
+            return None
+        return await spec.executor(replace(context, direction=direction), tool_name, arguments)
     except IntegrationAuthError as e:
         await _flip_connection_status(connection_id, IntegrationStatusEnum.NEEDS_REAUTH, str(e))
         return IntegrationOutcome.declined(_stale_credentials_message(spec.provider.value))
@@ -111,6 +134,8 @@ async def dispatch_integration_tool(
         logger.warning(f"integration_transient_failure: provider={spec.provider.value} tool={tool_name}: {e}")
         raise
     except IntegrationError as e:
+        if any(tool.name == tool_name and tool.writes_external for tool in spec.tools):
+            raise IntegrationOutcomeUnknownError("Integration write outcome could not be determined") from e
         await _flip_connection_status(connection_id, IntegrationStatusEnum.ERROR, str(e))
         logger.exception(
             f"integration_executor_failed: provider={spec.provider.value} tool={tool_name} connection={connection_id}",
@@ -119,6 +144,8 @@ async def dispatch_integration_tool(
             "Сейчас это сделать не получается. Скажи собеседнику прямо и предложи записать просьбу для сотрудника."
         )
     except Exception as e:
+        if any(tool.name == tool_name and tool.writes_external for tool in spec.tools):
+            raise IntegrationOutcomeUnknownError("Integration write outcome could not be determined") from e
         await _flip_connection_status(connection_id, IntegrationStatusEnum.ERROR, repr(e))
         logger.exception(
             f"integration_executor_unexpected: provider={spec.provider.value} tool={tool_name} connection={connection_id}",

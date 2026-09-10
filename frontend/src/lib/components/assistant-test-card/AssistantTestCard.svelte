@@ -56,7 +56,7 @@
 	let userInitiatedDisconnect = false;
 	let ws: WebSocket | null = null;
 
-	let transcripts: Array<{ speaker: 'user' | 'assistant' | 'handoff'; text: string }> = $state([]);
+	let transcripts: Array<{ speaker: 'user' | 'assistant' | 'handoff'; text: string; sequence?: number }> = $state([]);
 	let testModeNotes: string[] = $state([]);
 	const transcriptPositions = $derived(groupPositions(transcripts, (entry) => entry.speaker));
 	let micContext: AudioContext | null = null;
@@ -212,6 +212,11 @@
 		ws.send(JSON.stringify({ type: 'playback', active }));
 	}
 
+	function stopPlayback() {
+		reportPlaybackPosition(player?.stop());
+		reportPlayback(false);
+	}
+
 	function handleMessage(data: PlaygroundMessage) {
 		switch (data.type) {
 			case 'session.started':
@@ -223,12 +228,12 @@
 
 			case 'transcript':
 				if (data.speaker && data.text) {
-					const msg = { speaker: data.speaker, text: data.text };
+					const msg = { speaker: data.speaker, text: data.text, sequence: data.sequence };
 					const placement = resolveTurnPlacement(
 						transcripts,
-						{ speaker: data.speaker, content: data.text },
+						{ speaker: data.speaker, content: data.text, sequence: data.sequence },
 						Boolean(data.replaces_open_turn),
-						(row) => ({ speaker: row.speaker, content: row.text })
+						(row) => ({ speaker: row.speaker, content: row.text, sequence: row.sequence })
 					);
 					if (placement.action === 'drop') break;
 					transcripts =
@@ -244,12 +249,12 @@
 				break;
 
 			case 'stop_playback':
-				reportPlaybackPosition(player?.stop());
+				stopPlayback();
 				break;
 
 			case 'user_speaking':
 				if (data.speaking) {
-					reportPlaybackPosition(player?.stop());
+					stopPlayback();
 				}
 				break;
 

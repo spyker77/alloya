@@ -2,6 +2,7 @@ import asyncio
 import base64
 import contextlib
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -22,10 +23,11 @@ from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.control_plane import ControlPlaneMixin
 from src.handlers.call_helpers.latency import CallLatencyObserver
-from src.handlers.call_helpers.messages import MessageBuilder, TranscriptAction, transcript_action
+from src.handlers.call_helpers.messages import MessageBuilder, MessageInput, TranscriptAction, transcript_action
 from src.handlers.call_helpers.pcm_audio import resample_pcm16
 from src.handlers.call_helpers.provider import connect_realtime_ws, send_tool_response
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
+from src.handlers.call_helpers.response_output import ResponseOrigin
 from src.handlers.call_helpers.session import BROWSER_AUDIO_FORMAT, BROWSER_BYTES_PER_MS
 from src.handlers.call_helpers.state import ConversationState, TokenUsage
 from src.handlers.call_helpers.tool_classification import NO_TOOLS, ToolClassification, classify_tools
@@ -38,6 +40,7 @@ from src.handlers.call_helpers.turn_engine import (
     TurnEngine,
     send_truncate,
 )
+from src.integrations.base import IntegrationOutcome
 from src.schemas.call import AssistantConfig
 from src.services.cost_tracking import CostService
 from src.utils.time_utils import utcnow
@@ -90,12 +93,14 @@ class WebCallHandler(ControlPlaneMixin):
             self._handle_tool_call,
             f"Web call {self.session_id}",
             self._cp_tool_generation,
+            self._cp_capture_tool_authority,
         )
         self.dispatcher = ToolDispatcher(
             ctx=ToolContext(
                 assistant_config=assistant_config,
                 assistant_id=assistant_id,
                 session_id=self.session_id,
+                caller_direction=None,
                 test_mode=True,
             ),
             transcript=self.state.messages,
@@ -147,6 +152,7 @@ class WebCallHandler(ControlPlaneMixin):
             self._cancel_post_swap_fallback()
             self._cp_cancel_caller_turn_tasks()
             await self.tool_runner.drain()
+            await self._cp_drain_costs()
             for task in (self.silence_monitor_task, self.max_duration_task):
                 if task is not None and not task.done():
                     task.cancel()
@@ -238,11 +244,12 @@ class WebCallHandler(ControlPlaneMixin):
         return True
 
     async def _cp_leg_speech_started(self) -> None:
-        self._cp_on_caller_speech()
+        origin = self._cp_on_caller_speech()
         for intent in self.turn.on_speech_started():
             if isinstance(intent, TruncateResponse):
                 await send_truncate(self.provider_ws, intent, self._cp_label)
         await self.send_to_browser({"type": "user_speaking", "speaking": True})
+        await self._cp_amend_interrupted_history(origin)
 
     async def _cp_leg_speech_stopped(self) -> None:
         self.turn.on_speech_stopped()
@@ -268,15 +275,19 @@ class WebCallHandler(ControlPlaneMixin):
         await self._cp_pump_provider()
 
     async def _cp_dispatch_provider_event(self, raw_message: str) -> None:
-        response = orjson.loads(raw_message)
-        kind = response.get("type", "")
-        if kind == "response.created":
-            self._cp_note_response_started()
-            await self._cp_caller_turns_reply_started()
-        self.turn.mark_provider_event(kind)
-        await self._handle_openai_message(response)
+        await self._handle_openai_message(orjson.loads(raw_message))
 
     async def _handle_openai_message(self, response: dict) -> None:
+        kind = response.get("type", "")
+        if self.realtime.meters_audio_seconds and kind in ("response.audio.delta", "response.output_audio.delta"):
+            self.state.tokens.add_output_audio(len(base64.b64decode(response.get("delta", ""))), 24000)
+        if not self._cp_response_event_is_current(response):
+            return
+        if kind == "response.created":
+            self._cp_note_response_started(response.get("response", {}).get("id"))
+            await self._cp_caller_turns_reply_started()
+        if kind != "response.done":
+            self.turn.mark_provider_event(kind)
         event_type = response.get("type")
         await self._latency_observer.on_openai_event(event_type or "", response, self.clock.now())
         match event_type:
@@ -293,8 +304,6 @@ class WebCallHandler(ControlPlaneMixin):
                 await self._cp_caller_turns_reply_started()
                 if self._cp_ending:
                     return
-                if self.realtime.meters_audio_seconds:
-                    self.state.tokens.add_output_audio(len(base64.b64decode(response["delta"])), 24000)
                 for intent in self.turn.on_audio_delta(response.get("item_id"), response["delta"]):
                     if isinstance(intent, ForwardAudio):
                         self._cp_hold_through_playback()
@@ -354,10 +363,15 @@ class WebCallHandler(ControlPlaneMixin):
     async def _handle_response_done(self, response: dict) -> None:
         await self._cp_finish_response(response)
 
-    async def _deliver_released_audio(self, released: list[Intent]) -> None:
+    async def _deliver_released_audio(self, released: list[Intent]) -> tuple[bool, int | None]:
         if self.state.finalized or self._cp_ending:
-            return
+            return False, None
+        turn = self.turn
+        origin = (self._cp_response_origins or {}).get(self._cp_active_response_id)
+        forwarded = False
         for intent in released:
+            if self.turn is not turn or (origin is not None and not self._cp_response_origin_is_current(origin)):
+                break
             if isinstance(intent, ForwardAudio):
                 self._cp_hold_through_playback()
                 if not self._idle_nudge_in_flight:
@@ -369,35 +383,54 @@ class WebCallHandler(ControlPlaneMixin):
                         "item_id": self.turn.last_assistant_item,
                     }
                 )
-        await self._cp_arm_greeting_vad()
+                forwarded = True
+        if self.turn is turn and (origin is None or self._cp_response_origin_is_current(origin)):
+            await self._cp_arm_greeting_vad()
+        return forwarded, None
 
     @property
     def _cp_tools(self):
         return self.tools
 
-    def _cp_spawn_tool_call(self, call: dict, generation: int):
-        return self.tool_runner.spawn(call, generation)
-
     async def _cp_commit_injected_line(self, text: str) -> None:
-        await self._cp_commit_assistant_turn(text, None)
+        await self._cp_commit_response_history(MessageBuilder.assistant_message(text), None)
 
     async def _cp_commit_assistant_turn(self, text: str, citations: list | None) -> None:
+        origin = (self._cp_response_origins or {}).get(self._cp_active_response_id)
+        await self._cp_record_response_history(MessageBuilder.assistant_message(text, citations=citations), origin)
+
+    async def _cp_commit_response_history(self, message: MessageInput, origin: ResponseOrigin | None) -> None:
         messages = self.state.messages
         last_msg = messages[-1] if messages else None
-        action = transcript_action(last_msg, SpeakerEnum.ASSISTANT, text)
+        sequence = origin.history_sequence if origin is not None else None
+        if sequence is not None:
+            if messages[sequence].content == message.content:
+                return
+            action = TranscriptAction.REPLACE
+        else:
+            action = (
+                transcript_action(last_msg, SpeakerEnum.ASSISTANT, message.content)
+                if message.turn is TurnPlacementEnum.INFERRED
+                else TranscriptAction.APPEND
+            )
         if action is TranscriptAction.DROP:
             return
-        message = MessageBuilder.assistant_message(text, citations=citations)
         replaces_open_turn = action is TranscriptAction.REPLACE
         if replaces_open_turn:
-            messages[-1] = message
+            sequence = len(messages) - 1 if sequence is None else sequence
+            messages[sequence] = message
         else:
+            sequence = len(messages)
             messages.append(message)
+        if origin is not None:
+            origin.history_sequence = sequence
+            origin.history = message
         await self.send_to_browser(
             {
                 "type": "transcript",
                 "speaker": "assistant",
-                "text": text,
+                "text": message.content,
+                "sequence": sequence,
                 "replaces_open_turn": replaces_open_turn,
             }
         )
@@ -411,8 +444,9 @@ class WebCallHandler(ControlPlaneMixin):
         messages = self.state.messages
         message = MessageBuilder.caller_message(text, turn=placement)
         replaces_open_turn = placement is TurnPlacementEnum.OPEN_TURN and bool(messages)
+        sequence = len(messages) - 1 if replaces_open_turn else len(messages)
         if replaces_open_turn:
-            messages[-1] = message
+            messages[sequence] = message
         else:
             messages.append(message)
         await self.send_to_browser(
@@ -420,6 +454,7 @@ class WebCallHandler(ControlPlaneMixin):
                 "type": "transcript",
                 "speaker": "user",
                 "text": text,
+                "sequence": sequence,
                 "replaces_open_turn": replaces_open_turn,
             }
         )
@@ -427,7 +462,19 @@ class WebCallHandler(ControlPlaneMixin):
     async def _cp_discard_queued_playback(self) -> None:
         await self.send_to_browser({"type": "stop_playback"})
 
-    async def _handle_tool_call(self, item: dict) -> None:
+    async def _handle_tool_call(self, item: dict, origin_is_current: Callable[[], bool]) -> None:
+        dispatcher = self.dispatcher
+        generation = dispatcher.generation
+        ws = self.provider_ws
+
+        def is_current() -> bool:
+            return (
+                dispatcher is self.dispatcher
+                and generation == dispatcher.generation
+                and ws is self.provider_ws
+                and origin_is_current()
+            )
+
         tool_name = item.get("name")
         call_id = item.get("call_id")
         args_raw = item.get("arguments")
@@ -438,65 +485,53 @@ class WebCallHandler(ControlPlaneMixin):
             try:
                 args = orjson.loads(args_raw) if args_raw else {}
             except Exception:
-                args = {}
+                args = None
         else:
             args = args_raw or {}
 
-        match tool_name:
-            case _:
-                integration_output = await self.dispatcher.execute_integration_tool(tool_name or "", args)
-                if integration_output is not None:
-                    if integration_output.readback_missing:
-                        await self._cp_request_readback(tool_name or "", args, integration_output.readback_missing)
-                    await self.send_to_browser(
-                        {
-                            "type": "tool_call",
-                            "name": tool_name,
-                            "message": f"Integration: {tool_name}",
-                        }
-                    )
-                    await self._send_tool_response(
-                        call_id,
-                        tool_name,
-                        integration_output.text,
-                        integration_output.action_blocked,
-                    )
-                    return
+        outcome = await self._cp_dispatch_off_band_tool(tool_name or "", args, generation, is_current)
+        if outcome is not None:
+            if not is_current():
+                return
+            if outcome.readback_missing:
+                await self._cp_request_readback(tool_name or "", args, outcome.readback_missing)
+            await self._send_tool_response(call_id, tool_name, outcome, is_current)
+            return
 
-                mcp_output = await self.dispatcher.execute_mcp_tool(tool_name or "", args)
-                if mcp_output is not None:
-                    if mcp_output.readback_missing:
-                        await self._cp_request_readback(tool_name or "", args, mcp_output.readback_missing)
-                    await self.send_to_browser({"type": "tool_call", "name": tool_name, "message": f"MCP: {tool_name}"})
-                    await self._send_tool_response(call_id, tool_name, mcp_output.text, mcp_output.action_blocked)
-                    return
+        if not is_current():
+            return
+        await self.send_to_browser(
+            {
+                "type": "tool_call",
+                "name": tool_name,
+                "message": f"Tool '{tool_name}' is not available",
+            }
+        )
+        output = orjson.dumps(
+            {
+                "status": "not_available",
+                "message": (
+                    "Это тестовый звонок из личного кабинета, поэтому этот инструмент недоступен. "
+                    "Скажи собеседнику, что сейчас не можешь это сделать."
+                ),
+            }
+        ).decode()
+        await self._send_tool_response(call_id, tool_name, IntegrationOutcome.blocked(output), is_current)
 
-                await self.send_to_browser(
-                    {
-                        "type": "tool_call",
-                        "name": tool_name,
-                        "message": f"Tool '{tool_name}' is not available",
-                    }
-                )
-                output = orjson.dumps(
-                    {
-                        "status": "not_available",
-                        "message": (
-                            "Это тестовый звонок из личного кабинета, поэтому этот инструмент недоступен. "
-                            "Скажи собеседнику, что сейчас не можешь это сделать."
-                        ),
-                    }
-                ).decode()
-                await self._send_tool_response(call_id, tool_name, output, True)
-
-    async def _send_tool_response(self, call_id: str | None, tool_name: str, output: str, action_blocked: bool) -> None:
+    async def _send_tool_response(
+        self,
+        call_id: str | None,
+        tool_name: str,
+        outcome: IntegrationOutcome,
+        is_current: Callable[[], bool],
+    ) -> None:
         await send_tool_response(
             ws=self.provider_ws,
             tool_call_id=call_id or "",
             tool_name=tool_name,
-            output=output,
+            outcome=outcome,
             call_id=self.session_id,
-            action_blocked=action_blocked,
+            is_current=is_current,
         )
 
     @property
@@ -592,11 +627,23 @@ class WebCallHandler(ControlPlaneMixin):
     def _cp_read_tool_defs(self) -> list[dict]:
         return self.dispatcher.read_tool_defs
 
-    async def _cp_dispatch_off_band_tool(self, tool_name: str, arguments: dict):
-        outcome = await self.dispatcher.execute_integration_tool(tool_name, arguments)
-        if outcome is None:
-            outcome = await self.dispatcher.execute_mcp_tool(tool_name, arguments)
-        return outcome
+    @property
+    def _cp_tool_dispatcher(self):
+        return self.dispatcher
+
+    async def _cp_record_tool_message(self, message: MessageInput) -> None:
+        sequence = len(self.state.messages)
+        self.state.messages.append(message)
+        if message.action_outcome is not None:
+            await self.send_to_browser(
+                {
+                    "type": "tool_call",
+                    "name": message.action_outcome.tool_name,
+                    "message": message.content,
+                    "sequence": sequence,
+                    "action_outcome": message.action_outcome.model_dump(mode="json"),
+                }
+            )
 
     async def _cp_prewarm_tools(self, target_config: AssistantConfig) -> None:
         await self.dispatcher.prewarm(target_config)
@@ -614,6 +661,7 @@ class WebCallHandler(ControlPlaneMixin):
                 assistant_config=target_config,
                 assistant_id=target_config.assistant_id,
                 session_id=self.session_id,
+                caller_direction=None,
                 test_mode=True,
             )
         )

@@ -18,6 +18,7 @@
 	import { onMount } from 'svelte';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { getErrorMessage } from '$lib/utils';
+	import { authRoute, resumeDashboard } from '$lib/utils/auth-navigation';
 
 	let name = $state('');
 	let email = $state('');
@@ -51,7 +52,8 @@
 				faxNumber,
 				renderedAtMs
 			});
-			goto(auth.state.hasWorkspace ? '/dashboard' : '/onboarding');
+			if (auth.state.hasWorkspace) resumeDashboard(page.url);
+			else await goto(authRoute('/onboarding', page.url, {}), { replaceState: true });
 		},
 		{ onError: (err) => getErrorMessage(err, m.errors_generic()) }
 	);
@@ -206,7 +208,7 @@
 		<p class="text-muted-foreground text-center text-sm">
 			{m.auth_hasaccount()}
 			<a
-				href={inviteCode ? `/login?invite=${inviteCode}` : '/login'}
+				href={authRoute('/login', page.url, { invite: inviteCode })}
 				class="text-primary font-medium transition-colors hover:brightness-125">{m.auth_signin()}</a
 			>
 		</p>

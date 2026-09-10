@@ -25,9 +25,11 @@ from src.models.phone_number import PhoneNumber
 from src.models.usage_cycle import SubscriptionUsageCycle
 from src.services.call_billing import checkpoint_usage_cycle
 from src.services.conversion import emit_attributed_conversion
+from src.services.dial_errors import BillingNotAllowed
 from src.services.financial_lock import lock_workspace_subscription
 from src.services.ledger import apply_call_charge
 from src.services.plan_catalog import plan_price
+from src.services.subscription_period import effective_plan
 from src.services.subscription_state import (
     clear_entitlement_hold,
     schedule_dunning_retry,
@@ -84,11 +86,15 @@ def renewal_credit_applied(subscription: Subscription) -> int:
 
 
 async def resolve_entitlement(subscription: Subscription | None) -> Entitlement:
-    entitlement = await _resolve_entitlement_uncapped(subscription)
+    return await _resolve_entitlement_at(subscription, utcnow())
+
+
+async def _resolve_entitlement_at(subscription: Subscription | None, at: datetime) -> Entitlement:
+    entitlement = await _resolve_entitlement_uncapped(subscription, at)
     if (
         entitlement.admits
         and subscription is not None
-        and _spend_cap_exceeded(subscription, await get_cycle_billed_minor(subscription))
+        and _spend_cap_exceeded(subscription, debit_minor(subscription, at))
     ):
         return Entitlement(
             False,
@@ -100,7 +106,7 @@ async def resolve_entitlement(subscription: Subscription | None) -> Entitlement:
     return entitlement
 
 
-async def _resolve_entitlement_uncapped(subscription: Subscription | None) -> Entitlement:
+async def _resolve_entitlement_uncapped(subscription: Subscription | None, at: datetime) -> Entitlement:
     if subscription is None:
         return Entitlement(
             False,
@@ -110,7 +116,7 @@ async def _resolve_entitlement_uncapped(subscription: Subscription | None) -> En
             blocked_i18n_key="billing_blocked_no_subscription",
         )
 
-    plan = subscription.plan
+    plan = effective_plan(subscription, at)
     balance = subscription.credit_balance
     if plan is None:
         return Entitlement(
@@ -130,7 +136,7 @@ async def _resolve_entitlement_uncapped(subscription: Subscription | None) -> En
                 balance,
                 blocked_i18n_key="billing_blocked_trial_unavailable",
             )
-        remaining = max(0, plan.included_minutes * 60 - await get_cycle_usage_seconds(subscription))
+        remaining = max(0, plan.included_minutes * 60 - bundle_seconds_used(subscription, at))
         if remaining <= 0:
             return Entitlement(
                 False,
@@ -142,9 +148,10 @@ async def _resolve_entitlement_uncapped(subscription: Subscription | None) -> En
         return Entitlement(True, "", remaining, balance, blocked_i18n_key=None)
 
     if subscription.status in (SubscriptionStatusEnum.ACTIVE, SubscriptionStatusEnum.PAST_DUE) and is_paid_through(
-        subscription
+        subscription,
+        at,
     ):
-        remaining = max(0, plan.included_minutes * 60 - await get_cycle_usage_seconds(subscription))
+        remaining = max(0, plan.included_minutes * 60 - bundle_seconds_used(subscription, at))
         if remaining > 0 or balance > 0:
             return Entitlement(True, "", remaining, balance, blocked_i18n_key=None)
         return Entitlement(
@@ -197,13 +204,13 @@ def has_paid_coverage(subscription: Subscription, now: datetime) -> bool:
     return subscription.current_period_end is not None and now < subscription.current_period_end
 
 
-def is_paid_through(subscription: Subscription) -> bool:
+def is_paid_through(subscription: Subscription, at: datetime) -> bool:
     if subscription.current_period_end is None:
         return False
     grace_until = subscription.current_period_end + RENEWAL_GRACE
     if subscription.entitlement_hold_until is not None and subscription.entitlement_hold_until > grace_until:
         grace_until = subscription.entitlement_hold_until
-    return utcnow() < grace_until
+    return at < grace_until
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,7 +227,7 @@ class DunningStep:
 def advance_dunning(subscription: Subscription, provider: PaymentProviderEnum, reason: str) -> DunningStep:
     clear_entitlement_hold(subscription)
     entered_past_due = False
-    if not is_paid_through(subscription):
+    if not is_paid_through(subscription, utcnow()):
         entered_past_due = transition(subscription, SubscriptionStatusEnum.PAST_DUE, reason)
     if provider in WIRE_PROVIDERS:
         return DunningStep(schedule_wire_invoice_retry(subscription), entered_past_due, False)
@@ -284,36 +291,57 @@ async def price_running_total(usage: CallUsage) -> int:
 SETTLEMENT_FAILED_KEY = "settlement_failed"
 
 
-async def capture_call_billing(db: AsyncSession, call: Call, at: datetime) -> None:
-    if call.billing_plan_id is not None:
-        return
+async def capture_call_billing(db: AsyncSession, call: Call) -> datetime:
     subscription = await lock_workspace_subscription(db, call.workspace_id)
-    if subscription is None or subscription.plan is None:
-        raise RuntimeError("Cannot capture call billing without a subscription tariff")
-    cycle = await checkpoint_usage_cycle(db, subscription)
-    if roll_usage_cycle(subscription, at):
-        cycle = await checkpoint_usage_cycle(db, subscription)
-    entitlement = await _resolve_entitlement_uncapped(subscription)
-    columns = (Call.billing_plan_id, Call.billing_cycle_start, Call.billing_included_seconds, Call.currency)
+    columns = (
+        Call.billing_plan_id,
+        Call.billing_cycle_start,
+        Call.billing_included_seconds,
+        Call.currency,
+        Call.started_at,
+    )
     facts = (
         await db.execute(
-            update(Call)
-            .where(Call.id == call.id, Call.workspace_id == call.workspace_id, Call.billing_plan_id.is_(None))
-            .values(
-                billing_plan_id=subscription.plan_id,
-                billing_cycle_start=cycle.starts_at,
-                billing_included_seconds=cycle.bundle_seconds_used + entitlement.included_seconds_remaining,
-                currency=subscription.plan.currency,
+            select(*columns).where(
+                Call.id == call.id,
+                Call.workspace_id == call.workspace_id,
             )
-            .returning(*columns),
-            execution_options={"synchronize_session": False},
         )
-    ).one_or_none()
-    if facts is None:
+    ).one()
+    if facts[0] is None:
+        at = utcnow()
+        entitlement = await _resolve_entitlement_at(subscription, at)
+        if not entitlement.admits or subscription is None:
+            raise BillingNotAllowed(entitlement.reason)
+        cycle = await checkpoint_usage_cycle(db, subscription, at)
+        if roll_usage_cycle(subscription, at):
+            cycle = await checkpoint_usage_cycle(db, subscription, at)
+        plan = effective_plan(subscription, at)
         facts = (
-            await db.execute(select(*columns).where(Call.id == call.id, Call.workspace_id == call.workspace_id))
-        ).one()
-    call.billing_plan_id, call.billing_cycle_start, call.billing_included_seconds, call.currency = facts
+            await db.execute(
+                update(Call)
+                .where(Call.id == call.id, Call.workspace_id == call.workspace_id, Call.billing_plan_id.is_(None))
+                .values(
+                    billing_plan_id=plan.id,
+                    billing_cycle_start=cycle.starts_at,
+                    billing_included_seconds=cycle.bundle_seconds_used + entitlement.included_seconds_remaining,
+                    currency=plan.currency,
+                    started_at=at,
+                )
+                .returning(*columns),
+                execution_options={"synchronize_session": False},
+            )
+        ).one_or_none()
+        if facts is None:
+            facts = (
+                await db.execute(select(*columns).where(Call.id == call.id, Call.workspace_id == call.workspace_id))
+            ).one()
+    if any(value is None for value in facts):
+        raise RuntimeError("Captured call billing is incomplete")
+    call.billing_plan_id, call.billing_cycle_start, call.billing_included_seconds, call.currency, call.started_at = (
+        facts
+    )
+    return call.started_at
 
 
 async def settle_call_usage(usage: CallUsage) -> int:
@@ -365,7 +393,7 @@ async def settle_call_usage(usage: CallUsage) -> int:
             await db.commit()
             return 0
 
-        await checkpoint_usage_cycle(db, subscription)
+        await checkpoint_usage_cycle(db, subscription, utcnow())
         roll_usage_cycle(subscription, utcnow())
         cycle = (
             await db.execute(
@@ -475,7 +503,7 @@ def rental_renewal_allowed(subscription: Subscription | None) -> bool:
     return (
         subscription is not None
         and subscription.status in (SubscriptionStatusEnum.ACTIVE, SubscriptionStatusEnum.PAST_DUE)
-        and is_paid_through(subscription)
+        and is_paid_through(subscription, utcnow())
     )
 
 
@@ -504,7 +532,9 @@ async def workspace_subscription(workspace_id: UUID) -> Subscription | None:
 
 async def can_workspace_make_calls(db: AsyncSession, workspace_id: UUID) -> tuple[bool, str]:
     result = await db.execute(
-        select(Subscription).options(joinedload(Subscription.plan)).where(Subscription.workspace_id == workspace_id)
+        select(Subscription)
+        .options(joinedload(Subscription.plan), joinedload(Subscription.previous_plan))
+        .where(Subscription.workspace_id == workspace_id)
     )
     subscription = result.unique().scalar_one_or_none()
 

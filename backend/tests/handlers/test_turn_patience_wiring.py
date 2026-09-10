@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -15,7 +16,7 @@ LEGS = pytest.mark.parametrize("factory", [make_call_handler, make_web_handler],
 def quiet(handler):
     handler.update_call_messages = AsyncMock(return_value=True)
     handler._launch_control_decision = Mock()
-    handler._deliver_released_audio = AsyncMock()
+    handler._deliver_released_audio = AsyncMock(return_value=(True, None))
     return handler
 
 
@@ -28,6 +29,8 @@ async def test_an_unfinished_caller_turn_arms_the_gate_on_both_legs(factory):
     assert handler.turn.patience_deadline is not None
     assert handler._patience_task is not None
     handler._patience_task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await handler._patience_task
 
 
 @LEGS
@@ -49,7 +52,7 @@ async def test_the_held_reply_is_released_through_the_leg_after_the_hold(factory
     await handler._cp_ingest_caller_transcript(FRAGMENT)
     assert handler.turn.gate_audio("item-1", "AAAA") == []
     handler.turn.patience_deadline = handler.turn._now() + 0.01
-    await asyncio.sleep(0.1)
+    await handler._patience_task
 
     handler._deliver_released_audio.assert_awaited_once()
     released = handler._deliver_released_audio.await_args.args[0]
@@ -65,6 +68,6 @@ async def test_a_resumed_caller_means_nothing_is_ever_delivered(factory, monkeyp
     await handler._cp_ingest_caller_transcript(FRAGMENT)
     handler.turn.gate_audio("item-1", "AAAA")
     handler.turn.on_speech_started()
-    await asyncio.sleep(0.1)
+    await handler._patience_task
 
     handler._deliver_released_audio.assert_not_awaited()

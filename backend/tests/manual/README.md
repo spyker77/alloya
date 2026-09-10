@@ -6,7 +6,10 @@ local stack. It uses deterministic temporary users, cleans them on exit, spends
 no provider credits, and intentionally stays outside `make all`/CI.
 
 Run-on-demand checks against **real** services — the real model, the real telephony leg, the
-real dev stack. None of them run in CI: they cost money or need a stack that CI does not have.
+real dev stack. These live harness entry points run explicitly, outside ordinary pytest and CI.
+The `test_*.py` scorer and caller selftests in this directory are collected by pytest and
+fake external providers. Ordinary pytest still requires the isolated backend test services
+and passes the root test-environment guard; development data is not a pytest target.
 
 ```bash
 make manual M=<harness> [ARGS="..."]
@@ -19,6 +22,130 @@ make manual M=<harness> [ARGS="..."]
 Run it after any prompt/control-plane change and before a prod push; it is an instrument, not a CI gate.
 `CALLER=gemini` swaps the data-capture caller when OpenAI credits are dry. The compose backend does NOT
 hot-reload: `docker compose restart backend` before any live run, or you measure stale code.
+
+## Control conformance
+
+`check_control_conformance` runs each declared scenario exactly `--repeats`
+times (positive integer, default 3). There are no harness-level replacement banks
+or automatic retries. Every ordered repeat outcome, including errors, is printed;
+retain the complete output in a uniquely named log. Any separately authorized rerun
+is new evidence, not a replacement for the first bank. Exit codes are 0 for HOLDS,
+1 for DRIFTED and 2 for INCONCLUSIVE or invalid arguments. Each fixture requires its
+exact side-action set (empty unless declared), as well as its primary-action contract;
+unrequested side effects fail even when routing is correct. Category floors are unchanged.
+
+The header and per-turn estimate identify the bound model and endpoint, including
+model/provider overrides. Pricing uses matching provider/model registry rates and
+currency, separating cached input. Missing usage, unpriced units or an unmatched
+provider/model (including TIMEWEB) produce `unknown`, not zero. This is a measured
+usage estimate, not a provider invoice; invocation counts do not count SDK retries.
+Classifier conformance alone does not establish live-call or PSTN behavior.
+
+Read individual failures as well as category floors: a category can pass while a
+specific journey remains wrong. A callback farewell and an explicit withdrawal are
+separate contracts; withdrawal may also request cancellation of a booked callback.
+
+## Gemini caller observations
+
+Capture scoring requires an authoritative `call_ended` frame with compensation
+telemetry, not just a successful callback notice. Both caller bridges retain terminal
+events and task failures. Unexpected opt-out or callback cancellation fails the case,
+including when observed after its first termination event. Missing terminal evidence
+is incomplete, never a pass; the bridge does not extend cleanup or retry to obtain one.
+
+`check_data_capture` prints each attempt's first observed termination, subsequent task
+failures/completions, pending caller-audio counts and raw sequence-tagged transcripts.
+Actor-generated `caller` text and backend ASR `user` text remain distinct; canonical
+dialogue retains actor-transcript ownership and folds amendments through
+`_conversation_spec.py:fold_transcript_events`. These observations do not prove playback
+or a provider's internal reason for hanging up. Unmeasured caller cost is `unknown`,
+including mixed known/unknown totals; explicit metered zero remains zero. Gemini usage
+metadata is retained without invented rates. OpenAI estimates require consistent
+modality/cache breakdowns and are not full provider bills. Caller goals are unchanged.
+
+## Team evidence
+
+`check_team_collaboration` and `check_team_robustness` reuse the scenario ids in
+`backend/tests/BEHAVIOUR_MATRIX.md`. They require the local dev stack and make paid
+Yandex web calls, not PSTN calls. Setup updates the named `QA` team fixtures and
+disables integration/MCP access on them; use the seed account, never customer assistants.
+
+```sh
+make manual M=check_team_collaboration ARGS="--only corrected_context_across_specialists,grounded_round_trip,unknown_person_no_transfer_promise --runs 3"
+make manual M=check_team_robustness ARGS="--only deep_multi_shift --runs 3"
+```
+
+Every failed/incomplete attempt fails the local gate. JSON in `backend/output/`
+contains the planned cases, per-attempt ids, transcripts, wire events, audio byte counts,
+fixture/source/caller-audio hashes and per-case Wilson intervals. `--output` overrides
+the path (relative to `backend/`). Missing cases remain visible after an interrupted run.
+Raw audio is not retained; received audio and transcript text do not prove what a caller
+heard. Record the serving revision/config separately for comparisons.
+
+Ordinary turns wait for the handoff's own reply, estimated audio drainage and the
+post-response grace, within one 35-second budget after caller audio. An announcement
+alone cannot advance the caller; explicit barge-in scenarios retain early interruption.
+A specialist's reply to a later question cannot fill an earlier unanswered handoff.
+The route-unavailable limitation now ends with a useful question and returns the
+floor only after its own audio drains and the same grace expires. It is not a
+successful price answer: ordinary price journeys still fail when that notice
+replaces the required specialist answer. Fault-injected journeys must declare
+their different first-turn expectation before running and retain all later outcomes.
+
+`_conversation_spec.py:fold_transcript_events` matches wire `sequence` values,
+keeping amendments with the original transcript row, caller-send window and specialist.
+Raw frames remain in the report; late amendments cannot become fresh specialist answers
+or additional caller turns. Frames without a sequence retain the last-speaker replacement
+fallback. Previously unseen transcript rows and audio still use caller-send windows;
+sequence matching does not infer the origin of an unseen delayed response or prove playback.
+
+The corrected-context journey requires exactly Sales → Support, the configured price
+on the first turn, the error-17 remedy on the third turn and all corrected entities
+on the final turn. Wire transcript events must also show a substantive answer after
+each handoff and before the next caller turn; an acknowledgment may precede that
+answer, but the previous assistant's answer cannot stand in for the specialist's.
+Missing handoff evidence fails this scorer, including when rescoring older reports.
+The price round trip requires the configured price on the first and final turns, the
+technical remedy on its own turn, and exactly the Sales → Support handoffs. Recalling
+an already answered price must not trigger another transfer. Both journeys bind each
+specialist's substantive answer to the handoff's recorded caller-send window, even
+when the next reply arrives before its ASR. Reports without caller-send windows use
+transcript-order boundaries; both journeys reject missing handoff evidence. The absent-person case
+requires an honest limitation and a useful alternative; a promise to check a transfer
+is not a final answer. Negative controls live in `test_team_evaluation.py`.
+Both journeys screen currency-bounded RUB amounts against the fixture's base price,
+discounted price and order totals (13 licences, then 14 in corrected-context).
+Digit, word, mixed, adjacent and decimal-thousand forms are supported; wrong fractional
+amounts remain wrong, and a later correction cannot erase an earlier raw quote.
+The screen does not cover uncued amounts, currency-before-number, split ruble/kopeck
+amounts or million-word forms. It proves neither semantic entailment nor that an allowed
+amount belongs to the right line item; review the whole transcript, including negated quotes.
+Exact routes belong to these scenarios, not the shared gate: new purchase questions
+can require a return to Sales, and an interrupted purchase can reach Support directly
+or after Sales. Scenario-entry controls preserve these allowed paths.
+
+`threshold_up_9_to_10` and `threshold_down_10_to_9` promote previously measured
+discount-boundary variants to regression cases, not fresh holdouts. Both require
+Sales → Support → Sales, the error-17 remedy, and monthly unit price plus total on
+each purchase turn: 9 licences cost 3700 / 33300 рублей, 10 cost 3200 / 32000 рублей.
+The corresponding specialist must answer within that handoff's caller window.
+Conditional explanations may mention both legitimate rates; unsupported RUB amounts
+remain errors even if corrected later. This amount screen still does not prove semantic
+entailment or acoustic playback; retain full-transcript review.
+
+For fresh variants, `--holdout /absolute/path/variants.json` accepts an object mapping
+scenario keys to replacement caller-turn lists of the same length. Keep facts and
+expected outcomes unchanged, obtain variants independently after freezing the policy,
+and report them separately from regression cases. The flag cannot certify independence.
+The old `--threshold` and `--skip-judge` options are removed: a first-run judge and a
+pooled pass threshold could hide later failures. Keyword checks remain narrow contracts,
+not a universal quality score; three passes are only a smoke test.
+
+Classifier comparisons must keep both the routing policy and transcript-safety
+instructions, the output schema and the production roster representation. An
+`Agent.override(instructions=...)` also replaces run-specific instructions: comparing
+only constructor instructions does not test the production path. Keep exact failed
+histories alongside the shorter conformance cases, including Russian-word prices.
 
 ## Harnesses
 
@@ -55,7 +182,7 @@ which only resolves inside compose. One-liner: `export DATABASE_URL="$(grep -h '
 | `check_caller_pragmatics` | Alice-grade caller moves over a real `/web-call`: multi-intent breath, digression-and-return, ellipsis, implied intents, relative dates, «повторите», urgency, abuse, absent-service honesty, «передайте Ирине». | real model, dev stack up |
 | `check_fraud_detection` | Sole coverage of `classify_fraud`, including the false-positive side. | real model |
 | `check_yclients` | Sole e2e of any Integration Hub provider against a real vendor sandbox. | vendor creds |
-| `check_email` | Does UniOne actually deliver a transcript email? | UniOne creds |
+| `check_email` | Does Postbox accept a test email? Inbox placement and SPF/DKIM/DMARC require inspecting the received message. | Postbox static key pair; explicit `--to` |
 | `check_integration_depth` | Does the yclients integration survive real conversation depth — lookup→hold→write chains against the stateful fake (433 on unheld slots = the fabrication detector)? Seeds and TEARS DOWN its own connection. | real model, dev stack up |
 | `check_judge_calibration` | **Cold storage** — calibrates a rubric no shipped judge uses. Do not run until re-pointed at `_judge.py`'s rubric. | very expensive: 4 frontier models |
 | `eval_agents` | Sole coverage of outcome / sentiment / reflection / dedup agents. | real model + judge |

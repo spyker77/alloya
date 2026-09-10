@@ -244,3 +244,18 @@ async def test_add_call_activity_returns_int_id():
     )
     activity_id = await client.add_call_activity({"SUBJECT": "x", "DESCRIPTION": "y"})
     assert activity_id == 101
+
+
+@pytest.mark.parametrize("receipt", [False, True, 0, -1, 4.2, "0", "-1", {}, [], None])
+@pytest.mark.parametrize("method", ["add_lead", "add_call_activity"])
+async def test_ambiguous_write_receipt_stays_unknown_without_retry(receipt, method):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return _ok(receipt)
+
+    client = Bitrix24Client(VALID_WEBHOOK, transport=httpx2.MockTransport(handler))
+    with pytest.raises(IntegrationTransientError):
+        await getattr(client, method)({"TITLE": "Test", "SUBJECT": "Test"})
+    assert len(requests) == 1

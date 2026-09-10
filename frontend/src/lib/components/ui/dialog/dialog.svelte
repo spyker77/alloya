@@ -66,7 +66,7 @@
 							</button>
 						{/if}
 						<div class="min-w-0 flex-1">
-							<Dialog.Title class="text-xl font-semibold">{title}</Dialog.Title>
+							<Dialog.Title class="text-xl font-semibold break-words">{title}</Dialog.Title>
 							{#if description}
 								<Dialog.Description class="text-muted-foreground mt-1 text-sm">
 									{#if isSnippet(description)}
@@ -79,7 +79,7 @@
 						</div>
 					</div>
 					<Dialog.Close
-						class="text-muted-foreground hover:bg-muted hover:text-foreground shrink-0 rounded-lg p-1.5 transition-colors"
+						class="text-muted-foreground hover:bg-muted hover:text-foreground inline-flex shrink-0 items-center justify-center rounded-lg p-1.5 transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
 					>
 						<X class="h-4 w-4" />
 						<span class="sr-only">{m.common_close()}</span>

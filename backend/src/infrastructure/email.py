@@ -1,80 +1,71 @@
 import logging
+from email.utils import formataddr
 from typing import Any
 
-import httpx2
-from tenacity import retry, retry_if_exception, stop_after_attempt, wait_random_exponential
+from aiobotocore.config import AioConfig
+from aiobotocore.session import get_session
+from botocore.exceptions import ClientError
 
 from src.config import CONFIG
 
 logger = logging.getLogger(__name__)
 
-UNIONE_API_URL = "https://goapi.unisender.ru/ru/transactional/api/v1/email/send.json"
 FROM_NAME = "аллоя"
-
-EMAIL_MAX_RETRIES = 3
-EMAIL_MIN_WAIT = 1
-EMAIL_MAX_WAIT = 10
-
-
-def _is_retryable(exc: BaseException) -> bool:
-    if isinstance(exc, httpx2.HTTPStatusError):
-        code = exc.response.status_code
-        return code == 429 or code >= 500
-    return isinstance(exc, httpx2.TransportError | OSError)
+EMAIL_CLIENT_CONFIG = AioConfig(
+    connect_timeout=5,
+    read_timeout=15,
+    retries={"mode": "standard", "total_max_attempts": 3},
+)
 
 
 async def send_email(to: str | list[str], subject: str, html: str, reply_to: str | None = None) -> bool:
     if not CONFIG.EMAIL_ENABLED:
         return False
 
-    if not CONFIG.UNIONE_API_KEY:
-        logger.warning("UNIONE_API_KEY not configured, skipping email send")
+    if not CONFIG.POSTBOX_ACCESS_KEY or not CONFIG.POSTBOX_SECRET_KEY:
+        logger.error("Postbox credentials are not configured")
         return False
 
-    recipients = [to] if isinstance(to, str) else to
+    recipients = list(dict.fromkeys([to] if isinstance(to, str) else to))
     if not recipients:
         logger.warning("No recipients provided for email")
         return False
 
-    body: dict[str, Any] = {
-        "message": {
-            "recipients": [{"email": addr} for addr in recipients],
-            "body": {"html": html},
-            "subject": subject,
-            "from_email": CONFIG.EMAIL_HELLO,
-            "from_name": FROM_NAME,
+    request: dict[str, Any] = {
+        "FromEmailAddress": formataddr((FROM_NAME, CONFIG.EMAIL_HELLO)),
+        "Destination": {"ToAddresses" if len(recipients) == 1 else "BccAddresses": recipients},
+        "Content": {
+            "Simple": {
+                "Subject": {"Data": subject, "Charset": "UTF-8"},
+                "Body": {"Html": {"Data": html, "Charset": "UTF-8"}},
+            },
         },
     }
     if reply_to:
-        body["message"]["reply_to"] = reply_to
+        request["ReplyToAddresses"] = [reply_to]
 
     try:
+        async with get_session().create_client(
+            "sesv2",
+            endpoint_url=CONFIG.POSTBOX_ENDPOINT,
+            region_name=CONFIG.POSTBOX_REGION,
+            aws_access_key_id=CONFIG.POSTBOX_ACCESS_KEY,
+            aws_secret_access_key=CONFIG.POSTBOX_SECRET_KEY,
+            config=EMAIL_CLIENT_CONFIG,
+        ) as client:
+            response = await client.send_email(**request)
 
-        @retry(
-            stop=stop_after_attempt(EMAIL_MAX_RETRIES),
-            wait=wait_random_exponential(min=EMAIL_MIN_WAIT, max=EMAIL_MAX_WAIT),
-            retry=retry_if_exception(_is_retryable),
-            reraise=True,
-        )
-        async def _send_with_retry() -> dict:
-            async with httpx2.AsyncClient() as client:
-                response = await client.post(
-                    UNIONE_API_URL,
-                    headers={"Content-Type": "application/json", "X-API-KEY": CONFIG.UNIONE_API_KEY},
-                    json=body,
-                    timeout=15,
-                )
-                response.raise_for_status()
-                return response.json()
-
-        data = await _send_with_retry()
-        job_id = data.get("job_id", "n/a")
-        logger.info(f"Email sent: {subject} (job_id: {job_id}, recipients: {len(recipients)})")
+        message_id = response.get("MessageId")
+        if not message_id:
+            logger.error("Postbox returned no message ID")
+            return False
+        logger.info(f"Email accepted by Postbox (message_id={message_id}, recipients={len(recipients)})")
         return True
-
-    except httpx2.HTTPStatusError, httpx2.TransportError, OSError:
-        logger.exception(f"Failed to send email after {EMAIL_MAX_RETRIES} attempts ({subject})")
+    except ClientError as exc:
+        status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+        code = exc.response.get("Error", {}).get("Code")
+        logger.error(f"Postbox rejected email (status={status}, code={code}, recipients={len(recipients)})")
         return False
-    except Exception:
-        logger.exception(f"Failed to send email ({subject})")
+    except Exception as exc:
+        logger.error(f"Postbox email submission failed ({type(exc).__name__}, recipients={len(recipients)})")
         return False

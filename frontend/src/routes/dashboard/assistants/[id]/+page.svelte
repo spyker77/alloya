@@ -328,7 +328,7 @@
 				enabled_mcp_connection_ids: selectedMcpConnectionIds
 			};
 
-			await updateAssistant({ path: { assistant_id: id }, body: payload, throwOnError: true });
+			assistant = await updateAssistant({ path: { assistant_id: id }, body: payload, throwOnError: true });
 
 			unsavedTracker.capture();
 			toast.success(m.toasts_assistantupdated());
@@ -513,6 +513,8 @@
 				{/snippet}
 
 				<AssistantForm
+					assistantId={assistant?.id ?? null}
+					savedRevision={assistant?.updated_at ?? null}
 					bind:this={assistantFormRef}
 					bind:showAdvanced
 					bind:name
@@ -539,8 +541,8 @@
 					{profileSlot}
 				/>
 
-				<div class="flex items-center justify-between">
-					<div class="flex gap-4">
+				<div class="flex flex-wrap items-center justify-between gap-3">
+					<div class="flex flex-wrap gap-4">
 						<Button type="submit" disabled={saveAction.isLoading || deleteAction.isLoading}>
 							{#if saveAction.isLoading}
 								<Spinner />

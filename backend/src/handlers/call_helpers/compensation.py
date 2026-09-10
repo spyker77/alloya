@@ -11,7 +11,6 @@ class CompensationEnum(StrEnum):
     KB_OFF_BAND_ANSWER = "kb_off_band_answer"
     KB_SPECULATIVE_ANSWER = "kb_speculative_answer"
     KB_DENIAL_SUPPRESSED = "kb_denial_suppressed"
-    REPEAT_SUPPRESSED = "repeat_suppressed"
     FRAGMENT_CONTINUATION = "fragment_continuation"
     HOLD_GRANTED = "hold_granted"
     END_CANCELLED_BY_CALLER = "end_cancelled_by_caller"

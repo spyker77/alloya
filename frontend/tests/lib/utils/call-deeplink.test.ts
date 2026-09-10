@@ -1,6 +1,31 @@
 import { describe, it, expect } from 'vitest';
 
-import { callDetailHref, findMessageIndexByOffset, CALL_MOMENT_PARAM } from '$lib/utils/call-deeplink';
+import {
+	callDetailHref,
+	findMessageIndexByOffset,
+	CALL_MOMENT_PARAM,
+	isPlainCallNavigation
+} from '$lib/utils/call-deeplink';
+
+it('limits call navigation to uncancelled primary clicks or row activation keys', () => {
+	expect(isPlainCallNavigation(new MouseEvent('click'))).toBe(true);
+	for (const key of ['Enter', ' ']) expect(isPlainCallNavigation(new KeyboardEvent('keydown', { key }))).toBe(true);
+	for (const key of ['Escape', 'Tab', 'ArrowDown'])
+		expect(isPlainCallNavigation(new KeyboardEvent('keydown', { key }))).toBe(false);
+	const cancelled = new MouseEvent('click', { cancelable: true });
+	cancelled.preventDefault();
+	expect(isPlainCallNavigation(cancelled)).toBe(false);
+	for (const init of [
+		{ ctrlKey: true },
+		{ metaKey: true },
+		{ shiftKey: true },
+		{ altKey: true },
+		{ button: 1 },
+		{ button: 2 }
+	]) {
+		expect(isPlainCallNavigation(new MouseEvent('click', init))).toBe(false);
+	}
+});
 
 describe('callDetailHref', () => {
 	it('anchors a transcript hit to its matched moment', () => {

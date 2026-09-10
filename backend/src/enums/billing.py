@@ -28,6 +28,21 @@ class PaymentStatusEnum(StrEnum):
     FAILED = "failed"
 
 
+class PaymentRecoveryStateEnum(StrEnum):
+    AWAITING_PAYMENT = "awaiting_payment"
+    PROCESSING = "processing"
+    AUTHENTICATION_REQUIRED = "authentication_required"
+    AWAITING_CONFIRMATION = "awaiting_confirmation"
+    PAID = "paid"
+    DECLINED = "declined"
+    FAILED = "failed"
+
+
+class PaymentRecoveryActionEnum(StrEnum):
+    OPEN_PAYMENT = "open_payment"
+    OPEN_INVOICE = "open_invoice"
+
+
 class PaymentProviderEnum(StrEnum):
     CLOUDPAYMENTS = "cloudpayments"
     BEPAID = "bepaid"

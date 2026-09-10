@@ -14,7 +14,7 @@ from src.integrations.base import (
     IntegrationTransientError,
     ProviderSpec,
 )
-from src.integrations.retailcrm.client import RetailcrmClient, normalise_phone
+from src.integrations.retailcrm.client import RetailcrmClient, customer_phone_digits, normalise_phone, phones_match
 from src.integrations.retailcrm.tools import (
     CREATE_ORDER,
     FIND_CUSTOMER,
@@ -26,10 +26,8 @@ from src.integrations.retailcrm.tools import (
 
 logger = logging.getLogger(__name__)
 
-ORDER_CREATED_MESSAGE = "Заказ создан. Скажи собеседнику, что заказ оформлен; номер и систему не называй."
-REQUIRED_SCOPES = ("customer_read", "order_read", "order_write", "task_write")
-SITES_SCOPE = "reference_read"
-USERS_SCOPE = "user_read"
+ORDER_CREATED_MESSAGE = "Заявка на заказ создана. Состав, оплату и доставку должен подтвердить сотрудник"
+REQUIRED_SCOPES = ("customer_read", "order_read", "order_write", "task_write", "reference_read", "user_read")
 TASK_TEXT_MAX = 255
 TASK_COMMENTARY_MAX = 10000
 TASK_PHONE_MAX = 50
@@ -51,6 +49,8 @@ AUTH_METHOD = AuthMethod(
             kind=IntegrationAuthFieldKindEnum.SECRET,
             help_i18n_key="integrations_retailcrm_field_api_key_help",
         ),
+        AuthField(key="site_code", label_i18n_key="integrations_retailcrm_field_site_code", required=False),
+        AuthField(key="performer_id", label_i18n_key="integrations_retailcrm_field_performer_id", required=False),
     ),
 )
 
@@ -72,68 +72,55 @@ async def validate_credentials(credentials: dict[str, Any]) -> ConnectResult:
     scopes = {str(scope) for scope in creds.get("scopes") or [] if scope}
     _require_scopes(scopes)
 
-    sites = await _list_sites(client, scopes)
-    default_site_code: str | None = None
-    default_site_name: str | None = None
-    if sites:
-        first = sites[0]
-        raw_code = first.get("code")
-        raw_name = first.get("name")
-        if raw_code:
-            default_site_code = str(raw_code)
-        if raw_name:
-            default_site_name = str(raw_name)
+    sites = [site for site in await client.list_sites() if site.get("active", True)]
+    if creds.get("siteAccess") not in ("access_full", "access_selective"):
+        raise IntegrationConfigError("retailCRM key does not identify its shop access mode")
+    if creds.get("siteAccess") == "access_selective":
+        permitted = creds.get("sitesAvailable")
+        if not isinstance(permitted, list):
+            raise IntegrationConfigError("retailCRM key does not identify its permitted shops")
+        sites = [site for site in sites if site.get("code") in permitted]
+    requested_site = str(credentials.get("site_code") or "").strip()
+    if requested_site:
+        sites = [site for site in sites if site.get("code") == requested_site]
+    if len(sites) != 1 or not sites[0].get("code"):
+        raise IntegrationConfigError("Select one permitted retailCRM shop using site_code")
+    default_site_code = str(sites[0]["code"])
+    default_site_name = str(sites[0].get("name") or default_site_code)
 
-    performer_id = await _resolve_performer_id(client, scopes)
+    users = [
+        user
+        for user in await client.list_manager_users()
+        if user.get("active") is True and user.get("isManager") is True
+    ]
+    requested_performer = credentials.get("performer_id")
+    if requested_performer is not None and requested_performer != "":
+        selected_id = _positive_int(requested_performer)
+        if selected_id is None:
+            raise IntegrationConfigError("performer_id must identify a retailCRM manager")
+        users = [user for user in users if _positive_int(user.get("id")) == selected_id]
+    if len(users) != 1 or (performer_id := _positive_int(users[0].get("id"))) is None:
+        raise IntegrationConfigError("Select one active retailCRM manager using performer_id")
 
-    config: dict[str, Any] = {"subdomain": client.subdomain}
-    if default_site_code:
-        config["site_code"] = default_site_code
-    if performer_id is not None:
-        config["performer_id"] = performer_id
-    if SITES_SCOPE in scopes or not scopes:
-        try:
-            config["status_names"] = await client.list_status_names()
-        except (IntegrationAuthError, IntegrationNotFoundError) as e:
-            logger.warning(f"retailcrm_status_dictionary_unavailable: {e}")
+    config: dict[str, Any] = {
+        "subdomain": client.subdomain,
+        "site_code": default_site_code,
+        "performer_id": performer_id,
+    }
+    config["status_names"] = await client.list_status_names()
 
     display_name = default_site_name or client.subdomain
     return ConnectResult(
-        external_account_id=f"{client.subdomain}:{default_site_code or 'default'}",
+        external_account_id=f"{client.subdomain}:{default_site_code}",
         external_account_name=display_name,
         config=config,
     )
 
 
 def _require_scopes(scopes: set[str]) -> None:
-    if not scopes:
-        return
     missing = [scope for scope in REQUIRED_SCOPES if scope not in scopes]
     if missing:
         raise IntegrationAuthError(f"retailCRM API key is missing required permissions: {', '.join(missing)}")
-
-
-async def _list_sites(client: RetailcrmClient, scopes: set[str]) -> list[dict[str, Any]]:
-    if scopes and SITES_SCOPE not in scopes:
-        return []
-    try:
-        return await client.list_sites()
-    except IntegrationAuthError, IntegrationNotFoundError:
-        return []
-
-
-async def _resolve_performer_id(client: RetailcrmClient, scopes: set[str]) -> int | None:
-    if scopes and USERS_SCOPE not in scopes:
-        return None
-    try:
-        users = await client.list_manager_users()
-    except IntegrationAuthError, IntegrationNotFoundError:
-        return None
-    for user in users:
-        performer_id = _positive_int(user.get("id"))
-        if performer_id is not None:
-            return performer_id
-    return None
 
 
 def _positive_int(value: Any) -> int | None:
@@ -155,6 +142,13 @@ def _build_client(context: IntegrationContext) -> RetailcrmClient:
     if not subdomain or not api_key:
         raise IntegrationConfigError("retailCRM connection is missing subdomain or api_key")
     return RetailcrmClient(subdomain=str(subdomain), api_key=str(api_key))
+
+
+def _site_code(context: IntegrationContext) -> str:
+    site = context.config.get("site_code")
+    if not isinstance(site, str) or not site.strip():
+        raise IntegrationConfigError("Select a retailCRM shop before using this connection")
+    return site
 
 
 async def _run_create_order(
@@ -182,8 +176,7 @@ async def _run_create_order(
             raise IntegrationConfigError(f"customer_id must be a retailCRM customer id, got {raw_customer_id!r}")
         order["customer"] = {"id": customer_id}
 
-    site = context.config.get("site_code")
-    order_id = await client.create_order(order, site=str(site) if site else None)
+    order_id = await client.create_order(order, site=_site_code(context))
     return IntegrationOutcome.written(ORDER_CREATED_MESSAGE, str(order_id))
 
 
@@ -196,7 +189,7 @@ async def _run_find_customer(
     if not phone:
         raise IntegrationConfigError("phone is required")
 
-    customer = await client.find_customer_by_phone(phone)
+    customer = await client.find_customer_by_phone(phone, _site_code(context))
     if customer is None:
         return IntegrationOutcome.read(f"Клиент с номером {phone} не найден.")
 
@@ -224,13 +217,14 @@ async def _run_log_call_note(
         "commentary": description[:TASK_COMMENTARY_MAX],
     }
     performer_id = _positive_int(context.config.get("performer_id"))
-    if performer_id is not None:
-        task["performerId"] = performer_id
+    if performer_id is None:
+        raise IntegrationConfigError("Select a retailCRM task assignee before creating tasks")
+    task["performerId"] = performer_id
 
     phone = (args.get("phone") or "").strip()
     if phone:
         task["phone"] = phone[:TASK_PHONE_MAX]
-        customer = await _find_customer_for_task(client, phone)
+        customer = await _find_customer_for_task(client, phone, _site_code(context))
         if customer is not None:
             customer_id = _positive_int(customer.get("id"))
             if customer_id is not None:
@@ -243,9 +237,9 @@ async def _run_log_call_note(
     )
 
 
-async def _find_customer_for_task(client: RetailcrmClient, phone: str) -> dict[str, Any] | None:
+async def _find_customer_for_task(client: RetailcrmClient, phone: str, site: str) -> dict[str, Any] | None:
     try:
-        return await client.find_customer_by_phone(phone)
+        return await client.find_customer_by_phone(phone, site)
     except (IntegrationNotFoundError, IntegrationConfigError, IntegrationTransientError) as e:
         logger.warning(f"retailcrm_task_customer_lookup_failed: {e}")
         return None
@@ -275,7 +269,7 @@ async def _run_order_status(
     status_names = status_names if isinstance(status_names, dict) else {}
 
     if number:
-        orders = await client.list_orders({"filter[numbers][]": number})
+        orders = await client.list_orders({"filter[numbers][]": number, "filter[sites][]": _site_code(context)})
         if phone:
             orders = [o for o in orders if _order_belongs_to(o, phone)]
         if not orders:
@@ -285,10 +279,10 @@ async def _run_order_status(
     if not phone:
         raise IntegrationConfigError("order_number or phone is required")
 
-    customer = await client.find_customer_by_phone(phone)
+    customer = await client.find_customer_by_phone(phone, _site_code(context))
     if customer is None or not customer.get("id"):
         return IntegrationOutcome.read(f"Заказов по номеру {phone} не нашлось.")
-    orders = await client.list_orders({"filter[customerId]": customer["id"]})
+    orders = await client.list_orders({"filter[customerId]": customer["id"], "filter[sites][]": _site_code(context)})
     if not orders:
         return IntegrationOutcome.read(f"Заказов по номеру {phone} не нашлось.")
     recent = sorted(orders, key=lambda o: str(o.get("createdAt") or ""), reverse=True)[:3]
@@ -297,12 +291,11 @@ async def _run_order_status(
 
 def _order_belongs_to(order: dict[str, Any], phone: str) -> bool:
     needle = normalise_phone(phone)
-    candidates = [order.get("phone"), (order.get("customer") or {}).get("phone")]
-    for raw in candidates:
-        stored = normalise_phone(str(raw or ""))
-        if stored and needle and stored[-10:] == needle[-10:]:
-            return True
-    return False
+    customer = order.get("customer")
+    candidates = [normalise_phone(str(order.get("phone") or ""))]
+    if isinstance(customer, dict):
+        candidates.extend(customer_phone_digits(customer))
+    return any(phones_match(stored, needle) for stored in candidates)
 
 
 TOOL_HANDLERS = {

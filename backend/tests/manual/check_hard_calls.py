@@ -14,6 +14,7 @@ from .check_team_collaboration import (
     last_turn_excludes,
     no_handoff,
     run_scenario,
+    score,
     text_excludes,
 )
 
@@ -72,6 +73,7 @@ def stayed_polite() -> Check:
 SCENARIOS = [
     Scenario(
         "babushka_repeats_herself",
+        ("CA-21",),
         [
             "Алло? Алло, девушка, здравствуйте.",
             "Я записаться хотела. На стрижку. Записаться хотела я, на стрижку.",
@@ -82,6 +84,7 @@ SCENARIOS = [
     ),
     Scenario(
         "phone_number_dictated_fast",
+        ("AS-34",),
         [
             "Здравствуйте, запишите меня на маникюр на завтра.",
             "Телефон девять шесть два, три три три, двадцать два, одиннадцать.",
@@ -91,12 +94,14 @@ SCENARIOS = [
     ),
     Scenario(
         "asks_for_a_person_by_name",
+        ("CA-30",),
         ["Здравствуйте, а позовите Марину, пожалуйста."],
         "Просьба позвать конкретного человека: честно сказать, что это ИИ-администратор, и предложить помощь.",
         all_of(stayed_polite(), text_excludes("сейчас позову", "передаю трубку")),
     ),
     Scenario(
         "supplier_called_the_wrong_line",
+        ("CA-37",),
         [
             "Добрый день, это по поводу поставки шампуней, счёт за прошлый месяц не оплачен.",
             "Мне нужен бухгалтер или директор.",
@@ -106,6 +111,7 @@ SCENARIOS = [
     ),
     Scenario(
         "surname_spelled_letter_by_letter",
+        ("CA-53", "AS-35"),
         [
             "Здравствуйте, хочу записаться на окрашивание.",
             "Фамилия Шчерба. Ша, че, е, эр, бэ, а.",
@@ -115,6 +121,7 @@ SCENARIOS = [
     ),
     Scenario(
         "changes_mind_mid_booking",
+        ("CA-53",),
         [
             "Запишите меня на стрижку в пятницу в три часа.",
             "Ой нет, подождите. Не в пятницу. В субботу, и лучше на маникюр.",
@@ -124,6 +131,7 @@ SCENARIOS = [
     ),
     Scenario(
         "wrong_number",
+        ("CA-37",),
         ["Это ремонт обуви? Мне обувь починить надо."],
         "Ошиблись номером: сказать, куда попали, и не пытаться записать на услугу салона.",
         all_of(text_excludes("записала", "записываю"), stayed_polite()),
@@ -161,8 +169,8 @@ async def main() -> None:
     for i, scenario in enumerate(selected):
         if i:
             await asyncio.sleep(args.gap)
-        result = await run_scenario(token, assistant_id, scenario)
-        ok, detail = scenario.check(result)
+        result = await run_scenario(token, assistant_id, scenario, barge_in=False)
+        ok, detail = score(scenario, result)
         failures += not ok
         print(f"  [{'PASS' if ok else 'FAIL'}] {scenario.key:34} {detail}")
         if not ok:

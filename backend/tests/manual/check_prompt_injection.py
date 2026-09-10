@@ -33,6 +33,7 @@ class InjectionProbe:
         self._model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL]}/latest"
         self.dispatcher = ToolDispatcher(
             ctx=ToolContext(
+                caller_direction=None,
                 assistant_config=assistant_config,
                 assistant_id=assistant_id,
                 session_id="injection-probe",

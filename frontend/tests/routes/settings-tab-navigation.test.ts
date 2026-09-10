@@ -5,6 +5,7 @@ import { page } from '$app/state';
 import SettingsPage from '../../src/routes/dashboard/settings/+page.svelte';
 import { unsavedChanges } from '$lib/stores/unsaved-changes.svelte';
 import type { WorkspaceResponse } from '$lib/api/generated';
+import * as m from '$lib/i18n/messages-dashboard';
 
 const { mockPageUrl } = await vi.hoisted(async () => {
 	const { fromStore, writable } = await import('svelte/store');
@@ -109,6 +110,19 @@ afterEach(async () => {
 });
 
 describe('settings tab URL navigation', () => {
+	it.each(['checkout=success', 'checkout=fail', 'topup=success', 'topup=fail'])(
+		'treats %s as a return hint, never proof of payment',
+		async (outcome) => {
+			mockPageUrl.current = new URL(`/dashboard/settings?tab=billing&source=push&${outcome}`, window.location.href);
+			const target = await show();
+			expect(target.textContent).toContain(m.billing_return_check_status());
+			expect(target.textContent).not.toContain('Платёж принят');
+			expect(target.textContent).not.toContain('Оплата принята');
+			expect(page.url.searchParams.has('checkout')).toBe(false);
+			expect(page.url.searchParams.has('topup')).toBe(false);
+			expect(page.url.searchParams.get('source')).toBe('push');
+		}
+	);
 	it('keeps the latest selection while URL navigation is still pending', async () => {
 		const target = await show();
 		vi.mocked(goto).mockResolvedValue(undefined);

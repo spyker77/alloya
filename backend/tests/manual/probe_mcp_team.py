@@ -8,7 +8,7 @@ from src.handlers.call_helpers.tool_dispatch import MCP_TOOL_PREFIX
 
 from ._conversation_spec import API_BASE_URL
 from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, AuthHeaders, check_server, get_auth_headers
-from .probe_realtime_caller import FREE_PREAMBLE, HANG_UP_TOOL, BridgeRun, _bridge_run
+from .probe_realtime_caller import FREE_PREAMBLE, HANG_UP_TOOL, BridgeRun, _bridge_run, format_caller_cost
 
 BITRIX_SERVER = "Bitrix24 Docs MCP"
 DEEPWIKI_SERVER = "DeepWiki"
@@ -78,7 +78,7 @@ async def _call(auth: AuthHeaders, assistant_id: str, persona: str) -> BridgeRun
 
 
 def _report(label: str, run: BridgeRun) -> None:
-    print(f"\n  {label}: tools={run.conv.tools or 'none'}  ${run.caller_usd:.4f}")
+    print(f"\n  {label}: tools={run.conv.tools or 'none'}  {format_caller_cost(run.caller_usd, 4)}")
     print("\n".join(f"    {line}" for line in run.conv.dialogue.split("\n")))
     if run.error:
         print(f"    ⚠ bridge error: {run.error}")

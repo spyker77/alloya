@@ -11,6 +11,7 @@ from src.integrations.base import (
     IntegrationConfigError,
     IntegrationError,
     IntegrationNotFoundError,
+    IntegrationOutcomeUnknownError,
     IntegrationRateLimitError,
     IntegrationTransientError,
 )
@@ -18,6 +19,11 @@ from src.integrations.crypto import get_default_crypto
 from src.integrations.dispatch import dispatch_integration_tool, resolve_connection_for_tool
 from src.models.integration import IntegrationConnection
 from src.utils.time_utils import utcnow
+
+
+@pytest.fixture
+def always_current():
+    return lambda: True
 
 
 async def _make_connection(
@@ -50,6 +56,7 @@ async def _make_connection(
 
 
 async def test_dispatch_returns_none_for_unknown_tool(
+    always_current,
     db_session,
     test_user,
     integration_crypto_keys,
@@ -59,11 +66,15 @@ async def test_dispatch_returns_none_for_unknown_tool(
         test_user.workspace_id,
         "end_call",
         {},
+        enabled_connection_ids=None,
+        direction=None,
+        is_current=always_current,
     )
     assert result is None
 
 
 async def test_dispatch_happy_path(
+    always_current,
     db_session,
     test_user,
     fake_integration_spec_factory,
@@ -78,11 +89,15 @@ async def test_dispatch_happy_path(
         test_user.workspace_id,
         "yclients_book_appointment",
         {"service_id": 42},
+        enabled_connection_ids=None,
+        direction=None,
+        is_current=always_current,
     )
     assert result.text == "Бронь подтверждена."
 
 
 async def test_dispatch_with_no_active_connection_returns_apology(
+    always_current,
     db_session,
     test_user,
     fake_integration_spec_factory,
@@ -94,6 +109,9 @@ async def test_dispatch_with_no_active_connection_returns_apology(
         test_user.workspace_id,
         "yclients_book_appointment",
         {},
+        enabled_connection_ids=None,
+        direction=None,
+        is_current=always_current,
     )
     assert result is not None
     assert "yclients" not in result.text.lower()  # the CALLER hears this — never leak the vendor slug
@@ -142,6 +160,7 @@ async def test_dispatch_with_no_active_connection_returns_apology(
     ],
 )
 async def test_dispatch_error_paths(
+    always_current,
     db_session,
     test_user,
     fake_integration_spec_factory,
@@ -156,10 +175,28 @@ async def test_dispatch_error_paths(
     registry.register(spec)
     connection = await _make_connection(db_session, test_user.workspace_id)
 
+    if type(exc) in (IntegrationError, ValueError):
+        with pytest.raises(IntegrationOutcomeUnknownError):
+            await dispatch_integration_tool(
+                test_user.workspace_id,
+                "yclients_book_appointment",
+                {},
+                None,
+                None,
+                always_current,
+            )
+        await db_session.refresh(connection)
+        assert connection.status == IntegrationStatusEnum.ACTIVE
+        assert connection.last_error is None
+        return
+
     result = await dispatch_integration_tool(
         test_user.workspace_id,
         "yclients_book_appointment",
         {},
+        enabled_connection_ids=None,
+        direction=None,
+        is_current=always_current,
     )
 
     assert result is not None
@@ -179,6 +216,7 @@ async def test_dispatch_error_paths(
     ],
 )
 async def test_dispatch_keeps_english_diagnostics_out_of_model_text(
+    always_current,
     db_session,
     test_user,
     fake_integration_spec_factory,
@@ -195,6 +233,9 @@ async def test_dispatch_keeps_english_diagnostics_out_of_model_text(
         test_user.workspace_id,
         "yclients_book_appointment",
         {},
+        enabled_connection_ids=None,
+        direction=None,
+        is_current=always_current,
     )
 
     assert result is not None
@@ -202,6 +243,7 @@ async def test_dispatch_keeps_english_diagnostics_out_of_model_text(
 
 
 async def test_resolve_respects_enabled_connection_ids_allowlist(
+    always_current,
     db_session,
     test_user,
     fake_integration_spec_factory,
@@ -224,6 +266,7 @@ async def test_resolve_respects_enabled_connection_ids_allowlist(
 
 
 async def test_resolve_ignores_inactive_connections(
+    always_current,
     db_session,
     test_user,
     fake_integration_spec_factory,
@@ -252,6 +295,7 @@ async def test_resolve_ignores_inactive_connections(
     ],
 )
 async def test_dispatch_load_context_errors(
+    always_current,
     db_session,
     test_user,
     fake_integration_spec_factory,
@@ -271,6 +315,9 @@ async def test_dispatch_load_context_errors(
             test_user.workspace_id,
             "yclients_book_appointment",
             {},
+            enabled_connection_ids=None,
+            direction=None,
+            is_current=always_current,
         )
 
     assert result is not None
@@ -278,6 +325,7 @@ async def test_dispatch_load_context_errors(
 
 
 async def test_resolve_empty_allowlist_returns_none(
+    always_current,
     db_session,
     test_user,
     fake_integration_spec_factory,
@@ -302,10 +350,10 @@ async def test_resolve_empty_allowlist_returns_none(
         IntegrationConfigError("bad field"),
         IntegrationRateLimitError("slow down"),
         IntegrationNotFoundError("gone"),
-        RuntimeError("kaboom"),
     ],
 )
 async def test_no_failure_path_ever_reports_a_write(
+    always_current,
     db_session,
     test_user,
     fake_integration_spec_factory,
@@ -320,6 +368,9 @@ async def test_no_failure_path_ever_reports_a_write(
         test_user.workspace_id,
         "yclients_book_appointment",
         {"service_id": 42},
+        enabled_connection_ids=None,
+        direction=None,
+        is_current=always_current,
     )
 
     assert result is not None
@@ -329,6 +380,7 @@ async def test_no_failure_path_ever_reports_a_write(
 
 
 async def test_a_transient_failure_propagates_instead_of_claiming_nothing_happened(
+    always_current,
     db_session,
     test_user,
     fake_integration_spec_factory,
@@ -339,7 +391,9 @@ async def test_a_transient_failure_propagates_instead_of_claiming_nothing_happen
     connection = await _make_connection(db_session, test_user.workspace_id)
 
     with pytest.raises(IntegrationTransientError):
-        await dispatch_integration_tool(test_user.workspace_id, "yclients_book_appointment", {"service_id": 42})
+        await dispatch_integration_tool(
+            test_user.workspace_id, "yclients_book_appointment", {"service_id": 42}, None, None, always_current
+        )
 
     await db_session.refresh(connection)
     assert connection.status == IntegrationStatusEnum.ACTIVE  # transient is not the connection's fault

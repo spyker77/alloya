@@ -1,19 +1,438 @@
+import asyncio
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import orjson
 import pytest
-from fastapi import WebSocketDisconnect
+from fastapi import FastAPI, WebSocketDisconnect
+from httpx2 import ASGITransport, AsyncClient
 
-from src.api.live import _handle_subscribe_call, _send_processing_calls_from_db, _websocket_message_loop, listen_to_call
-from src.enums.common import WorkspaceRoleEnum
-from src.enums.live import LiveMessageTypeEnum
-from src.enums.telephony import CallStatusEnum, MessageKindEnum, SpeakerEnum
+from src.api import live
+from src.api.live import (
+    _handle_subscribe_call,
+    _run_with_disconnect_detection,
+    _send_processing_calls_from_db,
+    _websocket_message_loop,
+    listen_to_call,
+)
+from src.enums.common import TokenTypeEnum, WorkspaceRoleEnum
+from src.enums.live import LiveMessageTypeEnum, WhisperDeliveryStatusEnum
+from src.enums.telephony import CallOutcomeEnum, CallStatusEnum, MessageKindEnum, SpeakerEnum
 from src.enums.websocket import WebSocketCloseEnum
+from src.models.call import Call
 from src.models.message import Message
+from src.security.jwt import create_access_token, create_demo_token, issue
 from src.services.live import LiveConnectionManager
 from src.services.user import UserService
+
+
+@pytest.fixture
+def demo_stream(monkeypatch):
+    @asynccontextmanager
+    async def open_stream(call, token, on_subscribe):
+        inbound, outbound, events = asyncio.Queue(), asyncio.Queue(), asyncio.Queue()
+        await inbound.put({"type": "websocket.connect"})
+        execute = AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: call))
+        cleanup = []
+
+        @asynccontextmanager
+        async def database():
+            yield SimpleNamespace(execute=execute)
+
+        class Pubsub:
+            async def subscribe(self, *channels):
+                await on_subscribe()
+
+            async def get_message(self, timeout):
+                return {"type": "subscribe"}
+
+            async def listen(self):
+                while True:
+                    yield {"type": "message", "data": orjson.dumps(await events.get())}
+
+            async def unsubscribe(self):
+                cleanup.append("unsubscribe")
+
+            async def aclose(self):
+                cleanup.append("close")
+
+        @asynccontextmanager
+        async def redis():
+            yield SimpleNamespace(pubsub=Pubsub)
+
+        monkeypatch.setattr(live, "db_context", database)
+        monkeypatch.setattr(live, "redis_context", redis)
+        app = FastAPI()
+        app.include_router(live.router, prefix="/api")
+        call_id = call.id if call else uuid4()
+        path = f"/api/live/ws/demo/{call_id}"
+        scope = {
+            "type": "websocket",
+            "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "http_version": "1.1",
+            "scheme": "ws",
+            "path": path,
+            "raw_path": path.encode(),
+            "root_path": "",
+            "query_string": b"",
+            "headers": [],
+            "client": ("127.0.0.1", 0),
+            "server": ("test", 80),
+            "subprotocols": ["alloya.v1", *([f"access_token.{token}"] if token else [])],
+        }
+        task = asyncio.create_task(app(scope, inbound.get, outbound.put))
+        try:
+            yield SimpleNamespace(task=task, outbound=outbound, events=events, execute=execute)
+        finally:
+            await inbound.put({"type": "websocket.disconnect", "code": 1000})
+            await asyncio.wait_for(task, 2)
+            assert cleanup in ([], ["unsubscribe", "close"])
+            assert all(statement.is_select for (statement,), _kwargs in execute.call_args_list)
+
+    return open_stream
+
+
+@pytest.fixture
+def demo_http(monkeypatch, public_demo_call):
+    call = public_demo_call
+    execute = AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: call))
+
+    @asynccontextmanager
+    async def database():
+        yield SimpleNamespace(execute=execute)
+
+    async def cancel(_db, call_id):
+        assert call_id == call.id
+        if call.status in (CallStatusEnum.QUEUED, CallStatusEnum.SCHEDULED):
+            call.status = CallStatusEnum.CANCELLED
+            return True
+        return False
+
+    cancel = AsyncMock(side_effect=cancel)
+    monkeypatch.setattr(live, "db_context", database)
+    monkeypatch.setattr(live, "cancel_pending_call", cancel)
+    app = FastAPI()
+    app.include_router(live.router, prefix="/api")
+    return SimpleNamespace(app=app, execute=execute, cancel=cancel, call=call)
+
+
+@pytest.mark.parametrize("credential", ["missing", "invalid", "expired", "wrong_call", "api_key", "cookie", "query"])
+async def test_demo_cancel_refuses_unscoped_credentials(demo_http, credential):
+    call = demo_http.call
+    token = create_demo_token(call.id)
+    headers = {}
+    query = ""
+    if credential == "api_key":
+        headers["X-API-Key"] = "alloya_synthetic_workspace_key"
+    elif credential == "cookie":
+        headers["Cookie"] = f"access_token={token}"
+    elif credential == "query":
+        query = f"?token={token}"
+    elif credential != "missing":
+        headers["Authorization"] = (
+            "Bearer "
+            + {
+                "invalid": "not-a-token",
+                "expired": issue(TokenTypeEnum.DEMO, call.id, timedelta(seconds=-1), {}),
+                "wrong_call": create_demo_token(uuid4()),
+            }[credential]
+        )
+    async with AsyncClient(transport=ASGITransport(app=demo_http.app), base_url="http://test") as client:
+        response = await client.post(f"/api/live/demo/{call.id}/cancel{query}", headers=headers)
+    assert response.status_code == 401
+    demo_http.cancel.assert_not_awaited()
+    demo_http.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize("token_type", [kind for kind in TokenTypeEnum if kind != TokenTypeEnum.DEMO])
+async def test_demo_cancel_refuses_other_jwt_types_even_for_matching_subject(demo_http, token_type):
+    call = demo_http.call
+    token = (
+        create_access_token(call.id, call.workspace_id)
+        if token_type == TokenTypeEnum.ACCESS
+        else issue(token_type, call.id, timedelta(minutes=1), {})
+    )
+    async with AsyncClient(transport=ASGITransport(app=demo_http.app), base_url="http://test") as client:
+        response = await client.post(f"/api/live/demo/{call.id}/cancel", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 401
+    demo_http.cancel.assert_not_awaited()
+    demo_http.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize("initial_status", list(CallStatusEnum))
+async def test_demo_cancel_returns_only_current_public_data_and_is_idempotent(demo_http, initial_status):
+    call = demo_http.call
+    call.status = initial_status
+    call.assistant_config = {"private": "prompt"}
+    call.error = "private error"
+    call.billed_cost = 123
+    expected = (
+        CallStatusEnum.CANCELLED
+        if initial_status in (CallStatusEnum.QUEUED, CallStatusEnum.SCHEDULED)
+        else initial_status
+    )
+    async with AsyncClient(transport=ASGITransport(app=demo_http.app), base_url="http://test") as client:
+        for _ in range(2):
+            response = await client.post(
+                f"/api/live/demo/{call.id}/cancel", headers={"Authorization": f"Bearer {create_demo_token(call.id)}"}
+            )
+            assert response.status_code == 200
+            assert response.json() == {
+                "status": expected.value,
+                "duration": 17,
+                "summary": None,
+                "sentiment": None,
+                "sentiment_score": None,
+                "mood_curve": None,
+            }
+
+
+async def test_demo_cancel_missing_call_is_not_found(demo_http):
+    demo_http.execute.return_value = SimpleNamespace(scalar_one_or_none=lambda: None)
+    async with AsyncClient(transport=ASGITransport(app=demo_http.app), base_url="http://test") as client:
+        response = await client.post(
+            f"/api/live/demo/{demo_http.call.id}/cancel",
+            headers={"Authorization": f"Bearer {create_demo_token(demo_http.call.id)}"},
+        )
+    assert response.status_code == 404
+
+
+async def test_demo_cancel_endpoint_commits_queued_transition(test_client, create_call, db_session):
+    call = await create_call(status=CallStatusEnum.QUEUED)
+    await db_session.commit()
+    for _ in range(2):
+        response = await test_client.post(
+            f"/live/demo/{call.id}/cancel", headers={"Authorization": f"Bearer {create_demo_token(call.id)}"}
+        )
+        assert response.status_code == 200
+        assert response.json()["status"] == "cancelled"
+        assert "called_number" not in response.json()
+    await db_session.refresh(call)
+    assert call.status == CallStatusEnum.CANCELLED
+
+
+async def test_demo_cancel_rejects_real_account_and_workspace_credentials(test_client, auth_headers, api_key_headers):
+    for headers in (auth_headers, api_key_headers):
+        response = await test_client.post(f"/live/demo/{uuid4()}/cancel", headers=headers)
+        assert response.status_code == 401
+
+
+async def demo_frame(stream):
+    while True:
+        message = await asyncio.wait_for(stream.outbound.get(), 2)
+        if message["type"] == "websocket.send":
+            return orjson.loads(message["text"])
+        if message["type"] == "websocket.close":
+            return {"close": message["code"]}
+
+
+@pytest.fixture
+def public_demo_call():
+    call = Call(id=uuid4(), workspace_id=uuid4(), status=CallStatusEnum.COMPLETED, duration=17)
+    call.messages = [
+        Message(call_id=call.id, speaker=speaker, kind=kind, content=f"row {sequence}", sequence=sequence)
+        for sequence, speaker, kind in [
+            (4, SpeakerEnum.ASSISTANT, MessageKindEnum.SPEECH),
+            (0, SpeakerEnum.CALLER, MessageKindEnum.SPEECH),
+            (1, SpeakerEnum.SYSTEM, MessageKindEnum.INTERNAL),
+            (2, SpeakerEnum.ASSISTANT, MessageKindEnum.WHISPER),
+            (3, SpeakerEnum.OPERATOR, MessageKindEnum.SPEECH),
+            (5, SpeakerEnum.SYSTEM, MessageKindEnum.SPEECH),
+            (6, SpeakerEnum.ASSISTANT, MessageKindEnum.INTERNAL),
+            (7, SpeakerEnum.ASSISTANT, MessageKindEnum.ACTION),
+        ]
+    ]
+    return call
+
+
+@pytest.mark.parametrize("status", [CallStatusEnum.COMPLETED, CallStatusEnum.CANCELLED, CallStatusEnum.ERROR])
+async def test_demo_reconnect_sends_public_terminal_history(demo_stream, public_demo_call, status):
+    call = public_demo_call
+    call.status = status
+    call.outcome = next(iter(CallOutcomeEnum))
+    call.summary = "Public summary"
+    call.assistant_config = {"private": "prompt"}
+    call.error = "private error"
+    call.billed_cost = 123
+    async with demo_stream(call, create_demo_token(call.id), AsyncMock()) as stream:
+        snapshot = await demo_frame(stream)
+        assert snapshot["type"] == "call_snapshot"
+        assert snapshot["call_id"] == str(call.id)
+        assert snapshot["found"] is True
+        assert snapshot["call"] == {
+            "status": status.value,
+            "duration": 17,
+            "summary": "Public summary",
+            "sentiment": None,
+            "sentiment_score": None,
+            "mood_curve": None,
+            "messages": [
+                {"speaker": "caller", "kind": "speech", "message": "row 0", "sequence": 0, "updated_at": None},
+                {"speaker": "operator", "kind": "speech", "message": "row 3", "sequence": 3, "updated_at": None},
+                {"speaker": "assistant", "kind": "speech", "message": "row 4", "sequence": 4, "updated_at": None},
+            ],
+        }
+        assert await demo_frame(stream) == {"close": 1000}
+        assert stream.execute.await_count == 2
+        assert stream.execute.call_args.args[0]._with_options
+
+
+async def test_demo_reads_terminal_state_after_confirmed_subscription(demo_stream, public_demo_call):
+    call = public_demo_call
+    call.status = CallStatusEnum.PROCESSING
+
+    async def finalized_before_ack():
+        call.status = CallStatusEnum.COMPLETED
+        call.outcome = next(iter(CallOutcomeEnum))
+        call.summary = "Completed during subscription"
+
+    async with demo_stream(call, create_demo_token(call.id), finalized_before_ack) as stream:
+        snapshot = await demo_frame(stream)
+        assert snapshot["call"]["status"] == "completed"
+        assert snapshot["call"]["summary"] == "Completed during subscription"
+        assert await demo_frame(stream) == {"close": 1000}
+
+
+async def test_demo_terminal_without_analysis_waits_for_public_final_event(demo_stream, public_demo_call):
+    call = public_demo_call
+    async with demo_stream(call, create_demo_token(call.id), AsyncMock()) as stream:
+        snapshot = await demo_frame(stream)
+        assert snapshot["call"]["status"] == "completed"
+        assert snapshot["call"]["summary"] is None
+        assert not stream.task.done()
+        for row in call.messages:
+            await stream.events.put(
+                {
+                    "type": "transcript_update",
+                    "call_id": str(call.id),
+                    "message": {
+                        "speaker": row.speaker,
+                        "kind": row.kind,
+                        "message": row.content,
+                        "sequence": row.sequence,
+                        "action_outcome": {"private": "tool payload"},
+                    },
+                }
+            )
+        for sequence in [4, 0, 3]:
+            frame = await demo_frame(stream)
+            assert frame["message"]["sequence"] == sequence
+            assert set(frame["message"]) == {"speaker", "kind", "message", "sequence", "updated_at"}
+        await stream.events.put(
+            {
+                "type": "call_ended",
+                "call_id": str(call.id),
+                "data": {
+                    "status": "completed",
+                    "summary": "Final summary",
+                    "sentiment": "positive",
+                    "billed_cost": 999,
+                    "error": "private",
+                    "outcome_extracted_data": {"private": True},
+                },
+            }
+        )
+        ended = await demo_frame(stream)
+        assert ended["type"] == "call_ended"
+        assert ended["data"] == {
+            "status": "completed",
+            "duration": None,
+            "summary": "Final summary",
+            "sentiment": "positive",
+            "sentiment_score": None,
+            "mood_curve": None,
+        }
+        assert await demo_frame(stream) == {"close": 1000}
+
+
+async def test_demo_keeps_persisted_revisions_across_snapshot_and_queued_correction(demo_stream, public_demo_call):
+    call = public_demo_call
+    call.status = CallStatusEnum.PROCESSING
+    row = next(message for message in call.messages if message.sequence == 0)
+    row.content = "Corrected before fresh read"
+    row.updated_at = datetime(2026, 9, 10, 10, microsecond=2, tzinfo=UTC)
+    async with demo_stream(call, create_demo_token(call.id), AsyncMock()) as stream:
+        await stream.events.put(
+            {
+                "type": "transcript_update",
+                "call_id": str(call.id),
+                "message": {
+                    "speaker": "caller",
+                    "kind": "speech",
+                    "message": "Older queued text",
+                    "sequence": 0,
+                    "updated_at": "2026-09-10T10:00:00.000001Z",
+                },
+            }
+        )
+        snapshot = await demo_frame(stream)
+        assert snapshot["call"]["messages"][0]["message"] == row.content
+        assert snapshot["call"]["messages"][0]["updated_at"] == "2026-09-10T10:00:00.000002Z"
+        queued = await demo_frame(stream)
+        assert queued["message"]["message"] == "Older queued text"
+        assert queued["message"]["updated_at"] == "2026-09-10T10:00:00.000001Z"
+        assert stream.execute.await_count == 2
+
+
+@pytest.mark.parametrize("credential", ["missing", "expired", "wrong_call"])
+async def test_demo_rejects_invalid_public_credentials_before_db(demo_stream, public_demo_call, credential):
+    token = {
+        "missing": None,
+        "expired": issue(TokenTypeEnum.DEMO, public_demo_call.id, timedelta(seconds=-1), {}),
+        "wrong_call": create_demo_token(uuid4()),
+    }[credential]
+    async with demo_stream(public_demo_call, token, AsyncMock()) as stream:
+        assert await demo_frame(stream) == {"close": WebSocketCloseEnum.AUTH_FAILED}
+        stream.execute.assert_not_awaited()
+
+
+async def test_demo_missing_call_rejects_before_subscription(demo_stream, public_demo_call):
+    subscribed = AsyncMock()
+    async with demo_stream(public_demo_call, create_demo_token(public_demo_call.id), subscribed) as stream:
+        stream.execute.return_value = SimpleNamespace(scalar_one_or_none=lambda: None)
+        assert await demo_frame(stream) == {"close": WebSocketCloseEnum.NOT_FOUND}
+        subscribed.assert_not_awaited()
+
+
+async def test_demo_pending_analysis_stream_has_bounded_lifetime(monkeypatch, demo_stream, public_demo_call):
+    monkeypatch.setattr("src.api.live.DEMO_TOKEN_TTL", timedelta(0))
+    async with demo_stream(public_demo_call, create_demo_token(public_demo_call.id), AsyncMock()) as stream:
+        snapshot = await demo_frame(stream)
+        assert snapshot["call"]["status"] == "completed"
+        assert snapshot["call"]["summary"] is None
+        assert await demo_frame(stream) == {"close": WebSocketCloseEnum.STREAM_UNAVAILABLE}
+
+
+async def test_demo_queued_disconnect_and_reconnect_never_mutate_call(demo_stream, public_demo_call):
+    call = public_demo_call
+    call.status = CallStatusEnum.QUEUED
+    for _ in range(2):
+        async with demo_stream(call, create_demo_token(call.id), AsyncMock()) as stream:
+            assert (await demo_frame(stream))["call"]["status"] == "queued"
+        assert call.status == CallStatusEnum.QUEUED
+
+
+async def test_disconnect_detection_cancellation_drains_both_tasks():
+    started = [asyncio.Event(), asyncio.Event()]
+    stopped = []
+
+    async def wait(index):
+        started[index].set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.append(index)
+
+    websocket = SimpleNamespace(receive=lambda: wait(1))
+    task = asyncio.create_task(_run_with_disconnect_detection(wait(0), websocket))
+    await asyncio.wait_for(asyncio.gather(*(event.wait() for event in started)), 2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert sorted(stopped) == [0, 1]
 
 
 async def test_send_processing_calls_from_db_sends_sorted_messages(db_session, create_call, mock_websocket, test_user):
@@ -38,14 +457,22 @@ async def test_send_processing_calls_from_db_sends_sorted_messages(db_session, c
             "speaker": SpeakerEnum.CALLER.value,
             "kind": MessageKindEnum.SPEECH.value,
             "message": "first",
+            "sequence": 1,
             "audio_offset_ms": None,
+            "created_at": message_one.created_at.isoformat().replace("+00:00", "Z"),
+            "updated_at": message_one.updated_at.isoformat().replace("+00:00", "Z"),
+            "action_outcome": None,
             "replaces_open_turn": False,
         },
         {
             "speaker": SpeakerEnum.ASSISTANT.value,
             "kind": MessageKindEnum.SPEECH.value,
             "message": "second",
+            "sequence": 2,
             "audio_offset_ms": None,
+            "created_at": message_two.created_at.isoformat().replace("+00:00", "Z"),
+            "updated_at": message_two.updated_at.isoformat().replace("+00:00", "Z"),
+            "action_outcome": None,
             "replaces_open_turn": False,
         },
     ]
@@ -259,7 +686,7 @@ async def test_listen_endpoint_auth_exception_closes_internal_error(monkeypatch,
 
 
 async def test_whisper_rejects_unauthenticated(test_client):
-    response = await test_client.post(f"/calls/{uuid4()}/whisper", json={"text": "Be nice"})
+    response = await test_client.post(f"/calls/{uuid4()}/whisper", json={"request_id": str(uuid4()), "text": "Be nice"})
     assert response.status_code == 401
 
 
@@ -269,7 +696,11 @@ async def test_whisper_rejects_insufficient_role(test_client, create_test_user, 
     call = await create_call(status=CallStatusEnum.PROCESSING, owner=user)
     headers = auth_headers_for(user)
 
-    response = await test_client.post(f"/calls/{call.id}/whisper", json={"text": "Be nice"}, headers=headers)
+    response = await test_client.post(
+        f"/calls/{call.id}/whisper",
+        json={"request_id": str(uuid4()), "text": "Be nice"},
+        headers=headers,
+    )
     assert response.status_code == 403
 
 
@@ -282,19 +713,31 @@ async def test_whisper_rejects_wrong_workspace(test_client, create_test_user, cr
     assert other_user.workspace_id != owner.workspace_id
     headers = auth_headers_for(other_user)
 
-    response = await test_client.post(f"/calls/{call.id}/whisper", json={"text": "Be nice"}, headers=headers)
+    response = await test_client.post(
+        f"/calls/{call.id}/whisper",
+        json={"request_id": str(uuid4()), "text": "Be nice"},
+        headers=headers,
+    )
     assert response.status_code == 404
 
 
 async def test_whisper_rejects_nonexistent_call(test_client, auth_headers):
-    response = await test_client.post(f"/calls/{uuid4()}/whisper", json={"text": "Be nice"}, headers=auth_headers)
+    response = await test_client.post(
+        f"/calls/{uuid4()}/whisper",
+        json={"request_id": str(uuid4()), "text": "Be nice"},
+        headers=auth_headers,
+    )
     assert response.status_code == 404
 
 
 async def test_whisper_rejects_non_processing_call(test_client, auth_headers, create_call):
     call = await create_call(status=CallStatusEnum.COMPLETED)
 
-    response = await test_client.post(f"/calls/{call.id}/whisper", json={"text": "Be nice"}, headers=auth_headers)
+    response = await test_client.post(
+        f"/calls/{call.id}/whisper",
+        json={"request_id": str(uuid4()), "text": "Be nice"},
+        headers=auth_headers,
+    )
     assert response.status_code == 400
     assert "активных" in response.json()["error"]["message"].lower()
 
@@ -302,7 +745,11 @@ async def test_whisper_rejects_non_processing_call(test_client, auth_headers, cr
 async def test_whisper_rejects_empty_text(test_client, auth_headers, create_call):
     call = await create_call(status=CallStatusEnum.PROCESSING)
 
-    response = await test_client.post(f"/calls/{call.id}/whisper", json={"text": ""}, headers=auth_headers)
+    response = await test_client.post(
+        f"/calls/{call.id}/whisper",
+        json={"request_id": str(uuid4()), "text": ""},
+        headers=auth_headers,
+    )
     assert response.status_code == 422
 
 
@@ -310,35 +757,39 @@ async def test_whisper_rejects_oversized_text(test_client, auth_headers, create_
     call = await create_call(status=CallStatusEnum.PROCESSING)
     long_text = "x" * 501
 
-    response = await test_client.post(f"/calls/{call.id}/whisper", json={"text": long_text}, headers=auth_headers)
+    response = await test_client.post(
+        f"/calls/{call.id}/whisper",
+        json={"request_id": str(uuid4()), "text": long_text},
+        headers=auth_headers,
+    )
     assert response.status_code == 422
 
 
-async def test_whisper_publishes_to_redis(monkeypatch, test_client, auth_headers, create_call):
+async def test_whisper_publishes_to_redis(live_manager, test_client, auth_headers, create_call):
     call = await create_call(status=CallStatusEnum.PROCESSING)
 
-    mock_redis = AsyncMock()
-    mock_redis.publish = AsyncMock()
-    mock_redis.aclose = AsyncMock()
-
-    @asynccontextmanager
-    async def mock_redis_ctx():
-        yield mock_redis
-
-    monkeypatch.setattr("src.services.live.redis_context", mock_redis_ctx)
-
+    listener = AsyncMock(return_value=WhisperDeliveryStatusEnum.DELIVERED)
+    await live_manager.add_whisper_listener(call.id, listener, lambda: True, call.workspace_id)
+    request_id = str(uuid4())
     response = await test_client.post(
-        f"/calls/{call.id}/whisper", json={"text": "Offer a discount"}, headers=auth_headers
+        f"/calls/{call.id}/whisper",
+        json={"request_id": request_id, "text": "Offer a discount"},
+        headers=auth_headers,
     )
     assert response.status_code == 200
-    assert response.json() == {"success": True}
-
-    expected_channel = f"{LiveConnectionManager.WHISPER_CHANNEL_PREFIX}{call.id}"
-    mock_redis.publish.assert_awaited_once_with(expected_channel, "Offer a discount")
+    assert response.json() == {"request_id": request_id, "status": "delivered"}
+    listener.assert_awaited_once_with("Offer a discount")
+    duplicate = await test_client.post(
+        f"/calls/{call.id}/whisper",
+        json={"request_id": request_id, "text": "Offer a discount"},
+        headers=auth_headers,
+    )
+    assert duplicate.json() == response.json()
+    listener.assert_awaited_once()
 
 
 async def test_whisper_success_admin_role(
-    monkeypatch,
+    live_manager,
     test_client,
     create_test_user,
     create_call,
@@ -350,19 +801,45 @@ async def test_whisper_success_admin_role(
     call = await create_call(status=CallStatusEnum.PROCESSING, owner=user)
     headers = auth_headers_for(user)
 
-    mock_redis = AsyncMock()
-    mock_redis.publish = AsyncMock()
-    mock_redis.aclose = AsyncMock()
-
-    @asynccontextmanager
-    async def mock_redis_ctx():
-        yield mock_redis
-
-    monkeypatch.setattr("src.services.live.redis_context", mock_redis_ctx)
-
-    response = await test_client.post(f"/calls/{call.id}/whisper", json={"text": "Wrap up"}, headers=headers)
+    listener = AsyncMock(return_value=WhisperDeliveryStatusEnum.DELIVERED)
+    await live_manager.add_whisper_listener(call.id, listener, lambda: True, call.workspace_id)
+    request_id = str(uuid4())
+    response = await test_client.post(
+        f"/calls/{call.id}/whisper",
+        json={"request_id": request_id, "text": "Wrap up"},
+        headers=headers,
+    )
     assert response.status_code == 200
-    assert response.json() == {"success": True}
+    assert response.json() == {"request_id": request_id, "status": "delivered"}
+    listener.assert_awaited_once_with("Wrap up")
+
+
+async def test_whisper_requires_request_identity_and_owner_availability(
+    live_manager,
+    test_client,
+    auth_headers,
+    create_call,
+):
+    call = await create_call(status=CallStatusEnum.PROCESSING)
+    endpoint = f"/calls/{call.id}/whisper"
+    response = await test_client.post(endpoint, json={"text": "Be nice"}, headers=auth_headers)
+    assert response.status_code == 422
+    available = False
+    listener = AsyncMock(return_value=WhisperDeliveryStatusEnum.DELIVERED)
+    await live_manager.add_whisper_listener(call.id, listener, lambda: available, call.workspace_id)
+    for expected in (False, True, False):
+        available = expected
+        response = await test_client.get(endpoint, headers=auth_headers)
+        assert response.status_code == 200
+        assert response.json() == {"available": expected}
+    request_id = str(uuid4())
+    response = await test_client.post(
+        endpoint,
+        json={"request_id": request_id, "text": "Be nice"},
+        headers=auth_headers,
+    )
+    assert response.json() == {"request_id": request_id, "status": "unavailable"}
+    listener.assert_not_awaited()
 
 
 async def test_subscribe_call_returns_snapshot(db_session, create_call, mock_websocket, test_user):

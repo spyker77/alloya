@@ -1,5 +1,5 @@
 import { SvelteMap } from 'svelte/reactivity';
-import { getLiveCalls } from '$lib/api/generated';
+import { getLiveCalls, type ActionOutcome } from '$lib/api/generated';
 import {
 	CallDirection,
 	CallStatus,
@@ -17,6 +17,8 @@ export interface LiveTranscriptMessage {
 	content: string;
 	sequence: number;
 	created_at: string;
+	audio_offset_ms?: number | null;
+	action_outcome?: ActionOutcome | null;
 }
 
 export interface LiveCall {
@@ -32,13 +34,26 @@ export interface LiveCall {
 	error?: string;
 }
 
-function toLiveMessage(raw: { speaker: string; kind?: string; message: string }, index: number): LiveTranscriptMessage {
+function toLiveMessage(
+	raw: {
+		speaker: string;
+		kind?: string;
+		message: string;
+		sequence?: number | null;
+		created_at?: string | null;
+		audio_offset_ms?: number | null;
+		action_outcome?: ActionOutcome | null;
+	},
+	index: number
+): LiveTranscriptMessage {
 	return {
 		speaker: raw.speaker as SpeakerType,
 		kind: raw.kind ?? MessageKind.SPEECH,
 		content: raw.message,
-		sequence: index,
-		created_at: new Date().toISOString()
+		sequence: raw.sequence ?? index,
+		created_at: raw.created_at ?? new Date().toISOString(),
+		audio_offset_ms: raw.audio_offset_ms ?? null,
+		action_outcome: raw.action_outcome ?? null
 	};
 }
 
@@ -133,7 +148,7 @@ class LiveCallsStore {
 		const content = event.message.message || '';
 		const placement = resolveTurnPlacement(
 			call.messages,
-			{ speaker: event.message.speaker, content },
+			{ speaker: event.message.speaker, content, sequence: event.message.sequence },
 			Boolean(event.message.replaces_open_turn),
 			(row) => row
 		);
@@ -150,8 +165,10 @@ class LiveCallsStore {
 			speaker: event.message.speaker as SpeakerType,
 			kind: event.message.kind ?? MessageKind.SPEECH,
 			content,
-			sequence: call.messages.length,
-			created_at: new Date().toISOString()
+			sequence: event.message.sequence ?? call.messages.reduce((max, row) => Math.max(max, row.sequence), -1) + 1,
+			created_at: event.message.created_at ?? event.timestamp,
+			audio_offset_ms: event.message.audio_offset_ms ?? null,
+			action_outcome: event.message.action_outcome ?? null
 		};
 
 		this.#calls.set(event.call_id, {

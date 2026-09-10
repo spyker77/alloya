@@ -17,7 +17,7 @@ async def lock_workspace_subscription(db: AsyncSession, workspace_id: UUID) -> S
         await lock_and_refresh(
             db,
             select(Subscription)
-            .options(selectinload(Subscription.plan))
+            .options(selectinload(Subscription.plan), selectinload(Subscription.previous_plan))
             .where(Subscription.workspace_id == workspace_id),
         )
     ).scalar_one_or_none()

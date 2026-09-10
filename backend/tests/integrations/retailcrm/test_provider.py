@@ -45,6 +45,7 @@ def statuses(_request: httpx2.Request) -> httpx2.Response:
 
 def make_context(config: dict | None = None) -> IntegrationContext:
     return IntegrationContext(
+        direction=None,
         workspace_id=uuid4(),
         connection_id=uuid4(),
         provider=IntegrationProviderEnum.RETAILCRM,
@@ -59,7 +60,7 @@ async def test_validator_calls_the_unversioned_credentials_route(patch_integrati
 
     def creds(request: httpx2.Request) -> httpx2.Response:
         seen["path"] = request.url.path
-        return ok({"scopes": ALL_SCOPES})
+        return ok({"scopes": ALL_SCOPES, "siteAccess": "access_full"})
 
     patch_integration_client(
         RetailcrmClient,
@@ -125,15 +126,13 @@ async def test_validator_rejects_a_key_missing_a_scope_our_tools_need(patch_inte
     assert missing in str(exc.value)
 
 
-async def test_validator_accepts_a_key_with_only_the_tool_scopes(patch_integration_client):
+async def test_validator_refuses_a_key_without_setup_scopes(patch_integration_client):
     patch_integration_client(RetailcrmClient, router({"/credentials": credentials(TOOL_SCOPES)}))
-    result = await retailcrm_provider.validate_credentials({"subdomain": "acme", "api_key": "secret"})
-    assert result.external_account_id == "acme:default"
-    assert "site_code" not in result.config
-    assert "performer_id" not in result.config
+    with pytest.raises(IntegrationAuthError):
+        await retailcrm_provider.validate_credentials({"subdomain": "acme", "api_key": "secret"})
 
 
-async def test_validator_does_not_block_when_scopes_are_unpopulated(patch_integration_client):
+async def test_validator_refuses_unpopulated_scopes(patch_integration_client):
     patch_integration_client(
         RetailcrmClient,
         router(
@@ -145,11 +144,11 @@ async def test_validator_does_not_block_when_scopes_are_unpopulated(patch_integr
             }
         ),
     )
-    result = await retailcrm_provider.validate_credentials({"subdomain": "acme", "api_key": "secret"})
-    assert result.config["site_code"] == "main"
+    with pytest.raises(IntegrationAuthError):
+        await retailcrm_provider.validate_credentials({"subdomain": "acme", "api_key": "secret"})
 
 
-async def test_validator_survives_optional_endpoints_being_refused(patch_integration_client):
+async def test_validator_refuses_inaccessible_setup_endpoints(patch_integration_client):
     def refuse(_request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(403, json={"success": False, "errorMsg": "Access denied"})
 
@@ -157,16 +156,15 @@ async def test_validator_survives_optional_endpoints_being_refused(patch_integra
         RetailcrmClient,
         router(
             {
-                "/credentials": credentials(None),
+                "/credentials": credentials(ALL_SCOPES),
                 "/reference/sites": refuse,
                 "/users": refuse,
                 "/reference/statuses": refuse,
             }
         ),
     )
-    result = await retailcrm_provider.validate_credentials({"subdomain": "acme", "api_key": "secret"})
-    assert result.external_account_id == "acme:default"
-    assert "performer_id" not in result.config
+    with pytest.raises(IntegrationAuthError):
+        await retailcrm_provider.validate_credentials({"subdomain": "acme", "api_key": "secret"})
 
 
 @pytest.mark.parametrize(
@@ -354,7 +352,7 @@ async def test_log_call_note_assigns_the_configured_performer(patch_integration_
     assert task["phone"] == CALLER_PHONE
 
 
-async def test_log_call_note_omits_performer_when_connect_could_not_resolve_one(patch_integration_client):
+async def test_log_call_note_refuses_when_assignee_is_unresolved(patch_integration_client):
     seen: dict = {}
 
     def tasks(request: httpx2.Request) -> httpx2.Response:
@@ -362,14 +360,13 @@ async def test_log_call_note_omits_performer_when_connect_could_not_resolve_one(
         return ok({"id": 8888})
 
     patch_integration_client(RetailcrmClient, router({"/tasks/create": tasks}))
-    await retailcrm_provider.execute_tool(
-        make_context({"subdomain": "acme", "site_code": "main"}),
-        "retailcrm_log_call_note",
-        {"subject": "Звонок", "description": "Запросил прайс"},
-    )
-    task = orjson.loads(seen["fields"]["task"])
-    assert "performerId" not in task
-    assert "phone" not in task
+    with pytest.raises(IntegrationConfigError):
+        await retailcrm_provider.execute_tool(
+            make_context({"subdomain": "acme", "site_code": "main"}),
+            "retailcrm_log_call_note",
+            {"subject": "Звонок", "description": "Запросил прайс"},
+        )
+    assert seen == {}
 
 
 async def test_log_call_note_attaches_the_customer_that_owns_the_number(patch_integration_client):
@@ -456,7 +453,7 @@ async def test_spec_self_registers():
     }
 
 
-ORDER_CONTEXT = {"subdomain": "acme", "status_names": {"assembling": "Комплектуется"}}
+ORDER_CONTEXT = {"subdomain": "acme", "site_code": "main", "status_names": {"assembling": "Комплектуется"}}
 
 
 async def test_order_status_by_number_translates_the_status_code(patch_integration_client):

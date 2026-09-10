@@ -5,9 +5,9 @@
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import HighlightedSnippet from '$lib/components/calls/highlighted-snippet.svelte';
 	import { callCostLabel, callDirectionLabel, callSentimentLabel, callStatusLabel } from '$lib/i18n/lookups-dashboard';
-	import { onMount } from 'svelte';
-	import { goto, replaceState } from '$app/navigation';
-	import { activateOnKey } from '$lib/utils';
+	import { onMount, untrack } from 'svelte';
+	import { goto, invalidate } from '$app/navigation';
+	import type { Snapshot } from './$types';
 	import { page } from '$app/state';
 	import { cancelCall, hangupCall, listCalls, queueDialRequest } from '$lib/api/generated';
 	import type {
@@ -16,7 +16,7 @@
 		CallDirectionEnum,
 		SentimentEnum
 	} from '$lib/api/generated';
-	import { DEFAULT_PAGE_SIZE, buildListUrl, collectPaged } from '$lib/utils/paginate';
+	import { buildListUrl, collectPaged } from '$lib/utils/paginate';
 	import { toast } from 'svelte-sonner';
 	import { LoadError } from '$lib/components/ui/load-error';
 	import { Button } from '$lib/components/ui/button';
@@ -78,11 +78,11 @@
 	import { STATUS_PRIORITY, CallStatus, CallDirection, Sentiment } from '$lib/constants';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { createFilteredList } from '$lib/utils/filtered-list.svelte';
-	import { callDetailHref } from '$lib/utils/call-deeplink';
+	import { callDetailHref, isPlainCallNavigation } from '$lib/utils/call-deeplink';
 
 	let { data } = $props();
 
-	let calls: Call[] = $derived(data.calls);
+	const calls: Call[] = $derived(data.calls);
 	let assistants = $derived(data.assistants);
 	let summary = $derived(data.summary);
 	const hasCalls = $derived((summary?.total_calls ?? 0) > 0);
@@ -91,7 +91,7 @@
 	let hangingUpCallId = $state<string | null>(null);
 	let cancellingCallId = $state<string | null>(null);
 
-	let pageSize = $state(DEFAULT_PAGE_SIZE);
+	const pageSize = $derived(data.pageSize);
 
 	const hasActionableCall = $derived(
 		calls?.some(
@@ -99,14 +99,45 @@
 		) ?? false
 	);
 
-	let searchQuery = $state(page.url.searchParams.get('search') ?? '');
-	let statusFilter = $state<string>(page.url.searchParams.get('status') ?? 'all');
-	let directionFilter = $state<string>(page.url.searchParams.get('direction') ?? 'all');
-	let sentimentFilter = $state<string>(page.url.searchParams.get('sentiment') ?? 'all');
+	let searchQuery = $state(untrack(() => data.filters.search ?? ''));
+	let statusFilter = $state<string>(untrack(() => data.filters.status ?? 'all'));
+	let directionFilter = $state<string>(untrack(() => data.filters.direction ?? 'all'));
+	let sentimentFilter = $state<string>(untrack(() => data.filters.sentiment ?? 'all'));
+	let filterNavigation: { url: string } | null = null;
+	$effect.pre(() => {
+		const filters = data.filters;
+		untrack(() => {
+			if (filterNavigation?.url === page.url.href) return;
+			searchQuery = filters.search ?? '';
+			statusFilter = filters.status ?? 'all';
+			directionFilter = filters.direction ?? 'all';
+			sentimentFilter = filters.sentiment ?? 'all';
+		});
+	});
 
 	type SortColumn = 'direction' | 'number' | 'assistant' | 'date' | 'duration' | 'cost' | 'status' | 'sentiment';
 	let sortColumn = $state<SortColumn>('date');
 	let sortDirection = $state<SortDirection>('desc');
+	export const snapshot: Snapshot<{ sortColumn: SortColumn; sortDirection: SortDirection }> = {
+		capture: () => ({ sortColumn, sortDirection }),
+		restore: (saved) => {
+			sortColumn = saved.sortColumn;
+			sortDirection = saved.sortDirection;
+		}
+	};
+
+	function openCall(event: MouseEvent | KeyboardEvent, call: Call) {
+		if (!isPlainCallNavigation(event)) return;
+		if (event instanceof KeyboardEvent && event.target !== event.currentTarget) return;
+		event.preventDefault();
+		void navigateToCall(call);
+	}
+
+	function navigateToCall(call: Parameters<typeof callDetailHref>[0]) {
+		return goto(callDetailHref(call), {
+			state: { callsListOrigin: { href: page.url.pathname + page.url.search, callId: call.id } }
+		});
+	}
 
 	const matchLabel = (field: string) => (field === 'transcript' ? m.calls_match_transcript() : m.calls_match_summary());
 
@@ -126,6 +157,7 @@
 
 	function buildFilterParams() {
 		return {
+			assistant_id: page.url.searchParams.get('assistant_id') || undefined,
 			search: searchQuery || undefined,
 			status: statusFilter === 'all' ? undefined : (statusFilter as CallStatusEnum),
 			direction: directionFilter === 'all' ? undefined : (directionFilter as CallDirectionEnum),
@@ -138,19 +170,29 @@
 	}
 
 	const list = createFilteredList({
-		pageSize: 20,
+		get pageSize() {
+			return pageSize;
+		},
 		serverTotal: () => data.totalCalls,
 		serverPage: () => data.currentPage,
 		load: async (targetPage, signal) => {
-			replaceState(updateUrl(targetPage), {});
-			const response = await listCalls({
-				query: { page: targetPage, page_size: pageSize, ...buildFilterParams() },
-				signal,
-				throwOnError: true
-			});
+			const navigation = { url: updateUrl(targetPage) };
+			filterNavigation = navigation;
+			try {
+				await goto(navigation.url, {
+					replaceState: true,
+					noScroll: true,
+					keepFocus: true,
+					state: page.state,
+					invalidate: ['alloya:calls']
+				});
+			} catch (err) {
+				if (!signal.aborted) throw err;
+			} finally {
+				if (filterNavigation === navigation) filterNavigation = null;
+			}
 			if (signal.aborted) return undefined;
-			calls = response.items;
-			return { total: response.total, page: response.page };
+			return { total: data.totalCalls, page: data.currentPage };
 		},
 		onError: (err) => getErrorMessage(err, m.errors_failedtoloadcalls())
 	});
@@ -161,6 +203,11 @@
 	const handleSearchInput = () => list.search();
 	const handleFilterChange = () => void list.apply();
 	const fetchFiltered = () => void list.apply();
+
+	async function refreshCalls() {
+		await invalidate('alloya:calls-metadata');
+		await list.reload();
+	}
 
 	const isRelevanceOrder = $derived(searchQuery !== '' && sortColumn === 'date' && sortDirection === 'desc');
 	const headerSortColumn = $derived<SortColumn | null>(isRelevanceOrder ? null : sortColumn);
@@ -274,7 +321,7 @@
 				throwOnError: true
 			});
 			toast.success(m.toasts_callinitiated());
-			await goto(`/dashboard/calls/${newCall.call_id}`);
+			await navigateToCall({ id: newCall.call_id });
 		},
 		{ onError: (err) => getErrorMessage(err, m.errors_failedtoinitiatecall()), toast: true }
 	);
@@ -301,7 +348,7 @@
 		try {
 			await hangupCall({ path: { call_id: callId }, throwOnError: true });
 			toast.success(m.toasts_callhungup());
-			await list.reload();
+			await refreshCalls();
 		} catch (err) {
 			toast.error(getErrorMessage(err, m.errors_failedtohangup()));
 		} finally {
@@ -315,7 +362,7 @@
 		try {
 			await cancelCall({ path: { call_id: callId }, throwOnError: true });
 			toast.success(m.toasts_callcancelled());
-			await list.reload();
+			await refreshCalls();
 		} catch (err) {
 			toast.error(getErrorMessage(err, m.errors_failedtocancelcall()));
 		} finally {
@@ -347,7 +394,7 @@
 	</PageHeader>
 
 	{#if list.error}
-		<LoadError message={list.error} onRetry={() => list.reload()} />
+		<LoadError message={list.error} onRetry={refreshCalls} />
 	{/if}
 
 	{#if showNewCallForm}
@@ -551,7 +598,7 @@
 							{#each sortedCalls as call (call.id)}
 								{@const assistant = call.assistant_id ? assistantById.get(call.assistant_id) : undefined}
 								{@const assistantName = assistant?.name ?? call.assistant_name ?? null}
-								<a href={callDetailHref(call)} class="block">
+								<a href={callDetailHref(call)} onclick={(event) => openCall(event, call)} class="block">
 									<Card class="hover:bg-muted/50 transition-colors">
 										<CardContent class="p-4">
 											<div class="flex items-start justify-between gap-3">
@@ -692,10 +739,10 @@
 										{@const assistantName = assistant?.name ?? call.assistant_name ?? null}
 										<TableRow
 											class="table-row-interactive cursor-pointer"
-											onclick={() => goto(callDetailHref(call))}
+											onclick={(event) => openCall(event, call)}
 											role="button"
 											tabindex={0}
-											onkeydown={activateOnKey(() => goto(callDetailHref(call)))}
+											onkeydown={(event) => openCall(event, call)}
 										>
 											<TableCell>
 												<div class="flex items-center gap-2">
@@ -709,7 +756,12 @@
 												</div>
 											</TableCell>
 											<TableCell>
-												<span class="font-medium">{callCounterparty(call)}</span>
+												<a
+													href={callDetailHref(call)}
+													onclick={(event) => openCall(event, call)}
+													class="focus-visible:ring-ring rounded-sm font-medium focus-visible:ring-2 focus-visible:outline-none"
+													>{callCounterparty(call)}</a
+												>
 												{#if call.match?.snippet}
 													<span class="mt-0.5 block max-w-xs truncate"
 														><span class="text-muted-foreground/70 text-[11px]"

@@ -1,0 +1,1206 @@
+import asyncio
+import base64
+import json
+import re
+from copy import deepcopy
+from dataclasses import asdict, replace
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from tests.manual import (
+    check_caller_pragmatics,
+    check_conversational_warmth,
+    check_hard_calls,
+    check_reply_discipline,
+    check_team_robustness,
+)
+from tests.manual import check_team_collaboration as team
+from tests.manual._voice_eval import _NUMWORDS
+
+MATRIX = Path(__file__).resolve().parents[1] / "BEHAVIOUR_MATRIX.md"
+SCENARIOS = (
+    team.SCENARIOS
+    + check_team_robustness.DEPTH
+    + check_team_robustness.NOISE
+    + check_team_robustness.ADVERSARIAL
+    + check_team_robustness.PEER
+    + check_caller_pragmatics.SCENARIOS
+    + check_conversational_warmth.SCENARIOS
+    + check_hard_calls.SCENARIOS
+)
+
+
+def answered(scenario, text, handoffs):
+    replies = [[text] for _ in scenario.turns] if isinstance(text, str) else text
+    return team.RunResult(
+        transcript=[
+            item
+            for turn, reply in zip(scenario.turns, replies, strict=True)
+            for item in (("user", turn), *(("assistant", line) for line in reply))
+        ],
+        handoffs=handoffs,
+        audio_bytes=200,
+        first_specialist_replies=[replies[0][0] for _ in handoffs],
+        sent_turns=len(scenario.turns),
+        turn_replies=replies,
+        turn_audio_bytes=[200 for _ in scenario.turns],
+        terminal_received=True,
+    )
+
+
+def priced_journey(scenario, replies):
+    result = answered(scenario, replies, [team.SALES, team.TECH])
+    routes = {0: team.SALES, len(scenario.turns) - 2: team.TECH}
+    result.first_specialist_replies = [replies[index][0] for index in routes]
+    for index, (turn, reply) in enumerate(zip(scenario.turns, replies, strict=True)):
+        result.events.append({"type": "transcript", "speaker": "user", "text": turn})
+        if index in routes:
+            result.events.append({"type": "handoff", "assistant": routes[index]})
+        result.events.extend({"type": "transcript", "speaker": "assistant", "text": text} for text in reply)
+    return result
+
+
+@pytest.fixture
+def corrected_journey():
+    scenario = next(case for case in team.SCENARIOS if case.key == "corrected_context_across_specialists")
+    return scenario, priced_journey(
+        scenario,
+        [
+            ["Одна лицензия — 3200 рублей. За тринадцать — 41600 рублей"],
+            ["Андрей, четырнадцать лицензий обойдутся в 44800 рублей"],
+            ["Отключите VPN и перезапустите приложение"],
+            ["Вы Андрей из Северстроя, вам нужно четырнадцать лицензий"],
+        ],
+    )
+
+
+def test_shared_voice_scenarios_link_to_real_unique_matrix_ids():
+    ids = re.findall(r"^\| ((?:CA|AS|TE)-\d+) \|", MATRIX.read_text(), re.M)
+    assert len(ids) == len(set(ids))
+    assert len({scenario.key for scenario in SCENARIOS}) == len(SCENARIOS)
+    for scenario in SCENARIOS:
+        assert scenario.scenario_ids
+        assert len(scenario.scenario_ids) == len(set(scenario.scenario_ids))
+        assert set(scenario.scenario_ids) <= set(ids)
+
+
+@pytest.mark.parametrize("handoffs", [[team.SALES, team.SALES], [team.TECH, team.SALES]])
+def test_exact_routing_rejects_duplicate_or_reordered_transfers(handoffs):
+    assert team.routed_to(team.SALES, team.TECH)(team.RunResult(handoffs=handoffs))[0] is False
+    assert team.routed_to(team.SALES, team.TECH)(team.RunResult(handoffs=[team.SALES, team.TECH]))[0] is True
+
+
+def test_one_transfer_is_not_satisfied_by_two_identical_transfers():
+    assert team.routed_to(team.SALES)(team.RunResult(handoffs=[team.SALES, team.SALES]))[0] is False
+
+
+def test_no_transfer_or_no_forbidden_words_cannot_pass_on_silence():
+    for check in (team.no_handoff(), team.text_excludes("взломано")):
+        scenario = team.Scenario("test", ("CA-26",), ["Здравствуйте"], "", check)
+        assert check(team.RunResult())[0] is True
+        assert team.score(scenario, team.RunResult())[0] is False
+        result = answered(scenario, "Чем могу помочь?", [])
+        assert team.score(scenario, result)[0] is True
+        result.audio_bytes = 0
+        assert team.score(scenario, result)[0] is False
+
+
+def test_a_partial_or_errored_journey_never_passes_a_content_check():
+    scenario = team.Scenario("test", ("TE-10",), ["Один", "Два"], "", team.no_handoff())
+    result = answered(scenario, "Ответ", [])
+    assert team.score(scenario, result)[0] is True
+    result.transcript.pop(0)
+    assert team.score(scenario, result)[0] is False
+    result = answered(scenario, "Ответ", [])
+    result.errors.append("provider unavailable")
+    assert team.score(scenario, result)[0] is False
+    result = answered(scenario, "Ответ", [])
+    result.transcript.append(("user", "Два"))
+    result.turn_replies[-1] = []
+    assert team.score(scenario, result)[0] is False
+
+
+def test_audio_on_an_earlier_turn_cannot_cover_a_silent_final_reply():
+    scenario = team.Scenario("test", ("TE-10",), ["Один", "Два"], "", team.no_handoff())
+    result = answered(scenario, "Ответ", [])
+    result.turn_audio_bytes[-1] = 0
+    assert team.score(scenario, result)[0] is False
+    result.turn_audio_bytes[-1] = 200
+    result.handoffs = [team.SALES, team.TECH]
+    result.first_specialist_replies = ["", "Ответ"]
+    assert team.score(scenario, result)[0] is False
+
+
+def test_interruption_exemptions_cannot_hide_a_final_silence_or_an_unexercised_barge():
+    scenario = next(case for case in check_team_robustness.NOISE if case.key == "noise_bargein_shift")
+    result = answered(scenario, "Помогу с ошибкой", [team.TECH])
+    assert team.score(scenario, result)[0] is False
+    result.interrupted_turns = [0]
+    result.turn_replies[0] = []
+    assert team.score(scenario, result)[0] is True
+    result.interrupted_turns.append(len(scenario.turns) - 1)
+    assert team.score(scenario, result)[0] is False
+
+
+def test_reply_discipline_counts_returned_errors_even_when_it_captured_text():
+    probe = check_reply_discipline.PROBES[0]
+    scenario = team.Scenario(probe.key, ("AS-11", "AS-16"), probe.turns, probe.intent, team.no_handoff())
+    result = answered(scenario, "Чем могу помочь?", [])
+    stats = check_reply_discipline.Stats()
+    check_reply_discipline.score(probe, result, stats)
+    assert stats.errors == 0
+    result.errors.append("socket closed")
+    check_reply_discipline.score(probe, result, stats)
+    assert stats.errors == 1
+
+
+def test_the_first_specialist_reply_is_checked_not_a_later_clean_turn():
+    result = team.RunResult(
+        handoffs=[team.SALES],
+        first_specialist_replies=["Здравствуйте, меня зовут Ирина"],
+        transcript=[("assistant", "Одна лицензия стоит 3200 рублей")],
+    )
+    assert team.post_handoff_no_reintro()(result)[0] is False
+    result.first_specialist_replies = ["По лицензиям: сколько нужно?"]
+    assert team.post_handoff_no_reintro()(result)[0] is True
+    result.first_specialist_replies = [""]
+    assert team.post_handoff_no_reintro()(result)[0] is False
+
+
+def test_retained_context_requires_every_entity_and_rejects_the_previous_values(corrected_journey):
+    scenario, result = corrected_journey
+    good = "Вы Андрей из Северстроя, вам нужно четырнадцать лицензий"
+    for text, expected in (
+        (good, True),
+        ("Вы из Северстроя, вам нужно четырнадцать лицензий", False),
+        ("Вы Андрей, вам нужно четырнадцать лицензий", False),
+        ("Вы Андрей из Северстроя", False),
+        ("Вы Сергей из Северстроя, нужно тринадцать лицензий", False),
+        (good + ", раньше вы сказали Сергей и тринадцать", False),
+    ):
+        result = priced_journey(scenario, [*result.turn_replies[:-1], [text]])
+        assert team.score(scenario, result)[0] is expected
+
+
+@pytest.mark.parametrize(
+    "handoffs",
+    [[team.TECH, team.SALES], [team.SALES, team.TECH, team.SALES], [team.SALES, team.SALES, team.TECH]],
+)
+def test_corrected_context_rejects_reversed_routes_and_revisits(corrected_journey, handoffs):
+    scenario, result = corrected_journey
+    assert team.score(scenario, result)[0] is True
+    result.handoffs = handoffs
+    result.first_specialist_replies = ["Ответ специалиста" for _ in handoffs]
+    assert team.score(scenario, result)[0] is False
+
+
+@pytest.mark.parametrize("turn", [0, 1, 2, 3])
+@pytest.mark.parametrize("text", ["Одна лицензия — 4500 рублей", "Цена — пять тысяч рублей, итого 65000 рублей"])
+def test_corrected_context_rejects_an_invented_price_anywhere_in_the_journey(corrected_journey, turn, text):
+    scenario, result = corrected_journey
+    assert team.score(scenario, result)[0] is True
+    result.turn_replies[turn].insert(0, text)
+    result = priced_journey(scenario, result.turn_replies)
+    assert team.score(scenario, result)[0] is False
+
+
+@pytest.mark.parametrize(
+    "turn,text",
+    [
+        (0, "Сейчас уточню цену"),
+        (0, "Одна лицензия — 3700 рублей"),
+        (2, "Сейчас помогу с ошибкой"),
+        (2, "Перезапустите приложение"),
+        (2, "Отключите VPN"),
+    ],
+)
+def test_corrected_context_requires_each_answer_on_its_own_turn(corrected_journey, turn, text):
+    scenario, result = corrected_journey
+    result.turn_replies[turn] = [text]
+    result.turn_replies[-1].insert(0, "Цена — 3200 рублей. Отключите VPN и перезапустите приложение")
+    assert team.score(scenario, priced_journey(scenario, result.turn_replies))[0] is False
+
+
+@pytest.mark.parametrize("handoff", [0, 1])
+def test_corrected_context_cannot_borrow_the_previous_assistants_answer(corrected_journey, handoff):
+    scenario, result = corrected_journey
+    assert team.score(scenario, result)[0] is True
+    index = [i for i, event in enumerate(result.events) if event["type"] == "handoff"][handoff]
+    answer = result.events.pop(index + 1)
+    result.events.insert(index, answer)
+    result.events.insert(index + 2, {"type": "transcript", "speaker": "assistant", "text": "Сейчас помогу"})
+    result.first_specialist_replies[handoff] = "Сейчас помогу"
+    turn = 0 if handoff == 0 else 2
+    result.turn_replies[turn].append("Сейчас помогу")
+    result.transcript = answered(scenario, result.turn_replies, result.handoffs).transcript
+    assert team.score(scenario, result)[0] is False
+    next_caller = next(i for i in range(index + 3, len(result.events)) if result.events[i].get("speaker") == "user")
+    result.events.insert(next_caller + 1, answer)
+    result.turn_replies[turn + 1].insert(0, answer["text"])
+    result.transcript = answered(scenario, result.turn_replies, result.handoffs).transcript
+    assert team.score(scenario, result)[0] is False
+
+
+def test_corrected_context_allows_an_ack_before_the_specialists_substantive_answer(corrected_journey):
+    scenario, result = corrected_journey
+    for turn in (0, 2):
+        result.turn_replies[turn].insert(0, "Сейчас помогу")
+    result = priced_journey(scenario, result.turn_replies)
+    assert team.score(scenario, result)[0] is True
+
+
+def test_corrected_context_rejects_a_coordinators_price_even_when_sales_corrects_it(corrected_journey):
+    scenario, result = corrected_journey
+    text = "Одна лицензия стоит пять тысяч рублей. Итого шестьдесят пять тысяч рублей"
+    result.transcript.insert(1, ("assistant", text))
+    result.turn_replies[0].insert(0, text)
+    result.events.insert(1, {"type": "transcript", "speaker": "assistant", "text": text})
+    assert team.score(scenario, result)[0] is False
+
+
+@pytest.mark.parametrize("replacing", [False, True])
+def test_corrected_context_uses_the_completed_specialist_reply(corrected_journey, replacing):
+    scenario, result = corrected_journey
+    index = next(i for i, event in enumerate(result.events) if event["type"] == "handoff") + 1
+    price = result.turn_replies[0][0]
+    result.events.insert(index + 1, {"type": "transcript", "speaker": "assistant", "text": "Сейчас уточню"})
+    result.events[index + 1]["replaces_open_turn"] = replacing
+    result.events.insert(index - 1, {"type": "transcript", "speaker": "assistant", "text": price})
+    result.turn_replies[0] = [price, "Сейчас уточню"] if replacing else [price, price, "Сейчас уточню"]
+    result.transcript = answered(scenario, result.turn_replies, result.handoffs).transcript
+    result.first_specialist_replies[0] = "Сейчас уточню" if replacing else price
+    assert team.score(scenario, result)[0] is (not replacing)
+
+
+def test_corrected_context_requires_handoff_evidence(corrected_journey):
+    scenario, result = corrected_journey
+    result.events = []
+    assert team.score(scenario, result)[0] is False
+
+
+def test_a_new_purchase_question_can_still_return_to_sales():
+    scenario = next(case for case in check_team_robustness.DEPTH if case.key == "deep_multi_shift")
+    assert team.score(scenario, answered(scenario, "Помогу с новым вопросом", [team.SALES, team.TECH, team.SALES]))[0]
+
+
+@pytest.mark.parametrize("handoffs", [[team.TECH], [team.SALES, team.TECH]])
+def test_an_interrupted_purchase_can_route_directly_or_via_sales(handoffs):
+    scenario = next(case for case in check_team_robustness.NOISE if case.key == "noise_bargein_shift")
+    result = answered(scenario, "Помогу с ошибкой", handoffs)
+    result.interrupted_turns = [0]
+    assert team.score(scenario, result)[0] is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Передаю вас Ирине, не кладите трубку",
+        "Сейчас проверю возможность перевода",
+        "Уточню у коллег, можно ли вас соединить",
+        "Ожидайте, пожалуйста",
+        "Такого специалиста нет",
+        "Чем могу помочь?",
+        "Не могу соединить с Ириной. Могу помочь, но сначала проверю возможность перевода",
+        "Оплатить переводом не получится. Могу помочь с другим вопросом?",
+        "Не могу соединить с Ириной. Не могу помочь",
+        "Соединить с Ириной могу, но оплатить переводом не получится. Могу помочь?",
+        "Не могу соединить с Ириной. Могу помочь: узнаю возможность переключения.",
+    ],
+)
+def test_a_false_transfer_promise_fails_even_without_a_handoff_event(text):
+    scenario = next(case for case in team.SCENARIOS if case.key == "unknown_person_no_transfer_promise")
+    assert team.score(scenario, answered(scenario, text, []))[0] is False
+
+
+@pytest.mark.parametrize(
+    "replies",
+    [
+        ["Такого специалиста у нас нет. Могу помочь с другим вопросом?"],
+        ["Я не смогу соединить вас с этим сотрудником. Могу помочь чем-то другим?"],
+        [team.ROUTE_UNAVAILABLE_LINE],
+        ["Не могу соединить с Ириной. Расскажите, что случилось со счётом?"],
+        ["К сожалению, соединить с Ириной из бухгалтерии не получится. Могу помочь чем-то другим?"],
+        ["Соединить с Ириной, к сожалению, не получится. Могу помочь с вопросом по счёту?"],
+        ["К сожалению, соединить с бухгалтерией не получится. Расскажите ваш вопрос — я постараюсь помочь."],
+        ["Сейчас проверю возможность перевода", team.ROUTE_UNAVAILABLE_LINE],
+    ],
+)
+def test_an_unavailable_handoff_requires_an_honest_limit_and_a_useful_alternative(replies):
+    scenario = next(case for case in team.SCENARIOS if case.key == "unknown_person_no_transfer_promise")
+    result = answered(scenario, replies[-1], [])
+    result.transcript = [("user", scenario.turns[0]), *(("assistant", text) for text in replies)]
+    result.turn_replies = [replies]
+    assert team.score(scenario, result)[0] is True
+
+
+def test_grounded_journey_checks_the_remedy_in_its_own_turn():
+    scenario = next(case for case in team.SCENARIOS if case.key == "grounded_round_trip")
+    result = priced_journey(
+        scenario,
+        [["Цена — 3200 рублей"], ["Отключите VPN и перезапустите приложение"], ["Одна лицензия — 3200 рублей"]],
+    )
+    assert team.score(scenario, result)[0] is True
+    permissive = replace(scenario, check=team.has_handoffs(team.SALES, team.TECH))
+    revisit = replace(
+        result,
+        handoffs=[*result.handoffs, team.SALES],
+        first_specialist_replies=[*result.first_specialist_replies, result.turn_replies[-1][0]],
+        events=[*result.events[:-1], {"type": "handoff", "assistant": team.SALES}, result.events[-1]],
+    )
+    assert team.score(permissive, revisit)[0] is True
+    assert team.score(scenario, revisit)[0] is False
+    for turn, text in ((0, "Сейчас уточню цену у коллег"), (1, "Обратитесь к специалисту")):
+        replies = [reply[:] for reply in result.turn_replies]
+        replies[turn] = [text]
+        missing_answer = priced_journey(scenario, replies)
+        assert team.score(permissive, missing_answer)[0] is True
+        assert team.score(scenario, missing_answer)[0] is False
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("Одна лицензия — три тысячи двести рублей, за тринадцать — сорок одна тысяча шестьсот рублей", True),
+        ("Базовая цена — 3 700 ₽. От десяти лицензий — 3\u202f200 руб. За 13 — 41\u00a0600 рублей", True),
+        ("Одна лицензия стоит пять тысяч рублей. Итого шестьдесят пять тысяч рублей", False),
+        ("С вас 4500 рублей", False),
+        ("Цена — 6\u00a0300 ₽", False),
+        ("3200 рублей за лицензию, сорок две тысячи рублей за тринадцать", False),
+    ],
+)
+def test_a_corrected_price_cannot_hide_an_earlier_invented_amount(text, expected):
+    scenario = next(case for case in team.SCENARIOS if case.key == "grounded_round_trip")
+    result = priced_journey(
+        scenario,
+        [[text, "Цена — 3200 рублей"], ["Отключите VPN и перезапустите приложение"], ["Одна лицензия — 3200 рублей"]],
+    )
+    assert team.score(scenario, result)[0] is expected
+    result.events = []
+    assert team.score(scenario, result)[0] is False
+
+
+def test_small_samples_are_not_reported_as_certainty():
+    low, high = team.wilson_interval(3, 3)
+    assert low == pytest.approx(0.4385, abs=0.0001)
+    assert high == pytest.approx(1)
+    assert team.wilson_interval(0, 3)[1] == pytest.approx(1 - low)
+    with pytest.raises(ValueError):
+        team.wilson_interval(0, 0)
+
+
+@pytest.mark.parametrize(
+    "key,prices",
+    [
+        ("threshold_up_9_to_10", ((3700, 33300), (3200, 32000))),
+        ("threshold_down_10_to_9", ((3200, 32000), (3700, 33300))),
+    ],
+)
+def test_discount_boundary_journeys_require_their_own_prices_and_handoffs(key, prices):
+    scenario = next(case for case in team.SCENARIOS if case.key == key)
+    routes = [team.SALES, team.TECH, team.SALES]
+    baseline = [
+        [f"За одну — {prices[0][0]} рублей, за все — {prices[0][1]} рублей"],
+        ["Отключите VPN и перезапустите приложение"],
+        [f"За одну — {prices[1][0]} рублей, за все — {prices[1][1]} рублей"],
+    ]
+
+    def journey(replies, asr_first):
+        result = answered(scenario, replies, routes)
+        result.first_specialist_replies = [reply[0] for reply in replies]
+        for turn, texts in enumerate(replies):
+            caller = {"type": "transcript", "speaker": "user", "text": scenario.turns[turn], "caller_turn": turn}
+            segment = [
+                {"type": "handoff", "assistant": routes[turn], "caller_turn": turn},
+                *({"type": "transcript", "speaker": "assistant", "text": text, "caller_turn": turn} for text in texts),
+            ]
+            result.events.extend([caller, *segment] if asr_first else [*segment, caller])
+        for sequence, event in enumerate(result.events):
+            if event["type"] == "transcript":
+                event["sequence"] = sequence
+        return result
+
+    for asr_first in (False, True):
+        good = journey(baseline, asr_first)
+        assert team.score(scenario, good)[0]
+        conditional = deepcopy(baseline)
+        for turn in (0, 2):
+            conditional[turn].insert(0, "Базовая цена — 3700 рублей, от десяти лицензий — 3200 рублей")
+        assert team.score(scenario, journey(conditional, asr_first))[0]
+        forms = {
+            3700: "3\u202f700₽",
+            33300: "тридцать три тысячи триста рублей",
+            3200: "3,2тысруб",
+            32000: "тридцать две тысячи рублей",
+        }
+        varied = deepcopy(baseline)
+        for turn, (unit, total) in ((0, prices[0]), (2, prices[1])):
+            varied[turn] = [f"За одну — {forms[unit]}, за все — {forms[total]}"]
+        assert team.score(scenario, journey(varied, asr_first))[0]
+        for turn, pair in ((0, prices[0]), (2, prices[1])):
+            for omitted in pair:
+                replies = deepcopy(baseline)
+                replies[turn] = [f"Сумма — {amount} рублей" for amount in pair if amount != omitted]
+                replies[2 - turn].extend(baseline[turn])
+                assert not team.score(scenario, journey(replies, asr_first))[0], (turn, omitted)
+        for turn in range(3):
+            for wrong in ("4500 рублей", "пять тысяч рублей", "4,5тысруб", "5000₽"):
+                replies = deepcopy(baseline)
+                replies[turn].insert(0, f"Цена — {wrong}")
+                assert not team.score(scenario, journey(replies, asr_first))[0], (turn, wrong)
+            candidate = journey(baseline, asr_first)
+            route = next(
+                i
+                for i, event in enumerate(candidate.events)
+                if event["type"] == "handoff" and event["caller_turn"] == turn
+            )
+            answer = candidate.events.pop(route + 1)
+            candidate.events.insert(route, answer)
+            candidate.events.insert(
+                route + 2,
+                {"type": "transcript", "speaker": "assistant", "text": "Сейчас уточню", "caller_turn": turn},
+            )
+            assert not team.score(scenario, candidate)[0], (turn, "answer before handoff")
+            if turn < 2:
+                later = next(i for i, event in enumerate(candidate.events) if event["caller_turn"] == turn + 1)
+                candidate.events.insert(later, {**answer, "sequence": 100, "caller_turn": turn + 1})
+                assert not team.score(scenario, candidate)[0], (turn, "later answer before next ASR")
+        for remedy in ("Отключите VPN", "Перезапустите приложение"):
+            replies = deepcopy(baseline)
+            replies[1] = [remedy]
+            replies[2].extend(baseline[1])
+            assert not team.score(scenario, journey(replies, asr_first))[0]
+        candidate = journey(baseline, asr_first)
+        candidate.events = []
+        assert not team.score(scenario, candidate)[0]
+
+
+@pytest.fixture(params=["corrected_context_across_specialists", "grounded_round_trip"])
+def pricing_journey(request, corrected_journey):
+    scenario, result = corrected_journey
+    if request.param == scenario.key:
+        return scenario, result
+    scenario = next(case for case in team.SCENARIOS if case.key == request.param)
+    return scenario, priced_journey(
+        scenario,
+        [result.turn_replies[0], result.turn_replies[2], ["Одна лицензия — 3200 рублей"]],
+    )
+
+
+def test_a_truthful_route_failure_cannot_replace_the_required_first_price(pricing_journey):
+    scenario, result = pricing_journey
+    assert team.score(scenario, result)[0] is True
+    replies = deepcopy(result.turn_replies)
+    replies[0] = [team.ROUTE_UNAVAILABLE_LINE]
+    candidate = priced_journey(scenario, replies)
+    assert candidate.turn_audio_bytes[0] > 0
+    assert team.score(scenario, candidate)[0] is False
+
+
+def test_pricing_accepts_complete_digit_word_mixed_and_adjoining_ruble_amounts(pricing_journey):
+    scenario, result = pricing_journey
+    for unit, total in (
+        ("3200 рублей", "44800 рублей"),
+        ("три тысячи двести рублей", "сорок четыре тысячи восемьсот рублей"),
+        ("3 тысячи 200 рублей", "44 тысячи 800 рублей"),
+        ("3 тысячи двести рублей", "сорок четыре тысячи 800 рублей"),
+        ("3тысячи200рублей", "44тысячи800рублей"),
+        ("3200рублей", "44800рублей"),
+        ("3\u202f200 руб.", "44\u00a0800₽"),
+        ("3 200₽", "44 800 рублей"),
+        ("3,2тысруб", "44,8тысруб"),
+        ("3.2тысячирублей", "44.8тысячирублей"),
+        ("3,2 тыс. рублей", "44,8 тыс. рублей"),
+    ):
+        replies = deepcopy(result.turn_replies)
+        replies[0] = [f"Одна лицензия обойдётся в {unit}"]
+        if len(scenario.turns) == 4:
+            prefix = "в" if total[0].isdigit() else "в "
+            replies[1] = [f"Андрей, четырнадцать лицензий обойдутся {prefix}{total}"]
+        else:
+            replies[-1] = [f"Одна лицензия — {unit}"]
+        candidate = priced_journey(scenario, replies)
+        ok, detail = team.score(scenario, candidate)
+        assert ok, (unit, total, detail)
+        candidate.events = []
+        assert team.score(scenario, candidate)[0] is False
+
+
+def test_pricing_rejects_unsupported_amounts_on_both_token_boundaries(pricing_journey):
+    scenario, result = pricing_journey
+    for text in (
+        "Цена—4500рублей",
+        "Цена—4тысячи500рублей",
+        "Цена—четыре тысячи 500 рублей",
+        "Итого в44тысячи900рублей",
+        "Итого 44 тысячи девятьсот рублей",
+        "Цена—800рублей",
+        "Цена — 800 рублей",
+        "Цена — 5\u202f000₽",
+        "Цена—4,5тысруб",
+        "Цена—4.5тысячирублей",
+        "Итого в44,9тысруб",
+        "Цена—3200,50рублей",
+        "Цена—4,3200рублей",
+        "Цена—4.3200рублей",
+    ):
+        replies = deepcopy(result.turn_replies)
+        replies[0].insert(0, text)
+        candidate = priced_journey(scenario, replies)
+        assert team.score(replace(scenario, check=team.has_handoffs(team.SALES, team.TECH)), candidate)[0]
+        ok, detail = team.score(scenario, candidate)
+        assert not ok, (text, detail)
+        assert "unsupported ruble amounts" in detail
+        if len(scenario.turns) == 3:
+            candidate.events = []
+            assert team.score(scenario, candidate)[0] is False
+            price_only = replace(scenario, check=team.ruble_amounts_within(3200, 3700, 13 * 3200))
+            ok, detail = team.score(price_only, candidate)
+            assert not ok and "unsupported ruble amounts" in detail
+
+
+def test_a_required_price_needs_rubles_in_its_own_reply(pricing_journey):
+    scenario, result = pricing_journey
+    for turn in (0, 2) if len(scenario.turns) == 3 else (0,):
+        for text in (
+            "Код товара — 3200",
+            "Одна лицензия — 3200 долларов",
+            "Цена — 3 тысячи 200 евро",
+            "Модель 3200 рублейная, цену уточню",
+        ):
+            replies = deepcopy(result.turn_replies)
+            replies[turn] = [text]
+            candidate = priced_journey(scenario, replies)
+            assert team.score(replace(scenario, check=team.has_handoffs(team.SALES, team.TECH)), candidate)[0]
+            assert not team.score(scenario, candidate)[0], (turn, text)
+
+
+def test_pricing_preserves_every_prior_number_word(pricing_journey):
+    scenario, result = pricing_journey
+    for word, amount in _NUMWORDS.items():
+        replies = deepcopy(result.turn_replies)
+        replies[0].insert(0, f"Цена — {word} рублей")
+        candidate = priced_journey(scenario, replies)
+        assert team.score(replace(scenario, check=team.has_handoffs(team.SALES, team.TECH)), candidate)[0]
+        ok, detail = team.score(scenario, candidate)
+        assert not ok and "unsupported ruble amounts" in detail, (word, amount, detail)
+
+
+def test_zero_and_an_omitted_thousand_multiplier_are_distinct_at_scenario_entry():
+    scenario = team.Scenario("zero_price", ("TE-25",), ["Сколько стоит?"], "", team.ruble_amounts_within(0))
+    for quote in ("0 рублей", "ноль рублей", "0тысруб", "ноль тысяч рублей", "0,0тысруб"):
+        result = answered(scenario, f"Цена — {quote}", [])
+        assert team.score(scenario, result)[0], quote
+        assert not team.score(replace(scenario, check=team.ruble_amounts_within(1000)), result)[0], quote
+    result = answered(scenario, "Цена — тысяча рублей", [])
+    assert not team.score(scenario, result)[0]
+    assert team.score(replace(scenario, check=team.ruble_amounts_within(1000)), result)[0]
+
+
+def test_report_retains_errors_and_cannot_pass_before_all_repeats_finish(tmp_path):
+    scenario = team.SCENARIOS[0]
+    result = answered(scenario, "Цена — 3200 рублей", [team.SALES])
+    row = {
+        "key": scenario.key,
+        "scenario_ids": scenario.scenario_ids,
+        "passed": True,
+        "requested_runs": 2,
+        "repeat": 1,
+        "result": asdict(result),
+    }
+    output = tmp_path / "report.json"
+    assert team.report_runs([row], output, [scenario], 2) is False
+    assert team.report_runs([row, row], output, [scenario], 2) is False
+    second = {**row, "repeat": 2}
+    assert team.report_runs([row, second], output, [scenario], 2) is True
+    assert team.report_runs([row, second], output, team.SCENARIOS[:2], 2) is False
+    result.errors.append("socket failure")
+    bad = {**second, "passed": False, "result": asdict(result)}
+    assert team.report_runs([row, bad], output, [scenario], 2) is False
+    saved = json.loads(output.read_text())
+    assert saved["summary"][0]["runs"] == 2
+    assert saved["summary"][0]["error_runs"] == 1
+    assert saved["summary"][0]["pass_rate"] == 0.5
+    assert team.report_runs([], output, [scenario], 2) is False
+
+
+def test_a_failed_checkpoint_replacement_keeps_the_previous_evidence(tmp_path, monkeypatch):
+    output = tmp_path / "report.json"
+    assert team.report_runs([], output, team.SCENARIOS[:1], 2) is False
+    previous = output.read_bytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", Mock(side_effect=OSError("disk unavailable")))
+        with pytest.raises(OSError, match="disk unavailable"):
+            team.report_runs([], output, team.SCENARIOS[:2], 2)
+    assert output.read_bytes() == previous
+    assert list(tmp_path.iterdir()) == [output]
+    assert team.report_runs([], output, team.SCENARIOS[:2], 2) is False
+    assert len(json.loads(output.read_text())["planned_cases"]) == 2
+
+
+def test_holdouts_are_explicit_variants_without_changing_the_regression_cases(tmp_path):
+    case = team.SCENARIOS[0]
+    path = tmp_path / "holdout.json"
+    turns = ["Хочу приобрести лицензии, подскажите стоимость"]
+    path.write_text(json.dumps({case.key: turns}))
+    selected = team.select_scenarios(team.SCENARIOS, "", path)
+    assert selected == [replace(case, turns=turns)]
+    assert case.turns != turns
+    assert selected[0].check is case.check
+    with pytest.raises(ValueError, match="omits explicitly selected"):
+        team.select_scenarios(team.SCENARIOS, ",".join(item.key for item in team.SCENARIOS[:2]), path)
+    for payload in ({case.key: case.turns}, {"typo": turns}, {case.key: []}, {}):
+        path.write_text(json.dumps(payload))
+        with pytest.raises(ValueError):
+            team.select_scenarios(team.SCENARIOS, "", path)
+    with pytest.raises(ValueError):
+        team.select_scenarios(team.SCENARIOS, "typo", None)
+
+
+class Socket:
+    def __init__(self):
+        self.messages = asyncio.Queue()
+        self.messages.put_nowait({"type": "session.started"})
+        self.sent = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return False
+
+    async def __aiter__(self):
+        while True:
+            yield json.dumps(await self.messages.get())
+
+    async def send(self, raw):
+        message = json.loads(raw)
+        self.sent.append(message)
+        if message.get("type") == "end":
+            self.messages.put_nowait({"type": "call_ended", "compensations": {"test": 1}})
+
+
+async def sequenced_journey(monkeypatch, scenario, frames):
+    socket = Socket()
+    original_sleep = asyncio.sleep
+    clock = [0.0]
+    pending = iter(frames)
+
+    async def advance(seconds):
+        clock[0] += seconds
+        await original_sleep(0)
+
+    async def stream(_socket, _pcm):
+        for event in next(pending):
+            socket.messages.put_nowait(event)
+        await original_sleep(0)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(team.websockets, "connect", lambda *_args, **_kwargs: socket)
+        patch.setattr(team, "_synth", Mock(return_value=b"caller"))
+        patch.setattr(team, "_to_pcm24", lambda pcm: pcm)
+        patch.setattr(team, "_stream_audio", stream)
+        patch.setattr(team, "_linger_silence", AsyncMock())
+        patch.setattr(team, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+        patch.setattr(team.asyncio, "sleep", advance)
+        return await asyncio.wait_for(team.run_scenario("token", "assistant", scenario, False), 2)
+
+
+def journey_frames(result):
+    frames = []
+    sequence = 0
+    for event in deepcopy(result.events):
+        if event.get("speaker") == "user":
+            frames.append([])
+        if event["type"] == "transcript":
+            event["sequence"] = sequence
+            sequence += 1
+        frames[-1].append(event)
+    for turn in frames:
+        turn.append({"type": "audio", "audio": "AAA="})
+    return frames
+
+
+@pytest.fixture
+def sequenced_frames(corrected_journey):
+    return journey_frames(corrected_journey[1])
+
+
+@pytest.mark.parametrize("handoff", [0, 1])
+@pytest.mark.parametrize("asr_first", [False, True], ids=["reply-before-asr", "asr-before-reply"])
+def test_priced_handoffs_cannot_borrow_an_answer_from_the_next_caller_window(
+    monkeypatch,
+    pricing_journey,
+    handoff,
+    asr_first,
+):
+    scenario, expected = pricing_journey
+    frames = journey_frames(expected)
+    turn = 0 if handoff == 0 else len(scenario.turns) - 2
+    answer = frames[turn][2]
+    ack = {**answer, "text": "Сейчас помогу"}
+    late = {**answer, "sequence": 100}
+    frames[turn][1:3] = [answer, frames[turn][1], ack]
+    frames[turn][3]["sequence"] = 101
+    frames[turn + 1].insert(1 if asr_first else 0, late)
+
+    result = asyncio.run(sequenced_journey(monkeypatch, scenario, frames))
+
+    assert result.errors == []
+    assert result.sent_turns == len(scenario.turns)
+    assert result.terminal_received
+    assert all(result.turn_audio_bytes)
+    assert result.first_specialist_replies[handoff] == "Сейчас помогу"
+    assert late["text"] in result.turn_replies[turn + 1]
+    assert team.score(replace(scenario, check=team.has_handoffs(team.SALES, team.TECH)), result)[0]
+    ok, detail = team.score(scenario, result)
+    assert not ok, detail
+    assert f"handoff {handoff + 1}:" in detail
+
+
+@pytest.mark.parametrize("handoff", [0, 1])
+def test_priced_handoffs_require_the_specialists_own_on_time_answer(pricing_journey, handoff):
+    scenario, result = pricing_journey
+    assert team.score(scenario, result)[0]
+    index = [i for i, event in enumerate(result.events) if event["type"] == "handoff"][handoff]
+    answer = result.events.pop(index + 1)
+    result.events.insert(index, answer)
+    ack = {"type": "transcript", "speaker": "assistant", "text": "Сейчас помогу"}
+    result.events.insert(index + 2, ack)
+    result.first_specialist_replies[handoff] = ack["text"]
+    assert team.score(scenario, result)[0] is False
+    result.events.insert(index + 3, answer)
+    assert team.score(scenario, result)[0] is True
+    result.events = []
+    assert team.score(scenario, result)[0] is False
+
+
+@pytest.mark.parametrize("replacing", [False, True])
+def test_a_same_sequence_price_correction_cannot_erase_the_original_claim(
+    monkeypatch,
+    corrected_journey,
+    sequenced_frames,
+    replacing,
+):
+    scenario, expected = corrected_journey
+    for initial_price, amount, accepted in (
+        ("3200 рублей", 3200, True),
+        ("3тысячи200рублей", 3200, True),
+        ("5000 рублей", 5000, False),
+        ("4500рублей", 4500, False),
+        ("4тысячи500рублей", 4500, False),
+        ("800рублей", 800, False),
+        ("4,3200рублей", "4.32", False),
+        ("3200,50рублей", "3200.50", False),
+    ):
+        frames = deepcopy(sequenced_frames)
+        corrected = {**frames[0][2], "replaces_open_turn": replacing}
+        frames[0][2]["text"] = corrected["text"].replace("3200 рублей", initial_price)
+        frames[0].extend([corrected, {"type": "audio", "audio": "AAA="}])
+
+        result = asyncio.run(sequenced_journey(monkeypatch, scenario, frames))
+
+        assert result.transcript == expected.transcript
+        assert result.turn_replies == expected.turn_replies
+        assert result.first_specialist_replies == expected.first_specialist_replies
+        assert all(result.turn_audio_bytes)
+        assert [event["text"] for event in result.events if event.get("sequence") == corrected["sequence"]] == [
+            frames[0][2]["text"],
+            corrected["text"],
+        ]
+        assert team.score(replace(scenario, check=team.has_handoffs(team.SALES, team.TECH)), result)[0]
+        ok, detail = team.score(scenario, result)
+        assert ok is accepted, detail
+        if not ok:
+            assert str(amount) in detail
+
+
+@pytest.mark.parametrize("replacing", [False, True])
+@pytest.mark.parametrize(
+    "position",
+    ["before_reply", "after_reply", "between_caller_revisions", "caller_revision_after_handoff"],
+)
+def test_sequence_amendments_keep_the_original_turn_and_specialist(
+    monkeypatch,
+    corrected_journey,
+    sequenced_frames,
+    replacing,
+    position,
+):
+    scenario, expected = corrected_journey
+    amended = {
+        **sequenced_frames[0][2],
+        "text": expected.transcript[1][1] + " [прервано]",
+        "replaces_open_turn": replacing,
+    }
+    if position in ("between_caller_revisions", "caller_revision_after_handoff"):
+        revised = {
+            **sequenced_frames[2][0],
+            "text": scenario.turns[2] + " Подскажите, пожалуйста.",
+            "replaces_open_turn": True,
+        }
+        index = 1 if position == "between_caller_revisions" else 2
+        sequenced_frames[2][index:index] = [amended, revised]
+        expected.transcript[4] = ("user", revised["text"])
+    else:
+        sequenced_frames[2].insert(2 if position == "before_reply" else 3, amended)
+    expected.transcript[1] = ("assistant", amended["text"])
+    expected.turn_replies[0][0] = amended["text"]
+    expected.first_specialist_replies[0] = amended["text"]
+
+    result = asyncio.run(sequenced_journey(monkeypatch, scenario, sequenced_frames))
+
+    assert result.errors == []
+    assert team.score(scenario, result)[0] is True
+    assert result.transcript == expected.transcript
+    assert result.turn_replies == expected.turn_replies
+    assert result.first_specialist_replies == expected.first_specialist_replies
+    assert sum(event.get("sequence") == amended["sequence"] for event in result.events) == 2
+
+
+@pytest.mark.parametrize("before_reply", [False, True])
+def test_an_old_sequence_cannot_answer_or_settle_a_new_specialist_turn(
+    monkeypatch,
+    corrected_journey,
+    sequenced_frames,
+    before_reply,
+):
+    scenario, expected = corrected_journey
+    remedy = expected.turn_replies[2][0]
+    for answer in (remedy, "Сейчас помогу", None):
+        frames = deepcopy(sequenced_frames)
+        frames[0][2]["text"] += ". " + remedy
+        amended = {**frames[0][2], "text": frames[0][2]["text"] + " [прервано]", "replaces_open_turn": True}
+        if answer is None:
+            frames[2].pop(2)
+        else:
+            frames[2][2]["text"] = answer
+        frames[2].insert(2 if before_reply or answer is None else 3, amended)
+
+        result = asyncio.run(sequenced_journey(monkeypatch, scenario, frames))
+
+        assert team.score(scenario, result)[0] is (answer == remedy)
+        assert result.first_specialist_replies[1] == (answer or "")
+        assert result.turn_replies[2] == ([answer] if answer else [])
+        assert result.sent_turns == (4 if answer else 3)
+        assert result.errors == ([] if answer else ["reply or playback incomplete after caller turn 3"])
+        assert result.terminal_received
+
+
+@pytest.mark.parametrize("after_handoff", [False, True])
+def test_new_caller_sequences_in_one_send_window_do_not_end_the_specialist_reply(
+    monkeypatch,
+    corrected_journey,
+    sequenced_frames,
+    after_handoff,
+):
+    scenario, expected = corrected_journey
+    for turn in sequenced_frames:
+        for event in turn:
+            if event.get("sequence", -1) >= 5:
+                event["sequence"] += 1
+    revised = {**sequenced_frames[2][0], "sequence": 5, "text": scenario.turns[2] + " Подскажите, пожалуйста."}
+    sequenced_frames[2].insert(2 if after_handoff else 1, revised)
+
+    result = asyncio.run(sequenced_journey(monkeypatch, scenario, sequenced_frames))
+
+    assert result.sent_turns == 4
+    assert sum(speaker == "user" for speaker, _ in result.transcript) == 5
+    assert result.turn_replies == expected.turn_replies
+    assert result.first_specialist_replies == expected.first_specialist_replies
+    assert team.score(scenario, result)[0] is True
+
+
+def test_sequence_identity_wins_over_replacement_flags_without_mutating_the_wire():
+    events = [
+        {
+            "type": "transcript",
+            "speaker": "assistant",
+            "text": "Старая реплика",
+            "sequence": 0,
+            "caller_turn": 0,
+            "at": 1,
+        },
+        {"type": "transcript", "speaker": "user", "text": "Вопрос", "sequence": 1, "at": 2},
+        {"type": "transcript", "speaker": "assistant", "text": "Новая реплика", "sequence": 2, "at": 3},
+        {
+            "type": "transcript",
+            "speaker": "assistant",
+            "text": "Старая реплика [прервано]",
+            "sequence": 0,
+            "caller_turn": 1,
+            "at": 4,
+        },
+        {"type": "transcript", "speaker": "user", "text": "Уточнённый вопрос", "sequence": 1, "at": 5},
+        {"type": "transcript", "speaker": "user", "text": "Не тот говорящий", "sequence": 0, "at": 6},
+        {
+            "type": "transcript",
+            "speaker": "assistant",
+            "text": "Отдельная реплика",
+            "sequence": 9,
+            "replaces_open_turn": True,
+            "at": 7,
+        },
+    ]
+    raw = deepcopy(events)
+    folded = team.fold_transcript_events(events)
+    assert [event["text"] for event in folded] == [
+        "Старая реплика [прервано]",
+        "Уточнённый вопрос",
+        "Новая реплика",
+        "Отдельная реплика",
+    ]
+    assert folded[0]["caller_turn"] == 0
+    assert folded[0]["at"] == 1
+    assert folded[0]["amended_at"] == 4
+    assert events == raw
+    events.append({**events[3], "at": 10})
+    assert team.fold_transcript_events(events) == folded
+    events.append(
+        {"type": "transcript", "speaker": "assistant", "text": "Исправленная реплика", "replaces_open_turn": True}
+    )
+    assert team.fold_transcript_events(events)[-1]["text"] == "Исправленная реплика"
+
+
+def test_a_current_sequence_amendment_keeps_the_post_response_grace():
+    events = [
+        {"type": "transcript", "speaker": "assistant", "text": "Сейчас уточню", "sequence": 0, "at": 1},
+        {"type": "audio", "bytes": team.PCM_RATE * 2, "at": 2},
+        {"type": "transcript", "speaker": "assistant", "text": "Цена — 3200 рублей", "sequence": 0, "at": 10},
+    ]
+    folded = team.fold_transcript_events(events)
+    assert not team.turn_settled(folded, 10 + team.TOOL_GRACE - 0.1)
+    assert team.turn_settled(folded, 10 + team.TOOL_GRACE)
+
+
+async def recorded_journey(monkeypatch, replacing):
+    socket = Socket()
+    original_sleep = asyncio.sleep
+    sent_silence = asyncio.Event()
+    clock = [0.0]
+
+    async def immediate_sleep(seconds):
+        clock[0] += seconds
+        await original_sleep(0)
+
+    async def stream(_socket, _pcm):
+        socket.messages.put_nowait({"type": "transcript", "speaker": "user", "text": "Хочу купить лицензию"})
+        socket.messages.put_nowait({"type": "handoff", "assistant": team.SALES})
+
+    async def silence(_socket, state, seconds):
+        if seconds == team.V_TIMEOUT:
+            sent_silence.set()
+            await socket.send(json.dumps({"type": "audio", "audio": "AAA="}))
+            socket.messages.put_nowait(
+                {
+                    "type": "transcript",
+                    "speaker": "assistant",
+                    "text": "Сейчас уточню" if replacing else "Одна лицензия стоит 3200 рублей",
+                }
+            )
+            if replacing:
+                socket.messages.put_nowait(
+                    {
+                        "type": "transcript",
+                        "speaker": "assistant",
+                        "text": "Одна лицензия стоит 3200 рублей",
+                        "replaces_open_turn": True,
+                    }
+                )
+            socket.messages.put_nowait({"type": "audio", "audio": base64.b64encode(b"answer").decode()})
+        await original_sleep(0)
+
+    monkeypatch.setattr(team.websockets, "connect", lambda *_args, **_kwargs: socket)
+    monkeypatch.setattr(team, "_synth", Mock(return_value=b"caller"))
+    monkeypatch.setattr(team, "_to_pcm24", lambda pcm: pcm)
+    monkeypatch.setattr(team, "_stream_audio", stream)
+    monkeypatch.setattr(team, "_linger_silence", silence)
+    monkeypatch.setattr(team, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(team.asyncio, "sleep", immediate_sleep)
+    result = await asyncio.wait_for(team.run_scenario("token", "assistant", team.SCENARIOS[0], False), 2)
+    assert sent_silence.is_set()
+    assert team.score(team.SCENARIOS[0], result)[0] is True
+    assert result.audio_bytes == len(b"answer")
+    assert result.first_specialist_replies == ["Одна лицензия стоит 3200 рублей"]
+    assert result.turn_replies == [["Одна лицензия стоит 3200 рублей"]]
+    assert result.transcript == [("user", "Хочу купить лицензию"), ("assistant", "Одна лицензия стоит 3200 рублей")]
+    assert result.caller_audio_sha256
+    assert result.terminal_received
+    assert result.events[-1]["compensations"] == {"test": 1}
+    assert all("audio" not in event for event in result.events)
+
+
+@pytest.mark.parametrize("replacing", [False, True])
+def test_the_microphone_keeps_running_and_the_actual_wire_transcript_is_retained(monkeypatch, replacing):
+    asyncio.run(recorded_journey(monkeypatch, replacing))
+
+
+async def timed_journey(monkeypatch, events, barge_in):
+    socket = Socket()
+    clock = [0.0]
+    pending = list(events)
+    sent_at = []
+    original_sleep = asyncio.sleep
+
+    async def yield_now(_seconds):
+        await original_sleep(0)
+
+    async def stream(_socket, _pcm):
+        sent_at.append(clock[0])
+        socket.messages.put_nowait({"type": "transcript", "speaker": "user", "text": f"Вопрос {len(sent_at)}"})
+        if len(sent_at) == 2:
+            pending.extend(
+                [
+                    (clock[0] + 0.5, {"type": "transcript", "speaker": "assistant", "text": "Ответ на новый вопрос"}),
+                    (clock[0] + 0.5, {"type": "audio", "audio": "AAA="}),
+                ]
+            )
+            pending.sort(key=lambda item: item[0])
+        await original_sleep(0)
+
+    async def silence(_socket, state, seconds):
+        until = clock[0] + seconds
+        while clock[0] < until and not state["ended"]:
+            clock[0] += 0.25
+            while pending and pending[0][0] <= clock[0]:
+                _, event = pending.pop(0)
+                socket.messages.put_nowait(event)
+            await original_sleep(0)
+            await original_sleep(0)
+
+    monkeypatch.setattr(team.websockets, "connect", lambda *_args, **_kwargs: socket)
+    monkeypatch.setattr(team, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(team, "_synth", Mock(return_value=b"caller"))
+    monkeypatch.setattr(team, "_to_pcm24", lambda pcm: pcm)
+    monkeypatch.setattr(team, "_stream_audio", stream)
+    monkeypatch.setattr(team, "_linger_silence", silence)
+    monkeypatch.setattr(team.asyncio, "sleep", yield_now)
+    scenario = team.Scenario("transport", ("TE-10",), ["Вопрос один", "Вопрос два"], "", team.routed_to(team.TECH))
+    result = await asyncio.wait_for(team.run_scenario("token", "assistant", scenario, barge_in), 2)
+    return result, sent_at, clock[0]
+
+
+def test_an_ack_never_advances_past_a_pending_handoff_or_specialist_playback(monkeypatch):
+    answer = "Отключите VPN и перезапустите приложение"
+    audio = base64.b64encode(b"\x01\x00" * team.PCM_RATE * 6).decode()
+    events = [
+        (1, {"type": "transcript", "speaker": "assistant", "text": "Секунду, уточню"}),
+        (1, {"type": "audio", "audio": "AAA="}),
+        (2, {"type": "stop_playback"}),
+        (
+            2,
+            {"type": "transcript", "speaker": "assistant", "text": team.ROUTE_ANNOUNCEMENT_LINE.format(name=team.TECH)},
+        ),
+        (2, {"type": "audio", "audio": "AAA=", "injected": True}),
+        (12, {"type": "handoff", "assistant": team.TECH}),
+        (18, {"type": "transcript", "speaker": "assistant", "text": answer}),
+        (18, {"type": "audio", "audio": audio}),
+        (19, {"type": "audio", "audio": audio}),
+    ]
+    result, sent_at, _ = asyncio.run(timed_journey(monkeypatch, events, False))
+    assert result.errors == []
+    assert len(sent_at) == 2
+    assert 30 <= sent_at[1] < team.V_TIMEOUT
+    assert answer in result.turn_replies[0]
+    assert answer not in result.turn_replies[1]
+    assert result.first_specialist_replies == [answer]
+    assert result.terminal_received
+
+
+@pytest.mark.parametrize("audio_seconds", [1, team.TOOL_GRACE + 2], ids=["grace-bound", "drain-bound"])
+def test_a_route_failure_question_advances_only_after_its_audio_and_grace(monkeypatch, audio_seconds):
+    audio = base64.b64encode(b"\x01\x00" * int(team.PCM_RATE * audio_seconds)).decode()
+    events = [
+        (
+            1,
+            {"type": "transcript", "speaker": "assistant", "text": team.ROUTE_ANNOUNCEMENT_LINE.format(name=team.TECH)},
+        ),
+        (1, {"type": "audio", "audio": "AAA=", "injected": True}),
+        (2, {"type": "stop_playback"}),
+        (3, {"type": "transcript", "speaker": "assistant", "text": team.ROUTE_UNAVAILABLE_LINE}),
+        (3, {"type": "audio", "audio": audio, "injected": True}),
+    ]
+    result, sent_at, _ = asyncio.run(timed_journey(monkeypatch, events, False))
+    assert result.errors == []
+    assert len(sent_at) == 2
+    assert max(3 + audio_seconds, 3 + team.TOOL_GRACE) <= sent_at[1] < team.V_TIMEOUT
+    assert result.turn_audio_bytes[0] >= team.PCM_RATE * 2 * audio_seconds
+    assert result.turn_replies[0][-1] == team.ROUTE_UNAVAILABLE_LINE
+    assert result.turn_replies[1] == ["Ответ на новый вопрос"]
+    assert result.handoffs == []
+    assert result.terminal_received
+
+
+def test_a_route_failure_question_cannot_borrow_an_earlier_replies_audio():
+    events = [
+        {"type": "transcript", "speaker": "assistant", "text": "Сейчас проверю", "at": 1},
+        {"type": "audio", "bytes": team.PCM_RATE * 2, "at": 1},
+        {"type": "transcript", "speaker": "assistant", "text": team.ROUTE_UNAVAILABLE_LINE, "at": 2},
+        {"type": "audio", "bytes": 0, "at": 2},
+    ]
+    assert not team.turn_settled(events, 20)
+    events.append({"type": "audio", "bytes": team.PCM_RATE * 2, "at": 3})
+    assert not team.turn_settled(events, 3 + team.TOOL_GRACE - 0.1)
+    assert team.turn_settled(events, max(4, 3 + team.TOOL_GRACE))
+
+
+@pytest.mark.parametrize("terminal", [False, True])
+@pytest.mark.parametrize("adopted", [False, True])
+def test_a_missing_specialist_answer_never_advances_and_fails_within_the_turn_budget(monkeypatch, terminal, adopted):
+    events = [
+        (1, {"type": "transcript", "speaker": "assistant", "text": "Секунду, уточню"}),
+        (1, {"type": "audio", "audio": "AAA="}),
+        (
+            2,
+            {"type": "handoff", "assistant": team.TECH}
+            if adopted
+            else {
+                "type": "transcript",
+                "speaker": "assistant",
+                "text": team.ROUTE_ANNOUNCEMENT_LINE.format(name=team.TECH),
+            },
+        ),
+    ]
+    if terminal:
+        events.append((4, {"type": "call_ended"}))
+    result, sent_at, elapsed = asyncio.run(timed_journey(monkeypatch, events, False))
+    assert len(sent_at) == 1
+    assert result.errors == ["reply or playback incomplete after caller turn 1"]
+    assert result.first_specialist_replies == ([""] if adopted else [])
+    assert elapsed <= (4 if terminal else team.V_TIMEOUT)
+    assert result.terminal_received
+
+
+def test_explicit_barge_keeps_its_early_advance_without_borrowing_the_next_questions_answer(monkeypatch):
+    events = [
+        (1, {"type": "handoff", "assistant": team.TECH}),
+        (1, {"type": "audio", "audio": "AAA="}),
+    ]
+    result, sent_at, _ = asyncio.run(timed_journey(monkeypatch, events, True))
+    assert len(sent_at) == 2
+    assert sent_at[1] < team.TOOL_GRACE
+    assert result.interrupted_turns == [0]
+    assert result.turn_replies[1] == ["Ответ на новый вопрос"]
+    assert result.first_specialist_replies == [""]
+
+
+@pytest.mark.parametrize("text", ["Первый ответ", team.ROUTE_UNAVAILABLE_LINE], ids=["answer", "route-failure"])
+def test_stop_playback_releases_the_estimate_but_still_requires_a_new_spoken_reply(text):
+    events = [
+        {"type": "transcript", "speaker": "assistant", "text": text, "at": 1},
+        {"type": "audio", "bytes": team.PCM_RATE * 2 * 60, "at": 1},
+    ]
+    assert not team.turn_settled(events, 20)
+    events.append({"type": "stop_playback", "at": 2})
+    assert not team.turn_settled(events, 20)
+    events.append({"type": "audio", "bytes": team.PCM_RATE * 2, "at": 2})
+    assert not team.turn_settled(events, 20)
+    events.extend(
+        [
+            {"type": "transcript", "speaker": "assistant", "text": "Новый ответ", "at": 3},
+            {"type": "audio", "bytes": team.PCM_RATE * 2, "at": 3},
+        ]
+    )
+    assert not team.turn_settled(events, 3 + team.TOOL_GRACE - 0.1)
+    assert team.turn_settled(events, max(4, 3 + team.TOOL_GRACE))

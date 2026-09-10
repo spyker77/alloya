@@ -10,7 +10,9 @@ DOCS = (
     ROOT / "backend/tests/MONEY_MATRIX.md",
     ROOT / "backend/BILLING.md",
     ROOT / "AGENTS.md",
+    *sorted((ROOT / "docs").glob("*.md")),
 )
+GUIDE_BYTE_LIMIT = 16_384
 CITED_FILE = r"(?:backend|frontend)/[\w/.\-]+\.(?:py|ts|svelte|md)"
 BARE_FILE = r"[\w.\-]+(?:/[\w.\-]+)*\.(?:py|ts|svelte|mjs)"
 FILE_MENTION = re.compile(rf"\b({CITED_FILE})\b")
@@ -75,6 +77,8 @@ def resolve_bare(reference: str) -> Path | None:
 
 def main() -> int:
     problems: list[str] = []
+    if (ROOT / "AGENTS.md").stat().st_size > GUIDE_BYTE_LIMIT:
+        problems.append("AGENTS.md: keep the working guide within 16 KiB; move detail to the linked references")
     symbols_by_file: dict[Path, set[str]] = {}
     for doc in DOCS:
         text = doc.read_text()
@@ -112,7 +116,7 @@ def main() -> int:
                 problems.append(f"{where}: {reference}:{symbol} — no such symbol in {path.relative_to(ROOT)}")
 
     if problems:
-        print(f"\n{len(problems)} citation(s) cannot be trusted for planning:")
+        print(f"\n{len(problems)} documentation issue(s) must be resolved before planning:")
         for row in problems:
             print(f"  {row}")
         return 1

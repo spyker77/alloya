@@ -7,18 +7,24 @@
 	import { getLocale } from '$lib/i18n/runtime';
 	import { callCounterparty, callOwnNumber } from '$lib/utils/conversation';
 	import { page } from '$app/state';
-	import { findMessageIndexByOffset, CALL_MOMENT_PARAM } from '$lib/utils/call-deeplink';
+	import { untrack } from 'svelte';
+	import type { Snapshot } from './$types';
+	import { findMessageIndexByOffset, CALL_MOMENT_PARAM, isPlainCallNavigation } from '$lib/utils/call-deeplink';
 	import { cancelCall, getAssistant, getCall, getCallRecording, hangupCall } from '$lib/api/generated';
 	import type {
 		AssistantResponse as Assistant,
-		CallResponse as Call,
-		MessageResponse as CallMessage,
+		CallResponse,
+		MessageResponse,
 		MoodPointResponse as MoodPoint
 	} from '$lib/api/generated';
 	import { toast } from 'svelte-sonner';
 	import { liveWebSocket } from '$lib/stores/websocket.svelte';
+	import { auth } from '$lib/stores/auth.svelte';
+	import { authRoute } from '$lib/utils/auth-navigation';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import WhisperComposer from '$lib/components/calls/whisper-composer.svelte';
+	import ActionOutcomeRow from '$lib/components/calls/action-outcome.svelte';
+	import AssistantConfigSnapshot from '$lib/components/calls/assistant-config-snapshot.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { CopyButton } from '$lib/components/ui/copy-button';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
@@ -57,6 +63,7 @@
 	import {
 		CallDirection,
 		CallStatus,
+		CALL_TERMINAL_STATUS,
 		LIVE_TIMER_INTERVAL_MS,
 		MessageKind,
 		Speaker,
@@ -80,6 +87,8 @@
 	} from '@lucide/svelte';
 	import { AudioListenStore } from '$lib/stores/audio-listen.svelte';
 
+	type CallMessage = Omit<MessageResponse, 'updated_at'> & { updated_at: string | null };
+	type Call = Omit<CallResponse, 'messages'> & { messages: CallMessage[] };
 	let call: Call | null = $state(null);
 	let assistant: Assistant | null = $state(null);
 	let isLoading = $state(true);
@@ -135,6 +144,37 @@
 	let audioIsLoaded = $state(false);
 	let audioActualDuration = $state(0);
 	let activeMessageIndex = $state(-1);
+	let restoredPlayback = $state<{ callId: string; position: number } | null>(null);
+	const callsListOrigin = $derived(page.state.callsListOrigin);
+	const hasListOrigin = $derived(
+		callsListOrigin !== undefined &&
+			callsListOrigin.callId === page.params.id &&
+			/^\/dashboard\/calls(?:[?#]|$)/.test(callsListOrigin.href)
+	);
+	const backHref = $derived(hasListOrigin ? callsListOrigin!.href : '/dashboard/calls');
+	function backToCalls(event: MouseEvent) {
+		if (!hasListOrigin || !isPlainCallNavigation(event)) return;
+		event.preventDefault();
+		history.back();
+	}
+	export const snapshot: Snapshot<{ callId: string; position: number }> = {
+		capture: () => ({
+			callId: call?.id ?? page.params.id ?? '',
+			position: restoredPlayback?.position ?? audioCurrentTime
+		}),
+		restore: (saved) => {
+			if (saved?.callId !== page.params.id || !Number.isFinite(saved.position) || saved.position < 0) return;
+			if (page.url.searchParams.has(CALL_MOMENT_PARAM)) return;
+			restoredPlayback = saved;
+		}
+	};
+	$effect(() => {
+		if (!audioIsLoaded || !audioPlayerRef || restoredPlayback?.callId !== call?.id) return;
+		const saved = restoredPlayback;
+		if (!saved) return;
+		restoredPlayback = null;
+		audioPlayerRef.seekTo(saved.position);
+	});
 
 	let liveTimerInterval: ReturnType<typeof setInterval> | null = null;
 	let liveStartEpoch: number | null = null;
@@ -157,12 +197,25 @@
 		liveStartEpoch = null;
 	}
 
+	function syncLiveState() {
+		const active = call?.status === CallStatus.PROCESSING;
+		if (active && !isLive) startLiveTimer();
+		if (!active) {
+			stopLiveTimer();
+			liveCost = null;
+			audioListen?.disconnect();
+		}
+		isLive = active;
+	}
+
 	let leftColumnEl: HTMLElement | null = $state(null);
 	let rightColumnEl: HTMLElement | null = $state(null);
 
 	function syncColumnHeights() {
 		if (!leftColumnEl || !rightColumnEl) return;
-		rightColumnEl.style.height = 'auto';
+		rightColumnEl.style.removeProperty('height');
+		const columns = getComputedStyle(leftColumnEl.parentElement!).gridTemplateColumns.split(' ');
+		if (columns.length < 2) return;
 		const leftHeight = leftColumnEl.getBoundingClientRect().height;
 		if (leftHeight > 0) {
 			rightColumnEl.style.height = `${leftHeight}px`;
@@ -191,7 +244,25 @@
 	} {
 		const unsubs: Array<() => void> = [];
 		let ready = false;
+		let disposed = false;
+		let endRefresh: Promise<Call> | null = null;
 		const pendingEvents: Array<{ type: string; event: unknown }> = [];
+
+		function acceptSnapshot(data: Call, acceptDetails: boolean) {
+			if (disposed || data.id !== callId || page.params.id !== callId) return;
+			const messages = [...(call?.messages ?? [])];
+			for (const message of data.messages) {
+				const placement = resolveTurnPlacement(messages, message, false, (row) => row);
+				if (placement.action === 'replace') messages[placement.index] = message;
+				else if (placement.action === 'append') messages.push(message);
+			}
+			const current =
+				call && (!acceptDetails || (CALL_TERMINAL_STATUS[call.status] && !CALL_TERMINAL_STATUS[data.status]))
+					? call
+					: data;
+			call = { ...current, messages: messages.sort((a, b) => a.sequence - b.sequence) };
+			syncLiveState();
+		}
 
 		let snapshotResolve: ((value: Call | null) => void) | null = null;
 		const snapshotPromise = new Promise<Call | null>((resolve) => {
@@ -207,13 +278,7 @@
 					snapshotResolve(data);
 					snapshotResolve = null;
 				} else if (data && ready) {
-					call = data;
-					if (data.status !== CallStatus.PROCESSING && data.status !== CallStatus.QUEUED) {
-						isLive = false;
-						stopLiveTimer();
-						liveCost = null;
-						audioListen?.disconnect();
-					}
+					acceptSnapshot(data, true);
 				}
 			})
 		);
@@ -222,6 +287,10 @@
 			speaker: string;
 			kind: string;
 			message: string;
+			sequence?: number | null;
+			created_at?: string | null;
+			updated_at?: string | null;
+			action_outcome?: CallMessage['action_outcome'];
 			audio_offset_ms?: number | null;
 			replaces_open_turn?: boolean;
 		}) {
@@ -230,21 +299,25 @@
 			const content = msg.message || '';
 			const placement = resolveTurnPlacement(
 				messages,
-				{ speaker: msg.speaker, content },
+				{ speaker: msg.speaker, content, sequence: msg.sequence, updated_at: msg.updated_at },
 				Boolean(msg.replaces_open_turn),
 				(row) => row
 			);
 			if (placement.action === 'drop') return;
 			const replaceAt = placement.action === 'replace' ? placement.index : -1;
 			const replaced = replaceAt >= 0 ? messages[replaceAt] : null;
-			const newMessage: CallMessage = {
-				speaker: msg.speaker as CallMessage['speaker'],
-				kind: (msg.kind ?? MessageKind.SPEECH) as CallMessage['kind'],
-				content,
-				sequence: replaced ? replaced.sequence : messages.length,
-				created_at: new Date().toISOString(),
-				audio_offset_ms: replaced ? replaced.audio_offset_ms : (msg.audio_offset_ms ?? null)
-			};
+			const newMessage: CallMessage = replaced
+				? { ...replaced, content, updated_at: msg.updated_at ?? null }
+				: {
+						speaker: msg.speaker as CallMessage['speaker'],
+						kind: (msg.kind ?? MessageKind.SPEECH) as CallMessage['kind'],
+						content,
+						sequence: msg.sequence ?? messages.reduce((max, row) => Math.max(max, row.sequence), -1) + 1,
+						created_at: msg.created_at ?? new Date().toISOString(),
+						updated_at: msg.updated_at ?? null,
+						audio_offset_ms: msg.audio_offset_ms ?? null,
+						action_outcome: msg.action_outcome ?? null
+					};
 			call = {
 				...call,
 				messages: replaced ? messages.map((row, i) => (i === replaceAt ? newMessage : row)) : [...messages, newMessage]
@@ -254,10 +327,9 @@
 		function handleEvent(type: string, evt: unknown) {
 			if (type === 'call_started') {
 				const e = evt as Extract<import('$lib/stores/websocket.svelte').WebSocketEvent, { type: 'call_started' }>;
-				if (e.call_id === callId && call) {
+				if (e.call_id === callId && call && !CALL_TERMINAL_STATUS[call.status]) {
 					call = { ...call, status: CallStatus.PROCESSING as CallStatusType };
-					isLive = true;
-					startLiveTimer();
+					syncLiveState();
 					if (!call.messages || call.messages.length === 0) {
 						for (const m of e.data.messages || []) {
 							appendTranscript(m);
@@ -291,11 +363,9 @@
 					audioListen?.disconnect();
 					toast.success(m.calls_details_callended(), { id: `call-ended:${callId}` });
 
-					getCall({ path: { call_id: callId }, throwOnError: true })
-						.then((fresh) => {
-							call = fresh;
-						})
-						.catch(() => {});
+					const refresh = getCall({ path: { call_id: callId }, throwOnError: true });
+					endRefresh = refresh;
+					refresh.then((fresh) => acceptSnapshot(fresh, endRefresh === refresh)).catch(() => {});
 				}
 			} else if (type === 'call_status_update') {
 				const e = evt as Extract<import('$lib/stores/websocket.svelte').WebSocketEvent, { type: 'call_status_update' }>;
@@ -344,6 +414,8 @@
 		);
 
 		const cleanup = () => {
+			disposed = true;
+			endRefresh = null;
 			unsubs.forEach((fn) => fn());
 			stopLiveTimer();
 			liveCost = null;
@@ -352,7 +424,8 @@
 		};
 
 		const markReady = (initialCall: Call) => {
-			call = initialCall;
+			snapshotResolve = null;
+			acceptSnapshot(initialCall, true);
 			ready = true;
 			for (const { type, event } of pendingEvents) {
 				handleEvent(type, event);
@@ -479,7 +552,7 @@
 		return call.messages.filter(isDisplayableMessage);
 	});
 
-	const messageRows = $derived(buildTranscriptRows(displayMessages));
+	const messageRows = $derived(buildTranscriptRows(displayMessages, configTimeline[0]?.name ?? null));
 
 	const callerToConvIndex = $derived.by((): number[] => {
 		const indices: number[] = [];
@@ -621,6 +694,19 @@
 	$effect(() => {
 		let live: ReturnType<typeof setupLiveUpdates> | undefined;
 		const callId = page.params.id ?? '';
+		let cancelled = false;
+		untrack(() => {
+			isLoading = true;
+			error = '';
+			call = null;
+			assistant = null;
+			audioCurrentTime = 0;
+			audioIsLoaded = false;
+			audioActualDuration = 0;
+			activeMessageIndex = -1;
+			momentCued = false;
+			if (restoredPlayback?.callId !== callId) restoredPlayback = null;
+		});
 		(async () => {
 			live = setupLiveUpdates(callId);
 
@@ -634,33 +720,27 @@
 					new Promise<null>((resolve) => setTimeout(() => resolve(null), SNAPSHOT_TIMEOUT_MS))
 				]);
 			}
+			if (cancelled) return;
 
 			if (!initialCall) {
 				try {
 					initialCall = await getCall({ path: { call_id: callId }, throwOnError: true });
 				} catch (err) {
+					if (cancelled) return;
 					error = getErrorMessage(err, m.errors_failedtoloadcall());
 					isLoading = false;
 					return;
 				}
 			}
+			if (cancelled) return;
 
 			isLoading = false;
 
 			live.markReady(initialCall);
-
-			if (call && (call.status === CallStatus.PROCESSING || call.status === CallStatus.QUEUED)) {
-				if (call.status === CallStatus.PROCESSING && !isLive) {
-					isLive = true;
-					startLiveTimer();
-				}
-			} else {
-				live.cleanup();
-				live = undefined;
-			}
 		})();
 
 		return () => {
+			cancelled = true;
 			live?.cleanup();
 		};
 	});
@@ -669,7 +749,12 @@
 <DashboardPageMeta title={m.calls_call_title()} />
 
 <div class="space-y-6">
-	<PageHeader backHref="/dashboard/calls" title={m.calls_calldetails()} description={m.calls_details_callinformation()}>
+	<PageHeader
+		{backHref}
+		onBackClick={backToCalls}
+		title={m.calls_calldetails()}
+		description={m.calls_details_callinformation()}
+	>
 		{#snippet actions()}
 			{#if call?.status === CallStatus.COMPLETED}
 				<Button variant="outline" onclick={handleDownloadRecording} disabled={downloadAction.isLoading}>
@@ -732,6 +817,9 @@
 
 	{#if error}
 		<Alert variant="error">{error}</Alert>
+		{#if !call && (auth.state.user?.memberships.length ?? 0) > 1}
+			<Button variant="outline" href={authRoute('/login', page.url, {})}>{m.calls_choose_workspace()}</Button>
+		{/if}
 	{/if}
 
 	{#if call?.error}
@@ -753,7 +841,7 @@
 	{/if}
 
 	{#if isLoading}
-		<div class="grid gap-6 @4xl:grid-cols-2">
+		<div class="grid grid-cols-1 gap-6 @4xl:grid-cols-2">
 			<Card>
 				<CardHeader class="pb-4">
 					<div class="flex items-start justify-between">
@@ -799,11 +887,11 @@
 			</Card>
 		</div>
 	{:else if call}
-		<div class="grid gap-6 @4xl:grid-cols-2">
-			<div bind:this={leftColumnEl} class="self-start">
+		<div class="grid grid-cols-1 gap-6 @4xl:grid-cols-2">
+			<div bind:this={leftColumnEl} class="min-w-0 self-start">
 				<Card>
 					<CardHeader class="pb-4">
-						<div class="flex items-start justify-between">
+						<div class="flex flex-wrap items-start justify-between gap-2">
 							<div class="flex items-center gap-3">
 								<div
 									class="flex h-10 w-10 items-center justify-center rounded-xl {call.direction ===
@@ -882,15 +970,15 @@
 								</div>
 								{#if isTeamCall}
 									<div class="space-y-1">
-										{#each configTimeline as segment, i (segment.assistant_id ?? segment.at ?? i)}
+										{#each configTimeline as segment, i (i)}
 											<button
 												type="button"
-												class="hover:bg-muted -mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-md p-2 text-left transition-colors"
+												class="hover:bg-muted focus-visible:ring-ring -mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-md p-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none pointer-coarse:min-h-11"
 												onclick={() => openConfig(segment.name, segment.config)}
 											>
 												<Avatar id={segment.assistant_id || String(i)} name={segment.name || '?'} size="md" />
 												<div class="min-w-0 flex-1">
-													<div class="truncate font-medium">{segment.name || '—'}</div>
+													<div class="font-medium wrap-anywhere">{segment.name || '—'}</div>
 													<div class="text-muted-foreground text-xs">
 														{i === 0 ? m.calls_details_entry() : m.calls_details_handoff()}
 														{#if segment.at}
@@ -898,10 +986,8 @@
 														{/if}
 													</div>
 													{#if segment.reason}
-														<div class="text-muted-foreground/80 mt-0.5 text-xs italic">
-															{segment.reason}{#if segment.confidence !== null && segment.confidence !== undefined}
-																&nbsp;· {Math.round(segment.confidence * 100)}%
-															{/if}
+														<div class="text-muted-foreground/80 mt-0.5 text-xs wrap-anywhere italic">
+															{segment.reason}
 														</div>
 													{/if}
 												</div>
@@ -913,7 +999,7 @@
 									{@const entryConfig = call.assistant_config}
 									<button
 										type="button"
-										class="hover:bg-muted -mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-md p-2 text-left transition-colors"
+										class="hover:bg-muted focus-visible:ring-ring -mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-md p-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none pointer-coarse:min-h-11"
 										onclick={() => openConfig(entryConfig.name, entryConfig)}
 									>
 										{#if assistant}
@@ -922,7 +1008,7 @@
 											<Avatar id={call.assistant_id} name={call.assistant_config.name} size="md" />
 										{/if}
 										<div class="min-w-0 flex-1">
-											<div class="font-medium">{call.assistant_config.name}</div>
+											<div class="font-medium wrap-anywhere">{call.assistant_config.name}</div>
 											<div class="text-muted-foreground text-xs">
 												{m.calls_details_atcalltime()}
 											</div>
@@ -1054,7 +1140,10 @@
 				</Card>
 			</div>
 
-			<div bind:this={rightColumnEl} class="flex flex-col overflow-hidden">
+			<div
+				bind:this={rightColumnEl}
+				class="order-first flex h-[70dvh] min-h-80 min-w-0 flex-col overflow-hidden @4xl:order-last @4xl:h-auto"
+			>
 				<Card class="flex h-full flex-col overflow-hidden">
 					<CardHeader>
 						<div class="flex flex-wrap items-center justify-between gap-2">
@@ -1087,11 +1176,13 @@
 									{#each messageRows as row (row.key)}
 										{#if row.kind === MessageKind.WHISPER}
 											<div
-												class="border-muted/50 text-muted-foreground flex items-center justify-center gap-1.5 border-b border-dashed py-1.5 text-xs"
+												class="border-muted/50 text-muted-foreground flex min-w-0 flex-wrap items-center justify-center gap-1.5 border-b border-dashed py-1.5 text-xs wrap-anywhere"
 											>
 												<span class="font-semibold tracking-wide uppercase">{m.whisper_label()}</span>
 												<span>{row.whisperText}</span>
 											</div>
+										{:else if row.kind === MessageKind.ACTION}
+											<ActionOutcomeRow outcome={row.outcome} />
 										{:else if row.kind === MessageKind.HANDOVER}
 											{@const handoverAt =
 												isAudioSyncEnabled && typeof transcriptEndsAtSeconds === 'number'
@@ -1110,6 +1201,9 @@
 													: undefined}
 											/>
 										{:else}
+											{#if row.isFirstInGroup && row.assistantName}
+												<p class="text-muted-foreground mt-3 pl-2 text-xs wrap-anywhere">{row.assistantName}</p>
+											{/if}
 											<div data-message-index={row.convIndex}>
 												<ChatBubble
 													content={row.content}
@@ -1126,10 +1220,6 @@
 									{/each}
 								</div>
 							</MessageList>
-
-							{#if isLive}
-								<WhisperComposer callId={call?.id ?? null} />
-							{/if}
 						{:else}
 							<SectionEmpty
 								icon={MessageSquare}
@@ -1140,6 +1230,9 @@
 										? m.calls_details_callinprogressdescription()
 										: m.calls_details_nomessagesdescription()}
 							/>
+						{/if}
+						{#if isLive}
+							<WhisperComposer callId={call?.id ?? null} />
 						{/if}
 					</CardContent>
 				</Card>
@@ -1156,11 +1249,7 @@
 		class="max-w-2xl"
 	>
 		<div class="max-h-[60vh] overflow-auto">
-			<pre class="bg-muted text-foreground overflow-x-auto rounded-lg p-4 text-sm">{JSON.stringify(
-					selectedConfig,
-					null,
-					2
-				)}</pre>
+			<AssistantConfigSnapshot config={selectedConfig} />
 		</div>
 	</Dialog>
 {/if}
