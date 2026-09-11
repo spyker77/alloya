@@ -4,13 +4,14 @@ from unittest.mock import AsyncMock
 
 import orjson
 import websockets
-from tests.handlers._factories import DrivenClock, make_call_handler, make_web_handler
+from tests.handlers._factories import DrivenClock, make_assistant_config, make_call_handler, make_web_handler
 
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
 from src.handlers.call_helpers.state import CallState
 from src.handlers.web_call import WebCallHandler, WebCallState
+from src.schemas.call import AssistantConfig
 
 
 class _Tape:
@@ -44,15 +45,11 @@ _PCM24 = base64.b64encode(b"\x00\x01" * 240).decode()  # 480 B PCM16 @ 24kHz —
 _EMPTY_RESPONSE = {"type": "response.done", "response": {"output": []}}
 
 
-def _replay_config() -> SimpleNamespace:
-    return SimpleNamespace(
-        teammates=[],
-        workspace_id=None,
+def _replay_config() -> AssistantConfig:
+    return make_assistant_config(
         name="Replay",
-        description=None,
-        specialty=None,
-        voice="marina",
         system_prompt="Помогай по доступным фактам",
+        raw_system_prompt="Помогай по доступным фактам",
     )
 
 
@@ -69,7 +66,6 @@ def _web_handler(realtime) -> WebCallHandler:
         _cp_provider_vad_forced=True,
     )
     h.state.waiting_for_initial_greeting = False  # skip the VAD-enable task
-    h.tool_names = frozenset({"end_call"})
     h.realtime = realtime  # explicit per test: the adapter IS the thing under test (meters_audio_seconds/speaks_pcm)
     h._control_task = None
     h._last_control_caller_msg = None

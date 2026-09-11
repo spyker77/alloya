@@ -83,6 +83,7 @@ ORDER_TURNS = [
 ]
 NAMED_SCRIPTS = {
     "1": [DEFAULT_CALLER_SCRIPT],
+    "wordless": [DEFAULT_CALLER_SCRIPT, "", "", "", ""],
     "waiting": [DEFAULT_CALLER_SCRIPT, WAITING_FOLLOWUP],
     "orders": ORDER_TURNS,
     "echo": [ORDER_TURNS[0], IDLE_REENGAGE_LINE],

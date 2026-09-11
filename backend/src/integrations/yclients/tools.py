@@ -90,7 +90,7 @@ BOOK_APPOINTMENT = ToolDefinition(
             },
             "phone": {
                 "type": "string",
-                "description": "Телефон клиента в формате E.164 (например, +79991234567).",
+                "description": "Телефон клиента в формате E.164 (например, +70001234567).",
             },
             "email": {
                 "type": "string",
@@ -117,7 +117,7 @@ FIND_MY_APPOINTMENT = ToolDefinition(
         "properties": {
             "phone": {
                 "type": "string",
-                "description": "Телефон клиента в формате E.164 (например, +79991234567).",
+                "description": "Телефон клиента в формате E.164 (например, +70001234567).",
             },
         },
         "required": ["phone"],

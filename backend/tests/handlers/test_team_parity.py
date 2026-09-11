@@ -53,6 +53,35 @@ _CONFIG_BY_ID = {B_ID: SPECIALIST, C_ID: FOREIGN, D_ID: SALES}
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize(
+    "transcript,filtered_by",
+    [
+        ("", "empty"),
+        ("  ", "empty"),
+        ("э", "junk"),
+        ("...", "junk"),
+        ("Здравствуйте, чем могу помочь?", "self_echo"),
+        ("Какой у вас адрес?", "duplicate"),
+    ],
+    ids=["empty", "blank", "filler", "punctuation", "self-echo", "duplicate"],
+)
+async def test_a_transcript_the_filters_drop_never_leaves_a_team_reply_held(make_leg, transcript, filtered_by):
+    leg = make_leg()
+    h = leg.h
+    if filtered_by == "self_echo":
+        h._cp_self_speech = transcript
+    if filtered_by == "duplicate":
+        h.state.messages.append(MessageBuilder.caller_message(transcript))
+    h.turn.routing_pending = True
+    h._cp_control_turn = -1
+
+    await h._cp_ingest_caller_transcript(transcript)
+
+    assert h.turn.routing_pending is False
+    assert not any(m.speaker is SpeakerEnum.CALLER and m.content == transcript for m in h.state.messages[1:])
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_routing_releases_a_healthy_answer_before_drained_accounting(make_leg, monkeypatch):
     clock = DrivenClock()
     clock.advance(1)
@@ -740,6 +769,7 @@ async def test_parity_route_terminal_reply_never_authorizes_new_tool_or_kb_work(
     db_session,
     monkeypatch,
 ):
+    monkeypatch.setattr(control_plane_module.CostService, "record_chat_completion", AsyncMock())
     leg = await _routing_spoken_leg(make_leg, create_call, monkeypatch)
     h = leg.h
     price = "Стрижка — 2300 рублей."

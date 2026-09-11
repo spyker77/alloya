@@ -111,6 +111,7 @@ markers = [
     "webstall: e2e subset driving the REAL /web-call socket against a stalled provider — the web leg had no real-stack coverage; run via `make e2e-webstall`",
     "kbrace: e2e subset where the fake provider narrates a file_search instead of answering and the web caller must hear the knowledge-base answer from the control plane within the dead-air budget; run via `make e2e-kbrace`",
     "webbarge: e2e subset where the web caller talks over an INJECTED clip on the manual engine, to prove our own speech is barge-able — the only suite that exercises the engine's self-speaking state end to end; run via `make e2e-webbarge`",
+    "webturns: e2e subset driving a real conversation over the /web-call socket with decoded caller audio: a wordless commit landing while our answer plays must earn no second answer. One caller utterance, one answer — the invariant e2e-monologue proves on the carrier leg, and nothing proved on web until a live call answered twice. Proven red on the defect; run via `make e2e-webturns`",
     "acksilent: e2e subset where the provider ACKS the turn then dies, to prove an ack buys it no immunity — the ladder still recovers; run via `make e2e-acksilent`",
     "playback: e2e subset where the provider answers with a LONG clip, to prove the silence ladder measures what the caller HEARD rather than what we sent; run via `make e2e-playback`",
     "liveevents: e2e subset watching the DASHBOARD live socket during a real inbound call, to prove Мониторинг is fed the frames its store reads; run via `make e2e-live`",

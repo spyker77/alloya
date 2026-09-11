@@ -36,7 +36,13 @@ from src.services.subscription_state import (
     schedule_wire_invoice_retry,
     transition,
 )
-from src.services.usage_cycle import bundle_seconds_used, consume_bundle_seconds, debit_minor, roll_usage_cycle
+from src.services.usage_cycle import (
+    bundle_seconds_used,
+    consume_bundle_seconds,
+    cycle_allowance_seconds,
+    debit_minor,
+    roll_usage_cycle,
+)
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -136,7 +142,7 @@ async def _resolve_entitlement_uncapped(subscription: Subscription | None, at: d
                 balance,
                 blocked_i18n_key="billing_blocked_trial_unavailable",
             )
-        remaining = max(0, plan.included_minutes * 60 - bundle_seconds_used(subscription, at))
+        remaining = max(0, cycle_allowance_seconds(subscription, plan, at) - bundle_seconds_used(subscription, at))
         if remaining <= 0:
             return Entitlement(
                 False,
@@ -151,7 +157,7 @@ async def _resolve_entitlement_uncapped(subscription: Subscription | None, at: d
         subscription,
         at,
     ):
-        remaining = max(0, plan.included_minutes * 60 - bundle_seconds_used(subscription, at))
+        remaining = max(0, cycle_allowance_seconds(subscription, plan, at) - bundle_seconds_used(subscription, at))
         if remaining > 0 or balance > 0:
             return Entitlement(True, "", remaining, balance, blocked_i18n_key=None)
         return Entitlement(

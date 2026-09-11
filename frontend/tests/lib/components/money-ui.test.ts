@@ -335,6 +335,7 @@ describe('billing overview readiness', () => {
 	const overview: BillingOverviewResponse = {
 		subscription,
 		included_seconds_remaining: 174540,
+		included_seconds_total: 600000,
 		recent_payments: [],
 		card_provider: 'cloudpayments',
 		wire_invoice_term_days: 14,
@@ -742,6 +743,7 @@ describe('admission banners', () => {
 	const overview: BillingOverviewResponse = {
 		subscription,
 		included_seconds_remaining: 174540,
+		included_seconds_total: 600000,
 		recent_payments: [],
 		card_provider: 'cloudpayments',
 		wire_invoice_term_days: 14,

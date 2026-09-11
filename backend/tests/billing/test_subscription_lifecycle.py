@@ -23,6 +23,7 @@ from ._spec import (
     rental_clock_write_sites,
     report,
     status_write_sites,
+    unsettled_live_plan_writes,
 )
 
 
@@ -103,6 +104,10 @@ def test_the_live_plan_only_ever_moves_where_a_period_is_settled():
     outside = [site for site in live_plan_write_sites() if site.module not in LIVE_PLAN_SETTLEMENTS]
 
     assert report(outside) == ""
+
+
+def test_every_live_plan_write_decides_the_prepaid_blend():
+    assert report(unsettled_live_plan_writes()) == ""
 
 
 def test_only_the_chokepoint_moves_the_rental_clock():

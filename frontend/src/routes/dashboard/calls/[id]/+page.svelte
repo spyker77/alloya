@@ -552,7 +552,7 @@
 		return call.messages.filter(isDisplayableMessage);
 	});
 
-	const messageRows = $derived(buildTranscriptRows(displayMessages, configTimeline[0]?.name ?? null));
+	const messageRows = $derived(buildTranscriptRows(displayMessages));
 
 	const callerToConvIndex = $derived.by((): number[] => {
 		const indices: number[] = [];
@@ -1086,15 +1086,6 @@
 							{/if}
 						</div>
 
-						{#if call.call_sid}
-							<div class="border-t pt-3">
-								<div class="flex items-center justify-between text-sm">
-									<span class="text-muted-foreground">{m.calls_details_callsid()}</span>
-									<code class="bg-muted rounded-sm px-2 py-1 font-mono text-xs">{call.call_sid}</code>
-								</div>
-							</div>
-						{/if}
-
 						{#if call.summary}
 							<SummarySection summary={call.summary} class="border-t pt-4" />
 						{/if}
@@ -1201,9 +1192,6 @@
 													: undefined}
 											/>
 										{:else}
-											{#if row.isFirstInGroup && row.assistantName}
-												<p class="text-muted-foreground mt-3 pl-2 text-xs wrap-anywhere">{row.assistantName}</p>
-											{/if}
 											<div data-message-index={row.convIndex}>
 												<ChatBubble
 													content={row.content}

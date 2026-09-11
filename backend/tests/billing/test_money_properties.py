@@ -4,9 +4,11 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from src.models.billing import BillingPlan, Subscription
+from src.models.usage_cycle import SubscriptionUsageCycle
 from src.services.billing import _calculate_plan_cost
 from src.services.payment_plan_change import elapsed_share_of_bundle_delta
 from src.services.subscription_period import renewal_window_opens_at
+from src.services.usage_cycle import rebase_cycle_bundle
 from src.utils.billing_dates import prorate_amount
 
 PERIOD_START = datetime(2027, 3, 1, tzinfo=UTC)
@@ -64,15 +66,20 @@ def _plan(minutes: int) -> BillingPlan:
 
 
 @given(used=SECONDS, old=MINUTES, new=MINUTES, offset=st.integers(min_value=0, max_value=CYCLE_SECONDS - 1))
-def test_a_plan_change_never_rebases_usage_below_zero(used, old, new, offset):
+def test_a_plan_change_never_stores_usage_below_zero(used, old, new, offset):
+    subscription = _sub(used)
+    cycle = SubscriptionUsageCycle(starts_at=PERIOD_START, bundle_seconds_used=used, bundle_adjustment_seconds=0)
     rebased = elapsed_share_of_bundle_delta(
-        _sub(used),
+        subscription,
         _plan(old),
         _plan(new),
         PERIOD_START + timedelta(seconds=offset),
     )
 
-    assert rebased >= 0
+    rebase_cycle_bundle(subscription, cycle, rebased)
+
+    assert subscription.cycle_bundle_seconds_used >= 0
+    assert subscription.cycle_bundle_seconds_used - cycle.bundle_adjustment_seconds == used
 
 
 @given(used=SECONDS, old=MINUTES, new=MINUTES)

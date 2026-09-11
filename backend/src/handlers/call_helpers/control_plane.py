@@ -19,6 +19,7 @@ from src.ai.agents.callback_extract_agent import CallbackDeps, ExtractedCallback
 from src.ai.agents.control_agent import ControlAction, SideActionEnum
 from src.ai.agents.tool_intent_agent import ToolIntentDeps, tool_intent_agent, tool_intent_prompt
 from src.ai.control import CONTROL_TIMEOUT, ControlOutcome, decide_action
+from src.ai.grounding import digits_the_caller_said
 from src.ai.models import (
     DEFAULT_AGENT_MODEL,
     REALTIME_TO_CHAT_MODEL,
@@ -283,6 +284,7 @@ class ControlPlaneMixin(ABC):
     _cp_greeting_vad_armed: bool = False
     _cp_caller_turns: int = 0
     _cp_answered_turn: int = -1
+    _cp_control_turn: int = -1
     _cp_off_band_turn: int = -1
     _cp_kb_prefetch_turn: int = -1
     _cp_kb_speculation_turn: int = -1
@@ -619,22 +621,41 @@ class ControlPlaneMixin(ABC):
         logger.info(f"{self._cp_label} - rejoining the cap-cut fragment {fragment!r} with {transcript!r}")
         return joined
 
+    async def _cp_settle_routing_hold(self) -> None:
+        if not self.turn.routing_pending or self._cp_control_turn == self._cp_caller_turns:
+            return
+        logger.info(f"{self._cp_label} - no routing question in this turn — releasing the held reply")
+        self.turn.routing_pending = False
+        await self._cp_release_patience_now()
+
+    async def _cp_drop_caller_turn(self) -> None:
+        await self._cp_void_provisional_turn()
+        await self._cp_settle_routing_hold()
+
+    async def _cp_drop_wordless_caller_turn(self) -> None:
+        if not self.caller_turn.provisional_pending:
+            speaking_for_this_turn = self.turn.response_in_flight and self._cp_response_turn == self._cp_caller_turns
+            self._cp_compensate(CompensationEnum.WORDLESS_TURN_RETRACTED, f"turn={self._cp_caller_turns}")
+            self.turn.condemn_reply(speaking_for_this_turn)
+            self._cp_mark_turn_answered(self._cp_caller_turns)
+        await self._cp_drop_caller_turn()
+
     async def _cp_ingest_caller_transcript(self, transcript: str) -> None:
         if not transcript:
-            await self._cp_void_provisional_turn()
+            await self._cp_drop_wordless_caller_turn()
             return
         if self._cp_is_self_echo(transcript):
-            await self._cp_void_provisional_turn()
+            await self._cp_drop_caller_turn()
             return
         messages = self.state.messages
         heard_so_far = transcript
         transcript = caller_transcript_delta(self._cp_transcript_consumed, transcript)
         if not is_meaningful_transcript(transcript):
             logger.info(f"{self._cp_label} - skipped junk transcript {transcript!r}")
-            await self._cp_void_provisional_turn()
+            await self._cp_drop_wordless_caller_turn()
             return
         if messages and duplicates_last_caller(messages[-1], transcript):
-            await self._cp_void_provisional_turn()
+            await self._cp_drop_caller_turn()
             return
         spoke_over_injected_line = self._idle_nudge_in_flight
         transcript = self._cp_rejoin_a_cut_fragment(messages, transcript)
@@ -1323,8 +1344,9 @@ class ControlPlaneMixin(ABC):
             if self._cp_call_over:
                 await ws.close()
                 return
-            pending = self._cp_last_caller_text() if self._cp_answered_turn != self._cp_caller_turns else None
-            if pending:
+            owes_a_turn = self._cp_answered_turn != self._cp_caller_turns
+            pending = self._cp_last_caller_text() if owes_a_turn else None
+            if owes_a_turn:
                 self._cp_owe_the_caller()
                 prefetched = self._cp_prefetched_tool_result()
                 if self._cp_route_repaired_turn == self._cp_caller_turns:
@@ -2407,7 +2429,7 @@ class ControlPlaneMixin(ABC):
             case CallbackDestinationEnum.CURRENT_LINE:
                 target_number = None
             case CallbackDestinationEnum.ALTERNATE:
-                target_number = extracted_callback_number(extracted.phone)
+                target_number = self._cp_dictated_callback_number(extracted.phone)
             case CallbackDestinationEnum.UNCHANGED:
                 target_number = self._cp_confirmed_callback_number
             case _:
@@ -2437,6 +2459,16 @@ class ControlPlaneMixin(ABC):
             callback_scheduled_line(local_dt, datetime.now(local_dt.tzinfo), target_number is not None, rescheduling),
             CALLBACK_DONE_WHISPER.format(when=when),
         )
+
+    def _cp_dictated_callback_number(self, spoken: str | None) -> str | None:
+        number = extracted_callback_number(spoken)
+        if number is None:
+            return None
+        said = [m.content for m in self.state.messages if m.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)]
+        if digits_the_caller_said(number, said):
+            return number
+        logger.warning(f"{self._cp_label} - callback number {number} was never spoken aloud in this call — refusing it")
+        return None
 
     async def _cp_callback_notice(self, line: str, whisper: str) -> bool:
         spoken = await self._cp_play_reengagement(line)
@@ -2577,6 +2609,7 @@ class ControlPlaneMixin(ABC):
         if self._control_task is not None and not self._control_task.done():
             self._control_task.cancel()
         self._control_task = asyncio.create_task(self._run_control(messages, announced_handoff=False))
+        self._cp_control_turn = self._cp_caller_turns
         if self.assistant_config.teammates:
             self.turn.routing_pending = True
             self._cp_spawn_control_tail(False, False, None, None, "")

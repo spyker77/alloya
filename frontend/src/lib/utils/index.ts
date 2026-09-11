@@ -57,6 +57,7 @@ export {
 
 export { escapeCsvCell, buildCsv, downloadCsv } from './csv';
 export { isMac, activateOnKey, copyText, downloadBlob, downloadJson } from './browser';
+export { isTypingTarget, isCommandPaletteShortcut, isSidebarShortcut } from './shortcuts';
 export { applySortDirection, compareNullableNumbers, toggleSort, type SortDirection } from './sort';
 export { blockedDestinationReason, ALLOWED_CALL_PREFIXES } from './destination';
 export { parseContactsCsv, type CampaignCsvContact, type ParseContactsCsvResult } from './contacts-csv';

@@ -12,7 +12,7 @@
 	import { storage } from '$lib/utils/storage';
 	import { authRedirect } from '$lib/utils/auth-navigation';
 	import { transitionNavigation } from '$lib/utils/view-transition';
-	import { cn, isMac } from '$lib/utils';
+	import { cn, isMac, isSidebarShortcut } from '$lib/utils';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
@@ -66,6 +66,7 @@
 
 	let isSidebarCollapsed = $state(storage.get('sidebar-collapsed') === 'true');
 	const modifierKey = $derived(isMac() ? '⌘' : 'Ctrl');
+	const sidebarShortcutAria = $derived(isMac() ? 'Meta+B' : 'Control+B');
 	type NavItem = NavEntry;
 
 	const navGroups = NAV_GROUPS;
@@ -98,6 +99,12 @@
 	function toggleSidebar() {
 		isSidebarCollapsed = !isSidebarCollapsed;
 		storage.set('sidebar-collapsed', isSidebarCollapsed);
+	}
+
+	function handleWindowKeydown(event: KeyboardEvent) {
+		if (!isSidebarShortcut(event)) return;
+		event.preventDefault();
+		toggleSidebar();
 	}
 
 	$effect(() => {
@@ -178,6 +185,8 @@
 	});
 </script>
 
+<svelte:window onkeydown={handleWindowKeydown} />
+
 {#snippet navGroup(items: NavItem[], activeIndex: number)}
 	<div class="relative grid gap-1" style:grid-template-rows="repeat({items.length}, 1fr)">
 		{#if activeIndex >= 0}
@@ -249,7 +258,9 @@
 						type="button"
 						onclick={toggleSidebar}
 						class="text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
-						title={isSidebarCollapsed ? m.nav_expandsidebar() : m.nav_collapsesidebar()}
+						aria-label={isSidebarCollapsed ? m.nav_expandsidebar() : m.nav_collapsesidebar()}
+						aria-keyshortcuts={sidebarShortcutAria}
+						title={`${isSidebarCollapsed ? m.nav_expandsidebar() : m.nav_collapsesidebar()} · ${modifierKey}B`}
 					>
 						{#if isSidebarCollapsed}
 							<svg

@@ -1312,9 +1312,7 @@ async def seed_campaigns(session, workspace_id: str, assistants: list[Assistant]
     ]
 
     for idx, (name, desc, status, schedule_type, started_off, completed_off, list_size) in enumerate(campaigns_spec):
-        call_list = [
-            {"phone": f"+79{random.randint(100_000_000, 999_999_999)}", "name": None} for _ in range(list_size)
-        ]
+        call_list = [{"phone": f"+7000{random.randint(1_000_000, 9_999_999)}", "name": None} for _ in range(list_size)]
         scheduled_at = now + timedelta(days=2) if status == CampaignStatusEnum.SCHEDULED else None
         campaign = Campaign(
             name=name,

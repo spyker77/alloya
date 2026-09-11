@@ -50,7 +50,7 @@ from src.services.subscription_period import effective_plan, period_is_prepaid
 from src.services.subscription_renewal import WIRE_RENEWAL_GRACE_DAYS
 from src.services.subscription_state import termination_at
 from src.services.trial import get_trial_summary
-from src.services.usage_cycle import cycle_end_for
+from src.services.usage_cycle import cycle_allowance_seconds, cycle_end_for
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -78,9 +78,11 @@ async def get_billing_overview(ws: WorkspaceOwner, payment_service: PaymentSvc) 
 
     cycle_billed = 0
     cycle_seconds = 0
+    cycle_allowance = 0
     if subscription:
         cycle_billed = await get_cycle_billed_minor(subscription)
         cycle_seconds = await get_cycle_usage_seconds(subscription)
+        cycle_allowance = cycle_allowance_seconds(subscription, effective_plan(subscription, utcnow()), utcnow())
 
     entitlement = await resolve_entitlement(subscription)
     paid_through = subscription is not None and has_paid_coverage(subscription, utcnow())
@@ -109,6 +111,7 @@ async def get_billing_overview(ws: WorkspaceOwner, payment_service: PaymentSvc) 
         cycle_billed_minor=cycle_billed,
         cycle_seconds_used=cycle_seconds,
         included_seconds_remaining=entitlement.included_seconds_remaining,
+        included_seconds_total=cycle_allowance,
         monthly_burn_minor=(await compute_balance_runway(payment_service.db, ws.workspace_id)).monthly_burn_minor,
         calls_admitted=entitlement.admits,
         calls_blocked_i18n_key=entitlement.blocked_i18n_key,

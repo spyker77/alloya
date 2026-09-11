@@ -14,7 +14,8 @@
 	import { Search, Users, Phone, LogOut, ArrowRight } from '@lucide/svelte';
 	import { ThemeIcon } from '$lib/components/ui/theme';
 
-	import { resolveLabel, isToggleShortcut, type CommandItem } from './helpers';
+	import { resolveLabel, type CommandItem } from './helpers';
+	import { isCommandPaletteShortcut } from '$lib/utils/shortcuts';
 	import { ALL_NAV_ENTRIES, CREATE_ACTIONS } from '$lib/data/dashboard-nav';
 
 	let open = $state(false);
@@ -99,7 +100,7 @@
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
-		if (isToggleShortcut(e)) {
+		if (isCommandPaletteShortcut(e)) {
 			e.preventDefault();
 			open = !open;
 		}

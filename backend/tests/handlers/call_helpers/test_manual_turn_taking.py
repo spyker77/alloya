@@ -49,6 +49,7 @@ from src.handlers.call_helpers.realtime_provider import (
 )
 from src.handlers.call_helpers.response_output import FRAGMENT_CONTINUATION_INSTRUCTIONS
 from src.handlers.call_helpers.telephony.events import TelephonyMediaReceived
+from src.handlers.call_helpers.turn_engine import TruncateResponse
 from src.models.do_not_call import DoNotCallNumber
 from src.services.do_not_call import OPT_OUT_REASON_CALLER_REQUEST, record_opt_out
 
@@ -851,6 +852,59 @@ async def _turn_through_the_vad(handler) -> None:
     await settle(handler)
 
 
+async def _feed_a_turn(handler) -> None:
+    await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
+    payload = base64.b64encode(lin2ulaw(_pcm8k(20))).decode()
+    for _ in range(3):
+        handler.clock.advance(0.16)
+        if hasattr(handler, "_handle_media_event"):
+            await handler._handle_media_event(
+                TelephonyMediaReceived(audio_payload=payload, timestamp=1, track="inbound")
+            )
+        else:
+            await handler._cp_caller_turns_frame(_web_speech_pcm24(20), 24000)
+    await handler._cp_caller_vad_event(VadEvent.SILENCE_STARTED)
+    handler.clock.advance(0.1)
+    await handler._cp_caller_vad_event(VadEvent.SPEECH_ENDED)
+    await settle(handler)
+
+
+@pytest.mark.parametrize("transcript_first", [False, True], ids=["response-first", "transcript-first"])
+async def test_on_the_web_leg_a_turn_that_carried_no_words_is_never_answered(monkeypatch, transcript_first):
+    handler = manual_handler(monkeypatch, complete=True, make=lambda: make_web_handler(clock=DrivenClock()))
+    handler.state.waiting_for_initial_greeting = False
+    handler._cp_reply_text = "Стоимость — 9 900 рублей в месяц."
+    await handler._cp_own_playout(True)
+    await _feed_a_turn(handler)
+
+    if transcript_first:
+        await handler._cp_ingest_caller_transcript("")
+        handler.turn.mark_provider_event("response.created")
+        handler._cp_note_response_started("resp_wordless")
+    else:
+        handler.turn.mark_provider_event("response.created")
+        handler._cp_note_response_started("resp_wordless")
+        await handler._cp_ingest_caller_transcript("")
+
+    assert handler.turn.gate_audio("item_spurious", "AAAA") == [TruncateResponse("item_spurious", 0)]
+    assert handler._cp_answered_turn == handler._cp_caller_turns
+    assert handler._cp_compensations[CompensationEnum.WORDLESS_TURN_RETRACTED.value] == 1
+    assert _caller_rows(handler) == []
+
+
+async def test_a_turn_that_carried_real_words_is_still_answered(monkeypatch):
+    handler = manual_handler(monkeypatch, complete=True, make=lambda: make_web_handler(clock=DrivenClock()))
+    handler.state.waiting_for_initial_greeting = False
+    await handler._cp_own_playout(True)
+    await _feed_a_turn(handler)
+    handler.turn.mark_provider_event("response.created")
+
+    await handler._cp_ingest_caller_transcript("а сколько это стоит")
+
+    assert handler.turn.gate_audio("item_real", "AAAA") is None
+    assert _caller_rows(handler) == ["а сколько это стоит"]
+
+
 async def _one_frame(handler) -> None:
     payload = base64.b64encode(lin2ulaw(_pcm8k(20))).decode()
     await handler._handle_media_event(TelephonyMediaReceived(audio_payload=payload, timestamp=1, track="inbound"))
@@ -955,6 +1009,7 @@ async def test_a_turn_cut_by_the_cap_is_answered_with_an_invitation_to_finish_no
     requests = [m for m in _provider_messages(handler) if m["type"] == "response.create"]
     assert len(requests) == 1
     assert FRAGMENT_CONTINUATION_INSTRUCTIONS in requests[0]["response"]["instructions"]
+    assert requests[0]["response"]["tool_choice"] == "none"
     assert handler._cp_compensations[CompensationEnum.FRAGMENT_CONTINUATION.value] == 1
 
 

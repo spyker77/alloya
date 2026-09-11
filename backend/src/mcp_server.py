@@ -247,7 +247,7 @@ async def make_call(
         str,
         Field(
             description=(
-                "Number to dial, E.164 (e.g. +79991234567). RU (+7) and BY (+375) only; premium ranges blocked."
+                "Number to dial, E.164 (e.g. +70001234567). RU (+7) and BY (+375) only; premium ranges blocked."
             )
         ),
     ],

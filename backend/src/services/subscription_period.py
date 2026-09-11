@@ -20,10 +20,9 @@ def effective_plan(subscription: Subscription, at: datetime) -> BillingPlan:
     return subscription.plan
 
 
-def preserve_prepaid_terms(subscription: Subscription, plan: BillingPlan, starts_at: datetime) -> None:
-    now = utcnow()
-    current = effective_plan(subscription, now)
-    subscription.previous_plan = current if starts_at > now and current.id != plan.id else None
+def preserve_prepaid_terms(subscription: Subscription, plan: BillingPlan) -> None:
+    current = effective_plan(subscription, utcnow())
+    subscription.previous_plan = current if current.id != plan.id else None
 
 
 def clear_prepaid_terms(subscription: Subscription) -> None:
@@ -34,8 +33,6 @@ def clear_prepaid_terms(subscription: Subscription) -> None:
 def retime_period(subscription: Subscription, starts_at: datetime) -> tuple[datetime, datetime]:
     period_end = next_billing_date(subscription.billing_anchor_day, starts_at)
     now = utcnow()
-    if starts_at <= now:
-        clear_prepaid_terms(subscription)
     while period_end <= now:
         period_end = next_billing_date(subscription.billing_anchor_day, period_end)
 

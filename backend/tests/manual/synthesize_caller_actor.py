@@ -59,7 +59,7 @@ CORPUS = (
         "fast-dictation",
         "Laomedeia",
         "Businesswoman in a hurry, very fast, no pauses, a phone number rattled in groups, then a self-correction.",
-        "[very fast] Перезвоните мне на восемь девятьсот пятьдесят три пятьсот девяносто три ноль ноль девяносто восемь — ой, нет, последние не девяносто восемь, а восемьдесят девять.",
+        "[very fast] Перезвоните мне на восемь ноль ноль ноль девятьсот пятьдесят три ноль ноль девяносто восемь — ой, нет, последние не девяносто восемь, а восемьдесят девять.",
     ),
     Actor(
         "disfluent-runon",

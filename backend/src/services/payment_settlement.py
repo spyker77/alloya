@@ -38,7 +38,7 @@ from src.services.billing import (
     on_payment_credited,
 )
 from src.services.billing_notifications import notify_billing_event, notify_dunning_started
-from src.services.call_billing import checkpoint_usage_cycle
+from src.services.call_billing import rebase_bundle_usage
 from src.services.financial_lock import lock_payment
 from src.services.financial_retention import refresh_archive_obligations
 from src.services.invoice import InvoiceService
@@ -62,7 +62,7 @@ from src.services.renewal_settlement import (
     settle_renewal_payment,
 )
 from src.services.subscription_cancel import cancel_subscription, suspend_subscription
-from src.services.subscription_period import grant_period, retime_period
+from src.services.subscription_period import clear_prepaid_terms, grant_period, retime_period
 from src.services.subscription_schedule import clear_scheduled_plan_change, payment_renews_this_subscription
 from src.services.subscription_state import (
     clear_entitlement_hold,
@@ -70,7 +70,7 @@ from src.services.subscription_state import (
     schedule_provider_retry,
     transition,
 )
-from src.services.usage_cycle import cycle_is_current
+from src.services.usage_cycle import cycle_is_current, settled_bundle_seconds
 from src.services.workspace import get_workspace_owner
 from src.utils.billing_dates import next_billing_date
 from src.utils.time_utils import utcnow
@@ -245,15 +245,21 @@ class SettlementMixin:
         now = utcnow()
         anchor_day = now.day
 
-        result = await lock_and_refresh(self.db, select(Subscription).where(Subscription.workspace_id == workspace_id))
+        result = await lock_and_refresh(
+            self.db,
+            select(Subscription)
+            .options(selectinload(Subscription.plan), selectinload(Subscription.previous_plan))
+            .where(Subscription.workspace_id == workspace_id),
+        )
         existing = result.scalar_one_or_none()
 
         if existing:
-            await checkpoint_usage_cycle(self.db, existing, now)
             keeps_running_cycle = existing.status in (
                 SubscriptionStatusEnum.ACTIVE,
                 SubscriptionStatusEnum.PAST_DUE,
             ) and cycle_is_current(existing, now)
+            await rebase_bundle_usage(self.db, existing, settled_bundle_seconds(existing, now))
+            clear_prepaid_terms(existing)
             existing.plan_id = plan_id
             existing.billing_anchor_day = now.day
             transition(existing, SubscriptionStatusEnum.ACTIVE, "plan payment succeeded")

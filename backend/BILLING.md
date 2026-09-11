@@ -63,16 +63,31 @@ dunning window already rolled is not minted a second time and the spend odometer
 a lapse longer than the cycle's month starts a fresh cycle. Early renewal does not reset current usage. Tariff changes use
 `rebase_bundle_usage` and `elapsed_share_of_bundle_delta` for the elapsed share of the allowance
 difference; the usage anchor and spend odometer survive it, and no fresh monthly bundle is minted.
-The shared calculation lives in `usage_cycle.py:rebased_bundle_seconds`. A funded tariff boundary
-inside a usage month uses the elapsed share at that boundary, even if the first later read or write
-arrives days afterward. `bundle_seconds_used` projects an unapplied prepaid transition without a
-write; `call_billing.py:checkpoint_usage_cycle` records the identical adjustment under the financial
-lock and clears the preceding-tariff marker in the same transaction. The history keeps actual
+The shared calculation lives in `usage_cycle.py:elapsed_share_of_delta`. A funded tariff boundary
+inside a usage month is carried on the ALLOWANCE, never on the odometer:
+`usage_cycle.py:cycle_allowance_seconds` blends the two tariffs by the elapsed share at that
+boundary, so the entitlement is `new*(1-e) + old*e` and `bundle_seconds_used` stays a plain
+non-negative record of consumption. The used side cannot hold it: the odometer is non-negative by
+database constraint (`ck_subscriptions_cycle_bundle_seconds_nonneg`), so carrying the blend there
+needed a clamp at zero, which silently forfeited the outgoing tariff's elapsed share for any
+customer who had consumed less than it. The blend stays live for the rest of that usage month —
+`previous_plan_id` is the record that funds it, and a financial write reads it without ending it.
+Only a live plan write ends it: an immediate upgrade (`payment_plan_change.py:change_plan`) and a
+plan purchase (`payment_settlement.py:_activate_or_create_subscription`) settle the outstanding
+share into the odometer through `usage_cycle.py:settled_bundle_seconds` and then clear the terms,
+so a second tariff change inside one usage month composes instead of double-counting. That carry is
+SIGNED — a customer who consumed less than the credit owes a negative balance to the next change,
+and clamping it there would forfeit exactly what the allowance side exists to preserve. The clamp
+belongs at the one place that stores the number, `usage_cycle.py:rebase_cycle_bundle`, so the
+residue a storable odometer cannot express is bounded by what the incoming tariff's own share
+already covers. `test_subscription_lifecycle.py:test_every_live_plan_write_decides_the_prepaid_blend`
+holds every live-plan write to preserving or settling the terms, and
+`test_scheduled_plan_change.py:test_an_upgrade_inside_the_blended_cycle_keeps_every_funded_second`
+pins the arithmetic across an odometer that is below, at and above the credit. The history keeps actual
 consumption separate from `bundle_adjustment_seconds`, so old call snapshots retain their shared
 grant and rate. Capture uses its single post-lock instant for the tariff, included allowance,
 spend cap and paid/grace/hold expiry (`billing.py:is_paid_through`). A queued stream request has
 not yet acquired billing terms; capture is not a historical-timestamp API.
-On-time and late-funded renewals reconcile through `call_billing.py:rebase_renewal_usage` too.
 If the monthly anchor coincides with the tariff boundary, the regular rollover supplies the new
 month; it does not rebase the preceding month's consumption into the new one. A later rollover
 preserves adjusted history for late settlements without moving the new month's bundle or spend.
@@ -135,7 +150,7 @@ payment already settled by a webhook.
 overview and history. Browser success/fail return parameters are navigation hints, never receipts.
 The overview exposes the actual unresolved card attempt or blocking renewal separately from its
 ten recent payments, and the UI pins it once in history. `can_topup` retains the existing non-trial,
-non-cancelled UI eligibility and excludes the unresolved-card guard; a normal pending renewal
+non-cancelled UI eligibility and applies the unresolved-card guard; a normal pending renewal
 does not by itself forbid a wallet top-up. Settling the blocker restores only actions the next DB
 overview allows. Multiple unresolved attempts are surfaced one at a time, oldest card attempt first.
 `api/billing.py:check_payment_status` is an owner-only, rate-limited check of the existing attempt;
@@ -294,11 +309,12 @@ carries the schedule instead of cancelling it). Issued payments honor their capt
 after repricing or withdrawal; availability is checked when selling, not again when accepting money.
 The pending-renewal overview uses those captured terms too, rather than advertising today's catalogue
 price for an invoice already issued.
-`renewal_settlement.py` records the funded plan and period. If settlement is early,
-`subscription_period.py:preserve_prepaid_terms` retains the preceding tariff; `effective_plan` serves
-it until the new period starts, without a timer or database mutation at that instant. Entitlements
-project the matching usage adjustment; the next usage-history checkpoint persists it exactly once
-before consuming, rolling or replacing those terms. Call snapshots
+`renewal_settlement.py` records the funded plan and period. Whenever the renewal actually changes the
+tariff, `subscription_period.py:preserve_prepaid_terms` retains the preceding one; `effective_plan`
+serves it until the new period starts, without a timer or database mutation at that instant, and a
+renewal recovered late keeps those terms instead of dropping the blend it just funded. Entitlements
+read the blended allowance for the rest of the usage month; the terms end at the next live plan
+write, or at the first checkpoint in a cycle that no longer contains the boundary. Call snapshots
 and customer-facing subscription responses agree with the projected allowance and effective tariff.
 Pending renewals and prepaid periods block tariff edits, including cancellation of the tariff switch.
 An unpaid selection remains cancellable after coverage expires; the overview's

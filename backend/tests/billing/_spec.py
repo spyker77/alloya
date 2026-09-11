@@ -22,6 +22,7 @@ RENTAL_ANCHOR_FIELD = "rental_anchor_day"
 DUNNING_ANCHOR_FIELD = "next_retry_at"
 PENDING_CHANGE_FIELDS = ("pending_plan_id",)
 LIVE_PLAN_FIELDS = ("plan_id", "plan")
+PREPAID_SETTLERS = ("preserve_prepaid_terms", "clear_prepaid_terms")
 MONEY_PRIMITIVES = ("create_subscription", "PaymentService", "apply_balance_delta", "Subscription")
 DUNNING_PROGRESS_FIELD = "dunning_attempts"
 PARTNER_TIER_FIELDS = ("partner_tier", "partner_tier_below_since")
@@ -54,6 +55,7 @@ class Site:
     line: int
     snippet: str
     func: str | None = None
+    subject: str = ""
 
     def __str__(self) -> str:
         return f"{self.module}:{self.line}  {self.snippet}"
@@ -109,9 +111,24 @@ def _enclosing_function(tree: ast.AST, lineno: int) -> str | None:
     return max(candidates, key=lambda node: node.lineno).name if candidates else None
 
 
+def _subject_of(node: ast.AST) -> str:
+    targets = _attribute_targets(node)
+    if targets and isinstance(targets[0].value, ast.Name):
+        return targets[0].value.id
+    if isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Name):
+        return node.args[0].id
+    return ""
+
+
 def _sites_where(matches: "Callable[[ast.AST], bool]") -> list[Site]:
     return [
-        Site(module, node.lineno, lines[node.lineno - 1].strip(), _enclosing_function(tree, node.lineno))
+        Site(
+            module,
+            node.lineno,
+            lines[node.lineno - 1].strip(),
+            _enclosing_function(tree, node.lineno),
+            _subject_of(node),
+        )
         for module, tree, lines in _modules()
         for node in ast.walk(tree)
         if matches(node)
@@ -181,6 +198,16 @@ def live_plan_write_sites() -> list[Site]:
         return not _scoped_to(node, ("subscription", "sub", "existing"), SUBSCRIPTION_STATUS_ENUM, SUBSCRIPTION_MODEL)
 
     return _deduped([site for field in LIVE_PLAN_FIELDS for site in _writes_to(field, skip=not_a_subscription)])
+
+
+def unsettled_live_plan_writes() -> list[Site]:
+    decided = {
+        (module, _enclosing_function(tree, node.lineno), _subject_of(node))
+        for module, tree, _ in _modules()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in PREPAID_SETTLERS
+    }
+    return [site for site in live_plan_write_sites() if (site.module, site.func, site.subject) not in decided]
 
 
 def money_test_modules() -> list[str]:

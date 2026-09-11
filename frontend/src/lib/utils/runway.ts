@@ -8,6 +8,7 @@ export interface RunwayInput {
 	subscription: SubscriptionWithPlanResponse | null;
 	cycleSecondsUsed: number;
 	includedSecondsRemaining: number;
+	includedSecondsTotal?: number;
 	monthlyBurnMinor: number;
 }
 
@@ -35,7 +36,8 @@ function remainingPercent(remaining: number, included: number): number {
 }
 
 export function deriveRunway(input: RunwayInput): Runway | null {
-	const { trial, subscription, cycleSecondsUsed, includedSecondsRemaining, monthlyBurnMinor } = input;
+	const { trial, subscription, cycleSecondsUsed, includedSecondsRemaining, includedSecondsTotal, monthlyBurnMinor } =
+		input;
 	const rentalAtRisk = monthlyBurnMinor > 0 && (subscription?.credit_balance ?? 0) < monthlyBurnMinor;
 
 	if (trial) {
@@ -64,7 +66,7 @@ export function deriveRunway(input: RunwayInput): Runway | null {
 	}
 
 	const plan = subscription.plan;
-	const includedMinutes = plan?.included_minutes ?? 0;
+	const includedMinutes = Math.max(plan?.included_minutes ?? 0, Math.round((includedSecondsTotal ?? 0) / 60));
 	const bundleAvailable = includedSecondsRemaining > 0;
 	const usedMinutes = Math.ceil(cycleSecondsUsed / 60);
 	const remainingMinutes = Math.max(0, Math.floor(includedSecondsRemaining / 60));

@@ -193,7 +193,7 @@ def _deployed_base_url(value: str) -> str:
 def _e164(value: str) -> str:
     normalized = value.strip()
     if re.fullmatch(E164_PATTERN, normalized) is None:
-        raise argparse.ArgumentTypeError("phone numbers must use E.164 format, for example +79991234567")
+        raise argparse.ArgumentTypeError("phone numbers must use E.164 format, for example +70001234567")
     return normalized
 
 

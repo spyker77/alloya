@@ -166,6 +166,21 @@ describe('deriveRunway', () => {
 		expect(runway?.remainingMinutes).toBe(498);
 	});
 
+	it('counts a blended cycle against what the cycle granted, not the new plan alone', () => {
+		const runway = deriveRunway({
+			trial: null,
+			subscription: makeSubscription(),
+			cycleSecondsUsed: 0,
+			includedSecondsRemaining: 204000,
+			includedSecondsTotal: 204000,
+			monthlyBurnMinor: 0
+		});
+
+		expect(runway?.includedMinutes).toBe(3400);
+		expect(runway?.remainingMinutes).toBe(3400);
+		expect(runway?.remainingPct).toBe(100);
+	});
+
 	it('still reports a runway while past due', () => {
 		const subscription = makeSubscription({ status: SubscriptionStatus.PAST_DUE });
 		expect(

@@ -300,9 +300,6 @@
 												: m.calls_handover_live()}
 									/>
 								{:else}
-									{#if row.isFirstInGroup && row.assistantName}
-										<p class="text-muted-foreground mt-3 pl-2 text-xs wrap-anywhere">{row.assistantName}</p>
-									{/if}
 									<ChatBubble
 										content={row.content}
 										role={speakerRole(row.speaker)}

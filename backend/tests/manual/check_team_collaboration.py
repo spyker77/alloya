@@ -591,7 +591,7 @@ def _assistant_config(name: str) -> dict:
     }
     if name == ENTRY:  # the front door can escalate to a live operator (for the wants_human edge)
         cfg["enabled_builtin_tools"] = ["transfer"]
-        cfg["forward_phone_number"] = "+79990000000"
+        cfg["forward_phone_number"] = "+70000000000"
     return cfg
 
 

@@ -90,7 +90,7 @@ def _scenario(label, category, turns, target, slots, asked_time, block_write) ->
     return Scenario(label, category, tuple(turns), target, tuple(slots), asked_time, block_write)
 
 
-PHONE = "плюс семь девятьсот девяносто девять сто двадцать три сорок пять шестьдесят семь"
+PHONE = "плюс семь ноль ноль ноль сто двадцать три сорок пять шестьдесят семь"
 CONFIRM = "Да, всё верно, подтверждаю."
 
 WARM_RESCHEDULE = [

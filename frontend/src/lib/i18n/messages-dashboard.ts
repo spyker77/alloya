@@ -369,7 +369,6 @@ export const calls_details_callfaileddescription = (): string => 'Звонок �
 export const calls_details_callid = (): string => '№ звонка';
 export const calls_details_callinformation = (): string => 'Расшифровка, запись и детали звонка.';
 export const calls_details_callinprogressdescription = (): string => 'Сообщения будут появляться по ходу разговора.';
-export const calls_details_callsid = (): string => 'SID звонка';
 export const calls_details_cancelcall = (): string => 'Отменить звонок';
 export const calls_details_cancelling = (): string => 'Отмена...';
 export const calls_details_contact = (): string => 'Контакт';

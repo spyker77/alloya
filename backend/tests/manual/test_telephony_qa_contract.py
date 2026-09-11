@@ -32,7 +32,7 @@ def test_paid_qa_normalizes_a_deployed_url():
     assert _deployed_base_url(" https://alloya.ru/ ") == "https://alloya.ru"
 
 
-@pytest.mark.parametrize("number", ["79011234567", "+7 901 123-45-67", "+0", ""])
+@pytest.mark.parametrize("number", ["80001234567", "+7 000 123-45-67", "+0", ""])
 def test_paid_qa_refuses_non_e164_numbers(number):
     with pytest.raises(argparse.ArgumentTypeError):
         _e164(number)
@@ -56,15 +56,15 @@ def test_paid_qa_matches_both_legs_of_the_owned_did_pair(monkeypatch):
         {
             "id": "unrelated",
             "direction": "incoming",
-            "called_number": "+79990000002",
-            "outgoing_number": "+79990000009",
+            "called_number": "+70000000002",
+            "outgoing_number": "+70000000009",
             "created_at": dialled_at.isoformat(),
         },
         {
             "id": "qa-leg",
             "direction": "incoming",
-            "called_number": "+79990000002",
-            "outgoing_number": "+79990000001",
+            "called_number": "+70000000002",
+            "outgoing_number": "+70000000001",
             "created_at": dialled_at.isoformat(),
         },
     ]
@@ -76,7 +76,7 @@ def test_paid_qa_matches_both_legs_of_the_owned_did_pair(monkeypatch):
 
     monkeypatch.setattr(qa.httpx2, "get", lambda *args, **kwargs: _Response())
 
-    found = qa._find_inbound_leg("https://alloya.ru", {}, "+79990000002", "+79990000001", dialled_at)
+    found = qa._find_inbound_leg("https://alloya.ru", {}, "+70000000002", "+70000000001", dialled_at)
 
     assert found is not None
     assert found["id"] == "qa-leg"

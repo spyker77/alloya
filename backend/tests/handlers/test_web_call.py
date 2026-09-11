@@ -1392,6 +1392,7 @@ async def test_web_reconnect_skips_redrive_when_assistant_answered_last(monkeypa
     handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
     handler.system_message = "BASE"
     handler.state.messages = [MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!")]  # nothing pending
+    handler._cp_mark_turn_answered(handler._cp_caller_turns)
     handler._cp_play_reengagement = AsyncMock()
     handler._cp_push_session_update = AsyncMock()
     new_ws = AsyncMock()
@@ -1404,6 +1405,24 @@ async def test_web_reconnect_skips_redrive_when_assistant_answered_last(monkeypa
     types = [orjson.loads(c.args[0])["type"] for c in new_ws.send.await_args_list]
     assert "conversation.item.create" in types
     assert "response.create" not in types
+
+
+async def test_web_reconnect_asks_again_when_the_session_never_answered_and_nobody_spoke(monkeypatch):
+    handler = _make_handler()
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
+    handler.system_message = "BASE"
+    handler.state.messages = []
+    handler._cp_play_reengagement = AsyncMock()
+    handler._cp_push_session_update = AsyncMock()
+    new_ws = AsyncMock()
+    new_ws.state.name = "OPEN"
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=new_ws))
+
+    await handler._cp_reconnect_session()
+
+    types = [orjson.loads(c.args[0])["type"] for c in new_ws.send.await_args_list]
+    assert "response.create" in types
+    assert handler._cp_owed_since > 0
 
 
 async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monkeypatch):

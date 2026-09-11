@@ -207,6 +207,7 @@ class BillingOverviewResponse(BaseModel):
     recent_payments: list[PaymentResponse]
     blocking_payment: PaymentResponse | None = None
     included_seconds_remaining: int
+    included_seconds_total: int
     trial: TrialSummaryResponse | None = None
     cycle_billed_minor: int = 0
     cycle_seconds_used: int = 0

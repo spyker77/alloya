@@ -22,7 +22,7 @@ e2e_log      = $${TMPDIR:-/tmp}/alloya-e2e-$$$$.log
 # (developer velocity + credits). Run the affected target locally when a change touches its risk surface;
 # use `make e2e-matrix` for cross-cutting telephony/media changes or a release whose delta warrants it.
 E2E_MATRIX_SUITES = e2e-telephony e2e-medialoss e2e-handoff e2e-transfer e2e-escalate e2e-reroute \
-                    e2e-write e2e-stall e2e-barge e2e-webstall e2e-webbarge e2e-kbrace e2e-acksilent e2e-playback \
+                    e2e-write e2e-stall e2e-barge e2e-webstall e2e-webbarge e2e-webturns e2e-kbrace e2e-acksilent e2e-playback \
                     e2e-chain e2e-live e2e-recording e2e-manualturn e2e-manualhandoff e2e-echo e2e-echotalk e2e-monologue e2e-replyecho e2e-replyecho-noaec
 # Suites held out of the matrix: they bill real vendor spend.
 E2E_SPEND_SUITES = e2e-kb-grounding e2e-concurrency
@@ -78,7 +78,12 @@ backend-fix:  ## Ruff format + lint --fix
 	$(lint_cmd) --fix --no-cache
 
 backend-test:  ## Full backend test suite (compose stack)
-	trap 'if grep -q "PYTEST_EXIT=" $(test_log) 2>/dev/null && ! grep -qE "^(FAILED|ERROR) " $(test_log); then rm -f $(test_log); $(dc) -p $(test_project) -f compose.test.yml down -v; else echo "Test stack $(test_project) and log $(test_log) preserved for diagnosis"; fi' EXIT; \
+	@for p in $$($(dc) ls -aq | grep -E '^alloya-test-[0-9]+$$' || true); do \
+		kill -0 $${p##*-} 2>/dev/null && continue; \
+		echo "reaping test stack $$p left by a finished run"; \
+		$(dc) -p $$p -f compose.test.yml down -v --remove-orphans >/dev/null 2>&1 || true; \
+		rm -f $${TMPDIR:-/tmp}/$$p.log; done
+	trap 'if grep -q "PYTEST_EXIT=" $(test_log) 2>/dev/null && ! grep -qE "^(FAILED|ERROR) " $(test_log); then rm -f $(test_log); $(dc) -p $(test_project) -f compose.test.yml down -v; else echo "Test stack $(test_project) and log $(test_log) preserved until the next make backend-test"; fi' EXIT; \
 	trap 'exit 130' INT; trap 'exit 143' TERM; \
 	HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -p $(test_project) -f compose.test.yml run --build --rm backend-test 2>&1 | tee $(test_log); \
 	if grep -q 'PYTEST_EXIT=0' $(test_log); then status=0; else \
@@ -184,6 +189,9 @@ e2e-webstall:  ## Web-leg stall e2e: drives the real /web-call socket against a 
 
 e2e-kbrace:  ## Knowledge race e2e: the provider narrates a search instead of answering; the caller must hear the KB answer within the dead-air budget.
 	FAKE_YANDEX_FAULT=narrated_search FAKE_YANDEX_SCRIPT="сколько стоит окрашивание в один тон" E2E_SELECT="e2e and kbrace" $(e2e-run)
+
+e2e-webturns:  ## Web-leg conversation on real decoded caller audio: a wordless commit during our answer earns no second answer. One caller utterance, one answer — what e2e-monologue proves on the carrier leg, and nothing proved on web until a live call answered twice.
+	FAKE_YANDEX_SCRIPT=wordless FAKE_YANDEX_AUDIO=speech E2E_SELECT="e2e and webturns" $(e2e-run)
 
 e2e-webbarge:  ## Web-leg barge-in over an INJECTED clip on the shipped manual engine: the caller's voice must stop our check-in within a second.
 	FAKE_SPEECHKIT_CHUNKS=300 E2E_SELECT="e2e and webbarge" $(e2e-run)

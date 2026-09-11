@@ -113,7 +113,7 @@ class ByocForwardingCreate(BaseModel):
         min_length=8,
         max_length=16,
         pattern=E164_PATTERN,
-        description="Ваш номер у оператора, на который звонят клиенты (например +74951234567)",
+        description="Ваш номер у оператора, на который звонят клиенты (например +70001234567)",
     )
     country_code: str = Field("RU", min_length=2, max_length=2, description="ISO код страны для номера-приёмника")
     category_name: str = Field(

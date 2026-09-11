@@ -188,7 +188,6 @@ export type TranscriptRow =
 			convIndex: number;
 			isFirstInGroup: boolean;
 			isLastInGroup: boolean;
-			assistantName: string | null;
 	  };
 
 export function buildTranscriptRows(
@@ -199,8 +198,7 @@ export function buildTranscriptRows(
 		sequence: number;
 		created_at: string;
 		action_outcome?: ActionOutcome | null;
-	}>,
-	initialAssistantName: string | null = null
+	}>
 ): TranscriptRow[] {
 	const rows: TranscriptRow[] = messages
 		.filter((msg) => isDisplayableMessage({ speaker: msg.speaker as SpeakerType, kind: msg.kind }))
@@ -224,19 +222,15 @@ export function buildTranscriptRows(
 				createdAt: msg.created_at,
 				convIndex: -1,
 				isFirstInGroup: false,
-				isLastInGroup: false,
-				assistantName: null
+				isLastInGroup: false
 			};
 		});
 	const positions = groupPositions(rows, (row) =>
 		row.kind === 'message' ? row.speaker : row.kind === MessageKind.HANDOVER ? `boundary:${row.key}` : null
 	);
 	let convIndex = -1;
-	let assistantName = initialAssistantName;
 	for (const [i, row] of rows.entries()) {
-		if (row.kind === MessageKind.HANDOVER && row.variant === 'teammate') assistantName = row.target;
 		if (row.kind !== 'message') continue;
-		row.assistantName = row.speaker === Speaker.ASSISTANT ? assistantName : null;
 		row.convIndex = ++convIndex;
 		row.isFirstInGroup = positions[i].isFirstInGroup;
 		row.isLastInGroup = positions[i].isLastInGroup;

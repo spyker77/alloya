@@ -9,6 +9,7 @@ from src.enums.billing import EntitlementHoldReasonEnum
 from src.models.billing import BillingPlan, Subscription
 from src.services.usage_cycle import (
     bundle_seconds_used,
+    cycle_allowance_seconds,
     cycle_end_for,
     cycle_start_for,
     debit_minor,
@@ -222,8 +223,8 @@ def test_rolling_a_february_cycle_keeps_the_month_end_anchor():
     assert subscription.usage_cycle_start.day == 31
 
 
-@pytest.mark.parametrize("used,expected", [(120_000, 0), (174_000, 30_000), (240_000, 96_000)])
-def test_prepaid_tariff_rebases_only_at_its_boundary(used, expected):
+@pytest.mark.parametrize("used,remaining", [(0, 204_000), (120_000, 84_000), (174_000, 30_000), (240_000, 0)])
+def test_a_prepaid_tariff_boundary_blends_both_allowances_until_the_cycle_rolls(used, remaining):
     boundary = datetime(2026, 9, 9, tzinfo=UTC)
     old = BillingPlan(id=uuid4(), included_minutes=10_000)
     new = BillingPlan(id=uuid4(), included_minutes=1_000)
@@ -241,10 +242,13 @@ def test_prepaid_tariff_rebases_only_at_its_boundary(used, expected):
         cycle_debit_minor=250,
     )
 
-    assert bundle_seconds_used(sub, boundary - timedelta(microseconds=1)) == used
-    assert bundle_seconds_used(sub, boundary) == expected
-    assert bundle_seconds_used(sub, boundary + timedelta(days=10)) == expected
-    assert bundle_seconds_used(sub, datetime(2026, 10, 1, tzinfo=UTC)) == 0
+    def left(plan, at):
+        return max(0, cycle_allowance_seconds(sub, plan, at) - bundle_seconds_used(sub, at))
+
+    assert left(old, boundary - timedelta(microseconds=1)) == 600_000 - used
+    assert left(new, boundary) == remaining
+    assert left(new, boundary + timedelta(days=10)) == remaining
+    assert left(new, datetime(2026, 10, 1, tzinfo=UTC)) == 60_000
     assert sub.cycle_bundle_seconds_used == used
     assert sub.cycle_debit_minor == debit_minor(sub, boundary) == 250
     assert sub.previous_plan_id == old.id
@@ -268,11 +272,12 @@ def test_a_pending_tariff_adjustment_projects_over_an_unpersisted_monthly_roll()
         cycle_debit_minor=250,
     )
 
-    assert bundle_seconds_used(sub, boundary - timedelta(microseconds=1)) == 0
-    assert bundle_seconds_used(sub, boundary) == 144_000
-    assert bundle_seconds_used(sub, boundary + timedelta(days=10)) == 144_000
+    assert cycle_allowance_seconds(sub, old, boundary - timedelta(microseconds=1)) == 60_000
+    assert cycle_allowance_seconds(sub, new, boundary) == 456_000
+    assert cycle_allowance_seconds(sub, new, boundary + timedelta(days=10)) == 456_000
+    assert bundle_seconds_used(sub, boundary) == 0
     assert debit_minor(sub, boundary) == 0
     assert roll_usage_cycle(sub, boundary) is True
-    assert bundle_seconds_used(sub, boundary) == 144_000
+    assert cycle_allowance_seconds(sub, new, boundary) == 456_000
     assert sub.cycle_bundle_seconds_used == 0
-    assert bundle_seconds_used(sub, datetime(2026, 10, 1, tzinfo=UTC)) == 0
+    assert cycle_allowance_seconds(sub, new, datetime(2026, 10, 1, tzinfo=UTC)) == 600_000

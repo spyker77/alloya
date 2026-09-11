@@ -13,7 +13,7 @@ from src.services.invoice import bills_a_period
 from src.services.payment_receipts import received_amount
 from src.services.subscription_period import effective_plan
 from src.services.subscription_schedule import load_scheduled_plan_change
-from src.services.usage_cycle import bundle_seconds_used, debit_minor, service_until_for
+from src.services.usage_cycle import bundle_seconds_used, cycle_allowance_seconds, debit_minor, service_until_for
 from src.utils.time_utils import utcnow
 
 
@@ -65,9 +65,11 @@ async def billing_violations(db: AsyncSession, workspace_id: UUID) -> list[Viola
 
     if subscription.plan is not None and subscription.status != SubscriptionStatusEnum.CANCELLED:
         entitlement = await resolve_entitlement(subscription)
-        bundle_left = effective_plan(subscription, utcnow()).included_minutes * 60 - bundle_seconds_used(
-            subscription, utcnow()
-        )
+        bundle_left = cycle_allowance_seconds(
+            subscription,
+            effective_plan(subscription, utcnow()),
+            utcnow(),
+        ) - bundle_seconds_used(subscription, utcnow())
         out_of_everything = bundle_left <= 0 and subscription.credit_balance <= 0
         capped = subscription.spend_cap is not None and debit_minor(subscription, utcnow()) >= subscription.spend_cap
         promised_until = subscription.entitlement_hold_until

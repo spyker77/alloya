@@ -78,6 +78,7 @@ class TurnEngine:
         self.held_response_done = False
         self.held_commit: CommitText | None = None
         self.condemn_response = False
+        self.condemn_next_response = False
         self.denial_suppressed = False
 
     def on_text_delta(self, delta: str, tool_names: frozenset[str]) -> list[Intent]:
@@ -91,7 +92,7 @@ class TurnEngine:
         self.audio_forwarded = False
         self.heard_ms = None
         self.denial_suppressed = False
-        self.condemn_response = False
+        self.condemn_response, self.condemn_next_response = self.condemn_next_response, False
         self.held_item = None
         self.held_deltas = []
         self.held_commit = None
@@ -227,6 +228,12 @@ class TurnEngine:
 
     def audio_reaches_caller(self) -> bool:
         return self.audio_forwarded or bool(self.held_deltas)
+
+    def condemn_reply(self, already_speaking: bool) -> None:
+        if already_speaking:
+            self.condemn_response = True
+        else:
+            self.condemn_next_response = True
 
     def on_speech_started(self) -> list[Intent]:
         self.caller_speaking = True

@@ -558,11 +558,44 @@ def _stub_callback_extract(monkeypatch, extracted: ExtractedCallback):
     )
 
 
-def _attach_callback(leg: ParityLeg, create_ok: bool = True) -> ParityLeg:
+def _attach_callback(leg: ParityLeg, create_ok: bool = True, dictated: str | None = None) -> ParityLeg:
     leg.h.assistant_config.workspace_id = None
     leg.h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="перезвоните завтра в 15:00")]
+    if dictated is not None:
+        leg.h.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content=f"мой номер {dictated}"))
     leg.h._cp_create_callback = AsyncMock(return_value=create_ok)
     return leg
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize(
+    "turns,accepted",
+    [
+        ([(SpeakerEnum.CALLER, "мой номер 8 953 593 00 98")], True),
+        (
+            [(SpeakerEnum.CALLER, "восемь девятьсот пятьдесят три пятьсот девяносто три ноль ноль девяносто восемь")],
+            True,
+        ),
+        (
+            [
+                (SpeakerEnum.CALLER, "перезвоните мне пожалуйста"),
+                (SpeakerEnum.ASSISTANT, "Записала: восемь-девять-пять-три, пять-девять-три, ноль-ноль-девять-восемь?"),
+                (SpeakerEnum.CALLER, "да, верно"),
+            ],
+            True,
+        ),
+        ([(SpeakerEnum.CALLER, "перезвоните мне как можно скорее")], False),
+        ([(SpeakerEnum.CALLER, "мой номер 8 953 593 00 87")], False),
+    ],
+    ids=["dictated-digits", "dictated-words", "assistant-readback-confirmed", "never-spoken", "different-number"],
+)
+def test_parity_a_callback_number_nobody_said_aloud_is_refused(make_leg, turns, accepted):
+    leg = make_leg()
+    leg.h.state.messages = [MessageInput(speaker=speaker, content=content) for speaker, content in turns]
+
+    grounded = leg.h._cp_dictated_callback_number("89535930098")
+
+    assert grounded == ("+79535930098" if accepted else None)
 
 
 def _committed_actions(leg: ParityLeg) -> set[SideActionEnum]:
@@ -766,7 +799,7 @@ async def test_parity_as_soon_as_possible_books_a_near_future_slot(monkeypatch, 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_a_number_confirmed_earlier_survives_a_later_attempt(monkeypatch, make_leg):
-    leg = _attach_callback(make_leg())
+    leg = _attach_callback(make_leg(), dictated="8 953 593 00 98")
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
@@ -793,7 +826,7 @@ async def test_parity_a_number_confirmed_earlier_survives_a_later_attempt(monkey
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("when", ["2099-01-02T15:00:00", "2099-01-03T16:00:00"])
 async def test_parity_a_callback_can_return_to_the_current_line(monkeypatch, make_leg, when):
-    leg = _attach_callback(make_leg())
+    leg = _attach_callback(make_leg(), dictated="8 953 593 00 98")
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
@@ -825,7 +858,7 @@ async def test_parity_a_callback_can_return_to_the_current_line(monkeypatch, mak
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("discard", ["cancelled", "refused"])
 async def test_parity_an_unbooked_callback_number_is_not_reused(monkeypatch, make_leg, discard):
-    leg = _attach_callback(make_leg())
+    leg = _attach_callback(make_leg(), dictated="8 953 593 00 98")
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
@@ -1068,7 +1101,7 @@ async def test_parity_dictated_number_reaches_the_callback(monkeypatch, make_leg
             phone="восемь 953 593 00 98",
         ),
     )
-    leg = _attach_callback(make_leg())
+    leg = _attach_callback(make_leg(), dictated="8 953 593 00 98")
 
     ok = await leg.h._cp_schedule_callback()
 
@@ -1086,7 +1119,7 @@ async def test_parity_garbled_number_asks_for_a_redictation(monkeypatch, make_le
             destination=CallbackDestinationEnum.ALTERNATE, datetime_iso="2099-01-02T15:00:00", phone="593 00"
         ),
     )
-    leg = _attach_callback(make_leg())
+    leg = _attach_callback(make_leg(), dictated="8 953 593 00 98")
 
     ok = await leg.h._cp_schedule_callback()
 
@@ -1152,7 +1185,7 @@ async def test_parity_same_time_new_number_is_rescheduled(monkeypatch, make_leg)
             ]
         ),
     )
-    leg = _attach_callback(make_leg())
+    leg = _attach_callback(make_leg(), dictated="8 953 593 00 98")
 
     await leg.h._cp_schedule_callback()
     leg.h._cp_caller_turns += 1

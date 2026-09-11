@@ -33,7 +33,7 @@ from src.services.renewal_settlement import renewal_bounds, settle_renewal_from_
 from src.services.subscription_period import effective_plan
 from src.services.subscription_renewal import process_subscription_renewal
 from src.services.subscription_schedule import payment_renews_this_subscription
-from src.services.usage_cycle import bundle_seconds_used
+from src.services.usage_cycle import cycle_allowance_seconds
 from src.taskiq.tasks.notification import dispatch_notification_task
 from src.utils.time_utils import utcnow
 
@@ -167,7 +167,7 @@ async def test_early_renewal_preserves_current_terms_until_the_paid_boundary(
             assert sub.credit_balance == 5_000 - expected_charge
 
 
-@pytest.mark.parametrize("used,rebased", [(120_000, 0), (174_000, 30_000)])
+@pytest.mark.parametrize("used", [120_000, 174_000])
 @pytest.mark.parametrize("settlement_hours", [-12, 0, 12])
 @pytest.mark.parametrize("first_write_days", [0, 10, 23])
 async def test_divergent_renewal_boundary_reconciles_usage_once(
@@ -177,7 +177,6 @@ async def test_divergent_renewal_boundary_reconciles_usage_once(
     create_subscription,
     create_call,
     used,
-    rebased,
     settlement_hours,
     first_write_days,
 ):
@@ -214,9 +213,11 @@ async def test_divergent_renewal_boundary_reconciles_usage_once(
         sub = await _reload(db_session, sub.id)
         rolled = first_write.month == 10
         expected_start = datetime(2026, 10, 1, tzinfo=UTC) if rolled else cycle_start
-        expected_used = 0 if rolled else rebased
+        expected_used = 0 if rolled else used
         expected_debit = 0 if rolled else 250
-        expected_remaining = 60_000 - expected_used
+        elapsed_share = (old.included_minutes - cheap.included_minutes) * 60 * 8 // 30
+        allowance = cheap.included_minutes * 60 + (0 if rolled else elapsed_share)
+        expected_remaining = allowance - expected_used
         stored_usage = sub.cycle_bundle_seconds_used
         assert effective_plan(sub, first_write).id == cheap.id
         assert (await resolve_entitlement(sub)).included_seconds_remaining == expected_remaining
@@ -225,7 +226,6 @@ async def test_divergent_renewal_boundary_reconciles_usage_once(
         await capture_call_billing(db_session, call)
         await db_session.commit()
         sub = await _reload(db_session, sub.id)
-        assert sub.previous_plan_id is None
         assert sub.usage_anchor_day == 1
         assert sub.usage_cycle_start == call.billing_cycle_start == expected_start
         assert sub.cycle_bundle_seconds_used == expected_used
@@ -240,7 +240,7 @@ async def test_divergent_renewal_boundary_reconciles_usage_once(
             )
         ).scalar_one()
         assert history.bundle_seconds_used == used
-        assert history.bundle_adjustment_seconds == rebased - used
+        assert history.bundle_adjustment_seconds == 0
         assert history.debit_minor == 250
         assert call.billing_plan_id == cheap.id
         assert call.billing_included_seconds == (0 if rolled else used) + expected_remaining
@@ -405,16 +405,16 @@ async def test_capture_financial_lock_defines_start_across_tariff_boundary(
     assert await settle_call_usage(usage) == expected_charge
     assert await settle_call_usage(usage) == expected_charge
     subscription = await world.subscription()
-    assert subscription.previous_plan_id is None
+    assert subscription.previous_plan_id == world.plan_id
     assert subscription.credit_balance == initial.credit_balance - 1 - expected_charge
     assert subscription.cycle_bundle_seconds_used == (
-        (120 if writer_first else 0) if aligned else (60_000 if writer_first else 60_060)
+        (120 if writer_first else 0) if aligned else initial.cycle_bundle_seconds_used + (60 if writer_first else 120)
     )
     assert subscription.cycle_debit_minor == (1 if aligned else 251 + expected_charge)
     async with db_context() as db:
         cycles = {cycle.starts_at: cycle for cycle in (await db.execute(select(SubscriptionUsageCycle))).scalars()}
         old = cycles[original_cycle]
-        assert old.bundle_adjustment_seconds == (0 if aligned else -144_000)
+        assert old.bundle_adjustment_seconds == 0
         assert old.bundle_seconds_used == 203_940 + (0 if aligned and writer_first else 60 if writer_first else 120)
         assert old.debit_minor == (250 if aligned else 251 + expected_charge)
         if aligned:
@@ -440,7 +440,38 @@ async def test_capture_financial_lock_defines_start_across_tariff_boundary(
         await db.commit()
 
 
-async def test_competing_boundary_captures_and_settlements_share_one_rebased_grant(prepaid_usage_world, monkeypatch):
+@pytest.mark.parametrize("used", [0, 60_000, 144_000, 203_940])
+async def test_an_upgrade_inside_the_blended_cycle_keeps_every_funded_second(prepaid_usage_world, used):
+    world = prepaid_usage_world
+    cycle_days, downgrade_day, upgrade_day = 30, 8, 9
+    with time_machine.travel(datetime(2026, 9, 1, tzinfo=UTC) + timedelta(days=upgrade_day), tick=False):
+        async with db_context() as db:
+            subscription = await lock_workspace_subscription(db, world.workspace_id)
+            subscription.cycle_bundle_seconds_used = used
+            await db.commit()
+        async with db_context() as db:
+            before = await _reload(db, world.subscription_id)
+            cheap, old = before.plan, before.previous_plan
+            assert before.cycle_bundle_seconds_used == used
+            funded = (
+                (
+                    old.included_minutes * downgrade_day
+                    + cheap.included_minutes * (upgrade_day - downgrade_day)
+                    + old.included_minutes * (cycle_days - upgrade_day)
+                )
+                * 60
+                // cycle_days
+            )
+            await PaymentService(db).change_plan(world.workspace_id, world.plan_id)
+        async with db_context() as db:
+            sub = await _reload(db, world.subscription_id)
+            assert sub.plan_id == world.plan_id
+            assert sub.previous_plan_id is None
+            assert (await resolve_entitlement(sub)).included_seconds_remaining == funded - used
+            assert await billing_violations(db, world.workspace_id) == []
+
+
+async def test_competing_boundary_captures_and_settlements_share_one_blended_grant(prepaid_usage_world, monkeypatch):
     world = prepaid_usage_world
     boundary = datetime(2026, 9, 9, tzinfo=UTC)
     with time_machine.travel(boundary, tick=False):
@@ -453,7 +484,7 @@ async def test_competing_boundary_captures_and_settlements_share_one_rebased_gra
             async with db_context() as db:
                 stale = await _reload(db, world.subscription_id)
                 assert stale.previous_plan_id == world.plan_id
-                assert bundle_seconds_used(stale, boundary) == 59_940
+                assert cycle_allowance_seconds(stale, stale.plan, boundary) == 204_000
                 call = await db.get(Call, call_id)
                 loaded += 1
                 if loaded == 2:
@@ -468,8 +499,8 @@ async def test_competing_boundary_captures_and_settlements_share_one_rebased_gra
             204_000,
         ]
         sub = await world.subscription()
-        assert sub.previous_plan_id is None
-        assert sub.cycle_bundle_seconds_used == 59_940
+        assert sub.previous_plan_id == world.plan_id
+        assert sub.cycle_bundle_seconds_used == 203_940
         assert sub.cycle_debit_minor == 250
         assert sub.credit_balance == 9_009_750
 
@@ -497,20 +528,20 @@ async def test_competing_boundary_captures_and_settlements_share_one_rebased_gra
         assert first == duplicate
         assert sorted([first, second]) == [1_800, 3_600]
         sub = await world.subscription()
-        assert sub.cycle_bundle_seconds_used == 60_000
+        assert sub.cycle_bundle_seconds_used == 204_000
         assert sub.cycle_debit_minor == 5_650
         assert sub.credit_balance == 9_004_350
         assert len(await world.cost_events()) == 2
         async with db_context() as db:
             cycle = (await db.execute(select(SubscriptionUsageCycle))).scalar_one()
             assert cycle.bundle_seconds_used == 204_000
-            assert cycle.bundle_adjustment_seconds == -144_000
+            assert cycle.bundle_adjustment_seconds == 0
             assert cycle.debit_minor == 5_650
             assert await billing_violations(db, world.workspace_id) == []
 
 
 @pytest.mark.parametrize("late_settlement_first", [True, False])
-async def test_late_old_cycle_settlement_cannot_spend_the_rebased_new_month(
+async def test_late_old_cycle_settlement_cannot_spend_the_new_month(
     prepaid_usage_world,
     monkeypatch,
     late_settlement_first,
@@ -574,7 +605,7 @@ async def test_late_old_cycle_settlement_cannot_spend_the_rebased_new_month(
             old_cycle, current_cycle = cycles
             assert (old_cycle.bundle_seconds_used, old_cycle.bundle_adjustment_seconds, old_cycle.debit_minor) == (
                 600_000,
-                -144_000,
+                0,
                 1_450,
             )
             assert (
@@ -591,7 +622,7 @@ async def test_late_old_cycle_settlement_cannot_spend_the_rebased_new_month(
 
 
 @pytest.mark.parametrize("first_writer", ["old_call", "rental", "upgrade"])
-async def test_a_financial_write_reconciles_before_using_or_replacing_prepaid_terms(prepaid_usage_world, first_writer):
+async def test_a_financial_write_spends_the_blended_allowance_without_ending_it(prepaid_usage_world, first_writer):
     world = prepaid_usage_world
     with time_machine.travel(datetime(2026, 9, 8, 12, tzinfo=UTC), tick=False):
         old_call_id = await world.add_completed_call(duration=60)
@@ -599,26 +630,28 @@ async def test_a_financial_write_reconciles_before_using_or_replacing_prepaid_te
     with time_machine.travel(boundary, tick=False):
         if first_writer == "old_call":
             assert await settle_call_usage(CallUsage(world.workspace_id, old_call_id, 60)) == 0
-            expected_used, expected_remaining, expected_debit, expected_wallet = 60_000, 0, 250, 9_009_750
+            expected = 204_000, 0, 250, 9_009_750, world.plan_id
         else:
             async with db_context() as db:
                 if first_writer == "rental":
                     sub = await lock_workspace_subscription(db, world.workspace_id)
                     await apply_balance_delta(db, sub, -500, BalanceReasonEnum.PHONE_RENTAL)
                     await db.commit()
-                    expected_used, expected_remaining, expected_debit, expected_wallet = 59_940, 60, 750, 9_009_250
+                    expected = 203_940, 60, 750, 9_009_250, world.plan_id
                 else:
                     await PaymentService(db).change_plan(world.workspace_id, world.plan_id)
-                    expected_used, expected_remaining, expected_debit, expected_wallet = 203_940, 396_060, 250, 9_750
+                    expected = 203_940, 396_060, 250, 9_750, None
         for instant in (boundary, boundary + timedelta(days=10)):
             with time_machine.travel(instant, tick=False):
                 async with db_context() as db:
                     sub = await _reload(db, world.subscription_id)
-                    assert sub.previous_plan_id is None
-                    assert sub.cycle_bundle_seconds_used == expected_used
-                    assert (await resolve_entitlement(sub)).included_seconds_remaining == expected_remaining
-                    assert sub.cycle_debit_minor == expected_debit
-                    assert sub.credit_balance == expected_wallet
+                    assert (
+                        sub.cycle_bundle_seconds_used,
+                        (await resolve_entitlement(sub)).included_seconds_remaining,
+                        sub.cycle_debit_minor,
+                        sub.credit_balance,
+                        sub.previous_plan_id,
+                    ) == expected
                     assert sub.usage_anchor_day == 1
                     assert sub.usage_cycle_start == datetime(2026, 9, 1, tzinfo=UTC)
                     assert await billing_violations(db, world.workspace_id) == []

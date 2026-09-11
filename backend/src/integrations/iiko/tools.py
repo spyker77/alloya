@@ -16,7 +16,7 @@ FIND_CUSTOMER = ToolDefinition(
         "properties": {
             "phone": {
                 "type": "string",
-                "description": "Номер телефона собеседника в формате E.164 (например, +79991234567).",
+                "description": "Номер телефона собеседника в формате E.164 (например, +70001234567).",
             },
         },
         "required": ["phone"],
@@ -46,7 +46,7 @@ CREATE_GUEST = ToolDefinition(
             },
             "phone": {
                 "type": "string",
-                "description": "Номер телефона в формате E.164 (например, +79991234567).",
+                "description": "Номер телефона в формате E.164 (например, +70001234567).",
             },
         },
         "required": ["first_name", "phone"],

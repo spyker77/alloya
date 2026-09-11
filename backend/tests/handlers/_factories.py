@@ -1,5 +1,4 @@
 import asyncio
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -28,6 +27,34 @@ from src.handlers.call_helpers.tool_runner import ToolCallRunner
 from src.handlers.call_helpers.tools import CallToolsExecutor
 from src.handlers.call_helpers.turn_engine import TurnEngine
 from src.handlers.web_call import WebCallHandler, WebCallState
+from src.models.call import Call
+from src.schemas.call import AssistantConfig
+
+
+def make_call_row(**overrides) -> Call:
+    fields = {
+        "id": uuid4(),
+        "workspace_id": uuid4(),
+        "assistant_id": uuid4(),
+        "direction": CallDirectionEnum.INCOMING,
+        "called_number": "+70001234567",
+        "outgoing_number": "+70007654321",
+        "call_variables": None,
+        "parent_call_id": None,
+    }
+    return Call(**{**fields, **overrides})
+
+
+def make_assistant_config(**overrides) -> AssistantConfig:
+    fields = {
+        "workspace_id": uuid4(),
+        "name": "Тест",
+        "system_prompt": "Ты — ассистент.",
+        "raw_system_prompt": "Ты — ассистент.",
+        "voice": YandexVoiceEnum.MARINA,
+        "amplua": YandexAmpluaEnum.FRIENDLY,
+    }
+    return AssistantConfig(**{**fields, **overrides})
 
 
 def make_telephony_provider() -> MagicMock:
@@ -63,25 +90,9 @@ class DrivenClock(ConversationClock):
 def make_call_handler(**overrides) -> CallWebSocketHandler:
     handler = object.__new__(CallWebSocketHandler)
     handler.call_id = overrides.pop("call_id", "test-call")
-    handler.call = SimpleNamespace(
-        id=uuid4(),
-        direction=CallDirectionEnum.INCOMING,
-        workspace_id=None,
-        call_variables=None,
-        assistant_id=uuid4(),
-        parent_call_id=None,
-    )
+    handler.call = make_call_row()
     handler.websocket = AsyncMock()
-    handler.assistant_config = SimpleNamespace(
-        teammates=[],
-        forward_phone_number=None,
-        name="Тест",
-        specialty=None,
-        voice=YandexVoiceEnum.MARINA,
-        amplua=YandexAmpluaEnum.FRIENDLY,
-        workspace_id=None,
-        description=None,
-    )
+    handler.assistant_config = make_assistant_config()
     handler.assistant_config = overrides.pop("assistant_config", handler.assistant_config)
     handler.telephony = make_telephony_provider()
     handler.telephony_control = AsyncMock()
@@ -126,16 +137,7 @@ def make_web_handler(**overrides) -> WebCallHandler:
     handler = object.__new__(WebCallHandler)
     handler.session_id = session_id
     handler.state = overrides.pop("state", WebCallState(session_id=session_id))
-    handler.assistant_config = SimpleNamespace(
-        teammates=[],
-        system_prompt="",
-        name="Тест",
-        specialty=None,
-        voice=YandexVoiceEnum.MARINA,
-        amplua=YandexAmpluaEnum.FRIENDLY,
-        workspace_id=None,
-        description=None,
-    )
+    handler.assistant_config = make_assistant_config(system_prompt="", raw_system_prompt="")
     handler.assistant_config = overrides.pop("assistant_config", handler.assistant_config)
     handler.assistant_id = overrides.pop("assistant_id", uuid4())
     handler.websocket = AsyncMock()
@@ -171,10 +173,3 @@ def make_web_handler(**overrides) -> WebCallHandler:
     for name, value in overrides.items():
         setattr(handler, name, value)
     return handler
-
-
-def make_mock_websocket() -> MagicMock:
-    ws = MagicMock()
-    ws.send_text = AsyncMock()
-    ws.close = AsyncMock()
-    return ws

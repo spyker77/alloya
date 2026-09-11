@@ -158,18 +158,15 @@ describe('buildTranscriptRows', () => {
 
 	it('authority boundaries split adjacent assistant groups and use only the captured specialist name', () => {
 		for (const kind of [MessageKind.HANDOFF, MessageKind.HANDOVER, MessageKind.HANDOVER_FAILED]) {
-			const rows = buildTranscriptRows(
-				[msg('assistant', 'До', 0), msg('system', 'Поддержка', 1, kind), msg('assistant', 'После', 2)],
-				'Продажи'
-			);
+			const rows = buildTranscriptRows([
+				msg('assistant', 'До', 0),
+				msg('system', 'Поддержка', 1, kind),
+				msg('assistant', 'После', 2)
+			]);
 			const turns = rows.filter((row) => row.kind === 'message');
 			expect(turns.map((row) => [row.isFirstInGroup, row.isLastInGroup])).toEqual([
 				[true, true],
 				[true, true]
-			]);
-			expect(turns.map((row) => row.assistantName)).toEqual([
-				'Продажи',
-				kind === MessageKind.HANDOFF ? 'Поддержка' : 'Продажи'
 			]);
 		}
 	});

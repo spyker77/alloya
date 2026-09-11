@@ -202,6 +202,7 @@
 			subscription: billingOverview.data?.subscription ?? null,
 			cycleSecondsUsed: billingOverview.data?.cycle_seconds_used ?? 0,
 			includedSecondsRemaining: billingOverview.data?.included_seconds_remaining ?? 0,
+			includedSecondsTotal: billingOverview.data?.included_seconds_total ?? 0,
 			monthlyBurnMinor: billingOverview.data?.monthly_burn_minor ?? 0
 		})
 	);

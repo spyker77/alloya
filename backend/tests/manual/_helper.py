@@ -34,7 +34,7 @@ def _resolve_phone(cli_value: str | None, env_var: str, role: str, cli_flag: str
         return env_value
     print(f"❌ No {role} phone number configured.\n")
     print(f"   Set {env_var} in your shell, e.g.:")
-    print(f"     export {env_var}=+79991234567")
+    print(f"     export {env_var}=+70001234567")
     print(f"   or pass {cli_flag} <number> on the CLI.")
     print("\n   Use a number you can answer — these tests place a real call")
     print("   and you validate the audio by picking up.")

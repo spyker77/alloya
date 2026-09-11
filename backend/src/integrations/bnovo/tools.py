@@ -52,7 +52,7 @@ FIND_BOOKING_BY_PHONE = ToolDefinition(
         "properties": {
             "phone": {
                 "type": "string",
-                "description": "Номер телефона собеседника в любом формате (например, +79991234567 или 79991234567).",
+                "description": "Номер телефона собеседника в любом формате (например, +70001234567 или 80001234567).",
             },
             "date_from": {
                 "type": "string",

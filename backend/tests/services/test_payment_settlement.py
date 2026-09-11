@@ -23,6 +23,7 @@ from src.services.payment import PaymentService
 from src.services.payment_metadata import PARTNER_ATTRIBUTION_CAPTURED_KEY
 from src.services.renewal_settlement import SUPERSEDED_REASON, reserve_renewal_credit
 from src.taskiq.tasks.notification import dispatch_notification_task
+from src.utils.billing_dates import add_months
 from src.utils.time_utils import utcnow
 
 
@@ -497,6 +498,41 @@ async def test_reactivation_inside_the_usage_month_keeps_the_spend_odometer(db_s
     assert result.status == SubscriptionStatusEnum.ACTIVE
     assert result.cycle_debit_minor == 80_000
     assert result.usage_cycle_start == cycle_start
+
+
+async def test_reactivation_inside_a_blended_cycle_folds_the_credit_and_ends_the_terms(
+    db_session,
+    test_user,
+    create_billing_plan,
+    create_subscription,
+):
+    now = utcnow()
+    cycle_start = now - timedelta(days=16)
+    boundary = now - timedelta(days=8)
+    old = await create_billing_plan(included_minutes=10_000)
+    cheap = await create_billing_plan(included_minutes=1_000)
+    sub = await create_subscription(
+        plan=cheap,
+        previous_plan_id=old.id,
+        usage_cycle_start=cycle_start,
+        usage_anchor_day=cycle_start.day,
+        current_period_start=boundary,
+        current_period_end=now + timedelta(days=22),
+        cycle_bundle_seconds_used=203_940,
+    )
+    cycle_seconds = (add_months(cycle_start.day, cycle_start, 1) - cycle_start).total_seconds()
+    elapsed = (boundary - cycle_start).total_seconds()
+    share = int((cheap.included_minutes - old.included_minutes) * 60 * elapsed / cycle_seconds)
+
+    result = await PaymentService(db_session)._activate_or_create_subscription(
+        workspace_id=test_user.workspace_id,
+        plan_id=cheap.id,
+        payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
+    )
+
+    assert result.previous_plan_id is None
+    assert share < 0
+    assert result.cycle_bundle_seconds_used == sub.cycle_bundle_seconds_used == 203_940 + share
 
 
 async def test_reactivation_after_a_stale_usage_month_starts_a_fresh_cycle(db_session, test_user, create_subscription):

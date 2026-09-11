@@ -40,7 +40,7 @@ from src.services.payment_lifetime import pending_can_still_settle
 from src.services.phone_number import publish_phone_statuses
 from src.services.plan_catalog import plan_price
 from src.services.subscription_cancel import cancel_subscription
-from src.services.subscription_period import period_is_prepaid
+from src.services.subscription_period import clear_prepaid_terms, period_is_prepaid
 from src.services.subscription_schedule import (
     ScheduledPlanChange,
     clear_scheduled_plan_change,
@@ -226,6 +226,7 @@ class PlanChangeMixin:
             balance_applied = net_charge
 
         bundle_used = elapsed_share_of_bundle_delta(subscription, old_plan, new_plan, now)
+        clear_prepaid_terms(subscription)
         await rebase_bundle_usage(self.db, subscription, bundle_used)
         subscription.plan = new_plan
         subscription.cancel_at_period_end = False

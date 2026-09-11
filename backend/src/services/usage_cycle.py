@@ -49,31 +49,47 @@ def is_stale(subscription: Subscription, now: datetime) -> bool:
 
 
 def bundle_seconds_used(subscription: Subscription, now: datetime) -> int:
-    used = 0 if is_stale(subscription, now) else subscription.cycle_bundle_seconds_used
+    return 0 if is_stale(subscription, now) else subscription.cycle_bundle_seconds_used
+
+
+def boundary_inside_this_cycle(subscription: Subscription, now: datetime) -> bool:
     boundary = subscription.current_period_start
-    if (
+    return (
         subscription.previous_plan_id is not None
         and subscription.usage_cycle_start <= boundary <= now
         and cycle_start_for(subscription, boundary) == cycle_start_for(subscription, now)
-    ):
-        return rebased_bundle_seconds(subscription, subscription.previous_plan, subscription.plan, boundary, used)
-    return used
+    )
 
 
-def rebased_bundle_seconds(
+def elapsed_share_of_delta(
     subscription: Subscription,
     old_plan: BillingPlan,
     new_plan: BillingPlan,
     at: datetime,
-    used: int,
 ) -> int:
     cycle_start = cycle_start_for(subscription, at)
     cycle = (cycle_end_for(subscription, at) - cycle_start).total_seconds()
     if cycle <= 0:
-        return used
+        return 0
     elapsed = min(max((at - cycle_start).total_seconds(), 0.0), cycle)
-    delta_seconds = (new_plan.included_minutes - old_plan.included_minutes) * 60
-    return max(0, used + int(delta_seconds * elapsed / cycle))
+    return int((new_plan.included_minutes - old_plan.included_minutes) * 60 * elapsed / cycle)
+
+
+def prepaid_share_of_cycle(subscription: Subscription, plan: BillingPlan, now: datetime) -> int:
+    if not boundary_inside_this_cycle(subscription, now):
+        return 0
+    return elapsed_share_of_delta(subscription, subscription.previous_plan, plan, subscription.current_period_start)
+
+
+def cycle_allowance_seconds(subscription: Subscription, plan: BillingPlan, now: datetime) -> int:
+    return plan.included_minutes * 60 - prepaid_share_of_cycle(subscription, plan, now)
+
+
+def settled_bundle_seconds(subscription: Subscription, now: datetime) -> int:
+    used = bundle_seconds_used(subscription, now)
+    if not boundary_inside_this_cycle(subscription, now):
+        return used
+    return used + prepaid_share_of_cycle(subscription, subscription.plan, now)
 
 
 def elapsed_share_of_bundle_delta(
@@ -82,7 +98,8 @@ def elapsed_share_of_bundle_delta(
     new_plan: BillingPlan,
     now: datetime,
 ) -> int:
-    return rebased_bundle_seconds(subscription, old_plan, new_plan, now, bundle_seconds_used(subscription, now))
+    used = settled_bundle_seconds(subscription, now)
+    return used + elapsed_share_of_delta(subscription, old_plan, new_plan, now)
 
 
 def debit_minor(subscription: Subscription, now: datetime) -> int:
@@ -113,5 +130,6 @@ def consume_bundle_seconds(subscription: Subscription, cycle: SubscriptionUsageC
 
 
 def rebase_cycle_bundle(subscription: Subscription, cycle: SubscriptionUsageCycle, used_seconds: int) -> None:
-    cycle.bundle_adjustment_seconds += used_seconds - subscription.cycle_bundle_seconds_used
-    subscription.cycle_bundle_seconds_used = used_seconds
+    stored = max(0, used_seconds)
+    cycle.bundle_adjustment_seconds += stored - subscription.cycle_bundle_seconds_used
+    subscription.cycle_bundle_seconds_used = stored

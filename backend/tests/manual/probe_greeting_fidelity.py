@@ -66,7 +66,7 @@ async def _one_response(ws, deadline: float) -> str:
     return spoken
 
 
-CALL_FACT = "[КОНТЕКСТ — не от собеседника]: обратный звонок будет сделан на номер +79991234567."
+CALL_FACT = "[КОНТЕКСТ — не от собеседника]: обратный звонок будет сделан на номер +70001234567."
 
 
 async def run_once(mode: str, initial_message: str, base_prompt: str, two_turn: bool, call_fact: bool) -> dict:

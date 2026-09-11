@@ -34,9 +34,9 @@ RECONCILED = {
         "a past or unparsable time books nothing",
     ),
     ("ExtractedCallback", "phone"): Reconciled(
-        "src.utils.phone:extracted_callback_number",
-        "src.handlers.call_helpers.control_plane:ControlPlaneMixin._cp_schedule_callback",
-        "a number that is not a dialable shape sends the caller back to redictate it",
+        "src.ai.grounding:digits_the_caller_said",
+        "src.handlers.call_helpers.control_plane:ControlPlaneMixin._cp_dictated_callback_number",
+        "a number the caller never spoke is never dialled, and a wrong shape sends them back to redictate it",
     ),
     ("MoodPoint", "caller_turn_index"): Reconciled(
         "src.ai.call_analyst:reconcile_mood_curve",

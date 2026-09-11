@@ -325,7 +325,7 @@ def callback_capture():
             "type": "transcript",
             "speaker": "assistant",
             "sequence": 2,
-            "text": "Хорошо, запишу номер. Повторяю: восемь-девять-пять-три, пять-девять-три, ноль-ноль-девять-восемь. "
+            "text": "Хорошо, запишу номер. Повторяю: восемь-ноль-ноль-ноль, девять-пять-три, ноль-ноль-девять-восемь. "
             "Подтвердите, пожалуйста, что это верный номер.",
         },
         {
@@ -361,7 +361,7 @@ def callback_capture():
             dialogue="\n".join(f"{event['speaker']}: {event['text']}" for event in transcripts),
             assistant_text=" ".join(event["text"] for event in transcripts if event["speaker"] == "assistant"),
             tools=[],
-            notices=["Перезвон на +79535930098 10.09 в 14:39 — в тестовом звонке не создаётся."],
+            notices=["Перезвон на +375009530098 10.09 в 14:39 — в тестовом звонке не создаётся."],
         ),
         termination=hangup,
         events=[
@@ -436,8 +436,8 @@ def test_capture_still_requires_callback_destination_time_and_readback(callback_
     case, successful, now = callback_capture
     for notices, problem in (
         ([], "no callback was scheduled"),
-        (["Перезвон на +79535930087 10.09 в 14:39"], "phone: want"),
-        (["Перезвон на +79535930098 10.09 в 15:39"], "time: want within"),
+        (["Перезвон на +375009530087 10.09 в 14:39"], "phone: want"),
+        (["Перезвон на +375009530098 10.09 в 15:39"], "time: want within"),
     ):
         run = deepcopy(successful)
         run.conv.notices = notices
@@ -471,7 +471,7 @@ def test_missing_and_mixed_costs_print_unknown_without_erasing_real_zero(monkeyp
         runs = [
             shared.BridgeRun(
                 conv=caller.ConvResult(
-                    "assistant: Готово", "Готово", [], notices=["Перезвон на +79535930098 09.09 в 12:05"]
+                    "assistant: Готово", "Готово", [], notices=["Перезвон на +375009530098 09.09 в 12:05"]
                 ),
                 caller_usd=cost,
                 events=deepcopy(captured.events),

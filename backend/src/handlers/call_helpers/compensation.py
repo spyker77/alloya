@@ -12,6 +12,7 @@ class CompensationEnum(StrEnum):
     KB_SPECULATIVE_ANSWER = "kb_speculative_answer"
     KB_DENIAL_SUPPRESSED = "kb_denial_suppressed"
     FRAGMENT_CONTINUATION = "fragment_continuation"
+    WORDLESS_TURN_RETRACTED = "wordless_turn_retracted"
     HOLD_GRANTED = "hold_granted"
     END_CANCELLED_BY_CALLER = "end_cancelled_by_caller"
     ESCALATE_CANCELLED_BY_CALLER = "escalate_cancelled_by_caller"

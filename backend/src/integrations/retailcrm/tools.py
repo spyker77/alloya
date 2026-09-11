@@ -26,7 +26,7 @@ CREATE_ORDER = ToolDefinition(
             },
             "phone": {
                 "type": "string",
-                "description": "Телефон собеседника в формате E.164 (например, +79991234567).",
+                "description": "Телефон собеседника в формате E.164 (например, +70001234567).",
             },
             "email": {
                 "type": "string",
@@ -67,7 +67,7 @@ FIND_CUSTOMER = ToolDefinition(
         "properties": {
             "phone": {
                 "type": "string",
-                "description": "Телефон собеседника в формате E.164 (например, +79991234567).",
+                "description": "Телефон собеседника в формате E.164 (например, +70001234567).",
             },
         },
         "required": ["phone"],

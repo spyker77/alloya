@@ -7,11 +7,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.enums.billing import BalanceReasonEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.infrastructure.db import lock_rows
 from src.models.billing import BillingPlan, Invoice, Payment, Subscription
-from src.services.call_billing import checkpoint_usage_cycle, rebase_renewal_usage
+from src.services.call_billing import checkpoint_usage_cycle
 from src.services.invoice import InvoiceService
 from src.services.ledger import apply_balance_delta
 from src.services.phone_number import PhoneNumberService
-from src.services.subscription_period import effective_plan, preserve_prepaid_terms, renew_period
+from src.services.subscription_period import preserve_prepaid_terms, renew_period
 from src.services.subscription_schedule import clear_scheduled_plan_change
 from src.services.subscription_state import transition
 from src.utils.billing_dates import next_billing_date
@@ -110,9 +110,8 @@ async def settle_renewal_payment(
 ) -> Invoice:
     now = utcnow()
     await checkpoint_usage_cycle(db, subscription, now)
-    old_plan = effective_plan(subscription, now)
     credit_applied = credit_reserved_for(payment)
-    preserve_prepaid_terms(subscription, plan, renewal_bounds(subscription)[0])
+    preserve_prepaid_terms(subscription, plan)
     subscription.plan = plan
     clear_scheduled_plan_change(subscription)
     if payment.payment_provider is not None:
@@ -121,7 +120,6 @@ async def settle_renewal_payment(
     subscription.cancelled_at = None
     transition(subscription, SubscriptionStatusEnum.ACTIVE, "renewal payment settled")
     period_start, period_end = renew_period(subscription)
-    await rebase_renewal_usage(db, subscription, old_plan, now)
     subscription.funding_payment_id = payment.id
     payment.service_period_start = period_start
     payment.service_period_end = period_end
@@ -145,13 +143,11 @@ async def settle_renewal_from_credit(
 ) -> Invoice:
     now = utcnow()
     await checkpoint_usage_cycle(db, subscription, now)
-    old_plan = effective_plan(subscription, now)
-    preserve_prepaid_terms(subscription, plan, renewal_bounds(subscription)[0])
+    preserve_prepaid_terms(subscription, plan)
     subscription.plan = plan
     clear_scheduled_plan_change(subscription)
     transition(subscription, SubscriptionStatusEnum.ACTIVE, "renewed from credit balance")
     period_start, period_end = renew_period(subscription)
-    await rebase_renewal_usage(db, subscription, old_plan, now)
     subscription.funding_payment_id = None
     await supersede_pending_renewals(db, subscription, period_start, None)
     invoice = await InvoiceService(db).create_period_invoice(
