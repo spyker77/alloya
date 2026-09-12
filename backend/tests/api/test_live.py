@@ -435,8 +435,15 @@ async def test_disconnect_detection_cancellation_drains_both_tasks():
     assert sorted(stopped) == [0, 1]
 
 
-async def test_send_processing_calls_from_db_sends_sorted_messages(db_session, create_call, mock_websocket, test_user):
+async def test_send_processing_calls_from_db_sends_sorted_messages(
+    db_session,
+    create_call,
+    create_call_session,
+    mock_websocket,
+    test_user,
+):
     call = await create_call(status=CallStatusEnum.PROCESSING, owner=test_user)
+    await create_call_session(call.id, call.phone_number_id, call.workspace_id)
 
     # Add messages out of order to ensure sorting by sequence.
     message_two = Message(call_id=call.id, speaker=SpeakerEnum.ASSISTANT, content="second", sequence=2)
@@ -842,8 +849,20 @@ async def test_whisper_requires_request_identity_and_owner_availability(
     listener.assert_not_awaited()
 
 
-async def test_subscribe_call_returns_snapshot(db_session, create_call, mock_websocket, test_user):
-    call = await create_call(status=CallStatusEnum.PROCESSING, owner=test_user)
+async def test_subscribe_call_returns_snapshot(
+    db_session,
+    create_call,
+    mock_websocket,
+    test_user,
+    assistant_config_factory,
+):
+    config = assistant_config_factory(system_prompt="PRIVATE_PLATFORM_INSTRUCTIONS").model_dump(mode="json")
+    call = await create_call(
+        status=CallStatusEnum.PROCESSING,
+        owner=test_user,
+        assistant_config=config,
+        assistant_config_history=[{"config": config}],
+    )
     message = Message(call_id=call.id, speaker=SpeakerEnum.CALLER, content="hello", sequence=1)
     db_session.add(message)
     await db_session.commit()
@@ -858,6 +877,11 @@ async def test_subscribe_call_returns_snapshot(db_session, create_call, mock_web
     assert payload["call"]["id"] == str(call.id)
     assert len(payload["call"]["messages"]) == 1
     assert payload["call"]["messages"][0]["content"] == "hello"
+    for snapshot in (payload["call"]["assistant_config"], payload["call"]["assistant_config_history"][0]["config"]):
+        assert "system_prompt" not in snapshot
+        assert snapshot["raw_system_prompt"] == config["raw_system_prompt"]
+    await db_session.refresh(call)
+    assert call.assistant_config == config
 
 
 async def test_subscribe_call_wrong_workspace(db_session, create_call, mock_websocket, test_user, create_test_user):

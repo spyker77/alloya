@@ -853,9 +853,11 @@ def _delivered_audio_count(leg, handler):
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])
 @pytest.mark.parametrize("delivered", [False, True])
+@pytest.mark.parametrize("compliant", [False, True])
 async def test_a_reconnected_failed_route_preserves_the_terminal_reply_contract(
     leg,
     delivered,
+    compliant,
     assistant_config_factory,
     monkeypatch,
 ):
@@ -875,7 +877,7 @@ async def test_a_reconnected_failed_route_preserves_the_terminal_reply_contract(
     old = _Tape([])
     h.provider_ws = h._cp_contaminated_ws = old
     h._cp_play_reengagement = AsyncMock(return_value=True)
-    fresh = _recovery_tape(chunk, "Передам вопрос менеджеру и перезвоню." if delivered else failure)
+    fresh = _recovery_tape(chunk, failure if compliant else "Лицензия стоит 4500 рублей. Передам вопрос менеджеру.")
     monkeypatch.setattr(control_plane_module, "connect_realtime_ws", AsyncMock(return_value=fresh))
 
     await h._cp_reconnect_session()
@@ -894,10 +896,12 @@ async def test_a_reconnected_failed_route_preserves_the_terminal_reply_contract(
         await h._cp_dispatch_provider_event(raw)
         h.clock.advance(0.4)
     await h._cp_await_tail()
+    await h._cp_drain_history()
 
-    assert texts(h) == [failure]
-    assert _delivered_audio_count(leg, h) == int(not delivered)
-    assert h._cp_answered_turn == h._cp_caller_turns
+    assert texts(h) == ([failure] if delivered or compliant else [])
+    assert _delivered_audio_count(leg, h) == int(not delivered and compliant)
+    assert (h._cp_answered_turn == h._cp_caller_turns) is (delivered or compliant)
+    assert "4500" not in h._build_reconnect_summary()
     assert not h._reconnect_requested
 
 
@@ -1043,6 +1047,7 @@ async def test_a_real_prefetched_read_survives_taint_and_reconnect_exactly_once(
                         release.set()
                         await h._cp_tool_prefetch
             await h._cp_await_tail()
+            await h._cp_tick_response_debt()
             assert h._reconnect_requested and tape.state.name == "CLOSED"
             assert not any(event["type"] == "response.create" for event in tape.sent)
             assert h._cp_answered_turn != h._cp_caller_turns
@@ -1793,16 +1798,24 @@ async def test_a_patience_held_reply_never_marks_the_turn_answered(leg: str):
 
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])
-async def test_a_completed_answer_pays_the_debt_before_a_late_continuation_stalls(leg: str):
+@pytest.mark.parametrize("text", ["да", "Работаем до 21:00", "У нас три тарифа: «Росток», «Дерево» и «Оазис»."])
+async def test_a_completed_answer_pays_the_debt_before_a_late_continuation_stalls(leg: str, text: str):
     h, chunk, _texts = _delivery_leg(leg)
     h._cp_play_reengagement = AsyncMock(return_value=True)
     clock = _drive_clock(h)
     tape = _Tape(
         [
-            {"type": "response.created"},
-            _audio("A", chunk),
-            _spoken("У нас три тарифа: «Росток», «Дерево» и «Оазис»."),
-            {"type": "response.created"},
+            {"type": "response.created", "response": {"id": "ae456aeb-914f-4ada-9949-c67478a65ef2"}},
+            _audio("A", chunk) | {"response_id": "ae456aeb-914f-4ada-9949-c67478a65ef2"},
+            {
+                "type": "response.done",
+                "response": {
+                    **_spoken(text)["response"],
+                    "id": "ae456aeb-914f-4ada-9949-c67478a65ef2",
+                    "status": "completed",
+                },
+            },
+            {"type": "response.created", "response": {"id": "74592013-0001-4c9a-a64a-fa1a07454903"}},
         ]
     )
     h.provider_ws = tape
@@ -1814,6 +1827,7 @@ async def test_a_completed_answer_pays_the_debt_before_a_late_continuation_stall
     await h._cp_tick_response_debt()
     await h._cp_dispatch_provider_event(await anext(iterator))
     await h._cp_await_tail()
+    assert _texts(h) == [text]
     await h._cp_dispatch_provider_event(await anext(iterator))
     clock.advance(TIMEOUTS.MIDSTREAM_STALL_DEADLINE + 2.0)
     await h._cp_tick_response_debt()

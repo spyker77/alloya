@@ -21,12 +21,14 @@ def test_privacy_terms_urls_derived_from_base_url():
     cfg = _config(PUBLIC_BASE_URL="https://alloya.by")
     assert cfg.PRIVACY_URL == "https://alloya.by/privacy"
     assert cfg.TERMS_URL == "https://alloya.by/terms"
+    assert cfg.BRAND_MARK_URL == "https://alloya.by/apple-touch-icon.png"
 
 
 def test_url_derivation_strips_trailing_slash():
     cfg = _config(PUBLIC_BASE_URL="https://alloya.kz/")
     assert cfg.PRIVACY_URL == "https://alloya.kz/privacy"
     assert cfg.TERMS_URL == "https://alloya.kz/terms"
+    assert cfg.BRAND_MARK_URL == "https://alloya.kz/apple-touch-icon.png"
 
 
 def test_defaults_are_ru_shaped():

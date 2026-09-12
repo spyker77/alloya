@@ -43,12 +43,11 @@
 	</div>
 	<p class="text-muted-foreground mt-1 text-sm">{msgs?.desc() ?? ''}</p>
 
-	<div class="mt-6 space-y-1">
-		<span class="text-foreground block text-3xl font-extrabold tracking-tight @xs:text-4xl">
+	<div class="mt-6 flex items-baseline gap-2">
+		<span class="text-foreground text-3xl font-extrabold tracking-tight @xs:text-4xl">
 			{formatPriceMajor(price, currency)}
 		</span>
-		<span class="text-muted-foreground block text-sm font-medium whitespace-nowrap"
-			>{m.website_pricing_tier_per_month()}</span
+		<span class="text-muted-foreground text-sm font-medium whitespace-nowrap">{m.website_pricing_tier_per_month()}</span
 		>
 	</div>
 

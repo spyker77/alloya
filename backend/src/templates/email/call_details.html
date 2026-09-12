@@ -1,155 +1,29 @@
 {% extends "_base.html" %}
-
 {% block title %}Детали звонка{% endblock %}
-
-{% block styles %}
-        .meta-info {
-            background-color: {{ palette.bg }};
-            border: 1px solid {{ palette.border }};
-            border-radius: 8px;
-            padding: 16px;
-            margin-bottom: 24px;
-            text-align: left;
-        }
-
-        .meta-row {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 8px 0;
-            border-bottom: 1px solid {{ palette.border }};
-        }
-
-        .meta-row:last-child {
-            border-bottom: none;
-            padding-bottom: 0;
-        }
-
-        .meta-row:first-child {
-            padding-top: 0;
-        }
-
-        .meta-label {
-            color: {{ palette.muted }};
-            font-size: 14px;
-        }
-
-        .meta-value {
-            font-weight: 600;
-            color: {{ palette.fg }};
-            font-size: 14px;
-        }
-
-        .summary {
-            background-color: {{ palette.bg }};
-            border: 1px solid {{ palette.border }};
-            padding: 16px;
-            border-radius: 8px;
-            margin-bottom: 24px;
-            color: {{ palette.fg }};
-            font-size: 14px;
-            text-align: left;
-        }
-
-        .transcript {
-            background-color: {{ palette.bg }};
-            border: 1px solid {{ palette.border }};
-            border-radius: 8px;
-            padding: 16px;
-            font-size: 14px;
-            text-align: left;
-        }
-
-        .message {
-            padding: 12px 0;
-            border-bottom: 1px solid {{ palette.border }};
-        }
-
-        .message:last-child {
-            border-bottom: none;
-            padding-bottom: 0;
-        }
-
-        .message:first-child {
-            padding-top: 0;
-        }
-
-        .message-role {
-            font-weight: 600;
-            margin-bottom: 4px;
-            font-size: 12px;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-        }
-
-        .message-role.user {
-            color: {{ palette.primary }};
-        }
-
-        .message-role.assistant {
-            color: {{ palette.accent }};
-        }
-
-        .message-content {
-            color: {{ palette.fg }};
-            line-height: 1.6;
-        }
-{% endblock %}
-
+{% block preheader %}Итог разговора и расшифровка — внутри{% endblock %}
 {% block content %}
-            <h1>Детали звонка</h1>
-
-            {% if summary %}
-            <div class="section-title">Резюме</div>
-            <div class="summary">
-                {{ summary }}
-            </div>
-            {% endif %}
-
-            <div class="meta-info">
-                <div class="meta-row">
-                    <span class="meta-label">Ассистент</span>
-                    <span class="meta-value">{{ assistant_name }}</span>
-                </div>
-                <div class="meta-row">
-                    <span class="meta-label">Направление</span>
-                    <span class="meta-value">{{ direction }}</span>
-                </div>
-                <div class="meta-row">
-                    <span class="meta-label">Собеседник</span>
-                    <span class="meta-value">{{ counterparty_number }}</span>
-                </div>
-                <div class="meta-row">
-                    <span class="meta-label">Длительность</span>
-                    <span class="meta-value">{{ duration }}</span>
-                </div>
-                <div class="meta-row">
-                    <span class="meta-label">Дата</span>
-                    <span class="meta-value">{{ call_date }}</span>
-                </div>
-                {% if sentiment_label %}
-                <div class="meta-row">
-                    <span class="meta-label">Настроение</span>
-                    <span class="sentiment-badge sentiment-{{ sentiment_class }}">{{ sentiment_label }}</span>
-                </div>
-                {% endif %}
-            </div>
-
-            {% if recording_url %}
-            <div class="section-title">Запись</div>
-            <a href="{{ recording_url }}" class="cta-button">Прослушать запись</a>
-            {% endif %}
-
-            <div class="section-title">Расшифровка</div>
-            <div class="transcript">
-                {% for message in messages %}
-                <div class="message">
-                    <div class="message-role {{ message.role }}">{{ message.role_display }}</div>
-                    <div class="message-content">{% for line in message.content_lines %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
-                </div>
-                {% endfor %}
-                {% if not messages %}
-                <p style="color: {{ palette.muted }}; font-style: italic; margin: 0;">Расшифровка недоступна.</p>
-                {% endif %}
-            </div>
+    <h1>Детали звонка</h1>
+    <p class="muted" style="color:{{ palette.muted }};">{{ call_date }} · {{ duration }}</p>
+    {% if summary %}
+        <h2>Итог</h2>
+        <p>{% for line in summary.splitlines() %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>
+    {% endif %}
+    {{ details(
+        [("Ассистент", assistant_name), ("Звонок", direction), ("Собеседник", counterparty_number)]
+        + ([("Настроение", sentiment_label)] if sentiment_label else [])
+    ) }}
+    {{ cta(call_url, "Открыть звонок") }}
+    {% if recording_url %}
+        <a href="{{ recording_url }}" style="display:inline-block;padding:12px 0;font-size:14px;line-height:20px;">Прослушать запись</a>
+        <p class="muted" style="color:{{ palette.muted }};font-size:13px;">Ссылка действует 7 дней. Пока запись хранится в аллоя, она доступна в карточке звонка.</p>
+    {% endif %}
+    <h2>Расшифровка</h2>
+    {% for message in messages %}
+        <div class="message">
+            <div class="message-role {{ message.role }}">{{ message.role_display }}</div>
+            <div class="message-content">{% for line in message.content_lines %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
+        </div>
+    {% else %}
+        <p class="muted" style="color:{{ palette.muted }};">Расшифровка недоступна.</p>
+    {% endfor %}
 {% endblock %}

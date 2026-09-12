@@ -26,7 +26,7 @@ const ASSISTANTS = ['Анна', 'Борис', 'Вера'].map((name, index) => (
 	voice: 'alexander',
 	amplua: 'neutral',
 	first_message: null,
-	first_message_mode: 'assistant_speaks_first',
+	first_message_mode: 'assistant-speaks-first',
 	enabled_builtin_tools: [],
 	recording_enabled: false,
 	recording_consent_message: null,
@@ -156,10 +156,10 @@ async function measure(page) {
 				);
 			})
 			.map((e) => e.textContent),
-		warningLinks: [...document.querySelectorAll('[role="alert"] a')].map((a) => ({
-			text: a.textContent,
-			width: a.clientWidth,
-			scroll: a.scrollWidth
+		profileLinks: [...document.querySelectorAll('form a[aria-label^="Профиль:"]')].map((a) => ({
+			label: a.getAttribute('aria-label'),
+			width: a.getBoundingClientRect().width,
+			height: a.getBoundingClientRect().height
 		})),
 		truncated: [...document.querySelectorAll('main .truncate')]
 			.filter((e) => e.scrollWidth > e.clientWidth)
@@ -168,9 +168,8 @@ async function measure(page) {
 }
 
 async function capture(page, key, width, theme, expected) {
-	const warnings = page.getByRole('alert').filter({ hasText: 'Без файлов знаний' });
-	assert.equal(await warnings.count(), expected.warning ? 1 : 0, key);
-	if (expected.warning) assert.deepEqual(await warnings.locator('a').allTextContents(), expected.warning);
+	const warnings = page.locator('button[aria-pressed="true"]').filter({ hasText: 'Без файлов знаний' });
+	assert.deepEqual(await warnings.locator('p.truncate.font-medium').allTextContents(), expected.warning ?? [], key);
 	const test = page.getByRole('button', { name: 'Тестировать', exact: true });
 	if (expected.test !== undefined) {
 		assert.equal(await test.count(), expected.test === null ? 0 : 1, key);
@@ -178,17 +177,23 @@ async function capture(page, key, width, theme, expected) {
 	}
 	if (expected.draft !== undefined)
 		assert.equal(await page.locator('#team-test-draft').count(), expected.draft ? 1 : 0, key);
-	if (expected.saved) assert.ok((await page.locator('#team-test-config').textContent()).includes(expected.saved), key);
+	if (expected.entry) assert.ok((await page.locator('#team-entry').textContent()).includes(expected.entry), key);
 	await page.evaluate(() => window.scrollTo(0, 0));
+	assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), true);
 	const geometry = await measure(page);
 	const filename = `${key}-${theme}-${width}.png`;
-	await page.screenshot({ path: resolve(OUT, filename), fullPage: true, animations: 'disabled' });
+	await page.screenshot({ path: resolve(OUT, filename), animations: 'disabled' });
+	if (await page.locator('#team-entry').count()) {
+		await page.locator('#team-entry').scrollIntoViewIfNeeded();
+		await page.screenshot({ path: resolve(OUT, filename.replace('.png', '-entry.png')), animations: 'disabled' });
+	}
+	assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), true);
 	report.cells.push({ key, width, theme, filename, expected, geometry });
 	assert.ok(geometry.page <= geometry.viewport, `${filename}: horizontal overflow ${JSON.stringify(geometry)}`);
 	assert.deepEqual(geometry.escaped, [], `${filename}: content escapes its container`);
 	assert.ok(
-		geometry.warningLinks.every((link) => link.scroll <= link.width + 1),
-		`${filename}: clipped knowledge links`
+		geometry.profileLinks.every((link) => link.width >= 44 && link.height >= 44),
+		`${filename}: undersized profile links`
 	);
 }
 
@@ -203,6 +208,7 @@ try {
 			const context = await browser.newContext({
 				viewport: { width, height: 900 },
 				colorScheme: theme,
+				hasTouch: true,
 				serviceWorkers: 'block',
 				reducedMotion: 'reduce'
 			});
@@ -241,15 +247,15 @@ try {
 				.locator('button[aria-pressed]')
 				.first()
 				.evaluate((e) => {
-					e.style.width = '2000px';
+					e.style.minWidth = '2000px';
 				});
 			assert.ok((await measure(page)).escaped.length > 0, 'containment positive control must detect an escaped card');
 			await page
 				.locator('button[aria-pressed]')
 				.first()
-				.evaluate((e) => e.style.removeProperty('width'));
+				.evaluate((e) => e.style.removeProperty('min-width'));
 			assert.deepEqual((await measure(page)).escaped, [], 'containment positive control must restore cleanly');
-			const warningLink = page.getByRole('alert').getByRole('link', { name: 'Анна', exact: true });
+			const warningLink = page.getByRole('link', { name: 'Профиль: Анна', exact: true });
 			await page.locator('#team-name').focus();
 			for (let i = 0; i < 12 && !(await warningLink.evaluate((e) => e === document.activeElement)); i++)
 				await page.keyboard.press('Tab');
@@ -300,13 +306,13 @@ try {
 				warning: ['Анна', 'Вера'],
 				test: true,
 				draft: false,
-				saved: 'Анна'
+				entry: 'Анна'
 			});
 			await page.getByRole('button', { name: 'Тестировать', exact: true }).click();
-			await capture(page, 'edit-test-phone', width, theme, { warning: ['Анна', 'Вера'], saved: 'Анна' });
+			await capture(page, 'edit-test-phone', width, theme, { warning: ['Анна', 'Вера'], entry: 'Анна' });
 			await page.getByRole('radio', { name: 'Браузер', exact: true }).click();
 			await page.getByText('Соединяем…', { exact: true }).waitFor();
-			await capture(page, 'edit-test-connecting', width, theme, { warning: ['Анна', 'Вера'], saved: 'Анна' });
+			await capture(page, 'edit-test-connecting', width, theme, { warning: ['Анна', 'Вера'], entry: 'Анна' });
 			assert.ok(playgroundSocket, 'browser test must reach the playground socket');
 			const correction = {
 				type: 'transcript',
@@ -331,13 +337,20 @@ try {
 			const transcriptText = await page.locator('body').innerText();
 			assert.ok(transcriptText.indexOf(correction.text) < transcriptText.indexOf('Сначала уточните цену'));
 			assert.ok(transcriptText.indexOf('Сначала уточните цену') < transcriptText.indexOf('Лицензия стоит 3200 рублей'));
-			await capture(page, 'edit-test-interrupted-history', width, theme, { warning: ['Анна', 'Вера'], saved: 'Анна' });
-			await page.locator('input[type="radio"][value="assistant-1"]').check();
+			await capture(page, 'edit-test-interrupted-history', width, theme, { warning: ['Анна', 'Вера'], entry: 'Анна' });
+			await page.getByRole('button', { name: 'Кто начнёт разговор', exact: true }).click();
+			const entryOption = await page.getByRole('option', { name: 'Борис', exact: true }).evaluate((element) => ({
+				height: element.getBoundingClientRect().height,
+				minHeight: getComputedStyle(element).minHeight,
+				coarse: matchMedia('(pointer: coarse)').matches
+			}));
+			assert.ok(entryOption.height >= 44, JSON.stringify(entryOption));
+			await page.getByRole('option', { name: 'Борис', exact: true }).click();
 			await capture(page, 'edit-entry-draft', width, theme, {
 				warning: ['Анна', 'Вера'],
 				test: false,
 				draft: true,
-				saved: 'Анна'
+				entry: 'Борис'
 			});
 			assert.equal(await page.getByText('Протестируйте команду', { exact: true }).count(), 0);
 			state.pending = '/api/teams/team';
@@ -347,7 +360,7 @@ try {
 				warning: ['Анна', 'Вера'],
 				test: false,
 				draft: true,
-				saved: 'Анна'
+				entry: 'Борис'
 			});
 			state.release();
 			await page.getByText('Не удалось сохранить команду. Попробуйте ещё раз', { exact: true }).waitFor();
@@ -355,22 +368,23 @@ try {
 				warning: ['Анна', 'Вера'],
 				test: false,
 				draft: true,
-				saved: 'Анна'
+				entry: 'Борис'
 			});
-			await page.locator('input[type="radio"][value="assistant-0"]').check();
+			await page.getByRole('button', { name: 'Кто начнёт разговор', exact: true }).click();
+			await page.getByRole('option', { name: 'Анна', exact: true }).click();
 			await page.locator('button[aria-pressed]').filter({ hasText: 'Вера' }).click();
 			await capture(page, 'edit-membership-draft', width, theme, {
 				warning: ['Анна'],
 				test: false,
 				draft: true,
-				saved: 'Анна'
+				entry: 'Анна'
 			});
 			await page.close();
 
 			const documented = ASSISTANTS.map((a) => ({ ...a, knowledge_documents: [DOCUMENT] }));
 			state = fixture(documented, { ...TEAM, members: documented });
 			page = await open(context, state, '/dashboard/teams/team');
-			await capture(page, 'edit-files-selected', width, theme, { test: true, draft: false, saved: 'Анна' });
+			await capture(page, 'edit-files-selected', width, theme, { test: true, draft: false, entry: 'Анна' });
 			await page.close();
 
 			const stress = Array.from({ length: 7 }, (_, index) => ({
@@ -390,7 +404,21 @@ try {
 				warning: stress.map((a) => a.name),
 				test: true,
 				draft: false,
-				saved: LONG
+				entry: LONG
+			});
+			await page.getByRole('button', { name: 'Кто начнёт разговор', exact: true }).click();
+			const options = await page.getByRole('option').evaluateAll((elements) =>
+				elements.map((element) => ({
+					width: element.clientWidth,
+					scrollWidth: element.scrollWidth,
+					height: element.getBoundingClientRect().height
+				}))
+			);
+			assert.equal(options.length, stress.length);
+			assert.ok(options.every((option) => option.height >= 44 && option.scrollWidth <= option.width + 1));
+			await page.screenshot({
+				path: resolve(OUT, `entry-options-stress-${theme}-${width}.png`),
+				animations: 'disabled'
 			});
 			await page.close();
 			await context.close();

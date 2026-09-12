@@ -73,7 +73,7 @@ async def _bridge(
     telephony: bool,
     snr_db: float | None,
 ) -> BridgeRun:
-    run = BridgeRun()
+    run = BridgeRun(caller_model=model)
     rec_a = run.rec_a
     notices: list[str] = []
     tools: list[str] = []

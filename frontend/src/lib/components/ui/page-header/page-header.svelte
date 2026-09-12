@@ -33,7 +33,7 @@
 </script>
 
 <div class={cn('mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between', className)}>
-	<div class="flex items-center gap-4">
+	<div class="flex min-w-0 items-center gap-4">
 		{#if backHref}
 			<Button variant="ghost" size="icon" href={backHref} onclick={onBackClick} aria-label={m.common_goback()}>
 				<ChevronLeft class="h-5 w-5" />
@@ -42,9 +42,12 @@
 		{#if leading}
 			{@render leading()}
 		{/if}
-		<div>
+		<div class="min-w-0">
 			<div class="flex items-center gap-3">
-				<h1 class="text-3xl font-bold tracking-tight text-balance" aria-label={titleContent ? title : undefined}>
+				<h1
+					class="text-3xl font-bold tracking-tight text-balance wrap-anywhere"
+					aria-label={titleContent ? title : undefined}
+				>
 					{#if titleContent}
 						<span aria-hidden="true">{@render titleContent()}</span>
 					{:else}
@@ -63,7 +66,7 @@
 		</div>
 	</div>
 	{#if actions}
-		<div class={cn('flex flex-wrap items-center gap-2', backHref && 'pl-14 sm:pl-0')}>
+		<div class="flex max-w-full flex-wrap items-center gap-2 sm:shrink-0">
 			{@render actions()}
 		</div>
 	{/if}

@@ -1285,7 +1285,7 @@ async def test_telephony_cp_play_pcm_holds_echo_guard_through_tail(monkeypatch):
 
     monkeypatch.setattr("asyncio.sleep", rec_sleep)
 
-    await handler._cp_play_pcm(b"\x00\x00" * 200, 8000, IDLE_REENGAGE_LINE)
+    await handler._cp_play_pcm(b"\x00\x00" * 200, 8000, IDLE_REENGAGE_LINE, None)
 
     assert all(flag for _, flag in flags)
     assert flags[-1][0] == TIMEOUTS.IDLE_ECHO_TAIL  # last sleep is the echo-tail hold
@@ -1301,7 +1301,7 @@ async def test_telephony_injected_audio_stays_out_of_turn_tracker():
     handler.pcm_mirror_warned = set()
     handler.send_mark = AsyncMock()
 
-    await handler._cp_play_pcm(b"\x00\x00" * 240, 8000, IDLE_REENGAGE_LINE)  # a real injected nudge playback
+    await handler._cp_play_pcm(b"\x00\x00" * 240, 8000, IDLE_REENGAGE_LINE, None)  # a real injected nudge playback
 
     assert handler.turn.last_assistant_item is None  # never entered the response tracker
 
@@ -1374,7 +1374,7 @@ async def test_injected_audio_streams_paced_frames(monkeypatch):
     handler = _make_lifecycle_handler()
     monkeypatch.setattr("asyncio.sleep", AsyncMock())
 
-    await handler._cp_play_pcm(b"\x00\x00" * 800, 8000, IDLE_REENGAGE_LINE)
+    await handler._cp_play_pcm(b"\x00\x00" * 800, 8000, IDLE_REENGAGE_LINE, None)
 
     assert handler.telephony.send_audio.await_count == 5  # counted where the bytes leave, not at our own method
     assert handler._idle_nudge_in_flight is False  # flag restored after playback
@@ -1385,7 +1385,7 @@ async def test_injected_audio_aborts_when_call_finalized(monkeypatch):
     monkeypatch.setattr("asyncio.sleep", AsyncMock())
     handler.state.finalized = True
 
-    await handler._cp_play_pcm(b"\x00\x00" * 2000, 8000, IDLE_REENGAGE_LINE)
+    await handler._cp_play_pcm(b"\x00\x00" * 2000, 8000, IDLE_REENGAGE_LINE, None)
 
     handler.telephony.send_audio.assert_not_awaited()  # a finalize mid-nudge stops the clip immediately
     assert handler._idle_nudge_in_flight is False
@@ -1759,7 +1759,13 @@ async def test_supersede_survives_generated_search_vector(create_call, db_sessio
     handler.call = call
 
     await handler.update_call_messages(MessageBuilder.caller_message("привет"))
-    assert "search_vector" in handler.state.messages[-1].__dict__  # INSERT RETURNING loaded it
+    message_id = handler.state.messages[-1].id
+    async with db_context() as db:
+        loaded = (
+            await db.execute(select(Message).options(undefer(Message.search_vector)).where(Message.id == message_id))
+        ).scalar_one()
+    assert "search_vector" in loaded.__dict__ and loaded.search_vector is not None
+    handler.state.messages[-1] = loaded
 
     # Growing-prefix supersede must persist content without touching the GENERATED column.
     await handler.update_call_messages(MessageBuilder.caller_message("привет я не знаю о чём"))
@@ -1773,7 +1779,7 @@ async def test_supersede_survives_generated_search_vector(create_call, db_sessio
         .scalars()
         .all()
     )
-    assert len(rows) == 1 and rows[0].content == "привет я не знаю о чём"
+    assert len(rows) == 1 and rows[0].id == message_id and rows[0].content == "привет я не знаю о чём"
 
 
 async def test_persist_call_record_immune_to_generated_search_vector(create_call, db_session, fresh_session_db):
@@ -2286,12 +2292,13 @@ async def test_telephony_reconnect_redrives_pending_despite_persisted_bridge_lin
     monkeypatch.setattr(control_plane_module.CostService, "record_cost", record_cost)
     handler.realtime = _offline_provider()
     handler.finalize_call_once = AsyncMock()
-    handler._cp_play_pcm = AsyncMock()  # swallow audio egress
 
-    async def _persist(text):  # faithfully lands the bridge line in state.messages, no DB
-        handler.state.messages.append(MessageInput(speaker=SpeakerEnum.ASSISTANT, content=text))
+    async def deliver(pcm, rate, text, origin):
+        handler._cp_queue_audio_history(handler._cp_injected_message(text), origin)
+        return True
 
-    handler._cp_commit_injected_line = _persist
+    handler._cp_play_pcm = AsyncMock(side_effect=deliver)
+    handler._cp_persist_audio_history = AsyncMock()
     monkeypatch.setattr(
         "src.handlers.call_helpers.control_plane.synthesize_injected_line",
         AsyncMock(return_value=b"\x00\x00"),
@@ -2305,6 +2312,7 @@ async def test_telephony_reconnect_redrives_pending_despite_persisted_bridge_lin
     try:
         await handler._cp_reconnect_session()
     finally:
+        await handler._cp_drain_history()
         await handler._cp_drain_costs()
 
     record_cost.assert_awaited_once()
@@ -2466,12 +2474,12 @@ async def test_silence_clock_does_not_advance_through_our_own_injected_speech_te
     clock = 2000.0
     monkeypatch.setattr(clock_module.time, "monotonic", lambda: clock)
     handler._cp_mark_activity()
-    handler._cp_send_audio_chunk = AsyncMock()
+    handler._cp_send_audio_chunk = AsyncMock(return_value=True)
     monkeypatch.setattr("asyncio.sleep", AsyncMock())  # the loop paces in real time — don't wait out the clip
 
     rate = 8000  # telephony caller leg
     answer_seconds = 65
-    await handler._cp_play_pcm(b"\x00\x00" * (rate * answer_seconds), rate, "длинный ответ из базы знаний")
+    await handler._cp_play_pcm(b"\x00\x00" * (rate * answer_seconds), rate, "длинный ответ из базы знаний", None)
 
     for elapsed in (LIMITS.SILENCE_TIMEOUT - TIMEOUTS.IDLE_REENGAGE_LEAD, LIMITS.SILENCE_TIMEOUT):
         clock = 2000.0 + elapsed
@@ -2489,11 +2497,12 @@ async def test_telephony_injected_clip_stops_when_the_caller_talks_over_it(monke
     async def barge_in_once_two_frames_are_out(*_args, **_kwargs):
         if handler.telephony.send_audio.await_count >= 2:
             handler._cp_on_caller_turn()
+        return True
 
     handler.telephony.send_audio.side_effect = barge_in_once_two_frames_are_out
     monkeypatch.setattr("asyncio.sleep", AsyncMock())
 
-    await handler._cp_play_pcm(pcm, rate, "длинный ответ из базы знаний")
+    await handler._cp_play_pcm(pcm, rate, "длинный ответ из базы знаний", None)
 
     full_clip_frames = seconds / 0.02  # the leg emits 20ms frames
     assert handler.telephony.send_audio.await_count < full_clip_frames / 100
@@ -2572,7 +2581,8 @@ async def test_an_injected_line_is_stamped_where_it_was_actually_spoken(monkeypa
     handler.state = CallState()
     handler.recorder = SimpleNamespace(get_offset_ms=lambda: 29500)
     handler.state.response_start_offset_ms = 11845
-    handler._cp_play_pcm = AsyncMock()
+    handler._cp_send_audio_chunk = AsyncMock(return_value=True)
+    handler.clock.wait = AsyncMock()
     handler.assistant_config.voice = YandexVoiceEnum.MARINA
     handler.assistant_config.amplua = YandexAmpluaEnum.NEUTRAL
     handler.assistant_config.workspace_id = uuid4()
@@ -2583,15 +2593,23 @@ async def test_an_injected_line_is_stamped_where_it_was_actually_spoken(monkeypa
         AsyncMock(return_value=b"\x00\x00"),
     )
     committed: list = []
-    handler.update_call_messages = AsyncMock(side_effect=lambda m: committed.append(m))
+
+    async def persist(message, reserved):
+        if reserved is not None:
+            committed.append(message)
+
+    handler._cp_persist_audio_history = AsyncMock(side_effect=persist)
 
     try:
         await handler._cp_play_reengagement(IDLE_REENGAGE_LINE)
     finally:
+        await handler._cp_drain_history()
         await handler._cp_drain_costs()
 
     record_cost.assert_awaited_once()
+    handler._cp_send_audio_chunk.assert_awaited_once()
     assert committed
+    assert handler.state.messages[-1].content == IDLE_REENGAGE_LINE
     assert committed[-1].audio_offset_ms == 29500 - AUDIO.OFFSET_REWIND_MS
 
 

@@ -182,6 +182,10 @@ class Config(BaseSettings):
     def EMAIL_PRIVACY(self) -> str:
         return f"privacy@{self.EMAIL_DOMAIN}"
 
+    @property
+    def BRAND_MARK_URL(self) -> str:
+        return f"{self.PUBLIC_BASE_URL.rstrip('/')}/apple-touch-icon.png"
+
     @computed_field
     @property
     def PRIVACY_URL(self) -> str:

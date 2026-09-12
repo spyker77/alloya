@@ -388,11 +388,7 @@
 <DashboardPageMeta title={campaign?.name ?? m.campaigns_title()} />
 
 <div class="space-y-6">
-	<PageHeader
-		backHref="/dashboard/campaigns"
-		title={campaign?.name ?? m.campaigns_title()}
-		description={canEdit ? m.campaigns_editcampaign() : m.campaigns_viewcampaign()}
-	>
+	<PageHeader backHref="/dashboard/campaigns" title={campaign?.name ?? m.campaigns_title()}>
 		{#snippet titleExtra()}
 			{#if campaign}
 				<StatusBadge kind="campaign" status={campaign.status} />

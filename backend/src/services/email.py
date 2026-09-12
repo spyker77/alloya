@@ -6,10 +6,11 @@ from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from jinja2 import Environment, FileSystemLoader
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from src.config import CONFIG
-from src.enums.telephony import CallDirectionEnum, SentimentEnum, SpeakerEnum
+from src.enums.common import WorkspaceRoleEnum
+from src.enums.telephony import CallDirectionEnum, MessageKindEnum, SentimentEnum, SpeakerEnum
 from src.infrastructure.email import send_email
 from src.utils.text_utils import pluralize_ru
 from src.utils.time_utils import utcnow
@@ -22,33 +23,22 @@ EMAIL_PALETTE = {
     "muted": "#615B61",
     "border": "#E3E0E3",
     "primary": "#D83CE3",
+    "primary_strong": "#8F0099",
     "accent": "#4158FA",
-    "success": "#09D895",
-    "success_text": "#00703C",
-    "success_tint": "#D3F8EC",
-    "warning": "#FD9F07",
-    "warning_text": "#824800",
-    "warning_tint": "#FFEED2",
-    "error": "#E00655",
-    "error_text": "#A7003B",
-    "error_tint": "#F9D2E0",
-    "neutral_tint": "#EEEDEE",
-    "neutral_text": "#615B61",
+}
+EMAIL_DARK_PALETTE = {
+    "fg": "#F9F8F9",
+    "bg": "#080708",
+    "card": "#0F0C0F",
+    "muted": "#A39BA4",
+    "border": "#252025",
+    "primary_strong": "#FCB3FF",
 }
 
 
-_template_dir = Path(__file__).parent.parent / "templates" / "email"
-_jinja_env = Environment(loader=FileSystemLoader(_template_dir), autoescape=True)
-_jinja_env.globals["palette"] = EMAIL_PALETTE
-
-
-def _render(template_name: str, context: dict[str, Any]) -> str:
-    template = _jinja_env.get_template(template_name)
-    return template.render(
-        entity_name=CONFIG.PUBLIC_LEGAL_ENTITY_NAME,
-        privacy_url=CONFIG.PRIVACY_URL,
-        **context,
-    )
+TEMPLATE_DIR = Path(__file__).parent.parent / "templates" / "email"
+JINJA_ENV = Environment(loader=FileSystemLoader(TEMPLATE_DIR), autoescape=True, undefined=StrictUndefined)
+JINJA_ENV.globals.update(palette=EMAIL_PALETTE, dark_palette=EMAIL_DARK_PALETTE)
 
 
 RU_MONTHS_GENITIVE = (
@@ -66,15 +56,37 @@ RU_MONTHS_GENITIVE = (
     "декабря",
 )
 
-DIRECTION_RU: dict[str, str] = {
-    CallDirectionEnum.INCOMING.value: "Входящий",
-    CallDirectionEnum.OUTGOING.value: "Исходящий",
+DIRECTION_RU = {
+    CallDirectionEnum.INCOMING: "Входящий",
+    CallDirectionEnum.OUTGOING: "Исходящий",
+}
+WORKSPACE_ROLE_RU = {
+    WorkspaceRoleEnum.OWNER: "Владелец",
+    WorkspaceRoleEnum.ADMIN: "Администратор",
+    WorkspaceRoleEnum.MEMBER: "Участник",
+    WorkspaceRoleEnum.VIEWER: "Наблюдатель",
+}
+SPEAKER_PRESENTATION = {
+    SpeakerEnum.CALLER: ("user", "Клиент"),
+    SpeakerEnum.ASSISTANT: ("assistant", "Ассистент"),
+    SpeakerEnum.OPERATOR: ("operator", "Человек"),
 }
 SENTIMENT_RU: dict[str, str] = {
     SentimentEnum.POSITIVE.value: "Позитивное",
     SentimentEnum.NEUTRAL.value: "Нейтральное",
     SentimentEnum.NEGATIVE.value: "Негативное",
 }
+
+
+def _render(template_name: str, context: dict[str, Any]) -> str:
+    template = JINJA_ENV.get_template(template_name)
+    return template.render(
+        entity_name=CONFIG.PUBLIC_LEGAL_ENTITY_NAME,
+        privacy_url=CONFIG.PRIVACY_URL,
+        logo_url=CONFIG.BRAND_MARK_URL,
+        support_email=CONFIG.EMAIL_SUPPORT,
+        **context,
+    )
 
 
 def _format_duration(seconds: int) -> str:
@@ -115,45 +127,33 @@ async def send_transcript_email(
     if not to_emails:
         return False
 
-    conversation_speakers = {SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT}
-    conversation_messages = [message for message in messages if message.get("speaker") in conversation_speakers]
-
     formatted_messages = []
-    for message in conversation_messages:
-        speaker = message.get("speaker")
-        content = message.get("content", "").strip()
+    group = None
+    for message in messages:
+        speaker = message["speaker"]
+        if message["kind"] != MessageKindEnum.SPEECH or speaker not in SPEAKER_PRESENTATION:
+            group = None
+            continue
+        content = message["content"].strip()
 
         if not content:
             continue
 
-        if speaker == SpeakerEnum.CALLER:
-            role_display = "Клиент"
-            role_class = "user"
+        role_class, role_display = SPEAKER_PRESENTATION[speaker]
+        if group is not None and group["role"] == role_class:
+            group["raw_content"] += "\n\n" + content
         else:
-            role_display = "Ассистент"
-            role_class = "assistant"
-
-        if formatted_messages and formatted_messages[-1]["role_display"] == role_display:
-            formatted_messages[-1]["raw_content"] += "\n\n" + content
-        else:
-            formatted_messages.append(
-                {
-                    "role": role_class,
-                    "role_display": role_display,
-                    "raw_content": content,
-                }
-            )
+            group = {"role": role_class, "role_display": role_display, "raw_content": content}
+            formatted_messages.append(group)
 
     for message in formatted_messages:
         message["content_lines"] = message.pop("raw_content").split("\n")
 
-    formatted_direction = DIRECTION_RU.get(direction, direction)
+    formatted_direction = DIRECTION_RU[CallDirectionEnum(direction)]
     formatted_call_date = _format_ru_datetime(call_date, CONFIG.TIMEZONE)
     formatted_duration = _format_duration(duration)
-    current_year = utcnow().year
 
-    sentiment_class = sentiment.value if sentiment else None
-    sentiment_label = SENTIMENT_RU.get(sentiment.value) if sentiment else None
+    sentiment_label = SENTIMENT_RU[sentiment.value] if sentiment else None
 
     html = _render(
         "call_details.html",
@@ -164,11 +164,10 @@ async def send_transcript_email(
             "duration": formatted_duration,
             "call_date": formatted_call_date,
             "summary": summary,
-            "sentiment_class": sentiment_class,
             "sentiment_label": sentiment_label,
             "messages": formatted_messages,
             "recording_url": recording_url,
-            "year": current_year,
+            "call_url": CONFIG.call_url(call_id),
         },
     )
 
@@ -189,23 +188,21 @@ async def send_invitation_email(
 ) -> bool:
     formatted_expires_at = _format_ru_date(expires_at, CONFIG.TIMEZONE) if expires_at else None
 
-    current_year = utcnow().year
-
     html = _render(
         "invitation.html",
         {
             "workspace_name": workspace_name,
             "inviter_name": inviter_name,
-            "role": role,
+            "role": WORKSPACE_ROLE_RU[WorkspaceRoleEnum(role)],
             "invite_code": invite_code,
             "invite_url": invite_url,
             "expires_at": formatted_expires_at,
             "max_uses": max_uses,
-            "year": current_year,
+            "max_uses_label": pluralize_ru(max_uses or 0, "участник", "участника", "участников"),
         },
     )
 
-    subject = f"Приглашение в {workspace_name} · аллоя"
+    subject = f"Приглашение в команду · {workspace_name} · аллоя"
 
     return await send_email(to=to_email, subject=subject, html=html)
 
@@ -217,7 +214,6 @@ async def send_daily_digest_email(
     total_calls: int,
     total_duration: int,
     avg_duration: int,
-    success_rate: float,
     sentiment_positive: int,
     sentiment_neutral: int,
     sentiment_negative: int,
@@ -229,8 +225,6 @@ async def send_daily_digest_email(
 
     formatted_total_duration = _format_duration(total_duration)
     formatted_avg_duration = _format_duration(avg_duration)
-    rounded_success_rate = round(success_rate, 1)
-    current_year = utcnow().year
 
     formatted_calls = [
         {
@@ -238,7 +232,6 @@ async def send_daily_digest_email(
             "assistant_name": c["assistant_name"],
             "time": c["time"],
             "duration": _format_duration(c["duration"]),
-            "sentiment": c["sentiment"],
         }
         for c in calls
     ]
@@ -251,13 +244,11 @@ async def send_daily_digest_email(
             "total_calls": total_calls,
             "total_duration": formatted_total_duration,
             "avg_duration": formatted_avg_duration,
-            "success_rate": rounded_success_rate,
             "sentiment_positive": sentiment_positive,
             "sentiment_neutral": sentiment_neutral,
             "sentiment_negative": sentiment_negative,
             "calls": formatted_calls,
             "dashboard_url": dashboard_url,
-            "year": current_year,
         },
     )
 
@@ -267,14 +258,12 @@ async def send_daily_digest_email(
 
 
 async def send_password_reset_email(to_email: str, reset_url: str, expires_in_minutes: int) -> bool:
-    current_year = utcnow().year
-
     html = _render(
         "password_reset.html",
         {
             "reset_url": reset_url,
             "expires_in_minutes": expires_in_minutes,
-            "year": current_year,
+            "expiry_label": pluralize_ru(expires_in_minutes, "минуту", "минуты", "минут"),
         },
     )
 
@@ -289,7 +278,7 @@ async def send_verification_email(to_email: str, verify_url: str, expires_in_hou
         {
             "verify_url": verify_url,
             "expires_in_hours": expires_in_hours,
-            "year": utcnow().year,
+            "expiry_label": pluralize_ru(expires_in_hours, "час", "часа", "часов"),
         },
     )
 
@@ -393,20 +382,13 @@ async def send_stuck_external_deletions_email(to_email: str, rows: list) -> bool
 
 
 async def send_invoice_issued_email(to_email: str, workspace_name: str, entity_name: str, invoice_number: str) -> bool:
-    workspace_label = html_escape(workspace_name)
-    entity_label = html_escape(entity_name)
-    invoice_label = html_escape(invoice_number)
-
-    html = (
-        f"<p>Здравствуйте!</p>"
-        f"<p>Счёт для оплаты подписки выставлен на <b>{entity_label}</b> "
-        f"и отправлен вам из системы банка-партнёра.</p>"
-        f"<ul>"
-        f"<li><b>Номер счёта:</b> {invoice_label}</li>"
-        f"<li><b>Рабочее пространство:</b> {workspace_label}</li>"
-        f"</ul>"
-        f"<p>После оплаты подписка активируется автоматически в течение одного "
-        f"рабочего дня после поступления средств на наш счёт.</p>"
+    html = _render(
+        "invoice_issued.html",
+        {
+            "workspace_name": workspace_name,
+            "customer_entity_name": entity_name,
+            "invoice_number": invoice_number,
+        },
     )
 
     subject = f"Счёт {invoice_number} выставлен · аллоя"
@@ -423,12 +405,13 @@ async def send_erasure_confirmation_email(
     recordings_deferred: int,
     campaigns_scrubbed: int = 0,
 ) -> bool:
-    current_year = utcnow().year
     erasure_date = f"{_format_ru_datetime(utcnow(), 'UTC')} UTC"
+    heading = "Удаление данных продолжается" if recordings_deferred else "Удаление данных выполнено"
 
     html = _render(
         "erasure_confirmation.html",
         {
+            "heading": heading,
             "workspace_name": workspace_name,
             "phone_number": phone_number,
             "requested_by": requested_by,
@@ -437,10 +420,13 @@ async def send_erasure_confirmation_email(
             "recordings_deleted": recordings_deleted,
             "recordings_deferred": recordings_deferred,
             "campaigns_scrubbed": campaigns_scrubbed,
-            "year": current_year,
         },
     )
 
-    subject = f"Удаление данных выполнено: {workspace_name} · аллоя"
+    subject = f"{heading}: {workspace_name} · аллоя"
 
     return await send_email(to=to_email, subject=subject, html=html)
+
+
+def render_notification_email(subject: str, body_text: str, link: str | None) -> str:
+    return _render("notification.html", {"subject": subject, "body_lines": body_text.split("\n"), "link": link})

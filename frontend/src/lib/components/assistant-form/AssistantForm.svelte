@@ -27,8 +27,7 @@
 		IntegrationStatus,
 		KNOWLEDGE_ACCEPTED_FILES,
 		KNOWLEDGE_MAX_FILE_SIZE,
-		KNOWLEDGE_MAX_UPLOAD_FILES,
-		WorkspaceRole
+		KNOWLEDGE_MAX_UPLOAD_FILES
 	} from '$lib/constants';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -40,7 +39,6 @@
 	import { Alert } from '$lib/components/ui/alert';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { LoadError } from '$lib/components/ui/load-error';
-	import { auth } from '$lib/stores/auth.svelte';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 
 	import { Switch } from '$lib/components/ui/switch';
@@ -49,7 +47,8 @@
 	import { toggleBuiltinTool } from './helpers';
 	import AssistantCapabilities from './AssistantCapabilities.svelte';
 	import { isValidE164 } from '$lib/utils';
-	import { Plus, FileText, ChevronDown, Plug, Server } from '@lucide/svelte';
+	import { DisclosureButton } from '$lib/components/ui/disclosure-button';
+	import { Plus, FileText, Plug, Server } from '@lucide/svelte';
 
 	let {
 		name = $bindable(''),
@@ -74,7 +73,8 @@
 		profileSlot = undefined,
 		hiredAtLabel = undefined,
 		assistantId = null,
-		savedRevision = null
+		savedRevision = null,
+		hasUnsavedChanges
 	}: {
 		name: string;
 		description: string;
@@ -99,6 +99,7 @@
 		hiredAtLabel?: string;
 		assistantId?: string | null;
 		savedRevision?: string | null;
+		hasUnsavedChanges: boolean;
 	} = $props();
 
 	let isLoadingKnowledge = $state(false);
@@ -114,7 +115,6 @@
 	let availableMcpConnections = $state<McpConnection[]>([]);
 	let useAllMcp = $derived(selectedMcpConnectionIds === null);
 	let hasPromptPlaceholders = $derived(systemPrompt.includes('ЗАПОЛНИТЕ'));
-	let canManageWorkspace = $derived(auth.activeRole === WorkspaceRole.OWNER || auth.activeRole === WorkspaceRole.ADMIN);
 
 	let recommendedProviders = $derived(
 		ASSISTANT_ROLES.find((r) => r.backendKey === selectedRoleKey)?.recommendedProviders ?? []
@@ -305,9 +305,7 @@
 		{/if}
 		<div class="flex flex-1 flex-col space-y-1.5">
 			<CardTitle>{m.assistants_form_basicinfo()}</CardTitle>
-			<CardDescription>
-				{hiredAtLabel ?? m.assistants_form_basicinfodesc()}
-			</CardDescription>
+			{#if hiredAtLabel}<CardDescription>{hiredAtLabel}</CardDescription>{/if}
 		</div>
 	</CardHeader>
 	<CardContent class="space-y-4">
@@ -339,7 +337,6 @@
 <Card>
 	<CardHeader>
 		<CardTitle>{m.assistants_form_voice()}</CardTitle>
-		<CardDescription>{m.assistants_form_voicedesc()}</CardDescription>
 	</CardHeader>
 	<CardContent>
 		<VoiceStudio bind:voice bind:amplua bind:greeting={firstMessage} {disabled} />
@@ -349,7 +346,6 @@
 <Card>
 	<CardHeader>
 		<CardTitle>{m.assistants_form_systemprompt()}</CardTitle>
-		<CardDescription>{m.assistants_form_systempromptdesc()}</CardDescription>
 	</CardHeader>
 	<CardContent class="space-y-3">
 		{#if hasPromptPlaceholders}
@@ -362,7 +358,6 @@
 <Card>
 	<CardHeader>
 		<CardTitle>{m.assistants_form_firstmessage()}</CardTitle>
-		<CardDescription>{m.assistants_form_firstmessagedesc()}</CardDescription>
 	</CardHeader>
 	<CardContent class="space-y-4">
 		<div class="flex items-center gap-3">
@@ -401,7 +396,6 @@
 <Card>
 	<CardHeader>
 		<CardTitle>{m.assistants_form_recording()}</CardTitle>
-		<CardDescription>{m.assistants_form_recordingdesc()}</CardDescription>
 	</CardHeader>
 	<CardContent>
 		<div class="space-y-4">
@@ -444,24 +438,7 @@
 
 <Card>
 	<CardHeader>
-		<CardTitle>{m.assistants_form_transcriptemails()}</CardTitle>
-		<CardDescription>{m.assistants_form_transcriptemailsdesc()}</CardDescription>
-	</CardHeader>
-	<CardContent>
-		<EmailListInput
-			emails={transcriptEmails}
-			onchange={(emails) => (transcriptEmails = emails)}
-			placeholder={m.assistants_form_transcriptemailplaceholder()}
-			helpText={m.assistants_form_transcriptemailhelp()}
-			{disabled}
-		/>
-	</CardContent>
-</Card>
-
-<Card>
-	<CardHeader>
 		<CardTitle>{m.assistants_form_transfertool()}</CardTitle>
-		<CardDescription>{m.assistants_form_transfertooldesc()}</CardDescription>
 	</CardHeader>
 	<CardContent>
 		<div class="space-y-4">
@@ -556,7 +533,7 @@
 				{/if}
 
 				<Button variant="outline" size="sm" href="/dashboard/knowledge" class="w-full">
-					<Plus class="mr-2 h-4 w-4" />
+					<Plus class="h-4 w-4" />
 					{m.assistants_knowledge_manage()}
 				</Button>
 			</div>
@@ -564,40 +541,15 @@
 	</CardContent>
 </Card>
 
-{#if assistantId}
-	<Card>
-		<CardHeader><CardTitle>{m.assistants_capabilities_inventory()}</CardTitle></CardHeader>
-		<CardContent>
-			{#key `${assistantId}:${savedRevision}`}
-				<AssistantCapabilities {assistantId} {disabled} />
-			{/key}
-		</CardContent>
-	</Card>
-{/if}
-
-<Card class={`transition-colors ${showAdvanced ? 'border-primary bg-primary/5 ring-primary/20 ring-2' : ''}`}>
-	<button
-		type="button"
-		class="focus-visible:ring-primary/20 w-full border-0 bg-transparent p-0 text-left focus-visible:ring-2 focus-visible:outline-none"
-		aria-expanded={showAdvanced}
+<h2>
+	<DisclosureButton
+		label={m.assistants_form_advancedoptions()}
+		variant="card"
+		expanded={showAdvanced}
 		onclick={() => (showAdvanced = !showAdvanced)}
 		{disabled}
-	>
-		<CardHeader class={disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}>
-			<div class="flex items-center justify-between">
-				<div class="min-w-0 flex-1 space-y-1.5">
-					<CardTitle>{m.assistants_form_advancedoptions()}</CardTitle>
-					<CardDescription>{m.assistants_form_advancedoptionsdesc()}</CardDescription>
-				</div>
-				<ChevronDown
-					class="text-muted-foreground duration-fast ml-4 h-5 w-5 shrink-0 transition-transform {showAdvanced
-						? 'rotate-180'
-						: ''}"
-				/>
-			</div>
-		</CardHeader>
-	</button>
-</Card>
+	/>
+</h2>
 
 {#if showAdvanced}
 	<Card>
@@ -622,144 +574,156 @@
 
 	<Card>
 		<CardHeader>
-			<CardTitle>{m.integrations_title()}</CardTitle>
-			<CardDescription>{m.assistants_form_integrationsdesc()}</CardDescription>
+			<CardTitle>{m.assistants_form_transcriptemails()}</CardTitle>
+			<CardDescription>{m.assistants_form_transcriptemailsdesc()}</CardDescription>
 		</CardHeader>
 		<CardContent>
-			{#if isLoadingIntegrations}
-				<div class="flex items-center justify-center py-4">
-					<Spinner size="sm" />
-				</div>
-			{:else}
-				<div class="space-y-4">
-					<div class="flex items-center gap-3">
-						<Switch
-							id="useAllIntegrations"
-							checked={useAllIntegrations}
-							onchange={(checked) => toggleAllIntegrations(checked)}
-							disabled={disabled || integrationsFailed}
-							aria-label={m.assistants_form_integrationsuseall()}
-						/>
-						<Label for="useAllIntegrations" class="cursor-pointer">
-							{m.assistants_form_integrationsuseall()}
-						</Label>
-					</div>
-
-					{#if integrationsFailed}
-						<LoadError onRetry={() => loadIntegrations()} retrying={isLoadingIntegrations} />
-					{:else if availableIntegrationConnections.length === 0}
-						<div class="text-muted-foreground bg-muted/30 rounded-xl p-3 text-center text-sm">
-							{m.assistants_form_integrationsnone()}
-						</div>
-					{:else if !useAllIntegrations}
-						<div class="bg-muted/30 max-h-64 space-y-1 overflow-y-auto rounded-xl p-2">
-							{#each sortedIntegrationConnections as connection (connection.id)}
-								{@const switchId = `integration-toggle-${connection.id}`}
-								<div
-									class="hover:bg-muted/50 flex items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors"
-								>
-									<label for={switchId} class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-										<Plug class="text-primary h-4 w-4 shrink-0" />
-										<div class="min-w-0">
-											<div class="flex items-center gap-2">
-												<span class="truncate text-sm">{connection.display_name}</span>
-												{#if recommendedProviderSet.has(connection.provider)}
-													<span
-														class="bg-primary/10 text-primary inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-medium tracking-wide uppercase"
-													>
-														{m.assistants_form_integrationsrecommended()}
-													</span>
-												{/if}
-											</div>
-											<div class="text-muted-foreground truncate text-xs">
-												{providerLabel(connection.provider)} • {integrationStatusLabel(connection.status)}
-											</div>
-										</div>
-									</label>
-									<Switch
-										id={switchId}
-										checked={(selectedIntegrationConnectionIds ?? []).includes(connection.id)}
-										onchange={() => toggleIntegrationConnection(connection.id)}
-										disabled={disabled || connection.status !== IntegrationStatus.ACTIVE}
-										aria-label={connection.display_name}
-									/>
-								</div>
-							{/each}
-						</div>
-					{/if}
-
-					<Button variant="outline" size="sm" href="/dashboard/integrations" class="w-full">
-						<Plus class="mr-2 h-4 w-4" />
-						{m.assistants_form_integrationsmanage()}
-					</Button>
-				</div>
-			{/if}
+			<EmailListInput
+				emails={transcriptEmails}
+				onchange={(emails) => (transcriptEmails = emails)}
+				placeholder={m.assistants_form_transcriptemailplaceholder()}
+				helpText={m.assistants_form_transcriptemailhelp()}
+				{disabled}
+			/>
 		</CardContent>
 	</Card>
 
 	<Card>
 		<CardHeader>
-			<CardTitle>{m.assistants_form_mcpserverstitle()}</CardTitle>
-			<CardDescription>{m.assistants_form_mcpserversdesc()}</CardDescription>
+			<CardTitle>{m.integrations_title()}</CardTitle>
+			<CardDescription>{m.assistants_form_integrationsdesc()}</CardDescription>
 		</CardHeader>
-		<CardContent>
-			{#if isLoadingMcp}
-				<div class="flex items-center justify-center py-4">
-					<Spinner size="sm" />
-				</div>
-			{:else}
-				<div class="space-y-4">
-					<div class="flex items-center gap-3">
-						<Switch
-							id="useAllMcp"
-							checked={useAllMcp}
-							onchange={(checked) => toggleAllMcp(checked)}
-							disabled={disabled || mcpFailed}
-							aria-label={m.assistants_form_mcpserversuseall()}
-						/>
-						<Label for="useAllMcp" class="cursor-pointer">
-							{m.assistants_form_mcpserversuseall()}
-						</Label>
+		<CardContent class="space-y-6">
+			<section class="space-y-3" aria-labelledby="assistant-integrations-heading">
+				<h3 id="assistant-integrations-heading" class="text-sm font-medium">{m.integrations_catalog_title()}</h3>
+				{#if isLoadingIntegrations}
+					<div class="flex items-center justify-center py-4">
+						<Spinner size="sm" />
 					</div>
-
-					{#if mcpFailed}
-						<LoadError onRetry={() => loadMcpConnections()} retrying={isLoadingMcp} />
-					{:else if availableMcpConnections.length === 0}
-						<div class="text-muted-foreground bg-muted/30 rounded-xl p-3 text-center text-sm">
-							{m.assistants_form_mcpserversnone()}
+				{:else}
+					<div class="space-y-4">
+						<div class="flex items-center gap-3">
+							<Switch
+								id="useAllIntegrations"
+								checked={useAllIntegrations}
+								onchange={(checked) => toggleAllIntegrations(checked)}
+								disabled={disabled || integrationsFailed}
+								aria-label={m.assistants_form_integrationsuseall()}
+							/>
+							<Label for="useAllIntegrations" class="cursor-pointer">
+								{m.assistants_form_integrationsuseall()}
+							</Label>
 						</div>
-					{:else if !useAllMcp}
-						<div class="bg-muted/30 max-h-64 space-y-1 overflow-y-auto rounded-xl p-2">
-							{#each availableMcpConnections as connection (connection.id)}
-								{@const switchId = `mcp-toggle-${connection.id}`}
-								<div
-									class="hover:bg-muted/50 flex items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors"
-								>
-									<label for={switchId} class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-										<Server class="text-primary h-4 w-4 shrink-0" />
-										<div class="min-w-0">
-											<div class="truncate text-sm">{connection.display_name}</div>
-											<div class="text-muted-foreground truncate text-xs">{connection.server_url}</div>
-										</div>
-									</label>
-									<Switch
-										id={switchId}
-										checked={(selectedMcpConnectionIds ?? []).includes(connection.id)}
-										onchange={() => toggleMcpConnection(connection.id)}
-										{disabled}
-										aria-label={connection.display_name}
-									/>
-								</div>
-							{/each}
-						</div>
-					{/if}
 
-					{#if canManageWorkspace}
-						<Button variant="outline" size="sm" href="/dashboard/integrations" class="w-full">
-							<Plus class="mr-2 h-4 w-4" />
-							{m.assistants_form_mcpserversmanage()}
-						</Button>
-					{/if}
+						{#if integrationsFailed}
+							<LoadError onRetry={() => loadIntegrations()} retrying={isLoadingIntegrations} />
+						{:else if availableIntegrationConnections.length === 0}
+							<div class="text-muted-foreground bg-muted/30 rounded-xl p-3 text-center text-sm">
+								{m.assistants_form_integrationsnone()}
+							</div>
+						{:else if !useAllIntegrations}
+							<div class="bg-muted/30 max-h-64 space-y-1 overflow-y-auto rounded-xl p-2">
+								{#each sortedIntegrationConnections as connection (connection.id)}
+									{@const switchId = `integration-toggle-${connection.id}`}
+									<div
+										class="hover:bg-muted/50 flex items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors"
+									>
+										<label for={switchId} class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+											<Plug class="text-primary h-4 w-4 shrink-0" />
+											<div class="min-w-0">
+												<div class="flex items-center gap-2">
+													<span class="truncate text-sm">{connection.display_name}</span>
+													{#if recommendedProviderSet.has(connection.provider)}
+														<span
+															class="bg-primary/10 text-primary inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-medium tracking-wide uppercase"
+														>
+															{m.assistants_form_integrationsrecommended()}
+														</span>
+													{/if}
+												</div>
+												<div class="text-muted-foreground truncate text-xs">
+													{providerLabel(connection.provider)} • {integrationStatusLabel(connection.status)}
+												</div>
+											</div>
+										</label>
+										<Switch
+											id={switchId}
+											checked={(selectedIntegrationConnectionIds ?? []).includes(connection.id)}
+											onchange={() => toggleIntegrationConnection(connection.id)}
+											disabled={disabled || connection.status !== IntegrationStatus.ACTIVE}
+											aria-label={connection.display_name}
+										/>
+									</div>
+								{/each}
+							</div>
+						{/if}
+					</div>
+				{/if}
+			</section>
+			<section class="space-y-3 border-t pt-6" aria-labelledby="assistant-mcp-heading">
+				<h3 id="assistant-mcp-heading" class="text-sm font-medium">{m.assistants_form_mcpserverstitle()}</h3>
+				{#if isLoadingMcp}
+					<div class="flex items-center justify-center py-4">
+						<Spinner size="sm" />
+					</div>
+				{:else}
+					<div class="space-y-4">
+						<div class="flex items-center gap-3">
+							<Switch
+								id="useAllMcp"
+								checked={useAllMcp}
+								onchange={(checked) => toggleAllMcp(checked)}
+								disabled={disabled || mcpFailed}
+								aria-label={m.assistants_form_mcpserversuseall()}
+							/>
+							<Label for="useAllMcp" class="cursor-pointer">
+								{m.assistants_form_mcpserversuseall()}
+							</Label>
+						</div>
+
+						{#if mcpFailed}
+							<LoadError onRetry={() => loadMcpConnections()} retrying={isLoadingMcp} />
+						{:else if availableMcpConnections.length === 0}
+							<div class="text-muted-foreground bg-muted/30 rounded-xl p-3 text-center text-sm">
+								{m.assistants_form_mcpserversnone()}
+							</div>
+						{:else if !useAllMcp}
+							<div class="bg-muted/30 max-h-64 space-y-1 overflow-y-auto rounded-xl p-2">
+								{#each availableMcpConnections as connection (connection.id)}
+									{@const switchId = `mcp-toggle-${connection.id}`}
+									<div
+										class="hover:bg-muted/50 flex items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors"
+									>
+										<label for={switchId} class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+											<Server class="text-primary h-4 w-4 shrink-0" />
+											<div class="min-w-0">
+												<div class="truncate text-sm">{connection.display_name}</div>
+												<div class="text-muted-foreground truncate text-xs">{connection.server_url}</div>
+											</div>
+										</label>
+										<Switch
+											id={switchId}
+											checked={(selectedMcpConnectionIds ?? []).includes(connection.id)}
+											onchange={() => toggleMcpConnection(connection.id)}
+											{disabled}
+											aria-label={connection.display_name}
+										/>
+									</div>
+								{/each}
+							</div>
+						{/if}
+					</div>
+				{/if}
+			</section>
+			<Button variant="outline" size="sm" href="/dashboard/integrations" class="w-full">
+				<Plus class="h-4 w-4" />
+				{m.assistants_form_integrationsmanage()}
+			</Button>
+			{#if assistantId}
+				<div class="border-t pt-3">
+					{#key `${assistantId}:${savedRevision}`}
+						<AssistantCapabilities {assistantId} {disabled} {hasUnsavedChanges} />
+					{/key}
 				</div>
 			{/if}
 		</CardContent>

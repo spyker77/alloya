@@ -169,7 +169,7 @@ def make_web_handler(**overrides) -> WebCallHandler:
     )
     handler.provider_ws = AsyncMock()
     handler.provider_ws.state.name = "OPEN"
-    handler.send_to_browser = AsyncMock()
+    handler.send_to_browser = AsyncMock(return_value=True)
     for name, value in overrides.items():
         setattr(handler, name, value)
     return handler

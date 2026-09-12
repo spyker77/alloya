@@ -1,18 +1,3 @@
-# Bridge an OpenAI gpt-realtime-2.1 CALLER to our REAL /web-call assistant and score the conversation.
-# Two websockets, one asyncio loop, one monotonic clock, zero src changes: Leg A = /web-call (assistant under
-# test, Yandex by default for prod-parity), Leg B = gpt-realtime caller built from prod wire code. Both legs are
-# 24kHz PCM16, so caller audio byte-passes both ways (no SpeechKit/ffmpeg/8k-mulaw — that whole path is gone).
-#
-# SCOPE — this COMPLEMENTS check_turn_taking, it does not replace it. It measures felt-latency, fail-to-yield-on-barge,
-# tool dead-air, emission-overlap, and action-correctness on IMPROVISED speech. It does NOT measure natural mid-word
-# false-endpointing (a director-HELD silence gap is not trailing-off prosody — keep the SpeechKit ThinkPause tapes for
-# that) nor 8k telephony (browser leg only). It scores a caller<->assistant PAIR against a gpt-realtime caller whose
-# barge/pause cadence is its own semantic_vad eagerness — so: pin+sweep --eagerness, report pass-RATES over --repeat,
-# NEVER a CI gate (two stochastic realtime models + founder validates quality by hand).
-#
-# LEGAL: synthetic caller audio -> OpenAI (US) carries no biometric PII, but the ASSISTANT's spoken OUTPUT crosses to
-# OpenAI too — so this is localhost-gated and expects a SYNTHETIC demo workspace (no real customer KB/config).
-
 import argparse
 import asyncio
 import base64
@@ -21,7 +6,9 @@ import json
 import shutil
 import sys
 import time
-from dataclasses import dataclass, field
+import wave
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -31,11 +18,24 @@ from pydantic_ai import Agent
 
 from src.ai.models import price_usage
 from src.config import CONFIG
+from src.handlers.call_helpers.pcm_audio import pcm16_rms
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider
 from src.handlers.call_helpers.session import BROWSER_AUDIO_FORMAT, build_openai_session_update
 from src.handlers.call_helpers.state import TokenUsage
 from src.infrastructure.yandex import build_default_agent_model
 
+from ._caller_stream import (
+    FRAME_BYTES,
+    FRAME_MS,
+    LIVE_WS_URL,
+    PCM_RATE,
+    AudioBuffer,
+    CallerModel,
+    StreamingPhoneAudio,
+    live_caller_cost,
+    live_session_start,
+    live_transcript_events,
+)
 from ._conversation_spec import (
     API_BASE_URL,
     APP_SUBPROTOCOL,
@@ -54,11 +54,12 @@ from ._conversation_spec import (
 from ._conversation_spec import SCENARIOS as BEHAVIOR_SCENARIOS
 from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, AuthHeaders, check_server, get_auth_headers
 from .check_turn_taking import (
+    VERDICT_SEVERITY,
     _verdict,
     score_barge_overlap,
     score_early_response,
     score_kb_reply_latency,
-    score_pause_ended_turn,
+    score_pause_audible,
     score_response_latency,
 )
 from .probe_action_ux import MARKERS, POSITIVE
@@ -79,11 +80,8 @@ ACTION_GOALS = {
     ),
 }
 
-CALLER_MODEL = "gpt-realtime-2.1"
+CALLER_MODEL = CallerModel.REALTIME.value
 CALLER_VOICE = "cedar"  # distinct from the salon assistant's "marina" so the two speakers never conflate
-PCM_RATE = 24000  # both legs; mirrors session.BROWSER_AUDIO_FORMAT + realtime_provider audio_rate
-FRAME_MS = 40
-FRAME_BYTES = int(PCM_RATE * 2 * FRAME_MS / 1000)  # 1920 B = 40 ms @ 24k PCM16
 TRAILING_SILENCE_S = 1.2  # silence into /web-call after a caller turn so Yandex server-VAD closes it (LOAD-BEARING)
 GREETING_TIMEOUT = 35.0
 RESPONSE_TIMEOUT = 35.0
@@ -92,10 +90,8 @@ FREE_WALL_CLOCK_S = 180.0  # hard cap for free mode (two full-duplex VADs can mu
 # Outer cap on ANY single run, both modes: free mode was bounded but beat mode was not, so one stalled beat hung
 # the whole sweep with a billing OpenAI session open. Exceeds FREE_WALL_CLOCK_S so free mode still self-reports.
 BRIDGE_WALL_CLOCK_S = 240.0
-# OpenAI closes a realtime session with 1013 requests.rate_limit_exceeded when sessions come too fast. A long
-# sweep hits it late (the action suite scored 0/3 on nothing but this), so back off and retry — it is transient.
-RATE_LIMIT_BACKOFF_S = 25.0
-RATE_LIMIT_RETRIES = 4
+LIVE_START_TIMEOUT = 15.0
+LIVE_CLOSE_TIMEOUT = 15.0
 
 HANG_UP_TOOL = {
     "type": "function",
@@ -155,7 +151,7 @@ BEAT_SCENARIOS = [
     ),
     BeatScenario(
         "think_pause",
-        "think_pause_ended_turn",
+        "pause_audible_interruption",
         [
             ThinkPause(
                 "начни фразу «мне нужно записаться на…» и оборвись на середине",
@@ -166,7 +162,7 @@ BEAT_SCENARIOS = [
     ),
     BeatScenario(
         "barge_in",
-        "barge_in_kept_talking_ms",
+        "barge_in_overlap_ms",
         [
             BargeIn(
                 "попроси подробно рассказать про все услуги окрашивания",
@@ -300,6 +296,11 @@ class BridgeRun:
     events: list[dict] = field(default_factory=list)
     transcript_events: list[dict] = field(default_factory=list)
     caller_usage: list[dict | None] = field(default_factory=list)
+    caller_events: list[dict] = field(default_factory=list)
+    audio_frames: list[dict] = field(default_factory=list)
+    caller_model: str | None = None
+    caller_audio_pcm: bytes = b""
+    assistant_audio_pcm: bytes = b""
 
 
 def format_caller_cost(cost: float | None, digits: int) -> str:
@@ -310,17 +311,24 @@ def add_caller_cost(total: float | None, cost: float | None) -> float | None:
     return None if total is None or cost is None else total + cost
 
 
+def save_bridge_run(run: BridgeRun, directory: Path, metadata: dict) -> None:
+    directory.mkdir(parents=True, exist_ok=False)
+    result = asdict(run)
+    for side in ("caller", "assistant"):
+        pcm = result.pop(f"{side}_audio_pcm")
+        if pcm:
+            with wave.open(str(directory / f"{side}.wav"), "wb") as recording:
+                recording.setnchannels(1)
+                recording.setsampwidth(2)
+                recording.setframerate(PCM_RATE)
+                recording.writeframes(pcm)
+    (directory / "run.json").write_text(
+        json.dumps({"metadata": metadata, "result": result}, ensure_ascii=False, indent=2)
+    )
+
+
 async def _bridge_run(*args) -> BridgeRun:
-    for attempt in range(RATE_LIMIT_RETRIES):
-        try:
-            return await asyncio.wait_for(_bridge(*args), timeout=BRIDGE_WALL_CLOCK_S)
-        except websockets.ConnectionClosedError as e:
-            if "1013" not in str(e) or attempt == RATE_LIMIT_RETRIES - 1:
-                raise
-            wait = RATE_LIMIT_BACKOFF_S * (attempt + 1)
-            print(f"    ⏳ OpenAI rate-limited (1013) — backing off {wait:.0f}s", file=sys.stderr)
-            await asyncio.sleep(wait)
-    raise RuntimeError("unreachable")
+    return await asyncio.wait_for(_bridge(*args), timeout=BRIDGE_WALL_CLOCK_S)
 
 
 async def _bridge(
@@ -333,22 +341,45 @@ async def _bridge(
     telephony: bool,
     snr_db: float | None,
     caller_tools: list,
+    caller_model: CallerModel,
 ) -> BridgeRun:
-    run = BridgeRun()
+    match caller_model:
+        case CallerModel.LIVE:
+            live = True
+        case CallerModel.REALTIME:
+            live = False
+        case _:
+            raise ValueError(f"Unsupported QA caller model: {caller_model}")
+    if live and (mode != "free" or caller_tools):
+        raise ValueError(
+            "GPT-Live supports continuous free callers without caller tools; beat completion is not a Live event"
+        )
+    run = BridgeRun(caller_model=caller_model.value)
     rec_a, rec_c, marks = run.rec_a, run.rec_c, run.marks
     notices: list[str] = []
     tools: list[str] = []
     tool_args: dict[str, str] = {}
     caller_pcm = bytearray()  # caller output audio awaiting real-time forward to Leg A
-    state = {"ended": False, "last_a_audio": 0.0}  # last_a_audio = when the assistant last spoke (caller keepalive)
+    state = {"ended": False}
     ended = asyncio.Event()
     caller_done = asyncio.Event()  # set on the caller's response.output_audio.done
     speaking = asyncio.Event()  # set on any Leg-A assistant audio (for the barge-in beat)
     lock_a, lock_b = asyncio.Lock(), asyncio.Lock()
     children = []
+    caller_ready = asyncio.Event()
+    caller_closed = asyncio.Event()
+    assistant_audio = AudioBuffer()
+    streamed_caller = AudioBuffer()
+    phone_audio = StreamingPhoneAudio(snr_db, 1234) if telephony and mode == "free" else None
+    caller_recording = bytearray()
+    assistant_recording = bytearray()
 
     def terminate(event: dict) -> None:
-        event = {**event, "at": time.monotonic(), "buffered_audio_bytes": len(caller_pcm)}
+        event = {
+            **event,
+            "at": time.monotonic(),
+            "buffered_audio_bytes": len(caller_pcm) + len(streamed_caller.pending),
+        }
         run.events.append(event)
         if run.termination is None:
             run.termination = event
@@ -391,6 +422,8 @@ async def _bridge(
     token = auth["Authorization"].removeprefix("Bearer ")
     subprotocols = [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", APP_SUBPROTOCOL]
     url_b, headers_b = OpenAIRealtimeProvider().connection_params(CALLER_MODEL)
+    if live:
+        url_b = LIVE_WS_URL
 
     async def send_a(obj: dict) -> None:
         async with lock_a:
@@ -405,12 +438,17 @@ async def _bridge(
             m = json.loads(raw)
             t = time.monotonic()
             match m.get("type"):
+                case "session.started":
+                    run.events.append({**m, "at": t})
                 case "audio":
-                    run.conv.audio_bytes += len(base64.b64decode(m["audio"]))
+                    size = len(base64.b64decode(m["audio"]))
+                    run.conv.audio_bytes += size
+                    run.events.append({"type": "audio", "at": t, "bytes": size})
                     rec_a.append((t, "audio"))
                     speaking.set()
-                    state["last_a_audio"] = t
-                    await send_b({"type": "input_audio_buffer.append", "audio": m["audio"]})  # assistant → caller
+                    assistant_audio.append(base64.b64decode(m["audio"]))
+                case "stop_playback":
+                    run.events.append({**m, "at": t, "discarded_audio_bytes": assistant_audio.clear()})
                 case "user_speaking":
                     rec_a.append((t, "user_on" if m.get("speaking") else "user_off"))
                 case "transcript":
@@ -428,6 +466,7 @@ async def _bridge(
                     notices.append(m.get("message", ""))
                 case "handoff":
                     rec_a.append((t, "handoff"))
+                    run.events.append({**m, "at": t})
                 case "call_ended":
                     rec_a.append((t, "call_ended"))
                     if m.get("reason") == "assistant_request":  # a model end_call surfaces here, not as tool_call
@@ -444,17 +483,30 @@ async def _bridge(
         async for raw in ws_b:
             m = json.loads(raw)
             t = time.monotonic()
+            event = {key: value for key, value in m.items() if key != "delta" or "audio" not in m.get("type", "")}
+            run.caller_events.append({**event, "at": t})
             match m.get("type"):
-                case "response.output_audio.delta":
-                    rec_c.append((t, "caller_audio"))
+                case "session.started":
+                    caller_ready.set()
+                case "response.output_audio.delta" | "session.output_audio.delta":
                     caller_done.clear()
-                    caller_pcm.extend(base64.b64decode(m["delta"]))
+                    pcm = base64.b64decode(m["delta"])
+                    if mode == "free":
+                        streamed_caller.append(pcm)
+                    else:
+                        rec_c.append((t, "caller_audio"))
+                        caller_pcm.extend(pcm)
                 case "response.output_audio.done":
                     rec_c.append((t, "caller_done"))
                     caller_done.set()
                 case "response.output_audio_transcript.done":
                     run.transcript_events.append(
-                        {"type": "transcript", "at": t, "speaker": "caller", "text": m.get("transcript", "")}
+                        {
+                            "type": "transcript",
+                            "at": t,
+                            "speaker": "caller",
+                            "text": m.get("transcript", ""),
+                        }
                     )
                 case "input_audio_buffer.speech_started":
                     rec_c.append((t, "caller_speech_on"))
@@ -466,19 +518,45 @@ async def _bridge(
                 case "response.done":
                     raw_usage = (m.get("response") or {}).get("usage")
                     run.caller_usage.append(raw_usage)
+                case "session.closed":
+                    caller_closed.set()
+                    if not state["ended"]:
+                        run.error = f"caller finalized unexpectedly: {m.get('reason')}"
+                        terminate({"type": "server_error", "source": "caller", "frame": m})
+                    return
+                case "session.delegation.created":
+                    run.error = "QA caller requested unsupported backend work"
+                    terminate({"type": "server_error", "source": "caller", "frame": m})
+                case "response.event":
+                    run.error = "Unexpected billed backend work in voice-only QA caller"
+                    terminate({"type": "server_error", "source": "caller", "frame": m})
                 case "error":
                     run.error = f"caller error: {(m.get('error') or {}).get('message') or 'caller error frame'}"
                     run.events.append({"type": "server_error", "source": "caller", "frame": m, "at": time.monotonic()})
+                    if live:
+                        terminate({"type": "server_error", "source": "caller", "frame": m})
 
     async def caller_keepalive() -> None:
-        # OpenAI server-VAD only fires speech_stopped when it SEES trailing silence; forwarding just the assistant's
-        # audio leaves gaps, so the caller never detects end-of-turn and (free mode) never auto-responds. Hold the
-        # caller's input line open with silence whenever the assistant isn't currently speaking — like a phone line.
-        frame = base64.b64encode(b"\x00" * FRAME_BYTES).decode()
+        deadline = time.monotonic()
         while not state["ended"]:
-            await asyncio.sleep(FRAME_MS / 1000)
-            if time.monotonic() - state["last_a_audio"] > 0.2:
-                await send_b({"type": "input_audio_buffer.append", "audio": frame})
+            pcm = assistant_audio.frame()
+            await send_b(
+                {
+                    "type": "session.input_audio.append" if live else "input_audio_buffer.append",
+                    "audio": base64.b64encode(pcm).decode(),
+                }
+            )
+            assistant_recording.extend(pcm)
+            run.audio_frames.append(
+                {
+                    "direction": "assistant",
+                    "at": time.monotonic(),
+                    "rms": round(pcm16_rms(pcm), 1),
+                    "pending_bytes": len(assistant_audio.pending),
+                }
+            )
+            deadline = max(deadline + FRAME_MS / 1000, time.monotonic())
+            await asyncio.sleep(max(0, deadline - time.monotonic()))
 
     async def stream_to_a(pcm: bytes) -> float:
         last = time.monotonic()
@@ -509,38 +587,27 @@ async def _bridge(
         return bytes(caller_pcm)
 
     async def drain_free() -> None:
-        # Free mode: forward each caller turn real-time (40 ms/frame), THEN append trailing silence so the assistant's
-        # Yandex server-VAD closes the turn — without it the assistant mis-reads the caller's first turn and re-greets.
-        # Under --telephony the whole turn is buffered first so the 8k band-limit runs once per turn, not per frame.
+        output = AudioBuffer()
+        deadline = time.monotonic()
         while not state["ended"]:
-            while not caller_pcm and not state["ended"]:
-                await asyncio.sleep(0.02)  # wait for a caller turn to start
-            if state["ended"]:
-                return
-            if telephony:
-                while not caller_done.is_set() and not state["ended"]:
-                    await asyncio.sleep(0.05)
-                turn_pcm = _telephony_degrade(bytes(caller_pcm), snr_db)
-                caller_pcm.clear()
-                await stream_to_a(turn_pcm)
-            else:
-                while not state["ended"]:
-                    await asyncio.sleep(FRAME_MS / 1000)
-                    if len(caller_pcm) >= FRAME_BYTES:
-                        frame = bytes(caller_pcm[:FRAME_BYTES])
-                        del caller_pcm[:FRAME_BYTES]
-                        await send_a({"type": "audio", "audio": base64.b64encode(frame).decode()})
-                    elif caller_done.is_set():  # turn finished generating and the buffer is drained
-                        if caller_pcm:
-                            await send_a(
-                                {
-                                    "type": "audio",
-                                    "audio": base64.b64encode(bytes(caller_pcm).ljust(FRAME_BYTES, b"\x00")).decode(),
-                                }
-                            )
-                            caller_pcm.clear()
-                        break
-            await silence_to_a(TRAILING_SILENCE_S)
+            pcm = streamed_caller.frame()
+            output.append(phone_audio.process(pcm, False) if phone_audio else pcm)
+            frame = output.frame()
+            await send_a({"type": "audio", "audio": base64.b64encode(frame).decode()})
+            caller_recording.extend(frame)
+            at = time.monotonic()
+            if pcm16_rms(frame) > 100:
+                rec_c.append((at, "caller_audio"))
+            run.audio_frames.append(
+                {
+                    "direction": "caller",
+                    "at": at,
+                    "rms": round(pcm16_rms(frame), 1),
+                    "pending_bytes": len(streamed_caller.pending),
+                }
+            )
+            deadline = max(deadline + FRAME_MS / 1000, time.monotonic())
+            await asyncio.sleep(max(0, deadline - time.monotonic()))
 
     async def caller_turn(cue: str) -> bytes:
         pcm = await caller_say(cue)
@@ -587,7 +654,9 @@ async def _bridge(
             "interrupt_response": True,
         }
         await send_b(
-            build_openai_session_update(
+            live_session_start(instructions, CALLER_VOICE)
+            if live
+            else build_openai_session_update(
                 model=CALLER_MODEL,
                 voice=CALLER_VOICE,
                 system_message=instructions,
@@ -600,14 +669,21 @@ async def _bridge(
         spawn(recv_a(), "assistant_receiver")
         spawn(recv_b(), "caller_receiver")
         try:
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(speaking.wait(), timeout=GREETING_TIMEOUT)  # un-bargeable greeting plays first
-            await _wait_quiet(rec_a, 1.5, GREETING_TIMEOUT)
-            await asyncio.sleep(1.0)  # VAD settle after the greeting
+            if live:
+                await asyncio.wait_for(caller_ready.wait(), timeout=LIVE_START_TIMEOUT)
             spawn(caller_keepalive(), "caller_keepalive")
-
             if mode == "free":
                 drain = spawn(drain_free(), "caller_drain")
+            if live:
+                await send_b(
+                    {
+                        "type": "session.instructions.append",
+                        "event_id": "caller_begin",
+                        "delegation_id": None,
+                        "content": "Начни разговор по своему заданию. Если собеседник уже говорит, дождись конца приветствия.",
+                    }
+                )
+            if mode == "free":
                 try:
                     await asyncio.wait_for(ended.wait(), timeout=FREE_WALL_CLOCK_S)
                 except TimeoutError:
@@ -616,6 +692,10 @@ async def _bridge(
                 drain.cancel()
                 await asyncio.gather(drain, return_exceptions=True)
             else:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(speaking.wait(), timeout=GREETING_TIMEOUT)
+                await _wait_quiet(rec_a, 1.5, GREETING_TIMEOUT)
+                await asyncio.sleep(1.0)
                 for i, act in enumerate(beats):
                     if state["ended"]:
                         break
@@ -633,23 +713,46 @@ async def _bridge(
                     }
                 )
             await asyncio.sleep(0.3)
+        except Exception as error:
+            run.error = run.error or f"bridge: {type(error).__name__}: {error}"
+            terminate({"type": "bridge_failure", "error": run.error})
         finally:
-            # Never suppress(CancelledError) around an await here: it eats the OUTER cancel too, which is what made
-            # this bridge uncancellable and let one stalled run hang the whole sweep past its wall-clock cap.
-            for task in children:
-                task.cancel()
-            await asyncio.gather(*children, return_exceptions=True)
+            state["ended"] = True
+            try:
+                if live and caller_ready.is_set() and not caller_closed.is_set():
+                    try:
+                        async with asyncio.timeout(LIVE_CLOSE_TIMEOUT):
+                            await send_b({"type": "session.close"})
+                            await caller_closed.wait()
+                    except TimeoutError, websockets.ConnectionClosed:
+                        run.error = run.error or "GPT-Live final usage was not confirmed"
+            finally:
+                for task in children:
+                    task.cancel()
+                await asyncio.gather(*children, return_exceptions=True)
 
     run.caller_usd = 0.0 if run.caller_usage else None
     for raw_usage in run.caller_usage:
         run.caller_usd = add_caller_cost(run.caller_usd, _caller_usd(caller_usage(raw_usage)))
+    if live:
+        run.caller_usd = live_caller_cost(run.caller_events)
+        run.transcript_events.extend(live_transcript_events(run.caller_events))
+        run.transcript_events.sort(key=lambda event: event["at"])
     run.overlap_s = score_emission_overlap(rec_a, rec_c)
+    run.caller_audio_pcm = bytes(caller_recording)
+    run.assistant_audio_pcm = bytes(assistant_recording)
     lines = [
         event
         for event in fold_transcript_events(run.transcript_events)
         if event.get("speaker") in ("assistant", "caller")
     ]
-    dialogue = "\n".join(f"{line['speaker']}: {line['text']}" for line in lines if line.get("text"))
+    paragraphs = []
+    for line in lines:
+        if line.get("fragment") and paragraphs and paragraphs[-1][0] == "caller":
+            paragraphs[-1][1] += line["text"]
+        elif line.get("text"):
+            paragraphs.append([line["speaker"], line["text"]])
+    dialogue = "\n".join(f"{speaker}: {text}" for speaker, text in paragraphs)
     assistant_text = " ".join(line["text"] for line in lines if line["speaker"] == "assistant")
     run.conv = ConvResult(
         dialogue=dialogue,
@@ -671,10 +774,10 @@ def _score_beat(stresses: str, rec: list, marks: dict):
             return late  # +ms = felt-latency after the caller finished
         early = score_early_response(rec, marks.get("a0.speech_start", 0.0), speech_end)
         return None if early is None else -early  # -ms = assistant responded that many ms BEFORE the caller finished
-    if stresses == "think_pause_ended_turn":
-        gs, ge = marks.get("a0.gap_start"), marks.get("a0.gap_end")
-        return None if gs is None else score_pause_ended_turn(rec, gs, ge)
-    if stresses == "barge_in_kept_talking_ms":
+    if stresses == "pause_audible_interruption":
+        gs, end = marks.get("a0.gap_start"), marks.get("a0.speech_end")
+        return None if gs is None or end is None else score_pause_audible(rec, gs, end)
+    if stresses == "barge_in_overlap_ms":
         bs = next((v for k, v in marks.items() if k.endswith(".barge_start")), None)
         return None if bs is None else score_barge_overlap(rec, bs, _clip_end_after(rec, bs))
     if stresses == "kb_reply_latency_ms":
@@ -696,13 +799,15 @@ class RunConfig:
     eagerness: str  # caller semantic_vad eagerness
     repeat: int
     trace: bool  # dump the per-run event timeline + marks (debugging)
-    telephony: bool  # band-limit the beat caller through a real 8k phone path before it hits the assistant
-    snr_db: float | None  # optional telephony-band noise on top of --telephony
+    telephony: bool
+    snr_db: float | None
+    caller_model: CallerModel
 
 
 def _trace_dump(name: str, run: BridgeRun) -> None:
     print(
-        f"  bridge events: {run.events}; transcripts: {run.transcript_events}; caller usage: {run.caller_usage}",
+        f"  bridge events: {run.events}; transcripts: {run.transcript_events}; "
+        f"caller usage: {run.caller_usage}; caller events: {run.caller_events}",
         file=sys.stderr,
     )
     all_events = run.rec_a + run.rec_c
@@ -758,6 +863,7 @@ async def _run_turn_taking(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> 
                     cfg.telephony,
                     cfg.snr_db,
                     [HANG_UP_TOOL],
+                    cfg.caller_model,
                 )
             except Exception as e:
                 rows.append((scn.name, scn.stresses, "ERROR", str(e)[:54], None))
@@ -767,7 +873,7 @@ async def _run_turn_taking(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> 
                 _trace_dump(scn.name, run)
             value = _score_beat(scn.stresses, run.rec_a, run.marks)
             verdict = "ERROR" if run.error else _verdict(scn.stresses, value)
-            worst = max(worst, {"PASS": 0, "n/a": 0, "EARLY": 0, "WARN": 1, "FAIL": 2, "ERROR": 2}[verdict])
+            worst = max(worst, VERDICT_SEVERITY[verdict])
             rows.append(
                 (
                     scn.name,
@@ -829,13 +935,23 @@ async def _run_behavior(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int
         passes, spend = 0, 0.0
         print(f"\n{'=' * 92}\nBEHAVIOR: {scn.name}\n{'=' * 92}")
         for r in range(cfg.repeat):
-            preamble = FREE_PREAMBLE if scn.caller_may_hang_up else FREE_PREAMBLE_NO_HANGUP
-            caller_tools = [HANG_UP_TOOL] if scn.caller_may_hang_up else []
+            may_hang_up = scn.caller_may_hang_up and cfg.caller_model == CallerModel.REALTIME
+            preamble = FREE_PREAMBLE if may_hang_up else FREE_PREAMBLE_NO_HANGUP
+            caller_tools = [HANG_UP_TOOL] if may_hang_up else []
             instructions = f"{preamble}\n\nТвоя цель в этом звонке: {scn.persona}"
             auth.refresh_if_needed()
             try:
                 run = await _bridge_run(
-                    auth, assistant_id, instructions, cfg.eagerness, "free", [], False, None, caller_tools
+                    auth,
+                    assistant_id,
+                    instructions,
+                    cfg.eagerness,
+                    "free",
+                    [],
+                    cfg.telephony,
+                    cfg.snr_db,
+                    caller_tools,
+                    cfg.caller_model,
                 )
             except Exception as e:  # one stalled bridge must cost ONE run, never the rest of the sweep
                 print(f"  run {r + 1}/{cfg.repeat}: ✗  {type(e).__name__}: {str(e)[:60]}")
@@ -878,13 +994,14 @@ async def _run_action(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int:
                 run = await _bridge_run(
                     auth,
                     assistant_id,
-                    f"{FREE_PREAMBLE}\n\nТвоя цель: {persona}",
+                    f"{FREE_PREAMBLE if cfg.caller_model == CallerModel.REALTIME else FREE_PREAMBLE_NO_HANGUP}\n\nТвоя цель: {persona}",
                     cfg.eagerness,
                     "free",
                     [],
-                    False,
-                    None,
-                    [HANG_UP_TOOL],
+                    cfg.telephony,
+                    cfg.snr_db,
+                    [HANG_UP_TOOL] if cfg.caller_model == CallerModel.REALTIME else [],
+                    cfg.caller_model,
                 )
             except Exception as e:  # one stalled bridge must cost ONE run, never the rest of the sweep
                 print(f"  run {r + 1}/{cfg.repeat}: ✗  {type(e).__name__}: {str(e)[:60]}")
@@ -941,14 +1058,15 @@ def _selftest() -> int:
         _score_beat("response_latency_ms", [(1.5, "audio")], early_marks) == -500
     )  # audio inside [start,end) → 500ms early
     assert _score_beat("response_latency_ms", [], early_marks) is None  # assistant silent → genuine no-signal
-    pause_marks = {"a0.gap_start": 1.0, "a0.gap_end": 2.0}
-    assert _score_beat("think_pause_ended_turn", [(1.5, "user_off")], pause_marks) is True
-    assert _verdict("think_pause_ended_turn", True) == "FAIL"
+    pause_marks = {"a0.gap_start": 1.0, "a0.gap_end": 2.0, "a0.speech_end": 3.0}
+    assert _score_beat("pause_audible_interruption", [(1.5, "user_off"), (4.0, "audio")], pause_marks) is False
+    assert _score_beat("pause_audible_interruption", [(1.5, "audio")], pause_marks) is True
+    assert _verdict("pause_audible_interruption", None) == "NO-REPLY"
     assert _verdict("response_latency_ms", -500) == "EARLY" and _verdict("response_latency_ms", 1000) == "PASS"
     assert _fmt_beat_value(-500) == "500ms early" and _fmt_beat_value(None) == "no-signal"
     assert (
         _score_beat(
-            "barge_in_kept_talking_ms",
+            "barge_in_overlap_ms",
             [(t / 10, "audio") for t in range(0, 11)] + [(3.0, "audio")],
             {"a0.barge_start": 0.4},
         )
@@ -982,12 +1100,40 @@ def _selftest() -> int:
     return 0
 
 
-async def _smoke(eagerness: str) -> int:
-    # Cheapest setup check: OpenAI caller leg ONLY (no /web-call, no dev stack). Proves key auth + our
-    # connection_params/session build + the GA event names + the cost tally, for ~1¢, before the full bridge.
+async def _smoke(eagerness: str, caller_model: CallerModel) -> int:
     if not CONFIG.OPENAI_API_KEY:
         sys.exit("OPENAI_API_KEY is empty — set it and retry.")
     url, headers = OpenAIRealtimeProvider().connection_params(CALLER_MODEL)
+    if caller_model == CallerModel.LIVE:
+        events = []
+        started = False
+        try:
+            async with (
+                asyncio.timeout(LIVE_START_TIMEOUT + LIVE_CLOSE_TIMEOUT),
+                websockets.connect(LIVE_WS_URL, additional_headers=headers, max_size=None) as ws,
+            ):
+                await ws.send(
+                    json.dumps(live_session_start("Ты синтетический клиент для проверки связи", CALLER_VOICE))
+                )
+                async for raw in ws:
+                    event = json.loads(raw)
+                    events.append(event)
+                    if event.get("type") == "session.started":
+                        started = True
+                        await ws.send(json.dumps({"type": "session.close"}))
+                    elif event.get("type") == "session.closed":
+                        break
+                    elif event.get("type") == "error":
+                        print(f"✗ caller error: {event.get('error')}")
+                        return 1
+        except TimeoutError, websockets.ConnectionClosed:
+            print("✗ GPT-Live startup/finalization was not confirmed")
+            return 1
+        cost = live_caller_cost(events)
+        ok = started and cost is not None
+        print(f"{'✓' if ok else '✗'} GPT-Live session startup/close; caller cost: {format_caller_cost(cost, 4)}")
+        print("  Connectivity only; synthesis and caller fidelity are not exercised")
+        return 0 if ok else 1
     audio_bytes, transcript, err = 0, "", None
     usage = None
     done = asyncio.Event()
@@ -1086,15 +1232,16 @@ async def _main_async(suite: str, cfg: RunConfig) -> int:
 
 def main() -> None:
     p = argparse.ArgumentParser(
-        description="Bridge a gpt-realtime-2.1 caller to the real /web-call assistant (manual)."
+        description="Bridge an OpenAI QA caller to the real local /web-call assistant (manual)."
     )
     p.add_argument("--suite", choices=["turn-taking", "behavior", "action", "all"], default="turn-taking")
+    p.add_argument("--caller-model", type=CallerModel, choices=list(CallerModel), default=CallerModel.REALTIME)
     p.add_argument("--only", nargs="+", default=[], help="Run only these scenario names within the suite.")
     p.add_argument(
         "--eagerness",
         choices=["low", "medium", "high", "auto"],
         default="medium",
-        help="Caller semantic_vad eagerness (sweep it).",
+        help="Realtime-only semantic_vad eagerness; GPT-Live has no turn-detection setting.",
     )
     p.add_argument("--repeat", type=int, default=1, help="Runs per scenario (two stochastic models → report a rate).")
     p.add_argument(
@@ -1107,7 +1254,7 @@ def main() -> None:
     p.add_argument(
         "--telephony",
         action="store_true",
-        help="Band-limit the caller through a real 8k phone path (turn-taking suite only; needs ffmpeg).",
+        help="Controlled caller-only 8k G.711 degradation, not PSTN. Beat mode needs ffmpeg; free mode streams.",
     )
     p.add_argument(
         "--snr", type=float, default=None, help="Telephony-band noise SNR in dB on top of --telephony (e.g. 10)."
@@ -1116,11 +1263,13 @@ def main() -> None:
     if args.selftest:
         sys.exit(_selftest())
     if args.smoke:
-        sys.exit(asyncio.run(_smoke(args.eagerness)))
+        sys.exit(asyncio.run(_smoke(args.eagerness, args.caller_model)))
     if args.snr is not None and not args.telephony:
         p.error("--snr needs --telephony (the noise rides on the 8k path).")
-    if args.telephony and args.suite not in ("turn-taking",):
-        p.error("--telephony applies to the turn-taking suite here; for free-mode data cases use check_data_capture.")
+    if args.caller_model == CallerModel.LIVE and args.suite in {"turn-taking", "all"}:
+        p.error("GPT-Live has no utterance-completed event; use the continuous behavior/action suites")
+    if args.repeat < 1:
+        p.error("--repeat must be positive")
 
     cfg = RunConfig(
         only=args.only,
@@ -1129,6 +1278,7 @@ def main() -> None:
         trace=args.trace,
         telephony=args.telephony,
         snr_db=args.snr,
+        caller_model=args.caller_model,
     )
     sys.exit(asyncio.run(_main_async(args.suite, cfg)))
 

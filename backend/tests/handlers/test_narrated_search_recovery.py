@@ -14,7 +14,7 @@ from tests.handlers._parity import LEG_IDS as MEDIA_LEG_IDS
 from tests.handlers._parity import LEGS as MEDIA_LEGS
 from tests.handlers._parity import TEAM_LEG_IDS as LEG_IDS
 from tests.handlers._parity import TEAM_LEGS as LEGS
-from tests.handlers._parity import ParityLeg, _assert_lifecycle_history, _attach_kb, _lifecycle_leg
+from tests.handlers._parity import ParityLeg, _assert_lifecycle_history, _attach_kb
 from tests.handlers._replay import _lifecycle_done, _lifecycle_event
 
 from src.ai.agents.callback_extract_agent import ExtractedCallback
@@ -109,7 +109,10 @@ async def test_off_band_results_reach_playback_before_drained_accounting(make_le
 
     answer = KbAnswer(FACTS, 123, 45)
     extracted = ExtractedCallback(
-        datetime_iso="2099-01-02T15:00:00", destination=CallbackDestinationEnum.CURRENT_LINE, notes="Обсудить тариф"
+        requested=True,
+        datetime_iso="2099-01-02T15:00:00",
+        destination=CallbackDestinationEnum.CURRENT_LINE,
+        notes="Обсудить тариф",
     )
     backend = SimpleNamespace(answer=AsyncMock(return_value=answer))
     synth = AsyncMock(return_value=RECOVERY_PCM)
@@ -150,7 +153,7 @@ async def test_off_band_results_reach_playback_before_drained_accounting(make_le
             await entered.wait()
             assert not recorded
             assert await h._cp_play_prepared_reengagement(spoken, pcm, h._cp_caller_turns)
-            assert leg.assistant_lines() == [spoken]
+            assert (await leg.assistant_lines()) == [spoken]
             assert leg.audio_bytes() == (lin2ulaw(pcm) if leg.name == "telephony" else pcm)
             assert not recorded
             drain = asyncio.create_task(h._cp_drain_costs())
@@ -222,11 +225,11 @@ async def test_kb_recovery_keeps_evidence_with_its_origin(
     make_leg,
     boundary,
     phase,
-    create_call,
+    lifecycle_leg,
     db_session,
     monkeypatch,
 ):
-    team_leg = await _lifecycle_leg(make_leg, create_call, monkeypatch)
+    team_leg = await lifecycle_leg(make_leg)
     h = team_leg.h
     leg = ParityLeg(team_leg.name, h)
     team_leg.dispatcher.vector_store_id = STORE_ID
@@ -300,14 +303,14 @@ async def test_kb_recovery_keeps_evidence_with_its_origin(
                 assert [m for m in _sent(h) if m.get("type") == "response.create"]
                 assert leg.audio_bytes() == audio
             else:
-                assert leg.assistant_lines() == [FACTS]
+                assert (await leg.assistant_lines()) == [FACTS]
                 assert len(leg.audio_bytes()) > len(audio)
                 assert h._cp_answered_turn == h._cp_caller_turns
                 assert h._cp_owed_since == 0.0
                 history = [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
                 backend.answer.assert_awaited_once()
         else:
-            assert leg.assistant_lines() == []
+            assert (await leg.assistant_lines()) == []
             assert leg.audio_bytes() == audio
             assert h._cp_answered_turn == answered
             assert h._cp_owed_since == debt
@@ -1223,11 +1226,11 @@ def test_an_assistant_with_no_knowledge_base_never_suppresses_a_denial():
 async def test_valid_repeated_words_reach_audio_and_history_without_recovery(
     make_leg,
     new_total,
-    create_call,
+    lifecycle_leg,
     db_session,
     monkeypatch,
 ):
-    team_leg = await _lifecycle_leg(make_leg, create_call, monkeypatch)
+    team_leg = await lifecycle_leg(make_leg)
     h = team_leg.h
     leg = ParityLeg(team_leg.name, h)
     del h._cp_spawn_control_tail

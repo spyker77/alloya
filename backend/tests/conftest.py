@@ -7,8 +7,9 @@ from contextlib import ExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, PropertyMock, patch
 from uuid import UUID, uuid4
 
 import grpc
@@ -32,12 +33,16 @@ from tenacity import wait_exponential, wait_random_exponential
 from tests._bind_typing import install as install_bind_typing
 from tests.billing._money_debt import UNTRIAGED_MONEY_SPECIFICATION_DEBT
 from tests.e2e.fake_speechkit import FakeSynthesizer
+from tests.handlers import _replay
+from tests.handlers._factories import DrivenClock
 from yandex.cloud.ai.tts.v3 import tts_service_pb2_grpc
 
+import src.infrastructure.db as db_mod
 import src.infrastructure.redis as redis_mod
 import src.security.password as pw_module
-from src.ai.agents.control_agent import control_agent
+from src.ai.agents.control_agent import ControlAction, control_agent
 from src.ai.agents.reflection_agent import ExcerptTurn
+from src.ai.control import ControlOutcome
 from src.ai.tool_definitions import ToolDefinition
 from src.config import CONFIG
 from src.enums.assistant import FirstMessageModeEnum, YandexVoiceEnum
@@ -66,8 +71,11 @@ from src.enums.telephony import (
     SpeakerEnum,
     TelephonyProviderEnum,
 )
+from src.handlers.call import CallWebSocketHandler
+from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import EventDispatcher, OpenAIEventDispatcher
+from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tools import CallToolsExecutor
 from src.infrastructure.db import async_session_maker, engine, get_db
@@ -1989,16 +1997,78 @@ async def _money_specification_holds(request, db_session):
 
 
 @pytest.fixture
+async def lifecycle_leg(create_call, db_session, monkeypatch):
+    handlers = []
+    session_maker = db_mod.async_session_maker
+    session_lock = asyncio.Lock()
+
+    @asynccontextmanager
+    async def serialized_session():
+        async with session_lock, session_maker() as db:
+            yield db
+
+    monkeypatch.setattr(db_mod, "async_session_maker", serialized_session)
+
+    async def make(make_leg):
+        clock = DrivenClock()
+        clock.advance(2)
+        leg = make_leg(clock=clock)
+        h = leg.h
+        handlers.append(h)
+        h.realtime = YandexRealtimeProvider()
+        h.assistant_config = h.assistant_config.model_copy(update={"teammates": []})
+        h._cp_provider_vad_forced = True
+        h._launch_control_decision = Mock()
+        h._cp_spawn_control_tail = Mock()
+        h._cp_spawn_tool_call = AsyncMock()
+        if leg.name == "telephony":
+            h.call = await create_call()
+            db_session.expunge(h.call)
+            h.update_call_messages = CallWebSocketHandler.update_call_messages.__get__(h)
+            h.recorder = SimpleNamespace(get_offset_ms=lambda: int(h.clock.now() * 1000))
+            h._mirror_pcm = AsyncMock()
+            monkeypatch.setattr("src.handlers.call.publish_workspace_event", AsyncMock())
+        else:
+            h.send_to_browser = AsyncMock(wraps=type(h).send_to_browser.__get__(h))
+        return leg
+
+    try:
+        yield make
+    finally:
+        pending = set()
+        admitted = set()
+        for handler in handlers:
+            handler.state.finalized = True
+            handler._cp_stop_self_speech()
+            pending.update(value for value in vars(handler).values() if isinstance(value, asyncio.Future))
+            pending.update(handler._caller_side_tasks or ())
+            if isinstance(handler, CallWebSocketHandler):
+                pending.update(value for value in vars(handler.tasks).values() if isinstance(value, asyncio.Future))
+            admitted.update(handler.tool_runner._in_flight)
+            admitted.update(handler._cp_history_tasks or ())
+            admitted.update(handler._cp_cost_tasks or ())
+        for task in pending:
+            if not task.done():
+                task.cancel()
+        results = await asyncio.gather(*pending, return_exceptions=True)
+        for handler in handlers:
+            tools = set(handler.tool_runner._in_flight)
+            admitted.update(tools)
+            await handler.tool_runner.drain()
+            await asyncio.gather(*tools, return_exceptions=True)
+            admitted.update(handler._cp_history_tasks or ())
+            admitted.update(handler._cp_cost_tasks or ())
+            await type(handler)._cp_drain_history(handler)
+            admitted.update(handler._cp_cost_tasks or ())
+            await type(handler)._cp_drain_costs(handler)
+        results.extend(await asyncio.gather(*admitted, return_exceptions=True))
+        errors = [result for result in results if isinstance(result, Exception)]
+        if errors:
+            raise ExceptionGroup("Lifecycle background tasks failed", errors)
+
+
+@pytest.fixture
 async def replay_boundaries(monkeypatch):
-    from types import SimpleNamespace  # noqa: PLC0415
-    from unittest.mock import Mock  # noqa: PLC0415
-
-    from tests.handlers import _replay  # noqa: PLC0415
-
-    from src.ai.agents.control_agent import ControlAction  # noqa: PLC0415
-    from src.ai.control import ControlOutcome  # noqa: PLC0415
-    from src.handlers.call_helpers import control_plane as control_plane_module  # noqa: PLC0415
-
     handlers = []
 
     def tracked(factory):
@@ -2016,7 +2086,9 @@ async def replay_boundaries(monkeypatch):
         "decide_action",
         AsyncMock(return_value=ControlOutcome(action=ControlAction.STAY, target=None, usage=None)),
     )
-    db = SimpleNamespace(add=Mock(), execute=AsyncMock(), commit=AsyncMock())
+    result = Mock()
+    result.scalar_one.side_effect = utcnow
+    db = SimpleNamespace(add=Mock(), execute=AsyncMock(return_value=result), flush=AsyncMock(), commit=AsyncMock())
     context = MagicMock()
     context.__aenter__ = AsyncMock(return_value=db)
     context.__aexit__ = AsyncMock(return_value=False)
@@ -2036,5 +2108,7 @@ async def replay_boundaries(monkeypatch):
     errors = [result for result in results if isinstance(result, Exception)]
     for handler in handlers:
         await handler.tool_runner.drain()
+        await handler._cp_drain_history()
+        await handler._cp_drain_costs()
     if errors:
         raise ExceptionGroup("Replay background tasks failed", errors)

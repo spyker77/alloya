@@ -47,7 +47,6 @@ async def send_transcript_email_task(call_id: str, recipients: list[str]) -> dic
             select(Call)
             .options(
                 joinedload(Call.messages),
-                joinedload(Call.assistant),
             )
             .where(Call.id == job_id)
         )
@@ -59,11 +58,11 @@ async def send_transcript_email_task(call_id: str, recipients: list[str]) -> dic
 
         recording_key = call.recording_key
         messages = [
-            {"speaker": message.speaker, "content": message.content}
+            {"speaker": message.speaker, "kind": message.kind, "content": message.content}
             for message in sorted(call.messages, key=lambda m: m.sequence)
         ]
         assistant_config = call.assistant_config or {}
-        assistant_name = assistant_config.get("name") or "Assistant"
+        assistant_name = assistant_config.get("name") or "Ассистент"
         direction = call.direction.value
         counterparty = counterparty_number(call.direction, call.called_number, call.outgoing_number)
         duration = call.duration
@@ -256,7 +255,6 @@ async def send_daily_digest_task(workspace_id: str, to_emails: list[str]) -> dic
         total_calls = len(calls)
         total_duration = sum(c.duration or 0 for c in calls)
         avg_duration = total_duration // total_calls if total_calls > 0 else 0
-        success_rate = 100.0
 
         sentiment_positive = sum(1 for c in calls if c.sentiment == SentimentEnum.POSITIVE)
         sentiment_neutral = sum(1 for c in calls if c.sentiment == SentimentEnum.NEUTRAL)
@@ -265,10 +263,9 @@ async def send_daily_digest_task(workspace_id: str, to_emails: list[str]) -> dic
         call_data = [
             {
                 "phone_number": counterparty_number(c.direction, c.called_number, c.outgoing_number),
-                "assistant_name": c.assistant.name if c.assistant else "Unknown",
+                "assistant_name": c.assistant.name if c.assistant else "Ассистент",
                 "time": c.created_at.astimezone(ZoneInfo(CONFIG.TIMEZONE)).strftime("%H:%M"),
                 "duration": c.duration or 0,
-                "sentiment": c.sentiment.value if c.sentiment else None,
             }
             for c in calls[:10]
         ]
@@ -281,7 +278,6 @@ async def send_daily_digest_task(workspace_id: str, to_emails: list[str]) -> dic
         total_calls=total_calls,
         total_duration=total_duration,
         avg_duration=avg_duration,
-        success_rate=success_rate,
         sentiment_positive=sentiment_positive,
         sentiment_neutral=sentiment_neutral,
         sentiment_negative=sentiment_negative,

@@ -18,7 +18,7 @@
 <DashboardPageMeta title={m.settings_phonenumbers()} />
 
 <div class="space-y-6">
-	<PageHeader title={m.settings_phonenumbers()} description={m.numbers_subtitle()}>
+	<PageHeader title={m.settings_phonenumbers()}>
 		{#snippet actions()}
 			<Button onclick={() => (showAddWizard = true)}>
 				<Plus class="mr-2 h-4 w-4" />

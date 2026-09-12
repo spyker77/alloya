@@ -70,12 +70,12 @@
 					label={option.label}
 					disabled={option.disabled}
 					class={cn(
-						'relative flex w-full cursor-pointer items-center rounded-sm py-1.5 pr-8 pl-2 text-sm outline-none select-none',
+						'relative flex w-full cursor-pointer items-center rounded-sm py-1.5 pr-8 pl-2 text-sm outline-none select-none pointer-coarse:min-h-11',
 						'data-[highlighted]:bg-muted data-[highlighted]:text-foreground',
 						'data-[disabled]:pointer-events-none data-[disabled]:opacity-50'
 					)}
 				>
-					{option.label}
+					<span class="min-w-0 wrap-anywhere">{option.label}</span>
 					{#if option.value === value}
 						<span class="absolute right-2 flex h-3.5 w-3.5 items-center justify-center">
 							<Check class="h-4 w-4" />

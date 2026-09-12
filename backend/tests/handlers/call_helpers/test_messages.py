@@ -103,6 +103,7 @@ def test_message_input_immutable():
         (SpeakerEnum.CALLER, "Привет", "привет ещё раз", True),  # case-insensitive
         (SpeakerEnum.CALLER, "да", "да, конечно", True),  # STT added punctuation on the revision
         (SpeakerEnum.CALLER, "да,", "ну да конечно", True),  # punctuation on the OLD text, head insertion
+        (SpeakerEnum.CALLER, "…", "Отвечает новый специалист", False),
     ],
     ids=[
         "growing_prefix",
@@ -119,6 +120,7 @@ def test_message_input_immutable():
         "case_insensitive",
         "punctuation_added",
         "punctuation_on_old_text",
+        "wordless_marker",
     ],
 )
 def test_revises_last_caller(last_speaker, last_content, new_content, expected):
@@ -317,6 +319,68 @@ def test_only_the_words_the_provider_has_not_attributed_yet_become_the_next_turn
     delta = caller_transcript_delta(consumed, f"{consumed} а сколько это стоит")
 
     assert delta == "а сколько это стоит"
+
+
+def test_consumed_transcripts_can_be_revised_without_replaying_old_questions(subtests):
+    consumed = (
+        "ну я спросил про партнерскую программу у меня сеть салонов стоматологии как подключить мою срм нашей клиники"
+    )
+    suffix = "я понял на этом все спасибо пока"
+    revisions = (
+        consumed.replace("сеть салонов", "сеть с салонов"),
+        consumed.replace("ну я", "я"),
+        consumed.replace("срм", "CRM"),
+        consumed.replace("ну я", "Ну, я").replace("партнерскую", "партнёрскую"),
+        consumed.replace("у меня", "у нас").replace("сеть салонов", "сеть с салонов"),
+    )
+    for revised in revisions:
+        with subtests.test(revised=revised):
+            assert caller_transcript_delta(consumed, f"{revised} {suffix}") == suffix
+            assert caller_transcript_delta(consumed, revised) == ""
+
+
+def test_revision_alignment_keeps_new_repetitions_and_negations(subtests):
+    consumed = "расскажите про тариф с меньшим количеством минут для моей сети салонов"
+    revised = consumed.replace("моей сети", "моей небольшой сети")
+    for suffix in (consumed, "нет не надо", "не отменяйте запись", "салонов салонов", "двадцать пять"):
+        with subtests.test(suffix=suffix):
+            assert caller_transcript_delta(consumed, f"{revised} {suffix}") == suffix
+
+
+def test_similar_new_questions_are_not_mistaken_for_consumed_prefixes(subtests):
+    for consumed, current in (
+        ("да", "давайте"),
+        ("да отмените запись", "не отменяйте запись"),
+        ("есть свободное время", "есть свободные номера"),
+        ("запишите меня на вторник", "запишите меня на среду"),
+        ("сколько стоит прием у стоматолога", "сколько стоит установка брекетов"),
+        ("расскажите про тариф с меньшим количеством минут для моей сети салонов", "тариф с меньшим количеством минут"),
+    ):
+        with subtests.test(consumed=consumed, current=current):
+            assert caller_transcript_delta(consumed, current) == current
+
+
+def test_ambiguous_alignment_never_swallows_a_new_boundary_word(subtests):
+    consumed = "расскажите про тариф с меньшим количеством минут для моей сети салонов"
+    revised = consumed.removesuffix(" салонов")
+    for suffix in ("нет не надо", "не отменяйте запись", "двадцать пять", "сети сети"):
+        with subtests.test(suffix=suffix):
+            assert caller_transcript_delta(consumed, f"{revised} {suffix}") == suffix
+
+
+def test_alignment_preserves_punctuation_belonging_to_new_speech(subtests):
+    consumed = "расскажите про тариф с меньшим количеством минут для моей сети салонов"
+    revised = consumed.replace("моей сети", "моей небольшой сети")
+    for suffix in (
+        "−25 градусов",
+        "-25 градусов",
+        "+375 29 123 45 67",
+        "«Аллоя» называется",
+        "(8 сентября)",
+        ".5 литра",
+    ):
+        with subtests.test(suffix=suffix):
+            assert caller_transcript_delta(consumed, f"{revised}. {suffix}") == suffix
 
 
 def test_a_caller_who_repeats_themselves_verbatim_still_gets_a_turn():

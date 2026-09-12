@@ -3,20 +3,31 @@ from pathlib import Path
 
 import pytest
 
-from src.services.email import EMAIL_PALETTE, _jinja_env
-
-TEMPLATE_DIR = Path(_jinja_env.loader.searchpath[0])
+from src.config import CONFIG
+from src.enums.common import WorkspaceRoleEnum
+from src.enums.telephony import CallDirectionEnum, SentimentEnum
+from src.services.email import (
+    DIRECTION_RU,
+    EMAIL_DARK_PALETTE,
+    EMAIL_PALETTE,
+    SENTIMENT_RU,
+    TEMPLATE_DIR,
+    WORKSPACE_ROLE_RU,
+    _render,
+)
 
 CONTEXTS = {
-    "verify_email.html": {"entity_name": "ООО «Тест»", "verify_url": "#", "expires_in_hours": 24, "privacy_url": "#"},
+    "verify_email.html": {
+        "verify_url": "#",
+        "expires_in_hours": 24,
+        "expiry_label": "часа",
+    },
     "password_reset.html": {
-        "entity_name": "ООО «Тест»",
         "reset_url": "#",
         "expires_in_minutes": 30,
-        "privacy_url": "#",
+        "expiry_label": "минут",
     },
     "invitation.html": {
-        "entity_name": "ООО «Тест»",
         "workspace_name": "ООО «Тест»",
         "inviter_name": "Иван",
         "role": "Администратор",
@@ -24,10 +35,10 @@ CONTEXTS = {
         "invite_url": "#",
         "invite_code": "CODE",
         "max_uses": 3,
-        "privacy_url": "#",
+        "max_uses_label": "участника",
     },
     "erasure_confirmation.html": {
-        "entity_name": "ООО «Тест»",
+        "heading": "Удаление данных продолжается",
         "workspace_name": "ООО «Тест»",
         "phone_number": "+79991234567",
         "erasure_date": "14 августа 2026",
@@ -36,34 +47,29 @@ CONTEXTS = {
         "recordings_deleted": 1,
         "recordings_deferred": 1,
         "campaigns_scrubbed": 0,
-        "privacy_url": "#",
     },
     "call_details.html": {
-        "entity_name": "ООО «Тест»",
         "assistant_name": "Алиса",
         "call_date": "14 августа",
         "counterparty_number": "+79991234567",
         "direction": "Входящий",
         "duration": "1 мин",
-        "sentiment_class": "positive",
         "sentiment_label": "Позитивное",
         "summary": "Итог.",
         "recording_url": "#",
-        "privacy_url": "#",
-        "messages": [{"role": "user", "role_display": "Клиент", "content": "Привет"}],
+        "call_url": "#",
+        "messages": [{"role": "user", "role_display": "Клиент", "content_lines": ["Привет"]}],
     },
     "daily_digest.html": {
-        "entity_name": "ООО «Тест»",
+        "workspace_name": "ООО «Тест»",
         "date_range": "14 августа",
         "total_calls": 1,
         "total_duration": "1 мин",
         "avg_duration": "1 мин",
-        "success_rate": 100,
         "sentiment_positive": 1,
         "sentiment_neutral": 0,
         "sentiment_negative": 0,
         "dashboard_url": "#",
-        "privacy_url": "#",
         "calls": [
             {
                 "sentiment": "positive",
@@ -73,6 +79,16 @@ CONTEXTS = {
                 "duration": "1:00",
             }
         ],
+    },
+    "notification.html": {
+        "subject": "Не удалось продлить подписку",
+        "body_lines": ["Платёж отклонён банком", "Проверьте способ оплаты"],
+        "link": "#",
+    },
+    "invoice_issued.html": {
+        "workspace_name": "Рабочее пространство",
+        "customer_entity_name": "ООО «Клиент»",
+        "invoice_number": "2026-123",
     },
 }
 
@@ -86,13 +102,44 @@ def test_the_context_table_covers_every_template():
 
 
 @pytest.mark.parametrize("name", sorted(CONTEXTS))
-def test_every_template_renders_with_the_brand_frame(name):
-    html = _jinja_env.get_template(name).render(**CONTEXTS[name])
+def test_every_template_renders_with_the_brand_frame(name, monkeypatch):
+    monkeypatch.setattr(CONFIG, "PUBLIC_BASE_URL", "https://alloya.example/")
+    monkeypatch.setattr(CONFIG, "PUBLIC_LEGAL_ENTITY_NAME", "ООО «Отправитель»")
+    html = _render(name, CONTEXTS[name])
 
     assert EMAIL_PALETTE["primary"] in html
     assert "аллоя" in html
     assert "Политика конфиденциальности" in html
-    assert "ООО «Тест»" in html
+    assert ("ООО «Отправитель»" in html) == (name in {"invoice_issued.html", "erasure_confirmation.html"})
+    assert 'src="https://alloya.example/apple-touch-icon.png"' in html
+    assert 'href="mailto:' + CONFIG.EMAIL_SUPPORT + '"' in html
+    assert "border-top:4px" not in html
+    assert "Unbounded" not in html and "Onest" not in html
+    assert '<html lang="ru"' in html
+    assert 'role="presentation"' in html
+    if name == "call_details.html":
+        assert "Привет" in html
+
+
+def test_call_sentiment_uses_the_shared_details_table_when_available():
+    context = CONTEXTS["call_details.html"]
+    for sentiment in (None, "", *SENTIMENT_RU.values()):
+        html = _render("call_details.html", {**context, "sentiment_label": sentiment})
+        tables = re.findall(r'<table[^>]+class="details"[^>]*>(.*?)</table>', html, re.DOTALL)
+        assert len(tables) == 1
+        rows = [
+            re.findall(r"<td[^>]*>(.*?)</td>", row, re.DOTALL)
+            for row in re.findall(r"<tr>(.*?)</tr>", tables[0], re.DOTALL)
+        ]
+        expected = [
+            ["Ассистент", context["assistant_name"]],
+            ["Звонок", context["direction"]],
+            ["Собеседник", context["counterparty_number"]],
+        ]
+        if sentiment:
+            expected.append(["Настроение", sentiment])
+        assert rows == expected
+        assert html.count("Настроение") == bool(sentiment)
 
 
 @pytest.mark.parametrize("name", sorted(CONTEXTS))
@@ -103,24 +150,29 @@ def test_children_extend_the_base_and_hold_no_raw_colors(name):
     assert re.findall(r"#[0-9a-fA-F]{6}", source) == []
 
 
-def test_the_palette_is_the_token_derived_set():
-    assert EMAIL_PALETTE == {
-        "fg": "#0C0A0C",
-        "bg": "#FCFBFC",
-        "card": "#ffffff",
-        "muted": "#615B61",
-        "border": "#E3E0E3",
-        "primary": "#D83CE3",
-        "accent": "#4158FA",
-        "success": "#09D895",
-        "success_text": "#00703C",
-        "success_tint": "#D3F8EC",
-        "warning": "#FD9F07",
-        "warning_text": "#824800",
-        "warning_tint": "#FFEED2",
-        "error": "#E00655",
-        "error_text": "#A7003B",
-        "error_tint": "#F9D2E0",
-        "neutral_tint": "#EEEDEE",
-        "neutral_text": "#615B61",
-    }
+def luminance(color: str) -> float:
+    channels = [int(color[index : index + 2], 16) / 255 for index in (1, 3, 5)]
+    linear = [value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4 for value in channels]
+    return sum(value * weight for value, weight in zip(linear, (0.2126, 0.7152, 0.0722), strict=True))
+
+
+def test_body_and_link_text_remain_readable_on_both_canvases():
+    for palette in (EMAIL_PALETTE, EMAIL_DARK_PALETTE):
+        for text in ("fg", "muted", "primary_strong"):
+            for surface in ("bg", "card"):
+                light, dark = sorted((luminance(palette[text]), luminance(palette[surface])), reverse=True)
+                assert (light + 0.05) / (dark + 0.05) >= 4.5, (palette, text, surface)
+
+
+def test_rendered_button_label_has_normal_text_contrast():
+    html = _render("notification.html", CONTEXTS["notification.html"])
+    style = re.search(r'<a class="cta-button"[^>]+style="([^"]+)"', html).group(1)
+    properties = dict(declaration.split(":", 1) for declaration in style.split(";") if declaration)
+    light, dark = sorted((luminance(properties["color"]), luminance(properties["background"])), reverse=True)
+    assert (light + 0.05) / (dark + 0.05) >= 4.5
+
+
+def test_email_domain_labels_are_exhaustive():
+    assert set(WORKSPACE_ROLE_RU) == set(WorkspaceRoleEnum)
+    assert set(DIRECTION_RU) == set(CallDirectionEnum)
+    assert set(SENTIMENT_RU) == set(SentimentEnum)

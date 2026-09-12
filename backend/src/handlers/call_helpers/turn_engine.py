@@ -77,8 +77,9 @@ class TurnEngine:
         self.held_deltas: list[str] = []
         self.held_response_done = False
         self.held_commit: CommitText | None = None
+        self.releasing_audio: list[Intent] | None = None
+        self.release_failed = False
         self.condemn_response = False
-        self.condemn_next_response = False
         self.denial_suppressed = False
 
     def on_text_delta(self, delta: str, tool_names: frozenset[str]) -> list[Intent]:
@@ -92,11 +93,13 @@ class TurnEngine:
         self.audio_forwarded = False
         self.heard_ms = None
         self.denial_suppressed = False
-        self.condemn_response, self.condemn_next_response = self.condemn_next_response, False
+        self.condemn_response = False
         self.held_item = None
         self.held_deltas = []
         self.held_commit = None
         self.held_response_done = False
+        self.releasing_audio = None
+        self.release_failed = False
 
     def streamed_text(self) -> str:
         return self.leak_guard.buffer
@@ -124,7 +127,12 @@ class TurnEngine:
         item = self.last_assistant_item
         if item is None:
             return None
-        if self.held_item != item and not self.audio_forwarded and not self.still_reaching_the_caller():
+        if (
+            self.held_item != item
+            and self.releasing_audio is None
+            and not self.audio_forwarded
+            and not self.still_reaching_the_caller()
+        ):
             self.last_assistant_item = None
             return None
         self.discarded_item_id = item
@@ -149,6 +157,9 @@ class TurnEngine:
                 self.discarded_item_id = item_id
                 return [TruncateResponse(item_id, 0)]
             return []
+        if self.releasing_audio is not None:
+            self.releasing_audio.append(ForwardAudio(delta))
+            return []
         if not self.patience_active() and not self.routing_pending:
             return None
         if item_id and item_id != self.held_item:
@@ -163,13 +174,16 @@ class TurnEngine:
         return []
 
     def hold_commit(self, text: str, citations: list | None) -> bool:
+        if self.releasing_audio is not None:
+            self.releasing_audio.append(CommitText(text, citations))
+            return True
         if not self.held_deltas:
             return False
         self.held_commit = CommitText(text, citations)
         return True
 
     def release_due(self) -> list[Intent]:
-        if self.routing_pending or self.patience_active():
+        if self.releasing_audio is not None or self.routing_pending or self.patience_active():
             return []
         if self.patience_deadline is None and not self.held_deltas:
             return []
@@ -227,18 +241,17 @@ class TurnEngine:
         self.last_audio_out_monotonic = self._now()
 
     def audio_reaches_caller(self) -> bool:
-        return self.audio_forwarded or bool(self.held_deltas)
+        return not self.release_failed and (
+            self.audio_forwarded or bool(self.held_deltas) or self.releasing_audio is not None
+        )
 
-    def condemn_reply(self, already_speaking: bool) -> None:
-        if already_speaking:
-            self.condemn_response = True
-        else:
-            self.condemn_next_response = True
-
-    def on_speech_started(self) -> list[Intent]:
+    def on_speech_started(self) -> list[TruncateResponse]:
         self.caller_speaking = True
+        return self.discard_reply()
+
+    def discard_reply(self) -> list[TruncateResponse]:
         routing_pending, self.routing_pending = self.routing_pending, False
-        if self.patience_deadline is not None or routing_pending:
+        if self.patience_deadline is not None or routing_pending or self.held_deltas:
             self.patience_deadline = None
             self.held_commit = None
             held = self.held_item
@@ -270,9 +283,10 @@ class TurnEngine:
 
     def on_response_done(self) -> None:
         self.condemn_response = False
-        if self.held_deltas:
+        if self.held_deltas or self.releasing_audio is not None:
             self.held_response_done = True
-            self.leak_guard.reset()
+            if self.releasing_audio is None:
+                self.leak_guard.reset()
             self.response_in_flight = False
             return
         self.leak_guard.reset()

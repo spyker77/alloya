@@ -74,11 +74,7 @@
 <DashboardPageMeta title={m.campaigns_new_title()} />
 
 <div class="space-y-6">
-	<PageHeader
-		backHref="/dashboard/campaigns"
-		title={m.campaigns_newcampaign()}
-		description={m.campaigns_form_subtitle()}
-	/>
+	<PageHeader backHref="/dashboard/campaigns" title={m.campaigns_newcampaign()} />
 
 	<form onsubmit={handleSubmit} novalidate class="space-y-6">
 		<CampaignForm

@@ -4,7 +4,7 @@ from uuid import uuid4
 import pytest
 
 from src.config import CONFIG
-from src.enums.telephony import SentimentEnum, SpeakerEnum
+from src.enums.telephony import MessageKindEnum, SentimentEnum, SpeakerEnum
 from src.services.email import (
     _format_duration,
     _format_ru_datetime,
@@ -23,8 +23,8 @@ from src.utils.time_utils import utcnow
 async def test_send_transcript_email_success(mock_send_email):
     call_id = uuid4()
     messages = [
-        {"speaker": SpeakerEnum.CALLER, "content": "Hello"},
-        {"speaker": SpeakerEnum.ASSISTANT, "content": "Hi there!"},
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.CALLER, "content": "Hello"},
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.ASSISTANT, "content": "Hi there!"},
     ]
 
     result = await send_transcript_email(
@@ -113,8 +113,9 @@ async def test_send_invitation_email_success(mock_send_email):
     mock_send_email.assert_called_once()
     call_kwargs = mock_send_email.call_args.kwargs
     assert call_kwargs["to"] == "newuser@example.com"
-    assert call_kwargs["subject"] == "Приглашение в Test Workspace · аллоя"
+    assert call_kwargs["subject"] == "Приглашение в команду · Test Workspace · аллоя"
     assert "Test Workspace" in call_kwargs["html"]
+    assert "Ваша роль — участник." in call_kwargs["html"]
     assert "Иван Петров" in call_kwargs["html"]
     assert "ABC123" in call_kwargs["html"]
     assert "https://example.com/join/ABC123" in call_kwargs["html"]
@@ -143,14 +144,12 @@ async def test_send_daily_digest_email_success(mock_send_email):
             "assistant_name": "Support Bot",
             "time": "10:00 AM",
             "duration": 120,
-            "sentiment": "positive",
         },
         {
             "phone_number": "+0987654321",
             "assistant_name": "Sales Bot",
             "time": "2:30 PM",
             "duration": 180,
-            "sentiment": "neutral",
         },
     ]
 
@@ -161,7 +160,6 @@ async def test_send_daily_digest_email_success(mock_send_email):
         total_calls=25,
         total_duration=3600,
         avg_duration=144,
-        success_rate=96.0,
         sentiment_positive=15,
         sentiment_neutral=8,
         sentiment_negative=2,
@@ -187,7 +185,6 @@ async def test_send_daily_digest_email_no_recipients(mock_send_email):
         total_calls=0,
         total_duration=0,
         avg_duration=0,
-        success_rate=0,
         sentiment_positive=0,
         sentiment_neutral=0,
         sentiment_negative=0,
@@ -221,12 +218,12 @@ def test_format_ru_datetime_localizes_to_edge_tz():
 
 async def test_transcript_filters_out_tool_and_system_messages(mock_send_email):
     messages = [
-        {"speaker": SpeakerEnum.ASSISTANT, "content": "Hello, how can I help?"},
-        {"speaker": SpeakerEnum.CALLER, "content": "I need help with my order"},
-        {"speaker": SpeakerEnum.TOOL_CALL, "content": "end_call"},
-        {"speaker": SpeakerEnum.SYSTEM, "content": "Запрошено завершение звонка ИИ"},
-        {"speaker": SpeakerEnum.ASSISTANT, "content": "Goodbye!"},
-        {"speaker": SpeakerEnum.SYSTEM, "content": "Звонок завершён"},
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.ASSISTANT, "content": "Hello, how can I help?"},
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.CALLER, "content": "I need help with my order"},
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.TOOL_CALL, "content": "end_call"},
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.SYSTEM, "content": "Запрошено завершение звонка ИИ"},
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.ASSISTANT, "content": "Goodbye!"},
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.SYSTEM, "content": "Звонок завершён"},
     ]
 
     await send_transcript_email(
@@ -261,11 +258,19 @@ async def test_transcript_filters_out_tool_and_system_messages(mock_send_email):
 
 async def test_transcript_merges_consecutive_same_speaker_messages(mock_send_email):
     messages = [
-        {"speaker": SpeakerEnum.ASSISTANT, "content": "Здравствуй!"},
-        {"speaker": SpeakerEnum.CALLER, "content": "Hi, this is Emma."},
-        {"speaker": SpeakerEnum.CALLER, "content": "I can only help with utility services."},
-        {"speaker": SpeakerEnum.CALLER, "content": "Is there anything I can help with?"},
-        {"speaker": SpeakerEnum.ASSISTANT, "content": "Thank you, goodbye!"},
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.ASSISTANT, "content": "Здравствуй!"},
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.CALLER, "content": "Hi, this is Emma."},
+        {
+            "kind": MessageKindEnum.SPEECH,
+            "speaker": SpeakerEnum.CALLER,
+            "content": "I can only help with utility services.",
+        },
+        {
+            "kind": MessageKindEnum.SPEECH,
+            "speaker": SpeakerEnum.CALLER,
+            "content": "Is there anything I can help with?",
+        },
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.ASSISTANT, "content": "Thank you, goodbye!"},
     ]
 
     await send_transcript_email(
@@ -300,8 +305,8 @@ async def test_transcript_merges_consecutive_same_speaker_messages(mock_send_ema
 
 async def test_transcript_preserves_line_breaks_in_merged_messages(mock_send_email):
     messages = [
-        {"speaker": SpeakerEnum.CALLER, "content": "First message"},
-        {"speaker": SpeakerEnum.CALLER, "content": "Second message"},
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.CALLER, "content": "First message"},
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.CALLER, "content": "Second message"},
     ]
 
     await send_transcript_email(
@@ -334,10 +339,10 @@ async def test_transcript_preserves_line_breaks_in_merged_messages(mock_send_ema
 
 async def test_transcript_handles_empty_content_messages(mock_send_email):
     messages = [
-        {"speaker": SpeakerEnum.ASSISTANT, "content": "Hello!"},
-        {"speaker": SpeakerEnum.CALLER, "content": ""},  # empty
-        {"speaker": SpeakerEnum.CALLER, "content": "   "},  # whitespace only
-        {"speaker": SpeakerEnum.CALLER, "content": "Actual message"},
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.ASSISTANT, "content": "Hello!"},
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.CALLER, "content": ""},  # empty
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.CALLER, "content": "   "},  # whitespace only
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.CALLER, "content": "Actual message"},
     ]
 
     await send_transcript_email(
@@ -366,8 +371,8 @@ async def test_transcript_handles_empty_content_messages(mock_send_email):
 
 async def test_transcript_escapes_html_in_content(mock_send_email):
     messages = [
-        {"speaker": SpeakerEnum.CALLER, "content": "<script>alert('xss')</script>"},
-        {"speaker": SpeakerEnum.ASSISTANT, "content": "Normal response"},
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.CALLER, "content": "<script>alert('xss')</script>"},
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.ASSISTANT, "content": "Normal response"},
     ]
 
     await send_transcript_email(
@@ -469,6 +474,23 @@ async def test_send_erasure_confirmation_email_minimal(mock_send_email):
     assert "Политика конфиденциальности" in html
 
 
+async def test_deferred_recordings_are_not_reported_as_completed_erasure(mock_send_email):
+    await send_erasure_confirmation_email(
+        to_email="owner@example.com",
+        workspace_name="Тест",
+        phone_number="+70000000000",
+        requested_by="owner@example.com",
+        calls_deleted=2,
+        recordings_deleted=1,
+        recordings_deferred=1,
+    )
+
+    delivery = mock_send_email.call_args.kwargs
+    assert "выполнено" not in delivery["subject"]
+    assert "<h1>Удаление данных выполнено</h1>" not in delivery["html"]
+    assert "очереди" in delivery["html"]
+
+
 async def test_send_invoice_request_notification_renders_all_fields(mock_send_email):
     workspace_id = str(uuid4())
     result = await send_invoice_request_notification(
@@ -509,7 +531,8 @@ async def test_send_invoice_request_notification_escapes_html_injection(mock_sen
     assert "<img src=x>" not in html
 
 
-async def test_send_verification_email_renders_the_letter(mock_send_email):
+async def test_send_verification_email_renders_the_letter(mock_send_email, monkeypatch):
+    monkeypatch.setattr(CONFIG, "PUBLIC_LEGAL_ENTITY_NAME", "ООО «Отправитель»")
     result = await send_verification_email(
         to_email="owner@example.com",
         verify_url="https://alloya.ru/verify-email?token=abc123",
@@ -523,7 +546,7 @@ async def test_send_verification_email_renders_the_letter(mock_send_email):
     html = call_kwargs["html"]
     assert 'href="https://alloya.ru/verify-email?token=abc123"' in html
     assert "48 часов" in html
-    assert CONFIG.PUBLIC_LEGAL_ENTITY_NAME in html
+    assert CONFIG.PUBLIC_LEGAL_ENTITY_NAME not in html
     assert CONFIG.PRIVACY_URL in html
 
 

@@ -9,6 +9,7 @@ from src.ai.prompt_assembler import (
     KNOWLEDGE_BASE_HINT,
     NO_CALLBACK_RULE,
     NO_HUMAN_TRANSFER_RULE,
+    REPLY_STYLE_RULES,
     SCHEDULE_CALLBACK_HINT,
     TOOL_RESULT_CLOSE,
     TOOL_RESULT_OPEN,
@@ -166,7 +167,7 @@ def test_no_model_driven_end_or_transfer_even_when_enabled():
         mode=PromptModeEnum.VOICE,
         voice="marina",
     )
-    assert "Перевод на оператора" not in result  # no model-driven transfer instruction
+    assert HUMAN_TRANSFER_HINT in result
     assert "`transfer_to_human`" not in result
     assert "`end_call`" not in result
     assert "Завершение разговора" not in result  # no model-driven goodbye/end instruction
@@ -243,10 +244,11 @@ def test_knowledge_base_hint_forbids_confabulation():
         assert forbidden in hint
 
 
-def test_knowledge_base_hint_compresses_dense_facts_with_a_concrete_example():
+def test_knowledge_base_hint_keeps_relevant_conditions_without_demo_facts():
     assert "назови главное" in KNOWLEDGE_BASE_HINT
     assert "не зачитывай всё подряд" in KNOWLEDGE_BASE_HINT
-    assert "Рассказать подробнее про уровни?" in KNOWLEDGE_BASE_HINT
+    assert "условия" in KNOWLEDGE_BASE_HINT
+    assert "10–30%" not in KNOWLEDGE_BASE_HINT
 
 
 def test_user_prompt_appended():
@@ -315,7 +317,7 @@ def test_full_assembly_with_all_features():
 
     assert "## Базовые правила общения" in result
     assert "## Правила речи" in result
-    assert "Перевод на оператора" not in result  # control plane escalates; model isn't told to transfer
+    assert HUMAN_TRANSFER_HINT in result
     assert "## Доступные возможности" in result
     assert f"**{TRANSFER_TO_HUMAN.name}**" not in result
     assert f"**{SCHEDULE_CALLBACK.name}**" not in result  # control-plane-owned: a gather-only hint, not a **tool**
@@ -403,9 +405,9 @@ def test_no_kb_assistant_gets_graceful_deferral_not_kb_hint():
         mode=PromptModeEnum.TEXT,
         voice="marina",
     )
-    assert KNOWLEDGE_BASE_HINT not in prompt  # KB hint correctly absent
-    assert "Никогда не выводи имена инструментов" in prompt  # no phantom-tool narration
-    assert "честно скажи, что таких сведений у тебя нет" in prompt  # graceful deferral
+    assert KNOWLEDGE_BASE_HINT not in prompt
+    assert "Никогда не выводи имена инструментов" in prompt
+    assert "честно назови, чего именно не знаешь" in prompt
 
 
 def test_anti_narration_rule_present_with_kb_too():
@@ -540,6 +542,8 @@ def test_the_off_band_voice_fences_prefetched_evidence_as_data_and_demands_speci
 
 
 def test_the_off_band_voice_speaks_briefly_and_never_narrates_the_search():
+    assert REPLY_STYLE_RULES in kb_synth_instructions("Мария", None, "marina", "")
+    assert REPLY_STYLE_RULES in _assemble("Bot.", has_knowledge_base=True, mode=PromptModeEnum.VOICE, voice="marina")
     assert "Одно-три" in KB_SYNTH_INSTRUCTIONS
     assert "назови только главное" in KB_SYNTH_INSTRUCTIONS
     assert "не зачитывай всё подряд" in KB_SYNTH_INSTRUCTIONS
@@ -580,7 +584,7 @@ def test_a_call_with_nowhere_to_transfer_is_told_not_to_offer_a_human():
     assert NO_HUMAN_TRANSFER_RULE in prompt
     assert "## Чего в этом звонке нельзя" in prompt
     assert HUMAN_TRANSFER_HINT not in prompt
-    assert "соединить с сотрудником" not in prompt.split("<business_context>")[0].replace(NO_HUMAN_TRANSFER_RULE, "")
+    assert "соединить с оператором" not in prompt.split("<business_context>")[0].replace(NO_HUMAN_TRANSFER_RULE, "")
 
 
 def test_a_call_that_can_transfer_says_nothing_about_being_unable_to():

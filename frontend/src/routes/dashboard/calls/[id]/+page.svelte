@@ -749,12 +749,7 @@
 <DashboardPageMeta title={m.calls_call_title()} />
 
 <div class="space-y-6">
-	<PageHeader
-		{backHref}
-		onBackClick={backToCalls}
-		title={m.calls_calldetails()}
-		description={m.calls_details_callinformation()}
-	>
+	<PageHeader {backHref} onBackClick={backToCalls} title={m.calls_calldetails()}>
 		{#snippet actions()}
 			{#if call?.status === CallStatus.COMPLETED}
 				<Button variant="outline" onclick={handleDownloadRecording} disabled={downloadAction.isLoading}>

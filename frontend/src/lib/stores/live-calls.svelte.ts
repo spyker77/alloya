@@ -3,12 +3,14 @@ import { getLiveCalls, type ActionOutcome } from '$lib/api/generated';
 import {
 	CallDirection,
 	CallStatus,
+	CALL_TERMINAL_STATUS,
 	COMPLETED_CALL_REMOVAL_DELAY_MS,
 	MessageKind,
-	type SpeakerType
+	type SpeakerType,
+	type CallStatusType
 } from '$lib/constants';
 import * as m from '$lib/i18n/messages-shared';
-import { parseUTCDate, resolveTurnPlacement } from '$lib/utils';
+import { callCounterparty, parseUTCDate, resolveTurnPlacement } from '$lib/utils';
 import { liveWebSocket, type WebSocketEvent } from './websocket.svelte';
 
 export interface LiveTranscriptMessage {
@@ -17,6 +19,7 @@ export interface LiveTranscriptMessage {
 	content: string;
 	sequence: number;
 	created_at: string;
+	updated_at?: string | null;
 	audio_offset_ms?: number | null;
 	action_outcome?: ActionOutcome | null;
 }
@@ -41,6 +44,7 @@ function toLiveMessage(
 		message: string;
 		sequence?: number | null;
 		created_at?: string | null;
+		updated_at?: string | null;
 		audio_offset_ms?: number | null;
 		action_outcome?: ActionOutcome | null;
 	},
@@ -52,6 +56,7 @@ function toLiveMessage(
 		content: raw.message,
 		sequence: raw.sequence ?? index,
 		created_at: raw.created_at ?? new Date().toISOString(),
+		updated_at: raw.updated_at ?? null,
 		audio_offset_ms: raw.audio_offset_ms ?? null,
 		action_outcome: raw.action_outcome ?? null
 	};
@@ -61,6 +66,8 @@ class LiveCallsStore {
 	#calls = new SvelteMap<string, LiveCall>();
 	#unsubscribers: Array<() => void> = [];
 	#removalTimeouts = new Set<ReturnType<typeof setTimeout>>();
+	#refreshGeneration = 0;
+	#pendingRefreshes = 0;
 
 	get sorted(): LiveCall[] {
 		return Array.from(this.#calls.values()).sort((a, b) => b.startTime.getTime() - a.startTime.getTime());
@@ -89,12 +96,16 @@ class LiveCallsStore {
 			liveWebSocket.on('transcript_update', (event) => this.#onTranscriptUpdate(event)),
 			liveWebSocket.on('call_ended', (event) => this.#onCallEnded(event)),
 			liveWebSocket.on('active_calls', (event) => this.#onActiveCalls(event)),
-			liveWebSocket.on('reconnected', () => void this.refresh())
+			liveWebSocket.on('reconnected', () => void this.refresh()),
+			liveWebSocket.on('pong', () => {
+				if (this.activeCount > 0 && this.#pendingRefreshes === 0) void this.refresh();
+			})
 		];
 		void this.refresh();
 	}
 
 	stop() {
+		this.#refreshGeneration++;
 		this.#unsubscribers.forEach((unsubscribe) => unsubscribe());
 		this.#unsubscribers = [];
 		this.#removalTimeouts.forEach(clearTimeout);
@@ -103,14 +114,18 @@ class LiveCallsStore {
 	}
 
 	async refresh() {
+		const generation = ++this.#refreshGeneration;
+		const before = new Map(this.#calls);
+		this.#pendingRefreshes++;
 		try {
 			const calls = await getLiveCalls({ throwOnError: true });
+			if (generation !== this.#refreshGeneration) return;
 			const fresh = new Map<string, LiveCall>(
 				calls.map((data) => [
 					data.call_id,
 					{
 						id: data.call_id,
-						calledNumber: data.called_number || m.common_unknown(),
+						calledNumber: callCounterparty(data) || m.common_unknown(),
 						direction: data.direction || CallDirection.OUTGOING,
 						status: CallStatus.PROCESSING,
 						startTime: data.started_at ? parseUTCDate(data.started_at) : new Date(),
@@ -119,21 +134,33 @@ class LiveCallsStore {
 				])
 			);
 
-			for (const id of this.#calls.keys()) {
-				if (!fresh.has(id)) this.#calls.delete(id);
+			for (const [id, current] of this.#calls) {
+				if (!fresh.has(id) && current === before.get(id)) this.#calls.delete(id);
 			}
-			for (const [id, call] of fresh) {
-				this.#calls.set(id, call);
-			}
+			for (const call of fresh.values()) this.#acceptSnapshot(call);
 		} catch (err) {
 			console.error('[LiveCalls] Failed to fetch active calls:', err);
+		} finally {
+			this.#pendingRefreshes--;
 		}
 	}
 
+	#acceptSnapshot(snapshot: LiveCall) {
+		const current = this.#calls.get(snapshot.id);
+		const messages = [...(current?.messages ?? [])];
+		for (const message of snapshot.messages) {
+			const placement = resolveTurnPlacement(messages, message, false, (row) => row);
+			if (placement.action === 'replace') messages[placement.index] = message;
+			else if (placement.action === 'append') messages.push(message);
+		}
+		const call = current && CALL_TERMINAL_STATUS[current.status as CallStatusType] ? current : snapshot;
+		this.#calls.set(snapshot.id, { ...call, messages: messages.sort((a, b) => a.sequence - b.sequence) });
+	}
+
 	#onCallStarted(event: Extract<WebSocketEvent, { type: 'call_started' }>) {
-		this.#calls.set(event.call_id, {
+		this.#acceptSnapshot({
 			id: event.call_id,
-			calledNumber: event.data.called_number || m.common_unknown(),
+			calledNumber: callCounterparty(event.data) || m.common_unknown(),
 			direction: event.data.direction || CallDirection.OUTGOING,
 			status: event.data.status || CallStatus.PROCESSING,
 			startTime: event.data.started_at ? parseUTCDate(event.data.started_at) : new Date(event.timestamp),
@@ -148,7 +175,12 @@ class LiveCallsStore {
 		const content = event.message.message || '';
 		const placement = resolveTurnPlacement(
 			call.messages,
-			{ speaker: event.message.speaker, content, sequence: event.message.sequence },
+			{
+				speaker: event.message.speaker,
+				content,
+				sequence: event.message.sequence,
+				updated_at: event.message.updated_at
+			},
 			Boolean(event.message.replaces_open_turn),
 			(row) => row
 		);
@@ -156,7 +188,7 @@ class LiveCallsStore {
 
 		if (placement.action === 'replace') {
 			const messages = [...call.messages];
-			messages[placement.index] = { ...messages[placement.index], content };
+			messages[placement.index] = { ...messages[placement.index], content, updated_at: event.message.updated_at };
 			this.#calls.set(event.call_id, { ...call, messages });
 			return;
 		}
@@ -167,6 +199,7 @@ class LiveCallsStore {
 			content,
 			sequence: event.message.sequence ?? call.messages.reduce((max, row) => Math.max(max, row.sequence), -1) + 1,
 			created_at: event.message.created_at ?? event.timestamp,
+			updated_at: event.message.updated_at ?? null,
 			audio_offset_ms: event.message.audio_offset_ms ?? null,
 			action_outcome: event.message.action_outcome ?? null
 		};
@@ -192,6 +225,7 @@ class LiveCallsStore {
 
 		const timeoutId = setTimeout(() => {
 			this.#removalTimeouts.delete(timeoutId);
+			this.#refreshGeneration++;
 			this.#calls.delete(event.call_id);
 		}, COMPLETED_CALL_REMOVAL_DELAY_MS);
 		this.#removalTimeouts.add(timeoutId);
@@ -199,11 +233,15 @@ class LiveCallsStore {
 
 	#onActiveCalls(event: Extract<WebSocketEvent, { type: 'active_calls' }>) {
 		for (const data of event.calls) {
-			if (this.#calls.has(data.call_id)) continue;
 			const rawMessages = (data.messages as Array<{ speaker: string; kind: string; message: string }>) || [];
-			this.#calls.set(data.call_id, {
+			this.#acceptSnapshot({
 				id: data.call_id,
-				calledNumber: (data.called_number as string) || m.common_unknown(),
+				calledNumber:
+					callCounterparty({
+						direction: (data.direction as string) || CallDirection.OUTGOING,
+						called_number: (data.called_number as string) || '',
+						outgoing_number: data.outgoing_number as string | null | undefined
+					}) || m.common_unknown(),
 				direction: (data.direction as string) || CallDirection.OUTGOING,
 				status: (data.status as string) || CallStatus.PROCESSING,
 				startTime: data.started_at ? parseUTCDate(data.started_at as string) : new Date(event.timestamp),

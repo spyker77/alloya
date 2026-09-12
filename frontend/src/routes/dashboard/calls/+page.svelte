@@ -376,7 +376,7 @@
 <DashboardPageMeta title={m.calls_title()} />
 
 <div class="space-y-6">
-	<PageHeader title={m.calls_title()} description={m.calls_subtitle()}>
+	<PageHeader title={m.calls_title()}>
 		{#snippet actions()}
 			<Button variant="outline" onclick={exportToCsv} disabled={exportAction.isLoading || list.total === 0}>
 				<Download class="mr-2 h-4 w-4" />

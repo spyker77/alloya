@@ -2,7 +2,7 @@ import asyncio
 import base64
 import contextlib
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -34,7 +34,6 @@ from src.handlers.call_helpers.tool_classification import NO_TOOLS, ToolClassifi
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tool_runner import ToolCallRunner
 from src.handlers.call_helpers.turn_engine import (
-    ForwardAudio,
     Intent,
     TruncateResponse,
     TurnEngine,
@@ -141,6 +140,9 @@ class WebCallHandler(ControlPlaneMixin):
             logger.exception(f"Error in web call {self.session_id}")
             await self.send_to_browser({"type": "error", "message": str(e)})
         finally:
+            self.state.ending = True
+            self.state.finalized = True
+            self._cp_stop_self_speech()
             self.state.end_time = utcnow()
             ws = self.provider_ws
             self.provider_ws = None
@@ -151,11 +153,12 @@ class WebCallHandler(ControlPlaneMixin):
             self._cancel_control_tail()
             self._cancel_post_swap_fallback()
             self._cp_cancel_caller_turn_tasks()
-            await self.tool_runner.drain()
-            await self._cp_drain_costs()
             for task in (self.silence_monitor_task, self.max_duration_task):
                 if task is not None and not task.done():
                     task.cancel()
+            await self.tool_runner.drain()
+            await self._cp_drain_history()
+            await self._cp_drain_costs()
 
             await self._record_session_cost()
 
@@ -304,21 +307,26 @@ class WebCallHandler(ControlPlaneMixin):
                 await self._cp_caller_turns_reply_started()
                 if self._cp_ending:
                     return
-                for intent in self.turn.on_audio_delta(response.get("item_id"), response["delta"]):
-                    if isinstance(intent, ForwardAudio):
-                        self._cp_hold_through_playback()
-                        if not self._idle_nudge_in_flight:
-                            self.clock.mark_activity()
-                        await self.send_to_browser(
-                            {
-                                "type": "audio",
-                                "audio": intent.delta,
-                                "item_id": self.turn.last_assistant_item,
-                            }
-                        )
-                        await self._cp_arm_greeting_vad()
-                    elif isinstance(intent, TruncateResponse):
-                        await send_truncate(self.provider_ws, intent, self._cp_label)
+                item = response.get("item_id")
+                if self.turn.is_audio_dropped(item):
+                    return
+                gated = self.turn.gate_audio(item, response["delta"])
+                if gated is not None:
+                    for intent in gated:
+                        if isinstance(intent, TruncateResponse):
+                            await send_truncate(self.provider_ws, intent, self._cp_label)
+                    return
+                origin = (self._cp_response_origins or {}).get(self._cp_active_response_id)
+                if not await self.send_to_browser({"type": "audio", "audio": response["delta"], "item_id": item}):
+                    return
+                if self.state.finalized or (origin is not None and not self._cp_response_origin_is_current(origin)):
+                    self._cp_record_delivered_interruption(origin, None)
+                    return
+                self.turn.account_audio_out(item, response["delta"])
+                self._cp_hold_through_playback()
+                if not self._idle_nudge_in_flight:
+                    self.clock.mark_activity()
+                await self._cp_arm_greeting_vad()
             case "conversation.item.input_audio_transcription.completed":
                 await self._cp_ingest_caller_transcript(response.get("transcript", ""))
             case "response.done":
@@ -366,45 +374,41 @@ class WebCallHandler(ControlPlaneMixin):
     async def _deliver_released_audio(self, released: list[Intent]) -> tuple[bool, int | None]:
         if self.state.finalized or self._cp_ending:
             return False, None
-        turn = self.turn
-        origin = (self._cp_response_origins or {}).get(self._cp_active_response_id)
-        forwarded = False
-        for intent in released:
-            if self.turn is not turn or (origin is not None and not self._cp_response_origin_is_current(origin)):
-                break
-            if isinstance(intent, ForwardAudio):
-                self._cp_hold_through_playback()
-                if not self._idle_nudge_in_flight:
-                    self.clock.mark_activity()
-                await self.send_to_browser(
-                    {
-                        "type": "audio",
-                        "audio": intent.delta,
-                        "item_id": self.turn.last_assistant_item,
-                    }
-                )
-                forwarded = True
-        if self.turn is turn and (origin is None or self._cp_response_origin_is_current(origin)):
-            await self._cp_arm_greeting_vad()
-        return forwarded, None
+        return await self._cp_deliver_released_audio(released, None)
+
+    async def _cp_send_response_audio(self, delta: str) -> bool:
+        return await self.send_to_browser({"type": "audio", "audio": delta, "item_id": self.turn.last_assistant_item})
 
     @property
     def _cp_tools(self):
         return self.tools
 
-    async def _cp_commit_injected_line(self, text: str) -> None:
-        await self._cp_commit_response_history(MessageBuilder.assistant_message(text), None)
+    def _cp_injected_message(self, text: str) -> MessageInput:
+        return MessageBuilder.assistant_message(text)
 
     async def _cp_commit_assistant_turn(self, text: str, citations: list | None) -> None:
         origin = (self._cp_response_origins or {}).get(self._cp_active_response_id)
         await self._cp_record_response_history(MessageBuilder.assistant_message(text, citations=citations), origin)
 
     async def _cp_commit_response_history(self, message: MessageInput, origin: ResponseOrigin | None) -> None:
+        frame = self._reserve_response_history(message, origin)
+        if frame is not None:
+            await self.send_to_browser(frame)
+
+    def _cp_reserve_audio_history(self, message: MessageInput, origin: ResponseOrigin) -> Coroutine[Any, Any, None]:
+        frame = self._reserve_response_history(message, origin)
+        return self._cp_publish_audio_history(frame)
+
+    async def _cp_publish_audio_history(self, frame: dict | None) -> None:
+        if frame is not None:
+            await self.send_to_browser(frame)
+
+    def _reserve_response_history(self, message: MessageInput, origin: ResponseOrigin | None) -> dict | None:
         messages = self.state.messages
         last_msg = messages[-1] if messages else None
         sequence = origin.history_sequence if origin is not None else None
         if sequence is not None:
-            if messages[sequence].content == message.content:
+            if messages[sequence].content == message.content and messages[sequence].citations == message.citations:
                 return
             action = TranscriptAction.REPLACE
         else:
@@ -425,15 +429,13 @@ class WebCallHandler(ControlPlaneMixin):
         if origin is not None:
             origin.history_sequence = sequence
             origin.history = message
-        await self.send_to_browser(
-            {
-                "type": "transcript",
-                "speaker": "assistant",
-                "text": message.content,
-                "sequence": sequence,
-                "replaces_open_turn": replaces_open_turn,
-            }
-        )
+        return {
+            "type": "transcript",
+            "speaker": "assistant",
+            "text": message.content,
+            "sequence": sequence,
+            "replaces_open_turn": replaces_open_turn,
+        }
 
     async def _cp_record_response_usage(self, response: dict) -> None:
         usage = response.get("response", {}).get("usage", {})
@@ -588,8 +590,8 @@ class WebCallHandler(ControlPlaneMixin):
         await self.send_to_browser({"type": "test_mode", "message": f"{booked} — в тестовом звонке не создаётся."})
         return True
 
-    async def _cp_send_audio_chunk(self, pcm: bytes, rate: int) -> None:
-        await self.send_to_browser({"type": "audio", "audio": base64.b64encode(pcm).decode(), "injected": True})
+    async def _cp_send_audio_chunk(self, pcm: bytes, rate: int) -> bool:
+        return await self.send_to_browser({"type": "audio", "audio": base64.b64encode(pcm).decode(), "injected": True})
 
     def _call_ended_payload(self, reason: str) -> dict:
         return {
@@ -680,6 +682,9 @@ class WebCallHandler(ControlPlaneMixin):
             {"session_type": "web_call_playground"},
         )
 
-    async def send_to_browser(self, data: dict) -> None:
-        with contextlib.suppress(Exception):
+    async def send_to_browser(self, data: dict) -> bool:
+        try:
             await self.websocket.send_json(data)
+        except Exception:
+            return False
+        return True

@@ -8,7 +8,7 @@ import orjson
 import pytest
 from sqlalchemy import select
 from tests.handlers._factories import make_call_handler, make_web_handler
-from tests.handlers._parity import TEAM_LEG_IDS, TEAM_LEGS, _lifecycle_leg
+from tests.handlers._parity import TEAM_LEG_IDS, TEAM_LEGS
 from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle_event
 from tests.handlers._tool_catalog import offer_integrations
 
@@ -477,8 +477,8 @@ async def test_response_started_before_retarget_cannot_finish_with_new_tool_auth
         assert len(contacted) == 1
 
 
-async def _native_authority_leg(make_leg, create_call, monkeypatch):
-    leg = await _lifecycle_leg(make_leg, create_call, monkeypatch)
+async def _native_authority_leg(make_leg, lifecycle_leg):
+    leg = await lifecycle_leg(make_leg)
     h = leg.h
     del h._cp_spawn_tool_call
     h._launch_control_decision = Mock()
@@ -552,7 +552,11 @@ def _assert_native_result(leg, call_id, outcome):
     assert _native_wire(leg)[-2:] == [
         {
             "type": "conversation.item.create",
-            "item": {"type": "function_call_output", "call_id": call_id, "output": fence_tool_result(outcome.text)},
+            "item": {
+                "type": "function_call_output",
+                "call_id": call_id,
+                "output": fence_tool_result(orjson.dumps({"status": outcome.status, "result": outcome.text}).decode()),
+            },
         },
         {"type": "response.create"},
     ]
@@ -586,12 +590,12 @@ async def _native_stored_messages(leg):
 @pytest.mark.parametrize("onset_first", [False, True], ids=["completion-first", "onset-first"])
 async def test_native_write_caller_onset_respects_admission_boundary(
     make_leg,
-    create_call,
+    lifecycle_leg,
     monkeypatch,
     pause_at,
     onset_first,
 ):
-    leg = await _native_authority_leg(make_leg, create_call, monkeypatch)
+    leg = await _native_authority_leg(make_leg, lifecycle_leg)
     h, dispatcher = leg.h, leg.dispatcher
     entered, release = asyncio.Event(), asyncio.Event()
     outcome = IntegrationOutcome.written("Запись сохранена", "appointment-73")
@@ -677,11 +681,11 @@ async def test_native_write_caller_onset_respects_admission_boundary(
 @pytest.mark.parametrize("asr_first", [False, True], ids=["created-before-asr", "asr-before-created"])
 async def test_native_tool_response_keeps_same_utterance_authority_when_asr_is_delayed(
     make_leg,
-    create_call,
+    lifecycle_leg,
     monkeypatch,
     asr_first,
 ):
-    leg = await _native_authority_leg(make_leg, create_call, monkeypatch)
+    leg = await _native_authority_leg(make_leg, lifecycle_leg)
     outcome = IntegrationOutcome.written("Запись сохранена", "appointment-73")
     vendor = AsyncMock(return_value=outcome)
     monkeypatch.setattr(f"{DISPATCH_MODULE}.dispatch_integration_tool", vendor)

@@ -18,6 +18,7 @@ export type WebSocketEvent =
 			call_id: string;
 			data: {
 				called_number: string;
+				outgoing_number?: string | null;
 				direction: string;
 				status?: string;
 				assistant_id?: string;

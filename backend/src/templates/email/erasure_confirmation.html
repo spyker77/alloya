@@ -1,132 +1,16 @@
 {% extends "_base.html" %}
-
-{% block title %}Удаление данных выполнено{% endblock %}
-
-{% block styles %}
-        .stats-grid {
-            display: grid;
-            grid-template-columns: repeat(2, 1fr);
-            gap: 12px;
-            margin-bottom: 24px;
-        }
-
-        .stat-card {
-            background-color: {{ palette.bg }};
-            border: 1px solid {{ palette.border }};
-            border-radius: 8px;
-            padding: 16px;
-            text-align: center;
-        }
-
-        .stat-value {
-            font-size: 28px;
-            font-weight: 700;
-            color: {{ palette.primary }};
-        }
-
-        .stat-label {
-            font-size: 11px;
-            color: {{ palette.muted }};
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-            margin-top: 4px;
-        }
-
-        .info-box {
-            background-color: {{ palette.bg }};
-            border: 1px solid {{ palette.border }};
-            border-radius: 8px;
-            padding: 16px;
-            margin-bottom: 24px;
-            text-align: left;
-        }
-
-        .info-row {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 8px 0;
-            border-bottom: 1px solid {{ palette.border }};
-        }
-
-        .info-row:last-child {
-            border-bottom: none;
-            padding-bottom: 0;
-        }
-
-        .info-row:first-child {
-            padding-top: 0;
-        }
-
-        .info-label {
-            color: {{ palette.muted }};
-            font-size: 14px;
-        }
-
-        .info-value {
-            font-weight: 600;
-            color: {{ palette.fg }};
-            font-size: 14px;
-        }
-{% endblock %}
-
+{% block title %}{{ heading }}{% endblock %}
+{% block preheader %}{% if recordings_deferred %}Часть записей ещё в очереди на удаление{% else %}Результат вашего запроса на удаление{% endif %}{% endblock %}
+{% block sender %}{{ entity_name }}<br>{% endblock %}
 {% block content %}
-            <h1>Удаление данных выполнено</h1>
-            {% if recordings_deferred %}
-            <p>Данные, связанные с указанным номером телефона, удалены из рабочего пространства
-                <strong>{{ workspace_name }}</strong>. Часть записей разговоров хранилище пока не отдало —
-                они удаляются повторными попытками и будут стёрты без вашего участия.</p>
-            {% else %}
-            <p>Все данные, связанные с указанным номером телефона, безвозвратно удалены из рабочего пространства
-                <strong>{{ workspace_name }}</strong>.</p>
-            {% endif %}
-
-            <div class="info-box">
-                <div class="info-row">
-                    <span class="info-label">Номер телефона</span>
-                    <span class="info-value">{{ phone_number }}</span>
-                </div>
-                <div class="info-row">
-                    <span class="info-label">Запросил</span>
-                    <span class="info-value">{{ requested_by }}</span>
-                </div>
-                <div class="info-row">
-                    <span class="info-label">Дата</span>
-                    <span class="info-value">{{ erasure_date }}</span>
-                </div>
-            </div>
-
-            <div class="stats-grid">
-                <div class="stat-card">
-                    <div class="stat-value">{{ calls_deleted }}</div>
-                    <div class="stat-label">Удалено звонков</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-value">{{ recordings_deleted }}</div>
-                    <div class="stat-label">Удалено записей</div>
-                </div>
-            </div>
-
-            {% if recordings_deferred %}
-            <div class="stats-grid">
-                <div class="stat-card">
-                    <div class="stat-value">{{ recordings_deferred }}</div>
-                    <div class="stat-label">Записей в очереди на удаление — хранилище было недоступно, удалим автоматически</div>
-                </div>
-            </div>
-            {% endif %}
-
-            {% if campaigns_scrubbed > 0 %}
-            <div class="stats-grid">
-                <div class="stat-card">
-                    <div class="stat-value">{{ campaigns_scrubbed }}</div>
-                    <div class="stat-label">Очищено кампаний</div>
-                </div>
-            </div>
-            {% endif %}
-
-            <div class="note">
-                Удаление выполнено в соответствии с 152-ФЗ ст. 21. Удалённое не восстанавливается.
-                Сохраните это письмо как подтверждение.
-            </div>
+    <h1>{{ heading }}</h1>
+    <p>Звонки и расшифровки по этому номеру удалены из рабочего пространства <strong>{{ workspace_name }}</strong>. Совпадающие контакты убраны из кампаний.</p>
+    {% if recordings_deferred %}
+        {% call note() %}Часть записей разговоров пока не удалена. Они в очереди: система повторит попытку автоматически.{% endcall %}
+    {% endif %}
+    {{ details([("Номер", phone_number), ("Запрос от", requested_by), ("Дата", erasure_date), ("Удалено звонков", calls_deleted), ("Удалено записей", recordings_deleted), ("Записей в очереди", recordings_deferred), ("Очищено кампаний", campaigns_scrubbed)]) }}
+    {% call note() %}
+        Сохраните письмо как результат обработки запроса по 152-ФЗ. Удалённое не восстанавливается.
+        Запрет на обзвон, если он был, сохраняется.
+    {% endcall %}
 {% endblock %}

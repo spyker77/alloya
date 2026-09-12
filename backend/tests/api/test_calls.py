@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 from uuid import UUID, uuid4
 
@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError
 
+from src.api.live import _send_processing_calls_from_db
 from src.config import CONFIG
 from src.enums.telephony import CallDirectionEnum, CallSessionStatusEnum, CallStatusEnum
 from src.infrastructure.db import db_context
@@ -13,6 +14,7 @@ from src.main import app
 from src.models.call import Call
 from src.models.call_session import CallSession
 from src.services import call as call_service
+from src.services import call_session as call_session_service
 from src.services.api_key import APIKeyService
 from src.services.call_state import claim_call_for_dialing
 from src.services.demo import (
@@ -22,11 +24,121 @@ from src.services.demo import (
 )
 
 
-async def test_get_live_calls(test_client, auth_headers):
+async def test_get_live_calls(test_client, auth_headers, create_call, create_call_session, create_message, db_session):
+    call = await create_call(status=CallStatusEnum.PROCESSING)
+    await create_call_session(call.id, call.phone_number_id, call.workspace_id)
+    revision = datetime(2026, 9, 12, 10, 0, 1, 200, tzinfo=UTC)
+    await create_message(call.id, content="Исправленный ответ", sequence=4, updated_at=revision)
+    await db_session.commit()
+
     response = await test_client.get("/calls/live", headers=auth_headers)
 
     assert response.status_code == 200
-    assert isinstance(response.json(), list)
+    snapshot = next(row for row in response.json() if row["call_id"] == str(call.id))
+    assert snapshot["messages"][0]["sequence"] == 4
+    assert snapshot["messages"][0]["message"] == "Исправленный ответ"
+    assert datetime.fromisoformat(snapshot["messages"][0]["updated_at"]) == revision
+
+
+async def test_live_snapshots_exclude_terminal_and_abandoned_calls(
+    test_client,
+    auth_headers,
+    test_user,
+    create_test_user,
+    create_call,
+    create_call_session,
+    mock_websocket,
+    db_session,
+    monkeypatch,
+):
+    now = call_session_service.utcnow()
+    cutoff = now - timedelta(seconds=call_session_service.STALE_THRESHOLD_SECONDS)
+    monkeypatch.setattr(call_session_service, "utcnow", lambda: now)
+    expected = set()
+    for call_status in CallStatusEnum:
+        for session_status in CallSessionStatusEnum:
+            call = await create_call(status=call_status)
+            await create_call_session(
+                call.id, call.phone_number_id, call.workspace_id, status=session_status, last_heartbeat_at=cutoff
+            )
+            if call_status == CallStatusEnum.PROCESSING and session_status in (
+                CallSessionStatusEnum.CONNECTING,
+                CallSessionStatusEnum.ACTIVE,
+            ):
+                expected.add(str(call.id))
+
+    for call_ended, session_ended, heartbeat in (
+        (None, None, cutoff - timedelta(microseconds=1)),
+        (now, None, now),
+        (None, now, now),
+    ):
+        call = await create_call(status=CallStatusEnum.PROCESSING, ended_at=call_ended)
+        await create_call_session(
+            call.id,
+            call.phone_number_id,
+            call.workspace_id,
+            ended_at=session_ended,
+            last_heartbeat_at=heartbeat,
+        )
+    await create_call(status=CallStatusEnum.PROCESSING)
+    other_user = await create_test_user()
+    for workspace_id in (other_user.workspace_id, test_user.workspace_id):
+        call = await create_call(status=CallStatusEnum.PROCESSING, owner=other_user)
+        await create_call_session(call.id, call.phone_number_id, workspace_id)
+    await db_session.commit()
+
+    statement = (
+        select(Call.id, Call.status, Call.ended_at, CallSession.status, CallSession.last_heartbeat_at)
+        .join(CallSession)
+        .order_by(Call.id)
+    )
+    before = (await db_session.execute(statement)).all()
+    response = await test_client.get("/calls/live", headers=auth_headers)
+    assert response.status_code == 200
+    await _send_processing_calls_from_db(mock_websocket, test_user.workspace_id)
+    frames = [args[0] for args, _kwargs in mock_websocket.send_json.call_args_list]
+    assert {
+        "rest": {row["call_id"] for row in response.json()},
+        "websocket": {frame["call_id"] for frame in frames},
+    } == {"rest": expected, "websocket": expected}
+    assert all(frame["data"]["status"] == CallStatusEnum.PROCESSING.value for frame in frames)
+    assert (await db_session.execute(statement)).all() == before
+
+
+async def test_call_responses_keep_customer_history_but_not_platform_instructions(
+    test_client,
+    auth_headers,
+    create_call,
+    assistant_config_factory,
+    db_session,
+):
+    config = assistant_config_factory(
+        system_prompt="PRIVATE_PLATFORM_INSTRUCTIONS", raw_system_prompt="# Инструкции\n\n- Уточняйте номер заявки"
+    ).model_dump(mode="json")
+    previous = {**config, "raw_system_prompt": "# Инструкции до передачи\n\n- Применённое правило обучения"}
+    call = await create_call(
+        status=CallStatusEnum.SCHEDULED,
+        assistant_config=config,
+        assistant_config_history=[{"config": previous}, {"config": config}],
+    )
+    await db_session.commit()
+
+    for method, path in (("GET", f"/calls/{call.id}"), ("POST", f"/calls/{call.id}/cancel")):
+        response = await test_client.request(method, path, headers=auth_headers)
+        assert response.status_code == 200
+        data = response.json()
+        assert "PRIVATE_PLATFORM_INSTRUCTIONS" not in response.text
+        snapshots = [data["assistant_config"], *(segment["config"] for segment in data["assistant_config_history"])]
+        assert [snapshot["raw_system_prompt"] for snapshot in snapshots] == [
+            config["raw_system_prompt"],
+            previous["raw_system_prompt"],
+            config["raw_system_prompt"],
+        ]
+        assert all("system_prompt" not in snapshot for snapshot in snapshots)
+
+    await db_session.refresh(call)
+    assert call.assistant_config == config
+    assert [segment["config"] for segment in call.assistant_config_history] == [previous, config]
 
 
 async def test_list_calls(test_client, auth_headers, test_call, db_session):

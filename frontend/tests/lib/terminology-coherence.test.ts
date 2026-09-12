@@ -185,10 +185,16 @@ describe('subtitle voice', () => {
 		return null;
 	}
 
-	it('reads every description the guard is meant to cover', () => {
+	it('reads historical, security and destructive-action context without requiring redundant subtitles', () => {
 		const resolved = describedKeys().filter((key) => messageFor(key) !== null);
 
-		expect(resolved.length).toBeGreaterThan(20);
+		expect(resolved).toEqual(
+			expect.arrayContaining([
+				'calls_details_assistantconfigdescription',
+				'mcpservers_tokenkeephint',
+				'teams_deleteconfirm_description'
+			])
+		);
 	});
 
 	it('writes descriptions as sentences, not system labels', () => {

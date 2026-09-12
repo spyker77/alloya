@@ -181,11 +181,7 @@
 <DashboardPageMeta title={m.assistants_new_title()} />
 
 <div class="space-y-6">
-	<PageHeader
-		backHref="/dashboard/assistants"
-		title={m.assistants_newassistant()}
-		description={m.assistants_createassistantsubtitle()}
-	/>
+	<PageHeader backHref="/dashboard/assistants" title={m.assistants_newassistant()} />
 
 	<Card>
 		<CardHeader>
@@ -238,6 +234,7 @@
 		{/snippet}
 
 		<AssistantForm
+			hasUnsavedChanges={unsavedTracker.dirty}
 			bind:this={assistantFormRef}
 			bind:name
 			bind:description

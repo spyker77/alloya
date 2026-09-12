@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import logging
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -8,8 +9,10 @@ import orjson
 import pytest
 from tests.handlers._factories import DrivenClock, make_web_handler
 
+from src.enums.telephony import SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.constants import CallTimeouts
+from src.handlers.call_helpers.response_output import CUT_MARKER
 from src.services.knowledge_backends import KbAnswer
 
 
@@ -255,17 +258,92 @@ async def test_only_one_off_band_answer_reaches_the_caller_per_turn(kb_web_handl
     assert [m for m in _compensations(caplog) if "already_answered" in m]
 
 
-async def test_a_caller_who_talks_over_the_answer_has_still_been_answered(kb_web_handler):
-    with kb_web_handler(answer=ANSWER) as (handler, _):
-        handler._cp_play_prepared_reengagement = AsyncMock(return_value=False)
-        turn, _ = _start_turn(handler)
+@pytest.mark.parametrize("outcome", ["zero", "partial", "complete", "caller"])
+async def test_speculative_answer_settlement_tracks_audio_delivery(kb_web_handler, outcome):
+    with kb_web_handler(answer=ANSWER) as (handler, backend):
+        del handler._cp_play_prepared_reengagement
+        del handler.send_to_browser
+        chunk = int(handler._cp_audio_rate * 2 * handler._cp_chunk_seconds)
+        pcm = b"\x01\x00" * (chunk * 3 // 2)
+        handler._cp_synthesize_line.return_value = pcm
+        attempts = 0
+        sent = []
+        next_owed = None
+        follow_up = "А по воскресеньям вы работаете?"
+
+        async def send_json(frame):
+            nonlocal attempts
+            if frame.get("type") != "audio":
+                return
+            attempts += 1
+            if outcome == "zero" or (outcome == "partial" and attempts == 2):
+                raise ConnectionError("audio socket failed")
+            sent.append(base64.b64decode(frame["audio"]))
+
+        async def advance_caller(seconds):
+            nonlocal next_owed
+            if outcome == "caller" and next_owed is None:
+                assert seconds > 0
+                assert sent == [pcm[:chunk]]
+                handler._cp_on_caller_turn()
+                next_owed = handler._cp_owed_since
+                await handler._cp_commit_caller_turn(follow_up, TurnPlacementEnum.NEW_TURN)
+
+        handler.websocket.send_json.side_effect = send_json
+        turn, owed = _start_turn(handler)
+        answered_before = handler._cp_answered_turn
+        await handler._cp_commit_caller_turn(QUERY, TurnPlacementEnum.NEW_TURN)
         await _drain()
+        prepared = handler._cp_kb_speculation.result()
+        assert prepared is not None and prepared[1] == pcm
+        backend.answer.assert_awaited_once()
+        handler._cp_synthesize_line.assert_awaited_once_with(ANSWER)
         handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
+        handler.clock.on_wait = advance_caller
 
-        await handler._cp_settle_response_debt()
+        try:
+            result = await handler._cp_deliver_speculation(handler.provider_ws, QUERY, "dead_air")
+        finally:
+            handler.clock.on_wait = None
+            await handler._cp_drain_history()
+            await handler._cp_drain_costs()
 
-    assert handler._cp_answered_turn == turn
-    assert handler._cp_owed_since == 0.0
+    assert result is (outcome in {"complete", "caller"})
+    expected_sends = {"zero": 0, "partial": 1, "complete": 3, "caller": 1}[outcome]
+    assert attempts == {"zero": 1, "partial": 2, "complete": 3, "caller": 1}[outcome]
+    assert sent == [pcm[index * chunk : (index + 1) * chunk] for index in range(expected_sends)]
+    assert handler._cp_answered_turn == (turn if outcome == "complete" else answered_before)
+    if outcome == "caller":
+        assert handler._cp_caller_turns == turn + 1
+        assert next_owed is not None and next_owed > owed
+        assert handler._cp_owed_since == next_owed
+    else:
+        assert handler._cp_caller_turns == turn
+        assert handler._cp_owed_since == (0.0 if outcome == "complete" else owed)
+
+    events = [orjson.loads(call.args[0]) for call in handler.provider_ws.send.await_args_list]
+    contexts = [
+        event["item"]["content"][0]["text"] for event in events if event.get("type") == "conversation.item.create"
+    ]
+    assert contexts == (
+        [f"{control_plane_module.CONTEXT_PREFIX} собеседник уже услышал этот ответ: {ANSWER}"]
+        if outcome == "complete"
+        else []
+    )
+    expected_history = [(SpeakerEnum.CALLER, QUERY, None)]
+    if sent:
+        expected_history.append((SpeakerEnum.ASSISTANT, ANSWER if outcome == "complete" else CUT_MARKER, None))
+    if outcome == "caller":
+        expected_history.append((SpeakerEnum.CALLER, follow_up, None))
+    assert [(message.speaker, message.content, message.audio_offset_ms) for message in handler.state.messages] == (
+        expected_history
+    )
+    restored = handler._build_reconnect_summary()
+    assert QUERY in restored
+    assert ("шесть тысяч" in restored) is (outcome == "complete")
+    assert ("около трёх часов" in restored) is (outcome == "complete")
+    if outcome == "caller":
+        assert restored.index(CUT_MARKER) < restored.index(follow_up)
 
 
 async def test_a_path_that_stops_waiting_for_the_speculation_takes_the_turn_from_it(kb_web_handler):

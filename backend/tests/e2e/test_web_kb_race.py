@@ -1,11 +1,14 @@
 import asyncio
 import base64
+import contextlib
 import time
 
 import orjson
 import pytest
 from tests.e2e.audio import speech_like_pcm
 from tests.e2e.seed import seed_web_kb_caller
+
+from src.handlers.call_helpers.response_output import CUT_MARKER
 
 pytestmark = [pytest.mark.e2e, pytest.mark.kbrace]
 
@@ -42,7 +45,12 @@ async def test_a_narrated_search_is_answered_from_the_knowledge_base_before_the_
                     events.append((time.monotonic(), "injected" if message.get("injected") else "native", message))
                 elif kind == "transcript":
                     events.append((time.monotonic(), f"said_by_{message.get('speaker')}", message))
-                if kind == "transcript" and any(k == "injected" for _, k, _ in events):
+                if (
+                    kind == "transcript"
+                    and message.get("speaker") == "assistant"
+                    and "4000" in message.get("text", "")
+                    and not message["text"].endswith(CUT_MARKER)
+                ):
                     answered.set()
 
         reader = asyncio.create_task(pump())
@@ -55,14 +63,28 @@ async def test_a_narrated_search_is_answered_from_the_knowledge_base_before_the_
             await asyncio.sleep(0.5)
         finally:
             reader.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await reader
 
     kinds = [k for _, k, _ in events]
     assert "said_by_user" in kinds
     asked_at = next(t for t, k, _ in events if k == "said_by_user")
-    injected = [t for t, k, _ in events if k == "injected" and t >= asked_at]
-    native_before_answer = [t for t, k, _ in events if k == "native" and asked_at <= t < (injected or [asked_at])[0]]
-    assert injected
-    assert injected[0] - asked_at < ANSWER_WITHIN_SECONDS
+    timeline = [(round(t - asked_at, 3), kind, m.get("sequence"), m.get("text")) for t, kind, m in events]
+    answers = [
+        message
+        for t, kind, message in events
+        if t >= asked_at
+        and kind == "said_by_assistant"
+        and "4000" in message.get("text", "")
+        and not message["text"].endswith(CUT_MARKER)
+    ]
+    assert answers, timeline
+    sequence = answers[0]["sequence"]
+    answer_started = next(
+        t for t, kind, message in events if kind == "said_by_assistant" and message.get("sequence") == sequence
+    )
+    injected = [t for t, kind, _ in events if kind == "injected" and asked_at <= t <= answer_started]
+    assert injected, timeline
+    assert answer_started - asked_at < ANSWER_WITHIN_SECONDS, timeline
+    native_before_answer = [t for t, kind, _ in events if kind == "native" and asked_at <= t < answer_started]
     assert native_before_answer == []
-    spoken = [m.get("text", "") for t, k, m in events if k == "said_by_assistant" and t >= asked_at]
-    assert [text for text in spoken if "4000" in text]

@@ -8,7 +8,6 @@ from src.notifications.base import (
     NotificationPayload,
 )
 from src.notifications.email import channel as email_channel
-from src.notifications.email.channel import _render_fallback_html
 from src.notifications.email.channel import send as email_send
 from src.notifications.max import channel as max_channel
 from src.notifications.max.channel import _render_html as max_render_html
@@ -18,6 +17,7 @@ from src.notifications.telegram import channel as telegram_channel
 from src.notifications.telegram.channel import _render_html as telegram_render_html
 from src.notifications.telegram.channel import send as telegram_send
 from src.notifications.telegram.client import TelegramBotClient
+from src.services.email import render_notification_email
 
 
 def _payload(**overrides) -> NotificationPayload:
@@ -31,16 +31,19 @@ def _payload(**overrides) -> NotificationPayload:
 
 
 def test_email_fallback_html_renders_subject_and_link():
-    html = _render_fallback_html(
-        NotificationPayload(
-            event=NotificationEventEnum.NEW_CALL,
-            subject="ignored — fallback uses body",
-            body_text="hello\nworld",
-            link="https://alloya.ru/x",
-        )
-    )
+    html = render_notification_email("Новый звонок", "hello\nworld", "https://alloya.ru/x")
+    assert "<h1>Новый звонок</h1>" in html
     assert "hello<br>world" in html
     assert 'href="https://alloya.ru/x"' in html
+
+
+def test_email_fallback_escapes_content_without_requiring_a_link():
+    html = render_notification_email("<b>Тема</b>", "<img src=x onerror=alert(1)>\nСледующая строка", None)
+    assert "<b>Тема</b>" not in html
+    assert "&lt;b&gt;Тема&lt;/b&gt;" in html
+    assert "<img src=x" not in html
+    assert "<br>Следующая строка" in html
+    assert 'class="cta-button"' not in html
 
 
 async def test_email_send_raises_when_destination_blank():
@@ -64,6 +67,7 @@ async def test_email_send_invokes_infrastructure(monkeypatch):
     assert seen["to"] == "user@example.com"
     assert seen["subject"] == "Новый звонок"
     assert "Длительность: 1 мин" in seen["html"]
+    assert "Политика конфиденциальности" in seen["html"]
 
 
 def test_telegram_render_html_includes_subject_body_and_link():

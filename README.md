@@ -61,6 +61,11 @@ Users are organized into **workspaces** with role-based access:
 
 **Demo login:** `demo@alloya.ru` / `DemoPass0+` (after `make seed`)
 
+Local/test MinIO images come from the official Quay repository, pinned by release and multi-architecture
+digest in `compose.yml`, `compose.test.yml` and `helm/values.yaml`; keep the server pins aligned.
+[MinIO OSS is no longer maintained](https://www.min.io/legal), so these frozen images are a temporary
+local/test dependency, not a long-term update channel. Production uses managed S3, with MinIO disabled.
+
 ## Testing calls locally
 
 No ngrok or carrier webhooks needed for the day-to-day loop:

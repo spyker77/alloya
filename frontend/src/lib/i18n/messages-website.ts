@@ -1139,7 +1139,7 @@ export const website_pricing_rails_card_description = (): string =>
 	'Оплата картой для физлиц, самозанятых и ИП. Данные карты хранятся на стороне CloudPayments — мы их не храним.';
 export const website_pricing_rails_card_feature_methods = (): string => 'МИР, Visa, Mastercard, SberPay, T-Pay';
 export const website_pricing_rails_card_feature_receipt = (): string => 'Электронный чек 54-ФЗ';
-export const website_pricing_rails_card_feature_refund = (): string => 'Возврат на ту же карту за 1–3 рабочих дня';
+export const website_pricing_rails_card_feature_refund = (): string => 'Возврат за 1–3 рабочих дня';
 export const website_pricing_rails_card_title = (): string => 'Картой';
 export const website_pricing_rails_subtitle = (): string =>
 	'Выберите подходящий — тариф и включённые минуты одинаковы.';

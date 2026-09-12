@@ -3,6 +3,7 @@ from unittest.mock import ANY, AsyncMock
 import orjson
 from tests.handlers._factories import make_web_handler
 
+from src.enums.integration import IntegrationOutcomeStatusEnum
 from src.integrations.base import IntegrationOutcome
 
 BOOK = "yclients_book_appointment"
@@ -46,7 +47,10 @@ async def test_an_integration_tool_answers_the_model_and_shows_in_the_browser():
     )
     assert h.dispatcher.execute_integration_tool.await_args.args[3]() is True
     h.dispatcher.execute_mcp_tool.assert_not_awaited()  # integrations win the name, MCP is not also tried
-    assert _fenced(_tool_response(h)["output"]) == "Запись создана."
+    assert orjson.loads(_fenced(_tool_response(h)["output"])) == {
+        "status": IntegrationOutcomeStatusEnum.CONFIRMED,
+        "result": "Запись создана.",
+    }
     shown = [c.args[0]["action_outcome"] for c in h.send_to_browser.call_args_list if "action_outcome" in c.args[0]]
     assert len(shown) == 1
     assert shown[0]["tool_name"] == BOOK
@@ -61,7 +65,10 @@ async def test_an_mcp_tool_is_dispatched_when_no_integration_claims_the_name():
 
     h.dispatcher.execute_mcp_tool.assert_awaited_once_with(MCP_TOOL, {"q": "x"}, h.dispatcher.generation, ANY)
     assert h.dispatcher.execute_mcp_tool.await_args.args[3]() is True
-    assert _fenced(_tool_response(h)["output"]) == "нашёл три записи"
+    assert orjson.loads(_fenced(_tool_response(h)["output"])) == {
+        "status": IntegrationOutcomeStatusEnum.READ,
+        "result": "нашёл три записи",
+    }
     assert any("нашёл три записи" in message.content for message in h.state.messages)
 
 
@@ -70,7 +77,9 @@ async def test_an_unclaimed_tool_still_gets_an_answer():
 
     await h._handle_tool_call({"name": "unknown_tool", "call_id": "c3", "arguments": "{}"}, lambda: True)
 
-    assert orjson.loads(_fenced(_tool_response(h)["output"]))["status"] == "not_available"
+    envelope = orjson.loads(_fenced(_tool_response(h)["output"]))
+    assert envelope["status"] == IntegrationOutcomeStatusEnum.BLOCKED
+    assert orjson.loads(envelope["result"])["status"] == "not_available"
 
 
 async def test_malformed_arguments_do_not_break_dispatch():

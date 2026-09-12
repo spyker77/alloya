@@ -117,7 +117,7 @@
 <DashboardPageMeta title={m.live_title()} />
 
 <div class="space-y-6">
-	<PageHeader title={m.live_title()} description={m.live_subtitle()}>
+	<PageHeader title={m.live_title()}>
 		{#snippet actions()}
 			<div class="flex items-center gap-2">
 				{#if wsState.status === 'connecting'}
@@ -224,8 +224,8 @@
 
 		<Card class="@4xl:col-span-2">
 			<CardHeader>
-				<div class="flex items-center justify-between">
-					<div>
+				<div class="flex flex-wrap items-start justify-between gap-3">
+					<div class="min-w-0 space-y-1.5">
 						<CardTitle class="text-lg">{m.live_transcriptiontitle()}</CardTitle>
 						<CardDescription>
 							{#if selectedCall}
@@ -236,7 +236,7 @@
 						</CardDescription>
 					</div>
 					{#if selectedCall}
-						<div class="flex items-center gap-2">
+						<div class="flex flex-wrap items-center gap-2">
 							{#if selectedCall.status === CallStatus.PROCESSING}
 								<Button variant={audioListen?.isListening ? 'default' : 'ghost'} size="sm" onclick={toggleListen}>
 									<Headphones class="h-4 w-4 {audioListen?.isListening ? 'animate-pulse' : ''}" />
@@ -244,13 +244,15 @@
 								</Button>
 							{/if}
 							<StatusBadge kind="call" status={selectedCall.status} />
-							<a
+							<Button
 								href="/dashboard/calls/{selectedCall.id}"
-								class="text-muted-foreground hover:text-foreground transition-colors"
+								variant="ghost"
+								size="icon"
+								aria-label={m.live_viewdetails()}
 								title={m.live_viewdetails()}
 							>
 								<ArrowRight class="h-5 w-5" />
-							</a>
+							</Button>
 						</div>
 					{/if}
 				</div>

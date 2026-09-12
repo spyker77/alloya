@@ -223,7 +223,6 @@ async def test_an_injected_line_meters_its_synthesis_as_vendor_spend(monkeypatch
     handler._cp_audio_rate = 8000
     handler._cp_speech_in_flight = 0
     handler._cp_caller_turns = 0
-    handler._cp_commit_injected_line = AsyncMock()
     handler._cp_play_pcm = AsyncMock(return_value=True)
     monkeypatch.setattr(control_plane_module, "synthesize_injected_line", AsyncMock(return_value=b"\x00\x00"))
 
@@ -252,7 +251,6 @@ async def test_synthesis_is_metered_even_when_the_caller_takes_the_turn(monkeypa
     handler._cp_speech_in_flight = 0
     handler._cp_caller_turns = 0
     played = AsyncMock()
-    handler._cp_commit_injected_line = AsyncMock()
     handler._cp_play_pcm = played
 
     async def synth_then_caller_speaks(*args, **kwargs):

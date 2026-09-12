@@ -60,11 +60,14 @@ async def speak(handler, speaker: SpeakerEnum, text: str, turn_open: bool) -> bo
 
 async def test_an_in_progress_turn_replaces_its_row_rather_than_appending(db_session, handler):
     await speak(handler, SpeakerEnum.OPERATOR, "слушаю", False)
+    message_id = handler.state.messages[0].id
+    assert message_id is not None
     await speak(handler, SpeakerEnum.OPERATOR, "слушаю вас", True)
     await speak(handler, SpeakerEnum.OPERATOR, "слушаю вас внимательно", True)
 
     written = await rows(db_session, handler.call)
     assert [m.content for m in written] == ["слушаю вас внимательно"]
+    assert written[0].id == handler.state.messages[0].id == message_id
 
 
 async def test_a_revision_that_is_not_a_prefix_still_replaces(db_session, handler):
@@ -111,10 +114,10 @@ async def test_sequence_keeps_climbing_across_the_divider(db_session, handler):
     assert [m.sequence for m in written] == [0, 1]
 
 
-async def test_an_identical_repeat_from_one_leg_is_dropped_even_when_the_other_leg_spoke_between(db_session, handler):
+async def test_an_identical_open_turn_revision_is_dropped_when_the_other_leg_spoke_between(db_session, handler):
     await speak(handler, SpeakerEnum.OPERATOR, "слушаю вас", False)
     await speak(handler, SpeakerEnum.CALLER, "здравствуйте", False)
-    await speak(handler, SpeakerEnum.OPERATOR, "слушаю вас", False)
+    await speak(handler, SpeakerEnum.OPERATOR, "слушаю вас", True)
 
     written = await rows(db_session, handler.call)
     assert [(m.speaker, m.content) for m in written] == [
@@ -150,10 +153,12 @@ async def test_stt_turn_logic_never_reaches_across_the_handover_divider(db_sessi
     assert [m.content for m in written if m.speaker is SpeakerEnum.CALLER] == ["да", "да"]
 
 
-async def test_a_dropped_duplicate_reports_false_so_the_turn_stays_closed(db_session, handler):
+async def test_turn_placement_distinguishes_a_revision_from_deliberate_repetition(db_session, handler):
     await speak(handler, SpeakerEnum.OPERATOR, "слушаю вас", False)
 
-    assert await speak(handler, SpeakerEnum.OPERATOR, "слушаю вас", False) is False
+    assert await speak(handler, SpeakerEnum.OPERATOR, "слушаю вас", True) is False
+    assert await speak(handler, SpeakerEnum.OPERATOR, "слушаю вас", False) is True
+    assert [row.content for row in await rows(db_session, handler.call)] == ["слушаю вас", "слушаю вас"]
 
 
 async def test_a_rewrite_publishes_the_replace_flag_and_an_append_does_not(handler):
@@ -235,12 +240,54 @@ async def test_a_failed_commit_never_publishes_an_uncommitted_message_revision(
     event = published.await_args.args[1].message
     assert event.message == "несохранённый текст"
     assert event.updated_at is None
+    assert handler.state.messages[-1].id is not None
+    assert (handler.state.messages[-1].id == message_id) is turn_open
     async with db_context() as db:
         persisted = await db.get(Message, message_id)
         assert persisted.content == "сохранённый текст"
         assert persisted.updated_at == initial_revision
         stored = (await db.execute(select(Message).where(Message.call_id == handler.call.id))).scalars().all()
         assert len(stored) == 1
+
+
+async def test_an_unacknowledged_insert_can_still_be_revised(committed_handler, monkeypatch):
+    handler = committed_handler
+    published = AsyncMock()
+    monkeypatch.setattr("src.handlers.call.publish_workspace_event", published)
+
+    @asynccontextmanager
+    async def lost_acknowledgement():
+        async with db_context() as db:
+            commit = db.commit
+
+            async def commit_then_disconnect():
+                await commit()
+                raise OSError("commit acknowledgement lost")
+
+            with patch.object(db, "commit", commit_then_disconnect):
+                yield db
+
+    monkeypatch.setattr("src.handlers.call.db_context", lost_acknowledgement)
+    assert await speak(handler, SpeakerEnum.CALLER, "на день", False)
+    assert published.await_args.args[1].message.updated_at is None
+    async with db_context() as db:
+        stored = (await db.execute(select(Message).where(Message.call_id == handler.call.id))).scalar_one()
+        message_id = stored.id
+        initial_revision = stored.updated_at
+        assert stored.content == "на день"
+    assert handler.state.messages[0].id == message_id
+
+    monkeypatch.setattr("src.handlers.call.db_context", db_context)
+    assert await speak(handler, SpeakerEnum.CALLER, "на девять утра", True)
+    async with db_context() as db:
+        stored = (await db.execute(select(Message).where(Message.call_id == handler.call.id))).scalar_one()
+        assert stored.id == message_id
+        assert stored.content == handler.state.messages[0].content == "на девять утра"
+        assert stored.updated_at > initial_revision
+        event = published.await_args.args[1].message
+        assert event.updated_at == stored.updated_at == handler.state.messages[0].updated_at
+        assert event.sequence == stored.sequence == 0
+        assert event.replaces_open_turn
 
 
 @pytest.mark.parametrize("existing", [False, True], ids=["pending-insert", "existing-row"])
@@ -301,11 +348,13 @@ async def test_concurrent_transcript_writes_keep_arrival_and_commit_order(
         await asyncio.wait_for(second_started.wait(), 5)
         assert not second_entered_db.is_set()
         assert handler.state.messages[0].content == "первая правка"
+        assert (handler.state.messages[0].id is None) is (not existing and pause == "before_sql")
         release.set()
         assert await asyncio.wait_for(asyncio.gather(first, second), 5) == [True, True]
         async with db_context() as db:
             stored = (await db.execute(select(Message).where(Message.call_id == handler.call.id))).scalars().all()
         assert len(stored) == 1
+        assert handler.state.messages[0].id == stored[0].id
         first_event, second_event = [entry.args[1].message for entry in published.await_args_list]
         assert first_event.message == "первая правка"
         assert second_event.message == stored[0].content == handler.state.messages[0].content == "последняя правка"

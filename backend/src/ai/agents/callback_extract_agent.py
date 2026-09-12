@@ -1,18 +1,18 @@
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
 
 from src.ai.agents.prompt_guards import TRANSCRIPT_INJECTION_GUARD
+from src.ai.prompt_assembler import RU_WEEKDAYS
 from src.enums.telephony import CallbackDestinationEnum
 from src.infrastructure.yandex import build_default_agent_model
 
 
 class ExtractedCallback(BaseModel):
     requested: bool = Field(
-        default=True,
-        description="true, если к концу разговора действует просьба перезвонить; false, если перезвон не просили или отменили и не попросили снова.",
+        description="true только для действующей просьбы ПОЗВОНИТЬ собеседнику; запись на приём, время визита и подтверждение записи — false. Отменённая просьба без новой просьбы — false.",
     )
     datetime_iso: str | None = Field(
         default=None,
@@ -41,9 +41,19 @@ class CallbackDeps:
 
 
 INSTRUCTIONS = """\
-Из расшифровки телефонного разговора извлеки, на какую дату и время собеседник просит перезвонить.
+Определи, просит ли собеседник ОБРАТНЫЙ ТЕЛЕФОННЫЙ ЗВОНОК. Только затем извлеки его дату, время и номер.
 Текущий момент (местное время собеседника): {current_time}. Считай относительные даты от него; абсолютные дату и время («в 15:00») понимай как МЕСТНЫЕ и выводи как есть, без перевода в другой часовой пояс.
+Если назван день недели без даты, возьми дату из календаря ниже, НЕ вычисляй её самостоятельно.
+Выбирай ближайшие БУДУЩИЕ дату и время:
+{calendar}
 
+- Запись на услугу, приём, встреча, доставка и визит — НЕ телефонный звонок. «Запишите меня на маникюр в субботу
+  в 14:00» → requested = false. «Маникюр в субботу в 14:00, верно?» — «Да, верно» → requested = false.
+  При отсутствии просьбы ПОЗВОНИТЬ верни datetime_iso = null, asap = false, phone = null, destination = unchanged.
+  Обещание ассистента перезвонить само по себе — не просьба собеседника и не его согласие.
+  «Приду в субботу, а перезвоните в пятницу в два» → requested = true, время звонка — ПЯТНИЦА, не время визита.
+- Короткое «да» относится к тому, что предложил ассистент: согласие на обратный ЗВОНОК подходит, согласие
+  на визит — нет. Уточнение времени уже запрошенного звонка сохраняет просьбу; отмена прекращает её.
 - datetime_iso — абсолютные дата и время в формате ISO 8601 (ГГГГ-ММ-ДДTчч:мм:сс), ОБЯЗАТЕЛЬНО в будущем относительно
   текущего момента. Если время не названо, названо неоднозначно или уже в прошлом — верни null.
 - asap — true, если просят перезвонить сейчас, поскорее, в ближайшее время, когда сможете, без конкретного времени.
@@ -87,4 +97,7 @@ callback_extract_agent = Agent(
 
 @callback_extract_agent.instructions
 def build_instructions(ctx: RunContext[CallbackDeps]) -> str:
-    return INSTRUCTIONS.format(current_time=ctx.deps.current_time.strftime("%Y-%m-%d %H:%M:%S"))
+    now = ctx.deps.current_time
+    days = (now.date() + timedelta(days=offset) for offset in range(8))
+    calendar = "\n".join(f"{RU_WEEKDAYS[day.weekday()]}: {day.isoformat()}" for day in days)
+    return INSTRUCTIONS.format(current_time=now.strftime("%Y-%m-%d %H:%M:%S"), calendar=calendar)

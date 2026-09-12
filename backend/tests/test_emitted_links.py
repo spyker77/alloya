@@ -10,13 +10,14 @@ from src.config import CONFIG
 
 BACKEND_SRC = Path(inspect.getfile(config)).resolve().parent
 ROUTES = Path(__file__).resolve().parents[2] / "frontend" / "src" / "routes"
+STATIC = ROUTES.parents[1] / "static"
 
 BACKEND_OWNED_PREFIXES = ("/api/", "/problems/")
 
 
 def route_exists(path: str) -> bool:
     segments = [s for s in path.strip("/").split("/") if s]
-    return _resolve(ROUTES, segments)
+    return _resolve(ROUTES, segments) or STATIC.joinpath(*segments).is_file()
 
 
 def _resolve(node: Path, segments: list[str]) -> bool:
@@ -69,7 +70,7 @@ frontend_routes = pytest.mark.skipif(not ROUTES.exists(), reason="frontend route
 
 @frontend_routes
 @pytest.mark.parametrize("helper", sorted(emitted_page_paths()))
-def test_every_emitted_link_resolves_to_a_real_page(helper):
+def test_every_emitted_link_resolves_to_a_frontend_resource(helper):
     assert route_exists(emitted_page_paths()[helper])
 
 
@@ -82,6 +83,7 @@ def test_the_billing_link_points_at_the_billing_tab():
 def test_the_layout_group_lookup_does_not_pass_everything():
     assert not route_exists("/no-such-page")
     assert not route_exists("/dashboard/no-such-page")
+    assert not route_exists("/no-such-asset.png")
 
 
 def test_no_page_link_is_built_by_hand_outside_the_config_helpers():
@@ -113,6 +115,7 @@ def _mentions_base_url(node: ast.JoinedStr) -> bool:
 def test_the_link_helper_list_is_derived_not_maintained():
     assert declared_link_helpers() == {
         "BILLING_URL",
+        "BRAND_MARK_URL",
         "CALLS_URL",
         "NUMBERS_URL",
         "PARTNER_URL",

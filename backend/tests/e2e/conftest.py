@@ -71,28 +71,25 @@ async def writing_workspace():
 def finalized_call():
     async def _await_final(workspace_id, is_settled, timeout: float = 90.0) -> Call:
         deadline = asyncio.get_running_loop().time() + timeout
-        seen: Call | None = None
         while True:
             async with AsyncSession(engine, expire_on_commit=False) as db:
                 rows = await db.execute(
                     select(Call)
+                    .join(CallSession, CallSession.call_id == Call.id)
                     .where(
                         Call.workspace_id == workspace_id,
                         Call.status == CallStatusEnum.COMPLETED,
+                        CallSession.status == CallSessionStatusEnum.ENDED,
                         Call.call_sid.startswith(CALLER_ROOM_PREFIX, autoescape=True),
                     )
                     .order_by(Call.started_at.desc())
                 )
                 calls = list(rows.scalars().all())
-            # The predicate SELECTS the leg under test rather than merely gating "newest wins".
             settled = next((call for call in calls if is_settled(call)), None)
             if settled is not None:
                 return settled
-            seen = calls[0] if calls else seen
             if asyncio.get_running_loop().time() > deadline:
-                if seen is not None:
-                    return seen  # hand back the real row so the test's own assertion states what was missing
-                raise AssertionError(f"no COMPLETED call for workspace {workspace_id} within {timeout}s")
+                raise AssertionError(f"no matching finalized call for workspace {workspace_id} within {timeout}s")
             await asyncio.sleep(1)
 
     return _await_final

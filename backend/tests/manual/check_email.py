@@ -5,6 +5,7 @@ import sys
 from src.config import CONFIG
 from src.infrastructure.email import send_email
 from src.logging_config import setup_logging
+from src.services.email import render_notification_email
 
 
 async def main():
@@ -23,15 +24,11 @@ async def main():
         print("EMAIL_ENABLED is false; no email submitted")
         sys.exit(1)
 
-    html = """\
-    <div style="font-family: sans-serif; max-width: 480px; margin: 0 auto; padding: 24px;">
-      <h2 style="color: #1a1a2e;">Почта аллоя работает</h2>
-      <p>Это проверочное письмо через Yandex Cloud Postbox. Отвечать на него не нужно.</p>
-      <p style="color: #888; font-size: 12px; margin-top: 32px;">
-        Sent from the manual test script <code>check_email.py</code>.
-      </p>
-    </div>
-    """
+    html = render_notification_email(
+        "Почта аллоя работает",
+        "Это проверочное письмо через Yandex Cloud Postbox. Отвечать на него не нужно.",
+        None,
+    )
 
     print(f"📧 Sending test email to {args.to}...")
     if args.reply_to:

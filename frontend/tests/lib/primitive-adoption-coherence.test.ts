@@ -27,6 +27,25 @@ function sourceFiles(dir: string): string[] {
 describe('primitive adoption', () => {
 	const files = sourceFiles(SRC);
 
+	it('keeps page-level deletion outlined and reserves red emphasis for intent', () => {
+		for (const [section, label] of [
+			['assistants', 'assistants_deleteassistant'],
+			['teams', 'teams_delete']
+		]) {
+			const source = readFileSync(resolve(SRC, `routes/dashboard/${section}/[id]/+page.svelte`), 'utf8');
+			const button = [...source.matchAll(/<Button\b[\s\S]*?<\/Button>/g)].find(([body]) =>
+				body.includes(`{m.${label}()}`)
+			)?.[0];
+			expect(button, `${section}: the deletion launcher must exist`).toBeDefined();
+			expect(button).toContain('variant="outline"');
+			const classes = button!.match(/class="([^"]*)"/)?.[1].split(/\s+/);
+			expect(classes).toEqual(
+				expect.arrayContaining(['text-muted-foreground', 'hover:text-destructive', 'focus-visible:text-destructive'])
+			);
+			expect(classes).not.toContain('text-destructive');
+		}
+	});
+
 	it('titles a Card with CardTitle, never a hand-rolled heading', () => {
 		const offenders = files
 			.filter((path) => !(path.split('/').pop()! in ALLOWED))

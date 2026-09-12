@@ -1,17 +1,16 @@
 import base64
 import time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import orjson
 from sqlalchemy import select
-from tests.handlers._factories import DrivenClock, make_call_handler, make_telephony_provider, make_web_handler
+from tests.handlers._factories import make_call_handler, make_telephony_provider, make_web_handler
 
 from src.enums.assistant import YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.telephony import CallDirectionEnum, MessageKindEnum, SpeakerEnum
 from src.handlers import call as call_module
-from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
@@ -92,16 +91,21 @@ class ParityLeg:
     def idle_seconds(self, v: float) -> None:
         self.h.clock.idle_for(v)
 
-    def assistant_lines(self) -> list[str]:
+    async def assistant_lines(self) -> list[str]:
+        await self.h._cp_drain_history()
         if self.name == "web":
-            return [
-                c.args[0]["text"]
+            frames = [
+                c.args[0]
                 for c in self.h.send_to_browser.call_args_list
                 if c.args
                 and isinstance(c.args[0], dict)
                 and c.args[0].get("type") == "transcript"
                 and c.args[0].get("speaker") == "assistant"
             ]
+            if all(frame.get("sequence") is not None for frame in frames):
+                lines = {frame["sequence"]: frame["text"] for frame in frames}
+                return [lines[sequence] for sequence in sorted(lines)]
+            return [frame["text"] for frame in frames]
         return [message.content for message in self.h.state.messages if message.speaker == SpeakerEnum.ASSISTANT]
 
     def caller_placements(self) -> list:
@@ -353,7 +357,6 @@ def _web_leg() -> ParityLeg:
     )
     h.provider_ws = AsyncMock()
     h.provider_ws.state.name = "OPEN"
-    h.send_to_browser = AsyncMock()
     h._handle_tool_call = AsyncMock()
     h._force_end = AsyncMock()
     return ParityLeg("web", h)
@@ -400,6 +403,7 @@ def _telephony_leg() -> ParityLeg:
 
     async def _append(msg):  # the real one appends to state.messages; a bare mock hides pending-question loss
         h.state.messages.append(msg)
+        return True
 
     h.update_call_messages = AsyncMock(side_effect=_append)
 
@@ -414,6 +418,7 @@ def _telephony_leg() -> ParityLeg:
             origin.history = message
 
     h._cp_commit_response_history = AsyncMock(side_effect=_append_response)
+    h._cp_persist_audio_history = AsyncMock()
     h.finalize_call_once = AsyncMock()  # real body does DB + billing + recording; the only true seam here
     h.tools_executor = SimpleNamespace(
         tools=ToolClassification(frozenset({"end_call"}), frozenset(), frozenset()),
@@ -668,28 +673,10 @@ TEAM_LEGS = [_team_web_leg, _team_telephony_leg]
 TEAM_LEG_IDS = ["web", "telephony"]
 
 
-async def _lifecycle_leg(make_leg, create_call, monkeypatch):
-    clock = DrivenClock()
-    clock.advance(2)
-    leg = make_leg(clock=clock)
-    h = leg.h
-    h.realtime = YandexRealtimeProvider()
-    h.assistant_config = h.assistant_config.model_copy(update={"teammates": []})
-    h._cp_provider_vad_forced = True
-    h._cp_spawn_control_tail = Mock()
-    h._cp_spawn_tool_call = AsyncMock()
-    if leg.name == "telephony":
-        h.call = await create_call()
-        h.update_call_messages = CallWebSocketHandler.update_call_messages.__get__(h)
-        h.recorder = SimpleNamespace(get_offset_ms=lambda: int(h.clock.now() * 1000))
-        h._mirror_pcm = AsyncMock()
-        monkeypatch.setattr("src.handlers.call.publish_workspace_event", AsyncMock())
-    return leg
-
-
 async def _assert_lifecycle_history(leg, db_session, expected):
+    await leg.h._cp_drain_history()
     actual = [(m.content, m.audio_offset_ms, m.citations) for m in leg.h.state.messages]
-    assert actual == expected
+    assert actual == expected, (leg.name, actual, expected)
     if leg.name == "telephony":
         rows = (
             await db_session.execute(
@@ -698,7 +685,7 @@ async def _assert_lifecycle_history(leg, db_session, expected):
                 .order_by(Message.sequence)
             )
         ).all()
-        assert [tuple(row) for row in rows] == expected
+        assert [tuple(row) for row in rows] == expected, (leg.name, rows, expected)
         frames = [
             {"sequence": c.args[1].message.sequence, "text": c.args[1].message.message}
             for c in call_module.publish_workspace_event.call_args_list
@@ -707,4 +694,7 @@ async def _assert_lifecycle_history(leg, db_session, expected):
     else:
         frames = [c.args[0] for c in leg.h.send_to_browser.call_args_list if c.args[0].get("type") == "transcript"]
     projected = {f["sequence"]: f["text"] for f in frames}
-    assert [projected[sequence] for sequence in sorted(projected)] == [row[0] for row in expected]
+    assert [projected[sequence] for sequence in sorted(projected)] == [row[0] for row in expected], (
+        projected,
+        expected,
+    )

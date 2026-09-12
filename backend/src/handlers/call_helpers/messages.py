@@ -1,6 +1,7 @@
 import re
 from dataclasses import dataclass
 from enum import StrEnum
+from itertools import islice
 from uuid import UUID
 
 from src.enums.integration import IntegrationOutcomeStatusEnum
@@ -69,6 +70,9 @@ def echoes_our_words(transcript: str, spoken: str | None) -> bool:
 
 
 REVISION_TOKEN_RE = re.compile(r"\w+")
+TRANSCRIPT_SEPARATOR_RE = re.compile(r"^[\s.,!?;:…]*\s+")
+TRANSCRIPT_TOKENS_PER_EDIT = 8
+TRANSCRIPT_MAX_EDITS = 8
 
 
 def _revision_tokens(text: str) -> list[str]:
@@ -81,9 +85,12 @@ def _is_subsequence(shorter: list[str], longer: list[str]) -> bool:
 
 
 def revises_transcript(previous: str, current: str) -> bool:
+    previous_tokens = _revision_tokens(previous)
+    if not previous_tokens:
+        return False
     if current.startswith(previous):
         return True
-    return _is_subsequence(_revision_tokens(previous), _revision_tokens(current))
+    return _is_subsequence(previous_tokens, _revision_tokens(current))
 
 
 class TranscriptAction(StrEnum):
@@ -112,13 +119,51 @@ def caller_turn_placement(last_msg, content: str) -> TurnPlacementEnum:
     return TurnPlacementEnum.NEW_TURN
 
 
+def _consumed_prefix_end(previous: list[str], current: list[str], budget: int) -> int:
+    common = 0
+    for before, after in zip(previous, current, strict=False):
+        if before != after:
+            break
+        common += 1
+    if common == len(previous) or common == len(current):
+        return common
+    if not budget:
+        return 0
+
+    previous = previous[common:]
+    current = current[common:]
+    outside = budget + 1
+    row = {j: j for j in range(min(len(current), budget) + 1)}
+    for i, token in enumerate(previous, 1):
+        preceding = row
+        row = {0: i} if i <= budget else {}
+        for j in range(max(1, i - budget), min(len(current), i + budget) + 1):
+            row[j] = min(
+                preceding.get(j, outside) + 1,
+                row.get(j - 1, outside) + 1,
+                preceding.get(j - 1, outside) + (token != current[j - 1]),
+            )
+        if not row or min(row.values()) > budget:
+            return 0
+    cost, end = min((cost, end) for end, cost in row.items())
+    return common + end if cost <= budget else 0
+
+
 def caller_transcript_delta(consumed: str, content: str) -> str:
-    if not consumed or not content.startswith(consumed):
+    if not consumed:
         return content
-    remainder = content[len(consumed) :]
-    if remainder and not remainder[0].isspace():
+    previous = [word.replace("ё", "е") for word in _revision_tokens(consumed)]
+    if not previous:
         return content
-    return remainder.strip()
+    budget = min(TRANSCRIPT_MAX_EDITS, len(previous) // TRANSCRIPT_TOKENS_PER_EDIT)
+    words = list(islice(REVISION_TOKEN_RE.finditer(content), len(previous) + budget + 1))
+    current = [word.group().casefold().replace("ё", "е") for word in words]
+    end = _consumed_prefix_end(previous, current, budget)
+    if not end:
+        return content
+    if end == len(words):
+        return ""
+    return TRANSCRIPT_SEPARATOR_RE.sub("", content[words[end - 1].end() :], count=1).strip()
 
 
 def duplicates_last_caller(last_msg, content: str) -> bool:

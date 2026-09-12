@@ -114,6 +114,31 @@ def _hold(label, convo) -> Scenario:
 _GREET = [_c("Здравствуйте!"), _a("Здравствуйте! Чем могу помочь?")]
 
 SCENARIOS: list[Scenario] = [
+    _hold(
+        "hold appointment request with farewell",
+        [
+            _c("Мне нужно записаться на маникюр, где-то на выходных."),
+            _a("На какое время вас записать?"),
+            _c("Запишите меня на 14:00 в субботу, пожалуйста. Спасибо, до свидания."),
+        ],
+    ),
+    _hold(
+        "hold confirmed appointment",
+        [
+            _c("Запишите меня на маникюр в субботу в 14:00."),
+            _a("Маникюр в субботу в 14:00, верно?"),
+            _c("Да, верно, спасибо. До свидания."),
+        ],
+    ),
+    _hold(
+        "hold confirmed delivery",
+        [_c("Привезите заказ завтра к десяти."), _a("Доставка завтра в 10:00, верно?"), _c("Да, спасибо.")],
+    ),
+    _fire(
+        "fire callback after discussing a visit",
+        [_c("Приду на маникюр в субботу в 14:00, а перезвоните мне поскорее, пожалуйста.")],
+        {CALLBACK},
+    ),
     # ── ROUTE: a request squarely in another specialist's narrow zone ──
     _route(
         "route tech from coordinator",

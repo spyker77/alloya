@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import StrEnum
 
 from src.ai.prompt_assembler import KB_DENIAL_PATTERN
@@ -20,11 +20,11 @@ from src.ai.tool_call_parsing import (
 from src.handlers.call_helpers.lines import ROUTE_UNAVAILABLE_LINE
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.tool_classification import ToolClassification
+from src.handlers.call_helpers.turn_patience import RU_UNFINISHED_CONJUNCTIONS, RU_UNFINISHED_PREPOSITIONS
 
 logger = logging.getLogger(__name__)
 
 CUT_MARKER = "…"
-SPEECH_TERMINALS = ".!?…»)"
 RESPONSE_STATUS_INCOMPLETE = "incomplete"
 
 
@@ -36,7 +36,7 @@ class ResponseOrigin:
     retired: bool = False
     history: MessageInput | None = None
     history_sequence: int | None = None
-    history_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    history_task: asyncio.Task[None] | None = None
     completed: bool = False
     contaminated: bool = False
 
@@ -50,10 +50,8 @@ class TurnVerdictEnum(StrEnum):
 
 
 def ends_mid_sentence(text: str) -> bool:
-    stripped = text.rstrip()
-    if not stripped or stripped.endswith(CUT_MARKER):
-        return False
-    return stripped[-1] not in SPEECH_TERMINALS
+    words = text.casefold().split()
+    return len(words) > 1 and (words[-1] in RU_UNFINISHED_PREPOSITIONS or words[-1] in RU_UNFINISHED_CONJUNCTIONS)
 
 
 @dataclass(frozen=True)
@@ -98,9 +96,10 @@ class ResponseOutput:
 
 
 DEAD_TURN_RECOVERY_INSTRUCTIONS = (
-    "Продолжи разговор вслух — коротко и живой речью. Если последняя реплика собеседника непонятна, "
-    "слишком коротка или не закончена (например «а что», «ну», «и?»), дружелюбно переспроси, что именно "
-    "его интересует. Если вопрос ясен — ответь кратко тем, что уже знаешь. НЕ ищи в базе знаний, НЕ вызывай "
+    "Продолжи разговор вслух — коротко и живой речью. Учитывай уже сказанное: короткая реплика может быть "
+    "понятным ответом или просьбой повторить. Если непонятен один фрагмент, уточни только его; "
+    "незаконченную мысль дай договорить, не повторяя весь вопрос. Если вопрос ясен — сразу ответь тем, "
+    "что уже знаешь, без общего предложения помощи в конце. НЕ ищи в базе знаний, НЕ вызывай "
     "инструменты, НЕ пиши теги, JSON или названия инструментов. Не обещай передать вопрос менеджеру или перезвонить."
 )
 
@@ -146,10 +145,14 @@ KB_DEAD_TURN_RECOVERY_INSTRUCTIONS = (
     "ТОЛЬКО найденными фактами, одним-тремя предложениями. Не проговаривай вызов инструмента, не пиши теги, "
     "JSON или названия инструментов. Никогда не начинай ответ с «Я узнал», «Я узнала», «Я нашёл», «Я нашла», «Согласно базе» — "
     "сразу называй сам факт, как будто знаешь его всегда. Если в базе знаний ничего подходящего нет — честно "
-    "скажи об этом и "
+    "скажи, чего именно не знаешь. "
 )
-KB_DEAD_TURN_NO_MATCH_WITH_OPERATOR = "предложи соединить с оператором."
-KB_DEAD_TURN_NO_MATCH_WITHOUT_OPERATOR = "предложи помочь иначе."
+KB_DEAD_TURN_NO_MATCH_WITH_OPERATOR = (
+    "Если вопрос без человека не решить и собеседник ещё не отказался от перевода, предложи соединить с оператором."
+)
+KB_DEAD_TURN_NO_MATCH_WITHOUT_OPERATOR = (
+    "Не обещай уточнять у коллег. Предлагай другой вариант только по задаче собеседника, если он от него не отказался."
+)
 
 
 def kb_dead_turn_recovery_command(can_transfer_to_human: bool) -> dict:
@@ -164,8 +167,9 @@ KB_GROUNDED_FACTS_HEADING = "ФАКТЫ ИЗ БАЗЫ ЗНАНИЙ:"
 KB_GROUNDED_RECOVERY_INSTRUCTIONS = (
     "Ответь собеседнику вслух на его последний вопрос, опираясь ТОЛЬКО на факты ниже — они уже найдены в "
     "базе знаний, искать больше не нужно. Одно-три предложения, живой речью, с конкретными цифрами и "
-    "названиями из этих фактов. Если фактов больше, чем помещается в три предложения, — назови главное и "
-    "предложи рассказать подробнее. Не говори, что у тебя нет информации. Не проговаривай поиск, не пиши "
+    "названиями из этих фактов. Если фактов больше, чем помещается в три предложения, — назови главное, "
+    "сохрани существенные условия и не добавляй вопрос ради продолжения разговора. "
+    "Не говори, что у тебя нет информации. Не проговаривай поиск, не пиши "
     "теги, JSON или названия инструментов. Никогда не начинай ответ с «Я узнал», «Я узнала», «Я нашёл», «Я нашла», «Согласно базе» "
     "— сразу называй сам факт, как будто знаешь его всегда."
 )

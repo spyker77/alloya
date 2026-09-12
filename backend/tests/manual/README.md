@@ -23,6 +23,63 @@ Run it after any prompt/control-plane change and before a prod push; it is an in
 `CALLER=gemini` swaps the data-capture caller when OpenAI credits are dry. The compose backend does NOT
 hot-reload: `docker compose restart backend` before any live run, or you measure stale code.
 
+## Progressive tool loading (QA only)
+
+`check_tool_loading --output <new-directory> --accounts 2|5 --repeats 3`
+compares the flat catalog (12/30 schemas) with discovery plus one account's six
+schemas. `--cases` selects existing cases for a protocol pilot. Run in the backend
+container when the EOU model is installed there:
+
+```bash
+docker compose exec -T backend python -u -m tests.manual.check_tool_loading \
+  --output output/tool-loading-<unique-run> --accounts 5 --repeats 3
+```
+
+It uses the real web-call handler, Yandex realtime/control/selection models and
+SpeechKit caller tapes. Only MCP accounts and cost persistence are replaced at
+external seams: no customer accounts, database mutations or real CRM writes.
+This is **not** native Bitrix24/amoCRM certification, physical PSTN, Chrome or a
+public tool-count benchmark. Both arms receive identical trusted synthetic account
+labels; this does not establish account-label quality on arbitrary customer MCPs.
+
+Discovery uses the existing read-only selector over account metadata derived from
+the dispatcher's validated catalog. Metadata discovery is excluded from answer
+prefetch: loading schemas is not obtaining business facts. Selected operations
+retain exact offered-name authority, validation, call budgets and the write ledger.
+Nothing changes production exposure or the 64-tool/64KiB/five-connection limits.
+
+The frozen manifest declares all attempts before spending, alternates arm order,
+and retains source/tape hashes. A changed source aborts the bank. Pilot failures
+remain separate evidence; do not replace failed bank attempts. Results retain
+provider/browser events, actual synthetic vendor records, history and paced
+playback WAVs. Assertions require both a useful reply and the actual requested
+operations/records. Cancelled pre-send reads and admitted writes are different
+interruption cases. Scorer controls live in `test_tool_loading.py`.
+
+The client binds ASR and playback to input/response ownership; synthetic wire events
+have invocation IDs and a common monotonic clock. All pending reads at the selected
+pre-send boundary wait, not just the first one. Call teardown retains the external
+seam until read prefetch and received cost work settle. Unrequested writes and
+callback/handoff side actions fail independently of final record counts.
+
+Latency begins at the caller tape's last voiced sample. First audible output
+**includes fillers**; completed-reply latency includes speaking time and is
+conditional on successful calls. Missing/failed answers are reported separately,
+not priced as zero latency. Output beginning during caller speech is counted as
+overlap, not a negative response-latency improvement. Known metered costs are subtotals; cancelled discovery
+without usage, caller-tape synthesis and external vendor costs are not silently
+included. This is a narrow exploratory comparison, not evidence for unlimited
+tools or production adoption.
+
+The 2026-09-13 five-account bank retained 54 attempts: 8/27 flat and 4/27 progressive
+contract passes. Separate SpeechKit ASR of every passing playback confirmed its
+key answer. Progressive loaded the right namespace in its four discovery executions,
+but often never reached discovery; no progressive write reached the synthetic vendor.
+Neither "no duplicate writes" nor a successful function name certifies those missing
+outcomes. The initial one-shot interruption gate was insufficient; corrected follow-up
+traces distinguish cancelled old requests from a newly issued wrong-branch read.
+Retain original and follow-up evidence separately. Production remains flat.
+
 ## Control conformance
 
 `check_control_conformance` runs each declared scenario exactly `--repeats`
@@ -51,7 +108,8 @@ Capture scoring requires an authoritative `call_ended` frame with compensation
 telemetry, not just a successful callback notice. Both caller bridges retain terminal
 events and task failures. Unexpected opt-out or callback cancellation fails the case,
 including when observed after its first termination event. Missing terminal evidence
-is incomplete, never a pass; the bridge does not extend cleanup or retry to obtain one.
+is incomplete, never a pass; these bridges do not retry to obtain one. The Live adapter
+below separately allows up to 15 seconds to obtain its caller-side final usage.
 
 `check_data_capture` prints each attempt's first observed termination, subsequent task
 failures/completions, pending caller-audio counts and raw sequence-tagged transcripts.
@@ -62,6 +120,59 @@ or a provider's internal reason for hanging up. Unmeasured caller cost is `unkno
 including mixed known/unknown totals; explicit metered zero remains zero. Gemini usage
 metadata is retained without invented rates. OpenAI estimates require consistent
 modality/cache breakdowns and are not full provider bills. Caller goals are unchanged.
+
+## GPT-Live caller experiment
+
+`check_data_capture --caller live` and `probe_realtime_caller --caller-model gpt-live-1
+--suite behavior` select the QA-only Live adapter. Realtime remains the default.
+Both free callers use the same continuous, paced PCM24 bridge. `--telephony` applies
+a stateful 24→8→24 kHz G.711 μ-law round trip to caller audio; `--snr` adds seeded
+frame-relative noise before encoding. This is controlled degradation over web-call,
+not PSTN or a calibrated physical noise environment. Assistant output is paced to
+the caller independently, including silence, and `stop_playback` clears unheard audio.
+Each queue is bounded to 30 seconds; overflow fails the run instead of dropping audio.
+
+Live starts at `session.started`, retains original transcript fragments and timeline
+intervals, and has no utterance-done event. It therefore does not support the buffered
+beat director or a native `hang_up` function. It waits for alloya to end the call;
+matched comparisons must withhold caller hangup tools from **both** models. Unexpected
+delegation fails the voice-only instrument rather than starting another paid model.
+Do not replace controlled pause/barge tapes with a prompt claiming a pause occurred.
+
+Final Live cost requires `session.closed`: cumulative `usage.seconds` at $0.05/min,
+billed per second, checked against official documentation on 2026-09-12. Interim
+snapshots are not summed; missing final usage is unknown. Realtime retains token
+accounting. Both exclude the alloya assistant's provider costs. `BridgeRun` retains
+wire events, original transcripts, paced audio-frame observations and synthetic PCM;
+`save_bridge_run` writes the existing result fields plus metadata and two WAV files
+to a new output directory. Received transcript fragments do not certify pronunciation,
+complete semantic turns or physical playback; inspect the audio and caller fidelity.
+
+```sh
+make manual M=probe_realtime_caller ARGS="--caller-model gpt-live-1 --smoke"
+make manual M=check_data_capture ARGS="--caller live --only phone-correction --repeat 3 --verbose"
+make manual M=probe_realtime_caller ARGS="--caller-model gpt-live-1 --suite behavior --only convo_correction --repeat 3 --trace"
+```
+
+Only synthetic localhost assistants may participate: alloya's output goes to OpenAI
+as well as the caller audio. No production handlers, models or EOU settings change.
+The Live smoke checks session startup and finalization only, not speech quality.
+Bridge failures consume their planned attempt; no automatic replacement retries.
+
+The 2026-09-12 exploratory bank retained all 60 attempts (ten existing scenario
+adaptations × three repeats × two callers), source snapshot, events and paced WAVs
+under ignored evidence `live-caller-final.pS7LVB`. Live remains opt-in: it produced
+targeted overlap in two of three colouring-to-manicure calls, but often advanced
+multi-step scenarios before substantive answers. Neither actor is a reliable scorer.
+Global overlap can come from a greeting; silence-timeout and unintended actions must
+fail even when a semantic judge accepts the eventual answer. Review target-phrase
+timing, execution notices and terminal frames separately.
+
+The Realtime free caller still lacks playback truncation on server cancellation:
+already queued audio can continue after a cancelled response. Its received transcript
+therefore cannot certify forwarded speech or precise barge timing. The bank is not a
+model-isolated ranking. Keep controlled tapes for release gates; repair this existing
+playback boundary before using Realtime free mode as a timing baseline.
 
 ## Team evidence
 
@@ -141,6 +252,26 @@ The old `--threshold` and `--skip-judge` options are removed: a first-run judge 
 pooled pass threshold could hide later failures. Keyword checks remain narrow contracts,
 not a universal quality score; three passes are only a smoke test.
 
+`check_caller_pragmatics` uses the same attempt reporter, scenario-entry scorer,
+`--runs`, `--holdout` and required `--output` contract. For example:
+
+```bash
+make manual M=check_caller_pragmatics ARGS="--only criticism_changes_next_reply declined_alternative_stays_declined repeat_only_missing_detail criticism_without_task --runs 3 --output output/pragmatics.json"
+```
+
+The conversation-quality cases score each caller turn: specific criticism must
+change the next reply, rejected alternatives stay rejected, and requested repetition
+preserves the needed facts. Benign style requests do not bypass prompt confidentiality
+or authorize a side action. Word/question limits are scenario-specific diagnostics,
+not production output filters. Wire text and nonempty audio do not prove the same
+words were spoken: inspect retained playback separately. Use the existing
+`check_turn_taking` tapes for pauses and unfinished speech, not these text-turn windows.
+Its 0.6 s `think_pause` and 1.3 s `think_pause_audible` cases use the same audible
+interruption scorer; `think_pause_text` checks premature transcript publication.
+The obsolete `think_pause_long` duplicate and acoustic-stop-as-commit metric are
+removed. Acoustic `user_off` does not prove semantic endpointing; inspect the
+separate server commit/resume counters. A silent call cannot pass a pause check.
+
 Classifier comparisons must keep both the routing policy and transcript-safety
 instructions, the output schema and the production roster representation. An
 `Agent.override(instructions=...)` also replaces run-specific instructions: comparing
@@ -179,7 +310,7 @@ which only resolves inside compose. One-liner: `export DATABASE_URL="$(grep -h '
 | `check_team_robustness` | Handoff under stress — peer teams, transfer depth cap, noisy/adversarial callers. | real model, dev stack up |
 | `check_hard_calls` | Awkward real-world calls: digit/surname read-back, corrections, refusals. | real model, dev stack up |
 | `check_conversational_warmth` | Does the assistant answer a joke, small talk, venting or a compliment like a warm receptionist — one human beat, then back to work — instead of «не могу»/«я ИИ»? | real model, dev stack up |
-| `check_caller_pragmatics` | Alice-grade caller moves over a real `/web-call`: multi-intent breath, digression-and-return, ellipsis, implied intents, relative dates, «повторите», urgency, abuse, absent-service honesty, «передайте Ирине». | real model, dev stack up |
+| `check_caller_pragmatics` | Caller pragmatics over a real `/web-call`: specific criticism, declined alternatives, selective/full repetition, benign style requests versus injection, multi-intent speech, digression, urgency and action safety. Retained repeated attempts, required `--output`. | real model, dev stack up |
 | `check_fraud_detection` | Sole coverage of `classify_fraud`, including the false-positive side. | real model |
 | `check_yclients` | Sole e2e of any Integration Hub provider against a real vendor sandbox. | vendor creds |
 | `check_email` | Does Postbox accept a test email? Inbox placement and SPF/DKIM/DMARC require inspecting the received message. | Postbox static key pair; explicit `--to` |
@@ -191,9 +322,9 @@ which only resolves inside compose. One-liner: `export DATABASE_URL="$(grep -h '
 | `probe_greeting_fidelity` | Verbatim consent/greeting delivery as a RATE at n≥10. | real model, cents |
 | `probe_recorder_concurrency` | How many simultaneous recorded calls one worker carries before the tape drifts off wallclock. | CPU only, in-container |
 | `bench_call_load` | Does call #N sound like call #1 (`--mode concurrency --fleet 1 4 8`), and does a long call drift (`--mode endurance --minutes 12`)? SpeechKit caller clips, no OpenAI. | real model — рубли, dev stack up |
-| `check_data_capture` | Can dictated data reach a SYSTEM intact? An AI caller (`--caller openai\|gemini`, e.g. gemini-3.1-flash-live-preview for pronunciation variety) dictates phone numbers (plain/corrected/two-numbers), dates, order IDs, addresses, emails to the real /web-call; scores the SCHEDULED CALLBACK notice + spoken read-back. `limitation` rows document channel limits (letter-by-letter surnames, spoken emails) without gating. | real model + OpenAI/Google caller + **ffmpeg** — localhost only, dev stack up |
+| `check_data_capture` | Can dictated data reach a SYSTEM intact? An AI caller (`--caller openai\|live\|gemini`) dictates phone numbers (plain/corrected/two-numbers), dates, order IDs, addresses, emails to the real /web-call; scores the SCHEDULED CALLBACK notice + spoken read-back. `limitation` rows document channel limits (letter-by-letter surnames, spoken emails) without gating. | real model + OpenAI/Google caller — localhost only, dev stack up; Gemini degradation needs ffmpeg |
 | `gen_rejection_asset` | Regenerates the committed inbound-rejection clip (assets/rejection_line_8k.pcm) after changing REJECTION_LINE or the platform voice. Commit the .pcm it writes. | real SpeechKit — kopecks |
-| `probe_callback_extract` | Does the callback extractor pull the DICTATED number (words→digits) and map «сейчас/в ближайшее время» to now+5min, on the real agent model? Includes the verbatim prod call-1 transcript and distractor-digits cases. | real model — kopecks |
+| `probe_callback_extract` | Does the real extractor distinguish callback authorization from visits/deliveries, preserve genuine mixed requests, extract dictated numbers and resolve callback time? Scores authorization first, as the executor does; a rejected request's unused fields are not a booking. Includes the retained production transcript, distractor digits and explicit callback-offer controls. | real model — kopecks |
 | `check_dashboard_numbers` | Recomputes the analytics summary, per-assistant rows and the daily series from raw SQL and compares them with the API. Run after touching analytics, billing cost columns or the call status machine. | dev stack up, seed user |
 | `probe_concurrency` | Dials N simultaneous inbound calls through our own SIP edge (loopback trunk, deleted afterwards) and counts rooms, established sessions and answered turns. Works on the e2e stack; on prod the inbound trunk admits only the carrier's address, so use `deploy/probe-concurrency.sh <ctx> <ns>` only after widening it in a maintenance window, or measure with real calls. | LiveKit API + DB of the target stack |
 | `check_demo_truthfulness` | Does the demo assistant answer the questions prospects actually ask (SMS? интеграции? перевод при занятом менеджере? свой номер? скорость?) truthfully — required facts present, known fabrications absent? 8-probe bank against the live demo config + KB; retries narrated turns; ≥7/8 floor (one Yandex flake allowed). `--full-handler` sends the same bank through real browser audio, VAD, shared KB compensation and SpeechKit, and reports caller-heard reply latency; use that arm after KB/control-plane changes. | real Yandex — kopecks |
@@ -202,7 +333,7 @@ which only resolves inside compose. One-liner: `export DATABASE_URL="$(grep -h '
 | `probe_knowledge_contract` | Does `FakeKnowledgeBackend` still behave like the real Yandex vector store? Runs the CI contract against the real service. | real Yandex — kopecks |
 | `probe_speechkit_matrix` | Races every SpeechKit approach head to head on the real service (`--lane tts\|stt`): does synthesis actually stream, and does the 4× cheaper `deferred-general` recognition tier cost us accuracy? | real SpeechKit — a few ₽ |
 | `probe_action_ux` | How a side action reads to the caller (filler → confirmation shape). | real model, dev stack up |
-| `probe_realtime_caller` | gpt-realtime CALLER driving our `/web-call` — the in-the-loop turn-taking validator. | **blocked**: needs an OpenAI key + ZDR |
+| `probe_realtime_caller` | Realtime caller plus opt-in GPT-Live free caller driving `/web-call`; controlled beat tests remain Realtime-only. | OpenAI key, synthetic localhost workspace only; paid manual QA |
 | `probe_mcp_team` | MCP tools reaching a team assistant end to end. | **blocked**: same |
 | `bench_frame_processing` | The 20 ms audio-frame CPU budget. | free |
 | `bench_voice_amplua` | `VOICE_AMPLUA_COMPATIBILITY` vs the live provider — catches voice-enum rot. | real SpeechKit |
@@ -211,6 +342,13 @@ which only resolves inside compose. One-liner: `export DATABASE_URL="$(grep -h '
 `provider_facts` is not a harness — it is the writer behind [`PROVIDER_FACTS.md`](PROVIDER_FACTS.md), where the
 `check_realtime_conformance gaps` probes record what Yandex actually did and when. Read that file before asserting
 provider behaviour anywhere.
+
+`make manual M=check_realtime_conformance ARGS="gaps manual-transcript-spans"` sends five successive audio turns,
+including a verbatim repeat and farewell, and prints commit IDs, transcript IDs, raw spans and reconciled deltas.
+This is a direct-provider probe, not handler/PSTN clearance. For the complete browser-provider journey, use
+`make manual M=check_caller_pragmatics ARGS="--only separate_transcript_spans --runs 3 --output output/transcript-spans.json"`.
+Its scorer checks both the caller's separate transcript rows and audible replies; correct answers cannot mask
+accumulated caller history. Earlier-word revision, echo and reconnect orderings remain deterministic dual-handler tests.
 
 ## Unit economics: scenario evidence, not an investor margin claim
 

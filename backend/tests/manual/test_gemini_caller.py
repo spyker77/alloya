@@ -115,6 +115,7 @@ async def bridge_audio(monkeypatch, messages, telephony, expected, after_first_a
     run = await asyncio.wait_for(
         caller._bridge({"Authorization": "Bearer test"}, "test", "test", "test", telephony, 12), 2
     )
+    assert run.caller_model == "test"
 
     assert run.error is None
     assert "caller: Завтра после обеда" in run.conv.dialogue
@@ -537,6 +538,7 @@ async def observed_openai_bridge(monkeypatch, assistant_messages, caller_message
             False,
             None,
             [],
+            shared.CallerModel.REALTIME,
         ),
         2,
     )

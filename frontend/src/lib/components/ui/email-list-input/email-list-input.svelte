@@ -87,17 +87,19 @@
 	{#if emails.length > 0}
 		<div class="space-y-2">
 			{#each emails as email, i (email)}
-				<div class="bg-muted flex items-center justify-between rounded-lg px-3 py-2 text-sm">
-					<span>{email}</span>
-					<button
+				<div class="bg-muted flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm">
+					<span class="min-w-0 flex-1 wrap-anywhere">{email}</span>
+					<Button
 						type="button"
-						class="text-muted-foreground hover:text-destructive transition-colors"
+						variant="ghost"
+						size="icon"
+						class="text-muted-foreground hover:text-destructive h-8 w-8 shrink-0 pointer-coarse:h-11 pointer-coarse:w-11"
 						onclick={() => removeEmail(i)}
 						{disabled}
-						aria-label={m.common_remove()}
+						aria-label={`${m.common_remove()}: ${email}`}
 					>
 						<X class="h-4 w-4" />
-					</button>
+					</Button>
 				</div>
 			{/each}
 		</div>

@@ -43,6 +43,7 @@
 	import { SearchSelect } from '$lib/components/ui/search-select';
 	import { SegmentedControl } from '$lib/components/ui/segmented-control';
 	import { MarkdownEditor } from '$lib/components/ui/markdown-editor';
+	import { MarkdownContent } from '$lib/components/ui/markdown-content';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { SectionHeader } from '$lib/components/ui/section-header';
 	import { Select } from '$lib/components/ui/select';
@@ -68,7 +69,6 @@
 		Trash2
 	} from '@lucide/svelte';
 	import * as m from '$lib/i18n/messages-dashboard';
-	import * as shared from '$lib/i18n/messages-shared';
 	import { browser } from '$app/environment';
 	import {
 		AUDIO_WAV_B64,
@@ -99,6 +99,8 @@
 	let inputValue = $state('Стоматология «Улыбка»');
 	let invalidValue = $state('не телефон');
 	let textareaValue = $state('Многострочный текст для проверки автоподбора высоты.');
+	const HISTORICAL_INSTRUCTIONS =
+		'## На момент звонка\n\n- Уточните **имя** и цель обращения\n- Передайте вопрос нужному специалисту';
 	let confirmOpen = $state(false);
 	let selectValue = $state('a');
 	let searchSelectValue = $state('');
@@ -112,12 +114,13 @@
 	let sliderValue = $state(40);
 	let phoneValue = $state('+79991234567');
 	let emailValue = $state('hello@alloya.ru');
-	let emails = $state(['owner@alloya.ru']);
+	let emails = $state(['owner@alloya.ru', 'reports.with.a.long.department.name@example-company.test']);
 	let passwordValue = $state('секрет');
 	let dateValue = $state('');
 	let segment = $state('day');
 	let activeTab = $state('profile');
 	let disclosureOpen = $state(false);
+	let advancedDisclosureOpen = $state(false);
 	let searchValue = $state('');
 	let page = $state(2);
 	let demoSortColumn = $state<'number' | 'duration' | null>('duration');
@@ -647,27 +650,48 @@
 		<h2 class="text-xl font-semibold">Navigation and structure</h2>
 		<Card>
 			<CardContent class="space-y-5 p-6">
-				<PageHeader
-					backHref="/dashboard"
-					title="Заголовок страницы"
-					description="Подзаголовок с пояснением, чем эта страница занята."
-				/>
+				<PageHeader backHref="/dashboard" title="Заголовок страницы">
+					{#snippet actions()}
+						<Button variant="outline"><Copy />{m.assistants_clone()}</Button>
+						<Button>{m.assistants_test()}</Button>
+					{/snippet}
+				</PageHeader>
 				<TabNavigation tabs={TABS} {activeTab} onTabChange={(id) => (activeTab = id)} />
 				<div class="flex flex-wrap items-center gap-4">
 					<SegmentedControl segments={SEGMENTS} value={segment} onchange={(id) => (segment = id)} />
 					<DisclosureButton
 						label="Дополнительные настройки"
 						expanded={disclosureOpen}
+						controls="kitchen-sink-disclosure"
 						onclick={() => (disclosureOpen = !disclosureOpen)}
 					/>
-					<Button variant="outline" onclick={() => (confirmOpen = true)}>
-						{shared.common_unsavedchanges_title()}
+					<Button
+						variant="outline"
+						class="text-muted-foreground hover:text-destructive focus-visible:text-destructive focus-visible:ring-destructive"
+						onclick={() => (confirmOpen = true)}
+					>
+						{m.assistants_deleteassistant()}
 					</Button>
+				</div>
+				<div id="kitchen-sink-disclosure" hidden={!disclosureOpen}>
+					<MarkdownContent value={HISTORICAL_INSTRUCTIONS} />
+				</div>
+				<h3>
+					<DisclosureButton
+						label={m.assistants_form_advancedoptions()}
+						variant="card"
+						expanded={advancedDisclosureOpen}
+						controls="kitchen-sink-advanced"
+						onclick={() => (advancedDisclosureOpen = !advancedDisclosureOpen)}
+					/>
+				</h3>
+				<div id="kitchen-sink-advanced" hidden={!advancedDisclosureOpen}>
+					<p class="text-muted-foreground text-sm">{m.assistants_form_selfimprovedesc()}</p>
 				</div>
 				<ConfirmDialog
 					bind:open={confirmOpen}
-					title={shared.common_unsavedchanges_title()}
-					description={shared.common_unsavedchanges_description()}
+					title={m.assistants_deleteassistanttitle()}
+					description={m.assistants_confirmdelete()}
 					onConfirm={() => (confirmOpen = false)}
 				/>
 				<MarkdownEditor value={textareaValue} />

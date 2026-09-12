@@ -22,6 +22,9 @@ export function trackUnsaved(id: string, snapshot: () => unknown) {
 		return () => unsavedChanges.set(id, false);
 	});
 	return {
+		get dirty() {
+			return dirty;
+		},
 		capture() {
 			baseline = JSON.stringify(snapshot());
 		},

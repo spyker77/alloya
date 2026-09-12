@@ -10,13 +10,11 @@
 	import PageHeader from '$lib/components/ui/page-header/page-header.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Spinner } from '$lib/components/ui/spinner';
-	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
-	import { Avatar } from '$lib/components/ui/avatar';
 	import { Alert } from '$lib/components/ui/alert';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
 	import { TeamForm } from '$lib/components/team-form';
 	import { AssistantTestCard } from '$lib/components/assistant-test-card';
-	import { ArrowRight, Copy, FlaskConical } from '@lucide/svelte';
+	import { Copy, FlaskConical } from '@lucide/svelte';
 	import { getErrorMessage } from '$lib/utils';
 	import { createResource } from '$lib/utils/resource.svelte';
 	import { trackUnsaved } from '$lib/stores/unsaved-changes.svelte';
@@ -36,7 +34,6 @@
 	const unsavedTracker = trackUnsaved('team', () => ({ name, description, memberIds, entryAssistantId }));
 
 	const testAssistantId = $derived(data.team.entry_assistant_id ?? data.team.members[0]?.id ?? null);
-	const testAssistant = $derived(data.team.members.find((member) => member.id === testAssistantId));
 	const hasDraftSetupChanges = $derived(
 		entryAssistantId !== testAssistantId ||
 			memberIds.length !== data.team.members.length ||
@@ -119,18 +116,13 @@
 <DashboardPageMeta title={data.team.name} />
 
 <div class="space-y-6">
-	<PageHeader
-		backHref="/dashboard/teams"
-		title={data.team.name}
-		description={m.teams_editsubtitle()}
-		class="wrap-anywhere"
-	>
+	<PageHeader backHref="/dashboard/teams" title={data.team.name}>
 		{#snippet actions()}
 			<Button variant="outline" onclick={() => cloneAction.run()} disabled={busy}>
 				{#if cloneAction.isLoading}
-					<Spinner class="mr-2" />
+					<Spinner />
 				{:else}
-					<Copy class="mr-2 h-4 w-4" />
+					<Copy />
 				{/if}
 				{m.teams_clone()}
 			</Button>
@@ -138,7 +130,7 @@
 				<Button
 					onclick={() => (showTestPanel = !showTestPanel)}
 					disabled={testUnavailable}
-					aria-describedby={hasDraftSetupChanges ? 'team-test-draft' : 'team-test-config'}
+					aria-describedby={hasDraftSetupChanges ? 'team-test-draft' : undefined}
 				>
 					{#if showTestPanel}
 						{m.common_cancel()}
@@ -151,17 +143,8 @@
 		{/snippet}
 	</PageHeader>
 
-	{#if testAssistant || hasDraftSetupChanges}
-		<div class="space-y-2">
-			{#if testAssistant}
-				<p id="team-test-config" class="text-muted-foreground text-sm wrap-anywhere">
-					{m.teams_testsavedentry({ name: testAssistant.name })}
-				</p>
-			{/if}
-			{#if hasDraftSetupChanges}
-				<Alert id="team-test-draft" variant="info">{m.teams_testsavefirst()}</Alert>
-			{/if}
-		</div>
+	{#if hasDraftSetupChanges}
+		<Alert id="team-test-draft" variant="info">{m.teams_testsavefirst()}</Alert>
 	{/if}
 
 	{#if showTestPanel && testAssistantId && !testUnavailable}
@@ -184,27 +167,6 @@
 			disabled={busy}
 		/>
 
-		{#if data.team.members.length > 0}
-			<Card>
-				<CardHeader>
-					<CardTitle>{m.teams_profiles_title()}</CardTitle>
-					<CardDescription>{m.teams_profiles_description()}</CardDescription>
-				</CardHeader>
-				<CardContent class="grid gap-2 @xl:grid-cols-2">
-					{#each data.team.members as member (member.id)}
-						<a
-							href="/dashboard/assistants/{member.id}"
-							class="hover:bg-muted/50 flex min-w-0 items-center gap-3 rounded-lg border p-3 transition-colors"
-						>
-							<Avatar name={member.name} seed={member.id} size="sm" />
-							<span class="min-w-0 flex-1 truncate text-sm font-medium">{member.name}</span>
-							<ArrowRight class="text-muted-foreground h-4 w-4 shrink-0" />
-						</a>
-					{/each}
-				</CardContent>
-			</Card>
-		{/if}
-
 		<div class="flex flex-wrap items-center justify-between gap-3">
 			<div class="flex gap-4">
 				<Button type="submit" disabled={busy}>
@@ -215,7 +177,12 @@
 				</Button>
 				<Button variant="outline" href="/dashboard/teams" disabled={busy}>{m.common_cancel()}</Button>
 			</div>
-			<Button variant="destructive" onclick={() => (confirmDeleteOpen = true)} disabled={busy}>
+			<Button
+				variant="outline"
+				class="text-muted-foreground hover:text-destructive focus-visible:text-destructive focus-visible:ring-destructive"
+				onclick={() => (confirmDeleteOpen = true)}
+				disabled={busy}
+			>
 				{#if deleteAction.isLoading}
 					<Spinner class="mr-2" />
 				{/if}

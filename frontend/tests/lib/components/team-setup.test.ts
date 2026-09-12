@@ -92,7 +92,9 @@ function show<Props extends object>(component: Component<Props>, props: NoInfer<
 }
 
 function button(target: HTMLElement, label: string) {
-	const found = [...target.querySelectorAll('button')].find((item) => item.textContent?.trim() === label);
+	const found = [...target.querySelectorAll('button')].find(
+		(item) => item.textContent?.trim() === label || item.getAttribute('aria-label') === label
+	);
 	expect(found, label).toBeDefined();
 	return found!;
 }
@@ -106,10 +108,16 @@ function selectMember(target: HTMLElement, name: string) {
 	flushSync();
 }
 
-function selectEntry(target: HTMLElement, id: string) {
-	const radio = target.querySelector<HTMLInputElement>(`input[type="radio"][value="${id}"]`);
-	expect(radio).not.toBeNull();
-	radio!.click();
+async function selectEntry(target: HTMLElement, id: string) {
+	target
+		.querySelector<HTMLButtonElement>('#team-entry')!
+		.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+	flushSync();
+	await vi.waitFor(() => expect(document.querySelector('[role="option"]')).not.toBeNull());
+	const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+		(item) => item.textContent?.trim() === assistants.find((assistant) => assistant.id === id)!.name
+	)!;
+	option.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, cancelable: true }));
 	flushSync();
 }
 
@@ -184,7 +192,7 @@ describe('setup shared controls', () => {
 });
 
 describe('selected members knowledge guidance', () => {
-	it('links only selected members without files and follows membership edits', () => {
+	it('keeps one profile link per assistant and shows file guidance only on selected members', () => {
 		const target = show(TeamForm, {
 			name: '',
 			description: '',
@@ -192,17 +200,24 @@ describe('selected members knowledge guidance', () => {
 			entryAssistantId: 'entry',
 			assistants
 		});
-		const warning = target.querySelector('[role="alert"]')!;
-		expect(warning.textContent).toContain(m.teams_form_noknowledge());
-		expect(warning.textContent).toContain(m.teams_form_noknowledgehint());
-		expect([...warning.querySelectorAll('a')].map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
-			['Анна', '/dashboard/assistants/entry']
-		]);
+		expect(target.querySelector('button[aria-pressed="true"]')?.textContent).toContain(m.teams_form_noknowledge());
+		expect(target.textContent).toContain(m.teams_form_noknowledgehint());
+		expect(
+			[...target.querySelectorAll('a')].map((link) => [link.getAttribute('aria-label'), link.getAttribute('href')])
+		).toEqual(
+			assistants.map((assistant) => [
+				m.teams_form_profile({ name: assistant.name }),
+				`/dashboard/assistants/${assistant.id}`
+			])
+		);
 		expect(target.querySelector('button a')).toBeNull();
 		selectMember(target, 'Анна');
-		expect(target.querySelector('[role="alert"]')).toBeNull();
+		expect(target.textContent).not.toContain(m.teams_form_noknowledge());
 		selectMember(target, 'Вера');
-		expect(target.querySelector('[role="alert"] a')?.getAttribute('href')).toBe('/dashboard/assistants/other');
+		expect(
+			[...target.querySelectorAll('button[aria-pressed="true"]')].find((item) => item.textContent?.includes('Вера'))
+				?.textContent
+		).toContain(m.teams_form_noknowledge());
 	});
 
 	it.each([{ available: [] }, { available: assistants }])(
@@ -215,7 +230,7 @@ describe('selected members knowledge guidance', () => {
 				entryAssistantId: null,
 				assistants: available
 			});
-			expect(target.querySelector('[role="alert"]')).toBeNull();
+			expect(target.textContent).not.toContain(m.teams_form_noknowledge());
 		}
 	);
 
@@ -229,7 +244,7 @@ describe('selected members knowledge guidance', () => {
 				entryAssistantId: 'entry',
 				assistants: [assistant('entry', 'Анна', [{ ...documentFixture, status }])]
 			});
-			expect(target.querySelector('[role="alert"]')).toBeNull();
+			expect(target.textContent).not.toContain(m.teams_form_noknowledge());
 			expect(target.textContent).not.toMatch(/готов[а-яё]* к|не готов/iu);
 		}
 	);
@@ -240,7 +255,7 @@ describe('selected members knowledge guidance', () => {
 		expect(target.textContent).toContain(m.teams_templates_description());
 		fill(target, '#team-name', 'Приём обращений');
 		selectMember(target, 'Анна');
-		expect(target.querySelector('[role="alert"]')).not.toBeNull();
+		expect(target.textContent).toContain(m.teams_form_noknowledge());
 		expect(button(target, shared.common_create()).disabled).toBe(false);
 		button(target, shared.common_create()).click();
 		await vi.waitFor(() =>
@@ -258,11 +273,13 @@ describe('selected members knowledge guidance', () => {
 describe('saved team test boundary', () => {
 	it('names and tests the saved entry even when it is not the first member and has no files', () => {
 		const target = show(TeamEdit, { data: { team: { ...team, members: [...team.members].reverse() }, assistants } });
-		expect(target.textContent).toContain(m.teams_testsavedentry({ name: 'Анна' }));
-		expect(target.textContent).toContain(m.teams_profiles_title());
-		expect(target.textContent).toContain(m.teams_profiles_description());
+		expect(button(target, m.teams_clone()).textContent?.trim()).toBe(m.teams_clone());
+		expect(target.querySelector('#team-entry')?.textContent).toContain('Анна');
 		for (const member of team.members) {
-			expect(target.querySelector(`a[href="/dashboard/assistants/${member.id}"]`)?.textContent).toContain(member.name);
+			expect(target.querySelectorAll(`a[href="/dashboard/assistants/${member.id}"]`)).toHaveLength(1);
+			expect(
+				target.querySelector(`a[href="/dashboard/assistants/${member.id}"]`)?.getAttribute('aria-label')
+			).toContain(member.name);
 		}
 		expect(button(target, m.teams_test()).disabled).toBe(false);
 		button(target, m.teams_test()).click();
@@ -272,7 +289,7 @@ describe('saved team test boundary', () => {
 		expect(openSocket).toHaveBeenCalledWith(expect.stringContaining('assistant_id=entry'), null);
 	});
 
-	it.each(['entry', 'membership'])('gates a changed %s and unmounts an already open test', (change) => {
+	it.each(['entry', 'membership'])('gates a changed %s and unmounts an already open test', async (change) => {
 		const target = show(TeamEdit, { data: { team, assistants } });
 		button(target, m.teams_test()).click();
 		flushSync();
@@ -280,14 +297,13 @@ describe('saved team test boundary', () => {
 		flushSync();
 		const socket = vi.mocked(openSocket).mock.results[0].value;
 		vi.mocked(closeSocket).mockClear();
-		if (change === 'entry') selectEntry(target, 'specialist');
+		if (change === 'entry') await selectEntry(target, 'specialist');
 		else selectMember(target, 'Борис');
 		expect(button(target, m.teams_test()).disabled).toBe(true);
 		expect(target.querySelector('#team-test-draft')?.textContent).toBe(m.teams_testsavefirst());
-		expect(target.querySelector('#team-test-config')?.textContent).toContain('Анна');
 		expect(target.textContent).not.toContain(m.teams_testpanel_title());
 		expect(closeSocket).toHaveBeenCalledWith(socket, expect.any(String));
-		if (change === 'entry') selectEntry(target, 'entry');
+		if (change === 'entry') await selectEntry(target, 'entry');
 		else selectMember(target, 'Борис');
 		expect(button(target, m.teams_test()).disabled).toBe(false);
 		expect(target.querySelector('#team-test-draft')).toBeNull();
@@ -317,7 +333,7 @@ describe('saved team test boundary', () => {
 	it('normalizes the existing null-entry fallback without a false draft gate', () => {
 		const target = show(TeamEdit, { data: { team: { ...team, entry_assistant_id: null }, assistants } });
 		expect(button(target, m.teams_test()).disabled).toBe(false);
-		expect(target.querySelector('#team-test-config')?.textContent).toContain('Анна');
+		expect(target.querySelector('#team-entry')?.textContent).toContain('Анна');
 	});
 
 	it('keeps the draft blocked while saving and after a failed save', async () => {
@@ -328,7 +344,7 @@ describe('saved team test boundary', () => {
 			})
 		);
 		const target = show(TeamEdit, { data: { team, assistants } });
-		selectEntry(target, 'specialist');
+		await selectEntry(target, 'specialist');
 		button(target, shared.common_save()).click();
 		flushSync();
 		expect(button(target, shared.common_save()).disabled).toBe(true);
@@ -344,7 +360,7 @@ describe('saved team test boundary', () => {
 	it('enables the newly saved entry on reopening, never by submitting the old target', async () => {
 		vi.mocked(api.updateTeam).mockResolvedValue({ ...team, entry_assistant_id: 'specialist' });
 		const target = show(TeamEdit, { data: { team, assistants } });
-		selectEntry(target, 'specialist');
+		await selectEntry(target, 'specialist');
 		button(target, shared.common_save()).click();
 		await vi.waitFor(() => expect(goto).toHaveBeenCalledWith('/dashboard/teams'));
 		expect(api.updateTeam).toHaveBeenCalledWith(
@@ -352,7 +368,7 @@ describe('saved team test boundary', () => {
 		);
 		const reopened = show(TeamEdit, { data: { team: { ...team, entry_assistant_id: 'specialist' }, assistants } });
 		expect(button(reopened, m.teams_test()).disabled).toBe(false);
-		expect(reopened.querySelector('#team-test-config')?.textContent).toContain('Борис');
+		expect(reopened.querySelector('#team-entry')?.textContent).toContain('Борис');
 		button(reopened, m.teams_test()).click();
 		flushSync();
 		button(reopened, m.playground_webcall()).click();

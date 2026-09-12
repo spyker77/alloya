@@ -105,7 +105,7 @@
 <DashboardPageMeta title={m.teams_new_title()} />
 
 <div class="space-y-6">
-	<PageHeader backHref="/dashboard/teams" title={m.teams_new_title()} description={m.teams_createsubtitle()} />
+	<PageHeader backHref="/dashboard/teams" title={m.teams_new_title()} />
 
 	<Card>
 		<CardHeader>

@@ -7,22 +7,34 @@
 		expanded: boolean;
 		onclick: () => void;
 		disabled?: boolean;
+		controls?: string;
+		variant?: 'default' | 'card';
 		class?: string;
 	}
 
-	let { label, expanded, onclick, disabled = false, class: className }: Props = $props();
+	let { label, expanded, onclick, disabled = false, controls, variant = 'default', class: className }: Props = $props();
 </script>
 
 <button
 	type="button"
 	{disabled}
 	class={cn(
-		'text-muted-foreground hover:text-foreground flex w-full items-center justify-between text-xs font-semibold tracking-wide uppercase transition-colors disabled:opacity-50',
+		'focus-visible:ring-ring duration-fast flex min-h-9 w-full items-center justify-between gap-3 text-left font-semibold transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50 motion-reduce:transition-none pointer-coarse:min-h-11',
+		variant === 'card'
+			? 'bg-card text-card-foreground shadow-soft-sm hover:bg-muted/50 rounded-xl p-6 text-2xl leading-none tracking-tight'
+			: 'text-muted-foreground hover:text-foreground rounded-sm text-xs tracking-wide uppercase',
+		variant === 'card' && expanded && 'bg-primary/5 ring-primary/20 ring-2',
 		className
 	)}
 	{onclick}
 	aria-expanded={expanded}
+	aria-controls={controls}
 >
 	<span>{label}</span>
-	<ChevronDown class="h-4 w-4 transition-transform {expanded ? 'rotate-180' : ''}" strokeWidth={1.75} />
+	<ChevronDown
+		class="duration-fast shrink-0 transition-transform motion-reduce:transition-none {variant === 'card'
+			? 'h-5 w-5'
+			: 'h-4 w-4'} {expanded ? 'rotate-180' : ''}"
+		strokeWidth={1.75}
+	/>
 </button>

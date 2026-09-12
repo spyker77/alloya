@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 
 import pytest
-from tests.e2e.fake_yandex import ANSWER, ORDER_TURNS
+from tests.e2e.fake_yandex import ANSWER, FOLLOWUP_ANSWER_CHUNKS, ORDER_TURNS
 from tests.e2e.speaking_participant import (
     CARRIER_ECHO_DELAY_MS,
     CARRIER_ECHO_GAIN,
@@ -144,15 +144,15 @@ async def test_a_caller_who_talks_over_the_check_in_on_the_carrier_is_still_answ
         await asyncio.sleep(CLIP_SECONDS)
         played = longest_run_from(say.line.heard, started)
         logger.info(f"talk-over tape: check-in played {played:.1f}s of {CLIP_SECONDS:.0f}s, {say.line.describe()}")
-        messages = []
-        for _ in range(ANSWER_TIMEOUT_S):
-            messages = await workspace_messages(seeded_workspace)
-            if any(ORDER_TURNS[1] in message for message in messages):
-                break
-            await asyncio.sleep(1)
+        followup = "".join(FOLLOWUP_ANSWER_CHUNKS[0])
+        seen = await answered(assistant_transcripts, seeded_workspace, followup)
+        messages = await workspace_messages(seeded_workspace)
 
     assert TALK_OVER_AT_S + CALLER_PHRASE_S <= played <= TALK_OVER_AT_S + CALLER_PHRASE_S + CONFIRM_LAG_S
     assert any(ORDER_TURNS[1] in message for message in messages)
+    assert any(followup in transcript for transcript in seen)
+    caller_index = next(i for i, message in enumerate(messages) if ORDER_TURNS[1] in message)
+    assert any(followup in message for message in messages[caller_index + 1 :])
 
     call = await finalized_call(seeded_workspace, lambda c: c.call_sid == dispatch_room)
     assert sum(call.cost_details["caller_turns"].values()) == 2

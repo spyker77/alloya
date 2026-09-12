@@ -225,7 +225,7 @@
 <DashboardPageMeta title={m.knowledge_title()} />
 
 <div class="space-y-6">
-	<PageHeader title={m.knowledge_title()} description={m.knowledge_description()} />
+	<PageHeader title={m.knowledge_title()} />
 
 	{#if docsList.error}
 		<LoadError message={docsList.error} onRetry={() => loadDocuments()} />

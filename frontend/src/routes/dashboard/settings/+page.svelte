@@ -138,7 +138,7 @@
 <DashboardPageMeta title={m.settings_title()} />
 
 <div class="space-y-6">
-	<PageHeader title={m.settings_title()} description={m.settings_subtitle()}>
+	<PageHeader title={m.settings_title()}>
 		{#snippet actions()}
 			<Button variant="outline" onclick={handleLogout}>
 				<LogOut class="mr-2 h-4 w-4" />

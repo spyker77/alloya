@@ -134,7 +134,7 @@
 <DashboardPageMeta title={m.integrations_title()} />
 
 <div class="space-y-6">
-	<PageHeader title={m.integrations_title()} description={m.integrations_subtitle()}>
+	<PageHeader title={m.integrations_title()}>
 		{#snippet actions()}
 			<Button onclick={() => (showAddServer = true)}>
 				<Plus class="mr-2 h-4 w-4" />

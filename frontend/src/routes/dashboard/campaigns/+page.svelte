@@ -130,7 +130,7 @@
 <DashboardPageMeta title={m.campaigns_title()} />
 
 <div class="space-y-6">
-	<PageHeader title={m.campaigns_title()} description={m.campaigns_subtitle()}>
+	<PageHeader title={m.campaigns_title()}>
 		{#snippet actions()}
 			<Button href="/dashboard/campaigns/new">
 				<Plus class="mr-2 h-4 w-4" />

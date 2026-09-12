@@ -207,7 +207,7 @@
 <DashboardPageMeta title={m.assistants_title()} />
 
 <div class="space-y-6">
-	<PageHeader title={m.assistants_title()} description={m.assistants_subtitle()}>
+	<PageHeader title={m.assistants_title()}>
 		{#snippet actions()}
 			<Button href="/dashboard/assistants/new">
 				<Plus class="mr-2 h-4 w-4" />

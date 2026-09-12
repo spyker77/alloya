@@ -10,6 +10,8 @@ import orjson
 import pytest
 from sqlalchemy import select
 from tests.handlers._factories import DrivenClock, make_call_handler, make_web_handler
+from tests.handlers._parity import ParityLeg
+from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle_event
 from webrtc_noise_gain import AudioProcessor
 
 from src.ai.agents.control_agent import SideActionEnum
@@ -49,7 +51,6 @@ from src.handlers.call_helpers.realtime_provider import (
 )
 from src.handlers.call_helpers.response_output import FRAGMENT_CONTINUATION_INSTRUCTIONS
 from src.handlers.call_helpers.telephony.events import TelephonyMediaReceived
-from src.handlers.call_helpers.turn_engine import TruncateResponse
 from src.models.do_not_call import DoNotCallNumber
 from src.services.do_not_call import OPT_OUT_REASON_CALLER_REQUEST, record_opt_out
 
@@ -341,11 +342,14 @@ async def test_a_turn_that_answered_is_never_reasked(monkeypatch):
 async def test_playing_an_injected_clip_puts_the_caller_engine_into_self_speaking(monkeypatch):
     handler = manual_handler(monkeypatch, complete=True)
     seen = []
-    monkeypatch.setattr(
-        type(handler), "_cp_send_audio_chunk", AsyncMock(side_effect=lambda *a: seen.append(handler.caller_turn.state))
-    )
 
-    await handler._cp_play_pcm(_pcm8k(40), 8000, "вы на связи?")
+    def send_chunk(pcm, rate):
+        seen.append(handler.caller_turn.state)
+        return True
+
+    monkeypatch.setattr(type(handler), "_cp_send_audio_chunk", AsyncMock(side_effect=send_chunk))
+
+    await handler._cp_play_pcm(_pcm8k(40), 8000, "вы на связи?", None)
 
     assert seen and all(state is CallerTurnState.SELF_SPEAKING for state in seen)
     assert handler.caller_turn.state is CallerTurnState.LISTENING
@@ -364,12 +368,13 @@ async def test_our_own_nudge_echo_never_earns_a_reply_on_the_carrier(monkeypatch
 async def test_the_carrier_leg_plays_its_clip_through_its_own_echo(monkeypatch):
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
     chunks: list[bytes] = []
-    monkeypatch.setattr(
-        type(handler),
-        "_cp_send_audio_chunk",
-        AsyncMock(side_effect=lambda pcm, rate: chunks.append(pcm)),
-    )
-    clip = asyncio.create_task(handler._cp_play_pcm(_pcm8k(1000), 8000, "Секунду, уточняю."))
+
+    def send_chunk(pcm, rate):
+        chunks.append(pcm)
+        return True
+
+    monkeypatch.setattr(type(handler), "_cp_send_audio_chunk", AsyncMock(side_effect=send_chunk))
+    clip = asyncio.create_task(handler._cp_play_pcm(_pcm8k(1000), 8000, "Секунду, уточняю.", None))
     await asyncio.sleep(0)
     await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
     payload = base64.b64encode(lin2ulaw(_pcm8k(20))).decode()
@@ -388,8 +393,13 @@ async def test_the_carrier_leg_plays_its_clip_through_its_own_echo(monkeypatch):
 
 async def _speak_over_our_clip(handler, clip_ms: int = 60_000):
     chunks: list[bytes] = []
-    handler._cp_send_audio_chunk = AsyncMock(side_effect=lambda pcm, rate: chunks.append(pcm))
-    clip = asyncio.create_task(handler._cp_play_pcm(_pcm8k(clip_ms), 8000, IDLE_REENGAGE_LINE))
+
+    def send_chunk(pcm, rate):
+        chunks.append(pcm)
+        return True
+
+    handler._cp_send_audio_chunk = AsyncMock(side_effect=send_chunk)
+    clip = asyncio.create_task(handler._cp_play_pcm(_pcm8k(clip_ms), 8000, IDLE_REENGAGE_LINE, None))
     await asyncio.sleep(0)
     await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
     payload = base64.b64encode(lin2ulaw(_pcm8k(20))).decode()
@@ -479,8 +489,8 @@ PAUSE_ORDERS = pytest.mark.parametrize(
 
 async def test_the_web_leg_tells_the_browser_about_a_caller_who_barges_over_the_check_in(monkeypatch):
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_web_handler(clock=DrivenClock()))
-    monkeypatch.setattr(type(handler), "_cp_send_audio_chunk", AsyncMock())
-    clip = asyncio.create_task(handler._cp_play_pcm(_web_speech_pcm24(3000), 24000, IDLE_REENGAGE_LINE))
+    monkeypatch.setattr(type(handler), "_cp_send_audio_chunk", AsyncMock(return_value=True))
+    clip = asyncio.create_task(handler._cp_play_pcm(_web_speech_pcm24(3000), 24000, IDLE_REENGAGE_LINE, None))
     await asyncio.sleep(0)
     await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
 
@@ -872,24 +882,40 @@ async def _feed_a_turn(handler) -> None:
 @pytest.mark.parametrize("transcript_first", [False, True], ids=["response-first", "transcript-first"])
 async def test_on_the_web_leg_a_turn_that_carried_no_words_is_never_answered(monkeypatch, transcript_first):
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_web_handler(clock=DrivenClock()))
+    leg = ParityLeg("web", handler)
     handler.state.waiting_for_initial_greeting = False
     handler._cp_reply_text = "Стоимость — 9 900 рублей в месяц."
     await handler._cp_own_playout(True)
     await _feed_a_turn(handler)
 
-    if transcript_first:
-        await handler._cp_ingest_caller_transcript("")
-        handler.turn.mark_provider_event("response.created")
-        handler._cp_note_response_started("resp_wordless")
-    else:
-        handler.turn.mark_provider_event("response.created")
-        handler._cp_note_response_started("resp_wordless")
-        await handler._cp_ingest_caller_transcript("")
+    if not transcript_first:
+        await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_wordless"}})
+    await leg.caller_says("")
+    if not transcript_first:
+        await _lifecycle_event(leg, _lifecycle_audio("resp_wordless"))
+        await _lifecycle_event(leg, _lifecycle_done("resp_wordless", "Ответ на пустую реплику."))
+    await handler._cp_await_tail()
 
-    assert handler.turn.gate_audio("item_spurious", "AAAA") == [TruncateResponse("item_spurious", 0)]
+    assert leg.audio_bytes() == b""
+    assert (await leg.assistant_lines()) == []
     assert handler._cp_answered_turn == handler._cp_caller_turns
     assert handler._cp_compensations[CompensationEnum.WORDLESS_TURN_RETRACTED.value] == 1
     assert _caller_rows(handler) == []
+
+    await _feed_a_turn(handler)
+    await leg.caller_says("Как к вам пройти?")
+    await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_real_words"}})
+    await _lifecycle_event(leg, _lifecycle_audio("resp_real_words"))
+    await _lifecycle_event(leg, _lifecycle_done("resp_real_words", "Мы на улице Ленина, дом семь."))
+    await handler._cp_await_tail()
+
+    assert leg.audio_bytes()
+    assert (await leg.assistant_lines()) == ["Мы на улице Ленина, дом семь."]
+    assert _caller_rows(handler) == ["Как к вам пройти?"]
+    assert not any(
+        payload.get("type") == "conversation.item.truncate" and payload.get("item_id") == "item_resp_real_words"
+        for payload in _payloads(handler)
+    )
 
 
 async def test_a_turn_that_carried_real_words_is_still_answered(monkeypatch):

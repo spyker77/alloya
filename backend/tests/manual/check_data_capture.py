@@ -10,11 +10,13 @@ from zoneinfo import ZoneInfo
 from src.config import CONFIG
 from src.handlers.call_helpers.compensation import CompensationEnum
 
+from ._caller_stream import CallerModel
 from ._conversation_spec import API_BASE_URL, SALON_PROMPT, Expect, Scenario, _salon_config, _setup_assistant
 from ._gemini_caller import GEMINI_CALLER_MODEL, gemini_bridge_run
 from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
 from .probe_realtime_caller import (
     FREE_PREAMBLE,
+    FREE_PREAMBLE_NO_HANGUP,
     HANG_UP_TOOL,
     BridgeRun,
     _bridge_run,
@@ -408,10 +410,22 @@ async def run_bridge_for(
     telephony: bool,
     snr_db: float | None,
 ) -> BridgeRun:
-    instructions = f"{FREE_PREAMBLE}\n\nТвоя цель в этом звонке: {case.goal}"
+    preamble = FREE_PREAMBLE_NO_HANGUP if caller == "live" else FREE_PREAMBLE
+    instructions = f"{preamble}\n\nТвоя цель в этом звонке: {case.goal}"
     if caller == "gemini":
         return await gemini_bridge_run(auth, assistant_id, instructions, caller_model, telephony, snr_db)
-    return await _bridge_run(auth, assistant_id, instructions, eagerness, "free", [], telephony, snr_db, [HANG_UP_TOOL])
+    return await _bridge_run(
+        auth,
+        assistant_id,
+        instructions,
+        eagerness,
+        "free",
+        [],
+        telephony,
+        snr_db,
+        [] if caller == "live" else [HANG_UP_TOOL],
+        CallerModel.LIVE if caller == "live" else CallerModel.REALTIME,
+    )
 
 
 async def main_async(
@@ -424,7 +438,7 @@ async def main_async(
     telephony: bool,
     snr_db: float | None,
 ) -> int:
-    if caller == "openai":
+    if caller in {"openai", "live"}:
         _preflight()
     elif not CONFIG.GOOGLE_API_KEY:
         sys.exit("GOOGLE_API_KEY is empty — the gemini caller needs it.")
@@ -461,6 +475,8 @@ async def main_async(
                 "events": run.events,
                 "transcripts": run.transcript_events,
                 "caller_usage": run.caller_usage,
+                "caller_events": run.caller_events,
+                "caller_model": run.caller_model,
             }
             print(f"    bridge evidence: {json.dumps(evidence, ensure_ascii=False)}")
             if verbose or problems:
@@ -516,20 +532,29 @@ def main() -> None:
     p = argparse.ArgumentParser(description="Dictated-data fidelity over a real /web-call (manual, real spend).")
     p.add_argument("--only", nargs="+", default=[], help="Run only these case names.")
     p.add_argument("--repeat", type=int, default=1, help="Runs per case (stochastic models → report a rate).")
-    p.add_argument("--eagerness", choices=["low", "medium", "high", "auto"], default="medium")
+    p.add_argument(
+        "--eagerness",
+        choices=["low", "medium", "high", "auto"],
+        default="medium",
+        help="OpenAI Realtime-only semantic_vad eagerness.",
+    )
     p.add_argument("--verbose", action="store_true", help="Print every dialogue, not only failures.")
     p.add_argument("--selftest", action="store_true", help="Verify the scorers offline (no network).")
-    p.add_argument("--caller", choices=["openai", "gemini"], default="openai", help="Which speech engine dictates.")
-    p.add_argument("--telephony", action="store_true", help="Band-limit the caller through a real 8k phone path.")
+    p.add_argument(
+        "--caller", choices=["openai", "live", "gemini"], default="openai", help="Which speech engine dictates."
+    )
+    p.add_argument("--telephony", action="store_true", help="Controlled caller-only 8k codec degradation, not PSTN.")
     p.add_argument("--snr", type=float, default=None, help="Telephony-band noise SNR in dB on top of --telephony.")
     p.add_argument(
         "--caller-model",
         default="",
-        help=f"Override the caller model id (gemini default: {GEMINI_CALLER_MODEL}).",
+        help=f"Gemini-only model override (default: {GEMINI_CALLER_MODEL}).",
     )
     args = p.parse_args()
     if args.selftest:
         sys.exit(_selftest())
+    if args.caller_model and args.caller != "gemini":
+        p.error("--caller-model is supported only with --caller gemini; select GPT-Live with --caller live")
     caller_model = args.caller_model or (GEMINI_CALLER_MODEL if args.caller == "gemini" else "")
     sys.exit(
         asyncio.run(

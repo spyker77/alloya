@@ -70,7 +70,6 @@ def _web_handler(realtime) -> WebCallHandler:
     h._control_task = None
     h._last_control_caller_msg = None
     h._routed_this_utterance = False
-    h.send_to_browser = AsyncMock()
     return h
 
 

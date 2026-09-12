@@ -132,7 +132,9 @@ async def send_tool_response(
                     "item": {
                         "type": "function_call_output",
                         "call_id": tool_call_id,
-                        "output": fence_tool_result(outcome.text),
+                        "output": fence_tool_result(
+                            orjson.dumps({"status": outcome.status, "result": outcome.text}).decode()
+                        ),
                     },
                 }
             ).decode()

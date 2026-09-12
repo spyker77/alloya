@@ -1,3 +1,4 @@
+import re
 from datetime import date, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
@@ -5,7 +6,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from src.config import CONFIG
-from src.enums.telephony import CallDirectionEnum, CallStatusEnum
+from src.enums.telephony import CallDirectionEnum, CallStatusEnum, MessageKindEnum, SpeakerEnum
 from src.security.jwt import VERIFY_TOKEN_TTL
 from src.taskiq.tasks.email import (
     send_contact_form_notification_task,
@@ -38,6 +39,37 @@ async def test_send_transcript_email_task_success(db_session, test_user, create_
     assert result["status"] == "sent"
     assert result["recipients"] == ["manager@example.com", "admin@example.com"]
     mock_send.assert_called_once()
+
+
+async def test_transcript_email_preserves_speech_boundaries_and_hides_internal_events(
+    db_session,
+    create_call,
+    create_message,
+    mock_send_email,
+):
+    call = await create_call(status=CallStatusEnum.COMPLETED, assistant_config={"name": "Координатор"})
+    rows = [
+        (SpeakerEnum.ASSISTANT, MessageKindEnum.SPEECH, "Первая реплика"),
+        (SpeakerEnum.ASSISTANT, MessageKindEnum.INTERNAL, "PRIVATE_TOOL_RECEIPT"),
+        (SpeakerEnum.ASSISTANT, MessageKindEnum.WHISPER, "PRIVATE_INSTRUCTION"),
+        (SpeakerEnum.SYSTEM, MessageKindEnum.HANDOFF, "Продажи"),
+        (SpeakerEnum.ASSISTANT, MessageKindEnum.SPEECH, "Ответ специалиста"),
+        (SpeakerEnum.OPERATOR, MessageKindEnum.SPEECH, "Ответ человека"),
+    ]
+    for sequence, (speaker, kind, content) in enumerate(rows):
+        await create_message(call.id, speaker=speaker, kind=kind, content=content, sequence=sequence)
+    await db_session.commit()
+
+    result = await send_transcript_email_task(str(call.id), ["owner@example.com"])
+
+    assert result["status"] == "sent"
+    html = mock_send_email.call_args.kwargs["html"]
+    assert "PRIVATE_TOOL_RECEIPT" not in html
+    assert "PRIVATE_INSTRUCTION" not in html
+    assert "Ответ человека" in html
+    assert html.index("Первая реплика") < html.index("Ответ специалиста") < html.index("Ответ человека")
+    assert html.count('message-role assistant"') == 2
+    assert CONFIG.call_url(call.id) in html
 
 
 async def test_send_transcript_email_task_reports_the_caller_on_inbound(db_session, test_user, create_call):
@@ -218,12 +250,13 @@ async def test_send_daily_digest_task_send_failure(db_session, test_user, create
 
         result = await send_daily_digest_task(str(test_user.workspace_id), to_emails=["user@example.com"])
 
-    assert result["status"] in ["failed", "skipped"]
+    assert result["status"] == "failed"
+    mock_send.assert_awaited_once()
 
 
 async def test_send_daily_digest_task_email_sent_successfully(db_session, test_user, create_call):
     with (
-        patch("src.taskiq.tasks.email.send_daily_digest_email") as mock_send,
+        patch("src.services.email.send_email", new_callable=AsyncMock) as mock_send,
         patch("src.taskiq.tasks.email.current_business_time") as mock_now,
     ):
         mock_send.return_value = True
@@ -233,14 +266,19 @@ async def test_send_daily_digest_task_email_sent_successfully(db_session, test_u
 
         # Create a call dated "yesterday".
         await create_call(status=CallStatusEnum.COMPLETED, duration=120)
+        await create_call(status=CallStatusEnum.ERROR)
         await db_session.commit()
 
         result = await send_daily_digest_task(str(test_user.workspace_id), to_emails=["manager@example.com"])
 
     assert result["status"] == "sent"
     assert result["recipients"] == ["manager@example.com"]
-    assert result["call_count"] > 0
+    assert result["call_count"] == 1
     mock_send.assert_called_once()
+    html = mock_send.call_args.kwargs["html"]
+    assert re.search(r">Звонки</td>\s*<td[^>]*>1</td>", html)
+    assert "Успешные звонки" not in html
+    assert re.search(r">\s*100%\s*<", html) is None
 
 
 async def test_send_daily_digest_task_exception(db_session, test_user, create_call):

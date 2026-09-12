@@ -419,25 +419,18 @@
 <DashboardPageMeta title={assistant?.name ?? m.assistants_title()} />
 
 <div class="space-y-6">
-	<PageHeader
-		backHref="/dashboard/assistants"
-		title={assistant?.name ?? m.assistants_editassistant()}
-		description={m.assistants_editassistantdesc()}
-	>
+	<PageHeader backHref="/dashboard/assistants" title={assistant?.name ?? m.assistants_editassistant()}>
 		{#snippet actions()}
-			{#if assistant && !isActioning}
-				<Button
-					variant="outline"
-					onclick={handleClone}
-					disabled={cloneAction.isLoading || saveAction.isLoading || deleteAction.isLoading}
-				>
+			{#if assistant}
+				<Button variant="outline" onclick={handleClone} disabled={isActioning}>
 					{#if cloneAction.isLoading}
-						<Spinner class="mr-2" />
+						<Spinner />
+					{:else}
+						<Copy />
 					{/if}
-					<Copy class="mr-2 h-4 w-4" />
 					{m.assistants_clone()}
 				</Button>
-				<Button onclick={() => (showTestPanel = !showTestPanel)}>
+				<Button onclick={() => (showTestPanel = !showTestPanel)} disabled={isActioning}>
 					{#if showTestPanel}
 						{m.common_cancel()}
 					{:else}
@@ -513,6 +506,7 @@
 				{/snippet}
 
 				<AssistantForm
+					hasUnsavedChanges={unsavedTracker.dirty}
 					assistantId={assistant?.id ?? null}
 					savedRevision={assistant?.updated_at ?? null}
 					bind:this={assistantFormRef}
@@ -558,7 +552,8 @@
 						</Button>
 					</div>
 					<Button
-						variant="destructive"
+						variant="outline"
+						class="text-muted-foreground hover:text-destructive focus-visible:text-destructive focus-visible:ring-destructive"
 						onclick={handleDelete}
 						disabled={saveAction.isLoading || deleteAction.isLoading}
 					>

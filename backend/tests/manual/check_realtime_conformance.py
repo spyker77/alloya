@@ -5,6 +5,7 @@ import os
 import sys
 import time
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
@@ -17,6 +18,7 @@ from src.config import CONFIG
 from src.handlers.call_helpers.audio_denoise import build_noise_suppressor
 from src.handlers.call_helpers.constants import AUDIO
 from src.handlers.call_helpers.control_plane import CONTEXT_PREFIX
+from src.handlers.call_helpers.messages import caller_transcript_delta
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, pcm16_rms, resample_pcm16, ulaw2lin
 from src.handlers.call_helpers.response_output import (
     KB_DENIAL_PATTERN,
@@ -1402,6 +1404,74 @@ async def check_off_band_context_bridge() -> None:
             print(f"        {sample!r}")
 
 
+async def check_manual_transcript_spans() -> None:
+    lines = (
+        "Расскажите о партнёрской программе.",
+        "Есть ли тариф с меньшим количеством минут?",
+        "У меня сеть салонов стоматологии. Как подключить мою CRM?",
+        "Есть ли тариф с меньшим количеством минут?",
+        "На этом всё, спасибо, пока.",
+    )
+    audio = {line: _to_pcm24(await asyncio.to_thread(_synth, line)) for line in dict.fromkeys(lines)}
+    ws = await _open(None)
+    events = []
+    stop = asyncio.Event()
+    reader = asyncio.create_task(_recv_loop(ws, time.monotonic(), events, stop))
+    spans = []
+    deltas = []
+    consumed = ""
+    try:
+        async with asyncio.timeout(120):
+            for turn, line in enumerate(lines):
+                start = len(events)
+                await stream_manual_audio(ws, audio[line])
+                await _send(ws, {"type": "input_audio_buffer.commit"})
+                await _send(ws, {"type": "response.create"})
+                async with asyncio.timeout(25):
+                    while not any(kind == "response.done" for _, kind, _ in events[start:]):
+                        await asyncio.sleep(0.05)
+                wire = [
+                    {"at": round(at, 3), **payload}
+                    for at, kind, payload in events[start:]
+                    if kind
+                    in {
+                        "input_audio_buffer.committed",
+                        "conversation.item.input_audio_transcription.completed",
+                        "error",
+                    }
+                ]
+                transcripts = [
+                    event for event in wire if event["type"] == "conversation.item.input_audio_transcription.completed"
+                ]
+                if len(transcripts) != 1:
+                    raise RuntimeError(f"Turn {turn}: expected one transcript, received {wire}")
+                span = transcripts[0]["transcript"]
+                delta = caller_transcript_delta(consumed, span)
+                spans.append(span)
+                deltas.append(delta)
+                consumed = span
+                print(orjson.dumps({"turn": turn, "sent": line, "events": wire, "delta": delta}).decode())
+        ids = [payload.get("item_id") for _, kind, payload in events if kind == "input_audio_buffer.committed"]
+        transcript_ids = {
+            payload["item_id"]
+            for _, kind, payload in events
+            if kind == "conversation.item.input_audio_transcription.completed"
+        }
+        cumulative = sum(current.startswith(previous) for previous, current in pairwise(spans))
+        record_fact(
+            "manual-transcript-spans",
+            "Do distinct transcription item IDs imply independent text across successive manual replies?",
+            f"Five turns: {cumulative}/4 successors retain the earlier raw prefix; "
+            f"{len(transcript_ids)} distinct transcript IDs; {sum(item is not None for item in ids)}/{len(ids)} "
+            f"non-null commit IDs. Repeated-question delta: «{deltas[3]}»; farewell delta: «{deltas[4]}». "
+            "Synthetic Russian audio, direct provider socket; not full-handler or PSTN certification",
+        )
+    finally:
+        stop.set()
+        await reader
+        await ws.close()
+
+
 async def check_manual_transcript_identity() -> None:
     pcm = _trim_trailing_silence(_to_pcm24(_synth("На завтра в четыре часа не надо")))
     outcomes = []
@@ -1455,6 +1525,7 @@ async def check_manual_transcript_identity() -> None:
 
 
 GAP_PROBES = {
+    "manual-transcript-spans": check_manual_transcript_spans,
     "manual-transcript-identity": check_manual_transcript_identity,
     "dead-turn-shape": check_dead_turn_recovery_shape,
     "kb-empty-text": lambda: check_kb_turn_empty_text(True),

@@ -1,0 +1,10 @@
+{% extends "_base.html" %}
+{% block title %}Счёт на оплату{% endblock %}
+{% block preheader %}Счёт выставлен — реквизиты в письме от банка{% endblock %}
+{% block sender %}{{ entity_name }}<br>{% endblock %}
+{% block content %}
+    <h1>Счёт на оплату готов</h1>
+    <p>Он выставлен на <strong>{{ customer_entity_name }}</strong> и отправлен отдельным письмом из банка-партнёра.</p>
+    {{ details([("Номер счёта", invoice_number), ("Рабочее пространство", workspace_name)]) }}
+    {% call note() %}Подписка будет активирована в течение одного рабочего дня после поступления денег на наш счёт.{% endcall %}
+{% endblock %}

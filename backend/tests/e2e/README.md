@@ -24,6 +24,11 @@ change spans several of those seams. This keeps the fast gate fast without prete
 has no value. The matrix runs every target in `E2E_MATRIX_SUITES` once with the shared manual-turn
 engine. Caller-driven tapes publish real audio; there is no second server-VAD matrix pass.
 
+`conftest.py:finalized_call` waits for the completed call and its ended media session,
+then applies the caller's selection predicate. A completed status alone precedes
+recording, accounting and analysis; it is not the final outcome boundary. Timeout
+fails the wait rather than returning another call or an unsettled result.
+
 ## Every suite, and what it is for
 
 Each target boots its own stack and selects one suite; they are not run by `make backend-test`.
@@ -40,8 +45,6 @@ Regenerate this table from the Makefile's `##` help text when targets change.
 | `make e2e-concurrency` | Load probe: `CALL_CONCURRENCY` simultaneous inbound calls; reports which stage sheds them (rooms / ACTIVE sessions / heard / grounded). Live arm — real Yandex. A red result on the local stack measures the RIG (51 RTP ports vs prod's 201); do not read it as prod capacity |
 | `make e2e-echo` | Carrier-echo e2e: the caller's line mirrors our check-in back at 6 dB loss and the provider hears our own words; the clip must play through and we must never answer ourselves. |
 | `make e2e-echotalk` | Carrier talk-over e2e: a caller speaks over our check-in on the echoing line; the clip keeps playing on sound alone, is cut only once their turn is confirmed, and what they said is answered. |
-
-What the fake provider «hears» on a commit: `caller_speech_present` looks at the committed audio — energy outside the fake voices' two tones (120 Hz and 700 Hz) above a floor means a caller spoke. If none did and our own voice was audible (a voiced reply within its playout plus `ECHO_WINDOW_S`, or a clip `fake-speechkit` logged to the shared `FAKE_SPOKEN_LEDGER`), the transcript is our own words — what a real STT would return for an echo. Otherwise the next scripted caller line is consumed.
 | `make e2e-escalate` | Real inbound call escalated to a human: nothing hangs up, the operator leg is recorded |
 | `make e2e-handoff` | Team-handoff e2e: caller routing intent → fake classifier ROUTE → real mid-call swap |
 | `make e2e-kb-grounding` | KB answer quality on the TELEPHONY leg against REAL Yandex (real spend): paired telephony-vs-web, same assistant, same window. The only check that the web-leg KB numbers transfer to a real SIP call |
@@ -59,7 +62,10 @@ What the fake provider «hears» on a commit: `caller_speech_present` looks at t
 | `make e2e-transfer` | Probe LiveKit teardown on a transferred SIP leg: does delete_room drop the bridged call? |
 | `make e2e-webstall` | Web-leg stall e2e: drives the real /web-call socket against a provider that answers nothing |
 | `make e2e-webbarge` | Web-leg barge-in over an INJECTED clip on the manual engine: the caller's voice must stop our check-in within a second |
+| `make e2e-webturns` | Web-leg conversation on real decoded caller audio: a wordless commit during our answer earns no second answer |
 | `make e2e-write` | Write-safety e2e: real writes hit a real (fake) vendor over TLS — dedupe, cap, read-back, unknown outcome |
+
+What the fake provider «hears» on a commit: `caller_speech_present` looks at the committed audio — energy outside the fake voices' two tones (120 Hz and 700 Hz) above a floor means a caller spoke. If none did and our own voice was audible (a voiced reply within its playout plus `ECHO_WINDOW_S`, or a clip `fake-speechkit` logged to the shared `FAKE_SPOKEN_LEDGER`), the transcript is our own words. Otherwise the next scripted caller line is consumed. This deterministic stand-in is not a real-STT accuracy measurement.
 
 ## Runs in the default suite (no telephony E2E stack)
 

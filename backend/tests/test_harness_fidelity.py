@@ -39,7 +39,7 @@ E2E_SEED = Path(tests.e2e.__file__).parent / "seed.py"
 SRC = Path(tests.manual.__file__).parents[2] / "src"
 ASSEMBLER = "assemble_system_prompt"
 
-PROMPT_FORWARDERS = {"_voice_eval.py"}
+PROMPT_FORWARDERS = {"_voice_eval.py", "_caller_stream.py"}
 REQUIRED_KWARGS = {"TeammateRef": ("specialty",)}
 PRODUCTION_LOADERS = {
     "AssistantConfig": "CallService.load_assistant_config() — hand-built config drifts from what a real call carries",

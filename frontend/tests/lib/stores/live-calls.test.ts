@@ -121,6 +121,19 @@ describe('LiveCallsStore', () => {
 		expect(liveCalls.activeCount).toBe(1);
 	});
 
+	it('shows the inbound caller from REST and both socket snapshot shapes', async () => {
+		const data = liveCallFrame('rest', '2026-09-12T10:00:00Z', {
+			direction: 'incoming',
+			called_number: '+78000000000',
+			outgoing_number: '+79990000001'
+		});
+		mockGetLiveCalls.mockResolvedValue([data]);
+		const { liveCalls } = await connectedStores();
+		deliver(sockets[0], { type: 'call_started', call_id: 'started', timestamp: data.started_at, data });
+		deliver(sockets[0], { type: 'active_calls', calls: [{ ...data, call_id: 'active' }], timestamp: data.started_at });
+		for (const id of ['rest', 'started', 'active']) expect(liveCalls.get(id)?.calledNumber).toBe('+79990000001');
+	});
+
 	it('is idempotent so a re-running auth effect cannot orphan a set of handlers', async () => {
 		const { liveCalls } = await connectedStores();
 
@@ -138,6 +151,41 @@ describe('LiveCallsStore', () => {
 		});
 
 		expect(liveCalls.sorted).toEqual([]);
+	});
+
+	it('reconciles a missed end on heartbeat without overlapping reads or erasing a newer event', async () => {
+		mockGetLiveCalls.mockResolvedValueOnce([liveCallFrame('old', '2026-09-13T10:00:00Z')]);
+		const { liveCalls } = await connectedStores();
+		const snapshot = Promise.withResolvers<unknown[]>();
+		mockGetLiveCalls.mockReturnValueOnce(snapshot.promise);
+		const heartbeat = { type: 'pong', timestamp: '2026-09-13T10:01:00Z' };
+		deliver(sockets[0], heartbeat);
+		deliver(sockets[0], heartbeat);
+		expect(mockGetLiveCalls).toHaveBeenCalledTimes(2);
+		deliver(sockets[0], {
+			type: 'call_started',
+			call_id: 'new',
+			data: liveCallFrame('new', heartbeat.timestamp),
+			timestamp: heartbeat.timestamp
+		});
+		snapshot.resolve([]);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(liveCalls.sorted.map((call) => call.id)).toEqual(['new']);
+		const report = vi.spyOn(console, 'error').mockImplementation(() => {});
+		mockGetLiveCalls.mockRejectedValueOnce(new Error('unavailable'));
+		deliver(sockets[0], heartbeat);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(liveCalls.sorted.map((call) => call.id)).toEqual(['new']);
+		expect(report).toHaveBeenCalledOnce();
+		report.mockRestore();
+		expect(mockGetLiveCalls).toHaveBeenCalledTimes(3);
+		deliver(sockets[0], heartbeat);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(liveCalls.sorted).toEqual([]);
+		expect(mockGetLiveCalls).toHaveBeenCalledTimes(4);
+		deliver(sockets[0], heartbeat);
+		expect(mockGetLiveCalls).toHaveBeenCalledTimes(4);
+		liveCalls.stop();
 	});
 
 	it('sorts newest first regardless of arrival order', async () => {
@@ -204,6 +252,253 @@ describe('LiveCallsStore', () => {
 		expect(liveCalls.get('a')?.messages.map((msg) => [msg.sequence, msg.content])).toEqual([
 			[4, 'Первый ответ…'],
 			[6, 'Второй ответ']
+		]);
+	});
+
+	it('keeps microsecond revisions through snapshots and queued transcript corrections', async () => {
+		const revision = (suffix: string) => `2026-09-12T10:00:01.${suffix}Z`;
+		const initial = {
+			speaker: 'assistant',
+			kind: 'speech',
+			message: 'Исправленный ответ',
+			sequence: 4,
+			created_at: '2026-09-12T10:00:00Z',
+			updated_at: revision('000200'),
+			audio_offset_ms: 1200
+		};
+		mockGetLiveCalls.mockResolvedValue([liveCallFrame('rest', initial.created_at, { messages: [initial] })]);
+		const { liveCalls } = await connectedStores();
+		deliver(sockets[0], {
+			type: 'active_calls',
+			calls: [liveCallFrame('socket', initial.created_at, { messages: [initial] })],
+			timestamp: initial.created_at
+		});
+		for (const callId of ['rest', 'socket']) {
+			for (const updatedAt of [revision('000100'), revision('000200'), undefined]) {
+				deliver(sockets[0], {
+					type: 'transcript_update',
+					call_id: callId,
+					timestamp: revision('000300'),
+					message: { ...initial, message: 'Старый ответ', updated_at: updatedAt, replaces_open_turn: true }
+				});
+			}
+			expect(liveCalls.get(callId)?.messages[0]).toMatchObject({
+				content: initial.message,
+				updated_at: initial.updated_at,
+				audio_offset_ms: 1200
+			});
+			for (const [content, updatedAt] of [
+				['Новый ответ', revision('000300')],
+				['Старый ответ', revision('000250')]
+			]) {
+				deliver(sockets[0], {
+					type: 'transcript_update',
+					call_id: callId,
+					timestamp: revision('000400'),
+					message: { speaker: 'assistant', kind: 'speech', message: content, sequence: 4, updated_at: updatedAt }
+				});
+			}
+			expect(liveCalls.get(callId)?.messages).toEqual([
+				expect.objectContaining({
+					content: 'Новый ответ',
+					sequence: 4,
+					updated_at: revision('000300'),
+					created_at: initial.created_at,
+					audio_offset_ms: 1200
+				})
+			]);
+		}
+	});
+
+	it('does not roll transcript evidence back when a REST refresh finishes after live events', async () => {
+		mockGetLiveCalls.mockResolvedValue([liveCallFrame('a', '2026-09-12T10:00:00Z')]);
+		const { liveCalls } = await connectedStores();
+		const snapshot = Promise.withResolvers<unknown[]>();
+		mockGetLiveCalls.mockReturnValueOnce(snapshot.promise);
+		const refresh = liveCalls.refresh();
+		for (const [sequence, message] of [
+			[4, 'Исправленный ответ'],
+			[5, 'Спасибо']
+		]) {
+			deliver(sockets[0], {
+				type: 'transcript_update',
+				call_id: 'a',
+				timestamp: '2026-09-12T10:00:02Z',
+				message: {
+					speaker: sequence === 4 ? 'assistant' : 'caller',
+					kind: 'speech',
+					message,
+					sequence,
+					updated_at: '2026-09-12T10:00:01.000200Z'
+				}
+			});
+		}
+		snapshot.resolve([
+			liveCallFrame('a', '2026-09-12T10:00:00Z', {
+				messages: [
+					{
+						speaker: 'assistant',
+						kind: 'speech',
+						message: 'Старый ответ',
+						sequence: 4,
+						updated_at: '2026-09-12T10:00:01.000100Z'
+					}
+				]
+			})
+		]);
+		await refresh;
+		expect(liveCalls.get('a')?.messages.map((row) => [row.sequence, row.content])).toEqual([
+			[4, 'Исправленный ответ'],
+			[5, 'Спасибо']
+		]);
+	});
+
+	it('merges the production call_started reconnect snapshot without erasing newer speech', async () => {
+		const { liveCalls } = await connectedStores();
+		const data = liveCallFrame('a', '2026-09-12T10:00:00Z', {
+			messages: [
+				{
+					speaker: 'assistant',
+					kind: 'speech',
+					message: 'Первый ответ',
+					sequence: 4,
+					updated_at: '2026-09-12T10:00:01.000100Z'
+				}
+			]
+		});
+		const snapshot = { type: 'call_started', call_id: 'a', timestamp: data.started_at, data };
+		deliver(sockets[0], snapshot);
+		for (const [sequence, message] of [
+			[4, 'Исправленный ответ'],
+			[5, 'Спасибо']
+		]) {
+			deliver(sockets[0], {
+				type: 'transcript_update',
+				call_id: 'a',
+				timestamp: data.started_at,
+				message: {
+					speaker: sequence === 4 ? 'assistant' : 'caller',
+					kind: 'speech',
+					message,
+					sequence,
+					updated_at: '2026-09-12T10:00:01.000200Z'
+				}
+			});
+		}
+		deliver(sockets[0], snapshot);
+		expect(liveCalls.get('a')?.messages.map((row) => [row.sequence, row.content])).toEqual([
+			[4, 'Исправленный ответ'],
+			[5, 'Спасибо']
+		]);
+	});
+
+	it('keeps start and end events that arrive during a REST snapshot request', async () => {
+		mockGetLiveCalls.mockResolvedValue([
+			liveCallFrame('ended', '2026-09-12T10:00:00Z'),
+			liveCallFrame('absent', '2026-09-12T10:00:00Z')
+		]);
+		const { liveCalls } = await connectedStores();
+		const snapshot = Promise.withResolvers<unknown[]>();
+		mockGetLiveCalls.mockReturnValueOnce(snapshot.promise);
+		const refresh = liveCalls.refresh();
+		deliver(sockets[0], {
+			type: 'call_started',
+			call_id: 'new',
+			timestamp: '2026-09-12T10:00:01Z',
+			data: liveCallFrame('new', '2026-09-12T10:00:01Z')
+		});
+		deliver(sockets[0], {
+			type: 'call_ended',
+			call_id: 'ended',
+			timestamp: '2026-09-12T10:00:01Z',
+			data: { status: 'completed', duration: 25 }
+		});
+		snapshot.resolve([liveCallFrame('ended', '2026-09-12T10:00:00Z')]);
+		await refresh;
+		expect(liveCalls.has('new')).toBe(true);
+		expect(liveCalls.has('absent')).toBe(false);
+		expect(liveCalls.get('ended')).toMatchObject({ status: 'completed', duration: 25 });
+		deliver(sockets[0], {
+			type: 'call_started',
+			call_id: 'ended',
+			timestamp: '2026-09-12T10:00:01Z',
+			data: liveCallFrame('ended', '2026-09-12T10:00:00Z')
+		});
+		expect(liveCalls.get('ended')).toMatchObject({ status: 'completed', duration: 25 });
+	});
+
+	it.each([true, false])(
+		'keeps only the latest requested snapshot when older resolves first: %s',
+		async (olderFirst) => {
+			const call = liveCallFrame('a', '2026-09-12T10:00:00Z');
+			mockGetLiveCalls.mockResolvedValue([call]);
+			const { liveCalls } = await connectedStores();
+			const older = Promise.withResolvers<unknown[]>();
+			const newer = Promise.withResolvers<unknown[]>();
+			mockGetLiveCalls.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+			const requests = [liveCalls.refresh(), liveCalls.refresh()];
+			for (const index of olderFirst ? [0, 1] : [1, 0]) {
+				if (index === 0) older.resolve([call]);
+				else newer.resolve([]);
+				await requests[index];
+			}
+			expect(liveCalls.sorted).toEqual([]);
+			expect(liveCalls.activeCount).toBe(0);
+		}
+	);
+
+	it('cannot restore an ended call after its removal timer expires during a refresh', async () => {
+		const call = liveCallFrame('a', '2026-09-12T10:00:00Z');
+		mockGetLiveCalls.mockResolvedValue([call]);
+		const { liveCalls } = await connectedStores();
+		const snapshot = Promise.withResolvers<unknown[]>();
+		mockGetLiveCalls.mockReturnValueOnce(snapshot.promise);
+		const refresh = liveCalls.refresh();
+		deliver(sockets[0], {
+			type: 'call_ended',
+			call_id: 'a',
+			timestamp: '2026-09-12T10:00:01Z',
+			data: { status: 'completed' }
+		});
+		await vi.advanceTimersByTimeAsync(COMPLETED_CALL_REMOVAL_DELAY_MS);
+		expect(liveCalls.has('a')).toBe(false);
+		snapshot.resolve([call]);
+		await refresh;
+		expect(liveCalls.sorted).toEqual([]);
+		expect(liveCalls.activeCount).toBe(0);
+	});
+
+	it('cannot repopulate the previous session after stopping the store', async () => {
+		const { liveCalls } = await connectedStores();
+		const snapshot = Promise.withResolvers<unknown[]>();
+		mockGetLiveCalls.mockReturnValueOnce(snapshot.promise);
+		const refresh = liveCalls.refresh();
+		liveCalls.stop();
+		snapshot.resolve([liveCallFrame('old-workspace', '2026-09-12T10:00:00Z')]);
+		await refresh;
+		expect(liveCalls.sorted).toEqual([]);
+	});
+
+	it('retains the revision of a newly appended transcript event', async () => {
+		const { liveCalls } = await connectedStores();
+		deliver(sockets[0], {
+			type: 'active_calls',
+			calls: [liveCallFrame('a', '2026-09-12T10:00:00Z')],
+			timestamp: '2026-09-12T10:00:00Z'
+		});
+		for (const [content, updatedAt] of [
+			['Новый ответ', '2026-09-12T10:00:01.000200Z'],
+			['Старый ответ', '2026-09-12T10:00:01.000100Z']
+		]) {
+			deliver(sockets[0], {
+				type: 'transcript_update',
+				call_id: 'a',
+				timestamp: '2026-09-12T10:00:02Z',
+				message: { speaker: 'assistant', kind: 'speech', message: content, sequence: 4, updated_at: updatedAt }
+			});
+		}
+		expect(liveCalls.get('a')?.messages).toEqual([
+			expect.objectContaining({ content: 'Новый ответ', sequence: 4, updated_at: '2026-09-12T10:00:01.000200Z' })
 		]);
 	});
 

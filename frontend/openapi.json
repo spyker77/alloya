@@ -8804,7 +8804,7 @@
         ],
         "title": "AssistantCapabilities"
       },
-      "AssistantConfig": {
+      "AssistantConfigSnapshot": {
         "properties": {
           "workspace_id": {
             "type": "string",
@@ -8860,10 +8860,6 @@
               }
             ],
             "title": "Specialty"
-          },
-          "system_prompt": {
-            "type": "string",
-            "title": "System Prompt"
           },
           "raw_system_prompt": {
             "type": "string",
@@ -8991,11 +8987,10 @@
         "required": [
           "workspace_id",
           "name",
-          "system_prompt",
           "raw_system_prompt",
           "voice"
         ],
-        "title": "AssistantConfig"
+        "title": "AssistantConfigSnapshot"
       },
       "AssistantCreate": {
         "properties": {
@@ -10674,7 +10669,7 @@
           "assistant_config": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/AssistantConfig"
+                "$ref": "#/components/schemas/AssistantConfigSnapshot"
               },
               {
                 "type": "null"
@@ -11944,7 +11939,7 @@
           "config": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/AssistantConfig"
+                "$ref": "#/components/schemas/AssistantConfigSnapshot"
               },
               {
                 "type": "null"
@@ -13859,6 +13854,11 @@
             "format": "date-time",
             "title": "Created At"
           },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
           "audio_offset_ms": {
             "anyOf": [
               {
@@ -13886,7 +13886,8 @@
           "speaker",
           "message",
           "sequence",
-          "created_at"
+          "created_at",
+          "updated_at"
         ],
         "title": "LiveCallMessage"
       },

@@ -121,7 +121,7 @@ async def test_callback_confirmation_does_not_consume_the_narrated_kb_answer(mak
     await _lifecycle_event(leg, _lifecycle_done("resp_price_1", NARRATED_SEARCH))
     if not prepared_first:
         await asyncio.wait_for(confirmed.wait(), 1)
-        assert leg.assistant_lines() == [CALLBACK_CANCELLED_LINE]
+        assert (await leg.assistant_lines()) == [CALLBACK_CANCELLED_LINE]
         assert leg.audio_bytes() == _heard_bytes(leg, CONFIRMATION_PCM)
         ready.set()
     await leg.h._cp_await_tail()
@@ -133,7 +133,7 @@ async def test_callback_confirmation_does_not_consume_the_narrated_kb_answer(mak
         assert len(_response_requests(leg)) == 1
         answer_bytes = await _complete_native_answer(leg, monkeypatch, "resp_kb_remedy_1")
 
-    assert leg.assistant_lines() == [CALLBACK_CANCELLED_LINE, ANSWER]
+    assert (await leg.assistant_lines()) == [CALLBACK_CANCELLED_LINE, ANSWER]
     assert leg.audio_bytes() == _heard_bytes(leg, CONFIRMATION_PCM) + answer_bytes
     leg.h._cp_drop_callback.assert_awaited_once()
     assert backend.answer.await_count == 1
@@ -142,7 +142,7 @@ async def test_callback_confirmation_does_not_consume_the_narrated_kb_answer(mak
     leg.h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE * 2)
     await leg.h._cp_tick_response_debt()
     assert len(_response_requests(leg)) == requests
-    assert leg.assistant_lines() == [CALLBACK_CANCELLED_LINE, ANSWER]
+    assert (await leg.assistant_lines()) == [CALLBACK_CANCELLED_LINE, ANSWER]
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -157,14 +157,14 @@ async def test_a_compensated_kb_answer_is_not_redriven_by_native_completion(make
     if answer_first:
         leg.h.clock.advance(TIMEOUTS.DEAD_AIR_BUDGET + 0.1)
         await leg.h._cp_tick_response_debt()
-        assert leg.assistant_lines() == [ANSWER]
+        assert (await leg.assistant_lines()) == [ANSWER]
 
     await _lifecycle_event(leg, _lifecycle_done("resp_price_1", NARRATED_SEARCH))
     await leg.h._cp_await_tail()
     leg.h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE * 2)
     await leg.h._cp_tick_response_debt()
 
-    assert leg.assistant_lines() == [ANSWER]
+    assert (await leg.assistant_lines()) == [ANSWER]
     assert leg.audio_bytes() == _heard_bytes(leg, ANSWER_PCM)
     assert _response_requests(leg) == []
     assert leg.h._cp_owed_since == 0.0
@@ -186,7 +186,7 @@ async def test_native_answer_and_callback_confirmation_do_not_recover_again(make
     leg.h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE * 2)
     await leg.h._cp_tick_response_debt()
 
-    assert leg.assistant_lines() == [ANSWER, CALLBACK_CANCELLED_LINE]
+    assert (await leg.assistant_lines()) == [ANSWER, CALLBACK_CANCELLED_LINE]
     assert leg.audio_bytes() == answer_bytes + _heard_bytes(leg, CONFIRMATION_PCM)
     assert _response_requests(leg) == []
     assert leg.h._cp_owed_since == 0.0

@@ -190,6 +190,7 @@ class CallSessionService:
                 logger.warning(f"Terminalized wedged call {call_id} as {status} — no heartbeat, handler is gone")
 
     async def get_all_active_sessions_with_call_data(self, workspace_id: UUID) -> list[dict]:
+        stale_threshold = utcnow() - timedelta(seconds=STALE_THRESHOLD_SECONDS)
         result = await self.db.execute(
             select(CallSession, Call)
             .join(Call, CallSession.call_id == Call.id)
@@ -197,6 +198,11 @@ class CallSessionService:
             .where(
                 CallSession.workspace_id == workspace_id,
                 CallSession.status.in_([CallSessionStatusEnum.CONNECTING, CallSessionStatusEnum.ACTIVE]),
+                CallSession.ended_at.is_(None),
+                CallSession.last_heartbeat_at >= stale_threshold,
+                Call.workspace_id == workspace_id,
+                Call.status == CallStatusEnum.PROCESSING,
+                Call.ended_at.is_(None),
             )
             .order_by(CallSession.started_at.desc())
         )
@@ -221,6 +227,7 @@ class CallSessionService:
                             "message": m.content,
                             "sequence": m.sequence,
                             "created_at": m.created_at,
+                            "updated_at": m.updated_at,
                             "audio_offset_ms": m.audio_offset_ms,
                             "action_outcome": m.action_outcome,
                         }

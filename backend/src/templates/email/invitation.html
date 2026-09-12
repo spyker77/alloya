@@ -1,127 +1,14 @@
 {% extends "_base.html" %}
-
-{% block title %}Приглашение в аллоя{% endblock %}
-
-{% block styles %}
-        .workspace-name {
-            font-size: 18px;
-            font-weight: 600;
-            color: {{ palette.fg }};
-            background-color: {{ palette.bg }};
-            border: 1px solid {{ palette.border }};
-            padding: 16px;
-            border-radius: 8px;
-            text-align: center;
-            margin-bottom: 24px;
-        }
-
-        .info-box {
-            background-color: {{ palette.bg }};
-            border: 1px solid {{ palette.border }};
-            border-radius: 8px;
-            padding: 16px;
-            margin-bottom: 24px;
-            text-align: left;
-        }
-
-        .info-row {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 8px 0;
-            border-bottom: 1px solid {{ palette.border }};
-        }
-
-        .info-row:last-child {
-            border-bottom: none;
-            padding-bottom: 0;
-        }
-
-        .info-row:first-child {
-            padding-top: 0;
-        }
-
-        .info-label {
-            color: {{ palette.muted }};
-            font-size: 14px;
-        }
-
-        .info-value {
-            font-weight: 600;
-            color: {{ palette.fg }};
-            font-size: 14px;
-        }
-
-        .role-badge {
-            display: inline-block;
-            padding: 4px 12px;
-            border-radius: 9999px;
-            font-size: 12px;
-            font-weight: 600;
-            text-transform: capitalize;
-            background-color: {{ palette.primary }};
-            color: {{ palette.card }};
-        }
-
-        .invite-code {
-            background-color: {{ palette.bg }};
-            border: 1px dashed {{ palette.border }};
-            border-radius: 8px;
-            padding: 16px;
-            text-align: center;
-            margin-bottom: 24px;
-        }
-
-        .invite-code-label {
-            font-size: 11px;
-            color: {{ palette.muted }};
-            margin-bottom: 8px;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-        }
-
-        .invite-code-value {
-            font-family: 'JetBrains Mono', 'SF Mono', Monaco, monospace;
-            font-size: 18px;
-            font-weight: 600;
-            color: {{ palette.primary }};
-            letter-spacing: 2px;
-        }
-{% endblock %}
-
+{% block title %}Приглашение в команду{% endblock %}
+{% block preheader %}Присоединитесь к команде в аллоя{% endblock %}
 {% block content %}
-            <h1>Приглашение в команду</h1>
-            <p>Вас пригласили присоединиться к рабочему пространству:</p>
-
-            <div class="workspace-name">{{ workspace_name }}</div>
-
-            <div class="info-box">
-                <div class="info-row">
-                    <span class="info-label">Пригласил(а)</span>
-                    <span class="info-value">{{ inviter_name }}</span>
-                </div>
-                <div class="info-row">
-                    <span class="info-label">Ваша роль</span>
-                    <span class="role-badge">{{ role }}</span>
-                </div>
-                {% if expires_at %}
-                <div class="info-row">
-                    <span class="info-label">Срок действия</span>
-                    <span class="info-value">{{ expires_at }}</span>
-                </div>
-                {% endif %}
-            </div>
-
-            <a href="{{ invite_url }}" class="cta-button block">Принять приглашение</a>
-
-            <div class="invite-code">
-                <div class="invite-code-label">Или используйте код приглашения</div>
-                <div class="invite-code-value">{{ invite_code }}</div>
-            </div>
-
-            {% if max_uses %}
-            <div class="note">
-                Эту ссылку можно использовать {{ max_uses }} раз(а).
-            </div>
-            {% endif %}
+    <h1>Вас приглашают в команду</h1>
+    <p>{{ inviter_name }} приглашает вас в <strong>{{ workspace_name }}</strong>.</p>
+    <p class="muted" style="color:{{ palette.muted }};font-size:14px;">Ваша роль — {{ role|lower }}.</p>
+    {{ cta(invite_url, "Принять приглашение") }}
+    {% call note() %}
+        Код приглашения: <strong style="font-family:'SF Mono',Consolas,monospace;">{{ invite_code }}</strong><br>
+        {% if expires_at %}Ссылка действует до {{ expires_at }}.<br>{% endif %}
+        {% if max_uses %}Лимит приглашения: {{ max_uses }} {{ max_uses_label }}.{% endif %}
+    {% endcall %}
 {% endblock %}

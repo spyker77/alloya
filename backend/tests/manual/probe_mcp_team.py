@@ -6,6 +6,7 @@ import httpx2
 
 from src.handlers.call_helpers.tool_dispatch import MCP_TOOL_PREFIX
 
+from ._caller_stream import CallerModel
 from ._conversation_spec import API_BASE_URL
 from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, AuthHeaders, check_server, get_auth_headers
 from .probe_realtime_caller import FREE_PREAMBLE, HANG_UP_TOOL, BridgeRun, _bridge_run, format_caller_cost
@@ -74,6 +75,7 @@ async def _call(auth: AuthHeaders, assistant_id: str, persona: str) -> BridgeRun
         False,
         None,
         [HANG_UP_TOOL],
+        CallerModel.REALTIME,
     )
 
 

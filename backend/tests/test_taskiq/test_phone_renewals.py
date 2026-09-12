@@ -170,6 +170,8 @@ async def test_process_phone_renewal_anchors_from_previous_due_date(
         phone_number="+74950000031",
         source=PhoneNumberSourceEnum.PROVIDER_RENTED,
         monthly_fee_minor=37_000,
+        created_at=previous_due - timedelta(days=7),
+        rental_anchor_day=previous_due.day,
         next_charged_at=previous_due,
     )
     await db_session.commit()
@@ -177,8 +179,9 @@ async def test_process_phone_renewal_anchors_from_previous_due_date(
     await process_phone_renewal_task(str(phone.id))
 
     await db_session.refresh(phone)
-    expected_next = next_billing_date(phone.created_at.day, previous_due)
+    expected_next = next_billing_date(previous_due.day, previous_due)
 
+    assert phone.rental_anchor_day == previous_due.day
     assert phone.next_charged_at == expected_next
 
 

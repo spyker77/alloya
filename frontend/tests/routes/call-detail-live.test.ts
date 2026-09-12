@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
-import type { AssistantConfig, CallResponse, MessageResponse, UserResponse } from '$lib/api/generated';
+import type { AssistantConfigSnapshot, CallResponse, MessageResponse, UserResponse } from '$lib/api/generated';
 import * as api from '$lib/api/generated';
 import CallDetail from '../../src/routes/dashboard/calls/[id]/+page.svelte';
 import * as m from '$lib/i18n/messages-dashboard';
@@ -52,11 +52,10 @@ vi.mock('$lib/api/generated', async (original) => ({
 vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const DATE = '2026-09-10T00:00:00Z';
-const config: AssistantConfig = {
+const config: AssistantConfigSnapshot = {
 	workspace_id: 'workspace',
 	assistant_id: 'sales',
 	name: 'Продажи',
-	system_prompt: 'Системные инструкции звонка',
 	raw_system_prompt: 'Исторические инструкции',
 	voice: 'alexander',
 	recording_enabled: false

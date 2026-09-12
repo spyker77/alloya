@@ -26,7 +26,6 @@ from src.schemas.live_events import (
     DemoTranscriptMessage,
     LiveCallStartedData,
     LiveCallStartedEvent,
-    LiveTranscriptMessage,
 )
 from src.security.auth import (
     AuthContext,
@@ -37,6 +36,7 @@ from src.security.auth import (
     still_authorized,
 )
 from src.security.jwt import DEMO_TOKEN_TTL, decode_demo_token, security
+from src.services.call_session import CallSessionService
 from src.services.call_state import cancel_pending_call
 from src.services.live import LiveConnectionManager
 from src.utils.time_utils import utcnow_iso
@@ -139,47 +139,14 @@ async def live_monitoring_websocket(websocket: WebSocket) -> None:
 
 async def _send_processing_calls_from_db(websocket: WebSocket, workspace_id) -> None:
     async with db_context() as db:
-        result = await db.execute(
-            select(Call)
-            .options(selectinload(Call.messages))
-            .where(
-                Call.workspace_id == workspace_id,
-                Call.status == CallStatusEnum.PROCESSING,
-            )
+        calls = await CallSessionService(db).get_all_active_sessions_with_call_data(workspace_id)
+
+    for call in calls:
+        event = LiveCallStartedEvent(
+            call_id=call["call_id"],
+            data=LiveCallStartedData.model_validate(call | {"status": CallStatusEnum.PROCESSING}),
         )
-        processing_calls = result.scalars().all()
-
-        for call in processing_calls:
-            db_messages = sorted(call.messages, key=lambda m: m.sequence)
-            messages = [
-                LiveTranscriptMessage(
-                    speaker=m.speaker.value,
-                    kind=m.kind,
-                    message=m.content,
-                    sequence=m.sequence,
-                    created_at=m.created_at,
-                    updated_at=m.updated_at,
-                    audio_offset_ms=m.audio_offset_ms,
-                    action_outcome=m.action_outcome,
-                ).model_dump(mode="json")
-                for m in db_messages
-            ]
-
-            event = LiveCallStartedEvent(
-                call_id=str(call.id),
-                data=LiveCallStartedData(
-                    called_number=call.called_number,
-                    outgoing_number=call.outgoing_number,
-                    direction=call.direction.value,
-                    assistant_id=str(call.assistant_id) if call.assistant_id else None,
-                    started_at=(call.started_at or call.created_at).isoformat()
-                    if (call.started_at or call.created_at)
-                    else None,
-                    status=call.status.value,
-                    messages=messages,
-                ),
-            )
-            await websocket.send_json(event.model_dump(mode="json"))
+        await websocket.send_json(event.model_dump(mode="json"))
 
 
 async def _handle_subscribe_call(websocket: WebSocket, auth: AuthContext, data: dict) -> None:

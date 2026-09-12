@@ -73,7 +73,7 @@
 <DashboardPageMeta title={m.teams_title()} />
 
 <div class="space-y-6">
-	<PageHeader title={m.teams_title()} description={m.teams_subtitle()}>
+	<PageHeader title={m.teams_title()}>
 		{#snippet actions()}
 			<Button href="/dashboard/teams/new">
 				<Plus class="h-4 w-4" />

@@ -7,8 +7,9 @@
 	import { Label } from '$lib/components/ui/label';
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { Avatar } from '$lib/components/ui/avatar';
-	import { Alert } from '$lib/components/ui/alert';
-	import { Check, UsersRound } from '@lucide/svelte';
+	import { Button } from '$lib/components/ui/button';
+	import { Select } from '$lib/components/ui/select';
+	import { ArrowUpRight, Check, UsersRound } from '@lucide/svelte';
 	import type { AssistantResponse } from '$lib/api/generated';
 
 	interface Props {
@@ -51,8 +52,7 @@
 <div class="space-y-6">
 	<Card>
 		<CardHeader>
-			<CardTitle>{m.teams_title()}</CardTitle>
-			<CardDescription>{m.teams_form_carddesc()}</CardDescription>
+			<CardTitle>{m.teams_form_basicinfo()}</CardTitle>
 		</CardHeader>
 		<CardContent class="space-y-4">
 			<div class="grid gap-2">
@@ -84,40 +84,56 @@
 			<CardTitle>{m.teams_form_members()}</CardTitle>
 			<CardDescription>{m.teams_form_membershint()}</CardDescription>
 		</CardHeader>
-		<CardContent>
+		<CardContent class="@container">
 			{#if assistants.length === 0}
 				<p class="text-muted-foreground text-sm">{m.teams_form_noassistants()}</p>
 			{:else}
-				<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+				<div class="grid gap-3 @2xl:grid-cols-2 @4xl:grid-cols-3">
 					{#each assistants as assistant (assistant.id)}
 						{@const selected = memberIds.includes(assistant.id)}
-						<button
-							type="button"
-							onclick={() => toggleMember(assistant.id)}
-							{disabled}
-							aria-pressed={selected}
-							class="group relative flex min-w-0 items-center gap-3 rounded-lg border p-3 text-left transition-colors {selected
-								? 'border-primary bg-primary/5 ring-primary/20 ring-2'
-								: 'border-input hover:border-primary/50'}"
+						<div
+							class="flex min-w-0 items-center gap-1 rounded-lg border pr-1 {selected
+								? 'border-primary bg-primary/5'
+								: 'border-input'}"
 						>
-							<Avatar name={assistant.name} seed={assistant.id} size="sm" />
-							<div class="min-w-0 flex-1">
-								<p class="truncate text-sm font-medium">{assistant.name}</p>
-								{#if assistant.description}
-									<p class="text-muted-foreground truncate text-xs">{assistant.description}</p>
-								{/if}
-								{#if selected && assistant.id === entryAssistantId}
-									<span class="text-primary text-xs font-medium">{m.teams_form_entrybadge()}</span>
-								{:else if assistant.team_id && assistant.team_id !== currentTeamId}
-									<span class="text-warning-700 text-xs">{m.teams_form_inotherteam()}</span>
-								{/if}
-							</div>
-							{#if selected}
-								<div class="bg-primary text-primary-foreground absolute top-2 right-2 rounded-full p-1">
-									<Check class="h-3 w-3" strokeWidth={3} />
+							<button
+								type="button"
+								onclick={() => toggleMember(assistant.id)}
+								{disabled}
+								aria-pressed={selected}
+								class="hover:bg-muted/50 focus-visible:ring-ring duration-fast flex min-w-0 flex-1 items-center gap-3 rounded-lg p-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50 motion-reduce:transition-none"
+							>
+								<Avatar name={assistant.name} seed={assistant.id} size="sm" />
+								<div class="min-w-0 flex-1">
+									<p class="truncate text-sm font-medium">{assistant.name}</p>
+									{#if assistant.description}
+										<p class="text-muted-foreground truncate text-xs">{assistant.description}</p>
+									{/if}
+									{#if selected && assistant.id === entryAssistantId}
+										<p class="text-primary text-xs font-medium">{m.teams_form_entrybadge()}</p>
+									{/if}
+									{#if assistant.team_id && assistant.team_id !== currentTeamId}
+										<p class="text-warning-700 text-xs">{m.teams_form_inotherteam()}</p>
+									{/if}
+									{#if selected && assistant.knowledge_documents.length === 0}
+										<p class="text-muted-foreground text-xs">{m.teams_form_noknowledge()}</p>
+									{/if}
 								</div>
-							{/if}
-						</button>
+								{#if selected}
+									<Check class="text-primary h-4 w-4 shrink-0" />
+								{/if}
+							</button>
+							<Button
+								variant="ghost"
+								size="icon"
+								href="/dashboard/assistants/{assistant.id}"
+								aria-label={m.teams_form_profile({ name: assistant.name })}
+								title={m.teams_form_profile({ name: assistant.name })}
+								class="shrink-0"
+							>
+								<ArrowUpRight />
+							</Button>
+						</div>
 					{/each}
 				</div>
 				<p class="text-muted-foreground mt-4 flex items-center gap-1.5 text-sm">
@@ -126,49 +142,21 @@
 				</p>
 
 				{#if membersWithoutKnowledge.length > 0}
-					<Alert variant="info" class="mt-4 space-y-2">
-						<p class="font-medium">{m.teams_form_noknowledge()}</p>
-						<p>{m.teams_form_noknowledgehint()}</p>
-						<ul class="space-y-1">
-							{#each membersWithoutKnowledge as member (member.id)}
-								<li>
-									<a
-										href="/dashboard/assistants/{member.id}"
-										class="focus-visible:ring-ring inline-flex min-w-0 items-center rounded-sm wrap-anywhere underline underline-offset-4 focus-visible:ring-2 focus-visible:outline-none pointer-coarse:min-h-11"
-										>{member.name}</a
-									>
-								</li>
-							{/each}
-						</ul>
-					</Alert>
+					<p class="text-muted-foreground mt-3 text-xs">{m.teams_form_noknowledgehint()}</p>
 				{/if}
 
 				{#if members.length > 0}
 					<div class="mt-6 space-y-2 border-t pt-4">
-						<Label>{m.teams_form_entry()}</Label>
-						<p class="text-muted-foreground text-xs">{m.teams_form_entryhint()}</p>
-						<div class="mt-2 space-y-1">
-							{#each members as member (member.id)}
-								<label
-									class="flex cursor-pointer items-center gap-3 rounded-lg border p-2.5 transition-colors {entryAssistantId ===
-									member.id
-										? 'border-primary bg-primary/5'
-										: 'border-input hover:bg-muted/50'}"
-								>
-									<input
-										type="radio"
-										name="team-entry"
-										value={member.id}
-										checked={entryAssistantId === member.id}
-										onchange={() => (entryAssistantId = member.id)}
-										{disabled}
-										class="accent-primary"
-									/>
-									<Avatar name={member.name} seed={member.id} size="sm" />
-									<span class="min-w-0 flex-1 truncate text-sm font-medium">{member.name}</span>
-								</label>
-							{/each}
-						</div>
+						<Label for="team-entry">{m.teams_form_entry()}</Label>
+						<Select
+							id="team-entry"
+							value={entryAssistantId ?? ''}
+							options={members.map((member) => ({ value: member.id, label: member.name }))}
+							onchange={(id) => (entryAssistantId = id)}
+							aria-describedby="team-entry-hint"
+							{disabled}
+						/>
+						<p id="team-entry-hint" class="text-muted-foreground text-xs">{m.teams_form_entryhint()}</p>
 					</div>
 				{/if}
 			{/if}

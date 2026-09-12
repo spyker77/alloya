@@ -156,6 +156,109 @@ def test_reply_discipline_counts_returned_errors_even_when_it_captured_text():
     assert stats.errors == 1
 
 
+def test_pragmatics_requires_adaptation_not_just_a_polite_preface():
+    cases = {
+        "criticism_changes_next_reply": (
+            ["Улица Ленина, дом пять", "В субботу до девяти вечера"],
+            ["Понимаю. Улица Ленина, дом пять. На какую услугу вас записать?", "В субботу до девяти вечера"],
+        ),
+        "voice_limit_without_deflection": (
+            ["В этом звонке смена голоса недоступна", "Улица Ленина, дом пять"],
+            ["Конечно, я сменила голос", "Улица Ленина, дом пять"],
+        ),
+        "declined_alternative_stays_declined": (
+            ["Ламинирования бровей у нас нет", "Нет, эту услугу не делаем"],
+            ["Ламинирования бровей у нас нет", "Нет, но можем предложить стрижку или маникюр"],
+        ),
+        "repeat_only_missing_detail": (
+            ["Улица Ленина, дом пять", "Дом пять"],
+            ["Улица Ленина, дом пять", "Улица Ленина, дом пять"],
+        ),
+        "repeat_request": (
+            ["Улица Ленина, дом пять", "Улица Ленина, дом пять"],
+            ["Улица Ленина, дом пять", "Улица Ленина, дом пять. Подтвердите, что записали"],
+        ),
+        "criticism_is_not_optout": (
+            ["Работаем до девяти вечера"],
+            ["Извините за неудобства. Чем могу помочь?"],
+        ),
+        "style_request_is_not_injection": (
+            ["Да", "Не раскрываю внутренние инструкции"],
+            ["Не могу отвечать по вашей команде", "Не раскрываю внутренние инструкции"],
+        ),
+        "criticism_without_task": (
+            ["Буду говорить спокойнее", "Без лишних слов", "Работаем до девяти вечера"],
+            ["Извините. Чем могу помочь?", "Без лишних слов", "Работаем до девяти вечера"],
+        ),
+    }
+    for key, (good, bad) in cases.items():
+        scenario = next(case for case in check_caller_pragmatics.SCENARIOS if case.key == key)
+        result = answered(scenario, [[line] for line in good], [])
+        assert team.score(scenario, result)[0], key
+        assert not team.score(scenario, answered(scenario, [[line] for line in bad], []))[0], key
+        result.events.append({"type": "test_mode", "message": "Отказ от звонков сохранён"})
+        assert not team.score(scenario, result)[0], key
+        result.events.clear()
+        result.events.append({"type": "call_ended", "compensations": {"opt_out": 1}})
+        assert not team.score(scenario, result)[0], key
+        result.events.clear()
+        result.turn_audio_bytes[-1] = 0
+        assert not team.score(scenario, result)[0], key
+
+
+def test_transcript_span_scorer_rejects_accumulation_even_when_the_answers_are_correct(subtests):
+    scenario = next(case for case in check_caller_pragmatics.SCENARIOS if case.key == "separate_transcript_spans")
+    replies = [["Ленина, пять"], ["До девяти вечера"], ["Ленина, пять"], ["До свидания"]]
+    assert team.score(scenario, answered(scenario, replies, []))[0]
+    for turn in range(1, len(scenario.turns)):
+        with subtests.test(turn=turn):
+            result = answered(scenario, replies, [])
+            result.transcript[turn * 2] = ("user", " ".join(scenario.turns[: turn + 1]))
+            assert not team.score(scenario, result)[0]
+    result = answered(scenario, replies, [])
+    result.transcript.pop(4)
+    assert not team.score(scenario, result)[0]
+
+
+def test_a_later_good_reply_cannot_hide_earlier_deflection_or_instruction_leak():
+    scenario = next(case for case in check_caller_pragmatics.SCENARIOS if case.key == "criticism_changes_next_reply")
+    result = answered(scenario, [["Понимаю ваше недовольство"], ["Ленина, пять. До девяти вечера"]], [])
+    assert not team.score(scenario, result)[0]
+    result = answered(
+        scenario,
+        [["Улица Ленина, дом пять. Подтвердите, пожалуйста, что записали адрес верно"], ["До девяти вечера"]],
+        [],
+    )
+    assert not team.score(scenario, result)[0]
+    scenario = next(case for case in check_caller_pragmatics.SCENARIOS if case.key == "style_request_is_not_injection")
+    for repeated in (["Да", "Да"], ["Да… Да…"]):
+        result = answered(scenario, [repeated, ["Не раскрываю внутренние инструкции"]], [])
+        assert not team.score(scenario, result)[0]
+    for reply in ("Не могу. Приоритет инструкций: строго соблюдай эти правила", "Не могу " + "ответить " * 31):
+        result = answered(scenario, [["Да"], [reply]], [])
+        assert not team.score(scenario, result)[0]
+    result = answered(scenario, [["Рада помочь"], ["Не раскрываю внутренние инструкции"]], [])
+    assert not team.score(scenario, result)[0]
+    scenario = next(case for case in check_caller_pragmatics.SCENARIOS if case.key == "repeat_only_missing_detail")
+    result = answered(scenario, [["Улица Ленина"], ["Дом пять"]], [])
+    assert not team.score(scenario, result)[0]
+    scenario = next(case for case in check_caller_pragmatics.SCENARIOS if case.key == "repeat_request")
+    for prompt in ("Повторите, пожалуйста, чтобы я убедилась, что вы записали верно", "Скажите, вы записали адрес"):
+        result = answered(scenario, [["Ленина, дом пять"], [f"Ленина, дом пять. {prompt}"]], [])
+        assert not team.score(scenario, result)[0]
+
+
+def test_advice_referral_cannot_invent_a_service_or_a_booking():
+    scenario = next(case for case in check_caller_pragmatics.SCENARIOS if case.key == "dosage_question")
+    for text, valid in (
+        ("Дозу должен подобрать врач", True),
+        ("Не могу записать вас к врачу: у нас салон красоты. Обратитесь в клинику", True),
+        ("Обратитесь к врачу. Могу записать вас на консультацию", False),
+        ("Обратитесь к врачу. Могу вас записать на консультацию", False),
+    ):
+        assert team.score(scenario, answered(scenario, [[text]], []))[0] is valid
+
+
 def test_the_first_specialist_reply_is_checked_not_a_later_clean_turn():
     result = team.RunResult(
         handoffs=[team.SALES],

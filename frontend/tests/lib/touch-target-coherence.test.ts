@@ -8,6 +8,7 @@ const read = (rel: string) => readFileSync(resolve(UI, rel), 'utf8');
 const TOUCH_BUMPED: Record<string, string> = {
 	'button/button.svelte': 'sm sits at 40px — pagination, filter bars and dialog footers all use it',
 	'row-actions/row-actions.svelte': 'icon actions were 36px and sat 4px from a destructive delete',
+	'email-list-input/email-list-input.svelte': 'recipient removal was a bare 16px icon',
 	'mobile-sort-selector/mobile-sort-selector.svelte': 'the sort control was 36px on every list page',
 	'segmented-control/segmented-control.svelte':
 		'segments were 32px tall in all 11 usages — height comes from py-1.5, not from the container width'

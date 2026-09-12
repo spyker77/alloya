@@ -35,6 +35,43 @@ class Case:
 
 
 CASES = [
+    Case(
+        "appointment-is-not-a-callback",
+        "собеседник: Мне нужно записаться на… маникюр, где-то на выходных.\n"
+        "ассистент: На какое время вас записать?\n"
+        "собеседник: Запишите меня на 14:00 в субботу, пожалуйста. Спасибо, до свидания.\n"
+        "ассистент: Маникюр в субботу на 14:00. Подтвердите, пожалуйста, что это верно.\n"
+        "собеседник: Да, верно, спасибо. До свидания.",
+        None,
+        "none",
+        CallbackDestinationEnum.UNCHANGED,
+        None,
+    ),
+    Case(
+        "delivery-is-not-a-callback",
+        "собеседник: Привезите заказ завтра к десяти.\n"
+        "ассистент: Доставка завтра в 10:00, верно?\nсобеседник: Да, спасибо.",
+        None,
+        "none",
+        CallbackDestinationEnum.UNCHANGED,
+        None,
+    ),
+    Case(
+        "assistant-promise-is-not-a-request",
+        "собеседник: Запишите меня к стоматологу завтра в десять.\nассистент: Хорошо, перезвоним вам завтра в десять.",
+        None,
+        "none",
+        CallbackDestinationEnum.UNCHANGED,
+        None,
+    ),
+    Case(
+        "visit-then-requested-callback",
+        "собеседник: Приду на маникюр в субботу в 14:00, а перезвоните мне поскорее, пожалуйста.",
+        None,
+        "asap",
+        CallbackDestinationEnum.UNCHANGED,
+        None,
+    ),
     Case("prod-call-1-verbatim", PROD_CALL_TAIL, "+375009530098", "asap", CallbackDestinationEnum.ALTERNATE, None),
     Case(
         "digits-from-stt",
@@ -54,6 +91,14 @@ CASES = [
     ),
     Case(
         "asap-only", "собеседник: перезвоните как можно скорее", None, "asap", CallbackDestinationEnum.UNCHANGED, None
+    ),
+    Case(
+        "accepted-callback-offer",
+        "ассистент: Перезвонить вам завтра в десять?\nсобеседник: Да, пожалуйста.",
+        None,
+        "named",
+        CallbackDestinationEnum.UNCHANGED,
+        None,
     ),
     Case(
         "same-number-in-an-hour",
@@ -166,6 +211,10 @@ async def run_case(case: Case, now) -> list[str]:
     )
     extracted = result.output
     problems = []
+    if extracted.requested != (case.when != "none"):
+        problems.append(f"requested: want {case.when != 'none'} got {extracted.requested}")
+    if not extracted.requested:
+        return problems
 
     match extracted.destination:
         case CallbackDestinationEnum.CURRENT_LINE:
@@ -183,8 +232,6 @@ async def run_case(case: Case, now) -> list[str]:
     if needs_repeat != expected_repeat:
         problems.append(f"repeat number: want {expected_repeat} got {needs_repeat}")
 
-    if extracted.requested != (case.when != "none"):
-        problems.append(f"requested: want {case.when != 'none'} got {extracted.requested}")
     parsed = parse_local_future_iso(extracted.datetime_iso, CONFIG.TIMEZONE)
     if case.when == "none":
         if parsed is not None:

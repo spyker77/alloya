@@ -1,0 +1,8 @@
+{% extends "_base.html" %}
+{% block title %}{{ subject }}{% endblock %}
+{% block preheader %}Уведомление от аллоя{% endblock %}
+{% block content %}
+    <h1>{{ subject }}</h1>
+    <p>{% for line in body_lines %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>
+    {% if link %}{{ cta(link, "Открыть в аллоя") }}{% endif %}
+{% endblock %}

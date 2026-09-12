@@ -33,14 +33,13 @@ class TeammateRef(BaseModel):
         return covered_zone(self.specialty, self.description)
 
 
-class AssistantConfig(BaseModel):
+class AssistantConfigSnapshot(BaseModel):
     workspace_id: UUID
     assistant_id: UUID | None = None
     team_id: UUID | None = None
     name: str
     description: str | None = None
     specialty: str | None = None
-    system_prompt: str
     raw_system_prompt: str
     voice: VoiceEnum
     amplua: YandexAmpluaEnum = YandexAmpluaEnum.NEUTRAL
@@ -56,6 +55,10 @@ class AssistantConfig(BaseModel):
     enabled_integration_connection_ids: list[UUID] | None = None
     enabled_mcp_connection_ids: list[UUID] | None = None
     teammates: list[TeammateRef] = Field(default_factory=list)
+
+
+class AssistantConfig(AssistantConfigSnapshot):
+    system_prompt: str
 
 
 class CallMessage(BaseModel):
@@ -80,6 +83,7 @@ class LiveCallMessage(BaseModel):
     message: str
     sequence: int = Field(ge=0)
     created_at: datetime
+    updated_at: datetime
     audio_offset_ms: int | None = None
     action_outcome: ActionOutcome | None = None
 
@@ -158,7 +162,7 @@ class LatencyResponse(BaseModel):
 class ConfigSegmentResponse(BaseModel):
     assistant_id: UUID | None = None
     name: str | None = None
-    config: AssistantConfig | None = None
+    config: AssistantConfigSnapshot | None = None
     at: datetime | None = None
     reason: str | None = None
     confidence: float | None = None
@@ -194,7 +198,7 @@ class CallResponse(BaseModel):
     error: str | None
     assistant_id: UUID | None
     team_id: UUID | None
-    assistant_config: AssistantConfig | None
+    assistant_config: AssistantConfigSnapshot | None
     assistant_config_history: list[ConfigSegmentResponse] | None
     created_at: datetime
     updated_at: datetime

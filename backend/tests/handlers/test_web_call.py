@@ -80,7 +80,7 @@ def _make_handler(**overrides) -> WebCallHandler:
         ),
         transcript=handler.state.messages,
     )
-    handler.send_to_browser = AsyncMock()
+    handler.send_to_browser = AsyncMock(return_value=True)
     handler._handle_tool_call = AsyncMock()
     return handler
 
@@ -251,7 +251,7 @@ async def test_web_injected_audio_is_marked(monkeypatch):
     handler = _make_handler()
     monkeypatch.setattr("asyncio.sleep", AsyncMock())  # skip the echo-tail wait
 
-    await handler._cp_play_pcm(b"\x00\x00" * 240, 24000, IDLE_REENGAGE_LINE)
+    await handler._cp_play_pcm(b"\x00\x00" * 240, 24000, IDLE_REENGAGE_LINE, None)
 
     audio = [
         c.args[0]
@@ -284,7 +284,7 @@ async def test_web_drops_own_nudge_echo_during_playback():
     handler.state.messages = []
     handler._idle_reengaged = True
     handler._cp_self_speech = IDLE_REENGAGE_LINE
-    handler.send_to_browser = AsyncMock()
+    handler.send_to_browser = AsyncMock(return_value=True)
 
     await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})
     await handler._handle_openai_message(
@@ -302,11 +302,12 @@ async def test_web_drops_own_nudge_echo_during_playback():
 
 async def test_two_clips_never_share_the_wire_or_the_echo_guard():
     handler = _make_handler()
-    handler.send_to_browser = AsyncMock()
+    handler.send_to_browser = AsyncMock(return_value=True)
     guard_during_send: list[str | None] = []
 
     async def record_guard(piece, rate):
         guard_during_send.append(handler._cp_self_speech)
+        return True
 
     handler._cp_send_audio_chunk = record_guard
     rate = 24000
@@ -315,9 +316,9 @@ async def test_two_clips_never_share_the_wire_or_the_echo_guard():
 
     async def preempt():
         await asyncio.sleep(0.05)
-        await handler._cp_play_pcm(goodbye, rate, IDLE_FAREWELL_LINE)
+        await handler._cp_play_pcm(goodbye, rate, IDLE_FAREWELL_LINE, None)
 
-    await asyncio.gather(handler._cp_play_pcm(nudge, rate, IDLE_REENGAGE_LINE), preempt())
+    await asyncio.gather(handler._cp_play_pcm(nudge, rate, IDLE_REENGAGE_LINE, None), preempt())
 
     assert guard_during_send
     assert None not in guard_during_send
@@ -330,7 +331,7 @@ async def test_two_clips_never_share_the_wire_or_the_echo_guard():
 async def test_web_cp_play_pcm_paces_the_clip_and_holds_the_guard():
     clock = DrivenClock()
     handler = _make_handler(clock=clock)
-    handler.send_to_browser = AsyncMock()
+    handler.send_to_browser = AsyncMock(return_value=True)
     flags: list[tuple[float, bool]] = []
 
     async def record(seconds):
@@ -340,7 +341,7 @@ async def test_web_cp_play_pcm_paces_the_clip_and_holds_the_guard():
     rate, seconds = 24000, 2.0
     pcm = bytes(range(256)) * (int(rate * 2 * seconds) // 256)
 
-    await handler._cp_play_pcm(pcm, rate, IDLE_REENGAGE_LINE)
+    await handler._cp_play_pcm(pcm, rate, IDLE_REENGAGE_LINE, None)
 
     sent = [base64.b64decode(c.args[0]["audio"]) for c in handler.send_to_browser.await_args_list]
     assert len(sent) > 1
@@ -353,7 +354,7 @@ async def test_web_cp_play_pcm_paces_the_clip_and_holds_the_guard():
 
 async def test_web_injected_clip_stops_when_the_caller_talks_over_it(monkeypatch):
     handler = _make_handler()
-    handler.send_to_browser = AsyncMock()
+    handler.send_to_browser = AsyncMock(return_value=True)
     rate, seconds = 24000, 60.0
     pcm = b"\x00\x00" * int(rate * seconds)
 
@@ -363,7 +364,7 @@ async def test_web_injected_clip_stops_when_the_caller_talks_over_it(monkeypatch
 
     monkeypatch.setattr("asyncio.sleep", abort_after_two_chunks)
 
-    await handler._cp_play_pcm(pcm, rate, "длинный ответ из базы знаний")
+    await handler._cp_play_pcm(pcm, rate, "длинный ответ из базы знаний", None)
 
     full_clip_chunks = seconds / TIMEOUTS.INJECTED_CHUNK_SECONDS
     assert handler.send_to_browser.await_count < full_clip_chunks / 10
@@ -373,7 +374,7 @@ async def test_web_injected_clip_stops_when_the_caller_talks_over_it(monkeypatch
 
 async def test_web_injected_clip_stops_when_the_call_finalizes(monkeypatch):
     handler = _make_handler()
-    handler.send_to_browser = AsyncMock()
+    handler.send_to_browser = AsyncMock(return_value=True)
     rate = 24000
     pcm = b"\x00\x00" * int(rate * 60.0)
 
@@ -382,14 +383,14 @@ async def test_web_injected_clip_stops_when_the_call_finalizes(monkeypatch):
             handler.state.finalized = True
 
     monkeypatch.setattr("asyncio.sleep", finalize_after_two_chunks)
-    await handler._cp_play_pcm(pcm, rate, "длинный ответ из базы знаний")
+    await handler._cp_play_pcm(pcm, rate, "длинный ответ из базы знаний", None)
 
     assert handler.send_to_browser.await_count < 10
 
 
 async def test_web_injected_clip_stops_once_the_leg_is_hanging_up(monkeypatch):
     handler = _make_handler()
-    handler.send_to_browser = AsyncMock()
+    handler.send_to_browser = AsyncMock(return_value=True)
     rate = 24000
     pcm = b"\x00\x00" * int(rate * 60.0)
 
@@ -398,7 +399,7 @@ async def test_web_injected_clip_stops_once_the_leg_is_hanging_up(monkeypatch):
             handler.state.ending = True  # what _cp_ending reads on this leg
 
     monkeypatch.setattr("asyncio.sleep", end_after_two_chunks)
-    await handler._cp_play_pcm(pcm, rate, "длинный ответ из базы знаний")
+    await handler._cp_play_pcm(pcm, rate, "длинный ответ из базы знаний", None)
 
     assert handler._cp_ending is True
     assert handler.send_to_browser.await_count < 10
@@ -406,7 +407,7 @@ async def test_web_injected_clip_stops_once_the_leg_is_hanging_up(monkeypatch):
 
 async def test_web_a_real_caller_transcript_aborts_the_clip(monkeypatch):
     handler = _make_handler()
-    handler.send_to_browser = AsyncMock()
+    handler.send_to_browser = AsyncMock(return_value=True)
     handler.state.messages = []
     handler._launch_control_decision = MagicMock()
     rate = 24000
@@ -422,7 +423,7 @@ async def test_web_a_real_caller_transcript_aborts_the_clip(monkeypatch):
             )
 
     monkeypatch.setattr("asyncio.sleep", caller_speaks_after_two_chunks)
-    await handler._cp_play_pcm(pcm, rate, IDLE_REENGAGE_LINE)
+    await handler._cp_play_pcm(pcm, rate, IDLE_REENGAGE_LINE, None)
 
     assert handler._cp_self_speech_aborted is True
     assert handler.send_to_browser.await_count < 10
@@ -431,7 +432,7 @@ async def test_web_a_real_caller_transcript_aborts_the_clip(monkeypatch):
 
 async def test_web_our_own_echo_does_not_abort_the_clip(monkeypatch):
     handler = _make_handler()
-    handler.send_to_browser = AsyncMock()
+    handler.send_to_browser = AsyncMock(return_value=True)
     handler.state.messages = []
     rate = 24000
     pcm = b"\x00\x00" * int(rate * 4.0)
@@ -446,7 +447,7 @@ async def test_web_our_own_echo_does_not_abort_the_clip(monkeypatch):
             )
 
     monkeypatch.setattr("asyncio.sleep", echo_after_two_chunks)
-    await handler._cp_play_pcm(pcm, rate, IDLE_REENGAGE_LINE)
+    await handler._cp_play_pcm(pcm, rate, IDLE_REENGAGE_LINE, None)
 
     assert handler._cp_self_speech_aborted is False
     assert handler.state.messages == []  # and the echo was not committed as a caller turn
@@ -454,7 +455,7 @@ async def test_web_our_own_echo_does_not_abort_the_clip(monkeypatch):
 
 async def test_a_caller_who_speaks_during_synthesis_is_not_talked_over(monkeypatch):
     handler = _make_handler()
-    handler.send_to_browser = AsyncMock()
+    handler.send_to_browser = AsyncMock(return_value=True)
     handler._cp_commit_assistant_turn = AsyncMock()
 
     async def slow_synth(text, voice, amplua, sample_rate=None):
@@ -966,7 +967,9 @@ async def test_junk_transcript_not_committed():
     )
 
     assert handler.state.messages == []
-    handler.send_to_browser.assert_not_called()
+    assert not any(
+        sent.args[0].get("type") in {"transcript", "audio"} for sent in handler.send_to_browser.call_args_list
+    )
     handler._launch_control_decision.assert_not_called()
 
 
@@ -1426,7 +1429,7 @@ async def test_web_reconnect_asks_again_when_the_session_never_answered_and_nobo
 
 
 async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monkeypatch):
-    handler = _make_handler()
+    handler = _make_handler(clock=DrivenClock())
     handler.assistant_config.voice = YandexVoiceEnum.LERA
     handler.system_message = "BASE PROMPT"
     handler.state.messages = [
@@ -1435,7 +1438,7 @@ async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monk
     ]
     handler.state.waiting_for_initial_greeting = True
     handler._cp_push_session_update = AsyncMock()
-    handler._cp_play_pcm = AsyncMock()  # swallow audio egress; keep the REAL persist so the bridge line lands
+    handler._cp_send_audio_chunk = AsyncMock(return_value=True)
     monkeypatch.setattr(
         "src.handlers.call_helpers.control_plane.synthesize_injected_line",
         AsyncMock(return_value=b"\x00\x00"),
@@ -1448,8 +1451,10 @@ async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monk
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.CostService.record_cost", costs)
 
     await handler._cp_reconnect_session()
+    await handler._cp_drain_history()
     await handler._cp_drain_costs()
     costs.assert_awaited_once()
+    handler._cp_send_audio_chunk.assert_awaited_once_with(b"\x00\x00", handler._cp_audio_rate)
 
     assert any(m.content == RECONNECT_BRIDGE_LINE for m in handler.state.messages)  # the buggy path was truly exercised
     driven = [orjson.loads(c.args[0]) for c in new_ws.send.await_args_list]
@@ -1676,12 +1681,12 @@ async def test_silence_clock_does_not_advance_through_our_own_injected_speech(mo
     clock = 1000.0
     monkeypatch.setattr(clock_module.time, "monotonic", lambda: clock)
     handler._cp_mark_activity()  # caller's last turn ends now
-    handler._cp_send_audio_chunk = AsyncMock()
+    handler._cp_send_audio_chunk = AsyncMock(return_value=True)
     monkeypatch.setattr("asyncio.sleep", AsyncMock())  # the loop paces in real time — don't wait out the clip
 
     rate = 24000
     answer_seconds = 65
-    await handler._cp_play_pcm(b"\x00\x00" * (rate * answer_seconds), rate, "длинный ответ из базы знаний")
+    await handler._cp_play_pcm(b"\x00\x00" * (rate * answer_seconds), rate, "длинный ответ из базы знаний", None)
 
     nudge_at = LIMITS.SILENCE_TIMEOUT - TIMEOUTS.IDLE_REENGAGE_LEAD
     for elapsed in (nudge_at, LIMITS.SILENCE_TIMEOUT, answer_seconds - 1):
@@ -1697,7 +1702,7 @@ async def test_web_genuine_barge_in_over_an_injected_line_flushes_the_browser():
     handler.state.messages = []
     handler._cp_self_speech = IDLE_REENGAGE_LINE  # a long injected KB answer is mid-flight
     handler._launch_control_decision = MagicMock()
-    handler.send_to_browser = AsyncMock()
+    handler.send_to_browser = AsyncMock(return_value=True)
 
     await handler._handle_openai_message(
         {
@@ -1714,7 +1719,7 @@ async def test_web_own_echo_over_an_injected_line_does_not_flush_the_browser():
     handler = _make_handler()
     handler.state.messages = []
     handler._cp_self_speech = IDLE_REENGAGE_LINE
-    handler.send_to_browser = AsyncMock()
+    handler.send_to_browser = AsyncMock(return_value=True)
 
     await handler._handle_openai_message(
         {
@@ -1733,7 +1738,7 @@ async def test_web_speech_started_stops_injected_playback_without_crediting_a_tu
     handler.state.messages = []
     handler._idle_reengaged = True
     handler._cp_self_speech = IDLE_REENGAGE_LINE
-    handler.send_to_browser = AsyncMock()
+    handler.send_to_browser = AsyncMock(return_value=True)
 
     await handler._handle_openai_message({"type": "input_audio_buffer.speech_started"})
 
@@ -1777,7 +1782,7 @@ async def test_web_kb_dead_turn_redrives_grounded_facts_when_synthesis_fails(mon
 
 
 def _owe_for(handler, seconds: float) -> None:
-    handler._cp_owed_since = monotonic() - seconds  # the debt is a timestamp; nothing to sleep on, nothing to leak
+    handler._cp_owed_since = handler.clock.now() - seconds
 
 
 async def test_a_caller_turn_that_gets_no_audio_at_all_is_rescued():
@@ -1891,19 +1896,24 @@ async def test_a_session_that_ignores_the_redrive_is_reconnected():
 
 
 async def test_a_caller_is_never_left_in_silence_once_reconnects_are_spent():
-    handler = _make_handler()
+    handler = _make_handler(clock=DrivenClock())
+    handler.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE * 3)
     handler.turn.audio_forwarded = False
     handler._reconnect_count = LIMITS.MAX_CONSECUTIVE_RECONNECTS
-    handler._cp_play_reengagement = AsyncMock(return_value=True)
-    handler._cp_apply_end = AsyncMock()
+    pcm = b"\x02\x00" * 1200
+    handler._cp_synthesize_reengagement = AsyncMock(return_value=pcm)
 
     handler._cp_on_caller_turn()
     handler._cp_remedy_attempted = True
     _owe_for(handler, TIMEOUTS.PROVIDER_QUIET_DEADLINE * 2)
     await handler._cp_tick_response_debt()
+    await handler._cp_drain_history()
 
-    handler._cp_play_reengagement.assert_awaited_once_with(PROVIDER_STALLED_LINE)
-    handler._cp_apply_end.assert_awaited_once()
+    frames = [sent.args[0] for sent in handler.send_to_browser.call_args_list]
+    assert sum(len(base64.b64decode(frame["audio"])) for frame in frames if frame.get("type") == "audio") == len(pcm)
+    assert [frame["text"] for frame in frames if frame.get("type") == "transcript"][-1:] == [PROVIDER_STALLED_LINE]
+    assert [frame["reason"] for frame in frames if frame.get("type") == "call_ended"] == ["assistant_request"]
+    assert handler.state.finalized
 
 
 async def test_the_debt_stands_down_while_a_control_line_is_still_synthesizing():
