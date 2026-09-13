@@ -7,6 +7,7 @@
 
 	export interface RowAction {
 		label: string;
+		feedback?: string;
 		icon: IconComponent;
 		onclick?: () => void;
 		href?: string;
@@ -20,7 +21,7 @@
 
 <div class={cn('flex items-center justify-end gap-1 pointer-coarse:gap-2', className)}>
 	{#each actions as action (action.label)}
-		<Tooltip content={action.label}>
+		<Tooltip content={action.feedback ?? action.label}>
 			{#snippet trigger({ props })}
 				<Button
 					{...props}
@@ -33,7 +34,7 @@
 					)}
 					disabled={action.disabled || action.busy}
 					onclick={action.onclick}
-					aria-label={action.label}
+					aria-label={action.feedback ?? action.label}
 				>
 					{#if action.busy}
 						<Spinner size="sm" />

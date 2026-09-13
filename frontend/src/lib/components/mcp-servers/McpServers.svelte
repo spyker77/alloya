@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import { McpAuthType, McpTransport } from '$lib/constants';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
@@ -445,10 +446,7 @@
 			</fieldset>
 		{/if}
 
-		<div class="flex justify-end gap-2 pt-2">
-			<Button type="button" variant="outline" onclick={() => setDialogOpen(false)} disabled={addAction.isLoading}>
-				{m.common_cancel()}
-			</Button>
+		<ActionGroup layout="stack" class="pt-2 sm:justify-end">
 			<Button
 				type="submit"
 				loading={addAction.isLoading}
@@ -456,7 +454,10 @@
 			>
 				{addAction.isLoading ? m.mcpservers_connecting() : editingConnection ? m.common_save() : m.mcpservers_connect()}
 			</Button>
-		</div>
+			<Button type="button" variant="outline" onclick={() => setDialogOpen(false)} disabled={addAction.isLoading}>
+				{m.common_cancel()}
+			</Button>
+		</ActionGroup>
 	</form>
 </Dialog>
 

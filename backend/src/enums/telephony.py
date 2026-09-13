@@ -140,6 +140,11 @@ class TurnPlacementEnum(StrEnum):
     OPEN_TURN = "open_turn"
 
 
+class TranscriptScopeEnum(StrEnum):
+    ITEM = "item"
+    CUMULATIVE = "cumulative"
+
+
 class SpeakerEnum(StrEnum):
     CALLER = "caller"
     ASSISTANT = "assistant"

@@ -57,10 +57,10 @@ spec:
             {{- include "alloya.containerSecurityContext" . | nindent 12 }}
           {{- include "alloya.initContainerResources" . | nindent 10 }}
         {{- end }}
-        {{- if .Values.minio.enabled }}
-        - name: wait-for-minio
+        {{- if .Values.storage.enabled }}
+        - name: wait-for-storage
           image: {{ .Values.images.initHelper }}
-          command: ["sh", "-c", "until nc -z {{ .Release.Name }}-minio {{ .Values.minio.apiPort }}; do echo waiting for minio; sleep 2; done"]
+          command: ["sh", "-c", "until wget -q --spider http://{{ .Release.Name }}-storage:{{ .Values.storage.apiPort }}/readyz; do sleep 2; done"]
           securityContext:
             {{- include "alloya.containerSecurityContext" . | nindent 12 }}
           {{- include "alloya.initContainerResources" . | nindent 10 }}

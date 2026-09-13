@@ -5,10 +5,8 @@ import time
 
 import orjson
 import pytest
-from tests.e2e.audio import speech_like_pcm
+from tests.e2e.caller import CALLER_SPEECH_MS, caller_speech_pcm
 from tests.e2e.seed import seed_web_kb_caller
-
-from src.handlers.call_helpers.response_output import CUT_MARKER
 
 pytestmark = [pytest.mark.e2e, pytest.mark.kbrace]
 
@@ -16,13 +14,12 @@ RATE = 24000
 FRAME_MS = 20
 FRAME_BYTES = RATE * FRAME_MS // 1000 * 2
 SILENCE_FRAME = base64.b64encode(b"\x00" * FRAME_BYTES).decode()
-CALLER_SPEECH_MS = 1200
 ANSWER_WITHIN_SECONDS = 2.0
 LISTEN_SECONDS = 12.0
 
 
 def caller_speech_frames() -> list[str]:
-    pcm = speech_like_pcm(CALLER_SPEECH_MS, RATE)
+    pcm = caller_speech_pcm(CALLER_SPEECH_MS, RATE)
     return [base64.b64encode(pcm[start : start + FRAME_BYTES]).decode() for start in range(0, len(pcm), FRAME_BYTES)]
 
 
@@ -33,6 +30,7 @@ async def send_frames(ws, frames: list[str]) -> None:
 
 
 async def test_a_narrated_search_is_answered_from_the_knowledge_base_before_the_dead_air_budget(web_call):
+    frames = caller_speech_frames()
     events: list[tuple[float, str, dict]] = []
     answered = asyncio.Event()
     async with web_call(seed_web_kb_caller) as (_workspace_id, ws):
@@ -49,13 +47,13 @@ async def test_a_narrated_search_is_answered_from_the_knowledge_base_before_the_
                     kind == "transcript"
                     and message.get("speaker") == "assistant"
                     and "4000" in message.get("text", "")
-                    and not message["text"].endswith(CUT_MARKER)
+                    and message.get("interrupted") is False
                 ):
                     answered.set()
 
         reader = asyncio.create_task(pump())
         try:
-            await send_frames(ws, caller_speech_frames())
+            await send_frames(ws, frames)
             deadline = time.monotonic() + LISTEN_SECONDS
             while not answered.is_set() and time.monotonic() < deadline:
                 await ws.send(orjson.dumps({"type": "audio", "audio": SILENCE_FRAME}).decode())
@@ -76,7 +74,7 @@ async def test_a_narrated_search_is_answered_from_the_knowledge_base_before_the_
         if t >= asked_at
         and kind == "said_by_assistant"
         and "4000" in message.get("text", "")
-        and not message["text"].endswith(CUT_MARKER)
+        and message.get("interrupted") is False
     ]
     assert answers, timeline
     sequence = answers[0]["sequence"]

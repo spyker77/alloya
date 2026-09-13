@@ -117,7 +117,7 @@
 <DashboardPageMeta title={m.live_title()} />
 
 <div class="space-y-6">
-	<PageHeader title={m.live_title()}>
+	<PageHeader title={m.live_title()} actionLayout="compact">
 		{#snippet actions()}
 			<div class="flex items-center gap-2">
 				{#if wsState.status === 'connecting'}
@@ -304,6 +304,7 @@
 								{:else}
 									<ChatBubble
 										content={row.content}
+										interrupted={row.interrupted}
 										role={speakerRole(row.speaker)}
 										isFirstInGroup={row.isFirstInGroup}
 										isLastInGroup={row.isLastInGroup}

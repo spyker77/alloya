@@ -7,7 +7,6 @@ import pytest
 
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.response_output import (
-    CUT_MARKER,
     KB_DEAD_TURN_RECOVERY_INSTRUCTIONS,
     KB_GROUNDED_RECOVERY_INSTRUCTIONS,
     TOOL_GROUNDED_RECOVERY_INSTRUCTIONS,
@@ -33,20 +32,7 @@ def unclassified(*tool_names: str) -> ToolClassification:
     return ToolClassification(frozenset(tool_names), frozenset(tool_names), frozenset(tool_names))
 
 
-def test_committable_text_reflects_what_was_heard():
-    heard = ResponseOutput("Здравствуйте", [], False, narrated_search=False)
-    assert heard.committable_text(heard=True, interrupted=False, truncated=False) == "Здравствуйте"
-    assert heard.committable_text(heard=False, interrupted=False, truncated=False) == ""
-    narrated = ResponseOutput("Минутку, уточню.", [], False, narrated_search=True)
-    assert narrated.committable_text(heard=True, interrupted=False, truncated=False) == "Минутку, уточню."
-    assert narrated.committable_text(heard=False, interrupted=False, truncated=False) == ""  # muted filler → not shown
-
-
-def test_a_truncated_commit_carries_the_cut_marker():
-    out = ResponseOutput("У нас три тарифа. Первый — «Росток» за", [], False, narrated_search=False)
-    stamped = out.committable_text(heard=True, interrupted=False, truncated=True)
-    assert stamped.endswith(CUT_MARKER)
-    assert out.committable_text(heard=True, interrupted=False, truncated=False) == out.text
+# muted filler → not shown
 
 
 def test_produced_real_turn():
@@ -255,7 +241,7 @@ async def test_process_preserves_only_the_prefix_before_fabricated_evidence(mach
 
     assert out.fabricated_result is True
     assert out.text == "Сейчас уточню."
-    assert out.committable_text(heard=True, interrupted=False, truncated=False) == "Сейчас уточню."
+    assert (out).text == "Сейчас уточню."
     dispatch.assert_not_awaited()
 
 
@@ -328,11 +314,7 @@ _NAME_AGNOSTIC = [
 
 async def _committable(leak: str) -> str:
     output = [{"content": [{"type": "output_text", "text": leak}]}]
-    return (await process_response_output(output, names(*_GRID_OFFERED), AsyncMock(), "completed")).committable_text(
-        heard=True,
-        interrupted=False,
-        truncated=False,
-    )
+    return (await process_response_output(output, names(*_GRID_OFFERED), AsyncMock(), "completed")).text
 
 
 def _machinery(text: str) -> list[str]:
@@ -416,15 +398,6 @@ async def test_a_narrated_external_READ_is_still_recovered():
     )
 
     assert [c["name"] for c in dispatched] == ["yclients_search_services"]
-
-
-def test_a_turn_the_caller_barged_into_is_marked_not_trimmed():
-    said = "Хорошо, записываю вас на маникюр в субботу"
-    out = ResponseOutput(text=said, citations=[], dispatched_tool=False, narrated_search=False)
-
-    assert out.committable_text(heard=True, interrupted=False, truncated=False) == said
-    assert out.committable_text(heard=True, interrupted=True, truncated=False) == f"{said}{CUT_MARKER}"
-    assert out.committable_text(heard=False, interrupted=True, truncated=False) == ""
 
 
 def test_interruption_does_not_leak_into_the_next_turn():

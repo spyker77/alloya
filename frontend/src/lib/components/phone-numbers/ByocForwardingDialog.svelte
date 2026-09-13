@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
@@ -292,12 +293,7 @@
 			</div>
 		{/if}
 
-		<div class="flex justify-end gap-2 border-t pt-4">
-			{#if !embedded}
-				<Button variant="outline" type="button" onclick={handleClose} disabled={isSubmitting}>
-					{m.common_cancel()}
-				</Button>
-			{/if}
+		<ActionGroup layout="stack" class="border-t pt-4 sm:justify-end">
 			{#if isLoadingCatalog || categories.length > 0}
 				<Button
 					type="submit"
@@ -314,7 +310,12 @@
 					{/if}
 				</Button>
 			{/if}
-		</div>
+			{#if !embedded}
+				<Button variant="outline" type="button" onclick={handleClose} disabled={isSubmitting}>
+					{m.common_cancel()}
+				</Button>
+			{/if}
+		</ActionGroup>
 	</form>
 {/snippet}
 

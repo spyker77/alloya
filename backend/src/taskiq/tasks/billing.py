@@ -12,7 +12,6 @@ from src.enums.notification import NotificationEventEnum
 from src.enums.telephony import BILLABLE_RENTED_SOURCES, PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.handlers.call_helpers.telephony.livekit_sip_trunks import LiveKitSipTrunkManager
 from src.infrastructure.db import db_context, lock_and_refresh
-from src.infrastructure.email import send_email
 from src.infrastructure.numbers.factory import rental_cost_source_for
 from src.models.balance_entry import BalanceEntry
 from src.models.billing import RENEWAL_DUE_LEAD, Payment, Subscription, mark_low_balance_alert
@@ -23,8 +22,9 @@ from src.services.billing_invariants import billing_violations
 from src.services.billing_notifications import notify_phone_released, notify_phone_suspended
 from src.services.conversion import upload_pending_conversions
 from src.services.cost_tracking import record_rental_cost
+from src.services.email import send_financial_review_email
 from src.services.financial_lock import lock_workspace_subscription
-from src.services.financial_review import collect_financial_review, render_financial_review
+from src.services.financial_review import collect_financial_review
 from src.services.fx import refresh_usd_rate
 from src.services.ledger import apply_balance_delta
 from src.services.live import publish_phone_status_changed
@@ -345,8 +345,7 @@ async def financial_review_digest_task() -> dict[str, Any]:
         review = await collect_financial_review(db, now)
     if not review.sections:
         return {"status": "success", "open_items": 0, "sections": 0, "sent": False}
-    subject, html = render_financial_review(review, now)
-    sent = await send_email(to=CONFIG.EMAIL_OPS, subject=subject, html=html)
+    sent = await send_financial_review_email(CONFIG.EMAIL_OPS, review, now)
     logger.warning(f"Financial review digest: {review.open_items} open items across {len(review.sections)} sections")
     return {"status": "success", "open_items": review.open_items, "sections": len(review.sections), "sent": sent}
 

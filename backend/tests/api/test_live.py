@@ -233,7 +233,14 @@ async def demo_frame(stream):
 def public_demo_call():
     call = Call(id=uuid4(), workspace_id=uuid4(), status=CallStatusEnum.COMPLETED, duration=17)
     call.messages = [
-        Message(call_id=call.id, speaker=speaker, kind=kind, content=f"row {sequence}", sequence=sequence)
+        Message(
+            call_id=call.id,
+            speaker=speaker,
+            kind=kind,
+            content=f"row {sequence}",
+            sequence=sequence,
+            interrupted=False,
+        )
         for sequence, speaker, kind in [
             (4, SpeakerEnum.ASSISTANT, MessageKindEnum.SPEECH),
             (0, SpeakerEnum.CALLER, MessageKindEnum.SPEECH),
@@ -270,9 +277,30 @@ async def test_demo_reconnect_sends_public_terminal_history(demo_stream, public_
             "sentiment_score": None,
             "mood_curve": None,
             "messages": [
-                {"speaker": "caller", "kind": "speech", "message": "row 0", "sequence": 0, "updated_at": None},
-                {"speaker": "operator", "kind": "speech", "message": "row 3", "sequence": 3, "updated_at": None},
-                {"speaker": "assistant", "kind": "speech", "message": "row 4", "sequence": 4, "updated_at": None},
+                {
+                    "speaker": "caller",
+                    "kind": "speech",
+                    "message": "row 0",
+                    "interrupted": False,
+                    "sequence": 0,
+                    "updated_at": None,
+                },
+                {
+                    "speaker": "operator",
+                    "kind": "speech",
+                    "message": "row 3",
+                    "interrupted": False,
+                    "sequence": 3,
+                    "updated_at": None,
+                },
+                {
+                    "speaker": "assistant",
+                    "kind": "speech",
+                    "message": "row 4",
+                    "interrupted": False,
+                    "sequence": 4,
+                    "updated_at": None,
+                },
             ],
         }
         assert await demo_frame(stream) == {"close": 1000}
@@ -320,7 +348,7 @@ async def test_demo_terminal_without_analysis_waits_for_public_final_event(demo_
         for sequence in [4, 0, 3]:
             frame = await demo_frame(stream)
             assert frame["message"]["sequence"] == sequence
-            assert set(frame["message"]) == {"speaker", "kind", "message", "sequence", "updated_at"}
+            assert set(frame["message"]) == {"speaker", "kind", "message", "interrupted", "sequence", "updated_at"}
         await stream.events.put(
             {
                 "type": "call_ended",
@@ -464,6 +492,7 @@ async def test_send_processing_calls_from_db_sends_sorted_messages(
             "speaker": SpeakerEnum.CALLER.value,
             "kind": MessageKindEnum.SPEECH.value,
             "message": "first",
+            "interrupted": False,
             "sequence": 1,
             "audio_offset_ms": None,
             "created_at": message_one.created_at.isoformat().replace("+00:00", "Z"),
@@ -475,6 +504,7 @@ async def test_send_processing_calls_from_db_sends_sorted_messages(
             "speaker": SpeakerEnum.ASSISTANT.value,
             "kind": MessageKindEnum.SPEECH.value,
             "message": "second",
+            "interrupted": False,
             "sequence": 2,
             "audio_offset_ms": None,
             "created_at": message_two.created_at.isoformat().replace("+00:00", "Z"),

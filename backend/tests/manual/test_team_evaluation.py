@@ -13,6 +13,7 @@ from tests.manual import (
     check_caller_pragmatics,
     check_conversational_warmth,
     check_hard_calls,
+    check_kb_depth,
     check_reply_discipline,
     check_team_robustness,
 )
@@ -375,6 +376,15 @@ def test_corrected_context_uses_the_completed_specialist_reply(corrected_journey
     result.transcript = answered(scenario, result.turn_replies, result.handoffs).transcript
     result.first_specialist_replies[0] = "Сейчас уточню" if replacing else price
     assert team.score(scenario, result)[0] is (not replacing)
+
+
+def test_corrected_context_rejects_an_asr_revision_published_as_an_extra_turn(corrected_journey):
+    scenario, result = corrected_journey
+    assert team.score(scenario, result)[0]
+    result.transcript.insert(-1, ("user", "напомните мое имя компанию и сколько лицензий я в итоге попросила"))
+    passed, detail = team.score(scenario, result)
+    assert not passed
+    assert "caller spans=5, sent turns=4" in detail
 
 
 def test_corrected_context_requires_handoff_evidence(corrected_journey):
@@ -992,7 +1002,7 @@ def test_an_old_sequence_cannot_answer_or_settle_a_new_specialist_turn(
 
 
 @pytest.mark.parametrize("after_handoff", [False, True])
-def test_new_caller_sequences_in_one_send_window_do_not_end_the_specialist_reply(
+def test_extra_caller_sequences_fail_transcript_check_without_losing_specialist_reply(
     monkeypatch,
     corrected_journey,
     sequenced_frames,
@@ -1012,7 +1022,9 @@ def test_new_caller_sequences_in_one_send_window_do_not_end_the_specialist_reply
     assert sum(speaker == "user" for speaker, _ in result.transcript) == 5
     assert result.turn_replies == expected.turn_replies
     assert result.first_specialist_replies == expected.first_specialist_replies
-    assert team.score(scenario, result)[0] is True
+    passed, detail = team.score(scenario, result)
+    assert not passed
+    assert "caller spans=5, sent turns=4" in detail
 
 
 def test_sequence_identity_wins_over_replacement_flags_without_mutating_the_wire():
@@ -1021,6 +1033,7 @@ def test_sequence_identity_wins_over_replacement_flags_without_mutating_the_wire
             "type": "transcript",
             "speaker": "assistant",
             "text": "Старая реплика",
+            "interrupted": False,
             "sequence": 0,
             "caller_turn": 0,
             "at": 1,
@@ -1030,7 +1043,8 @@ def test_sequence_identity_wins_over_replacement_flags_without_mutating_the_wire
         {
             "type": "transcript",
             "speaker": "assistant",
-            "text": "Старая реплика [прервано]",
+            "text": "Старая реплика",
+            "interrupted": True,
             "sequence": 0,
             "caller_turn": 1,
             "at": 4,
@@ -1049,12 +1063,13 @@ def test_sequence_identity_wins_over_replacement_flags_without_mutating_the_wire
     raw = deepcopy(events)
     folded = team.fold_transcript_events(events)
     assert [event["text"] for event in folded] == [
-        "Старая реплика [прервано]",
+        "Старая реплика",
         "Уточнённый вопрос",
         "Новая реплика",
         "Отдельная реплика",
     ]
     assert folded[0]["caller_turn"] == 0
+    assert folded[0]["interrupted"] is True
     assert folded[0]["at"] == 1
     assert folded[0]["amended_at"] == 4
     assert events == raw
@@ -1064,6 +1079,51 @@ def test_sequence_identity_wins_over_replacement_flags_without_mutating_the_wire
         {"type": "transcript", "speaker": "assistant", "text": "Исправленная реплика", "replaces_open_turn": True}
     )
     assert team.fold_transcript_events(events)[-1]["text"] == "Исправленная реплика"
+
+
+@pytest.mark.parametrize(
+    ("initial", "text", "interrupted"),
+    [
+        ("", "Цена — 4000 рублей", False),
+        ("Цена — 4000 рублей", "Цена — 4000 рублей", True),
+        ("", "", True),
+        ("Цена — 4000 рублей…", "Цена — 4000 рублей…", False),
+    ],
+)
+def test_kb_depth_counts_revisions_once_and_reads_the_interruption_field(monkeypatch, initial, text, interrupted):
+    socket = Socket()
+    socket.messages.put_nowait(
+        {"type": "transcript", "speaker": "assistant", "text": "Здравствуйте", "sequence": 0, "interrupted": False}
+    )
+    original_sleep = asyncio.sleep
+    clock = [10.0]
+    turn = check_kb_depth.Turn("probe", "Сколько стоит услуга?", (4000,))
+
+    async def advance(seconds):
+        clock[0] += seconds
+        await original_sleep(0)
+
+    async def stream(_socket, _pcm):
+        socket.messages.put_nowait({"type": "audio", "audio": "AAA="})
+        for value, cut in ((initial, False), (text, interrupted)):
+            socket.messages.put_nowait(
+                {"type": "transcript", "speaker": "assistant", "text": value, "sequence": 1, "interrupted": cut}
+            )
+        await original_sleep(0)
+
+    monkeypatch.setattr(check_kb_depth.websockets, "connect", lambda *_args, **_kwargs: socket)
+    monkeypatch.setattr(check_kb_depth, "_synth", Mock(return_value=b"caller"))
+    monkeypatch.setattr(check_kb_depth, "_to_pcm24", lambda pcm: pcm)
+    monkeypatch.setattr(check_kb_depth, "trailing_silence_seconds", Mock(return_value=0.0))
+    monkeypatch.setattr(check_kb_depth, "_send_pcm", stream)
+    monkeypatch.setattr(check_kb_depth, "_send_silence", AsyncMock())
+    monkeypatch.setattr(check_kb_depth, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(check_kb_depth.asyncio, "sleep", advance)
+    result = asyncio.run(check_kb_depth.run_scripted_call("token", "assistant", "test", [turn], False))
+
+    assert result.delivery == [(1, turn.text, 1, interrupted)]
+    assert result.probes == [(1, turn.text, bool(text))]
+    assert result.dialogue.count("assistant:") == 2
 
 
 def test_a_current_sequence_amendment_keeps_the_post_response_grace():

@@ -4,20 +4,112 @@ from uuid import uuid4
 import pytest
 
 from src.config import CONFIG
+from src.enums.compliance import ExternalObjectKindEnum
 from src.enums.telephony import MessageKindEnum, SentimentEnum, SpeakerEnum
+from src.models.pending_external_deletion import PendingExternalDeletion
 from src.services.email import (
     _format_duration,
     _format_ru_datetime,
     send_contact_form_notification,
     send_daily_digest_email,
     send_erasure_confirmation_email,
+    send_fraud_alert_email,
     send_invitation_email,
     send_invoice_issued_email,
     send_invoice_request_notification,
+    send_stuck_external_deletions_email,
     send_transcript_email,
     send_verification_email,
 )
 from src.utils.time_utils import utcnow
+
+
+@pytest.mark.parametrize(
+    "sender,fields,expected",
+    [
+        (
+            send_invoice_request_notification,
+            {
+                "workspace_id": "workspace-ops",
+                "workspace_name": "<script>untrusted</script>",
+                "entity_name": "ООО «Проверка»",
+                "tax_id": "1234567890",
+                "contact_email": "accounts@example.com",
+                "requester_email": "owner@example.com",
+            },
+            ("workspace-ops", "ООО «Проверка»", "1234567890", "accounts@example.com", "owner@example.com"),
+        ),
+        (
+            send_contact_form_notification,
+            {
+                "sender_name": "Анна",
+                "sender_email": "contact@example.com",
+                "message": "<script>untrusted</script>\nВторая строка",
+            },
+            ("Анна", 'href="mailto:contact@example.com"', "<br>Вторая строка"),
+        ),
+        (
+            send_fraud_alert_email,
+            {
+                "call_id": "call-ops",
+                "workspace_id": "workspace-ops",
+                "severity": "high",
+                "categories": ["risk_signal", "<script>untrusted</script>"],
+                "evidence": "<script>untrusted</script>\nЦитата",
+                "dashboard_url": "https://alloya.example/dashboard/calls/call-ops",
+            },
+            (
+                "call-ops",
+                "workspace-ops",
+                "high",
+                "risk_signal",
+                "Цитата",
+                'href="https://alloya.example/dashboard/calls/call-ops"',
+            ),
+        ),
+        (
+            send_stuck_external_deletions_email,
+            {
+                "rows": [
+                    PendingExternalDeletion(
+                        kind=ExternalObjectKindEnum.STORAGE_OBJECT,
+                        reference="recordings/<script>untrusted</script>",
+                        workspace_id=None,
+                        attempts=6,
+                        last_error="<script>untrusted</script>",
+                    )
+                ],
+            },
+            ("storage_object", "recordings/", "6", "—"),
+        ),
+    ],
+    ids=["invoice-request", "contact-form", "fraud-alert", "external-deletions"],
+)
+async def test_operational_emails_deliver_the_brand_frame_and_preserve_submission_outcome(
+    sender,
+    fields,
+    expected,
+    mock_send_email,
+    monkeypatch,
+):
+    monkeypatch.setattr(CONFIG, "PUBLIC_LEGAL_ENTITY_NAME", "ООО «Отправитель»")
+    for accepted in (True, False):
+        mock_send_email.reset_mock()
+        mock_send_email.return_value = accepted
+        assert await sender(to_email="ops@example.com", **fields) is accepted
+        mock_send_email.assert_awaited_once()
+        delivery = mock_send_email.call_args.kwargs
+        assert delivery["to"] == "ops@example.com"
+        assert delivery["subject"].startswith("[аллоя ops]")
+        html = delivery["html"]
+        assert html.count('<html lang="ru"') == 1
+        assert html.count('class="card"') == 1
+        assert f'src="{CONFIG.BRAND_MARK_URL}"' in html
+        assert "&lt;script&gt;untrusted&lt;/script&gt;" in html
+        assert "<script>" not in html
+        assert CONFIG.PUBLIC_LEGAL_ENTITY_NAME not in html
+        for value in expected:
+            assert value in html
 
 
 async def test_send_transcript_email_success(mock_send_email):

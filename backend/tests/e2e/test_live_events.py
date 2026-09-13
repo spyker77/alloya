@@ -54,6 +54,7 @@ CONSUMED_PATHS = {
         "call_id",
         "message.speaker",
         "message.kind",
+        "message.interrupted",
         "message.message",
         "message.sequence",
         "message.created_at",
@@ -101,6 +102,7 @@ def assert_persisted_whisper(messages: list[dict], live_message: dict) -> None:
         "updated_at": live_message["updated_at"],
         "audio_offset_ms": live_message["audio_offset_ms"],
         "action_outcome": None,
+        "interrupted": False,
     }
 
 

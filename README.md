@@ -14,7 +14,7 @@ AI-powered voice assistant platform on **self-hosted LiveKit + Exolve telephony*
 - **Integration Hub** - Per-workspace connectors (e.g. Bitrix24) the assistant can invoke as tools during a call
 - **MCP server** - Model Context Protocol endpoint at `/mcp` so external AI agents (Claude Desktop, Cursor, OpenClaw, Hermes) can place calls and read history, transcripts, recordings, and numbers; Bearer-token auth, workspace-scoped
 - **Live monitoring** - WebSocket stream of real-time call events (Valkey pub/sub for multi-instance)
-- **Object Storage** - Recordings stored in managed S3-compatible object storage (MinIO locally)
+- **Object Storage** - Recordings stored in managed S3-compatible object storage (SeaweedFS locally)
 - **Dashboard UI** - SvelteKit frontend (single Russian locale today; i18n scaffolding lives in `frontend/src/lib/i18n/` for future locales) and WCAG 2.2 AA accessibility
 - **Kubernetes-native** - Graceful shutdown with connection draining (runs on Timeweb Managed Kubernetes in prod)
 
@@ -57,14 +57,23 @@ Users are organized into **workspaces** with role-based access:
 3. **Open:**
    - App: <http://localhost>
    - API docs: <http://localhost/docs>
-   - MinIO console: <http://localhost:9001> (minioadmin/minioadmin)
+   - Storage console: <http://localhost:9001> (`STORAGE_ACCESS_KEY` / `STORAGE_SECRET_KEY`)
 
 **Demo login:** `demo@alloya.ru` / `DemoPass0+` (after `make seed`)
 
-Local/test MinIO images come from the official Quay repository, pinned by release and multi-architecture
-digest in `compose.yml`, `compose.test.yml` and `helm/values.yaml`; keep the server pins aligned.
-[MinIO OSS is no longer maintained](https://www.min.io/legal), so these frozen images are a temporary
-local/test dependency, not a long-term update channel. Production uses managed S3, with MinIO disabled.
+Local/test S3 uses [SeaweedFS](https://github.com/seaweedfs/seaweedfs) in single-node mode, pinned by release
+and multi-architecture digest in `compose.yml`, `compose.test.yml` and `helm/values.yaml`; update these
+together. The storage service uses `STORAGE_ACCESS_KEY` / `STORAGE_SECRET_KEY` for S3 and console access.
+It creates `STORAGE_BUCKET` at startup. Production keeps managed S3 (`storage.enabled=false` in Helm).
+
+When upgrading an existing local MinIO setup, change `STORAGE_ENDPOINT` to `http://storage:9000` and
+remove `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` from `.env`. Copy wanted objects through the S3 API
+into the new `storage_data` volume and verify their bytes and metadata before retiring the old
+`alloya_minio_data` volume. The disk formats are not interchangeable; never mount that volume into
+SeaweedFS. Existing local Helm volumes need the same copy-and-verify procedure.
+Recreate the backend and worker with the new endpoint, then reload Caddy with
+`docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile`; `compose up` alone does not
+reload its mounted configuration. Keep the old volume until browser playback and file access pass.
 
 ## Testing calls locally
 
@@ -114,7 +123,7 @@ make all        # Lint + test everything CI runs
 - **UI:** bits-ui v2, @lucide/svelte, svelte-sonner
 - **AI Analysis:** Yandex AI Studio + PydanticAI agents for sentiment, mood curve, and outcome classification
 - **Voice:** self-hosted LiveKit + Exolve + Yandex AI Studio Realtime API
-- **Storage:** managed S3-compatible object storage for recordings + uploaded knowledge files (MinIO locally)
+- **Storage:** managed S3-compatible object storage for recordings + uploaded knowledge files (SeaweedFS locally)
 - **Knowledge:** Yandex AI Studio Vector Store + native file_search tool
 - **Agent integration:** MCP server (Model Context Protocol) via the `mcp` SDK / FastMCP, mounted at `/mcp`
 - **Messaging:** Valkey pub/sub for live updates

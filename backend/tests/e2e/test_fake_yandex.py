@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import socket
 from itertools import pairwise
 
@@ -7,6 +8,7 @@ import orjson
 import pytest
 import websockets
 from tests.e2e.audio import attenuate, mix, rms, speech_like_pcm
+from tests.e2e.caller import CALLER_SPEECH_MS, caller_speech_pcm
 from tests.e2e.fake_yandex import (
     ANSWER,
     ANSWER_CHUNKS,
@@ -24,6 +26,7 @@ from tests.e2e.fake_yandex import (
 from tests.e2e.turn_tape import AUDIBLE_RMS
 
 from src.handlers.call_helpers.messages import revises_transcript
+from src.handlers.call_helpers.pcm_audio import resample_pcm16
 
 
 def test_no_two_consecutive_answers_look_like_a_revision_of_each_other():
@@ -325,7 +328,12 @@ def test_phase_continuous_reply_frames_are_not_caller_speech():
 
 def test_broadband_speech_is_caller_speech_even_over_our_echo():
     assert caller_speech_present(_band_noise(1500, 1500)) is True
-    assert caller_speech_present(mix(attenuate(speech_like_pcm(1500, 24000), 0.5), _band_noise(1500, 1500))) is True
+    for rate in (8000, 24000):
+        pcm = caller_speech_pcm(CALLER_SPEECH_MS, rate)
+        assert len(pcm) == rate * CALLER_SPEECH_MS // 1000 * 2
+        caller = resample_pcm16(pcm, rate, 24000)
+        assert caller_speech_present(caller) is True, rate
+        assert caller_speech_present(mix(attenuate(speech_like_pcm(CALLER_SPEECH_MS, 24000), 0.5), caller)), rate
 
 
 def test_silence_and_faint_residue_are_not_caller_speech():
@@ -377,11 +385,63 @@ async def test_a_commit_with_the_caller_talking_over_our_echo_consumes_the_scrip
     fake.audible = True
     fake._reply_text = "Здравствуйте, чем помочь?"
     fake._reply_audible_until = float("inf")
-    heard = mix(attenuate(speech_like_pcm(1500, 24000), 0.5), _band_noise(1500, 1500))
+    heard = mix(attenuate(speech_like_pcm(CALLER_SPEECH_MS, 24000), 0.5), caller_speech_pcm(CALLER_SPEECH_MS, 24000))
     assert await _committed(fake, heard) == [fake.scripts[0]]
     assert fake._script_idx == 1
 
 
-async def test_a_silent_commit_outside_any_echo_window_consumes_the_script():
-    fake = FakeYandexRealtime(port=0, script="orders")
-    assert await _committed(fake, b"\x00" * 72000) == [fake.scripts[0]]
+async def test_a_commit_without_caller_speech_never_consumes_the_script():
+    inputs = {
+        "empty": b"",
+        "silence": b"\x00" * 72000,
+        "expired_echo": attenuate(speech_like_pcm(1500, 24000), 0.5),
+        "faint_residue": _band_noise(1500, 200),
+    }
+    for name, pcm in inputs.items():
+        fake = FakeYandexRealtime(port=0, script="orders")
+        fake.audible = True
+        fake._reply_text = GREETING
+        fake._reply_audible_until = 0.0
+        assert await _committed(fake, pcm) == [""], name
+        assert await _committed(fake, _band_noise(1500, 1500)) == [fake.scripts[0]], name
+
+
+async def test_delayed_greeting_echo_cannot_spend_the_callers_first_wire_turn():
+    fake = FakeYandexRealtime(port=_free_port(), script="orders")
+    fake.audible = True
+    fake.audio_ms = 1500
+    await fake.start()
+    try:
+        async with websockets.connect(f"ws://{fake.host}:{fake.port}/v1/realtime?model=x") as ws:
+            await _drain_until(ws, "session.created")
+            await ws.send(
+                orjson.dumps(
+                    {"type": "session.update", "session": {"audio": {"input": {"turn_detection": None}}}}
+                ).decode()
+            )
+            await _drain_until(ws, "session.updated")
+            await ws.send(orjson.dumps({"type": "response.create"}).decode())
+            greeting = await _drain_until(ws, "response.done", 100)
+            echo = attenuate(
+                b"".join(
+                    base64.b64decode(event["delta"])
+                    for event in greeting
+                    if event["type"] == "response.output_audio.delta"
+                ),
+                0.5,
+            )
+            fake._reply_audible_until = 0.0
+            for pcm, expected in ((echo, ""), (caller_speech_pcm(CALLER_SPEECH_MS, 24000), fake.scripts[0])):
+                await ws.send(
+                    orjson.dumps(
+                        {"type": "input_audio_buffer.append", "audio": base64.b64encode(pcm).decode()}
+                    ).decode()
+                )
+                await ws.send(orjson.dumps({"type": "input_audio_buffer.commit"}).decode())
+                events = await _drain_until(ws, "conversation.item.input_audio_transcription.completed")
+                assert events[-1]["transcript"] == expected
+            await ws.send(orjson.dumps({"type": "response.create"}).decode())
+            answer = (await _drain_until(ws, "response.done", 100))[-1]
+            assert answer["response"]["output"][0]["content"][0]["transcript"] == ANSWER
+    finally:
+        await fake.stop()

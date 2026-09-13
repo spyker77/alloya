@@ -40,7 +40,7 @@ Regenerate this table from the Makefile's `##` help text when targets change.
 | `make e2e-monologue` | Monologue e2e: a caller hesitates through a 21 s request on the echoing carrier leg; the hesitations must not split the turn, the answer must arrive once, and nothing of ours may play while they hold the floor. |
 | `make e2e-replyecho` | Reply-echo e2e: the fake model voices its replies on the echoing carrier leg; a silent caller must yield no caller turn and one utterance exactly one — the assistant never answers its own echo. |
 | `make e2e-replyecho-noaec` | Reply-echo e2e with the bridge canceller OFF: proves the engine alone never answers our own echo (onsets inside our playout are provisional, confirmed only by a transcript that is not our words). |
-| `make e2e-barge` | Barge-in e2e: caller interrupts a streaming answer; the transcript must record it as CUT |
+| `make e2e-barge` | Barge-in e2e: caller interrupts a streaming answer; persisted history records the interruption before the caller's turn, without claiming the full answer was heard |
 | `make e2e-chain` | Tool-chain e2e: one caller turn, lookup -> our follow-up turn -> the write lands at the vendor |
 | `make e2e-concurrency` | Load probe: `CALL_CONCURRENCY` simultaneous inbound calls; reports which stage sheds them (rooms / ACTIVE sessions / heard / grounded). Live arm — real Yandex. A red result on the local stack measures the RIG (51 RTP ports vs prod's 201); do not read it as prod capacity |
 | `make e2e-echo` | Carrier-echo e2e: the caller's line mirrors our check-in back at 6 dB loss and the provider hears our own words; the clip must play through and we must never answer ourselves. |
@@ -55,7 +55,7 @@ Regenerate this table from the Makefile's `##` help text when targets change.
 | `make e2e-matrix` | Every fake-stack suite above, sequentially |
 | `make e2e-medialoss` | Media-loss e2e: the bridge is torn out from under a live caller; the call must record MEDIA_LOST, and a real hangup must NOT |
 | `make e2e-playback` | Playback-clock e2e: a LONG answer must not trip the idle check-in while the carrier is still playing it |
-| `make e2e-recording` | Recording e2e on its OWN stack: full ~31s call → mp3 → MinIO → billed duration |
+| `make e2e-recording` | Recording e2e on its OWN stack: full ~31s call → mp3 → S3 → billed duration |
 | `make e2e-reroute` | Two-turn caller tape: routes once, then a waiting caller must NOT be routed again |
 | `make e2e-stall` | Stalled-provider e2e: caller speaks, model answers nothing → watchdog re-drives, reconnects, then ends |
 | `make e2e-telephony` | Full telephony e2e: real backend+dispatcher+livekit, fake Yandex only (no PSTN/Exolve) |
@@ -65,7 +65,9 @@ Regenerate this table from the Makefile's `##` help text when targets change.
 | `make e2e-webturns` | Web-leg conversation on real decoded caller audio: a wordless commit during our answer earns no second answer |
 | `make e2e-write` | Write-safety e2e: real writes hit a real (fake) vendor over TLS — dedupe, cap, read-back, unknown outcome |
 
-What the fake provider «hears» on a commit: `caller_speech_present` looks at the committed audio — energy outside the fake voices' two tones (120 Hz and 700 Hz) above a floor means a caller spoke. If none did and our own voice was audible (a voiced reply within its playout plus `ECHO_WINDOW_S`, or a clip `fake-speechkit` logged to the shared `FAKE_SPOKEN_LEDGER`), the transcript is our own words. Otherwise the next scripted caller line is consumed. This deterministic stand-in is not a real-STT accuracy measurement.
+What the fake provider «hears» on a commit: `caller_speech_present` looks at the committed audio — energy outside the fake voices' two tones (120 Hz and 700 Hz) above a floor means a caller spoke. Only that evidence consumes the next scripted caller line. Without caller speech, a recent voiced reply or a clip in `FAKE_SPOKEN_LEDGER` supplies the echoed words; otherwise the transcript is empty. Expiry of `ECHO_WINDOW_S` cannot turn silence or unidentified echo into a caller sentence. Wire controls cover delayed greeting echo followed by real caller audio; the monologue suite requires one opening greeting and one answer. This deterministic stand-in is not a real-STT accuracy measurement.
+
+`caller.py:caller_speech_pcm` decodes the existing `tests/test-audio.mp3` for short caller turns at the transport's rate; the longer hesitation/echo tapes retain their dedicated recordings. `audio.py:speech_like_pcm` belongs to the fake assistant voices, not the caller. The default suite checks the shared caller recording against the fake ASR discriminator at both 8 kHz and 24 kHz, including mixed assistant echo.
 
 ## Runs in the default suite (no telephony E2E stack)
 

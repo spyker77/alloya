@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import { Alert, alertVariants, type AlertVariant } from '$lib/components/ui/alert';
 	import { Badge, badgeVariants, type BadgeVariant } from '$lib/components/ui/badge';
 	import { CopyButton } from '$lib/components/ui/copy-button';
@@ -17,6 +18,7 @@
 	import { MoodWave } from '$lib/components/ui/mood-wave';
 	import { RecordingSection } from '$lib/components/ui/recording-section';
 	import { RowActions } from '$lib/components/ui/row-actions';
+	import { createCopyFeedback } from '$lib/utils/copy-feedback.svelte';
 	import { RunwayCard } from '$lib/components/ui/runway-card';
 	import { SentimentBreakdown } from '$lib/components/ui/sentiment-breakdown';
 	import { SummarySection } from '$lib/components/ui/summary-section';
@@ -45,6 +47,7 @@
 	import { MarkdownEditor } from '$lib/components/ui/markdown-editor';
 	import { MarkdownContent } from '$lib/components/ui/markdown-content';
 	import { ConfirmDialog } from '$lib/components/ui/confirm-dialog';
+	import { Dialog } from '$lib/components/ui/dialog';
 	import { SectionHeader } from '$lib/components/ui/section-header';
 	import { Select } from '$lib/components/ui/select';
 	import { Slider } from '$lib/components/ui/slider';
@@ -58,12 +61,14 @@
 	import { STATUS_VARIANTS, StatusBadge, statusVariant } from '$lib/components/ui/status-badge';
 	import {
 		ArrowRight,
+		Check,
 		CircleCheck,
 		Copy,
 		Inbox,
 		Mail,
 		Pencil,
 		Phone,
+		Plus,
 		RotateCcw,
 		TriangleAlert,
 		Trash2
@@ -86,6 +91,7 @@
 	const ALERT_VARIANTS = Object.keys(alertVariants.variants.variant) as AlertVariant[];
 	const BUTTON_VARIANTS = Object.keys(buttonVariants.variants.variant) as ButtonVariant[];
 	const BUTTON_SIZES = Object.keys(buttonVariants.variants.size) as ButtonSize[];
+	const rowCopyFeedback = createCopyFeedback();
 
 	const KINDS = Object.entries(STATUS_VARIANTS) as [keyof typeof STATUS_VARIANTS, Record<string, string>][];
 	const UNMAPPED = ['cancelled_subscription', 'provisioning', 'suspended', 'pooled', 'released', 'ready', 'failed'];
@@ -102,6 +108,8 @@
 	const HISTORICAL_INSTRUCTIONS =
 		'## На момент звонка\n\n- Уточните **имя** и цель обращения\n- Передайте вопрос нужному специалисту';
 	let confirmOpen = $state(false);
+	let layoutDialogOpen = $state(false);
+	let dialogDraft = $state('Позвонить после 15:00');
 	let selectValue = $state('a');
 	let searchSelectValue = $state('');
 	let checkboxOn = $state(true);
@@ -121,6 +129,17 @@
 	let activeTab = $state('profile');
 	let disclosureOpen = $state(false);
 	let advancedDisclosureOpen = $state(false);
+	let headerActionsVisible = $state(false);
+	let headerLongTitle = $state(false);
+	let headerDescription = $state(false);
+	let headerBack = $state(false);
+	let headerLoading = $state(false);
+	const HEADER_CASES = [
+		{ id: 'absent', label: 'Без действий' },
+		{ id: 'status', label: 'Только статус' },
+		{ id: 'buttons', label: 'Кнопки' },
+		{ id: 'conditional', label: 'Условные действия' }
+	] as const;
 	let searchValue = $state('');
 	let page = $state(2);
 	let demoSortColumn = $state<'number' | 'duration' | null>('duration');
@@ -266,6 +285,17 @@
 			Feedback answers the hand (fast), reveals move furniture (slow), entrances greet once (entrance). Anything with
 			its own rhythm is ambient and lives on the allowlist in motion-coherence.test.ts.
 		</p>
+	</section>
+
+	<section id="glass-surfaces" class="space-y-4">
+		<h2 class="text-xl font-semibold">Glass surfaces</h2>
+		<div class="from-primary/20 to-accent/20 grid gap-4 rounded-2xl bg-linear-to-br p-6 sm:grid-cols-3">
+			{#each ['glass', 'glass-frosted', 'lg:glass'] as surface (surface)}
+				<div class="{surface} flex h-16 items-center justify-center rounded-xl p-4">
+					<code class="text-sm">{surface}</code>
+				</div>
+			{/each}
+		</div>
 	</section>
 
 	<section class="space-y-4">
@@ -432,7 +462,7 @@
 		</Card>
 	</section>
 
-	<section class="space-y-4">
+	<section class="space-y-4" id="row-actions">
 		<h2 class="text-xl font-semibold">Row actions: calm at rest, danger on intent</h2>
 		<Card>
 			<CardContent class="flex items-center gap-4 p-6">
@@ -440,7 +470,12 @@
 					class="justify-start"
 					actions={[
 						{ label: 'Изменить', icon: Pencil, onclick: () => {} },
-						{ label: 'Копировать', icon: Copy, onclick: () => {} },
+						{
+							label: 'Копировать',
+							feedback: rowCopyFeedback.isCopied('row-actions') ? 'Скопировано' : undefined,
+							icon: rowCopyFeedback.isCopied('row-actions') ? Check : Copy,
+							onclick: () => rowCopyFeedback.copy('Пример для копирования', 'row-actions')
+						},
 						{ label: 'Обновить ключ', icon: RotateCcw, busy: true, onclick: () => {} },
 						{ label: 'Удалить', icon: Trash2, kind: 'destructive', onclick: () => {} }
 					]}
@@ -646,14 +681,106 @@
 		</Card>
 	</section>
 
+	<section id="page-headers" class="space-y-4">
+		<h2 class="text-xl font-semibold">Page headers</h2>
+		<div class="flex flex-wrap gap-4">
+			<CheckboxRow bind:checked={headerActionsVisible} variant="compact">Показать условные действия</CheckboxRow>
+			<CheckboxRow bind:checked={headerLongTitle} variant="compact">Длинный заголовок</CheckboxRow>
+			<CheckboxRow bind:checked={headerDescription} variant="compact">Описание</CheckboxRow>
+			<CheckboxRow bind:checked={headerBack} variant="compact">Кнопка назад</CheckboxRow>
+			<CheckboxRow bind:checked={headerLoading} variant="compact">Загрузка</CheckboxRow>
+		</div>
+		{#each HEADER_CASES as example (example.id)}
+			{#snippet headerActions()}
+				{#if example.id === 'status'}
+					<span class="text-success-700 flex items-center gap-2 text-sm">
+						<CircleCheck class="h-4 w-4" aria-hidden="true" />{m.live_connected()}
+					</span>
+				{:else if example.id === 'buttons' || headerActionsVisible}
+					<Button loading={headerLoading}>{m.assistants_test()}</Button>
+					<Button variant="outline" loading={headerLoading}><Copy />{m.assistants_clone()}</Button>
+				{/if}
+			{/snippet}
+			<Card>
+				<CardHeader><CardTitle>{example.label}</CardTitle></CardHeader>
+				<CardContent>
+					<div data-header-example={example.id}>
+						<PageHeader
+							title={headerLongTitle
+								? 'Ассистент многопрофильного центра «Сверхвысококвалифицированнаястоматология»'
+								: 'Заголовок'}
+							backHref={headerBack ? '/dashboard' : undefined}
+							description={headerDescription ? 'Профиль ассистента на момент звонка.' : undefined}
+							actions={example.id === 'absent' ? undefined : headerActions}
+							actionLayout={example.id === 'status' ? 'compact' : 'adaptive'}
+						/>
+						<div class="bg-muted rounded-lg p-4 text-sm">Содержимое страницы</div>
+					</div>
+				</CardContent>
+			</Card>
+		{/each}
+	</section>
+
+	<section id="action-groups" class="space-y-4">
+		<h2 class="text-xl font-semibold">Action groups</h2>
+		<Card>
+			<CardContent class="space-y-6 p-6">
+				<div data-action-example="single" class="space-y-3">
+					<h3 class="font-medium">Одно действие</h3>
+					<ActionGroup layout="adaptive">
+						<Button size="lg" loading={headerLoading}><Plus />{m.assistants_newassistant()}</Button>
+					</ActionGroup>
+				</div>
+				<div data-action-example="pair" class="space-y-3">
+					<h3 class="font-medium">Короткая пара</h3>
+					<ActionGroup layout="adaptive">
+						<Button loading={headerLoading}>{m.assistants_test()}</Button>
+						<Button variant="outline" loading={headerLoading}><Copy />{m.assistants_clone()}</Button>
+					</ActionGroup>
+				</div>
+				<div data-action-example="stack" class="space-y-3">
+					<h3 class="font-medium">Форма и длинные подписи</h3>
+					<ActionGroup layout="stack">
+						<Button loading={headerLoading}>Сохранить настройки рабочего пространства</Button>
+						<Button variant="outline" disabled={headerLoading}>Отмена</Button>
+					</ActionGroup>
+				</div>
+				<div data-action-example="compact" class="space-y-3">
+					<h3 class="font-medium">Контекст и статус</h3>
+					<ActionGroup layout="compact">
+						<Badge variant="success">{m.live_connected()}</Badge>
+						<Button variant="outline" size="sm">Повторить</Button>
+					</ActionGroup>
+				</div>
+				<div data-action-example="split-form" class="space-y-3">
+					<h3 class="font-medium">Форма с удалением</h3>
+					<ActionGroup layout="stack" class="gap-3 sm:justify-between">
+						<ActionGroup layout="stack">
+							<Button loading={headerLoading}>Сохранить настройки рабочего пространства</Button>
+							<Button variant="outline" disabled={headerLoading}>Отмена</Button>
+						</ActionGroup>
+						<Button
+							variant="outline"
+							class="text-muted-foreground hover:text-destructive focus-visible:text-destructive focus-visible:ring-destructive"
+							disabled={headerLoading}
+							onclick={() => (confirmOpen = true)}
+						>
+							{m.assistants_deleteassistant()}
+						</Button>
+					</ActionGroup>
+				</div>
+			</CardContent>
+		</Card>
+	</section>
+
 	<section class="space-y-4">
 		<h2 class="text-xl font-semibold">Navigation and structure</h2>
 		<Card>
 			<CardContent class="space-y-5 p-6">
 				<PageHeader backHref="/dashboard" title="Заголовок страницы">
 					{#snippet actions()}
-						<Button variant="outline"><Copy />{m.assistants_clone()}</Button>
 						<Button>{m.assistants_test()}</Button>
+						<Button variant="outline"><Copy />{m.assistants_clone()}</Button>
 					{/snippet}
 				</PageHeader>
 				<TabNavigation tabs={TABS} {activeTab} onTabChange={(id) => (activeTab = id)} />
@@ -665,13 +792,6 @@
 						controls="kitchen-sink-disclosure"
 						onclick={() => (disclosureOpen = !disclosureOpen)}
 					/>
-					<Button
-						variant="outline"
-						class="text-muted-foreground hover:text-destructive focus-visible:text-destructive focus-visible:ring-destructive"
-						onclick={() => (confirmOpen = true)}
-					>
-						{m.assistants_deleteassistant()}
-					</Button>
 				</div>
 				<div id="kitchen-sink-disclosure" hidden={!disclosureOpen}>
 					<MarkdownContent value={HISTORICAL_INSTRUCTIONS} />
@@ -710,6 +830,30 @@
 				/>
 			</CardContent>
 		</Card>
+	</section>
+
+	<section id="dialog-layout" class="space-y-4">
+		<h2 class="text-xl font-semibold">Dialog · resize and scroll</h2>
+		<Button variant="outline" onclick={() => (layoutDialogOpen = true)}>Открыть длинный диалог</Button>
+		<Dialog bind:open={layoutDialogOpen} title="Настройки ассистента для нескольких филиалов" class="max-w-2xl">
+			<div class="space-y-4">
+				<Field label="Заметка">
+					{#snippet control(props)}
+						<Textarea {...props} bind:value={dialogDraft} />
+					{/snippet}
+				</Field>
+				{#each [1, 2, 3, 4] as branch (branch)}
+					<Card>
+						<CardHeader><CardTitle>Филиал {branch}</CardTitle></CardHeader>
+						<CardContent><MarkdownContent value={HISTORICAL_INSTRUCTIONS} /></CardContent>
+					</Card>
+				{/each}
+			</div>
+			{#snippet footer()}
+				<Button onclick={() => (layoutDialogOpen = false)}>Готово</Button>
+				<Button variant="outline" onclick={() => (layoutDialogOpen = false)}>Отмена</Button>
+			{/snippet}
+		</Dialog>
 	</section>
 
 	<section class="space-y-4">
@@ -806,6 +950,11 @@
 						<ChatBubble role={message.role} content={message.content} isFirstInGroup isLastInGroup />
 					{/each}
 				</MessageList>
+				<div class="mt-4 space-y-2" data-interrupted-speech-examples>
+					<ChatBubble role="assistant" content="Консультация стоит три тысячи" interrupted />
+					<ChatBubble role="assistant" content="" interrupted />
+					<ChatBubble role="assistant" content="" />
+				</div>
 			</CardContent>
 		</Card>
 		<div class="grid gap-4 @4xl:grid-cols-2">

@@ -28,6 +28,7 @@ export type WebSocketEvent =
 					kind: string;
 					time: string;
 					message: string;
+					interrupted?: boolean;
 					sequence?: number | null;
 					created_at?: string | null;
 					updated_at?: string | null;
@@ -45,6 +46,7 @@ export type WebSocketEvent =
 				kind: string;
 				time: string;
 				message: string;
+				interrupted?: boolean;
 				audio_offset_ms?: number | null;
 				replaces_open_turn?: boolean;
 				sequence?: number | null;

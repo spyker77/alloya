@@ -12,7 +12,7 @@ from tests.handlers._factories import DrivenClock, make_web_handler
 from src.enums.telephony import SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.constants import CallTimeouts
-from src.handlers.call_helpers.response_output import CUT_MARKER
+from src.infrastructure.speechkit import SynthesizedSpeech
 from src.services.knowledge_backends import KbAnswer
 
 
@@ -24,7 +24,7 @@ def kb_web_handler():
         handler.dispatcher = SimpleNamespace(vector_store_id=store_id, generation=0)
         handler.provider_ws = AsyncMock()
         handler.provider_ws.state.name = "OPEN"
-        handler._cp_synthesize_line = AsyncMock(return_value=b"\x00\x00")
+        handler._cp_synthesize_line = AsyncMock(return_value=SynthesizedSpeech(b"\x00\x00", ()))
         handler._cp_play_prepared_reengagement = AsyncMock(return_value=True)
         handler._cp_play_reengagement = AsyncMock(return_value=True)
         backend = AsyncMock()
@@ -91,7 +91,7 @@ async def test_a_knowledge_hit_prepares_a_grounded_answer_while_the_model_thinks
     backend.answer.assert_awaited_once()
     assert prepared is not None
     assert prepared[0][0].text == ANSWER
-    assert prepared[1] == b"\x00\x00"
+    assert prepared[1].data == b"\x00\x00"
     assert _spoken(handler) == []
 
 
@@ -265,7 +265,7 @@ async def test_speculative_answer_settlement_tracks_audio_delivery(kb_web_handle
         del handler.send_to_browser
         chunk = int(handler._cp_audio_rate * 2 * handler._cp_chunk_seconds)
         pcm = b"\x01\x00" * (chunk * 3 // 2)
-        handler._cp_synthesize_line.return_value = pcm
+        handler._cp_synthesize_line.return_value = SynthesizedSpeech(pcm, ())
         attempts = 0
         sent = []
         next_owed = None
@@ -295,7 +295,7 @@ async def test_speculative_answer_settlement_tracks_audio_delivery(kb_web_handle
         await handler._cp_commit_caller_turn(QUERY, TurnPlacementEnum.NEW_TURN)
         await _drain()
         prepared = handler._cp_kb_speculation.result()
-        assert prepared is not None and prepared[1] == pcm
+        assert prepared is not None and prepared[1].data == pcm
         backend.answer.assert_awaited_once()
         handler._cp_synthesize_line.assert_awaited_once_with(ANSWER)
         handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
@@ -332,7 +332,8 @@ async def test_speculative_answer_settlement_tracks_audio_delivery(kb_web_handle
     )
     expected_history = [(SpeakerEnum.CALLER, QUERY, None)]
     if sent:
-        expected_history.append((SpeakerEnum.ASSISTANT, ANSWER if outcome == "complete" else CUT_MARKER, None))
+        expected_history.append((SpeakerEnum.ASSISTANT, ANSWER if outcome == "complete" else "", None))
+        assert handler.state.messages[1].interrupted is (outcome != "complete")
     if outcome == "caller":
         expected_history.append((SpeakerEnum.CALLER, follow_up, None))
     assert [(message.speaker, message.content, message.audio_offset_ms) for message in handler.state.messages] == (
@@ -343,7 +344,7 @@ async def test_speculative_answer_settlement_tracks_audio_delivery(kb_web_handle
     assert ("шесть тысяч" in restored) is (outcome == "complete")
     assert ("около трёх часов" in restored) is (outcome == "complete")
     if outcome == "caller":
-        assert restored.index(CUT_MARKER) < restored.index(follow_up)
+        assert restored.index("[Реплика прервана, текст не распознан]") < restored.index(follow_up)
 
 
 async def test_a_path_that_stops_waiting_for_the_speculation_takes_the_turn_from_it(kb_web_handler):

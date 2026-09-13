@@ -372,7 +372,10 @@ async def test_a_deletion_stuck_for_many_attempts_alerts_ops_exactly_once(db_ses
 
     assert (first["alerted"], second["alerted"]) == (1, 0)
     assert mock_send_email.await_count == 1
-    assert "Зависшее удаление" in mock_send_email.await_args.kwargs["subject"]
+    assert "Не удалось удалить внешние данные" in mock_send_email.await_args.kwargs["subject"]
+    html = mock_send_email.await_args.kwargs["html"]
+    assert html.count('class="card"') == 1
+    assert "vs-stuck" in html and "forbidden" in html
     await db_session.refresh(row)
     assert row.alerted_at is not None
 

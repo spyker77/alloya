@@ -149,8 +149,13 @@ def fold_transcript_events(events: list[dict]) -> list[dict]:
                 sequences[sequence] = len(folded)
             last_transcript = len(folded)
             folded.append(event)
-        elif folded[index].get("speaker") == event.get("speaker") and folded[index].get("text") != event.get("text"):
+        elif folded[index].get("speaker") == event.get("speaker") and (
+            folded[index].get("text") != event.get("text")
+            or ("interrupted" in event and folded[index].get("interrupted", False) != event["interrupted"])
+        ):
             amended = {**folded[index], "text": event.get("text", "")}
+            if "interrupted" in event:
+                amended["interrupted"] = event["interrupted"]
             if "at" in event:
                 amended["amended_at"] = event["at"]
             folded[index] = amended

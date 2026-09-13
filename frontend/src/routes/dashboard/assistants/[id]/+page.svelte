@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	import { callCostLabel } from '$lib/i18n/lookups-dashboard';
@@ -422,6 +423,14 @@
 	<PageHeader backHref="/dashboard/assistants" title={assistant?.name ?? m.assistants_editassistant()}>
 		{#snippet actions()}
 			{#if assistant}
+				<Button onclick={() => (showTestPanel = !showTestPanel)} disabled={isActioning}>
+					{#if showTestPanel}
+						{m.common_cancel()}
+					{:else}
+						<FlaskConical class="h-4 w-4" />
+						{m.assistants_test()}
+					{/if}
+				</Button>
 				<Button variant="outline" onclick={handleClone} disabled={isActioning}>
 					{#if cloneAction.isLoading}
 						<Spinner />
@@ -429,14 +438,6 @@
 						<Copy />
 					{/if}
 					{m.assistants_clone()}
-				</Button>
-				<Button onclick={() => (showTestPanel = !showTestPanel)} disabled={isActioning}>
-					{#if showTestPanel}
-						{m.common_cancel()}
-					{:else}
-						<FlaskConical class="mr-2 h-4 w-4" />
-						{m.assistants_test()}
-					{/if}
 				</Button>
 			{/if}
 		{/snippet}
@@ -535,8 +536,8 @@
 					{profileSlot}
 				/>
 
-				<div class="flex flex-wrap items-center justify-between gap-3">
-					<div class="flex flex-wrap gap-4">
+				<ActionGroup layout="stack" class="gap-3 sm:justify-between">
+					<ActionGroup layout="stack">
 						<Button type="submit" disabled={saveAction.isLoading || deleteAction.isLoading}>
 							{#if saveAction.isLoading}
 								<Spinner />
@@ -550,7 +551,7 @@
 						>
 							{m.common_cancel()}
 						</Button>
-					</div>
+					</ActionGroup>
 					<Button
 						variant="outline"
 						class="text-muted-foreground hover:text-destructive focus-visible:text-destructive focus-visible:ring-destructive"
@@ -562,7 +563,7 @@
 						{/if}
 						{m.assistants_deleteassistant()}
 					</Button>
-				</div>
+				</ActionGroup>
 			</form>
 		{/if}
 	{/if}

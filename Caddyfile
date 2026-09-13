@@ -22,9 +22,8 @@
 	route /docs* {
 		reverse_proxy backend:8000
 	}
-	# MinIO storage (recordings) — same-origin so strict CSP media-src 'self' covers presigned URLs (Host preserved for SigV4).
 	route /alloya/* {
-		reverse_proxy minio:9000 {
+		reverse_proxy storage:9000 {
 			header_up Host {host}
 		}
 	}

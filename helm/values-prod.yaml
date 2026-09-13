@@ -93,10 +93,8 @@ postgres:
 valkey:
   enabled: false
 
-minio:
+storage:
   enabled: false
-  bucketInit:
-    enabled: false
 
 livekit:
   enabled: true

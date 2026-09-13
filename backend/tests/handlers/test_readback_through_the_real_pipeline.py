@@ -1,51 +1,51 @@
-import base64
+from unittest.mock import AsyncMock
 
-from tests.handlers._factories import make_web_handler
+import pytest
+from tests.handlers._parity import TEAM_LEG_IDS, TEAM_LEGS, _assert_lifecycle_history
+from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle_event
 
-from src.enums.telephony import SpeakerEnum
+from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.readback import missing_readbacks
-from src.handlers.call_helpers.response_output import CUT_MARKER
+from src.infrastructure.speechkit import SpeechWord
 
 BOOK_ARGS = {"service_id": 42, "datetime": "2026-05-01T11:00:00", "phone": "+79991234567"}
 READ_BACK = "Записываю: телефон 999 123 45 67, первое мая в 11:00. Верно?"
 
 
-def _response(text: str) -> dict:
-    return {"response": {"output": [{"content": [{"type": "output_audio", "transcript": text}]}], "usage": {}}}
+@pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
+@pytest.mark.parametrize("delivery", ["complete", "interrupted", "unheard"])
+async def test_readback_uses_only_the_speech_retained_by_playback(
+    make_leg,
+    delivery,
+    lifecycle_leg,
+    db_session,
+    monkeypatch,
+):
+    leg = await lifecycle_leg(make_leg)
+    h = leg.h
+    recognition = AsyncMock(return_value=(SpeechWord("Записываю:", 0, 200), SpeechWord("телефон", 200, 400)))
+    monkeypatch.setattr(control_plane_module, "transcribe_clip", recognition)
+    monkeypatch.setattr(control_plane_module.CostService, "record_cost", AsyncMock())
+    await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_readback"}})
+    if delivery != "unheard":
+        await _lifecycle_event(leg, _lifecycle_audio("resp_readback"))
+    h.clock.advance(0.5 if delivery == "interrupted" else 1.1)
+    if delivery == "interrupted":
+        await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+    await _lifecycle_event(leg, _lifecycle_done("resp_readback", READ_BACK))
+    await h._cp_drain_history()
+    await h._cp_drain_costs()
 
-
-async def _speak(handler, text: str, heard_ms: int | None = None) -> None:
-    handler.turn.on_audio_delta("item-1", base64.b64encode(b"\x00" * 48000).decode())
-    if heard_ms is not None:
-        handler.turn.heard_ms = heard_ms
-    await handler._handle_response_done(_response(text))
-
-
-async def test_the_gate_reads_the_turn_the_pipeline_actually_stored():
-    handler = make_web_handler()
-
-    await _speak(handler, READ_BACK)
-
-    stored = [m.content for m in handler.state.messages if m.speaker == SpeakerEnum.ASSISTANT]
-    assert stored == [READ_BACK]
-    assert handler.dispatcher._recent_speech() == READ_BACK
-    assert missing_readbacks(BOOK_ARGS, handler.dispatcher._recent_speech()) == []
-
-
-async def test_a_turn_the_caller_cut_into_is_still_readable_by_the_gate():
-    handler = make_web_handler()
-
-    await _speak(handler, READ_BACK, heard_ms=100)
-
-    stored = handler.dispatcher._recent_speech()
-    assert stored.endswith(CUT_MARKER)
-    assert missing_readbacks(BOOK_ARGS, stored) == []
-
-
-async def test_a_turn_the_caller_never_heard_does_not_count_as_a_read_back():
-    handler = make_web_handler()
-
-    await handler._handle_response_done(_response(READ_BACK))
-
-    assert handler.dispatcher._recent_speech() == ""
-    assert missing_readbacks(BOOK_ARGS, handler.dispatcher._recent_speech()) == ["phone", "datetime"]
+    stored = h._cp_tool_dispatcher._recent_speech()
+    expected = {"complete": READ_BACK, "interrupted": "Записываю: телефон", "unheard": ""}[delivery]
+    assert stored == expected
+    assert missing_readbacks(BOOK_ARGS, stored) == ([] if delivery == "complete" else ["phone", "datetime"])
+    assert [m.interrupted for m in h.state.messages] == ([] if delivery == "unheard" else [delivery == "interrupted"])
+    if delivery == "interrupted":
+        pcm, rate = recognition.call_args.args
+        assert len(pcm) == rate
+    await _assert_lifecycle_history(
+        leg,
+        db_session,
+        [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages],
+    )

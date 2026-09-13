@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
@@ -289,12 +290,7 @@
 			{/if}
 		</div>
 
-		<div class="flex justify-end gap-2 border-t pt-4">
-			{#if !embedded}
-				<Button variant="outline" type="button" onclick={handleClose} disabled={isSubmitting}>
-					{m.common_cancel()}
-				</Button>
-			{/if}
+		<ActionGroup layout="stack" class="border-t pt-4 sm:justify-end">
 			<Button type="submit" disabled={!canSubmit || isSubmitting}>
 				{#if isSubmitting}
 					<Spinner size="sm" class="mr-2" />
@@ -303,7 +299,12 @@
 					{m.settings_phonebyoc_connect()}
 				{/if}
 			</Button>
-		</div>
+			{#if !embedded}
+				<Button variant="outline" type="button" onclick={handleClose} disabled={isSubmitting}>
+					{m.common_cancel()}
+				</Button>
+			{/if}
+		</ActionGroup>
 	</form>
 {/snippet}
 

@@ -16,6 +16,7 @@ MAX_EXCERPT_TURNS = 3
 class ExcerptTurn(BaseModel):
     speaker: ExcerptSpeakerEnum = Field(description="Кто говорит эту реплику.")
     text: str = Field(min_length=1, description="Исходная реплика, без имени говорящего в начале.")
+    interrupted: bool = Field(default=False, description="Реплика прервана; её окончание не было произнесено")
 
 
 class Guideline(BaseModel):

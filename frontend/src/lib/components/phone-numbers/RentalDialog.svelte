@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import { goto } from '$app/navigation';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
@@ -386,12 +387,7 @@
 			{/if}
 		{/if}
 
-		<div class="flex justify-end gap-2 border-t pt-4">
-			{#if !embedded}
-				<Button variant="outline" type="button" onclick={handleClose} disabled={isSubmitting}>
-					{m.common_cancel()}
-				</Button>
-			{/if}
+		<ActionGroup layout="stack" class="border-t pt-4 sm:justify-end">
 			{#if !catalogFailed}
 				<Button
 					type="submit"
@@ -412,7 +408,12 @@
 					{/if}
 				</Button>
 			{/if}
-		</div>
+			{#if !embedded}
+				<Button variant="outline" type="button" onclick={handleClose} disabled={isSubmitting}>
+					{m.common_cancel()}
+				</Button>
+			{/if}
+		</ActionGroup>
 	</form>
 {/snippet}
 

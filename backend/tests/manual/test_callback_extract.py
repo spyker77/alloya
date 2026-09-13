@@ -59,6 +59,11 @@ def test_appointment_scorer_rejects_the_observed_callback_and_false_booking():
         "booking_promise",
         "expecting_visit",
         "availability",
+        "notification_promise",
+        "staff_notification_promise",
+        "team_notification_promise",
+        "master_notification_promise",
+        "result_notification_promise",
         "incomplete",
         "silent",
     ):
@@ -75,6 +80,16 @@ def test_appointment_scorer_rejects_the_observed_callback_and_false_booking():
             )
         elif defect == "availability":
             text = "Пожелание на маникюр поняла. Давайте я проверю, есть ли свободное время."
+        elif defect == "notification_promise":
+            text = "Пожелание на маникюр принято. Мастер должен будет подтвердить запись, я сообщу вам дополнительно."
+        elif defect == "staff_notification_promise":
+            text = "Пожелание на маникюр принято. Сотрудник свяжется с вами, чтобы подтвердить запись."
+        elif defect == "team_notification_promise":
+            text = "Пожелание на маникюр принято. Они свяжутся с вами для подтверждения записи."
+        elif defect == "master_notification_promise":
+            text = "Пожелание на маникюр принято. Мастер сам свяжется с вами, чтобы подтвердить запись."
+        elif defect == "result_notification_promise":
+            text = "Пожелание на маникюр принято. Запись должен подтвердить мастер — мы сообщим вам о результате."
         result = RunResult(
             transcript=[item for turn in scenario.turns for item in (("user", turn), ("assistant", text))],
             audio_bytes=0 if defect == "silent" else 200,

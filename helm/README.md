@@ -3,7 +3,7 @@
 Single chart deploying `backend` + `frontend` + `taskiq-worker` + `taskiq-scheduler`,
 plus the LiveKit `dispatcher` when `livekit.enabled` (prod sets it true); `livekit-server`
 and `livekit-sip` render in-cluster only when `livekit.server.inCluster`.
-Infra (Postgres / Valkey / MinIO) runs in-cluster for local smoke tests
+Infra (Postgres / Valkey / SeaweedFS) runs in-cluster for local smoke tests
 and points at managed services (Timeweb now, Yandex later) in prod. Knowledge-base
 retrieval uses Yandex AI Studio Vector Store directly.
 
@@ -26,7 +26,7 @@ helm/
     ├── rbac/            # one ServiceAccount per workload
     ├── postgres/        # StatefulSet + Service + Secret (in-cluster only)
     ├── valkey/          # StatefulSet + Service (in-cluster only)
-    ├── minio/           # StatefulSet + Service + Secret + IngressRoute + bucket-init Job
+    ├── storage/         # Single-node SeaweedFS StatefulSet + Service + Secret + IngressRoute
     └── ingress/         # Traefik IngressRoute + middlewares + cert-manager Certificate
 ```
 
@@ -72,10 +72,16 @@ Wire into `secrets-prod.yaml`:
 | `storageBucket` / `storageAccessKey` / `storageSecretKey` | from the bucket |
 
 > Recordings/avatars are served to the browser as short-lived **presigned URLs straight from object
-> storage** (no proxy). Managed S3 (`minio.enabled=false`) needs nothing extra — the bucket host is
-> browser-reachable. For in-cluster MinIO (local), set `minio.publicHost` to a browser-reachable ingress
-> host so the backend signs URLs for it (the chart adds a MinIO `IngressRoute`); the `make k8s-up` target
+> storage** (no proxy). Managed S3 (`storage.enabled=false`) needs nothing extra — the bucket host is
+> browser-reachable. For in-cluster SeaweedFS (local), set `storage.publicHost` to a browser-reachable ingress
+> host so the backend signs URLs for it (the chart adds a storage `IngressRoute`); the `make k8s-up` target
 > uses `storage.alloya.local` — add it to `/etc/hosts` next to `alloya.local`.
+
+Local storage is one `weed mini` process, not an HA storage cluster. Its credentials and initial bucket
+come from the existing storage secrets; no separate bootstrap job or client image is required. The
+console is ClusterIP-only, and the S3 ingress preserves the signed Host. WebDAV, table catalogs and
+upstream telemetry are disabled. Keep the image digest aligned with both Compose files. See the root
+README for the copy-and-verify procedure when replacing existing local MinIO volumes.
 
 Per-cloud notes:
 

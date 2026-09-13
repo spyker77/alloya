@@ -40,14 +40,14 @@
 		<div class="mt-4">{@render children()}</div>
 	{/if}
 	{#snippet footer()}
-		<Button variant="outline" onclick={() => (open = false)} disabled={loading}>
-			{cancelLabel ?? m.common_cancel()}
-		</Button>
 		<Button variant={confirmVariant} onclick={onConfirm} disabled={loading || confirmDisabled}>
 			{#if loading}
 				<Spinner size="sm" class="mr-2" />
 			{/if}
 			{confirmLabel ?? m.common_confirm()}
+		</Button>
+		<Button variant="outline" onclick={() => (open = false)} disabled={loading}>
+			{cancelLabel ?? m.common_cancel()}
 		</Button>
 	{/snippet}
 </Dialog>

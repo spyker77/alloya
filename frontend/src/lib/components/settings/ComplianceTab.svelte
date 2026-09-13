@@ -223,9 +223,6 @@
 		{/snippet}
 	</Field>
 	{#snippet footer()}
-		<Button variant="outline" onclick={() => (showEraseDialog = false)}>
-			{m.common_cancel()}
-		</Button>
 		<Button
 			variant="destructive"
 			onclick={confirmErase}
@@ -233,6 +230,9 @@
 			disabled={eraseConfirmPhone !== phoneNumber.trim()}
 		>
 			{m.settings_compliance_confirmerase()}
+		</Button>
+		<Button variant="outline" onclick={() => (showEraseDialog = false)}>
+			{m.common_cancel()}
 		</Button>
 	{/snippet}
 </Dialog>

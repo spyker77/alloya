@@ -1,8 +1,11 @@
 import asyncio
+from dataclasses import dataclass
 from functools import cache
 
 import grpc
 from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_fixed
+from yandex.cloud.ai.tts.v3 import tts_pb2
+from yandex.cloud.ai.tts.v3.tts_service_pb2_grpc import SynthesizerStub
 from yandex_ai_studio_sdk import AsyncAIStudio
 from yandex_ai_studio_sdk.retry import NoRetryPolicy
 
@@ -11,18 +14,84 @@ from src.infrastructure.yandex_sdk_compat import install_yandex_stream_callback_
 
 TTS_SERVICE_NAME = "ai-tts-v3"
 STT_SERVICE_NAME = "ai-stt-v3"
-MP3_FORMAT = "mp3"
-LOUDNESS_NORMALIZATION = "lufs"
+MP3_FORMAT = tts_pb2.AudioFormatOptions(
+    container_audio=tts_pb2.ContainerAudio(container_audio_type=tts_pb2.ContainerAudio.MP3)
+)
+LOUDNESS_NORMALIZATION = tts_pb2.UtteranceSynthesisRequest.LUFS
 
 TTS_INJECTED_TIMEOUT_SECONDS = 2.0
 TTS_ANSWER_TIMEOUT_SECONDS = 8.0
 TTS_PREVIEW_TIMEOUT_SECONDS = 8.0
 TTS_MAX_ATTEMPTS = 2
 TTS_RETRY_DELAY_SECONDS = 0.15
+TTS_CHANNEL_OPTIONS = (
+    ("grpc.keepalive_time_ms", 60_000),
+    ("grpc.keepalive_timeout_ms", 5_000),
+    ("grpc.max_reconnect_backoff_ms", 5_000),
+)
+
+
+@dataclass(frozen=True)
+class SpeechWord:
+    text: str
+    start_ms: int
+    end_ms: int
+
+
+@dataclass(frozen=True)
+class SynthesizedSpeech:
+    data: bytes
+    words: tuple[SpeechWord, ...]
+
+    def text_through(self, played_ms: int) -> str:
+        return speech_text_through(self.words, played_ms)
+
+
+def speech_text_through(words: tuple[SpeechWord, ...], played_ms: int) -> str:
+    previous_start = previous_end = 0
+    heard = []
+    for word in words:
+        if word.start_ms < previous_start or word.end_ms < previous_end or word.end_ms <= word.start_ms:
+            return ""
+        previous_start = word.start_ms
+        previous_end = word.end_ms
+        if word.end_ms <= played_ms:
+            heard.append(word.text)
+    return " ".join(heard)
 
 
 def _is_retryable(error: BaseException) -> bool:
     return isinstance(error, grpc.aio.AioRpcError) and error.code() == grpc.StatusCode.UNAVAILABLE
+
+
+_tts_channels: dict[tuple[str, bool], tuple[asyncio.AbstractEventLoop, grpc.aio.Channel]] = {}
+
+
+def tts_channel() -> grpc.aio.Channel:
+    loop = asyncio.get_running_loop()
+    key = (CONFIG.SPEECHKIT_TTS_ENDPOINT, CONFIG.SPEECHKIT_TLS)
+    cached = _tts_channels.get(key)
+    if (
+        cached is not None
+        and cached[0] is loop
+        and not loop.is_closed()
+        and cached[1].get_state() is not grpc.ChannelConnectivity.SHUTDOWN
+    ):
+        return cached[1]
+    channel = (
+        grpc.aio.secure_channel(key[0], grpc.ssl_channel_credentials(), options=TTS_CHANNEL_OPTIONS)
+        if key[1]
+        else grpc.aio.insecure_channel(key[0], options=TTS_CHANNEL_OPTIONS)
+    )
+    _tts_channels[key] = (loop, channel)
+    return channel
+
+
+async def close_tts_channels() -> None:
+    channels = [channel for _, channel in _tts_channels.values()]
+    _tts_channels.clear()
+    for channel in channels:
+        await channel.close()
 
 
 @cache
@@ -40,16 +109,25 @@ def get_ai_studio() -> AsyncAIStudio:
     )
 
 
-async def synthesize(text: str, voice: str, role: str, audio_format, timeout: float) -> bytes:
-    tts = get_ai_studio().speechkit.text_to_speech(
-        voice=voice,
-        role=role,
-        audio_format=audio_format,
-        loudness_normalization=LOUDNESS_NORMALIZATION,
+async def synthesize(
+    text: str,
+    voice: str,
+    role: str,
+    audio_format: tts_pb2.AudioFormatOptions,
+    timeout: float,
+) -> SynthesizedSpeech:
+    request = tts_pb2.UtteranceSynthesisRequest(
+        text=text,
+        hints=[tts_pb2.Hints(voice=voice), tts_pb2.Hints(role=role)],
+        output_audio_spec=audio_format,
+        loudness_normalization_type=LOUDNESS_NORMALIZATION,
+        unsafe_mode=True,
     )
+    channel = tts_channel()
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     async with asyncio.timeout_at(deadline):
+        stub = SynthesizerStub(channel)
         async for attempt in AsyncRetrying(
             retry=retry_if_exception(_is_retryable),
             stop=stop_after_attempt(TTS_MAX_ATTEMPTS),
@@ -57,16 +135,46 @@ async def synthesize(text: str, voice: str, role: str, audio_format, timeout: fl
             reraise=True,
         ):
             with attempt:
-                result = await tts.run(text, timeout=max(0, deadline - loop.time()))
-                if not result.data:
+                chunks = [
+                    chunk
+                    async for chunk in stub.UtteranceSynthesis(
+                        request,
+                        metadata=(
+                            ("authorization", f"Api-Key {CONFIG.YANDEX_API_KEY}"),
+                            ("x-folder-id", CONFIG.YANDEX_FOLDER_ID),
+                            ("x-data-logging-enabled", "false"),
+                        ),
+                        timeout=max(0, deadline - loop.time()),
+                        wait_for_ready=True,
+                    )
+                ]
+                pcm = b"".join(chunk.audio_chunk.data for chunk in chunks)
+                if not pcm:
                     raise RuntimeError("SpeechKit returned no audio")
-                return result.data
+                words = tuple(
+                    SpeechWord(word.word, word.start_ms, word.start_ms + word.length_ms)
+                    for chunk in chunks
+                    for word in chunk.word_timings
+                )
+                return SynthesizedSpeech(pcm, words)
 
 
-async def synthesize_injected_line(text: str, voice: str, role: str, sample_rate: int, timeout: float) -> bytes:
-    audio_format = get_ai_studio().speechkit.AudioFormat.PCM16(sample_rate)
+async def synthesize_timed_line(
+    text: str,
+    voice: str,
+    role: str,
+    sample_rate: int,
+    timeout: float,
+) -> SynthesizedSpeech:
+    audio_format = tts_pb2.AudioFormatOptions(
+        raw_audio=tts_pb2.RawAudio(audio_encoding=tts_pb2.RawAudio.LINEAR16_PCM, sample_rate_hertz=sample_rate)
+    )
     return await synthesize(text, voice, role, audio_format, timeout)
 
 
+async def synthesize_injected_line(text: str, voice: str, role: str, sample_rate: int, timeout: float) -> bytes:
+    return (await synthesize_timed_line(text, voice, role, sample_rate, timeout)).data
+
+
 async def synthesize_preview_clip(text: str, voice: str, role: str) -> bytes:
-    return await synthesize(text, voice, role, MP3_FORMAT, TTS_PREVIEW_TIMEOUT_SECONDS)
+    return (await synthesize(text, voice, role, MP3_FORMAT, TTS_PREVIEW_TIMEOUT_SECONDS)).data

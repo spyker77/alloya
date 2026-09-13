@@ -81,6 +81,7 @@ class LiveCallMessage(BaseModel):
     speaker: SpeakerEnum
     kind: MessageKindEnum = MessageKindEnum.SPEECH
     message: str
+    interrupted: bool = False
     sequence: int = Field(ge=0)
     created_at: datetime
     updated_at: datetime
@@ -111,6 +112,7 @@ class MessageResponse(BaseModel):
     speaker: SpeakerEnum
     kind: MessageKindEnum
     content: str
+    interrupted: bool = False
     sequence: int
     created_at: datetime
     updated_at: datetime

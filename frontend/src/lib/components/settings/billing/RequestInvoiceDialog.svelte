@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
@@ -69,16 +70,16 @@
 
 		<PlanPickerList {open} bind:selectedPlanId />
 
-		<div class="flex justify-end gap-2">
-			<Button variant="outline" onclick={close} disabled={invoiceRequest.isLoading}>
-				{m.common_cancel()}
-			</Button>
+		<ActionGroup layout="stack" class="sm:justify-end">
 			<Button onclick={submit} disabled={!selectedPlanId || invoiceRequest.isLoading}>
 				{#if invoiceRequest.isLoading}
 					<Spinner size="sm" class="mr-2" />
 				{/if}
 				{m.settings_legal_invoice_request_submit()}
 			</Button>
-		</div>
+			<Button variant="outline" onclick={close} disabled={invoiceRequest.isLoading}>
+				{m.common_cancel()}
+			</Button>
+		</ActionGroup>
 	</div>
 </Dialog>

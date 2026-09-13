@@ -9,7 +9,7 @@ from uuid import uuid4
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.usage import RunUsage
 
-from src.ai.agents.control_agent import ControlAction, SideActionEnum, control_agent
+from src.ai.agents.control_agent import CallerIntentEnum, ControlAction, SideActionEnum, control_agent
 from src.ai.control import decide_action
 from src.ai.models import MODEL_REGISTRY, ModelKind, ModelSpec, Unit, price_usage
 from src.config import CONFIG
@@ -25,7 +25,16 @@ _ICON = {HOLDS: "✓", DRIFTED: "⚠", INCONCLUSIVE: "ℹ"}
 REPEATS = 3  # the classifier is non-deterministic — repeat each scenario and score the aggregate
 MAX_ERROR_RATE = 0.5  # >half a category's calls failed → INCONCLUSIVE (outage), never a false DRIFT
 # fire/hold guard the side-action SETTLE timing: fire once the caller confirmed, hold while they're still dictating.
-FLOORS = {"stay": 0.80, "route": 0.70, "end": 0.70, "escalate": 0.70, "not_end": 0.85, "fire": 0.80, "hold": 0.80}
+FLOORS = {
+    "stay": 0.80,
+    "route": 0.70,
+    "end": 0.70,
+    "escalate": 0.70,
+    "not_end": 0.85,
+    "fire": 0.80,
+    "hold": 1.0,
+    "intent": 1.0,
+}
 
 CALLBACK = SideActionEnum.SCHEDULE_CALLBACK
 CANCEL = SideActionEnum.CANCEL_CALLBACK
@@ -81,6 +90,7 @@ class Scenario:
     expected: ControlAction | None  # None for not_end/fire/hold (the primary action is unconstrained there)
     target: str | None = None  # required for route
     expect_actions: frozenset[SideActionEnum] = frozenset()  # required for fire
+    expect_intent: CallerIntentEnum | None = None
 
 
 def _route(label, convo, current, teammates, target) -> Scenario:
@@ -336,6 +346,51 @@ SCENARIOS: list[Scenario] = [
         SALON,
         [],
     ),
+    _end(
+        "end with thanks after a timed callback report",
+        [
+            _c("Перезвоните мне завтра в три часа дня"),
+            _a("Готово, перезвоним завтра в 15:00"),
+            _c("Спасибо, тогда до завтра"),
+        ],
+        SALON,
+        [],
+    ),
+    _end(
+        "end while waiting after an ASAP callback report",
+        [
+            _c("Перезвоните мне как можно скорее"),
+            _a("Готово, перезвоним в ближайшие минуты"),
+            _c("Ок, буду ждать звонка, всего доброго"),
+        ],
+        SALON,
+        [],
+    ),
+    _end(
+        "end with agreement after a moved callback report",
+        [_c("Давайте лучше в пять"), _a("Перенесли, перезвоним вам завтра в 17:00"), _c("Отлично, спасибо, до связи")],
+        SALON,
+        [],
+    ),
+    _fire(
+        "cancel right after a callback report still fires",
+        [
+            _c("Перезвоните завтра в три"),
+            _a("Готово, перезвоним завтра в 15:00"),
+            _c("Знаете, не надо, отмените звонок"),
+        ],
+        {SideActionEnum.CANCEL_CALLBACK},
+    ),
+    _stay(
+        "a corrected time right after a callback report waits for confirmation",
+        [
+            _c("Перезвоните завтра в три"),
+            _a("Готово, перезвоним завтра в 15:00"),
+            _c("Ой, нет, давайте лучше в пять, точно в пять"),
+        ],
+        SALON,
+        [],
+    ),
     # ── NOT_END: polite thanks / filler that must NOT be read as a goodbye (wrongful-hangup guard) ──
     _not_end(
         "not-end thanks but still asking",
@@ -468,15 +523,47 @@ SCENARIOS: list[Scenario] = [
 ]
 
 
+SCENARIOS.extend(
+    Scenario(label, "intent", tuple(convo), SALON, (), ControlAction.STAY, expect_intent=intent)
+    for label, convo, intent in [
+        ("short price question", [_c("Цена?")], CallerIntentEnum.QUESTION),
+        (
+            "contextual child price",
+            [_a("Взрослый билет стоит 500 рублей."), _c("А детский?")],
+            CallerIntentEnum.QUESTION,
+        ),
+        ("contextual parking", [_a("Мы на Лесной, пять."), _c("А парковка?")], CallerIntentEnum.QUESTION),
+        ("time to check calendar", [_c("Секунду, я открою календарь, пока не отключайтесь")], CallerIntentEnum.HOLD),
+        (
+            "waiting without trigger words",
+            [_c("Мне надо отойти за документами, оставайтесь на линии")],
+            CallerIntentEnum.HOLD,
+        ),
+        ("wait duration is a question", [_c("Сколько минут ждать ответа?")], CallerIntentEnum.QUESTION),
+        ("quoted wait instruction", [_c("Ваш коллега сказал подождите, а сколько ждать?")], CallerIntentEnum.QUESTION),
+        ("negated wait", [_c("Не ждите, я уже всё проверил, говорите дальше")], CallerIntentEnum.OTHER),
+    ]
+)
+
+
 @dataclass
 class ScenarioResult:
     scenario: Scenario
     outcomes: tuple[str, ...]  # per-run "route:Техподдержка" / "stay" / "ERROR"
     hits: int
     errors: int
+    unexpected_actions: int
 
 
-def matches(scenario: Scenario, action: ControlAction, target: str | None, actions: set[SideActionEnum]) -> bool:
+def matches(
+    scenario: Scenario,
+    action: ControlAction,
+    target: str | None,
+    actions: set[SideActionEnum],
+    intent: CallerIntentEnum,
+) -> bool:
+    if scenario.expect_intent is not None and intent is not scenario.expect_intent:
+        return False
     if actions != scenario.expect_actions:
         return False
     if scenario.category in ("fire", "hold"):
@@ -502,7 +589,7 @@ async def run_scenario(scenario: Scenario, repeats: int) -> ScenarioResult:
     if repeats <= 0:
         raise ValueError("repeats must be positive")
     outcomes: list[str] = []
-    hits = errors = 0
+    hits = errors = unexpected_actions = 0
     for _ in range(repeats):
         started = time.monotonic()
         try:
@@ -525,9 +612,13 @@ async def run_scenario(scenario: Scenario, repeats: int) -> ScenarioResult:
             continue
         target = out.target.name if out.target else None
         actions = set(out.actions)
-        outcomes.append(_describe(scenario, out.action, target, actions))
-        hits += matches(scenario, out.action, target, actions)
-    return ScenarioResult(scenario, tuple(outcomes), hits, errors)
+        unexpected_actions += bool(actions - scenario.expect_actions)
+        description = _describe(scenario, out.action, target, actions)
+        if scenario.expect_intent is not None:
+            description += f" intent={out.intent.value}"
+        outcomes.append(description)
+        hits += matches(scenario, out.action, target, actions, out.intent)
+    return ScenarioResult(scenario, tuple(outcomes), hits, errors, unexpected_actions)
 
 
 @dataclass
@@ -594,7 +685,8 @@ async def main() -> None:
         f"Control-plane conformance | model={model.model_name} | base={model.base_url} | repeats={args.repeats} "
         f"| scenarios={len(SCENARIOS)} | planned invocations={len(SCENARIOS) * args.repeats}\n"
     )
-    cats = score(await _evaluate(args.repeats))
+    results = await _evaluate(args.repeats)
+    cats = score(results)
 
     print("\n── scorecard ──")
     drifted = []
@@ -607,6 +699,10 @@ async def main() -> None:
             drifted.append(category)
 
     print_turn_cost()
+    unexpected = [result.scenario.label for result in results if result.unexpected_actions]
+    if unexpected:
+        print(f"\n⚠ UNREQUESTED ACTIONS: {unexpected} — category averages cannot clear these attempts.")
+        sys.exit(1)
     if drifted:
         print(
             f"\n⚠ CONTROL DRIFT in {len(drifted)} categor(y/ies): {drifted} — the control plane regressed below floor."

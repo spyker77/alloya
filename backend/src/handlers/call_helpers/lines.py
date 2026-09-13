@@ -43,6 +43,7 @@ CALLBACK_CANCELLED_LINE_MASCULINE = "Хорошо, отменил — перез
 CALLBACK_INELIGIBLE_LINE = "К сожалению, сейчас не смогу запланировать перезвон. Чем ещё могу помочь?"
 RECONNECT_BRIDGE_LINE = "Одну секунду, пожалуйста."
 RESTATE_AFTER_CUT_PREFIX = "Извините, меня прервало — повторю. "
+CALLER_REPEAT_LINE = "Повторите, пожалуйста, последнюю фразу."
 GOODBYE_LINE_OUTBOUND = "Спасибо, что уделили время, всего доброго!"
 IDLE_FAREWELL_LINE_OUTBOUND = "Не слышу вас. Всего доброго!"
 MAX_LENGTH_FAREWELL_LINE_OUTBOUND = "К сожалению, время звонка подошло к концу. Всего доброго!"

@@ -17,6 +17,7 @@ export interface LiveTranscriptMessage {
 	speaker: SpeakerType;
 	kind: string;
 	content: string;
+	interrupted?: boolean;
 	sequence: number;
 	created_at: string;
 	updated_at?: string | null;
@@ -42,6 +43,7 @@ function toLiveMessage(
 		speaker: string;
 		kind?: string;
 		message: string;
+		interrupted?: boolean;
 		sequence?: number | null;
 		created_at?: string | null;
 		updated_at?: string | null;
@@ -54,6 +56,7 @@ function toLiveMessage(
 		speaker: raw.speaker as SpeakerType,
 		kind: raw.kind ?? MessageKind.SPEECH,
 		content: raw.message,
+		interrupted: Boolean(raw.interrupted),
 		sequence: raw.sequence ?? index,
 		created_at: raw.created_at ?? new Date().toISOString(),
 		updated_at: raw.updated_at ?? null,
@@ -178,6 +181,7 @@ class LiveCallsStore {
 			{
 				speaker: event.message.speaker,
 				content,
+				interrupted: event.message.interrupted,
 				sequence: event.message.sequence,
 				updated_at: event.message.updated_at
 			},
@@ -188,7 +192,12 @@ class LiveCallsStore {
 
 		if (placement.action === 'replace') {
 			const messages = [...call.messages];
-			messages[placement.index] = { ...messages[placement.index], content, updated_at: event.message.updated_at };
+			messages[placement.index] = {
+				...messages[placement.index],
+				content,
+				interrupted: Boolean(event.message.interrupted),
+				updated_at: event.message.updated_at
+			};
 			this.#calls.set(event.call_id, { ...call, messages });
 			return;
 		}
@@ -197,6 +206,7 @@ class LiveCallsStore {
 			speaker: event.message.speaker as SpeakerType,
 			kind: event.message.kind ?? MessageKind.SPEECH,
 			content,
+			interrupted: Boolean(event.message.interrupted),
 			sequence: event.message.sequence ?? call.messages.reduce((max, row) => Math.max(max, row.sequence), -1) + 1,
 			created_at: event.message.created_at ?? event.timestamp,
 			updated_at: event.message.updated_at ?? null,

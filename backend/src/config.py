@@ -57,9 +57,9 @@ class Config(BaseSettings):
 
     REDIS_URL: str = Field(default="redis://redis:6379/0")
 
-    STORAGE_ENDPOINT: str = Field(default="http://minio:9000")
-    STORAGE_ACCESS_KEY: str = Field(default="minioadmin")
-    STORAGE_SECRET_KEY: str = Field(default="minioadmin")
+    STORAGE_ENDPOINT: str = Field(default="http://storage:9000")
+    STORAGE_ACCESS_KEY: str = Field(default="alloya-local")
+    STORAGE_SECRET_KEY: str = Field(default="alloya-local-secret")
     STORAGE_BUCKET: str = Field(default="alloya")
     STORAGE_PUBLIC_ENDPOINT: str = Field(default="")
     RETENTION_CALL_DAYS: int = Field(default=365)

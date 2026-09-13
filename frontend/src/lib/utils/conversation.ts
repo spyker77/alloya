@@ -82,11 +82,18 @@ function turnRevision(value: string | null | undefined): string | null {
 
 export function resolveTurnPlacement<T>(
 	messages: T[],
-	incoming: { speaker: string; content: string; sequence?: number | null; updated_at?: string | null },
+	incoming: {
+		speaker: string;
+		content: string;
+		interrupted?: boolean;
+		sequence?: number | null;
+		updated_at?: string | null;
+	},
 	replacesOpenTurn: boolean,
 	read: (row: T) => {
 		speaker: string;
 		content: string;
+		interrupted?: boolean;
 		kind?: string;
 		sequence?: number | null;
 		updated_at?: string | null;
@@ -100,7 +107,11 @@ export function resolveTurnPlacement<T>(
 		const currentRevision = turnRevision(current.updated_at);
 		const incomingRevision = turnRevision(incoming.updated_at);
 		if (currentRevision && (!incomingRevision || incomingRevision <= currentRevision)) return { action: 'drop' };
-		if (!incomingRevision && current.content === incoming.content) {
+		if (
+			!incomingRevision &&
+			current.content === incoming.content &&
+			Boolean(current.interrupted) === Boolean(incoming.interrupted)
+		) {
 			return { action: 'drop' };
 		}
 		return { action: 'replace', index };
@@ -183,6 +194,7 @@ export type TranscriptRow =
 			key: number;
 			index: number;
 			content: string;
+			interrupted: boolean;
 			speaker: SpeakerType;
 			createdAt: string;
 			convIndex: number;
@@ -195,6 +207,7 @@ export function buildTranscriptRows(
 		speaker: string;
 		kind: string;
 		content: string;
+		interrupted?: boolean;
 		sequence: number;
 		created_at: string;
 		action_outcome?: ActionOutcome | null;
@@ -218,6 +231,7 @@ export function buildTranscriptRows(
 				key: msg.sequence,
 				index,
 				content: msg.content,
+				interrupted: Boolean(msg.interrupted),
 				speaker: msg.speaker as SpeakerType,
 				createdAt: msg.created_at,
 				convIndex: -1,

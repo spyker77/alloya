@@ -46,7 +46,7 @@ seccompProfile:
 
 {{/*
 Restricted-PSS container context WITHOUT pinning runAsUser — for infra
-images that declare their own USER (postgres=70, valkey=999, minio=1000).
+images with workload-specific UIDs.
 The pod-level securityContext in each StatefulSet fills in
 the right fsGroup so mounted PVCs are writable.
 */}}
@@ -104,8 +104,7 @@ topologySpreadConstraints:
 {{- end -}}
 
 {{/*
-Resources for init containers — tiny ``nc``-style wait-for-service probes and
-the MinIO bucket-init ``mc`` command. Setting these silences kube-linter
+Resources for init containers — wait-for-service probes. Setting these silences kube-linter
 ``unset-cpu-requirements`` / ``unset-memory-requirements`` and prevents these
 containers from being scheduled at random QoS class (BestEffort → first to
 evict under memory pressure). CPU has no limit on purpose — we don't want

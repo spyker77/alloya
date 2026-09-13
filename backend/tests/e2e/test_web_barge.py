@@ -4,7 +4,7 @@ import time
 
 import orjson
 import pytest
-from tests.e2e.speaking_participant import speech_like_pcm
+from tests.e2e.caller import caller_speech_pcm
 
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 
@@ -24,6 +24,7 @@ async def _send(ws, audio: str) -> None:
 
 
 async def test_a_caller_talking_over_our_injected_check_in_stops_it_on_the_web_leg(web_call):
+    voice = caller_speech_pcm(int(BARGE_SECONDS * 1000), RATE)
     events: list[tuple[float, str]] = []
     injected_started = asyncio.Event()
     async with web_call() as (_workspace_id, ws):
@@ -49,7 +50,6 @@ async def test_a_caller_talking_over_our_injected_check_in_stops_it_on_the_web_l
             assert injected_started.is_set()
 
             barge_start = time.monotonic()
-            voice = speech_like_pcm(int(BARGE_SECONDS * 1000), RATE)
             for offset in range(0, len(voice), FRAME_BYTES):
                 await _send(ws, base64.b64encode(voice[offset : offset + FRAME_BYTES]).decode())
                 await asyncio.sleep(FRAME_MS / 1000)

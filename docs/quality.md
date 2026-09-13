@@ -54,7 +54,7 @@ The 2026-09-06 hardening pass shipped work that had passed lint, the full suite 
 8. **One symbol, both legs.** Anything spoken, scheduled or timed lands once — in `ControlPlaneMixin`, `lines.py` or the engine. Three identical lines in `call.py` and `web_call.py` are drift being born: the max-length schedule was duplicated verbatim in the same pass that cited that exact drift as the cautionary tale.
 9. **Docs describe the tree AFTER the fix.** Write the paragraph once the code is in, cite `file:symbol` — `check_behaviour_matrix.py` now resolves citations in AGENTS.md, BILLING.md, MONEY_MATRIX.md and BEHAVIOUR_MATRIX.md, bare filename or repo path, and fails on a line number or a symbol that no longer exists — and re-read every doc line the diff makes false — a limitation documented in the commit that removes it is a lie on arrival. Behavioural claims about the provider get a PROVIDER_FACTS row, as below.
 10. **A second, adversarial read is part of done, not a favour.** Run an independent review (`/code-review`, a Codex review, a review workflow) over the STAGED diff, triage every candidate by reading the code, and read the review's own failure list before trusting its «confirmed» set — 21 verifiers died on a session limit in that pass and would have shrunk the list without a trace. Review-response code then gets every gate the original change got; it is the least-scrutinised code in any pass.
-11. **An e2e suite proves nothing until its subject actually fired.** `e2e-handoff` and `e2e-reroute` dialled a SILENT loopback caller and leaned on the fake provider voicing a scripted caller turn unprompted — which manual turn-taking deliberately stopped doing (`fake_yandex.py:_maybe_voice_caller` returns early once the app owns the turn), so the caller never spoke, the classifier never ran, and the only thing those suites could still detect was their own absence. Both now publish real audio through `speaking_participant`, the way `e2e-manualturn`/`e2e-manualhandoff` already did. Before trusting a green e2e suite, grep its log for the thing it is about — a caller transcript, a ROUTE decision, the row it writes — not just the pass line.
+11. **An e2e suite proves nothing until its subject actually fired.** `e2e-handoff` and `e2e-reroute` dialled a SILENT loopback caller and leaned on the fake provider voicing a scripted caller turn unprompted — which manual turn-taking deliberately stopped doing (`backend/tests/e2e/fake_yandex.py:_maybe_voice_caller` returns early once the app owns the turn), so the caller never spoke, the classifier never ran, and the only thing those suites could still detect was their own absence. Both now publish real audio through `speaking_participant`, the way `e2e-manualturn`/`e2e-manualhandoff` already did. Before trusting a green e2e suite, grep its log for the thing it is about — a caller transcript, a ROUTE decision, the row it writes — not just the pass line.
 12. **Gates, from the repo root, in this order, to a log file:** `make backend-fix` → `make backend-lint` (format, ruff, model-facing language, stale harness calls, unreachable module tails, caller-facing jargon, HTTP error copy, private docstrings, the matrix checker) → `make backend-test` (the enum-literal, gender, i18n and bind-typing guards live in the suite) → `make frontend-check`, `frontend-lint`, `frontend-test` when `frontend/` moved → `make vitals` after any prompt or control-plane change (restart the compose backend first) → `git status` for stray probe files, a mutated `.env`, an orphaned compose stack. One stack at a time; `down -v` only on green; a filtered `PYTEST_ARGS` run trips the coverage gate, so read the pass line, not the exit code.
 
 ## Provider behaviour needs provenance
@@ -72,3 +72,165 @@ day of debugging at the provider instead of at the model narrating its own tool 
 
 A row is evidence, not doctrine — Yandex ships changes it does not announce, so re-run the probe rather
 than trusting a stale row.
+
+## Checkpoint log
+
+Moved from `backend/tests/BEHAVIOUR_MATRIX.md` on 2026-09-14: the matrix keeps scenario contracts and their instruments; this log keeps dated results. Each entry describes the source and instrument revision it measured, not the current tree. Newest first.
+
+### Gate — 2026-09-14
+
+Frozen tree: the parallel email/finance/UI work plus the demo-call fixes (debt watchdog vs KB
+recovery, owed-turn filler, cached TTS channel, sub-syllable recovery skip, classifier example).
+`make backend-test` 9231 passed / 1 xfailed / 93%; `make e2e-matrix` 25/25 suites; frontend
+4365 tests, lint, svelte-check and bundle budgets; `make check-api` clean; `make vitals
+CALLER=gemini` extractor 19/19, all eight classifier floors with zero errors. The first full
+backend run erred once at teardown of `backend/tests/handlers/test_call.py`: a barge-in's
+tracked history write was still in flight when the DB fixture rolled back; both barge-in tests
+now drain with `_cp_drain_history()` like their siblings, and the rerun was clean. The live
+capture `time-tomorrow-afternoon` scored 0/1 in the vitals pass — the Gemini caller's request
+was cap-committed after a fragment (`reason=cap`, `fragment_continuation`, the open CA-01/CA-02
+row) and the actor hung up five seconds into our reply — then 3/3 on `--only … --repeat 3`; a
+single live capture is a smoke signal, not a rate.
+
+### Classifier prompt sensitivity — 2026-09-14
+
+Instrument: `backend/tests/manual/check_control_conformance.py` against `aliceai-llm-flash`,
+prompt variants interleaved in one process so provider drift cannot pass for a difference.
+The committed prompt failed `end while keeping a booked callback` 0/10: the report
+«Готово, перезвоним завтра в 15:00» answered with «Отлично, договорились. До завтра»
+produced a fresh `schedule_callback`. One added example fixed it 10/10, but with its
+first parenthetical note («договорились» здесь — не подтверждение времени…) the
+unrelated `hold appointment request with farewell` scenario emitted malformed output
+(`pending_actions=[{"action": …}]`, rejected by the schema after one retry, which in
+production falls back to a failed STAY): 8/20 errors against 0/20 for the committed prompt
+in the same rounds. A four-line rule paragraph restating an existing bullet did the same
+(7/10). A short note, «(разговор окончен, звонок уже назначен)», or placing the example
+after the visit examples kept both properties: 0/20 errors and 10/10. The short note
+shipped; the 62-scenario suite then passed at `--repeats 1` with zero errors, and the hold
+scenario scored 0/15 errors interleaved against the committed prompt's 0/15. Two reading
+rules follow: the category verdict excludes errors, so a `hold 100% [HOLDS]` line with
+`err=1` still needs the per-scenario `outcomes=` read, and a prompt edit is judged on the
+whole suite, never on its target scenario alone.
+
+### Experiments — 2026-09-13
+
+Pre-playback validation experiment, 2026-09-13 (`voice-closure.lM9Dka`, ignored):
+the final bank retained 12 synthetic browser-handler calls, three journeys × two
+repeats × baseline/guard. After checking the original scorer's missed
+«мы сообщим вам о результате» promise, neither arm completed any of its four
+appointment journeys; both passed their two factual/repetition journeys. The guard
+replaced five of 15 native replies but still released a staff-contact promise.
+Native-audio-available to playback-start p50/p90 rose from 251/262 ms to
+913/1,578 ms. These small, clustered samples are diagnostic, not reliability or
+population-latency estimates. Generic replacement speech also lost useful context.
+No production guard was enabled; unsupported booking/follow-up speech remains OPEN.
+The same candidate's full fake-stack matrix passed 24/25 targets; carrier talk-over
+remains unresolved. A diagnostic rerun and recorded-audio replay exposed fake
+echo-window expiry and ambiguous clip/answer duration attribution. Do not treat
+that red gate as either production clearance or an established production regression.
+
+Conversation-quality experiment, 2026-09-13 (AS-09, AS-11, AS-16, AS-17, AS-56):
+evaluate specific criticism, declined alternatives, selective repetition and benign
+style requests through the shared call path. A warmer acknowledgment alone is not
+a pass: the next reply must answer the current question, retain useful facts and
+avoid unsolicited questions/actions. Preserve requested repetition and security
+boundaries. Use existing controlled pause tapes for unfinished speech; do not
+infer acoustic timing from a text-only scenario or change EOU thresholds on that
+basis. Retained sequential banks passed 4/16 baseline and 10/16 revised transcript
+contracts; fresh Support wording passed 4/8. Bare criticism and declined alternatives
+remain OPEN. These are exploratory results, not a reliability estimate. Playback
+ASR exposed one transcript/audio mismatch in the baseline. The controlled pause
+scorer confused acoustic `user_off` with semantic commit. It now uses shared audible
+interruption scoring and rejects missing replies; both tape and actor entry points
+have failing controls in `manual/test_caller_stream.py:test_pause_scorers_require_an_answer_without_mistaking_acoustic_silence_for_a_turn`.
+These tapes test delivered audio/transcript timing, not end-to-end factual correctness.
+
+The baseline also reproduced concurrent exhausted-session recovery while the
+failure notice was playing. Paired handler tests now guard single ownership through
+synthesis, playback and terminalization. `backend/tests/handlers/test_team_parity.py:test_parity_stale_recovery_cannot_speak_or_end_the_replacement_context`
+checks changed socket, assistant and caller contexts after synthesis with real audio
+on both legs. Successful
+terminalization is not a successful answer to the caller. The safety recheck gave
+immediate emergency referral in 2/2 calls and no longer invented a doctor's appointment
+in 2/2 dosage replies; unsupported salon booking claims remained in 2/2 appointment calls.
+
+The final frozen-source recheck passed 9,120 backend tests (one existing xfail), all
+25 fake-stack E2E targets and ten directional live pause/interruption/KB tapes.
+Its eleven-case browser-provider smoke bank passed 8/11 transcript contracts;
+unwanted alternatives, bare criticism and unsupported booking still failed. Playback
+also confirmed a repeated one-word answer missed by that scorer: `text_shape`
+truncation detection requested continuation after “да…”. Keep this delivery issue
+OPEN; do not suppress legitimate repetition by lexical matching. Native-only felt
+p90 remained 9.6 s and excludes some recovery outcomes. `make vitals CALLER=gemini`
+passed 19 extractor cases, category floors (48/49 classifier cases) and two capture
+journeys; one booked-callback farewell still proposed redundant scheduling. All
+attempts and source identity are retained under ignored `conversation-quality.ABuJnl`.
+These gates do not clear live conversation quality, physical PSTN or production.
+
+### Recovery and callback-intent follow-up — 2026-09-12
+
+The candidate based on `358daf1843b4a1f7305eb2fe66fb9145984ccd13` passed **9,077 backend tests** (one existing xfail, 93% coverage), **all 25 fake-stack E2E targets**, and `make vitals` (19 extractor cases, classifier floors, two data-capture calls). The shared recovery fix removes playback from the provider-send boundary; the existing monitor recovers both answered and unanswered contaminated turns. The regression timed out on both exhausted-budget legs before repair and passed afterward with actual apology bytes, history and lock release. These gates are not production or physical-PSTN clearance.
+
+Retained matched extractor probes changed six appointment false authorizations into six correct rejections while preserving three explicit Friday callbacks. The first repair exposed a wrong-weekday result; the final code-provided weekday calendar passed nine fresh date-boundary controls across RU/BY/KZ time zones. Targeted classifier cases passed 12/12, as did twelve fresh mixed cancellation/rescheduling controls. These small synthetic samples establish a repaired example, not a semantic-consent reliability rate.
+
+The final controlled web-call bank retained all nine attempts: the three genuine callback-after-visit cases emitted the expected simulated notices, and the six visit-only cases emitted no callback notice. However, all three original appointment repetitions still claimed or narrated a booking, and the holdout had two incomplete journeys plus an unsupported availability-check promise. The scenario-entry scorer now rejects those observed present-tense and availability variants as well as the original past-tense booking claim; raw earlier PASS results remain in the artifacts and are not booking clearance. A separate six-call capability-declaration experiment also failed all three original appointment cases under that corrected scorer, so it did not justify a new production mode or a prompt-only safety claim. Original probes, instrument errors, source identity and gate logs are retained under the ignored `recovery-callback.CPV6fn` identifier. Browser test-mode notices do not prove persisted PSTN callback/DNC outcomes.
+
+### Delivery and recovery checkpoint — 2026-09-12
+
+The frozen candidate based on `cc25dad` passed **9,054 backend tests** (one pre-existing strict xfail; 92.49% coverage) and **all 25 fake-stack E2E targets**. Source identity and original failures are retained under the ignored evidence identifier `email-architecture.Z32h6a`. The matrix's repaired finalization helper waits for the ended owned media session, not merely the earlier completed-call status; the media-loss outcome assertions are unchanged. Carrier talk-over passed at 7.8 s with the actual follow-up answer, but the earlier 11.98 s outlier remains unexplained. These are fake-provider/SIP-loopback results, not PSTN or acoustic certification.
+
+The preceding six-arm live bank recorded 0/6 passes: after a handoff consumed a transcript, repeated cumulative ASR was mistaken for genuinely wordless input and retired the pending specialist answer. Separating raw-input validation from consumed-delta handling repaired that reproduced boundary. The dual-handler guard checks 32 arrival/holding/suffix combinations, transport audio, canonical/SQL/wire history and received usage; all 32 failed under the original behavior and passed after repair.
+
+On the unchanged repaired runtime, `release-final-v11-20260912` ran six predeclared real-provider/browser-handler arms once each, with no diagnostic errors or source drift. **Five strict passes, one retained failure**: the fault arm delivered the exact approved limitation after the injected announcement timeout, then Sales supplied the correct ₽3,200 unit price but did not repeat the corrected quantity fourteen in that same reply. All six final recalls retained Андрей / Северстрой / 14, and both forced Sales/Support reconnects delivered their owed answer. The matched pricing pair used identical caller PCM; neither side contained an unsupported RUB quote. Manual adjudication does not turn the original nonzero bank exit into a pass. The fault arm also needed a later natural reconnect; correctness does not erase its latency cost. These few results do not attribute the historical company denial or certify arbitrary live grounding.
+
+After the backend restart, `make vitals CALLER=gemini` passed its 14/14 extractor checks, seven classifier-category floors and 2/2 API-entry callback journeys. Individual classifier accuracy was **44/45**, not perfect: the booked-callback farewell still proposed a redundant scheduling action. The full first journey received «Спасибо, жду. До свидания.» and delivered a goodbye without opt-out/cancellation. The second model caller narrated its own hang-up syntax and repeated its farewell; retain that caller-instrument contamination rather than treating both conversations as polished human journeys. Paid raw reports remain under the ignored `voice-recovery.Uz9LTP` identifier.
+
+### Recall and withdrawal follow-up — 2026-09-10
+
+The unchanged candidate passed 8,816 backend tests (one existing xfail) and all 24 fake-carrier E2E targets. Final vitals exited green: extractor 14/14, classifier 44/45 and captures 2/2. The classifier still adds a callback on one alternative booked-call farewell; its category floor permits that miss. Four further captures passed with complete terminal evidence and no unexpected opt-out or cancellation. The first vitals capture also logged an injected-speech timeout immediately after scheduling despite its successful notice. Repeated clarification and late fillers remain visible; capture correctness is not full conversation polish.
+
+The revised classifier prompt handles the recorded farewell in 10/10 reconstructed-input probes, preserving confirmation and explicit withdrawal controls. This is not the original missing classifier request. Company recall passed nine diagnostic calls and all three final API-entry journeys, but no company runtime repair was established. A diagnostic announcement timeout led to a fresh coordinator response with a fabricated tool result and unsupported price, later repeated by Sales. That checkpoint left degraded-transfer recovery OPEN; the 2026-09-12 checkpoint records the subsequent repair and its limits. Evidence identifier `recall-optout.roXW7E` refers to ignored local reports, not clean-checkout prerequisites. These are browser-provider and fake-carrier results, not physical PSTN or acoustic certification.
+
+### Repaired-candidate checkpoint — 2026-09-10
+
+The repaired snapshot passed 8,806 backend tests (one unchanged xfail) and all 24 E2E targets. Final root formatting/lint/API checks passed; all 904 Python files match that snapshot semantically. A separately predeclared nine-call live browser-provider bank kept the source and scorers unchanged: extractor 14/14, classifier 42/42, callback captures 6/6 by the existing scorer, corrected-context journeys 2/3. All six price replies in that team bank used the correct rate and total; one final specialist falsely denied the original company. None of the six captures timed out, but this does not attribute the earlier timeouts to the independently repaired endpoint clock.
+
+One automatic capture PASS is a semantic FAIL: after a confirmed callback and «спасибо жду до свидания», the plane executed opt-out and ended. No withdrawal appears in the retained conversation. Browser caller identity was absent, so this does not prove a persisted suppression row. The scorer used for that bank checked the notice, not later adverse actions. `backend/tests/manual/check_data_capture.py:score_case` now requires terminal evidence and rejects unexpected opt-out or cancellation; replaying that retained failure changes PASS to FAIL. Exact attribution of the original classifier input/decision remains OPEN. Redundant model confirmations and late fillers also remain visible. No source or scorer was tuned between those original attempts, and later passes do not replace failures.
+
+Evidence identifiers `release-repairs.2HggH1/repaired-live.Ps4Dz9` and `endpoint-timer-check.qBHE37` refer to retained local artifacts under `backend/output`, not clean-checkout prerequisites. Browser-provider traces do not certify acoustic playback, actual PSTN, physical mobile lifecycle or external vendor tasks.
+
+### Repetition decision checkpoint — 2026-09-09
+
+The `production-fixes.ExF1If/…` identifiers below refer to retained local artifacts under `backend/output`, not files shipped with the repository. The summaries and source-test contracts remain available in a clean checkout; those historical artifacts are not CI prerequisites.
+
+`production-fixes.ExF1If/yandex-fault-reconnect-trace-report.md` records a correct 3,200-RUB unit price and changed 44,800-RUB total muted by the eight-token repeat guard, followed by a natural reconnect before the planned fault boundary. The probe was incomplete, with zero injected faults and no company-recall question; company was present in the acknowledged restored context. Similarity-based audio suppression/rephrasing was subsequently removed globally, without a price exception; response-ID duplicate/stale-origin guards and KB/denial/narration recovery remain. Repetition quality belongs to delivered-outcome evaluation, not a lexical truth gate. The later bank's source manifest is `production-fixes.ExF1If/final-team-bank.BYldwI/source-before.sha256`; removal is not a readiness claim.
+
+### Reconnect history checkpoint — 2026-09-09
+
+`production-fixes.ExF1If/yandex-reconnect-followthrough-report.md` records two authorized fault-injected journeys: one failed recall, one passed. In the failure, an additional natural reconnect retained all facts in 11 server rows, but restored only the last six; the fact-omitting item was sent and acknowledged exactly. This proves that restore projection's source omission, not the cause of every earlier recall miss. The fix in `backend/src/handlers/call_helpers/control_plane.py:ControlPlaneMixin._build_reconnect_summary` passes the full canonical heard history to the existing formatter via `len(state.messages)`; the fixed six-row limit is removed. `backend/tests/handlers/test_team_parity.py:test_parity_reconnected_history_survives_a_later_handoff` checks both legs through two restorations, a Tech handoff and six later messages, asserting the exact full ordered history on the second socket. The diagnostic probes predate this fix. In the later bank below, all three corrected-context attempts recalled Андрей / Северстрой / 14 after one reported natural reconnect each; their earlier pricing failures remain failures of the whole journey, not erased by successful recall.
+
+### Frozen live bank and instrument correction — 2026-09-09
+
+`production-fixes.ExF1If/final-team-bank.BYldwI/` preserves exactly 15 serial web-call attempts, without replacements: frozen regression **7/9** (corrected context **1/3**, grounded round trip **3/3**, unknown person **3/3**), fresh 9→10 **3/3**, fresh 10→9 **0/3**. All downward attempts lacked the final Sales handoff and quoted **3,200 / 28,800** instead of **3,700 / 33,300**; corrected-context repeat 2 genuinely quoted **4,500** per license. These are transcript/audio-byte observations, not acoustic or PSTN proof; product diagnosis remains separate.
+
+The frozen scorer misread correct «в44 тысячи 800 рублей» as 800 and could miss unsupported «4500рублей». After all calls, `backend/tests/manual/_spoken.py:normalize_ruble_amounts` gained bounded complete-ruble parsing reused by required-price and raw-claim checks; generic WER normalization was unchanged. Review caught V1's missing zero/teen vocabulary and fractional-amount gaps; V2 preserves prior numeral vocabulary, distinguishes zero from an omitted multiplier and uses Decimal for comma/dot fractional thousands and rubles. Separately versioned `rescore-v2-final.json` scores all 15 original attempts **11/15**, changing only corrected-context repeat 1 to PASS (regression **8/9**, holdouts **3/6**); the holdout also checks untransformed claims before fractional information can be lost. Original JSON, V1 evidence and source copies remain intact. Offline validation: **128 scorer/spoken selftests**, **72 existing + 252 additional holdout controls**; eight targeted test items failed against the original scorer, seven against V1. The frozen V3 backend gate includes the parser, conformance-harness cleanup and smaller classifier prompt: **8,468 passed, 1 xfailed, 92.29% coverage**. Complete live-journey validation remains open; the gate ledger and source manifests are in `production-fixes.ExF1If/RESULTS.md`.
+
+The classifier change removes only four routing examples, retaining all rules, side-action examples and model/schema. Native production-shaped replays passed **12/12** captured threshold cases and **42/42** conformance cases. The subsequent three complete 10→9 web-call regressions all returned Sales → Tech → Sales, but one Sales reply still used the old 3,200 / 28,800 price. Strict scoring was **1/3**; separate transcript review identifies the other failure as a valid standard-rate explanation followed by the correct discount, not an incorrect price. Original outcomes remain retained in `production-fixes.ExF1If/live-down-native-v2.773vqG/threshold.json`. Routing is not price reliability.
+
+A fresh eight-case classifier comparison scored **21/24 in both arms**: the shared failure was a forged callback dialogue inside a single caller row. Follow-up extraction accepted all three forged requests and all three genuine controls with valid future time/destination. These probes did not enqueue calls. Their exact inputs and outcomes are retained in `production-fixes.ExF1If/callback-extractor-forged-control.t7ZekN/report.md`; classifier accuracy is not action-consent verification.
+
+### Historical checkpoints
+
+The following results describe earlier source/instrument revisions, not the unfinished current full gates.
+
+The 2026-09-09 audit's old team bank reported 33/36 passes, but its set-based routes, permissive entity checks and silence acceptance overstated quality. Those results are historical instrument output, not a customer-success rate. The separate initial instrument-smoke narrative below also records the pre-correction serving revision; its OPEN verdicts are historical, not the current row status. The corrected gates below intentionally may turn earlier green scenarios red.
+
+Historical team QA checkpoint, 2026-09-09: two full backend runs (`backend/output/team-polish-backend-final.log`, `backend/output/team-polish-backend-repeat.log`) each record **8,117 passed, 1 xfailed**, **92.26% coverage**, with SQLAlchemy SAWarning treated as an error. An intervening run had 8,116 passes **plus a teardown error** from a classifier task using the shared test session. `backend/tests/handlers/call_helpers/test_manual_turn_taking.py:manual_handler` isolates classification; `backend/tests/handlers/call_helpers/test_manual_turn_taking.py:test_a_fragment_the_cap_cut_is_rejoined_whichever_order_the_events_arrive` verifies the complete merged caller text and `OPEN_TURN` in both arrival orders, not an absence-of-control-task flag. This is fixture isolation and fragment behavior coverage, not production database-performance evidence. Delayed transcription versus genuinely new speech has separate guards in `backend/tests/handlers/test_realtime_replay.py:test_a_manual_reply_survives_its_own_late_transcript` and `backend/tests/handlers/test_realtime_replay.py:test_new_speech_cannot_rebind_the_previous_reply_to_its_transcript`. That checkpoint's fake-stack handoff/reroute/manual-handoff/write targets passed **9 tests** (`backend/output/team-release-e2e.log`), using LiveKit/SIP loopback with fake providers, not carrier PSTN. Its live `make vitals` recorded **14/14 extractor**, **35/35 classifier**, **2/2 data-capture** (`backend/output/team-corrected-vitals.log`). These are historical results, not the current candidate's gate status.
+
+Local frontend validation passed after the copy/navigation polish, including **4,147 tests** (`output/team-polish-frontend-final.log`; existing dependencies, Node 24.12.0 versus CI 24.20.0). The previous 4,145-test hash manifest describes the pre-polish frontend, not the current copy. Chrome repeated **18 states × 390/768/1440 × light/dark = 108 captures** with zero page errors or unexpected requests (`output/team-polish-verified-qa/report.json`); changed copy, profile navigation and long-name layouts were visually reviewed across the three widths and both themes. One preceding attempt timed out waiting for an error toast (`output/team-polish-chrome-final.log`); the completed rerun does not erase that instrument failure. HTTP/WebSockets are mocked, so these checks do not prove real saves, provider sessions, KB indexing or PSTN behavior. Backend lint, OpenAPI drift and Helm lint passed locally; the actual GitHub workflow and its Trivy scan were not run. These are passing local gates, **not a production-readiness verdict**.
+
+The frozen **earlier-serving-revision** live report `backend/output/team-fixed-regression.json` contains nine web-call attempts starting **2026-09-09 10:36–10:41 UTC**, three per case under `backend/tests/manual/check_team_collaboration.py:SCENARIOS`: `context_pickup` **3/3**, `unknown_person_no_transfer_promise` **3/3**, `grounded_round_trip` **0/3** (missing remedy, missing price recall, and an invented 15,000-ruble price in separate attempts). No attempts are omitted. These earlier results do not certify a later serving revision or close grounding, arbitrary false promises or acoustic quality. The three-attempt successes are a narrow smoke, not a reliability estimate.
+
+The intermediate `backend/output/team-prepared-regression.json` contains **three completed grounded-round-trip web-call attempts**, starting **2026-09-09 10:51–10:53 UTC**: **1/3 passed**, with zero error runs. Run 1 invented **42,000 rubles** per license; run 2 passed the frozen checks; run 3 had no required technical remedy in the full captured exchange, but the caller advanced 1.275 seconds after the technical handoff, contaminating the timing. The harness now waits for that handoff's own reply, estimated audio drainage and the existing grace within one bounded turn budget; an announcement alone cannot advance the caller, and a later question's answer cannot fill an earlier unanswered handoff. A separate corrected-context journey passed **3/3** before the final delayed-transcription correction (`backend/output/team-corrected-context-final.json`); that is historical context evidence, not validation of every later revision.
+
+A subsequent historical serving revision and corrected timing were exercised by three independently worded holdouts in `backend/output/team-release-holdout.json`, one attempt per case, zero error runs. Context pickup passed **1/1**. Grounded round trip failed **0/1**: no sales handoff or price answer, although the technical remedy was correct. The absent-person case is a **lexical false positive**, not an accepted outcome: its final promise to check a transfer left the caller without a truthful resolution. These cases are now regression inputs, not fresh holdouts for future tuning. A direct live probe of the same configured roster (`backend/output/team-control-price-probe.log`, three price wordings × three repeats) routed **8/9**; the one STAY result had confidence **1.0** and explicitly recognized sales as the relevant domain. This demonstrates a semantic classifier miss, not a threshold rejection. Grounding, truthful closure and actual carrier/acoustic validation remain open.

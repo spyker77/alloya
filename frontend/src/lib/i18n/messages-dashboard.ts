@@ -1260,7 +1260,6 @@ export const settings_phonebyoc_retesting = (): string => 'Проверка…';
 export const settings_phonebyoc_retry = (): string => 'Повторить';
 export const settings_phonebyoc_retrying = (): string => 'Повторное подключение…';
 export const settings_phonebyoc_rotate_password = (): string => 'Обновить SIP-пароль';
-export const settings_phonebyoc_rotate_password_short = (): string => 'Пароль';
 export const settings_phonebyoc_rotate_password_hint = (): string =>
 	'Новый пароль будет зашифрован, транк автоматически переподключится с новыми данными.';
 export const settings_phonebyoc_rotate_password_newvalue = (): string => 'Новый SIP-пароль';

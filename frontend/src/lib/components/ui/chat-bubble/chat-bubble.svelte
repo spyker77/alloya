@@ -2,11 +2,13 @@
 	import { cn } from '$lib/utils';
 	import { Equalizer } from '$lib/components/ui/equalizer';
 	import { Tooltip } from '$lib/components/ui/tooltip';
+	import * as m from '$lib/i18n/messages-shared';
 
 	type MessageRole = 'user' | 'assistant' | 'system' | 'caller' | 'tool_call' | 'operator';
 
 	let {
 		content,
+		interrupted = false,
 		role,
 		isFirstInGroup = true,
 		isLastInGroup = true,
@@ -16,6 +18,7 @@
 		class: className
 	}: {
 		content: string;
+		interrupted?: boolean;
 		role: MessageRole;
 		isFirstInGroup?: boolean;
 		isLastInGroup?: boolean;
@@ -84,6 +87,11 @@
 					: undefined}
 			>
 				{content}
+				{#if interrupted}
+					<span class={cn('text-muted-foreground block text-xs', content && 'mt-1')}>{m.chatbubble_interrupted()}</span>
+				{:else if !content}
+					<span class="inline-flex" role="status" aria-label={m.chatbubble_speaking()}><Equalizer /></span>
+				{/if}
 				{#if active}
 					<Equalizer class={cn('absolute top-1/2 -translate-y-1/2', isUser ? '-left-6' : '-right-6')} />
 				{/if}

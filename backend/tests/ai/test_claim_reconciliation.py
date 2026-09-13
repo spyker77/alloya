@@ -128,6 +128,7 @@ JUDGEMENTS = {
     ("ControlDecision", "action"),
     ("ControlDecision", "confidence"),
     ("ControlDecision", "reason"),
+    ("ControlDecision", "intent"),
     ("ControlDecision", "actions"),
     ("ControlDecision", "pending_actions"),
     ("DedupVerdict", "reasoning"),

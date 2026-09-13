@@ -109,6 +109,7 @@ class CostCategoryEnum(StrEnum):
     FRAUD_DETECTION = "fraud_detection"
     TIME_PARSING = "time_parsing"
     HANDOVER_TRANSCRIPTION = "handover_transcription"
+    TRANSCRIPT_RECOVERY = "transcript_recovery"
     TELEPHONY_VOICE = "telephony_voice"
     TELEPHONY_TRANSFER = "telephony_transfer"
     TELEPHONY_MARKING = "telephony_marking"
@@ -133,6 +134,7 @@ VENDOR_SPEND_CATEGORIES = frozenset(
         CostCategoryEnum.FRAUD_DETECTION,
         CostCategoryEnum.TIME_PARSING,
         CostCategoryEnum.HANDOVER_TRANSCRIPTION,
+        CostCategoryEnum.TRANSCRIPT_RECOVERY,
         CostCategoryEnum.TELEPHONY_VOICE,
         CostCategoryEnum.TELEPHONY_TRANSFER,
         CostCategoryEnum.TELEPHONY_MARKING,

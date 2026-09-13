@@ -1,6 +1,5 @@
 from dataclasses import dataclass
 from datetime import datetime
-from html import escape
 
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -249,19 +248,3 @@ async def collect_financial_review(db: AsyncSession, now: datetime) -> Financial
     )
 
     return FinancialReview([section for section in sections if section.total])
-
-
-def render_financial_review(review: FinancialReview, now: datetime) -> tuple[str, str]:
-    blocks = []
-    for section in review.sections:
-        items = "".join(f"<li>{escape(row)}</li>" for row in section.rows)
-        hidden = section.total - len(section.rows)
-        more = f"<p>… и ещё {hidden}</p>" if hidden > 0 else ""
-        blocks.append(f"<h3>{escape(section.title)} — {section.total}</h3><ul>{items}</ul>{more}")
-    html = (
-        f"<p>Ежедневная финансовая сверка на {escape(now.strftime('%d.%m.%Y %H:%M UTC'))}: "
-        f"{review.open_items} позиций требуют внимания.</p>"
-        + "".join(blocks)
-        + "<p>Порядок разбора — legal/financial-retention-runbook.md и legal/wire-refund-runbook.md.</p>"
-    )
-    return f"[аллоя ops] 💰 Финансовая сверка: {review.open_items} позиций", html

@@ -29,7 +29,13 @@
 	import { type DemoCallState } from './DemoCallDialog.svelte';
 	import type { Component } from 'svelte';
 
-	type DemoMessage = { speaker: SpeakerType; content: string; sequence: number; updated_at?: string | null };
+	type DemoMessage = {
+		speaker: SpeakerType;
+		content: string;
+		interrupted?: boolean;
+		sequence: number;
+		updated_at?: string | null;
+	};
 	type DemoWireMessage = Omit<DemoMessage, 'content'> & { message: string; kind: string };
 
 	let DemoCallDialog: Component<{
@@ -101,6 +107,7 @@
 		return {
 			speaker: message.speaker,
 			content: message.message,
+			interrupted: Boolean(message.interrupted),
 			sequence: message.sequence,
 			updated_at: message.updated_at
 		};

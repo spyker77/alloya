@@ -30,6 +30,7 @@ class TruncateResponse:
 class CommitText:
     text: str
     citations: list | None
+    interrupted: bool = False
 
 
 Intent = ForwardAudio | TruncateResponse | CommitText
@@ -173,13 +174,13 @@ class TurnEngine:
         self.held_deltas.append(delta)
         return []
 
-    def hold_commit(self, text: str, citations: list | None) -> bool:
+    def hold_commit(self, text: str, citations: list | None, interrupted: bool) -> bool:
         if self.releasing_audio is not None:
-            self.releasing_audio.append(CommitText(text, citations))
+            self.releasing_audio.append(CommitText(text, citations, interrupted))
             return True
         if not self.held_deltas:
             return False
-        self.held_commit = CommitText(text, citations)
+        self.held_commit = CommitText(text, citations, interrupted)
         return True
 
     def release_due(self) -> list[Intent]:

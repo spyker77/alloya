@@ -22,6 +22,7 @@
         <div class="message">
             <div class="message-role {{ message.role }}">{{ message.role_display }}</div>
             <div class="message-content">{% for line in message.content_lines %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
+            {% if message.interrupted %}<div class="muted" style="margin-top:6px;color:{{ palette.muted }};font-size:13px;">Прервано</div>{% endif %}
         </div>
     {% else %}
         <p class="muted" style="color:{{ palette.muted }};">Расшифровка недоступна.</p>

@@ -1,11 +1,12 @@
 import re
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, field
 from enum import StrEnum
 from itertools import islice
 from uuid import UUID
 
 from src.enums.integration import IntegrationOutcomeStatusEnum
-from src.enums.telephony import MessageKindEnum, SpeakerEnum, TurnPlacementEnum
+from src.enums.telephony import MessageKindEnum, SpeakerEnum, TranscriptScopeEnum, TurnPlacementEnum
 from src.handlers.call_helpers.constants import AUDIO
 from src.integrations.base import IntegrationOutcome
 from src.schemas.call import ActionOutcome
@@ -20,29 +21,19 @@ class MessageInput:
     kind: MessageKindEnum = MessageKindEnum.SPEECH
     turn: TurnPlacementEnum = TurnPlacementEnum.INFERRED
     action_outcome: ActionOutcome | None = None
+    interrupted: bool = False
 
 
 def is_meaningful_transcript(text: str) -> bool:
     return any(c.isdigit() for c in text) or sum(c.isalpha() for c in text) >= 2
 
 
-HESITATION_TOKENS = frozenset({"а", "э", "ээ", "эм", "мм", "ну", "вот", "это", "так", "и", "да", "нет", "алло", "ой"})
-SEARCHABLE_QUERY_MIN_TOKENS = 3
-
-
-HOLD_REQUEST_PATTERN = re.compile(
-    r"секунд|подожд|минут(?:к|оч)|сейчас\s+(?:посмотрю|гляну|проверю|уточню|спрошу|найду)|не\s+вешайте|не\s+кладите",
-    re.IGNORECASE,
-)
-
-
-def asked_to_hold(caller_text: str | None) -> bool:
-    return bool(caller_text) and HOLD_REQUEST_PATTERN.search(caller_text) is not None
-
-
-def worth_searching(text: str) -> bool:
-    tokens = [t for t in _echo_tokens(text) if t not in HESITATION_TOKENS and (len(t) >= 2 or t.isdigit())]
-    return len(tokens) >= SEARCHABLE_QUERY_MIN_TOKENS
+def speech_text(content: str, interrupted: bool) -> str:
+    if not interrupted:
+        return content
+    if not content:
+        return "[Реплика прервана, текст не распознан]"
+    return f"{content} [Реплика прервана]"
 
 
 def _echo_tokens(text: str) -> list[str]:
@@ -73,10 +64,104 @@ REVISION_TOKEN_RE = re.compile(r"\w+")
 TRANSCRIPT_SEPARATOR_RE = re.compile(r"^[\s.,!?;:…]*\s+")
 TRANSCRIPT_TOKENS_PER_EDIT = 8
 TRANSCRIPT_MAX_EDITS = 8
+MAX_TRANSCRIPT_CHARS = 131072
+MAX_TRANSCRIPT_SOURCES = 1024
+
+
+@dataclass(frozen=True)
+class TranscriptDelta:
+    text: str
+    ambiguous: bool
+
+
+@dataclass
+class CallerTranscription:
+    scope: TranscriptScopeEnum
+    consumed: str = ""
+    open_span: str = ""
+    open_text: str = ""
+    open_source: tuple[str, int] | None = None
+    is_open: bool = False
+    cumulative_seen: bool = False
+    new_speech: bool = False
+    speech_bound: bool = False
+    closed_sources: deque[tuple[str, int]] = field(default_factory=lambda: deque(maxlen=MAX_TRANSCRIPT_SOURCES))
+
+    def close(self) -> None:
+        if self.open_source is not None and self.open_source not in self.closed_sources:
+            self.closed_sources.append(self.open_source)
+        self.is_open = False
+
+    def settle(self) -> None:
+        self.consumed = self.open_span
+        self.speech_bound = False
+        self.close()
+
+    def speech_started(self) -> None:
+        self.settle()
+        self.new_speech = True
+        self.speech_bound = True
+
+    def reconcile(self, content: str, source: tuple[str, int] | None) -> TranscriptDelta:
+        if len(content) > MAX_TRANSCRIPT_CHARS:
+            return TranscriptDelta("", True)
+        if source is not None and source != self.open_source and source in self.closed_sources:
+            return TranscriptDelta("", False)
+        if self.scope is TranscriptScopeEnum.ITEM:
+            if source is not None and source == self.open_source and not self.is_open:
+                return TranscriptDelta("", False)
+            return TranscriptDelta(content, False)
+        if self.scope is not TranscriptScopeEnum.CUMULATIVE:
+            raise ValueError(self.scope)
+        delta = caller_transcript_delta(self.consumed, content)
+        if (
+            self.new_speech
+            and source not in self.closed_sources
+            and (not delta.text or (not self.cumulative_seen and revises_open_transcript(self.consumed, content)))
+        ):
+            return TranscriptDelta(content, self.cumulative_seen)
+        if self.cumulative_seen and self.consumed and delta.text == content:
+            return TranscriptDelta(content, True)
+        return delta
+
+    def placement(self, content: str, source: tuple[str, int] | None) -> TurnPlacementEnum:
+        if not self.is_open:
+            return TurnPlacementEnum.NEW_TURN
+        if source is not None and source == self.open_source:
+            return TurnPlacementEnum.OPEN_TURN
+        if (
+            self.scope is TranscriptScopeEnum.CUMULATIVE
+            and source is not None
+            and self.open_source is not None
+            and source[1] == self.open_source[1]
+            and (
+                self.speech_bound
+                or revises_transcript(self.open_text, content)
+                or revises_open_transcript(self.open_text, content)
+            )
+        ):
+            return TurnPlacementEnum.OPEN_TURN
+        return TurnPlacementEnum.NEW_TURN
+
+    def accept(self, raw: str, content: str, source: tuple[str, int] | None) -> None:
+        if source != self.open_source:
+            self.close()
+        self.cumulative_seen = self.cumulative_seen or raw != content
+        self.open_span = raw
+        self.open_text = content
+        self.open_source = source
+        self.is_open = True
+        self.new_speech = False
+
+    def reject(self, raw: str) -> None:
+        self.open_span = raw if len(raw) <= MAX_TRANSCRIPT_CHARS else ""
+        self.cumulative_seen = False
+        self.new_speech = False
+        self.settle()
 
 
 def _revision_tokens(text: str) -> list[str]:
-    return REVISION_TOKEN_RE.findall(text.casefold())
+    return REVISION_TOKEN_RE.findall(text.casefold().replace("ё", "е"))
 
 
 def _is_subsequence(shorter: list[str], longer: list[str]) -> bool:
@@ -113,25 +198,7 @@ def revises_last_caller(last_msg, content: str) -> bool:
     return transcript_action(last_msg, SpeakerEnum.CALLER, content) is TranscriptAction.REPLACE
 
 
-def caller_turn_placement(last_msg, content: str) -> TurnPlacementEnum:
-    if revises_last_caller(last_msg, content):
-        return TurnPlacementEnum.OPEN_TURN
-    return TurnPlacementEnum.NEW_TURN
-
-
-def _consumed_prefix_end(previous: list[str], current: list[str], budget: int) -> int:
-    common = 0
-    for before, after in zip(previous, current, strict=False):
-        if before != after:
-            break
-        common += 1
-    if common == len(previous) or common == len(current):
-        return common
-    if not budget:
-        return 0
-
-    previous = previous[common:]
-    current = current[common:]
+def _transcript_edit_costs(previous: list[str], current: list[str], budget: int) -> dict[int, int]:
     outside = budget + 1
     row = {j: j for j in range(min(len(current), budget) + 1)}
     for i, token in enumerate(previous, 1):
@@ -144,30 +211,56 @@ def _consumed_prefix_end(previous: list[str], current: list[str], budget: int) -
                 preceding.get(j - 1, outside) + (token != current[j - 1]),
             )
         if not row or min(row.values()) > budget:
-            return 0
+            return {}
+    return row
+
+
+def _consumed_prefix_end(previous: list[str], current: list[str], budget: int) -> tuple[int, bool]:
+    common = 0
+    for before, after in zip(previous, current, strict=False):
+        if before != after:
+            break
+        common += 1
+    if common == len(previous) or common == len(current):
+        return common, False
+    if not budget:
+        return 0, False
+
+    row = _transcript_edit_costs(previous[common:], current[common:], budget)
+    if not row:
+        return 0, False
     cost, end = min((cost, end) for end, cost in row.items())
-    return common + end if cost <= budget else 0
+    if cost > budget:
+        return 0, False
+    return common + end, sum(value == cost for value in row.values()) > 1
 
 
-def caller_transcript_delta(consumed: str, content: str) -> str:
+def revises_open_transcript(previous: str, current: str) -> bool:
+    before = _revision_tokens(previous)
+    after = _revision_tokens(current)
+    budget = min(TRANSCRIPT_MAX_EDITS, len(before) // TRANSCRIPT_TOKENS_PER_EDIT)
+    if not budget or abs(len(before) - len(after)) > budget:
+        return False
+    return _transcript_edit_costs(before, after, budget).get(len(after), budget + 1) <= budget
+
+
+def caller_transcript_delta(consumed: str, content: str) -> TranscriptDelta:
+    if len(consumed) > MAX_TRANSCRIPT_CHARS or len(content) > MAX_TRANSCRIPT_CHARS:
+        return TranscriptDelta("", True)
     if not consumed:
-        return content
-    previous = [word.replace("ё", "е") for word in _revision_tokens(consumed)]
+        return TranscriptDelta(content, False)
+    previous = _revision_tokens(consumed)
     if not previous:
-        return content
+        return TranscriptDelta(content, False)
     budget = min(TRANSCRIPT_MAX_EDITS, len(previous) // TRANSCRIPT_TOKENS_PER_EDIT)
     words = list(islice(REVISION_TOKEN_RE.finditer(content), len(previous) + budget + 1))
     current = [word.group().casefold().replace("ё", "е") for word in words]
-    end = _consumed_prefix_end(previous, current, budget)
+    end, ambiguous = _consumed_prefix_end(previous, current, budget)
     if not end:
-        return content
+        return TranscriptDelta(content, ambiguous)
     if end == len(words):
-        return ""
-    return TRANSCRIPT_SEPARATOR_RE.sub("", content[words[end - 1].end() :], count=1).strip()
-
-
-def duplicates_last_caller(last_msg, content: str) -> bool:
-    return last_msg is not None and last_msg.speaker == SpeakerEnum.CALLER and content == last_msg.content
+        return TranscriptDelta("", ambiguous)
+    return TranscriptDelta(TRANSCRIPT_SEPARATOR_RE.sub("", content[words[end - 1].end() :], count=1).strip(), ambiguous)
 
 
 def _rewind_offset(offset_ms: int | None) -> int | None:

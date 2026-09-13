@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -8,7 +8,8 @@ from src.enums.billing import PaymentProviderEnum, PaymentStatusEnum, Subscripti
 from src.enums.common import CountryCodeEnum, CurrencyEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.models.financial_archive import FinancialArchive
-from src.services.financial_review import FinancialReview, collect_financial_review, render_financial_review
+from src.services.email import send_financial_review_email
+from src.services.financial_review import ROW_LIMIT, FinancialReview, ReviewSection, collect_financial_review
 from src.services.payment_lifetime import UNKNOWN_OUTCOME_KEY
 from src.taskiq.tasks.billing import financial_review_digest_task
 from src.utils.time_utils import utcnow
@@ -34,6 +35,7 @@ async def test_every_open_obligation_reaches_ops_in_one_digest(
     create_subscription,
     create_payment,
     create_phone_number,
+    mock_send_email,
 ):
     await create_subscription(status=SubscriptionStatusEnum.PAST_DUE, credit_balance=5_000, next_retry_at=None)
     await create_payment(
@@ -72,25 +74,51 @@ async def test_every_open_obligation_reaches_ops_in_one_digest(
     review = await collect_financial_review(db_session, utcnow())
     keys = {section.key for section in review.sections}
     assert set(EXPECTED_SECTIONS) <= keys
-    subject, html = render_financial_review(review, utcnow())
-    assert str(review.open_items) in subject
-    assert "+74950000777" in html
-    assert "flagged" not in html and "unknown" not in subject
-
-    with patch("src.taskiq.tasks.billing.send_email", AsyncMock(return_value=True)) as send:
-        result = await financial_review_digest_task()
+    result = await financial_review_digest_task()
 
     assert result["sent"] is True and result["sections"] >= len(EXPECTED_SECTIONS)
-    send.assert_awaited_once()
-    assert send.await_args.kwargs["to"] == CONFIG.EMAIL_OPS
+    mock_send_email.assert_awaited_once()
+    delivery = mock_send_email.await_args.kwargs
+    assert delivery["to"] == CONFIG.EMAIL_OPS
+    assert str(review.open_items) in delivery["subject"]
+    delivered_html = delivery["html"]
+    assert "+74950000777" in delivered_html
+    assert "flagged" not in delivered_html and "unknown" not in delivery["subject"]
+    assert delivered_html.count('<html lang="ru"') == 1
+    assert delivered_html.count('class="card"') == 1
+    assert f"Требуют внимания: {review.open_items}" in delivered_html
 
 
-async def test_a_clean_book_sends_ops_nothing():
-    with (
-        patch("src.taskiq.tasks.billing.collect_financial_review", AsyncMock(return_value=FinancialReview([]))),
-        patch("src.taskiq.tasks.billing.send_email", AsyncMock(return_value=True)) as send,
-    ):
+async def test_a_clean_book_sends_ops_nothing(mock_send_email):
+    with patch("src.taskiq.tasks.billing.collect_financial_review", AsyncMock(return_value=FinancialReview([]))):
         result = await financial_review_digest_task()
 
     assert result == {"status": "success", "open_items": 0, "sections": 0, "sent": False}
-    send.assert_not_awaited()
+    mock_send_email.assert_not_awaited()
+
+
+async def test_financial_digest_preserves_counts_escaping_utc_and_submission_outcome(mock_send_email):
+    now = datetime(2026, 9, 14, 9, 45, tzinfo=timezone(timedelta(hours=3)))
+    for total, listed in ((1, 1), (2, 2), (5, 5), (21, ROW_LIMIT), (3, 0)):
+        rows = [f"partner-{index} <script>untrusted</script>" for index in range(listed)]
+        review = FinancialReview([ReviewSection("partners_stalled", "Партнёры <test>", total, rows)])
+        for accepted in (True, False):
+            mock_send_email.reset_mock()
+            mock_send_email.return_value = accepted
+            assert await send_financial_review_email("ops@example.com", review, now) is accepted
+            mock_send_email.assert_awaited_once()
+            delivery = mock_send_email.await_args.kwargs
+            assert delivery["subject"] == f"[аллоя ops] Финансовая сверка: {total}"
+            assert delivery["to"] == "ops@example.com"
+            html = delivery["html"]
+            assert html.count('class="card"') == 1
+            assert f"Требуют внимания: {total}" in html
+            assert "14 сентября 2026, 06:45 UTC" in html
+            assert "Партнёры &lt;test&gt;" in html and "<test>" not in html
+            assert html.count("<li>") == listed
+            assert "<script>" not in html
+            assert html.count("&lt;script&gt;untrusted&lt;/script&gt;") == listed
+            assert (f"Показано {listed} из {total}" in html) == (0 < listed < total)
+            assert ("<ul" in html) == bool(listed)
+            assert "legal/financial-retention-runbook.md" in html
+            assert "legal/wire-refund-runbook.md" in html

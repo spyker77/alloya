@@ -13844,6 +13844,11 @@
             "type": "string",
             "title": "Message"
           },
+          "interrupted": {
+            "type": "boolean",
+            "title": "Interrupted",
+            "default": false
+          },
           "sequence": {
             "type": "integer",
             "minimum": 0.0,
@@ -14262,6 +14267,11 @@
           "content": {
             "type": "string",
             "title": "Content"
+          },
+          "interrupted": {
+            "type": "boolean",
+            "title": "Interrupted",
+            "default": false
           },
           "sequence": {
             "type": "integer",

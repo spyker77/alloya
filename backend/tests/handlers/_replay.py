@@ -68,7 +68,6 @@ def _web_handler(realtime) -> WebCallHandler:
     h.state.waiting_for_initial_greeting = False  # skip the VAD-enable task
     h.realtime = realtime  # explicit per test: the adapter IS the thing under test (meters_audio_seconds/speaks_pcm)
     h._control_task = None
-    h._last_control_caller_msg = None
     h._routed_this_utterance = False
     return h
 
@@ -86,7 +85,6 @@ def _telephony_handler() -> CallWebSocketHandler:
     h.recorder = None
     h.live_manager = None
     h._control_task = None
-    h._last_control_caller_msg = None
     h._routed_this_utterance = False
     h.websocket = AsyncMock()
     h.finalize_call_once = AsyncMock()

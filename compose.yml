@@ -29,7 +29,7 @@ services:
         condition: service_healthy
       valkey:
         condition: service_healthy
-      minio:
+      storage:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -53,7 +53,7 @@ services:
         condition: service_healthy
       valkey:
         condition: service_healthy
-      minio:
+      storage:
         condition: service_healthy
     env_file: .env
     command: ["taskiq", "worker", "src.taskiq:broker", "--workers", "1", "--max-fails", "3"]
@@ -71,7 +71,7 @@ services:
   #       condition: service_healthy
   #     valkey:
   #       condition: service_healthy
-  #     minio:
+  #     storage:
   #       condition: service_healthy
   #   env_file: .env
   #   command: ["taskiq", "scheduler", "src.taskiq.scheduler:scheduler"]
@@ -108,22 +108,41 @@ services:
     volumes:
       - valkey_data:/data
 
-  minio:
-    container_name: minio
-    image: quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+  storage:
+    container_name: storage
+    image: chrislusf/seaweedfs:4.46@sha256:08d516132314207d10c8e37cbffc1f32b147d870169688734cc61c6231625b62
     restart: unless-stopped
-    command: ["server", "/data", "--console-address", ":9001"]
-    env_file: .env
+    user: "1000:1000"
+    command:
+      - mini
+      - -dir=/data
+      - -s3.port=9000
+      - -admin.port=9001
+      - -webdav=false
+      - -s3.port.iceberg=0
+      - -s3.port.lance=0
+      - -s3.autoCreateBucket=false
+      - -master.telemetry=false
+    environment:
+      AWS_ACCESS_KEY_ID: ${STORAGE_ACCESS_KEY:?Set STORAGE_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${STORAGE_SECRET_KEY:?Set STORAGE_SECRET_KEY}
+      WEED_ADMIN_USER: ${STORAGE_ACCESS_KEY:?Set STORAGE_ACCESS_KEY}
+      WEED_ADMIN_PASSWORD: ${STORAGE_SECRET_KEY:?Set STORAGE_SECRET_KEY}
+      S3_BUCKET: ${STORAGE_BUCKET:?Set STORAGE_BUCKET}
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     volumes:
-      - minio_data:/data
+      - storage_data:/data
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9000/readyz"]
       interval: 10s
       timeout: 5s
       retries: 3
+      start_period: 30s
+      start_interval: 2s
 
   caddy:
     container_name: caddy
@@ -144,4 +163,4 @@ services:
 volumes:
   postgres_data:
   valkey_data:
-  minio_data:
+  storage_data:

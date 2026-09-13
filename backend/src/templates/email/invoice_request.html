@@ -1,0 +1,15 @@
+{% extends "_base.html" %}
+{% block title %}Запрос счёта{% endblock %}
+{% block preheader %}{{ workspace_name }} — оплата по безналу{% endblock %}
+{% block content %}
+    <h1>Запрос счёта</h1>
+    {{ details([
+        ("Рабочее пространство", workspace_name),
+        ("ID пространства", workspace_id),
+        ("Плательщик", customer_entity_name),
+        ("Налоговый ID", tax_id),
+        ("Почта для счёта", contact_email),
+        ("Запросил", requester_email)
+    ]) }}
+    <p>Выставьте счёт через банк-эквайер. После поступления оплаты зафиксируйте её через <code>scripts.activate_wire_payment</code>.</p>
+{% endblock %}

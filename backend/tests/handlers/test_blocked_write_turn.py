@@ -5,7 +5,9 @@ import orjson
 import pytest
 from tests.handlers._factories import make_call_handler, make_web_handler
 
+from src.ai.prompt_assembler import NO_EXTERNAL_WRITES_RULE, ROUTING_DISABLED_INSTRUCTION
 from src.enums.integration import IntegrationProviderEnum
+from src.handlers.call_helpers.constants import LIMITS
 from src.handlers.call_helpers.provider import (
     ACCEPTED_ACTION_INSTRUCTIONS,
     BLOCKED_ACTION_INSTRUCTIONS,
@@ -13,7 +15,17 @@ from src.handlers.call_helpers.provider import (
     UNKNOWN_ACTION_INSTRUCTIONS,
 )
 from src.handlers.call_helpers.readback import READBACK_REQUIRED_MESSAGE
+from src.handlers.call_helpers.response_output import (
+    dead_turn_recovery_command,
+    fragment_continuation_command,
+    kb_dead_turn_recovery_command,
+    kb_grounded_recovery_command,
+    midstream_continue_command,
+    route_recovery_command,
+    tool_grounded_recovery_command,
+)
 from src.handlers.call_helpers.test_mode import DESTRUCTIVE_REFUSED_MESSAGE
+from src.handlers.call_helpers.tool_classification import classify_tools
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.write_ledger import CAP_REACHED_MESSAGE
 from src.integrations import registry as integration_registry
@@ -23,10 +35,11 @@ DISPATCH_MODULE = "src.handlers.call_helpers.tool_dispatch"
 RESCHEDULE = "yclients_reschedule_appointment"
 BOOK = "yclients_book_appointment"
 SEARCH = "yclients_search_services"
+SESSION_POLICY = "Помогай по доступным фактам. Подтверждай только выполненные действия."
 
 
 def _web_handler():
-    handler = make_web_handler()
+    handler = make_web_handler(system_message=SESSION_POLICY)
     handler.send_to_browser = AsyncMock()
     handler.provider_ws = AsyncMock()
     handler.dispatcher.execute_integration_tool = AsyncMock(return_value=None)
@@ -35,7 +48,7 @@ def _web_handler():
 
 
 def _telephony_executor():
-    handler = make_call_handler(update_call_messages=AsyncMock())
+    handler = make_call_handler(update_call_messages=AsyncMock(), system_message=SESSION_POLICY)
     handler.call.called_number = "+79991234567"
     handler.call.outgoing_number = "+79990000000"
     executor = handler.tools_executor
@@ -55,6 +68,41 @@ def _follow_up_turn(ws) -> dict:
     return responses[0]
 
 
+@pytest.mark.parametrize("factory", [make_call_handler, make_web_handler])
+async def test_recovery_overrides_preserve_session_policy_without_mutating_the_command(factory, subtests):
+    handler = factory(system_message="Помогай по доступным фактам. Подтверждай только выполненные действия.")
+    handler.provider_ws.state.name = "OPEN"
+    policy = handler.system_message
+    assert policy
+    commands = (
+        dead_turn_recovery_command(),
+        fragment_continuation_command(),
+        kb_dead_turn_recovery_command(False),
+        kb_grounded_recovery_command("Адрес: улица Ленина, 5", ""),
+        midstream_continue_command("Адрес:"),
+        route_recovery_command(),
+        tool_grounded_recovery_command("Свободно: 15:00", ""),
+    )
+    handler._cp_push_session_update = AsyncMock()
+    for count in (0, LIMITS.MAX_TRANSFERS_PER_CALL):
+        handler.transfer_count = count
+        expected = f"{policy}\n\n{ROUTING_DISABLED_INSTRUCTION}" if count else policy
+        await handler._cp_push_session(handler.provider_ws, None, policy)
+        assert handler._cp_push_session_update.await_args.args[2] == expected
+        for command in commands:
+            with subtests.test(count=count, command=command):
+                handler.provider_ws.send.reset_mock()
+                original = orjson.loads(orjson.dumps(command))
+                await handler._cp_send_provider(handler.provider_ws, command)
+                sent = _follow_up_turn(handler.provider_ws)
+                assert sent["response"]["instructions"] == (
+                    f"{expected}\n\n{NO_EXTERNAL_WRITES_RULE}\n\n{original['response']['instructions']}"
+                )
+                assert sent["response"]["tool_choice"] == original["response"]["tool_choice"]
+                assert command == original
+    assert handler.system_message == policy
+
+
 async def test_a_blocked_write_constrains_the_follow_up_turn_on_the_browser_leg():
     handler = _web_handler()
     handler.dispatcher.execute_integration_tool = AsyncMock(
@@ -65,7 +113,9 @@ async def test_a_blocked_write_constrains_the_follow_up_turn_on_the_browser_leg(
 
     turn = _follow_up_turn(handler.provider_ws)
     assert turn["response"]["tool_choice"] == "none"
-    assert turn["response"]["instructions"] == BLOCKED_ACTION_INSTRUCTIONS
+    assert turn["response"]["instructions"] == (
+        f"{SESSION_POLICY}\n\n{NO_EXTERNAL_WRITES_RULE}\n\n{BLOCKED_ACTION_INSTRUCTIONS}"
+    )
 
 
 async def test_a_blocked_write_constrains_the_follow_up_turn_on_the_telephony_leg():
@@ -78,7 +128,9 @@ async def test_a_blocked_write_constrains_the_follow_up_turn_on_the_telephony_le
 
     turn = _follow_up_turn(executor.handler.provider_ws)
     assert turn["response"]["tool_choice"] == "none"
-    assert turn["response"]["instructions"] == BLOCKED_ACTION_INSTRUCTIONS
+    assert turn["response"]["instructions"] == (
+        f"{SESSION_POLICY}\n\n{NO_EXTERNAL_WRITES_RULE}\n\n{BLOCKED_ACTION_INSTRUCTIONS}"
+    )
 
 
 @pytest.mark.parametrize(
@@ -96,10 +148,14 @@ async def test_a_blocked_write_constrains_the_follow_up_turn_on_the_telephony_le
 )
 async def test_typed_outcomes_keep_truthful_follow_up_instructions_on_both_legs(outcome, instructions):
     web = _web_handler()
+    web.transfer_count = LIMITS.MAX_TRANSFERS_PER_CALL
+    web.tools = classify_tools([{"name": "mcp_abcd1234_create", "writes_external": True}])
     web.dispatcher.execute_mcp_tool = AsyncMock(return_value=outcome)
     await web._handle_tool_call({"name": "mcp_abcd1234_create", "call_id": "c1", "arguments": "{}"}, lambda: True)
 
     telephony = _telephony_executor()
+    telephony.handler.transfer_count = LIMITS.MAX_TRANSFERS_PER_CALL
+    telephony.tools = web.tools
     telephony.dispatcher.execute_mcp_tool = AsyncMock(return_value=outcome)
     await telephony.handle_tool_call({"name": "mcp_abcd1234_create", "call_id": "c1", "arguments": "{}"}, lambda: True)
 
@@ -111,7 +167,10 @@ async def test_typed_outcomes_keep_truthful_follow_up_instructions_on_both_legs(
         assert envelope == {"status": outcome.status.value, "result": outcome.text}
         expected = {"type": "response.create"}
         if instructions is not None:
-            expected["response"] = {"tool_choice": "none", "instructions": instructions}
+            expected["response"] = {
+                "tool_choice": "none",
+                "instructions": f"{SESSION_POLICY}\n\n{ROUTING_DISABLED_INSTRUCTION}\n\n{instructions}",
+            }
         assert _follow_up_turn(ws) == expected
 
 

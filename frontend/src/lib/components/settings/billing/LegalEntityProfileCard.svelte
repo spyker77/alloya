@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import { LegalEntityProfileStatus, WorkspaceRole } from '$lib/constants';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
@@ -476,9 +477,11 @@
 				</CardContent>
 			{/if}
 			<CardFooter>
-				<Button type="submit" loading={legalProfileSave.isLoading}>
-					{m.common_save()}
-				</Button>
+				<ActionGroup layout="stack">
+					<Button type="submit" loading={legalProfileSave.isLoading}>
+						{m.common_save()}
+					</Button>
+				</ActionGroup>
 			</CardFooter>
 		{/if}
 	</form>

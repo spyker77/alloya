@@ -2,7 +2,7 @@ import logging
 
 import orjson
 
-from src.enums.telephony import MessageRoleEnum
+from src.enums.telephony import MessageRoleEnum, TurnPlacementEnum
 from src.handlers.call_helpers.messages import MessageBuilder
 
 logger = logging.getLogger(__name__)
@@ -80,7 +80,7 @@ class CallDTMFHandler:
 
         await self.handler.update_call_messages(MessageBuilder.dtmf_input_message(dtmf_input))
         self.handler._cp_on_caller_turn()
-        self.handler._launch_control_decision(list(self.handler.state.messages))
+        self.handler._launch_control_decision(list(self.handler.state.messages), TurnPlacementEnum.NEW_TURN)
 
         if provider_ws and provider_ws.state.name == "OPEN":
             conversation_item = {

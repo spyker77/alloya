@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import { closeSocket, openSocket } from '$lib/utils/socket';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
@@ -56,7 +57,12 @@
 	let userInitiatedDisconnect = false;
 	let ws: WebSocket | null = null;
 
-	let transcripts: Array<{ speaker: 'user' | 'assistant' | 'handoff'; text: string; sequence?: number }> = $state([]);
+	let transcripts: Array<{
+		speaker: 'user' | 'assistant' | 'handoff';
+		text: string;
+		interrupted?: boolean;
+		sequence?: number;
+	}> = $state([]);
 	let testModeNotes: string[] = $state([]);
 	const transcriptPositions = $derived(groupPositions(transcripts, (entry) => entry.speaker));
 	let micContext: AudioContext | null = null;
@@ -227,13 +233,18 @@
 				break;
 
 			case 'transcript':
-				if (data.speaker && data.text) {
-					const msg = { speaker: data.speaker, text: data.text, sequence: data.sequence };
+				if (data.speaker && typeof data.text === 'string') {
+					const msg = {
+						speaker: data.speaker,
+						text: data.text,
+						interrupted: Boolean(data.interrupted),
+						sequence: data.sequence
+					};
 					const placement = resolveTurnPlacement(
 						transcripts,
-						{ speaker: data.speaker, content: data.text, sequence: data.sequence },
+						{ speaker: data.speaker, content: data.text, interrupted: data.interrupted, sequence: data.sequence },
 						Boolean(data.replaces_open_turn),
-						(row) => ({ speaker: row.speaker, content: row.text, sequence: row.sequence })
+						(row) => ({ speaker: row.speaker, content: row.text, interrupted: row.interrupted, sequence: row.sequence })
 					);
 					if (placement.action === 'drop') break;
 					transcripts =
@@ -393,12 +404,14 @@
 						disabled={isTestCalling}
 					/>
 				</div>
-				<Button type="submit" disabled={isTestCalling || !isPhoneValid}>
-					{#if isTestCalling}
-						<Spinner size="sm" class="mr-2" />
-					{/if}
-					{m.assistants_starttestcall()}
-				</Button>
+				<ActionGroup layout="stack">
+					<Button type="submit" disabled={isTestCalling || !isPhoneValid}>
+						{#if isTestCalling}
+							<Spinner size="sm" class="mr-2" />
+						{/if}
+						{m.assistants_starttestcall()}
+					</Button>
+				</ActionGroup>
 			</form>
 		{:else}
 			{#if hasConnectedSystems || testModeNotes.length > 0}
@@ -507,6 +520,7 @@
 							{:else}
 								<ChatBubble
 									content={transcript.text}
+									interrupted={transcript.interrupted}
 									role={transcript.speaker === 'user' ? 'user' : 'assistant'}
 									isFirstInGroup={position.isFirstInGroup}
 									isLastInGroup={position.isLastInGroup}

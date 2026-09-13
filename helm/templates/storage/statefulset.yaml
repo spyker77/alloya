@@ -1,15 +1,15 @@
-{{- if .Values.minio.enabled }}
+{{- if .Values.storage.enabled }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: {{ .Release.Name }}-minio
+  name: {{ .Release.Name }}-storage
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "alloya.labels" . | nindent 4 }}
     app.kubernetes.io/component: storage
 spec:
-  serviceName: {{ .Release.Name }}-minio
-  replicas: {{ .Values.minio.replicaCount }}
+  serviceName: {{ .Release.Name }}-storage
+  replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: {{ .Chart.Name }}
@@ -22,8 +22,6 @@ spec:
         app.kubernetes.io/component: storage
     spec:
       securityContext:
-        # MinIO image runs as root by default — pin to UID 1000 and make
-        # the PVC group-owned by 1000 so it's writable.
         runAsNonRoot: true
         runAsUser: 1000
         runAsGroup: 1000
@@ -31,48 +29,53 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: minio
-          image: {{ .Values.minio.image }}
+        - name: storage
+          image: {{ .Values.storage.image }}
           imagePullPolicy: IfNotPresent
           securityContext:
             {{- include "alloya.infraContainerSecurityContext" . | nindent 12 }}
           command:
-            - "minio"
-            - "server"
-            - "/data"
-            - "--console-address"
-            - ":{{ .Values.minio.consolePort }}"
+            - weed
+            - mini
+            - -dir=/data
+            - -s3.port={{ .Values.storage.apiPort }}
+            - -admin.port={{ .Values.storage.consolePort }}
+            - -webdav=false
+            - -s3.port.iceberg=0
+            - -s3.port.lance=0
+            - -s3.autoCreateBucket=false
+            - -master.telemetry=false
           ports:
             - name: api
-              containerPort: {{ .Values.minio.apiPort }}
+              containerPort: {{ .Values.storage.apiPort }}
             - name: console
-              containerPort: {{ .Values.minio.consolePort }}
+              containerPort: {{ .Values.storage.consolePort }}
           envFrom:
             - secretRef:
-                name: {{ .Release.Name }}-minio
+                name: {{ .Release.Name }}-storage
           volumeMounts:
             - name: data
               mountPath: /data
           resources:
-            {{- toYaml .Values.minio.resources | nindent 12 }}
+            {{- toYaml .Values.storage.resources | nindent 12 }}
           readinessProbe:
             httpGet:
-              path: /minio/health/ready
+              path: /readyz
               port: api
             initialDelaySeconds: 10
             periodSeconds: 5
           livenessProbe:
             httpGet:
-              path: /minio/health/live
+              path: /healthz
               port: api
             initialDelaySeconds: 30
             periodSeconds: 15
-      {{- if not .Values.minio.persistence.enabled }}
+      {{- if not .Values.storage.persistence.enabled }}
       volumes:
         - name: data
           emptyDir: {}
       {{- end }}
-  {{- if .Values.minio.persistence.enabled }}
+  {{- if .Values.storage.persistence.enabled }}
   volumeClaimTemplates:
     - metadata:
         name: data
@@ -80,6 +83,6 @@ spec:
         accessModes: ["ReadWriteOnce"]
         resources:
           requests:
-            storage: {{ .Values.minio.persistence.size }}
+            storage: {{ .Values.storage.persistence.size }}
   {{- end }}
 {{- end }}

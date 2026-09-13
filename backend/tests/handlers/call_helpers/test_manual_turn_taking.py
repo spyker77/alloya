@@ -14,8 +14,10 @@ from tests.handlers._parity import ParityLeg
 from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle_event
 from webrtc_noise_gain import AudioProcessor
 
-from src.ai.agents.control_agent import SideActionEnum
+from src.ai.agents.control_agent import CallerIntentEnum, ControlAction, SideActionEnum
+from src.ai.control import ControlOutcome
 from src.ai.eou.detector import EndOfUtterance
+from src.ai.prompt_assembler import NO_EXTERNAL_WRITES_RULE
 from src.config import CONFIG
 from src.enums.assistant import EndpointReasonEnum, OpenAIVoiceEnum, VadEngineEnum, YandexVoiceEnum
 from src.enums.telephony import CallDirectionEnum, SpeakerEnum, TurnPlacementEnum
@@ -41,6 +43,7 @@ from src.handlers.call_helpers.lines import (
     IDLE_REENGAGE_LINE,
     OPT_OUT_ACKNOWLEDGED_LINE,
     OPT_OUT_CONFIRM_LINE,
+    TOOL_FILLER_LINES,
 )
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.pcm_audio import lin2ulaw
@@ -51,7 +54,9 @@ from src.handlers.call_helpers.realtime_provider import (
 )
 from src.handlers.call_helpers.response_output import FRAGMENT_CONTINUATION_INSTRUCTIONS
 from src.handlers.call_helpers.telephony.events import TelephonyMediaReceived
+from src.infrastructure.speechkit import SynthesizedSpeech
 from src.models.do_not_call import DoNotCallNumber
+from src.models.message import Message
 from src.services.do_not_call import OPT_OUT_REASON_CALLER_REQUEST, record_opt_out
 
 FRAME_MS = 10
@@ -349,7 +354,7 @@ async def test_playing_an_injected_clip_puts_the_caller_engine_into_self_speakin
 
     monkeypatch.setattr(type(handler), "_cp_send_audio_chunk", AsyncMock(side_effect=send_chunk))
 
-    await handler._cp_play_pcm(_pcm8k(40), 8000, "вы на связи?", None)
+    await handler._cp_play_pcm(SynthesizedSpeech(_pcm8k(40), ()), 8000, "вы на связи?", None)
 
     assert seen and all(state is CallerTurnState.SELF_SPEAKING for state in seen)
     assert handler.caller_turn.state is CallerTurnState.LISTENING
@@ -374,7 +379,14 @@ async def test_the_carrier_leg_plays_its_clip_through_its_own_echo(monkeypatch):
         return True
 
     monkeypatch.setattr(type(handler), "_cp_send_audio_chunk", AsyncMock(side_effect=send_chunk))
-    clip = asyncio.create_task(handler._cp_play_pcm(_pcm8k(1000), 8000, "Секунду, уточняю.", None))
+    clip = asyncio.create_task(
+        handler._cp_play_pcm(
+            SynthesizedSpeech(_pcm8k(1000), ()),
+            8000,
+            "Секунду, уточняю.",
+            None,
+        )
+    )
     await asyncio.sleep(0)
     await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
     payload = base64.b64encode(lin2ulaw(_pcm8k(20))).decode()
@@ -399,7 +411,14 @@ async def _speak_over_our_clip(handler, clip_ms: int = 60_000):
         return True
 
     handler._cp_send_audio_chunk = AsyncMock(side_effect=send_chunk)
-    clip = asyncio.create_task(handler._cp_play_pcm(_pcm8k(clip_ms), 8000, IDLE_REENGAGE_LINE, None))
+    clip = asyncio.create_task(
+        handler._cp_play_pcm(
+            SynthesizedSpeech(_pcm8k(clip_ms), ()),
+            8000,
+            IDLE_REENGAGE_LINE,
+            None,
+        )
+    )
     await asyncio.sleep(0)
     await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
     payload = base64.b64encode(lin2ulaw(_pcm8k(20))).decode()
@@ -426,24 +445,54 @@ async def test_a_caller_heard_through_our_clip_on_the_carrier_is_committed_but_n
     await clip
 
 
-async def test_a_genuine_transcript_through_our_clip_stops_the_clip_and_gets_the_reply(monkeypatch):
-    handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
+async def test_a_genuine_transcript_through_our_clip_stops_the_clip_and_gets_the_reply(
+    monkeypatch,
+    lifecycle_leg,
+    db_session,
+):
+    leg = await lifecycle_leg(lambda **kwargs: ParityLeg("telephony", make_call_handler(**kwargs)))
+    handler = manual_handler(monkeypatch, complete=True, make=lambda: leg.h)
+    handler._cp_provider_vad_forced = False
     clip, _ = await _speak_over_our_clip(handler)
 
-    await handler._cp_ingest_caller_transcript("да, я здесь, запишите меня")
+    await handler._cp_ingest_caller_transcript(
+        {
+            "item_id": "item_CallerThroughClip1",
+            "content_index": 0,
+            "transcript": "да я здесь подскажите сколько стоит мой номер",
+        }
+    )
+
+    await handler._cp_ingest_caller_transcript(
+        {
+            "item_id": "item_CallerThroughClip2",
+            "content_index": 0,
+            "transcript": "да я здесь подскажите сколько стоит маникюр",
+        }
+    )
 
     assert sent(handler).count("response.create") == 1
     assert await clip is False
     handler.telephony.send_clear.assert_awaited()
     assert sum(handler.state.caller_turn_reasons.values()) == 1
-    assert handler.state.messages[-1].content == "да, я здесь, запишите меня"
+    assert [message.content for message in handler.state.messages if message.speaker is SpeakerEnum.CALLER] == [
+        "да я здесь подскажите сколько стоит маникюр"
+    ]
+    await handler._cp_drain_history()
+    rows = await db_session.scalars(
+        select(Message.content).where(
+            Message.call_id == handler.call.id,
+            Message.speaker == SpeakerEnum.CALLER,
+        )
+    )
+    assert list(rows) == ["да я здесь подскажите сколько стоит маникюр"]
 
 
 async def test_our_own_echo_transcribed_through_our_clip_is_dropped_and_the_clip_plays_on(monkeypatch):
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
     clip, _ = await _speak_over_our_clip(handler)
 
-    await handler._cp_ingest_caller_transcript(IDLE_REENGAGE_LINE)
+    await handler._cp_ingest_caller_transcript({"transcript": IDLE_REENGAGE_LINE})
 
     assert "response.create" not in sent(handler)
     assert handler.caller_turn.provisional_pending is False
@@ -461,7 +510,7 @@ async def test_our_echo_transcribed_just_after_the_clip_ended_is_still_our_echo(
     await clip
     assert handler._cp_self_speech is None
 
-    await handler._cp_ingest_caller_transcript(IDLE_REENGAGE_LINE)
+    await handler._cp_ingest_caller_transcript({"transcript": IDLE_REENGAGE_LINE})
 
     assert "response.create" not in sent(handler)
     assert handler.caller_turn.provisional_pending is False
@@ -475,7 +524,7 @@ async def test_a_line_we_spoke_long_ago_no_longer_masks_a_caller_who_repeats_it(
     await clip
     handler.clock.advance(SELF_ECHO_TAIL_SECONDS + 1)
 
-    await handler._cp_ingest_caller_transcript(IDLE_REENGAGE_LINE)
+    await handler._cp_ingest_caller_transcript({"transcript": IDLE_REENGAGE_LINE})
 
     assert sent(handler).count("response.create") == 1
 
@@ -490,7 +539,14 @@ PAUSE_ORDERS = pytest.mark.parametrize(
 async def test_the_web_leg_tells_the_browser_about_a_caller_who_barges_over_the_check_in(monkeypatch):
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_web_handler(clock=DrivenClock()))
     monkeypatch.setattr(type(handler), "_cp_send_audio_chunk", AsyncMock(return_value=True))
-    clip = asyncio.create_task(handler._cp_play_pcm(_web_speech_pcm24(3000), 24000, IDLE_REENGAGE_LINE, None))
+    clip = asyncio.create_task(
+        handler._cp_play_pcm(
+            SynthesizedSpeech(_web_speech_pcm24(3000), ()),
+            24000,
+            IDLE_REENGAGE_LINE,
+            None,
+        )
+    )
     await asyncio.sleep(0)
     await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
 
@@ -794,7 +850,7 @@ async def test_a_mid_call_config_push_never_rearms_what_the_session_already_has(
     first, second = _payloads(handler)
     assert first["session"]["audio"]["input"]["turn_detection"] is None
     assert "turn_detection" not in second["session"]["audio"]["input"]
-    assert second["session"]["instructions"] == "Чистый системный промпт"
+    assert second["session"]["instructions"] == f"Чистый системный промпт\n\n{NO_EXTERNAL_WRITES_RULE}"
 
 
 async def test_a_degraded_leg_arms_provider_vad_exactly_once(monkeypatch):
@@ -818,7 +874,7 @@ async def test_the_greeting_scrub_reaches_manual_sessions_too(monkeypatch):
     await handler._cp_arm_greeting_vad()
 
     (payload,) = _payloads(handler)
-    assert payload["session"]["instructions"] == "Чистый системный промпт"
+    assert payload["session"]["instructions"] == f"Чистый системный промпт\n\n{NO_EXTERNAL_WRITES_RULE}"
 
 
 async def test_a_reconnected_session_is_armed_from_scratch(monkeypatch):
@@ -925,7 +981,7 @@ async def test_a_turn_that_carried_real_words_is_still_answered(monkeypatch):
     await _feed_a_turn(handler)
     handler.turn.mark_provider_event("response.created")
 
-    await handler._cp_ingest_caller_transcript("а сколько это стоит")
+    await handler._cp_ingest_caller_transcript({"transcript": "а сколько это стоит"})
 
     assert handler.turn.gate_audio("item_real", "AAAA") is None
     assert _caller_rows(handler) == ["а сколько это стоит"]
@@ -980,12 +1036,12 @@ async def test_inside_our_playout_our_own_words_are_dropped_and_the_caller_s_are
     assert handler.caller_turn.provisional_pending
     assert sent(handler).count("input_audio_buffer.commit") == 1
     assert "response.create" not in sent(handler)
-    await handler._cp_ingest_caller_transcript("Здравствуйте, чем могу помочь")
+    await handler._cp_ingest_caller_transcript({"transcript": "Здравствуйте, чем могу помочь"})
     assert _caller_rows(handler) == []
     assert "response.create" not in sent(handler)
 
     await _turn_through_the_vad(handler)
-    await handler._cp_ingest_caller_transcript("хочу записаться на стрижку")
+    await handler._cp_ingest_caller_transcript({"transcript": "хочу записаться на стрижку"})
 
     assert _caller_rows(handler) == ["хочу записаться на стрижку"]
     assert sent(handler).count("response.create") == 1
@@ -998,7 +1054,7 @@ async def test_a_caller_who_answers_from_silence_with_our_own_words_is_still_hea
 
     await _turn_through_the_vad(handler)
     assert not handler.caller_turn.provisional_pending
-    await handler._cp_ingest_caller_transcript("Здравствуйте")
+    await handler._cp_ingest_caller_transcript({"transcript": "Здравствуйте"})
 
     assert _caller_rows(handler) == ["Здравствуйте"]
 
@@ -1059,7 +1115,7 @@ async def test_a_late_transcript_of_a_lapsed_echo_turn_is_still_dropped_as_our_w
     await _one_frame(handler)
     assert not handler.caller_turn.provisional_pending
 
-    await handler._cp_ingest_caller_transcript("Здравствуйте, чем могу помочь")
+    await handler._cp_ingest_caller_transcript({"transcript": "Здравствуйте, чем могу помочь"})
 
     assert _caller_rows(handler) == []
     assert "response.create" not in sent(handler)
@@ -1075,7 +1131,9 @@ async def test_a_late_genuine_transcript_of_a_lapsed_turn_is_answered_at_once(mo
     handler.clock.advance(MANUAL_PROVISIONAL_WAIT_MS / 1000 + 0.1)
     await _one_frame(handler)
 
-    await handler._cp_ingest_caller_transcript("здравствуйте, я хотела бы записаться на стрижку в пятницу")
+    await handler._cp_ingest_caller_transcript(
+        {"transcript": "здравствуйте, я хотела бы записаться на стрижку в пятницу"}
+    )
 
     assert _caller_rows(handler) == ["здравствуйте, я хотела бы записаться на стрижку в пятницу"]
     assert sent(handler).count("response.create") == 1
@@ -1092,12 +1150,18 @@ def test_after_the_greeting_a_call_we_placed_is_told_to_reintroduce_itself_and_a
 
 async def test_a_caller_who_asks_us_to_wait_gets_reassurance_instead_of_a_farewell(monkeypatch):
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
-    handler._cp_synthesize_line = AsyncMock(return_value=b"\x10\x27" * 800)
+    handler._cp_synthesize_line = AsyncMock(return_value=SynthesizedSpeech(b"\x10\x27" * 800, ()))
     spoken: list[str] = []
     handler._cp_play_reengagement = AsyncMock(side_effect=lambda text: spoken.append(text) or True)
+    handler._launch_control_decision = type(handler)._launch_control_decision.__get__(handler)
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.decide_action",
+        AsyncMock(return_value=ControlOutcome(ControlAction.STAY, None, None, intent=CallerIntentEnum.HOLD)),
+    )
 
     await _turn_through_the_vad(handler)
-    await handler._cp_ingest_caller_transcript("секундочку, сейчас посмотрю календарь")
+    await handler._cp_ingest_caller_transcript({"transcript": "секундочку, сейчас посмотрю календарь"})
+    await handler._resolve_pending_control()
     assert handler._cp_holding is True
     assert handler._cp_compensations[CompensationEnum.HOLD_GRANTED.value] == 1
 
@@ -1108,7 +1172,8 @@ async def test_a_caller_who_asks_us_to_wait_gets_reassurance_instead_of_a_farewe
 
     handler.clock.advance(LIMITS.HOLD_SILENCE_TIMEOUT + 1)
     assert handler._cp_holding is False
-    await handler._cp_ingest_caller_transcript("подождите ещё минутку")
+    await handler._cp_ingest_caller_transcript({"transcript": "подождите ещё минутку"})
+    await handler._resolve_pending_control()
     assert handler._cp_compensations[CompensationEnum.HOLD_GRANTED.value] == 1
 
 
@@ -1118,11 +1183,25 @@ async def test_without_a_hold_request_the_check_in_is_the_usual_one(monkeypatch)
     handler._cp_play_reengagement = AsyncMock(side_effect=lambda text: spoken.append(text) or True)
 
     await _turn_through_the_vad(handler)
-    await handler._cp_ingest_caller_transcript("хочу записаться на стрижку")
+    await handler._cp_ingest_caller_transcript({"transcript": "хочу записаться на стрижку"})
+    handler._cp_mark_turn_answered(handler._cp_caller_turns)
     await handler._maybe_idle_reengage(20.0, 30.0)
 
     assert spoken == [IDLE_REENGAGE_LINE]
     assert handler._cp_holding is False
+
+
+async def test_a_caller_we_have_not_answered_hears_a_filler_not_a_check_in(monkeypatch):
+    handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
+    spoken: list[str] = []
+    handler._cp_play_reengagement = AsyncMock(side_effect=lambda text: spoken.append(text) or True)
+
+    await _turn_through_the_vad(handler)
+    await handler._cp_ingest_caller_transcript({"transcript": "хочу записаться на стрижку"})
+    await handler._maybe_idle_reengage(20.0, 30.0)
+
+    assert spoken and spoken[0] in TOOL_FILLER_LINES
+    assert handler._cp_owed_since
 
 
 async def test_a_goodbye_the_caller_talks_over_cancels_the_hangup(monkeypatch):
@@ -1172,7 +1251,7 @@ async def test_an_afterthought_inside_the_grace_after_the_goodbye_cancels_the_ha
 
 async def _cap_cut(handler, fragment: str) -> None:
     await handler._cp_run_caller_intent(CommitCallerTurn(EndpointReasonEnum.CAP, 0.0, 0.0, 0, False))
-    await handler._cp_ingest_caller_transcript(fragment)
+    await handler._cp_ingest_caller_transcript({"transcript": fragment})
 
 
 @pytest.mark.parametrize("resume_first", [False, True])
@@ -1185,13 +1264,13 @@ async def test_a_fragment_the_cap_cut_is_rejoined_whichever_order_the_events_arr
     if resume_first:
         await handler._cp_run_caller_intent(CommitCallerTurn(EndpointReasonEnum.CAP, 0.0, 0.0, 0, False))
         await handler._cp_run_caller_intent(resume)
-        await handler._cp_ingest_caller_transcript("мы занимаемся")
+        await handler._cp_ingest_caller_transcript({"transcript": "мы занимаемся"})
     else:
         await _cap_cut(handler, "мы занимаемся")
         await handler._cp_run_caller_intent(resume)
     handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="мы занимаемся")]
 
-    await handler._cp_ingest_caller_transcript("ремонтом квартир")
+    await handler._cp_ingest_caller_transcript({"transcript": "ремонтом квартир"})
 
     committed = [c.args[0] for c in handler.update_call_messages.await_args_list]
     assert committed[-1].content == "мы занимаемся ремонтом квартир"
@@ -1206,7 +1285,7 @@ async def test_a_growing_prefix_transcript_is_never_doubled_when_rejoined(monkey
     await handler._cp_run_caller_intent(CallerResumedAfterCommit(EndpointReasonEnum.CAP, 180.0, None))
     handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="мы занимаемся")]
 
-    await handler._cp_ingest_caller_transcript("мы занимаемся ремонтом квартир")
+    await handler._cp_ingest_caller_transcript({"transcript": "мы занимаемся ремонтом квартир"})
 
     committed = [c.args[0] for c in handler.update_call_messages.await_args_list]
     assert committed[-1].content == "мы занимаемся ремонтом квартир"
@@ -1220,12 +1299,12 @@ async def test_a_sentence_cut_twice_is_rejoined_twice(monkeypatch):
     await _cap_cut(handler, "мы занимаемся")
     await handler._cp_run_caller_intent(CallerResumedAfterCommit(EndpointReasonEnum.CAP, 180.0, None))
     handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="мы занимаемся")]
-    await handler._cp_ingest_caller_transcript("ремонтом")
+    await handler._cp_ingest_caller_transcript({"transcript": "ремонтом"})
     handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="мы занимаемся ремонтом")]
     await handler._cp_run_caller_intent(CommitCallerTurn(EndpointReasonEnum.CAP, 0.0, 0.0, 0, False))
     await handler._cp_run_caller_intent(CallerResumedAfterCommit(EndpointReasonEnum.CAP, 180.0, None))
 
-    await handler._cp_ingest_caller_transcript("квартир в Москве")
+    await handler._cp_ingest_caller_transcript({"transcript": "квартир в Москве"})
 
     committed = [c.args[0] for c in handler.update_call_messages.await_args_list]
     assert committed[-1].content == "мы занимаемся ремонтом квартир в Москве"
@@ -1240,7 +1319,7 @@ async def test_a_stale_resume_never_glues_itself_onto_an_unrelated_later_turn(mo
     await handler._cp_run_caller_intent(CallerResumedAfterCommit(EndpointReasonEnum.CAP, 180.0, None))
     handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="а сколько это стоит")]
 
-    await handler._cp_ingest_caller_transcript("и когда можно начать")
+    await handler._cp_ingest_caller_transcript({"transcript": "и когда можно начать"})
 
     committed = [c.args[0] for c in handler.update_call_messages.await_args_list]
     assert committed[-1].content == "и когда можно начать"
@@ -1253,7 +1332,7 @@ async def test_a_resume_that_is_not_a_cap_cut_never_rejoins(monkeypatch):
     handler.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="мы занимаемся")]
 
     await handler._cp_run_caller_intent(CallerResumedAfterCommit(EndpointReasonEnum.RESCORE, 180.0, 2))
-    await handler._cp_ingest_caller_transcript("а сколько это стоит")
+    await handler._cp_ingest_caller_transcript({"transcript": "а сколько это стоит"})
 
     committed = [c.args[0] for c in handler.update_call_messages.await_args_list]
     assert committed[-1].content == "а сколько это стоит"
@@ -1360,7 +1439,7 @@ async def test_echo_matching_preserves_corrections_and_refusals(carrier_turn_han
     await handler._cp_own_playout(True)
     await _turn_through_the_vad(handler)
 
-    await handler._cp_ingest_caller_transcript(caller)
+    await handler._cp_ingest_caller_transcript({"transcript": caller})
 
     assert _caller_rows(handler) == [caller]
     assert sent(handler).count("response.create") == 1
@@ -1373,7 +1452,7 @@ async def test_exact_echo_fragments_still_cost_no_caller_turn(carrier_turn_handl
     await handler._cp_own_playout(True)
     await _turn_through_the_vad(handler)
 
-    await handler._cp_ingest_caller_transcript(caller)
+    await handler._cp_ingest_caller_transcript({"transcript": caller})
 
     assert _caller_rows(handler) == []
     assert "response.create" not in sent(handler)
@@ -1386,7 +1465,7 @@ async def test_a_late_transcript_never_releases_audio_over_the_next_utterance(ca
     await handler._cp_own_playout(False)
     await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
 
-    await handler._cp_ingest_caller_transcript("Сколько стоит приём специалиста?")
+    await handler._cp_ingest_caller_transcript({"transcript": "Сколько стоит приём специалиста?"})
     assert "response.create" not in sent(handler)
     await handler._cp_dispatch_provider_event(
         orjson.dumps(

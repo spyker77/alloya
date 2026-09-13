@@ -14,6 +14,7 @@ class CallSummary(BaseModel):
 class TranscriptTurn(BaseModel):
     speaker: str = Field(description="Speaks 'caller' or 'assistant'.")
     text: str = Field(description="What was said in this turn.")
+    interrupted: bool = Field(default=False, description="Реплика прервана; текст может быть неполным")
 
 
 class CallDetail(CallSummary):

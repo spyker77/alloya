@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
@@ -351,17 +352,17 @@
 				{m.settings_apikeyaccesshint()}
 			</p>
 		</div>
-		<div class="flex justify-end gap-2 pt-4">
-			<Button variant="outline" type="button" onclick={() => (showCreateApiKey = false)} disabled={isCreatingApiKey}>
-				{m.common_cancel()}
-			</Button>
+		<ActionGroup layout="stack" class="pt-4 sm:justify-end">
 			<Button type="submit" disabled={isCreatingApiKey || !newApiKeyName}>
 				{#if isCreatingApiKey}
 					<Spinner size="sm" class="mr-2" />
 				{/if}
 				{m.common_create()}
 			</Button>
-		</div>
+			<Button variant="outline" type="button" onclick={() => (showCreateApiKey = false)} disabled={isCreatingApiKey}>
+				{m.common_cancel()}
+			</Button>
+		</ActionGroup>
 	</form>
 </Dialog>
 

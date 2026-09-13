@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
@@ -198,10 +199,7 @@
 				<Input id="topup-custom" type="number" min="100" step="0.01" bind:value={topupDraft} />
 			</div>
 
-			<div class="flex justify-end gap-2">
-				<Button variant="outline" disabled={topup.isLoading} onclick={() => (open = false)}>
-					{m.billing_topup_cancel()}
-				</Button>
+			<ActionGroup layout="stack" class="sm:justify-end">
 				<Button disabled={topup.isLoading} onclick={submitTopup} data-testid="billing-topup-submit">
 					{method === 'invoice'
 						? m.billing_topup_get_invoice()
@@ -209,7 +207,10 @@
 							? m.settings_sbp_get_qr()
 							: m.billing_topup_submit()}
 				</Button>
-			</div>
+				<Button variant="outline" disabled={topup.isLoading} onclick={() => (open = false)}>
+					{m.billing_topup_cancel()}
+				</Button>
+			</ActionGroup>
 		</div>
 	{/if}
 </Dialog>

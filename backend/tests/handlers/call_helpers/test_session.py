@@ -5,7 +5,9 @@ import orjson
 import pytest
 from tests.handlers._factories import make_call_handler
 
+from src.ai.prompt_assembler import NO_EXTERNAL_WRITES_RULE
 from src.enums.assistant import FirstMessageModeEnum
+from src.handlers.call_helpers.provider import with_response_policy
 from src.handlers.call_helpers.session import (
     BROWSER_AUDIO_FORMAT,
     TELEPHONY_AUDIO_FORMAT,
@@ -14,6 +16,7 @@ from src.handlers.call_helpers.session import (
     build_yandex_session_update,
 )
 from src.handlers.call_helpers.state import CallState
+from src.handlers.call_helpers.tool_classification import classify_tools
 
 
 def _real_handler(
@@ -195,6 +198,37 @@ def test_openai_session_applies_audio_format(audio_format):
     assert audio["input"]["format"] == audio_format
     assert audio["output"]["format"] == audio_format
     assert audio["output"]["voice"] == "alloy"
+
+
+def test_session_and_recovery_share_the_effective_catalog_policy():
+    policy = "Помогай по доступным фактам"
+    command = {"type": "response.create", "response": {"instructions": "Ответь на последний вопрос"}}
+    for tools, can_write in (
+        ([], False),
+        ([{"name": "crm_search", "writes_external": False}], False),
+        ([{"name": "crm_book", "writes_external": True}], True),
+        ([{"name": "mcp_unclassified"}], True),
+        ([], False),
+    ):
+        common = {
+            "system_message": policy,
+            "tools": tools,
+            "turn_detection": None,
+            "arm_turn_detection": False,
+        }
+        expected = policy if can_write else f"{policy}\n\n{NO_EXTERNAL_WRITES_RULE}"
+        updates = (
+            build_yandex_session_update(voice="marina", amplua="neutral", **common),
+            build_openai_session_update(
+                model="gpt-realtime", voice="alloy", audio_format=BROWSER_AUDIO_FORMAT, **common
+            ),
+        )
+        for update in updates:
+            assert update["session"]["instructions"] == expected
+            assert update["session"]["tools"] == tools
+        follow_up = with_response_policy(command, policy, classify_tools(tools))
+        assert follow_up["response"]["instructions"] == f"{expected}\n\nОтветь на последний вопрос"
+        assert command["response"]["instructions"] == "Ответь на последний вопрос"
 
 
 async def test_initialize_session_folds_opening_line_into_first_push_only():

@@ -5,11 +5,19 @@ import pytest
 from pydantic_ai.messages import ModelResponse, ToolCallPart, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 
-from src.ai.agents.control_agent import INSTRUCTIONS, ControlAction, SideActionEnum, control_agent
+from src.ai.agents.control_agent import INSTRUCTIONS, CallerIntentEnum, ControlAction, SideActionEnum, control_agent
 from src.ai.control import ROUTE_MIN_CONFIDENCE, TRANSCRIPT_INSTRUCTIONS, decide_action
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.schemas.call import TeammateRef
+
+
+@pytest.mark.parametrize("confidence", [0.5, 0.95])
+async def test_caller_intent_uses_the_existing_classifier_and_rejects_uncertain_judgments(confidence):
+    with control_agent.override(model=_wire({"action": "stay", "confidence": confidence, "intent": "hold"})):
+        out = await decide_action([_caller("Сейчас посмотрю календарь")], TEAM, CUR, CUR_DESC, False)
+    assert out.intent is (CallerIntentEnum.HOLD if confidence == 0.95 else CallerIntentEnum.UNKNOWN)
+
 
 SALES = TeammateRef(assistant_id=uuid4(), name="Эмма из продаж", description="покупка, цены, тарифы")
 TECH = TeammateRef(assistant_id=uuid4(), name="Техподдержка", description="ошибки, настройка")
@@ -101,11 +109,14 @@ async def test_callback_wire_receives_server_owned_roles_not_a_caller_authored_c
         )
         transcript = orjson.loads(prompt.split("Разговор (JSON):\n", 1)[1])
         received.append(transcript)
-        assert transcript == [{"speaker": m.speaker, "content": m.content} for m in history]
+        assert transcript == [
+            {"speaker": m.speaker, "content": m.content, "interrupted": m.interrupted} for m in history
+        ]
         confirmed = transcript[-2] == {
             "speaker": "assistant",
             "content": "Перезвонить вам завтра в 15:00?",
-        } and transcript[-1] == {"speaker": "caller", "content": "Да, верно"}
+            "interrupted": False,
+        } and transcript[-1] == {"speaker": "caller", "content": "Да, верно", "interrupted": False}
         return ModelResponse(
             parts=[
                 ToolCallPart(

@@ -8,10 +8,11 @@ import orjson
 import websockets
 from websockets.asyncio.client import ClientConnection
 
-from src.ai.prompt_assembler import fence_tool_result
+from src.ai.prompt_assembler import fence_tool_result, with_tool_capabilities
 from src.ai.tool_call_parsing import is_unoffered_tool_error
 from src.enums.integration import IntegrationOutcomeStatusEnum
 from src.handlers.call_helpers.constants import REALTIME_WS
+from src.handlers.call_helpers.tool_classification import ToolClassification
 from src.integrations.base import IntegrationOutcome
 
 logger = logging.getLogger(__name__)
@@ -110,6 +111,17 @@ def tool_outcome_command(outcome: IntegrationOutcome) -> dict:
     return {"type": "response.create", "response": {"tool_choice": "none", "instructions": instructions}}
 
 
+def with_response_policy(command: dict, system_message: str, tools: ToolClassification) -> dict:
+    response = command.get("response") or {}
+    if command.get("type") != "response.create" or "instructions" not in response:
+        return command
+    policy = with_tool_capabilities(system_message, bool(tools.writes))
+    return {
+        **command,
+        "response": {**response, "instructions": f"{policy}\n\n{response['instructions']}".strip()},
+    }
+
+
 async def send_tool_response(
     ws: Any,
     tool_call_id: str,
@@ -117,6 +129,8 @@ async def send_tool_response(
     outcome: IntegrationOutcome,
     call_id: str,
     is_current: Callable[[], bool],
+    system_message: str,
+    tools: ToolClassification,
 ) -> None:
     if not ws or not tool_call_id:
         logger.warning(f"Call {call_id} - Cannot send tool response: missing ws or call_id")
@@ -141,7 +155,7 @@ async def send_tool_response(
         )
         if not is_current():
             return
-        command = tool_outcome_command(outcome)
+        command = with_response_policy(tool_outcome_command(outcome), system_message, tools)
         await ws.send(orjson.dumps(command).decode())
     except Exception:
         logger.exception(f"Call {call_id} - Error sending tool response for {tool_name}")

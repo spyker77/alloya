@@ -239,7 +239,7 @@ async def test_live_bridge_streams_before_any_done_event_listens_while_speaking_
     assert run.caller_events[-1]["type"] == "session.closed"
     assert "caller: Поправка" in run.conv.dialogue
     assert not {"response.create", "input_audio_buffer.commit"} & {message["type"] for message in caller.sent}
-    assert asyncio.all_tasks() == existing
+    assert not asyncio.all_tasks() - existing
 
 
 @pytest.mark.parametrize(
@@ -279,7 +279,7 @@ async def test_live_close_without_final_usage_is_incomplete_and_does_not_leak_ta
         [],
         CallerModel.LIVE,
     )
-    assert asyncio.all_tasks() == existing
+    assert not asyncio.all_tasks() - existing
     if close_frame:
         assert run.error is None
         assert run.caller_usd == pytest.approx(7 / 60 * 0.05)
@@ -323,7 +323,7 @@ async def test_cancellation_during_live_finalization_still_drains_children(monke
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert asyncio.all_tasks() == existing
+    assert not asyncio.all_tasks() - existing
 
 
 async def test_live_rejects_beat_or_tool_contracts_before_connecting(monkeypatch):

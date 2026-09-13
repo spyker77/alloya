@@ -10,12 +10,10 @@ from src.handlers.call_helpers.messages import (
     MessageBuilder,
     MessageInput,
     _rewind_offset,
-    asked_to_hold,
     caller_transcript_delta,
-    caller_turn_placement,
     is_meaningful_transcript,
     revises_last_caller,
-    worth_searching,
+    revises_open_transcript,
 )
 from src.integrations.base import IntegrationOutcome
 
@@ -127,30 +125,6 @@ def test_revises_last_caller(last_speaker, last_content, new_content, expected):
     last = MessageInput(speaker=last_speaker, content=last_content)
 
     assert revises_last_caller(last, new_content) is expected
-
-
-@pytest.mark.parametrize(
-    "new_content,expected",
-    [
-        ("а а давай короче", TurnPlacementEnum.OPEN_TURN),  # STT revision of the same utterance
-        ("совсем другое", TurnPlacementEnum.NEW_TURN),  # unrelated text is never folded in
-    ],
-    ids=["revision", "unrelated"],
-)
-def test_caller_turn_placement(new_content, expected):
-    last = MessageInput(speaker=SpeakerEnum.CALLER, content="а давай короче")
-
-    assert caller_turn_placement(last, new_content) is expected
-
-
-def test_a_reply_between_two_turns_keeps_them_apart():
-    assistant_last = MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Записал вас на пятницу.")
-
-    assert caller_turn_placement(assistant_last, "запишите меня на пятницу") is TurnPlacementEnum.NEW_TURN
-
-
-def test_a_first_transcript_opens_a_new_turn():
-    assert caller_turn_placement(None, "привет") is TurnPlacementEnum.NEW_TURN
 
 
 def test_revises_last_caller_handles_empty():
@@ -316,7 +290,7 @@ def _assistant(text: str) -> MessageInput:
 def test_only_the_words_the_provider_has_not_attributed_yet_become_the_next_turn():
     consumed = "привет расскажи чем ты можешь помочь"
 
-    delta = caller_transcript_delta(consumed, f"{consumed} а сколько это стоит")
+    delta = caller_transcript_delta(consumed, f"{consumed} а сколько это стоит").text
 
     assert delta == "а сколько это стоит"
 
@@ -335,8 +309,8 @@ def test_consumed_transcripts_can_be_revised_without_replaying_old_questions(sub
     )
     for revised in revisions:
         with subtests.test(revised=revised):
-            assert caller_transcript_delta(consumed, f"{revised} {suffix}") == suffix
-            assert caller_transcript_delta(consumed, revised) == ""
+            assert caller_transcript_delta(consumed, f"{revised} {suffix}").text == suffix
+            assert caller_transcript_delta(consumed, revised).text == ""
 
 
 def test_revision_alignment_keeps_new_repetitions_and_negations(subtests):
@@ -344,7 +318,7 @@ def test_revision_alignment_keeps_new_repetitions_and_negations(subtests):
     revised = consumed.replace("моей сети", "моей небольшой сети")
     for suffix in (consumed, "нет не надо", "не отменяйте запись", "салонов салонов", "двадцать пять"):
         with subtests.test(suffix=suffix):
-            assert caller_transcript_delta(consumed, f"{revised} {suffix}") == suffix
+            assert caller_transcript_delta(consumed, f"{revised} {suffix}").text == suffix
 
 
 def test_similar_new_questions_are_not_mistaken_for_consumed_prefixes(subtests):
@@ -357,7 +331,7 @@ def test_similar_new_questions_are_not_mistaken_for_consumed_prefixes(subtests):
         ("расскажите про тариф с меньшим количеством минут для моей сети салонов", "тариф с меньшим количеством минут"),
     ):
         with subtests.test(consumed=consumed, current=current):
-            assert caller_transcript_delta(consumed, current) == current
+            assert caller_transcript_delta(consumed, current).text == current
 
 
 def test_ambiguous_alignment_never_swallows_a_new_boundary_word(subtests):
@@ -365,7 +339,22 @@ def test_ambiguous_alignment_never_swallows_a_new_boundary_word(subtests):
     revised = consumed.removesuffix(" салонов")
     for suffix in ("нет не надо", "не отменяйте запись", "двадцать пять", "сети сети"):
         with subtests.test(suffix=suffix):
-            assert caller_transcript_delta(consumed, f"{revised} {suffix}") == suffix
+            assert caller_transcript_delta(consumed, f"{revised} {suffix}").text == suffix
+
+
+def test_open_revision_alignment_checks_the_whole_utterance(subtests):
+    previous = "напомните пожалуйста мою компанию исправленную фамилию телефон и тему с которой я обратился"
+    for revised, expected in (
+        (previous.replace("обратился", "обратилась"), True),
+        (previous.removesuffix(" обратился"), True),
+        (previous + " сегодня", True),
+        (previous.replace("телефон", "номер телефона"), False),
+        ("какая стоимость подключения для нашей компании", False),
+        ("", False),
+    ):
+        with subtests.test(revised=revised):
+            assert revises_open_transcript(previous, revised) is expected
+    assert not revises_open_transcript("запишите на вторник", "запишите на среду")
 
 
 def test_alignment_preserves_punctuation_belonging_to_new_speech(subtests):
@@ -380,51 +369,24 @@ def test_alignment_preserves_punctuation_belonging_to_new_speech(subtests):
         ".5 литра",
     ):
         with subtests.test(suffix=suffix):
-            assert caller_transcript_delta(consumed, f"{revised}. {suffix}") == suffix
+            assert caller_transcript_delta(consumed, f"{revised}. {suffix}").text == suffix
 
 
 def test_a_caller_who_repeats_themselves_verbatim_still_gets_a_turn():
     consumed = "есть партнерская программа алло"
 
-    assert caller_transcript_delta(consumed, f"{consumed} алло") == "алло"
+    assert caller_transcript_delta(consumed, f"{consumed} алло").text == "алло"
 
 
 def test_a_growing_prefix_inside_an_unanswered_turn_carries_the_whole_utterance():
-    assert caller_transcript_delta("", "привет") == "привет"
-    assert caller_transcript_delta("", "привет как дела") == "привет как дела"
+    assert caller_transcript_delta("", "привет").text == "привет"
+    assert caller_transcript_delta("", "привет как дела").text == "привет как дела"
 
 
 def test_a_provider_that_resets_its_span_hands_us_the_whole_utterance():
-    assert caller_transcript_delta("сколько стоит", "а есть скидки") == "а есть скидки"
-    assert caller_transcript_delta("", "первое слово") == "первое слово"
+    assert caller_transcript_delta("сколько стоит", "а есть скидки").text == "а есть скидки"
+    assert caller_transcript_delta("", "первое слово").text == "первое слово"
 
 
 def test_the_cursor_never_eats_into_a_word_that_merely_starts_the_same_way():
-    assert caller_transcript_delta("да", "давайте") == "давайте"
-
-
-@pytest.mark.parametrize(
-    ("text", "searchable"),
-    [
-        ("сколько стоит окрашивание в один тон", True),
-        ("а дегенерация", False),
-        ("мы занимаемся", False),
-        ("ну э-э вот", False),
-        ("есть ли у вас парковка", True),
-        ("запись на 15 марта", True),
-    ],
-)
-def test_only_a_real_question_is_worth_a_knowledge_search(text, searchable):
-    assert worth_searching(text) is searchable
-
-
-@pytest.mark.parametrize(
-    "caller", ["секундочку, посмотрю календарь", "подождите, спрошу жену", "сейчас гляну", "не вешайте трубку"]
-)
-def test_a_request_to_wait_is_recognised(caller):
-    assert asked_to_hold(caller) is True
-
-
-@pytest.mark.parametrize("caller", ["хочу записаться на стрижку", "в пять минут шестого", "до свидания"])
-def test_an_ordinary_line_is_not_a_request_to_wait(caller):
-    assert asked_to_hold(caller) is False
+    assert caller_transcript_delta("да", "давайте").text == "давайте"

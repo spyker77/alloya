@@ -9,6 +9,7 @@ export interface PlaygroundMessage {
 	role?: 'user' | 'assistant';
 	assistant?: string;
 	text?: string;
+	interrupted?: boolean;
 	content?: string;
 	audio?: string;
 	injected?: boolean;

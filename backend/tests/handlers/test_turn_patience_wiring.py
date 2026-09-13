@@ -24,7 +24,7 @@ def quiet(handler):
 async def test_an_unfinished_caller_turn_arms_the_gate_on_both_legs(factory):
     handler = quiet(factory())
 
-    await handler._cp_ingest_caller_transcript(FRAGMENT)
+    await handler._cp_ingest_caller_transcript({"transcript": FRAGMENT})
 
     assert handler.turn.patience_deadline is not None
     assert handler._patience_task is not None
@@ -37,7 +37,7 @@ async def test_an_unfinished_caller_turn_arms_the_gate_on_both_legs(factory):
 async def test_a_finished_caller_turn_arms_nothing(factory):
     handler = quiet(factory())
 
-    await handler._cp_ingest_caller_transcript(FINISHED)
+    await handler._cp_ingest_caller_transcript({"transcript": FINISHED})
 
     assert handler.turn.patience_deadline is None
     assert handler._patience_task is None
@@ -49,7 +49,7 @@ async def test_the_held_reply_is_released_through_the_leg_after_the_hold(factory
     monkeypatch.setattr(control_plane, "PATIENCE_RELEASE_SLACK_SECONDS", 0.0)
     handler = quiet(factory())
 
-    await handler._cp_ingest_caller_transcript(FRAGMENT)
+    await handler._cp_ingest_caller_transcript({"transcript": FRAGMENT})
     assert handler.turn.gate_audio("item-1", "AAAA") == []
     handler.turn.patience_deadline = handler.turn._now() + 0.01
     await handler._patience_task
@@ -65,7 +65,7 @@ async def test_a_resumed_caller_means_nothing_is_ever_delivered(factory, monkeyp
     monkeypatch.setattr(control_plane, "PATIENCE_RELEASE_SLACK_SECONDS", 0.0)
     handler = quiet(factory())
 
-    await handler._cp_ingest_caller_transcript(FRAGMENT)
+    await handler._cp_ingest_caller_transcript({"transcript": FRAGMENT})
     handler.turn.gate_audio("item-1", "AAAA")
     handler.turn.on_speech_started()
     await handler._patience_task

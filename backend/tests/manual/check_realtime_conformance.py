@@ -1446,7 +1446,7 @@ async def check_manual_transcript_spans() -> None:
                 if len(transcripts) != 1:
                     raise RuntimeError(f"Turn {turn}: expected one transcript, received {wire}")
                 span = transcripts[0]["transcript"]
-                delta = caller_transcript_delta(consumed, span)
+                delta = caller_transcript_delta(consumed, span).text
                 spans.append(span)
                 deltas.append(delta)
                 consumed = span

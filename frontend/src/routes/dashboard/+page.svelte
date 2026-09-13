@@ -218,7 +218,7 @@
 <DashboardPageMeta title={m.dashboard_title()} />
 
 <div class="space-y-6">
-	<PageHeader title={m.dashboard_title()} description={summaryLine}>
+	<PageHeader title={m.dashboard_title()} description={summaryLine} actionLayout="compact">
 		{#snippet titleContent()}
 			<span
 				class="duration-slow grid transition-[min-block-size] ease-out"
@@ -362,30 +362,36 @@
 					{#each recentCalls as call (call.id)}
 						<a
 							href="/dashboard/calls/{call.id}"
-							class="row-interactive flex items-center justify-between rounded-lg border p-3"
+							class="row-interactive flex items-center justify-between gap-3 rounded-lg border p-3"
 						>
-							<div class="flex items-center gap-3">
-								<div class="bg-muted flex h-9 w-9 items-center justify-center rounded-full">
+							<div class="flex min-w-0 items-center gap-3">
+								<div class="bg-muted flex h-9 w-9 shrink-0 items-center justify-center rounded-full">
 									{#if call.direction === CallDirection.OUTGOING}
 										<Send class="text-success-700 h-4 w-4" />
 									{:else}
 										<Inbox class="text-info-700 h-4 w-4" />
 									{/if}
 								</div>
-								<div>
-									<p class="text-sm font-medium">{callCounterparty(call)}</p>
+								<div class="min-w-0">
+									<p class="text-sm font-medium wrap-anywhere">{callCounterparty(call)}</p>
 									<p class="text-muted-foreground text-xs">
-										{formatDate(call.created_at, 'short')}
+										<span class="whitespace-nowrap">{formatDate(call.created_at, 'short')}</span>
+										{#if typeof call.duration === 'number'}
+											<span class="whitespace-nowrap">
+												<span class="sr-only">, </span><span aria-hidden="true">·</span>
+												<span class="tabular-nums">{formatDuration(call.duration)}</span>
+											</span>
+										{/if}
+										{#if typeof call.billed_cost === 'number'}
+											<span class="whitespace-nowrap">
+												<span class="sr-only">, </span><span aria-hidden="true">·</span>
+												<span class="tabular-nums">{callCostLabel(call.billed_cost, call.currency)}</span>
+											</span>
+										{/if}
 									</p>
 								</div>
 							</div>
-							<div class="flex items-center gap-3">
-								<span class="text-muted-foreground text-xs">
-									{call.duration ? formatDuration(call.duration) : '-'}
-								</span>
-								{#if typeof call.billed_cost === 'number'}
-									<span class="text-muted-foreground text-xs">{callCostLabel(call.billed_cost, call.currency)}</span>
-								{/if}
+							<div class="shrink-0">
 								<StatusBadge kind="call" status={call.status} />
 							</div>
 						</a>

@@ -196,7 +196,7 @@ def test_routing_and_patience_must_both_release_the_same_buffer(classification_f
     eng = _armed(_engine())
     eng.routing_pending = True
     eng.on_audio_delta("A", _CHUNK)
-    eng.hold_commit("Ответ", None)
+    eng.hold_commit("Ответ", None, False)
     eng.on_response_done()
 
     if classification_first:
@@ -227,7 +227,7 @@ def test_barge_in_discards_a_routing_held_answer_without_recording_it_as_heard()
     eng = _engine()
     eng.routing_pending = True
     eng.on_audio_delta("A", _CHUNK)
-    eng.hold_commit("Неверная цена", None)
+    eng.hold_commit("Неверная цена", None, False)
     eng.on_response_done()
 
     assert eng.on_speech_started() == [TruncateResponse("A", 0)]

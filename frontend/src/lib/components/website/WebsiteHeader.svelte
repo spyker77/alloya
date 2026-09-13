@@ -17,9 +17,9 @@
 	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
 	import { SOLUTIONS_NAV_GROUPS } from '$lib/data/solutions-nav';
 
-	let isScrolled = $state(false);
 	let isAssistantsOpen = $state(false);
 	let isSolutionsOpen = $state(false);
+	let scrollY = $state(0);
 
 	let navContainerEl = $state<HTMLElement | null>(null);
 	let navItemEls = $state<(HTMLElement | null)[]>([null, null, null, null]);
@@ -70,27 +70,30 @@
 	});
 
 	onMount(() => {
-		const handleScroll = () => {
-			isScrolled = window.scrollY > 10;
-		};
-		handleScroll();
-		window.addEventListener('scroll', handleScroll, { passive: true });
-
+		const observer = new ResizeObserver(() => {
+			if (!navContainerEl?.clientWidth) {
+				isAssistantsOpen = false;
+				isSolutionsOpen = false;
+			}
+			measureIndicator();
+		});
+		if (navContainerEl) observer.observe(navContainerEl);
 		measureIndicator();
-
-		return () => window.removeEventListener('scroll', handleScroll);
+		return () => observer.disconnect();
 	});
 </script>
 
+<svelte:window bind:scrollY />
+
 <header
-	class={cn(
-		'duration-slow absolute inset-x-0 top-0 z-50 transition-[background-color,box-shadow,backdrop-filter] [view-transition-name:site-header] lg:fixed',
-		isScrolled ? 'lg:bg-background/60 lg:shadow-[var(--shadow-soft-sm)] lg:backdrop-blur-lg' : 'bg-transparent'
-	)}
+	class="absolute inset-x-0 top-0 z-50 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] [view-transition-name:site-header] lg:fixed lg:top-[max(0.75rem,env(safe-area-inset-top))] lg:right-[max(0.75rem,env(safe-area-inset-right))] lg:left-[max(0.75rem,env(safe-area-inset-left))] lg:p-0"
 >
 	<nav
 		aria-label={m.nav_mainnavigation()}
-		class="website-container flex h-14 items-center justify-center pt-[env(safe-area-inset-top)] lg:h-20 lg:justify-between"
+		class={cn(
+			'duration-fast relative flex h-14 items-center justify-center transition-[background-color,box-shadow] lg:h-16 lg:justify-between lg:rounded-2xl lg:px-5',
+			scrollY > 0 && 'lg:glass lg:shadow-soft'
+		)}
 	>
 		<Logo href="/" current={isActive('/')} />
 
@@ -137,7 +140,7 @@
 				<Popover.Portal>
 					<Popover.Content
 						side="bottom"
-						sideOffset={8}
+						sideOffset={24}
 						class="dropdown-panel glass border-border shadow-soft-lg z-50 w-[720px] rounded-xl border p-3"
 					>
 						{#each SOLUTIONS_NAV_GROUPS as group, groupIndex (group.key)}
@@ -199,7 +202,7 @@
 				<Popover.Portal>
 					<Popover.Content
 						side="bottom"
-						sideOffset={8}
+						sideOffset={24}
 						class="dropdown-panel glass border-border shadow-soft-lg z-50 w-[720px] rounded-xl border p-3"
 					>
 						<div class="grid grid-cols-3 gap-1">

@@ -149,4 +149,6 @@ class CallToolsExecutor:
             outcome=outcome,
             call_id=str(self.handler.call_id),
             is_current=is_current,
+            system_message=self.handler._cp_session_policy(self.handler.system_message),
+            tools=self.handler._cp_tools,
         )

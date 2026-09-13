@@ -297,9 +297,6 @@
 
 	{#snippet footer()}
 		{#if pendingPlan}
-			<Button variant="outline" onclick={() => (pendingPlan = null)} disabled={submittingPlanId !== null}>
-				{m.common_cancel()}
-			</Button>
 			<Button
 				onclick={handleConfirm}
 				disabled={submittingPlanId !== null ||
@@ -311,6 +308,9 @@
 							amount: formatCostMinor(pendingPlan.monthly_price, pendingPlan.currency, 2)
 						})
 					: m.common_confirm()}
+			</Button>
+			<Button variant="outline" onclick={() => (pendingPlan = null)} disabled={submittingPlanId !== null}>
+				{m.common_cancel()}
 			</Button>
 		{/if}
 	{/snippet}

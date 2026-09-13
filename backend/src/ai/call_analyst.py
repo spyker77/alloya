@@ -14,7 +14,7 @@ from src.ai.agents.post_call_agent import (
 from src.ai.grounding import said_in_one_turn
 from src.enums.telephony import CallOutcomeEnum, EndCallReasonEnum, SentimentEnum, SpeakerEnum
 from src.handlers.call_helpers.constants import LIMITS
-from src.handlers.call_helpers.messages import MessageInput
+from src.handlers.call_helpers.messages import MessageInput, speech_text
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -42,7 +42,7 @@ def _format_transcript(messages: list[MessageInput]) -> str:
                 lines.append(f"Собеседник #{caller_turn}: {message.content}")
                 caller_turn += 1
             case SpeakerEnum.ASSISTANT:
-                lines.append(f"Ассистент: {message.content}")
+                lines.append(f"Ассистент: {speech_text(message.content, message.interrupted)}")
     return "\n".join(lines) if lines else "Разговор не зафиксирован."
 
 

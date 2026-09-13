@@ -235,3 +235,5 @@ export const trial_banner_ending_heading = (): string => 'Пробный пер�
 export const meta_titlesuffix = (): string => 'аллоя';
 export const push_fallback_body = (): string => 'Откройте приложение, чтобы посмотреть';
 export const push_fallback_title = (): string => 'аллоя';
+export const chatbubble_interrupted = (): string => 'Прервано';
+export const chatbubble_speaking = (): string => 'Ассистент говорит';

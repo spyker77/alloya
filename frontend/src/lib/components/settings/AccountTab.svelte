@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
@@ -198,9 +199,11 @@
 					</Field>
 				</CardContent>
 				<CardFooter>
-					<Button type="submit" loading={updateEmail.isLoading}>
-						{m.settings_updateemail()}
-					</Button>
+					<ActionGroup layout="stack">
+						<Button type="submit" loading={updateEmail.isLoading}>
+							{m.settings_updateemail()}
+						</Button>
+					</ActionGroup>
 				</CardFooter>
 			</form>
 		</Card>
@@ -238,9 +241,11 @@
 					</Field>
 				</CardContent>
 				<CardFooter>
-					<Button type="submit" loading={updatePassword.isLoading}>
-						{m.settings_updatepassword()}
-					</Button>
+					<ActionGroup layout="stack">
+						<Button type="submit" loading={updatePassword.isLoading}>
+							{m.settings_updatepassword()}
+						</Button>
+					</ActionGroup>
 				</CardFooter>
 			</form>
 		</Card>
@@ -261,9 +266,11 @@
 					</Field>
 				</CardContent>
 				<CardFooter>
-					<Button type="submit" loading={updateWorkspaceAction.isLoading}>
-						{m.common_save()}
-					</Button>
+					<ActionGroup layout="stack">
+						<Button type="submit" loading={updateWorkspaceAction.isLoading}>
+							{m.common_save()}
+						</Button>
+					</ActionGroup>
 				</CardFooter>
 			</form>
 		</Card>
@@ -282,17 +289,19 @@
 				title={m.settings_consent_marketing_title()}
 				description={m.settings_consent_marketing_desc()}
 			/>
-			<div class="flex items-center justify-between gap-4 py-4 last:pb-0">
+			<div class="flex flex-col gap-4 py-4 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
 				<div class="space-y-0.5">
 					<p class="text-sm font-medium">{m.settings_dataexport_title()}</p>
 					<p class="text-muted-foreground text-sm">{m.settings_dataexport_desc()}</p>
 				</div>
-				<Button variant="outline" onclick={() => exportData.run()} loading={exportData.isLoading} class="shrink-0">
-					{#if !exportData.isLoading}
-						<Download class="mr-2 h-4 w-4" />
-					{/if}
-					{m.settings_dataexport_button()}
-				</Button>
+				<ActionGroup layout="stack" class="shrink-0">
+					<Button variant="outline" onclick={() => exportData.run()} loading={exportData.isLoading}>
+						{#if !exportData.isLoading}
+							<Download class="mr-2 h-4 w-4" />
+						{/if}
+						{m.settings_dataexport_button()}
+					</Button>
+				</ActionGroup>
 			</div>
 		</CardContent>
 	</Card>
@@ -317,31 +326,37 @@
 				/>
 			</CardContent>
 		{/if}
-		<CardFooter class="flex gap-3">
-			{#if showDeleteConfirm}
-				<Button
-					variant="destructive"
-					onclick={handleDeleteAccount}
-					loading={deleteAccount.isLoading}
-					disabled={!currentUser?.email || deleteConfirmText !== currentUser.email}
-				>
-					{m.common_confirm()}
-				</Button>
-				<Button
-					variant="outline"
-					onclick={() => {
-						showDeleteConfirm = false;
-						deleteConfirmText = '';
-					}}
-					disabled={deleteAccount.isLoading}
-				>
-					{m.common_cancel()}
-				</Button>
-			{:else}
-				<Button variant="destructive" onclick={() => (showDeleteConfirm = true)}>
-					{m.settings_deleteaccount()}
-				</Button>
-			{/if}
+		<CardFooter>
+			<ActionGroup layout="stack">
+				{#if showDeleteConfirm}
+					<Button
+						variant="destructive"
+						onclick={handleDeleteAccount}
+						loading={deleteAccount.isLoading}
+						disabled={!currentUser?.email || deleteConfirmText !== currentUser.email}
+					>
+						{m.common_confirm()}
+					</Button>
+					<Button
+						variant="outline"
+						onclick={() => {
+							showDeleteConfirm = false;
+							deleteConfirmText = '';
+						}}
+						disabled={deleteAccount.isLoading}
+					>
+						{m.common_cancel()}
+					</Button>
+				{:else}
+					<Button
+						variant="outline"
+						class="text-muted-foreground hover:text-destructive focus-visible:text-destructive focus-visible:ring-destructive"
+						onclick={() => (showDeleteConfirm = true)}
+					>
+						{m.settings_deleteaccount()}
+					</Button>
+				{/if}
+			</ActionGroup>
 		</CardFooter>
 	</Card>
 </div>

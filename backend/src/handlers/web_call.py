@@ -3,7 +3,7 @@ import base64
 import contextlib
 import logging
 from collections.abc import Callable, Coroutine
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -111,26 +111,23 @@ class WebCallHandler(ControlPlaneMixin):
     async def handle_session(self) -> None:
         logger.info(f"Starting web call session {self.session_id}")
         self.state.start_time = utcnow()
+        tasks: set[asyncio.Task] = set()
 
         try:
             ws_url, ws_headers = self.realtime.connection_params(CONFIG.REALTIME_MODEL)
             self.provider_ws = await connect_realtime_ws(ws_url, ws_headers)
 
             await self.send_to_browser({"type": "session.started", "session_id": self.session_id})
-            provider_pump = asyncio.create_task(self.send_to_browser_from_openai())
+            self._cp_provider_task = asyncio.create_task(self.send_to_browser_from_openai())
             await self.initialize_session(self.provider_ws)
 
             self.silence_monitor_task = asyncio.create_task(self._silence_monitor_loop())
             self.max_duration_task = asyncio.create_task(self._max_duration_loop(LIMITS.MAX_CALL_LENGTH))
 
-            tasks = {asyncio.create_task(self.receive_from_browser()), provider_pump}
+            tasks = {asyncio.create_task(self.receive_from_browser()), self._cp_provider_task}
             tasks.add(self.silence_monitor_task)
             tasks.add(self.max_duration_task)
-            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            for task in pending:
-                task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()
 
@@ -144,18 +141,16 @@ class WebCallHandler(ControlPlaneMixin):
             self.state.finalized = True
             self._cp_stop_self_speech()
             self.state.end_time = utcnow()
-            ws = self.provider_ws
-            self.provider_ws = None
-            if ws is not None:
-                with contextlib.suppress(Exception):
-                    await ws.close()
+            pending = tasks - {self._cp_provider_task}
+            for task in pending:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            await self._cp_close_provider()
             self._cancel_pending_control()
             self._cancel_control_tail()
             self._cancel_post_swap_fallback()
             self._cp_cancel_caller_turn_tasks()
-            for task in (self.silence_monitor_task, self.max_duration_task):
-                if task is not None and not task.done():
-                    task.cancel()
             await self.tool_runner.drain()
             await self._cp_drain_history()
             await self._cp_drain_costs()
@@ -215,7 +210,7 @@ class WebCallHandler(ControlPlaneMixin):
                                 self.state.tokens.add_input_audio(len(base64.b64decode(data["audio"])), 24000)
 
                 elif event_type == "playback_position":
-                    self.turn.on_playback_position(data.get("item_id"), int(data.get("played_ms") or 0))
+                    self._cp_on_playback_position(data.get("item_id"), int(data.get("played_ms") or 0))
 
                 elif event_type == "playback":
                     await self._cp_own_playout(bool(data.get("active")))
@@ -322,13 +317,14 @@ class WebCallHandler(ControlPlaneMixin):
                 if self.state.finalized or (origin is not None and not self._cp_response_origin_is_current(origin)):
                     self._cp_record_delivered_interruption(origin, None)
                     return
+                self._cp_note_audio_delivery(origin, base64.b64decode(response["delta"]), self._cp_audio_rate, item)
                 self.turn.account_audio_out(item, response["delta"])
                 self._cp_hold_through_playback()
                 if not self._idle_nudge_in_flight:
                     self.clock.mark_activity()
                 await self._cp_arm_greeting_vad()
             case "conversation.item.input_audio_transcription.completed":
-                await self._cp_ingest_caller_transcript(response.get("transcript", ""))
+                await self._cp_ingest_caller_transcript(response)
             case "response.done":
                 await self._handle_response_done(response)
             case "input_audio_buffer.speech_started":
@@ -379,6 +375,9 @@ class WebCallHandler(ControlPlaneMixin):
     async def _cp_send_response_audio(self, delta: str) -> bool:
         return await self.send_to_browser({"type": "audio", "audio": delta, "item_id": self.turn.last_assistant_item})
 
+    def _cp_response_pcm(self, delta: str) -> bytes:
+        return base64.b64decode(delta)
+
     @property
     def _cp_tools(self):
         return self.tools
@@ -386,9 +385,11 @@ class WebCallHandler(ControlPlaneMixin):
     def _cp_injected_message(self, text: str) -> MessageInput:
         return MessageBuilder.assistant_message(text)
 
-    async def _cp_commit_assistant_turn(self, text: str, citations: list | None) -> None:
+    async def _cp_commit_assistant_turn(self, text: str, citations: list | None, interrupted: bool) -> None:
         origin = (self._cp_response_origins or {}).get(self._cp_active_response_id)
-        await self._cp_record_response_history(MessageBuilder.assistant_message(text, citations=citations), origin)
+        await self._cp_record_response_history(
+            replace(MessageBuilder.assistant_message(text, citations=citations), interrupted=interrupted), origin
+        )
 
     async def _cp_commit_response_history(self, message: MessageInput, origin: ResponseOrigin | None) -> None:
         frame = self._reserve_response_history(message, origin)
@@ -408,7 +409,11 @@ class WebCallHandler(ControlPlaneMixin):
         last_msg = messages[-1] if messages else None
         sequence = origin.history_sequence if origin is not None else None
         if sequence is not None:
-            if messages[sequence].content == message.content and messages[sequence].citations == message.citations:
+            if (
+                messages[sequence].content == message.content
+                and messages[sequence].citations == message.citations
+                and messages[sequence].interrupted == message.interrupted
+            ):
                 return
             action = TranscriptAction.REPLACE
         else:
@@ -433,6 +438,7 @@ class WebCallHandler(ControlPlaneMixin):
             "type": "transcript",
             "speaker": "assistant",
             "text": message.content,
+            "interrupted": message.interrupted,
             "sequence": sequence,
             "replaces_open_turn": replaces_open_turn,
         }
@@ -534,6 +540,8 @@ class WebCallHandler(ControlPlaneMixin):
             outcome=outcome,
             call_id=self.session_id,
             is_current=is_current,
+            system_message=self._cp_session_policy(self.system_message),
+            tools=self._cp_tools,
         )
 
     @property

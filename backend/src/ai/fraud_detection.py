@@ -8,7 +8,7 @@ from src.ai.agents.fraud_agent import FraudResult, fraud_agent
 from src.ai.grounding import said_in_one_turn
 from src.enums.fraud import FraudRiskLevelEnum
 from src.enums.telephony import SpeakerEnum
-from src.handlers.call_helpers.messages import MessageInput
+from src.handlers.call_helpers.messages import MessageInput, speech_text
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +42,10 @@ def grounded_quote(quote: str, conversation: list[MessageInput]) -> str:
 
 
 def _format_transcript(conversation: list[MessageInput]) -> str:
-    lines = [f"{'Собеседник' if m.speaker == SpeakerEnum.CALLER else 'Ассистент'}: {m.content}" for m in conversation]
+    lines = [
+        f"{'Собеседник' if m.speaker == SpeakerEnum.CALLER else 'Ассистент'}: {speech_text(m.content, m.interrupted)}"
+        for m in conversation
+    ]
     return "\n".join(lines)
 
 

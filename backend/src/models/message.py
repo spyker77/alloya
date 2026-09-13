@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import Computed, Enum, ForeignKey, Integer, Text
+from sqlalchemy import Boolean, Computed, Enum, ForeignKey, Integer, Text
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -21,6 +21,7 @@ class Message(AbstractBase):
         server_default=MessageKindEnum.SPEECH.name,
     )
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    interrupted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     sequence: Mapped[int] = mapped_column(Integer, nullable=False)
     audio_offset_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     citations: Mapped[list | None] = mapped_column(JSONB, nullable=True)

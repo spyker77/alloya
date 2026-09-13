@@ -1,3 +1,4 @@
+import asyncio
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
@@ -5,9 +6,16 @@ import pytest
 from tests.handlers._parity import TEAM_LEG_IDS, TEAM_LEGS, _assert_lifecycle_history
 from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle_event, _Tape
 
+from src.ai.agents.control_agent import CallerIntentEnum, ControlAction
+from src.ai.control import ControlOutcome
+from src.enums.telephony import TurnPlacementEnum
 from src.handlers.call_helpers import control_plane as control_plane_module
+from src.handlers.call_helpers.compensation import CompensationEnum
 from src.handlers.call_helpers.constants import AUDIO
-from src.handlers.call_helpers.lines import IDLE_REENGAGE_LINE
+from src.handlers.call_helpers.lines import CALLER_REPEAT_LINE, IDLE_REENGAGE_LINE
+from src.handlers.call_helpers.messages import MAX_TRANSCRIPT_CHARS
+from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
+from src.infrastructure.speechkit import SynthesizedSpeech
 
 LEGS = pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
 
@@ -18,6 +26,7 @@ FAREWELL = "я понял на этом все спасибо пока"
 
 
 async def transcribe(leg, text):
+    leg.h.realtime = YandexRealtimeProvider()
     await _lifecycle_event(
         leg,
         {
@@ -35,6 +44,127 @@ async def answer(leg, text):
     await _lifecycle_event(leg, _lifecycle_audio(response_id))
     await _lifecycle_event(leg, _lifecycle_done(response_id, text))
     await leg.h._cp_await_tail()
+    leg.h.clock.advance(1.1)
+
+
+@LEGS
+async def test_open_asr_revisions_amend_only_the_current_caller_span(
+    make_leg,
+    lifecycle_leg,
+    db_session,
+    subtests,
+):
+    first = "напомните мое имя компанию и сколько лицензий я в итоге попросила"
+    for latest, item_id, new_onset in (
+        (first.removesuffix("а"), "item_open_revision", False),
+        (first.removesuffix("а"), "item_reissued_revision", False),
+        (first.removesuffix("а"), "item_reissued_revision", True),
+        (first + " сегодня", "item_open_revision", False),
+        ("нужно пять лицензий, не десять", "item_open_revision", False),
+    ):
+        with subtests.test(latest=latest, item_id=item_id, new_onset=new_onset):
+            leg = await lifecycle_leg(make_leg)
+            h = leg.h
+            h.realtime = YandexRealtimeProvider()
+            h._cp_launch_kb_prefetch = Mock()
+            h._cp_launch_kb_speculation = Mock()
+            for index, text in enumerate((first, latest)):
+                if index and new_onset:
+                    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+                await _lifecycle_event(
+                    leg,
+                    {
+                        "type": "conversation.item.input_audio_transcription.completed",
+                        "item_id": item_id if index else "item_open_revision",
+                        "content_index": 0,
+                        "transcript": text,
+                    },
+                )
+            offset = None if leg.name == "web" else 2000 - AUDIO.OFFSET_REWIND_MS
+            expected = [(first, offset, None)] if new_onset else []
+            await _assert_lifecycle_history(leg, db_session, [*expected, (latest, offset, None)])
+            assert h._launch_control_decision.call_args.args[0][-1].content == latest
+
+
+@LEGS
+async def test_asr_item_identity_does_not_merge_a_different_utterance(
+    make_leg,
+    lifecycle_leg,
+    db_session,
+    subtests,
+    monkeypatch,
+):
+    first = "нужно десять лицензий"
+    latest = "нет, пять лицензий"
+    for boundary in ("item", "content", "speech", "reply", "reconnect"):
+        with subtests.test(boundary=boundary):
+            leg = await lifecycle_leg(make_leg)
+            h = leg.h
+            event = {
+                "type": "conversation.item.input_audio_transcription.completed",
+                "item_id": "item_utterance",
+                "content_index": 0,
+                "transcript": first,
+            }
+            await _lifecycle_event(leg, event)
+            match boundary:
+                case "item":
+                    event = {**event, "item_id": "item_next_utterance"}
+                case "content":
+                    event = {**event, "content_index": 1}
+                case "speech":
+                    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+                case "reply":
+                    await answer(leg, "Десять лицензий, верно?")
+                case "reconnect":
+                    replacement = _Tape([])
+                    monkeypatch.setattr(
+                        control_plane_module, "connect_realtime_ws", AsyncMock(return_value=replacement)
+                    )
+                    await h._cp_reconnect_session()
+            await h._cp_drain_history()
+            history = [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
+            await _lifecycle_event(leg, {**event, "transcript": latest})
+
+            offset = None if leg.name == "web" else int(h.clock.now() * 1000) - AUDIO.OFFSET_REWIND_MS
+            await _assert_lifecycle_history(leg, db_session, [*history, (latest, offset, None)])
+            assert h._launch_control_decision.call_args.args[0][-1].content == latest
+
+
+@LEGS
+async def test_a_reissued_asr_item_uses_the_observed_speech_boundary(make_leg, lifecycle_leg, db_session, subtests):
+    first = "да я здесь подскажите сколько стоит мой номер"
+    latest = "да я здесь подскажите сколько стоит маникюр"
+    for new_speech in (False, True):
+        with subtests.test(new_speech=new_speech):
+            leg = await lifecycle_leg(make_leg)
+            await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+            await transcribe(leg, first)
+            if new_speech:
+                await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+            await transcribe(leg, latest)
+
+            offset = None if leg.name == "web" else 2000 - AUDIO.OFFSET_REWIND_MS
+            expected = [(first, offset, None)] if new_speech else []
+            await _assert_lifecycle_history(leg, db_session, [*expected, (latest, offset, None)])
+            assert leg.h._launch_control_decision.call_args.args[0][-1].content == latest
+
+
+@LEGS
+async def test_new_speech_consumes_the_previous_span_before_an_assistant_answer(make_leg, lifecycle_leg, db_session):
+    leg = await lifecycle_leg(make_leg)
+    first = "попросите пожалуйста перезвонить мне на другой номер как можно скорее"
+    next_turn = "я продиктую восемь ноль ноль ноль девятьсот пятьдесят три"
+    raw = ""
+    expected = []
+    offset = None if leg.name == "web" else 2000 - AUDIO.OFFSET_REWIND_MS
+    for text in (first, next_turn, next_turn):
+        await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+        raw = f"{raw} {text}".strip()
+        await transcribe(leg, raw)
+        expected.append((text, offset, None))
+        await _assert_lifecycle_history(leg, db_session, expected)
+        assert leg.h._launch_control_decision.call_args.args[0][-1].content == text
 
 
 @LEGS
@@ -48,7 +178,7 @@ async def test_a_revised_consumed_span_never_replays_old_questions(make_leg, lif
             await transcribe(leg, FIRST)
             if aside:
                 h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
-                h._cp_synthesize_reengagement = AsyncMock(return_value=b"\x02\x00" * 1200)
+                h._cp_synthesize_reengagement = AsyncMock(return_value=SynthesizedSpeech(b"\x02\x00" * 1200, ()))
                 await h._cp_play_reengagement(IDLE_REENGAGE_LINE)
                 assert h._cp_answered_turn != h._cp_caller_turns
             else:
@@ -57,7 +187,7 @@ async def test_a_revised_consumed_span_never_replays_old_questions(make_leg, lif
             await h._cp_drain_history()
             history = [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
             assert [row[0] for row in history] == [FIRST, IDLE_REENGAGE_LINE if aside else ANSWER]
-            assert h._cp_transcript_consumed == FIRST
+            assert h._cp_caller_transcript.consumed == FIRST
 
             h.clock.advance(3)
             await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
@@ -77,7 +207,7 @@ async def test_a_fresh_session_keeps_a_deliberately_repeated_question(make_leg, 
     await answer(leg, ANSWER)
     await h._cp_drain_history()
     history = [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
-    assert h._cp_transcript_consumed == FIRST
+    assert h._cp_caller_transcript.consumed == FIRST
     replacement = _Tape([])
     monkeypatch.setattr(control_plane_module, "connect_realtime_ws", AsyncMock(return_value=replacement))
 
@@ -86,7 +216,8 @@ async def test_a_fresh_session_keeps_a_deliberately_repeated_question(make_leg, 
     await transcribe(leg, FIRST)
 
     assert h._launch_control_decision.call_args.args[0][-1].content == FIRST
-    await _assert_lifecycle_history(leg, db_session, [*history, (FIRST, history[0][1], None)])
+    offset = None if leg.name == "web" else int(h.clock.now() * 1000) - AUDIO.OFFSET_REWIND_MS
+    await _assert_lifecycle_history(leg, db_session, [*history, (FIRST, offset, None)])
 
 
 @LEGS
@@ -95,7 +226,7 @@ async def test_cumulative_echo_is_not_published_as_new_caller_speech(make_leg, l
     h = leg.h
     await transcribe(leg, FIRST)
     h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
-    h._cp_synthesize_reengagement = AsyncMock(return_value=b"\x02\x00" * 1200)
+    h._cp_synthesize_reengagement = AsyncMock(return_value=SynthesizedSpeech(b"\x02\x00" * 1200, ()))
     await h._cp_play_reengagement(IDLE_REENGAGE_LINE)
     await h._cp_drain_history()
     history = [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
@@ -139,3 +270,177 @@ async def test_an_older_revision_cannot_close_the_pending_caller_span(make_leg, 
             assert h._launch_control_decision.call_args.args[0][-1].content == FAREWELL
             offset = None if leg.name == "web" else int(h.clock.now() * 1000) - AUDIO.OFFSET_REWIND_MS
             await _assert_lifecycle_history(leg, db_session, [*history, (FAREWELL, offset, None)])
+
+
+@LEGS
+@pytest.mark.parametrize("realtime", [OpenAIRealtimeProvider, YandexRealtimeProvider])
+async def test_transcript_sources_preserve_repetition_and_ignore_closed_item_revisions(
+    make_leg,
+    realtime,
+    lifecycle_leg,
+    db_session,
+):
+    leg = await lifecycle_leg(make_leg)
+    h = leg.h
+    h.realtime = realtime()
+    for item_id, text in (
+        ("item_first", "Цена?"),
+        ("item_first", "Цены?"),
+        ("item_second", "Цены?"),
+        ("item_first", "Цена? Старое исправление"),
+    ):
+        if item_id == "item_second":
+            await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+        await _lifecycle_event(
+            leg,
+            {"type": "conversation.item.input_audio_transcription.completed", "item_id": item_id, "transcript": text},
+        )
+    offset = None if leg.name == "web" else 2000 - AUDIO.OFFSET_REWIND_MS
+    await _assert_lifecycle_history(leg, db_session, [("Цены?", offset, None), ("Цены?", offset, None)])
+    assert h._launch_control_decision.call_count == 3
+
+
+@LEGS
+@pytest.mark.parametrize("realtime", [OpenAIRealtimeProvider, YandexRealtimeProvider])
+async def test_a_new_spoken_repetition_is_not_a_late_revision(make_leg, realtime, lifecycle_leg, db_session):
+    leg = await lifecycle_leg(make_leg)
+    h = leg.h
+    h.realtime = realtime()
+    for item in ("item_original", "item_repeat"):
+        await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_started"})
+        await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_stopped"})
+        await _lifecycle_event(
+            leg,
+            {"type": "conversation.item.input_audio_transcription.completed", "item_id": item, "transcript": "Цена?"},
+        )
+        h._cp_mark_turn_answered(h._cp_caller_turns)
+    offset = None if leg.name == "web" else 2000 - AUDIO.OFFSET_REWIND_MS
+    await _assert_lifecycle_history(leg, db_session, [("Цена?", offset, None), ("Цена?", offset, None)])
+
+
+@LEGS
+async def test_uncertain_cumulative_boundary_requests_repetition_without_replaying_actions(
+    make_leg,
+    lifecycle_leg,
+    db_session,
+    subtests,
+):
+    for raw in (
+        "новый текст " * (MAX_TRANSCRIPT_CHARS // 10),
+        "нет " + FIRST + " совершенно другое начало " + FAREWELL,
+    ):
+        with subtests.test(oversized=len(raw) > MAX_TRANSCRIPT_CHARS):
+            leg = await lifecycle_leg(make_leg)
+            h = leg.h
+            h.realtime = YandexRealtimeProvider()
+            await transcribe(leg, FIRST)
+            await answer(leg, ANSWER)
+            await transcribe(leg, f"{FIRST} Есть парковка?")
+            await answer(leg, "Да, бесплатная.")
+            history = [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
+            h._launch_control_decision.reset_mock()
+            h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
+            h._cp_synthesize_reengagement = AsyncMock(return_value=SynthesizedSpeech(b"\x01\x00" * 1200, ()))
+
+            await transcribe(leg, raw)
+            await h._cp_await_tail()
+            await h._cp_drain_history()
+
+            h._launch_control_decision.assert_not_called()
+            assert h._cp_compensations[CompensationEnum.TRANSCRIPT_AMBIGUOUS.value] == 1
+            assert h.state.messages[-1].content == CALLER_REPEAT_LINE
+            offset = h.state.messages[-1].audio_offset_ms
+            await _assert_lifecycle_history(leg, db_session, [*history, (CALLER_REPEAT_LINE, offset, None)])
+            await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_uncertain"}})
+            await _lifecycle_event(leg, _lifecycle_audio("resp_uncertain"))
+            assert "resp_uncertain" not in h._cp_response_origins
+            h._cp_on_caller_speech()
+            await transcribe(leg, "Можно узнать ваш адрес?")
+            assert h._launch_control_decision.call_args.args[0][-1].content == "Можно узнать ваш адрес?"
+
+
+@LEGS
+async def test_repeating_an_ambiguous_snapshot_establishes_a_new_spoken_boundary(make_leg, lifecycle_leg):
+    leg = await lifecycle_leg(make_leg)
+    h = leg.h
+    await transcribe(leg, FIRST)
+    await answer(leg, ANSWER)
+    await transcribe(leg, f"{FIRST} Есть парковка?")
+    await answer(leg, "Да, бесплатная.")
+    repeated = "Расскажите про доставку"
+    await transcribe(leg, repeated)
+    await h._cp_await_tail()
+    assert h._cp_compensations[CompensationEnum.TRANSCRIPT_AMBIGUOUS.value] == 1
+    h._launch_control_decision.reset_mock()
+
+    h._cp_on_caller_speech()
+    await transcribe(leg, repeated)
+
+    assert h._launch_control_decision.call_args.args[0][-1].content == repeated
+
+
+@LEGS
+async def test_replaced_socket_cannot_supply_new_speech_or_responses(make_leg, lifecycle_leg, db_session):
+    leg = await lifecycle_leg(make_leg)
+    h = leg.h
+    replacement = _Tape([])
+
+    class ReplacedSocket(_Tape):
+        async def _iter(self):
+            h.provider_ws = replacement
+            async for raw in super()._iter():
+                yield raw
+
+    h.provider_ws = ReplacedSocket(
+        [
+            {
+                "type": "conversation.item.input_audio_transcription.completed",
+                "item_id": "item_old",
+                "transcript": "Перезвоните завтра",
+            },
+            {"type": "response.created", "response": {"id": "resp_old"}},
+            _lifecycle_audio("resp_old"),
+            _lifecycle_done("resp_old", "Перезвоню завтра"),
+        ]
+    )
+    h._cp_record_response_usage = AsyncMock()
+    await h._cp_pump_provider()
+    await _assert_lifecycle_history(leg, db_session, [])
+    assert not h._cp_response_origins
+    h._launch_control_decision.assert_not_called()
+    h._cp_record_response_usage.assert_awaited_once()
+
+
+@LEGS
+@pytest.mark.parametrize("change", ["none", "caller", "assistant", "socket", "end"])
+async def test_late_intent_cannot_extend_silence_in_a_replacement_context(make_leg, change, lifecycle_leg, monkeypatch):
+    leg = await lifecycle_leg(make_leg)
+    h = leg.h
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def classify(*args):
+        entered.set()
+        await release.wait()
+        return ControlOutcome(ControlAction.STAY, None, None, intent=CallerIntentEnum.HOLD)
+
+    monkeypatch.setattr(control_plane_module, "decide_action", classify)
+    await h._cp_commit_caller_turn("Подождите, посмотрю календарь", TurnPlacementEnum.NEW_TURN)
+    task = asyncio.create_task(h._run_control(list(h.state.messages), False))
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        match change:
+            case "caller":
+                h._cp_on_caller_speech()
+            case "assistant":
+                h._cp_tool_generation = Mock(return_value=h._cp_tool_generation() + 1)
+            case "socket":
+                h.provider_ws = _Tape([])
+            case "end":
+                h.state.finalized = True
+        release.set()
+        await task
+        assert h._cp_holding is (change == "none")
+        assert h._cp_caller_intent is (CallerIntentEnum.HOLD if change == "none" else CallerIntentEnum.UNKNOWN)
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)

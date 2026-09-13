@@ -6,7 +6,6 @@ from tests.handlers._factories import DrivenClock, make_call_handler, make_web_h
 
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers import control_plane
-from src.handlers.call_helpers.response_output import CUT_MARKER
 from src.handlers.call_helpers.turn_engine import ForwardAudio
 
 FRAGMENT = "мне нужно записаться на"
@@ -64,7 +63,7 @@ async def test_a_reply_finishing_inside_the_hold_is_still_the_callers_turn(facto
     monkeypatch.setattr(control_plane, "PATIENCE_RELEASE_SLACK_SECONDS", 0.0)
     handler = quiet(factory(clock=DrivenClock()))
 
-    await handler._cp_ingest_caller_transcript(FRAGMENT)
+    await handler._cp_ingest_caller_transcript({"transcript": FRAGMENT})
     assert handler.turn.gate_audio("item-1", "AAAA") == []
     handler.turn.patience_deadline = handler.turn._now() + 0.01
     await handler._cp_finish_response(response_done(REPLY))
@@ -91,7 +90,7 @@ async def test_a_reply_finished_before_the_caller_resumes_is_never_committed(fac
     monkeypatch.setattr(control_plane, "PATIENCE_RELEASE_SLACK_SECONDS", 0.0)
     handler = quiet(factory(clock=DrivenClock()))
 
-    await handler._cp_ingest_caller_transcript(FRAGMENT)
+    await handler._cp_ingest_caller_transcript({"transcript": FRAGMENT})
     assert handler.turn.gate_audio("item-1", "AAAA") == []
     handler.turn.patience_deadline = handler.turn._now() + 10.0
     await handler._cp_finish_response(response_done(REPLY))
@@ -109,12 +108,12 @@ async def test_discarded_text_does_not_leak_into_a_later_released_turn(factory, 
     monkeypatch.setattr(control_plane, "PATIENCE_RELEASE_SLACK_SECONDS", 0.0)
     handler = quiet(factory(clock=DrivenClock()))
 
-    await handler._cp_ingest_caller_transcript(FRAGMENT)
+    await handler._cp_ingest_caller_transcript({"transcript": FRAGMENT})
     handler.turn.gate_audio("item-1", "AAAA")
     await handler._cp_finish_response(response_done(REPLY))
     handler.turn.on_speech_started()
 
-    await handler._cp_ingest_caller_transcript(SECOND_FRAGMENT)
+    await handler._cp_ingest_caller_transcript({"transcript": SECOND_FRAGMENT})
     handler.turn.gate_audio("item-2", "BBBB")
     handler.turn.patience_deadline = handler.turn._now() + 0.01
     handler._launch_patience_release()
@@ -124,9 +123,11 @@ async def test_discarded_text_does_not_leak_into_a_later_released_turn(factory, 
     handler._cp_commit_assistant_turn.assert_not_awaited()
     await handler._cp_drain_history()
     handler._cp_send_response_audio.assert_awaited_once_with("BBBB")
-    assert [message.content for message in handler.state.messages if message.speaker == SpeakerEnum.ASSISTANT] == [
-        CUT_MARKER
-    ]
+    assert [
+        (message.content, message.interrupted)
+        for message in handler.state.messages
+        if message.speaker == SpeakerEnum.ASSISTANT
+    ] == [("", False)]
 
 
 @LEGS
@@ -135,7 +136,7 @@ async def test_a_reply_the_caller_talked_over_is_never_committed(factory, monkey
     monkeypatch.setattr(control_plane, "PATIENCE_RELEASE_SLACK_SECONDS", 0.0)
     handler = quiet(factory(clock=DrivenClock()))
 
-    await handler._cp_ingest_caller_transcript(FRAGMENT)
+    await handler._cp_ingest_caller_transcript({"transcript": FRAGMENT})
     handler.turn.gate_audio("item-1", "AAAA")
     handler.turn.on_speech_started()
     await handler._cp_finish_response(response_done(REPLY))
@@ -163,11 +164,11 @@ async def test_a_caller_who_repeats_themselves_after_our_reply_is_answered_again
     handler = quiet(factory())
     handler._cp_commit_caller_turn = AsyncMock()
 
-    await handler._cp_ingest_caller_transcript("алло")
+    await handler._cp_ingest_caller_transcript({"transcript": "алло"})
     turns_after_first = handler._cp_caller_turns
     handler._cp_mark_turn_answered(handler._cp_caller_turns)
 
-    await handler._cp_ingest_caller_transcript("алло алло")
+    await handler._cp_ingest_caller_transcript({"transcript": "алло алло"})
 
     assert turns_after_first == 1
     assert handler._cp_caller_turns == 2
@@ -179,10 +180,10 @@ async def test_the_words_of_an_answered_turn_never_reappear_inside_the_next_one(
     handler = quiet(factory())
     handler._cp_commit_caller_turn = AsyncMock()
 
-    await handler._cp_ingest_caller_transcript("у меня сеть автомастерских")
+    await handler._cp_ingest_caller_transcript({"transcript": "у меня сеть автомастерских"})
     handler._cp_mark_turn_answered(handler._cp_caller_turns)
 
-    await handler._cp_ingest_caller_transcript("у меня сеть автомастерских да давай расскажи")
+    await handler._cp_ingest_caller_transcript({"transcript": "у меня сеть автомастерских да давай расскажи"})
 
     assert [call.args[0] for call in handler._cp_commit_caller_turn.await_args_list] == [
         "у меня сеть автомастерских",

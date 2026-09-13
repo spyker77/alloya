@@ -58,7 +58,7 @@ CONTEXTS = {
         "summary": "Итог.",
         "recording_url": "#",
         "call_url": "#",
-        "messages": [{"role": "user", "role_display": "Клиент", "content_lines": ["Привет"]}],
+        "messages": [{"role": "user", "role_display": "Клиент", "content_lines": ["Привет"], "interrupted": False}],
     },
     "daily_digest.html": {
         "workspace_name": "ООО «Тест»",
@@ -89,6 +89,44 @@ CONTEXTS = {
         "workspace_name": "Рабочее пространство",
         "customer_entity_name": "ООО «Клиент»",
         "invoice_number": "2026-123",
+    },
+    "financial_review.html": {
+        "review_date": "14 сентября 2026, 06:45 UTC",
+        "open_items": 1,
+        "sections": [{"title": "Партнёры с незакрытым прошлым месяцем", "total": 1, "rows": ["partner-1"]}],
+    },
+    "invoice_request.html": {
+        "workspace_id": "workspace-1",
+        "workspace_name": "Рабочее пространство",
+        "customer_entity_name": "ООО «Клиент»",
+        "tax_id": "1234567890",
+        "contact_email": "accounts@example.com",
+        "requester_email": "owner@example.com",
+    },
+    "contact_form.html": {
+        "sender_name": "Анна",
+        "sender_email": "anna@example.com",
+        "message_lines": ["Хочу подключить ассистента", "Как начать?"],
+        "site_domain": "alloya.ru",
+    },
+    "fraud_alert.html": {
+        "call_id": "call-1",
+        "workspace_id": "workspace-1",
+        "severity": "high",
+        "categories": "risk_signal",
+        "evidence_lines": ["Цитата из разговора"],
+        "call_url": "#",
+    },
+    "external_deletions.html": {
+        "rows": [
+            {
+                "kind": {"value": "storage_object"},
+                "reference": "recordings/call-1.mp3",
+                "workspace_id": "workspace-1",
+                "attempts": 6,
+                "last_error": None,
+            }
+        ],
     },
 }
 

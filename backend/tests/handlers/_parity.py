@@ -48,7 +48,7 @@ class ParityLeg:
     def __init__(self, name: str, handler) -> None:
         self.name = name
         self.h = handler
-        handler._launch_control_decision = lambda _msgs: None
+        handler._launch_control_decision = lambda _msgs, _placement: None
         self.ear = CallerEar(handler._cp_bytes_per_ms)
         if name == "web":
             browser = handler.send_to_browser
@@ -152,9 +152,8 @@ class ParityLeg:
 
     def kb_recovery_fired(self) -> bool:
         return any(
-            (orjson.loads(c.args[0]).get("response", {}).get("instructions") or "").startswith(
-                KB_DEAD_TURN_RECOVERY_INSTRUCTIONS
-            )
+            KB_DEAD_TURN_RECOVERY_INSTRUCTIONS
+            in (orjson.loads(c.args[0]).get("response", {}).get("instructions") or "")
             for c in self.h.provider_ws.send.await_args_list
         )
 
@@ -233,16 +232,17 @@ class ParityLeg:
             if c.args
         )
 
-    async def caller_says(self, text: str) -> None:
+    async def caller_says(self, text: str, item_id: str | None = None) -> None:
+        event = {
+            "type": "conversation.item.input_audio_transcription.completed",
+            "transcript": text,
+            "item_id": item_id or f"item_{uuid4().hex}",
+            "content_index": 0,
+        }
         if self.name == "web":
-            await self.h._handle_openai_message(
-                {
-                    "type": "conversation.item.input_audio_transcription.completed",
-                    "transcript": text,
-                }
-            )
+            await self.h._handle_openai_message(event)
         else:
-            await self.h._handle_transcription({"transcript": text})
+            await self.h._handle_transcription(event)
 
     async def caller_starts_speaking(self) -> None:
         if self.name == "web":
@@ -324,13 +324,9 @@ def _wire_reconnect(leg: ParityLeg) -> ParityLeg:
     h.realtime.connection_params = lambda _m: ("ws://fake", {})
     h._cp_play_reengagement = AsyncMock()  # bridge covered by dedicated tests; here we verify config-on-wire
     if leg.name == "web":
-        h.dispatcher = SimpleNamespace(build_tools=AsyncMock(return_value=[]), generation=0)
+        h.dispatcher.build_tools = AsyncMock(return_value=[])
     else:
-        h.tools_executor = SimpleNamespace(
-            build_tools_list=AsyncMock(return_value=[]),
-            generation=0,
-            dispatcher=SimpleNamespace(vector_store_id=None, read_tool_defs=[]),
-        )
+        h.tools_executor.build_tools_list = AsyncMock(return_value=[])
     return leg
 
 
@@ -342,7 +338,6 @@ def _web_leg() -> ParityLeg:
     h.tools = ToolClassification(frozenset({"end_call"}), frozenset(), frozenset())
     h.realtime = OpenAIRealtimeProvider()
     h._control_task = None
-    h._last_control_caller_msg = None
     h._routed_this_utterance = False
     h._cp_remedy_attempted = False
     h.assistant_config = SimpleNamespace(
@@ -393,7 +388,6 @@ def _telephony_leg() -> ParityLeg:
         amplua=YandexAmpluaEnum.NEUTRAL,
     )
     h._control_task = None
-    h._last_control_caller_msg = None
     h._routed_this_utterance = False
     h._cp_remedy_attempted = False
     h.websocket = AsyncMock()
@@ -590,17 +584,6 @@ class TeamLeg:
         self.h._cp_enable_caller_vad = spy
         return spy
 
-    async def caller_barges_in(self) -> None:
-        self.h.turn.account_audio_out("resp-item", base64.b64encode(bytes(480)).decode())
-        if self.name == "telephony":
-            self.h.state.response_start_timestamp = 0
-            self.h.state.latest_media_timestamp = 1200
-            self.h.telephony.send_clear = AsyncMock(return_value=True)
-            await self.h.handle_speech_started_event()
-        else:
-            for _ in self.h.turn.on_speech_started():
-                pass
-
     def spy_on_real_drain(self, calls: list) -> None:
         drain = AsyncMock(side_effect=lambda: calls.append("drain"))
         if self.name == "telephony":
@@ -654,6 +637,7 @@ def _team_telephony_leg(**overrides) -> TeamLeg:
         outgoing_number="+74950000000",
     )
     h.update_call_messages = AsyncMock()
+    h._persist_reserved_call_message = AsyncMock()
     h.lifecycle_manager.drain_playback = AsyncMock()
     h._cp_play_reengagement = AsyncMock()
     return TeamLeg("telephony", h)
@@ -680,20 +664,29 @@ async def _assert_lifecycle_history(leg, db_session, expected):
     if leg.name == "telephony":
         rows = (
             await db_session.execute(
-                select(Message.content, Message.audio_offset_ms, Message.citations)
+                select(Message.content, Message.audio_offset_ms, Message.citations, Message.interrupted)
                 .where(Message.call_id == leg.h.call.id)
                 .order_by(Message.sequence)
             )
         ).all()
-        assert [tuple(row) for row in rows] == expected, (leg.name, rows, expected)
+        assert [tuple(row)[:3] for row in rows] == expected, (leg.name, rows, expected)
+        assert [row.interrupted for row in rows] == [m.interrupted for m in leg.h.state.messages]
         frames = [
-            {"sequence": c.args[1].message.sequence, "text": c.args[1].message.message}
+            {
+                "sequence": c.args[1].message.sequence,
+                "text": c.args[1].message.message,
+                "interrupted": c.args[1].message.interrupted,
+            }
             for c in call_module.publish_workspace_event.call_args_list
             if hasattr(c.args[1], "message")
         ]
     else:
         frames = [c.args[0] for c in leg.h.send_to_browser.call_args_list if c.args[0].get("type") == "transcript"]
     projected = {f["sequence"]: f["text"] for f in frames}
+    interruptions = {f["sequence"]: f.get("interrupted", False) for f in frames}
+    assert [interruptions[sequence] for sequence in sorted(interruptions)] == [
+        m.interrupted for m in leg.h.state.messages
+    ]
     assert [projected[sequence] for sequence in sorted(projected)] == [row[0] for row in expected], (
         projected,
         expected,

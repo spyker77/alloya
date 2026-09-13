@@ -17,6 +17,7 @@ from src.handlers.call_helpers.lines import CALLBACK_CANCELLED_LINE
 from src.handlers.call_helpers.pcm_audio import lin2ulaw
 from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
 from src.handlers.call_helpers.turn_engine import TurnEngine
+from src.infrastructure.speechkit import SynthesizedSpeech
 from src.services.knowledge_backends import KbAnswer
 
 QUESTION = "Отмените обратный звонок и скажите, сколько стоит минута разговора?"
@@ -65,11 +66,11 @@ def _settlement_leg(make_leg, monkeypatch, answer_ready, cancel_callback):
         return KbAnswer(ANSWER, 10, 5)
 
     async def synth(text, *args, **kwargs):
-        return ANSWER_PCM if text == ANSWER else CONFIRMATION_PCM
+        return SynthesizedSpeech(ANSWER_PCM if text == ANSWER else CONFIRMATION_PCM, ())
 
     backend = SimpleNamespace(search=AsyncMock(return_value=ANSWER), answer=AsyncMock(side_effect=answer))
     monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: backend)
-    monkeypatch.setattr(control_plane, "synthesize_injected_line", synth)
+    monkeypatch.setattr(control_plane, "synthesize_timed_line", synth)
     monkeypatch.setattr(control_plane.CostService, "record_chat_completion", AsyncMock())
     monkeypatch.setattr(control_plane.CostService, "record_cost", AsyncMock())
     return leg, backend, started, confirmed

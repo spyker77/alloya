@@ -143,14 +143,14 @@
 <div
 	bind:this={navEl}
 	class={cn(
-		'fixed right-4 bottom-[calc(0.5rem+env(safe-area-inset-bottom))] left-4 z-50 [view-transition-name:bottom-tab-bar] sm:right-6 sm:left-6 lg:hidden',
+		'fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[calc(0.5rem+env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] z-50 [view-transition-name:bottom-tab-bar] sm:right-[max(1.5rem,env(safe-area-inset-right))] sm:left-[max(1.5rem,env(safe-area-inset-left))] lg:hidden',
 		hidden && 'pointer-events-none opacity-0'
 	)}
 >
 	{#if openChildren}
 		<div
 			transition:fly={{ y: 6, duration: prefersReducedMotion.current ? 0 : motionMs('--motion-fast', 150) }}
-			class="glass shadow-soft-lg border-border mb-2 max-h-[60vh] overflow-y-auto rounded-xl border p-2"
+			class="glass shadow-soft-lg border-border mb-2 max-h-[60dvh] overflow-y-auto rounded-xl border p-2"
 			role="menu"
 		>
 			{#each openChildren as child, ci (child.href ?? `action-${ci}`)}
@@ -208,10 +208,7 @@
 	{/if}
 
 	<nav
-		class={cn(
-			'glass shadow-soft-lg border-border duration-fast relative overflow-hidden rounded-xl border transition-opacity',
-			className
-		)}
+		class={cn('glass shadow-soft-lg duration-fast relative overflow-hidden rounded-xl transition-opacity', className)}
 		aria-label={m.aria_navigation()}
 	>
 		{#if canScrollLeft}

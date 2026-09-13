@@ -138,7 +138,7 @@
 			class="glass-overlay data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out fixed inset-0 z-[100]"
 		/>
 		<Dialog.Content
-			class="fixed inset-0 z-[101] flex items-start justify-center pt-[env(safe-area-inset-top)] sm:inset-auto sm:top-[20%] sm:left-1/2 sm:w-full sm:max-w-lg sm:-translate-x-1/2 sm:px-4"
+			class="fixed inset-0 z-[101] flex items-start justify-center pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] sm:top-[max(20dvh,env(safe-area-inset-top))] sm:right-[env(safe-area-inset-right)] sm:bottom-auto sm:left-[env(safe-area-inset-left)] sm:mx-auto sm:max-h-[calc(100dvh-max(20dvh,env(safe-area-inset-top))-max(1rem,env(safe-area-inset-bottom)))] sm:max-w-lg sm:px-4 sm:py-0"
 			onOpenAutoFocus={(e) => {
 				e.preventDefault();
 				tick().then(() => inputEl?.focus());
@@ -146,11 +146,11 @@
 		>
 			<Dialog.Title class="sr-only">{m.commandpalette_title()}</Dialog.Title>
 			<Command.Root
-				class="glass border-border sm:shadow-soft-lg flex h-full w-full flex-col overflow-hidden sm:h-auto sm:rounded-xl sm:border"
+				class="glass border-border sm:shadow-soft-lg flex h-full max-h-full min-h-0 w-full flex-col overflow-hidden sm:h-auto sm:max-h-[inherit] sm:rounded-xl sm:border"
 				shouldFilter={true}
 				loop={true}
 			>
-				<div class="border-border flex items-center gap-3 border-b px-4">
+				<div class="border-border flex shrink-0 items-center gap-3 border-b px-4">
 					<Search class="text-muted-foreground h-5 w-5 shrink-0 sm:h-4 sm:w-4" />
 					<Command.Input
 						placeholder={m.commandpalette_placeholder()}
@@ -161,18 +161,18 @@
 					<button
 						type="button"
 						onclick={() => (open = false)}
-						class="text-muted-foreground hover:text-foreground rounded-md px-2 py-1 text-xs font-medium sm:hidden"
+						class="text-muted-foreground hover:text-foreground shrink-0 rounded-md px-2 py-1 text-xs font-medium pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-fine:sm:hidden"
 					>
 						{m.commandpalette_footer_close()}
 					</button>
 					<kbd
-						class="bg-muted text-muted-foreground pointer-events-none hidden h-5 items-center gap-1 rounded-sm border px-1.5 font-mono text-[10px] font-medium sm:inline-flex"
+						class="bg-muted text-muted-foreground pointer-events-none hidden h-5 items-center gap-1 rounded-sm border px-1.5 font-mono text-[10px] font-medium pointer-fine:sm:inline-flex"
 					>
 						ESC
 					</kbd>
 				</div>
 
-				<Command.List class="flex-1 overflow-y-auto p-2 sm:max-h-80">
+				<Command.List class="min-h-0 flex-1 overflow-y-auto p-2 sm:max-h-80">
 					<Command.Empty class="text-muted-foreground py-8 text-center text-sm">
 						{m.commandpalette_noresults()}
 					</Command.Empty>
@@ -188,7 +188,7 @@
 									keywords={item.keywords}
 									onSelect={() => handleSelect(item)}
 									aria-current={isCurrentDestination(item.href) ? 'page' : undefined}
-									class="data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-3 rounded-lg px-2 py-3 text-sm transition-colors sm:py-2.5"
+									class="data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-3 rounded-lg px-2 py-3 text-sm transition-colors sm:py-2.5 pointer-coarse:min-h-11"
 								>
 									{#if item.icon}
 										<item.icon class="text-muted-foreground h-4 w-4 shrink-0" />
@@ -211,7 +211,7 @@
 										value={resolveLabel(item)}
 										keywords={item.keywords}
 										onSelect={() => handleSelect(item)}
-										class="group data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2.5 text-sm transition-colors"
+										class="group data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2.5 text-sm transition-colors pointer-coarse:min-h-11"
 									>
 										{#if item.icon}
 											<item.icon class="text-muted-foreground h-4 w-4 shrink-0" />
@@ -243,7 +243,7 @@
 										value={resolveLabel(item)}
 										keywords={item.keywords}
 										onSelect={() => handleSelect(item)}
-										class="data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-3 rounded-lg px-2 py-3 text-sm transition-colors sm:py-2.5"
+										class="data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-3 rounded-lg px-2 py-3 text-sm transition-colors sm:py-2.5 pointer-coarse:min-h-11"
 									>
 										{#if item.icon}
 											<item.icon class="text-muted-foreground h-4 w-4 shrink-0" />
@@ -271,7 +271,7 @@
 									value={resolveLabel(item)}
 									keywords={item.keywords}
 									onSelect={() => handleSelect(item)}
-									class="data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-3 rounded-lg px-2 py-3 text-sm transition-colors sm:py-2.5"
+									class="data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-3 rounded-lg px-2 py-3 text-sm transition-colors sm:py-2.5 pointer-coarse:min-h-11"
 								>
 									{#if item.icon}
 										<item.icon class="text-muted-foreground h-4 w-4 shrink-0" />
@@ -284,7 +284,7 @@
 				</Command.List>
 
 				<div
-					class="border-border text-muted-foreground hidden items-center justify-between border-t px-4 py-2 text-xs sm:flex"
+					class="border-border text-muted-foreground hidden shrink-0 items-center justify-between border-t px-4 py-2 text-xs pointer-fine:sm:flex"
 				>
 					<div class="flex items-center gap-3">
 						<span class="flex items-center gap-1">

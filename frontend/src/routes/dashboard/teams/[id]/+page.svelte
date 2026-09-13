@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
@@ -118,14 +119,6 @@
 <div class="space-y-6">
 	<PageHeader backHref="/dashboard/teams" title={data.team.name}>
 		{#snippet actions()}
-			<Button variant="outline" onclick={() => cloneAction.run()} disabled={busy}>
-				{#if cloneAction.isLoading}
-					<Spinner />
-				{:else}
-					<Copy />
-				{/if}
-				{m.teams_clone()}
-			</Button>
 			{#if testAssistantId || memberIds.length > 0}
 				<Button
 					onclick={() => (showTestPanel = !showTestPanel)}
@@ -135,11 +128,19 @@
 					{#if showTestPanel}
 						{m.common_cancel()}
 					{:else}
-						<FlaskConical class="mr-2 h-4 w-4" />
+						<FlaskConical class="h-4 w-4" />
 						{m.teams_test()}
 					{/if}
 				</Button>
 			{/if}
+			<Button variant="outline" onclick={() => cloneAction.run()} disabled={busy}>
+				{#if cloneAction.isLoading}
+					<Spinner />
+				{:else}
+					<Copy />
+				{/if}
+				{m.teams_clone()}
+			</Button>
 		{/snippet}
 	</PageHeader>
 
@@ -167,8 +168,8 @@
 			disabled={busy}
 		/>
 
-		<div class="flex flex-wrap items-center justify-between gap-3">
-			<div class="flex gap-4">
+		<ActionGroup layout="stack" class="gap-3 sm:justify-between">
+			<ActionGroup layout="stack">
 				<Button type="submit" disabled={busy}>
 					{#if saveAction.isLoading}
 						<Spinner />
@@ -176,7 +177,7 @@
 					{m.common_save()}
 				</Button>
 				<Button variant="outline" href="/dashboard/teams" disabled={busy}>{m.common_cancel()}</Button>
-			</div>
+			</ActionGroup>
 			<Button
 				variant="outline"
 				class="text-muted-foreground hover:text-destructive focus-visible:text-destructive focus-visible:ring-destructive"
@@ -188,7 +189,7 @@
 				{/if}
 				{m.teams_delete()}
 			</Button>
-		</div>
+		</ActionGroup>
 	</form>
 </div>
 

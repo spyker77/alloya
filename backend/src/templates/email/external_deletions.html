@@ -1,0 +1,17 @@
+{% extends "_base.html" %}
+{% block title %}Не удалось удалить внешние данные{% endblock %}
+{% block preheader %}Требуют проверки: {{ rows|length }}{% endblock %}
+{% block content %}
+    <h1>Не удалось удалить внешние данные</h1>
+    <p>Требуют проверки: {{ rows|length }}. Удаление у провайдера не подтверждено.</p>
+    {% for row in rows %}
+        {{ details([
+            ("Тип", row.kind.value),
+            ("Объект", row.reference),
+            ("Рабочее пространство", row.workspace_id or "—"),
+            ("Попыток", row.attempts),
+            ("Последняя ошибка", row.last_error or "—")
+        ]) }}
+    {% endfor %}
+    {% call note() %}Проверьте доступ к провайдеру и завершите удаление. Очередь продолжит повторные попытки.{% endcall %}
+{% endblock %}

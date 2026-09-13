@@ -1334,7 +1334,9 @@ describe('partner statements', () => {
 			expect(statementCards()[index].textContent).toContain(
 				index % 2 ? m.partner_status_paid() : m.partner_status_confirmed()
 			);
-			expect(statementCards()[index].querySelector('button')?.textContent).toContain(m.partner_downloadcsv());
+			const download = statementCards()[index].querySelector('button');
+			expect(download?.getAttribute('aria-label')).toBe(m.partner_downloadcsv());
+			expect(download?.textContent?.trim()).toBe('');
 		}
 		const sortControls = [...target.querySelectorAll<HTMLElement>('button[aria-haspopup="listbox"]')];
 		expect(new Set(sortControls.map((control) => control.id)).size).toBe(2);
@@ -1614,6 +1616,7 @@ describe('phone rental lifecycle', () => {
 		expect(actions.classList.contains('flex-wrap')).toBe(true);
 		expect(actions.textContent).toContain(m.settings_phonefwd_showcode());
 		expect(actions.querySelector('button[aria-label="' + mShared.common_edit() + '"]')).not.toBeNull();
+		expect(actions.querySelector('button[aria-label="' + m.settings_phonebyoc_rotate_password() + '"]')).toBeNull();
 	});
 	it('shows rented and forwarding costs, charge dates and suspension deadlines on both layouts, but no fictional BYOC fee', () => {
 		const numbers = [
@@ -1639,5 +1642,14 @@ describe('phone rental lifecycle', () => {
 		expect(target.textContent).not.toContain(formatCostMinor(99999, 'RUB', 2));
 		expect(target.textContent?.match(/Пополните баланс до/g)).toHaveLength(2);
 		expect(target.textContent?.match(/Следующее списание/g)).toHaveLength(2);
+		const rotations = target.querySelectorAll<HTMLButtonElement>(
+			'button[aria-label="' + m.settings_phonebyoc_rotate_password() + '"]'
+		);
+		expect(rotations).toHaveLength(2);
+		for (const rotation of rotations) {
+			expect(rotation.textContent?.trim()).toBe('');
+			expect(rotation.disabled).toBe(false);
+			expect([...rotation.classList]).toEqual(expect.arrayContaining(['h-9', 'w-9', 'pointer-coarse:h-11']));
+		}
 	});
 });

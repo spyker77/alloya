@@ -68,6 +68,7 @@ class LiveTranscriptMessage(BaseModel):
     speaker: SpeakerEnum
     kind: MessageKindEnum = MessageKindEnum.SPEECH
     message: str
+    interrupted: bool = False
     sequence: int | None = Field(default=None, ge=0)
     audio_offset_ms: int | None = None
     created_at: datetime | None = None
@@ -88,6 +89,7 @@ class DemoTranscriptMessage(BaseModel):
     speaker: SpeakerEnum
     kind: MessageKindEnum
     message: str = Field(validation_alias=AliasChoices("message", "content"))
+    interrupted: bool = False
     sequence: int = Field(ge=0)
     updated_at: datetime | None = None
 

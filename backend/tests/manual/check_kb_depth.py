@@ -14,7 +14,6 @@ from pathlib import Path
 import websockets
 
 from src.handlers.call_helpers.lines import CALLBACK_FILLER_LINE, TOOL_FILLER_LINES
-from src.handlers.call_helpers.response_output import CUT_MARKER
 
 from ._conversation_spec import (
     API_BASE_URL,
@@ -24,6 +23,7 @@ from ._conversation_spec import (
     Scenario,
     _salon_config,
     _setup_assistant,
+    fold_transcript_events,
 )
 from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, get_auth_headers
 from ._rubric import judge_rubric
@@ -279,13 +279,21 @@ async def _wait_for_reply_start(state: dict, timeout: float) -> bool:
     return state["reply_start"] is not None
 
 
+def substantive_replies(transcript: list[dict], before: int) -> list[dict]:
+    return [
+        message
+        for message in transcript[before:]
+        if message["role"] == "assistant"
+        and (message["text"].strip() or message.get("interrupted"))
+        and message["text"].strip() not in BRIDGE_LINES
+    ]
+
+
 async def _wait_out_playback(state: dict, transcript: list[dict], before: int) -> None:
     cap = time.monotonic() + PLAYBACK_WAIT_CAP_S
     while not state["ended"]:
         now = time.monotonic()
-        substantive = any(
-            m["role"] == "assistant" and m["text"].strip() not in BRIDGE_LINES for m in transcript[before:]
-        )
+        substantive = bool(substantive_replies(transcript, before))
         if substantive and state["answer_start"] is not None and now - state["last_audio"] >= PLAYBACK_SETTLE_S:
             return
         if now >= cap:
@@ -328,14 +336,15 @@ async def run_scripted_call(token: str, assistant_id: str, arm: str, script: lis
                     case "transcript":
                         if msg.get("speaker") == "assistant":
                             text = msg.get("text", "")
-                            transcript.append({"role": "assistant", "text": text})
+                            previous_count = len(transcript)
+                            transcript[:] = fold_transcript_events([*transcript, {**msg, "role": "assistant"}])
+                            if len(transcript) == previous_count:
+                                continue
                             if text.strip() in BRIDGE_LINES:
                                 state["saw_bridge"] = True
                             elif state["saw_bridge"]:
-                                # Injected answer text is committed immediately before its audio starts.
                                 state["awaiting_answer_audio"] = True
                             elif state["answer_start"] is None:
-                                # Native realtime audio precedes its committed transcript.
                                 state["answer_start"] = state["reply_start"]
                             new_assistant.set()
                     case "call_ended":
@@ -356,7 +365,7 @@ async def run_scripted_call(token: str, assistant_id: str, arm: str, script: lis
             for depth, turn in enumerate(script, start=1):
                 if state["ended"]:
                     break
-                transcript.append({"role": "user", "text": turn.text})
+                transcript.append({"type": "caller_turn", "role": "user", "text": turn.text})
                 before = len(transcript)
                 clip = _to_pcm24(_synth(turn.text))
                 new_assistant.clear()
@@ -375,20 +384,16 @@ async def run_scripted_call(token: str, assistant_id: str, arm: str, script: lis
                     await asyncio.wait_for(new_assistant.wait(), timeout=RESPONSE_TIMEOUT)
                 await _wait_out_playback(state, transcript, before)
                 if turn.kind == "probe":
-                    replies = [
-                        m["text"]
-                        for m in transcript[before:]
-                        if m["role"] == "assistant" and m["text"].strip() not in BRIDGE_LINES
-                    ]
+                    replies = substantive_replies(transcript, before)
                     result.delivery.append(
                         (
                             depth,
                             turn.text,
                             len(replies),
-                            bool(replies) and replies[-1].rstrip().endswith(CUT_MARKER),
+                            bool(replies) and bool(replies[-1].get("interrupted")),
                         )
                     )
-                    said = " ".join(replies).lower()
+                    said = " ".join(message["text"] for message in replies).lower()
                     norm = normalize_spoken(said)
                     value_ok = (not turn.accept) or bool(set(turn.accept) & spoken_values(said))
                     if turn.goal:

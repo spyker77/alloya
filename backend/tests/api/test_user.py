@@ -101,7 +101,6 @@ async def test_change_password_wrong_current(test_client, auth_headers):
 
 
 async def test_delete_my_account_solo_owner(test_client, auth_headers, monkeypatch):
-    # Stub S3 delete so the test doesn't hit MinIO; we don't assert on it here.
     monkeypatch.setattr("src.services.compliance.delete_file", AsyncMock())
     response = await test_client.delete("/users/me", headers=auth_headers)
 

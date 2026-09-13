@@ -106,7 +106,20 @@ async function auditPage(page, path, viewport) {
 			.filter((card) => !card.closest('button, a[href], [role="button"]'))
 			.filter((card) => card.querySelectorAll('button, a[href], input[type="file"], [role="button"]').length === 0)
 			.map((card) => (card.textContent || '').trim().slice(0, 60));
+		const header = document.querySelector('main [data-page-header]');
+		const headerTitle = header?.firstElementChild;
+		const headerActions = header?.lastElementChild;
+		const pageHeader = headerTitle
+			? {
+					titleHeight: headerTitle.getBoundingClientRect().height,
+					emptyActionsVisible:
+						headerActions !== headerTitle &&
+						headerActions.matches(':empty') &&
+						getComputedStyle(headerActions).display !== 'none'
+				}
+			: null;
 		return {
+			pageHeader,
 			texts,
 			clipped,
 			duplicateControls,
@@ -149,6 +162,16 @@ for (const path of PAGES) {
 	const desktop = await auditPage(page, path, { width: 1440, height: 1000 });
 	const mobile = await auditPage(page, path, { width: 390, height: 844 });
 	const issues = [];
+	for (const [label, result] of [
+		['desktop', desktop],
+		['mobile', mobile]
+	]) {
+		if (!result.pageHeader) issues.push(`${label}: missing page header`);
+		else {
+			if (result.pageHeader.titleHeight < 44) issues.push(`${label}: title row below 44px`);
+			if (result.pageHeader.emptyActionsVisible) issues.push(`${label}: empty actions reserve layout space`);
+		}
+	}
 	if (desktop.identifiers.length) issues.push(`identifier on screen: ${desktop.identifiers.join(' | ')}`);
 	if (desktop.latin.length) issues.push(`latin in russian copy: ${desktop.latin.join(' | ')}`);
 	if (desktop.duplicateControls.length)

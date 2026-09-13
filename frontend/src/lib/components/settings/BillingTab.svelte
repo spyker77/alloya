@@ -297,12 +297,12 @@
 			{/if}
 		</div>
 		{#snippet footer()}
-			<Button variant="outline" onclick={() => (showCancelDialog = false)} disabled={cancel.isLoading}>
-				{m.common_cancel()}
-			</Button>
 			<Button variant="destructive" onclick={() => cancel.run()} disabled={cancel.isLoading}>
 				{#if cancel.isLoading}<Spinner size="sm" class="mr-2" />{/if}
 				{m.settings_cancel_confirm_action()}
+			</Button>
+			<Button variant="outline" onclick={() => (showCancelDialog = false)} disabled={cancel.isLoading}>
+				{m.common_cancel()}
 			</Button>
 		{/snippet}
 	</Dialog>

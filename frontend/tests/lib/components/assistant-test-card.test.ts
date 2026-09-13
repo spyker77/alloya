@@ -108,16 +108,29 @@ it('amends the exact interrupted reply without replacing the specialist answer',
 	const correction = {
 		type: 'transcript',
 		speaker: 'assistant',
-		text: 'Первый ответ…',
+		text: 'Первый ответ',
+		interrupted: true,
 		sequence: 4,
 		replaces_open_turn: true
 	};
 	emit(correction);
 	emit(correction);
 	const text = document.body.textContent ?? '';
-	expect(text.match(/Первый ответ…/g)).toHaveLength(1);
+	expect(text.match(/Первый ответ/g)).toHaveLength(1);
+	expect(text.match(/Прервано/g)).toHaveLength(1);
 	expect(text.match(/Второй ответ/g)).toHaveLength(1);
-	expect(text.indexOf('Первый ответ…')).toBeLessThan(text.indexOf('Второй ответ'));
+	expect(text.indexOf('Первый ответ')).toBeLessThan(text.indexOf('Второй ответ'));
+});
+
+it('replaces the speaking indicator with interruption state and later recovered words', () => {
+	emit({ type: 'transcript', speaker: 'assistant', text: '', sequence: 4 });
+	expect(document.querySelector('[role="status"][aria-label="Ассистент говорит"]')).not.toBeNull();
+	emit({ type: 'transcript', speaker: 'assistant', text: '', sequence: 4, interrupted: true });
+	expect(document.querySelector('[role="status"][aria-label="Ассистент говорит"]')).toBeNull();
+	expect(document.body.textContent).toContain('Прервано');
+	emit({ type: 'transcript', speaker: 'assistant', text: 'Консультация стоит', sequence: 4, interrupted: true });
+	expect(document.body.textContent).toContain('Консультация стоит');
+	expect(document.body.textContent?.match(/Прервано/g)).toHaveLength(1);
 });
 
 it.each(['stop_playback', 'user_speaking', 'natural'])(

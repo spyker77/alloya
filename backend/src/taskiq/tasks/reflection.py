@@ -40,7 +40,11 @@ MAX_KNOWLEDGE_CHARS = 30_000
 
 def _conversation_turns(messages: list[Message]) -> list[ExcerptTurn]:
     return [
-        ExcerptTurn(speaker=ExcerptSpeakerEnum(message.speaker.value), text=message.content)
+        ExcerptTurn(
+            speaker=ExcerptSpeakerEnum(message.speaker.value),
+            text=message.content,
+            interrupted=message.interrupted,
+        )
         for message in messages
         if message.kind == MessageKindEnum.SPEECH
         and message.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)

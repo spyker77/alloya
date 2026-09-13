@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
@@ -125,9 +126,9 @@
 				</p>
 			</div>
 
-			<div class="flex justify-end border-t pt-4">
+			<ActionGroup layout="stack" class="border-t pt-4 sm:justify-end">
 				<Button type="button" onclick={onClose}>{m.common_done()}</Button>
-			</div>
+			</ActionGroup>
 		</div>
 	{/if}
 </Dialog>

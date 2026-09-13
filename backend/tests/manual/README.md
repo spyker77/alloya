@@ -205,6 +205,8 @@ their different first-turn expectation before running and retain all later outco
 
 `_conversation_spec.py:fold_transcript_events` matches wire `sequence` values,
 keeping amendments with the original transcript row, caller-send window and specialist.
+Interruption-only amendments update that same row; punctuation does not establish a cut.
+The KB-depth probe uses this reducer too, so transcript revisions do not count as extra answers.
 Raw frames remain in the report; late amendments cannot become fresh specialist answers
 or additional caller turns. Frames without a sequence retain the last-speaker replacement
 fallback. Previously unseen transcript rows and audio still use caller-send windows;

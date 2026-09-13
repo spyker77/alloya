@@ -31,7 +31,7 @@
 				role="region"
 				aria-label={m.website_cookienotice_aria()}
 				transition:fly={{ y: 16, duration: prefersReducedMotion.current ? 0 : motionMs('--motion-slow', 300) }}
-				class="glass shadow-soft-lg border-border flex flex-col gap-3 rounded-xl border p-4 sm:max-w-sm sm:flex-row sm:items-center sm:gap-4"
+				class="glass shadow-soft-lg flex flex-col gap-3 rounded-xl p-4 sm:max-w-sm sm:flex-row sm:items-center sm:gap-4"
 			>
 				<p class="text-muted-foreground flex-1 text-sm">
 					{m.website_cookienotice_text()}

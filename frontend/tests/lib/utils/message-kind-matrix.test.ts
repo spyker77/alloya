@@ -53,6 +53,11 @@ const RENDERING_INTENT: Record<string, (rows: TranscriptRow[]) => void> = {
 };
 
 describe('MessageKind rendering matrix — every kind has a declared fate in the transcript', () => {
+	it('preserves separate interruption state when rebuilding rows from REST', () => {
+		const rows = buildTranscriptRows([{ ...message(MessageKind.SPEECH), content: '', interrupted: true }]);
+		expect(rows).toHaveLength(1);
+		expect(rows[0]).toMatchObject({ kind: 'message', interrupted: true, content: '' });
+	});
 	it('covers every kind the backend can emit', () => {
 		expect(new Set(Object.keys(RENDERING_INTENT))).toEqual(new Set(Object.values(MessageKind)));
 	});

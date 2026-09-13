@@ -33,10 +33,10 @@ data:
   OTEL_LOGS_EXPORTER: {{ .Values.config.otelLogsExporter | quote }}
   OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED: {{ .Values.config.otelPythonLoggingAutoInstrumentationEnabled | quote }}
   OTEL_PYTHON_FASTAPI_EXCLUDED_URLS: {{ .Values.config.otelPythonFastapiExcludedUrls | quote }}
-  STORAGE_ENDPOINT: {{ ternary (printf "http://%s-minio:%v" .Release.Name .Values.minio.apiPort) (.Values.secrets.storageEndpoint | default "") .Values.minio.enabled | quote }}
+  STORAGE_ENDPOINT: {{ ternary (printf "http://%s-storage:%v" .Release.Name .Values.storage.apiPort) (.Values.secrets.storageEndpoint | default "") .Values.storage.enabled | quote }}
   STORAGE_BUCKET: {{ required "secrets.storageBucket required" .Values.secrets.storageBucket | quote }}
-  {{- if and .Values.minio.enabled .Values.minio.publicHost }}
-  STORAGE_PUBLIC_ENDPOINT: {{ printf "http://%s" .Values.minio.publicHost | quote }}
+  {{- if and .Values.storage.enabled .Values.storage.publicHost }}
+  STORAGE_PUBLIC_ENDPOINT: {{ printf "http://%s" .Values.storage.publicHost | quote }}
   {{- end }}
   LIVEKIT_API_URL: {{ .Values.livekit.apiUrl | quote }}
   LIVEKIT_API_KEY: {{ .Values.livekit.apiKeyId | quote }}

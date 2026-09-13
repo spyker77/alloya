@@ -2,6 +2,7 @@
 	import * as m from '$lib/i18n/messages-shared';
 	import { cn } from '$lib/utils';
 	import { Button } from '$lib/components/ui/button';
+	import { ActionGroup, type ActionLayout } from '$lib/components/ui/action-group';
 	import { ChevronLeft } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
 
@@ -16,6 +17,7 @@
 		titleExtra?: Snippet;
 		descriptionExtra?: Snippet;
 		actions?: Snippet;
+		actionLayout?: ActionLayout;
 	}
 
 	let {
@@ -28,14 +30,22 @@
 		titleContent,
 		titleExtra,
 		descriptionExtra,
-		actions
+		actions,
+		actionLayout = 'adaptive'
 	}: Props = $props();
 </script>
 
-<div class={cn('mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between', className)}>
-	<div class="flex min-w-0 items-center gap-4">
+<div data-page-header class={cn('mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between', className)}>
+	<div class="flex min-h-11 min-w-0 items-center gap-4">
 		{#if backHref}
-			<Button variant="ghost" size="icon" href={backHref} onclick={onBackClick} aria-label={m.common_goback()}>
+			<Button
+				variant="ghost"
+				size="icon"
+				class="shrink-0"
+				href={backHref}
+				onclick={onBackClick}
+				aria-label={m.common_goback()}
+			>
 				<ChevronLeft class="h-5 w-5" />
 			</Button>
 		{/if}
@@ -66,8 +76,8 @@
 		</div>
 	</div>
 	{#if actions}
-		<div class="flex max-w-full flex-wrap items-center gap-2 sm:shrink-0">
+		<ActionGroup layout={actionLayout} class="sm:shrink-0">
 			{@render actions()}
-		</div>
+		</ActionGroup>
 	{/if}
 </div>

@@ -212,7 +212,8 @@ two equal transfers cannot reliably be distinguished; statement reconciliation r
 
 `Payment.reconciliation_required` and unresolved receipts are operational obligations. They reach a
 human: `taskiq/tasks/billing.py:financial_review_digest_task` (daily, after the reconcilers) mails
-`CONFIG.EMAIL_OPS` one digest built by `services/financial_review.py` whenever anything is open —
+`CONFIG.EMAIL_OPS` one digest collected by `services/financial_review.py:collect_financial_review`
+and rendered through the shared email frame by `services/email.py:send_financial_review_email` whenever anything is open —
 flagged payments, unresolved receipts, unknown charge outcomes, pending payments past their settle
 window, parked subscriptions, billing-invariant violations, wallet/ledger drift and shortfalls,
 archives with obligations, suspended and pooled numbers, partners whose previous month is not

@@ -18,8 +18,9 @@ from tests.handlers._parity import ParityLeg, _assert_lifecycle_history, _attach
 from tests.handlers._replay import _lifecycle_done, _lifecycle_event
 
 from src.ai.agents.callback_extract_agent import ExtractedCallback
+from src.ai.agents.control_agent import CallerIntentEnum
 from src.ai.models import DEFAULT_AGENT_MODEL, REALTIME_TO_CHAT_MODEL, SYNTHESIS_MODEL, Unit
-from src.ai.prompt_assembler import KNOWLEDGE_BASE_HINT
+from src.ai.prompt_assembler import KNOWLEDGE_BASE_HINT, NO_EXTERNAL_WRITES_RULE
 from src.config import CONFIG
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import CallbackDestinationEnum, SpeakerEnum, TurnPlacementEnum
@@ -41,12 +42,14 @@ from src.handlers.call_helpers.response_output import (
     TurnVerdictEnum,
     kb_grounded_recovery_command,
 )
+from src.infrastructure.speechkit import SynthesizedSpeech
 from src.services.knowledge_backends import KbAnswer
 
 CONTROL_PLANE = "src.handlers.call_helpers.control_plane"
 COMPENSATION_LOGGER = "src.handlers.call_helpers.compensation"
 STORE_ID = "vs-test"
 QUERY = "хорошо а сколько это стоит"
+SPECULATED_QUERY = "а сколько минут в тарифе"
 FACTS = "Росток — 9 900 ₽ в месяц, 1 000 минут включено."
 RECOVERY_PCM = b"\x00\x20" * 480
 
@@ -115,7 +118,7 @@ async def test_off_band_results_reach_playback_before_drained_accounting(make_le
         notes="Обсудить тариф",
     )
     backend = SimpleNamespace(answer=AsyncMock(return_value=answer))
-    synth = AsyncMock(return_value=RECOVERY_PCM)
+    synth = AsyncMock(return_value=SynthesizedSpeech(RECOVERY_PCM, ()))
     parse = AsyncMock(
         return_value=SimpleNamespace(
             output=extracted,
@@ -123,7 +126,7 @@ async def test_off_band_results_reach_playback_before_drained_accounting(make_le
         )
     )
     monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: backend)
-    monkeypatch.setattr(control_plane, "synthesize_injected_line", synth)
+    monkeypatch.setattr(control_plane, "synthesize_timed_line", synth)
     monkeypatch.setattr(control_plane.callback_extract_agent, "run", parse)
     monkeypatch.setattr(control_plane.CostService, "record_chat_completion", record)
     monkeypatch.setattr(control_plane.CostService, "record_cost", record)
@@ -137,8 +140,9 @@ async def test_off_band_results_reach_playback_before_drained_accounting(make_le
                 spoken, pcm = result[0].text, RECOVERY_PCM
                 backend.answer.assert_awaited_once()
             elif seam == "synthesis":
-                pcm = await h._cp_synthesize_line(FACTS)
-                assert pcm == RECOVERY_PCM
+                speech = await h._cp_synthesize_line(FACTS)
+                assert speech.data == RECOVERY_PCM
+                pcm = speech.data
                 expected = (CostCategoryEnum.SPEECH_SYNTHESIS, SYNTHESIS_MODEL, {Unit.SYNTHESIS_REQUEST: 1})
                 expected_kwargs = {}
                 spoken = FACTS
@@ -152,7 +156,7 @@ async def test_off_band_results_reach_playback_before_drained_accounting(make_le
                 parse.assert_awaited_once()
             await entered.wait()
             assert not recorded
-            assert await h._cp_play_prepared_reengagement(spoken, pcm, h._cp_caller_turns)
+            assert await h._cp_play_prepared_reengagement(spoken, SynthesizedSpeech(pcm, ()), h._cp_caller_turns)
             assert (await leg.assistant_lines()) == [spoken]
             assert leg.audio_bytes() == (lin2ulaw(pcm) if leg.name == "telephony" else pcm)
             assert not recorded
@@ -207,7 +211,16 @@ async def test_redrive_rechecks_identity_between_context_and_response(make_leg, 
         await asyncio.wait_for(task, 2)
         assert commands[0]["type"] == "conversation.item.create"
         assert QUERY in commands[0]["item"]["content"][0]["text"]
-        assert commands[1:] == ([command] if boundary == "unchanged" else [])
+        expected = {
+            **command,
+            "response": {
+                **command["response"],
+                "instructions": (
+                    f"{h.system_message}\n\n{NO_EXTERNAL_WRITES_RULE}\n\n{command['response']['instructions']}"
+                ).strip(),
+            },
+        }
+        assert commands[1:] == ([expected] if boundary == "unchanged" else [])
         assert (h._cp_answered_turn, h._cp_owed_since) == (answered, debt)
         if h.provider_ws is not None and h.provider_ws is not ws:
             h.provider_ws.send.assert_not_awaited()
@@ -258,11 +271,11 @@ async def test_kb_recovery_keeps_evidence_with_its_origin(
         if phase == "synthesis":
             entered.set()
             await release.wait()
-        return RECOVERY_PCM
+        return SynthesizedSpeech(RECOVERY_PCM, ())
 
     backend = SimpleNamespace(search=AsyncMock(side_effect=search), answer=AsyncMock(side_effect=answer))
     monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: backend)
-    monkeypatch.setattr(control_plane, "synthesize_injected_line", synth)
+    monkeypatch.setattr(control_plane, "synthesize_timed_line", synth)
     monkeypatch.setattr(control_plane.CostService, "record_chat_completion", AsyncMock())
     monkeypatch.setattr(control_plane.CostService, "record_cost", AsyncMock())
     ws = h.provider_ws
@@ -347,7 +360,7 @@ def _handler(store_id: str | None = STORE_ID):
     handler = make_web_handler()
     handler.provider_ws = AsyncMock()
     handler.provider_ws.state.name = "OPEN"
-    handler._cp_synthesize_line = AsyncMock(return_value=b"\x00\x00")
+    handler._cp_synthesize_line = AsyncMock(return_value=SynthesizedSpeech(b"\x00\x00", ()))
     handler._cp_play_prepared_reengagement = AsyncMock(return_value=True)
     with (
         patch.object(type(handler), "_cp_vector_store_id", property(lambda self: store_id)),
@@ -390,7 +403,7 @@ async def test_narrated_search_is_answered_from_a_server_side_retrieval():
     responses = [item for item in sent if item.get("type") == "response.create"]
     assert len(responses) == 1
     instructions = responses[0]["response"]["instructions"]
-    assert instructions.startswith(KB_GROUNDED_RECOVERY_INSTRUCTIONS)
+    assert instructions.startswith(f"{NO_EXTERNAL_WRITES_RULE}\n\n{KB_GROUNDED_RECOVERY_INSTRUCTIONS}")
     assert FACTS in instructions
     assert responses[0]["response"]["tool_choice"] == "none"
 
@@ -404,7 +417,9 @@ async def test_an_empty_store_still_lets_the_model_answer_for_itself():
 
     responses = [item for item in _sent(handler) if item.get("type") == "response.create"]
     assert len(responses) == 1
-    assert responses[0]["response"]["instructions"].startswith(KB_DEAD_TURN_RECOVERY_INSTRUCTIONS)
+    assert responses[0]["response"]["instructions"].startswith(
+        f"{NO_EXTERNAL_WRITES_RULE}\n\n{KB_DEAD_TURN_RECOVERY_INSTRUCTIONS}"
+    )
 
 
 async def test_a_failing_retrieval_never_leaves_the_turn_silent():
@@ -416,7 +431,9 @@ async def test_a_failing_retrieval_never_leaves_the_turn_silent():
 
     responses = [item for item in _sent(handler) if item.get("type") == "response.create"]
     assert len(responses) == 1
-    assert responses[0]["response"]["instructions"].startswith(KB_DEAD_TURN_RECOVERY_INSTRUCTIONS)
+    assert responses[0]["response"]["instructions"].startswith(
+        f"{NO_EXTERNAL_WRITES_RULE}\n\n{KB_DEAD_TURN_RECOVERY_INSTRUCTIONS}"
+    )
 
 
 async def test_an_assistant_without_a_store_is_not_searched():
@@ -425,7 +442,9 @@ async def test_an_assistant_without_a_store_is_not_searched():
 
     backend.assert_not_called()
     responses = [item for item in _sent(handler) if item.get("type") == "response.create"]
-    assert responses[0]["response"]["instructions"].startswith(KB_DEAD_TURN_RECOVERY_INSTRUCTIONS)
+    assert responses[0]["response"]["instructions"].startswith(
+        f"{NO_EXTERNAL_WRITES_RULE}\n\n{KB_DEAD_TURN_RECOVERY_INSTRUCTIONS}"
+    )
 
 
 async def test_a_leak_with_no_pending_question_is_not_searched_but_still_recovers():
@@ -434,7 +453,9 @@ async def test_a_leak_with_no_pending_question_is_not_searched_but_still_recover
 
     backend.assert_not_called()
     responses = [item for item in _sent(handler) if item.get("type") == "response.create"]
-    assert responses[0]["response"]["instructions"].startswith(KB_DEAD_TURN_RECOVERY_INSTRUCTIONS)
+    assert responses[0]["response"]["instructions"].startswith(
+        f"{NO_EXTERNAL_WRITES_RULE}\n\n{KB_DEAD_TURN_RECOVERY_INSTRUCTIONS}"
+    )
 
 
 def test_the_facts_ride_in_the_instructions_not_a_conversation_item():
@@ -735,10 +756,12 @@ def test_a_generic_clarification_is_suppressed_when_prefetch_already_found_an_an
     assert handler.turn.denial_suppressed is True
 
 
-def test_a_generic_clarification_is_suppressed_before_slow_prefetch_finishes():
+@pytest.mark.parametrize("question", ["Цена?", "А парковка?", "сколько стоит окрашивание в один тон"])
+def test_a_generic_clarification_is_suppressed_for_a_classified_question_before_prefetch_finishes(question):
     with _handler() as handler:
         handler._cp_kb_has_an_answer = lambda: False
-        handler._cp_pending_caller_text = lambda: "сколько стоит окрашивание в один тон"
+        handler._cp_pending_caller_text = lambda: question
+        handler._cp_caller_intent = CallerIntentEnum.QUESTION
 
         handler._cp_on_text_delta("Я не совсем поняла. Расскажите подробнее.", frozenset())
 
@@ -998,6 +1021,136 @@ async def test_recovery_awaits_an_inflight_prefetch_instead_of_starting_a_second
     backend.return_value.search.assert_awaited_once()
 
 
+async def test_a_recovery_that_outlives_a_requested_reconnect_never_writes_to_the_condemned_session():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+
+        async def condemn_the_session_mid_search(*args):
+            handler._reconnect_requested = True
+            return FACTS
+
+        backend.return_value.search = AsyncMock(side_effect=condemn_the_session_mid_search)
+        backend.return_value.answer = AsyncMock(return_value=KbAnswer("Росток — 9 900 ₽ в месяц.", 10, 5))
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        await handler._cp_recover_narrated_search(handler.provider_ws, QUERY)
+
+    assert _sent(handler) == []
+    assert _prepared_spoken(handler) == []
+    handler._cp_play_reengagement.assert_not_awaited()
+
+
+def _slow_search(searching: asyncio.Event, release: asyncio.Event):
+    async def search(store_id, query):
+        if query != QUERY:
+            return FACTS
+        searching.set()
+        await release.wait()
+        return FACTS
+
+    return search
+
+
+async def test_the_debt_watchdog_never_reconnects_while_our_own_kb_recovery_is_still_working():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+        searching, release = asyncio.Event(), asyncio.Event()
+        backend.return_value.search = AsyncMock(side_effect=_slow_search(searching, release))
+        backend.return_value.answer = AsyncMock(return_value=KbAnswer("Росток — 9 900 ₽ в месяц.", 10, 5))
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        handler._cp_remedy_attempted = True
+        recovery = asyncio.create_task(handler._cp_recover_narrated_search(handler.provider_ws, QUERY))
+        await searching.wait()
+        handler._cp_owed_since = handler.clock.now() - TIMEOUTS.PROVIDER_QUIET_DEADLINE * 4
+
+        await handler._cp_settle_response_debt()
+        assert handler._reconnect_requested is False
+        assert handler._cp_owed_since
+
+        release.set()
+        await recovery
+
+    assert handler._reconnect_requested is False
+    assert _prepared_spoken(handler) == ["Росток — 9 900 ₽ в месяц."]
+
+
+async def test_the_watchdog_gate_lifts_once_the_recovery_has_finished():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+        searching, release = asyncio.Event(), asyncio.Event()
+        backend.return_value.search = AsyncMock(side_effect=_slow_search(searching, release))
+        backend.return_value.answer = AsyncMock(return_value=KbAnswer("Росток — 9 900 ₽ в месяц.", 10, 5))
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        handler._cp_remedy_attempted = True
+        recovery = asyncio.create_task(handler._cp_recover_narrated_search(handler.provider_ws, QUERY))
+        await searching.wait()
+        release.set()
+        await recovery
+        handler._cp_answered_turn = -1
+        handler._cp_owed_since = handler.clock.now() - TIMEOUTS.PROVIDER_QUIET_DEADLINE * 4
+
+        await handler._cp_settle_response_debt()
+
+    assert handler._reconnect_requested is True
+
+
+async def test_a_recovery_for_a_superseded_turn_does_not_shield_the_current_turn():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+        searching, release = asyncio.Event(), asyncio.Event()
+        backend.return_value.search = AsyncMock(side_effect=_slow_search(searching, release))
+        backend.return_value.answer = AsyncMock(return_value=KbAnswer("Росток — 9 900 ₽ в месяц.", 10, 5))
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        handler._cp_remedy_attempted = True
+        recovery = asyncio.create_task(handler._cp_recover_narrated_search(handler.provider_ws, QUERY))
+        await searching.wait()
+        handler._cp_caller_turns += 1
+        handler._cp_owed_since = handler.clock.now() - TIMEOUTS.PROVIDER_QUIET_DEADLINE * 4
+
+        await handler._cp_settle_response_debt()
+        assert handler._reconnect_requested is True
+
+        release.set()
+        await recovery
+
+    assert _prepared_spoken(handler) == []
+
+
+async def test_the_dead_air_bridge_still_fires_while_a_recovery_is_in_flight():
+    with (
+        _handler() as handler,
+        patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
+    ):
+        searching, release = asyncio.Event(), asyncio.Event()
+        backend.return_value.search = AsyncMock(side_effect=_slow_search(searching, release))
+        backend.return_value.answer = AsyncMock(return_value=KbAnswer("Росток — 9 900 ₽ в месяц.", 10, 5))
+        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        handler._cp_remedy_attempted = True
+        recovery = asyncio.create_task(handler._cp_recover_narrated_search(handler.provider_ws, QUERY))
+        await searching.wait()
+        handler._cp_kb_prefetch_query = SPECULATED_QUERY
+        handler._cp_kb_prefetch = asyncio.create_task(_resolved(FACTS))
+        handler._cp_launch_kb_speculation(SPECULATED_QUERY)
+        await handler._cp_kb_speculation
+        handler._cp_owed_since = handler.clock.now() - TIMEOUTS.PROVIDER_QUIET_DEADLINE * 4
+
+        await handler._cp_settle_response_debt()
+        assert _prepared_spoken(handler) == ["Росток — 9 900 ₽ в месяц."]
+        assert handler._reconnect_requested is False
+
+        release.set()
+        await recovery
+
+    assert _prepared_spoken(handler) == ["Росток — 9 900 ₽ в месяц."]
+
+
 async def test_a_stale_prefetch_from_another_turn_is_never_reused():
     with (
         _handler() as handler,
@@ -1061,7 +1214,7 @@ async def test_forced_retrieval_and_answer_tts_run_while_the_lookup_bridge_is_pl
 
     async def _synthesize(*args, **kwargs):
         answer_tts_started.set()
-        return b"\x00\x00"
+        return SynthesizedSpeech(b"\x00\x00", ())
 
     with (
         _handler() as handler,

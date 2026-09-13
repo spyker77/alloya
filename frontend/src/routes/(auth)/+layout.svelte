@@ -6,7 +6,9 @@
 	let { children } = $props();
 </script>
 
-<div class="bg-background relative flex min-h-dvh flex-col items-center justify-center overflow-hidden p-4">
+<div
+	class="bg-background relative flex min-h-dvh flex-col items-center justify-center overflow-hidden pt-[max(1rem,env(safe-area-inset-top))] pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))]"
+>
 	<VoiceOrb
 		class="absolute inset-0 [mask-image:radial-gradient(ellipse_90%_85%_at_50%_50%,black_30%,transparent_92%)]"
 	/>

@@ -33,8 +33,8 @@ from tenacity import wait_exponential, wait_random_exponential
 from tests._bind_typing import install as install_bind_typing
 from tests.billing._money_debt import UNTRIAGED_MONEY_SPECIFICATION_DEBT
 from tests.e2e.fake_speechkit import FakeSynthesizer
-from tests.handlers import _replay
-from tests.handlers._factories import DrivenClock
+from tests.handlers import _parity, _replay
+from tests.handlers._factories import DrivenClock, drain_handlers
 from yandex.cloud.ai.tts.v3 import tts_service_pb2_grpc
 
 import src.infrastructure.db as db_mod
@@ -84,7 +84,7 @@ from src.infrastructure.payments.tbank_business import TBankBusinessProvider
 from src.infrastructure.payments.tochka_business import TochkaBusinessProvider
 from src.infrastructure.rate_limiter import RateLimitConfig
 from src.infrastructure.redis import get_redis, redis_context
-from src.infrastructure.speechkit import get_ai_studio
+from src.infrastructure.speechkit import close_tts_channels, get_ai_studio
 from src.infrastructure.storage import close_storage, init_storage, save_file
 from src.integrations import registry as integration_registry
 from src.integrations import token_cache
@@ -220,6 +220,12 @@ def _clear_ai_studio_cache():
     get_ai_studio.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+async def _close_tts_channels():
+    yield
+    await close_tts_channels()
+
+
 @pytest.fixture
 async def start_synthesizer(monkeypatch):
     servers = []
@@ -271,8 +277,9 @@ def _stay_wire(messages, info):
 
 
 @pytest.fixture(autouse=True)
-def _control_plane_stay_wire(monkeypatch):
+def _control_plane_provider_seams(monkeypatch):
     monkeypatch.setattr(control_agent, "model", FunctionModel(_stay_wire))
+    monkeypatch.setattr(control_plane_module, "transcribe_clip", AsyncMock(return_value=""))
 
 
 @pytest.fixture(autouse=True)
@@ -1999,6 +2006,7 @@ async def _money_specification_holds(request, db_session):
 @pytest.fixture
 async def lifecycle_leg(create_call, db_session, monkeypatch):
     handlers = []
+    monkeypatch.setattr(control_plane_module.CostService, "record_cost", AsyncMock())
     session_maker = db_mod.async_session_maker
     session_lock = asyncio.Lock()
 
@@ -2025,6 +2033,7 @@ async def lifecycle_leg(create_call, db_session, monkeypatch):
             h.call = await create_call()
             db_session.expunge(h.call)
             h.update_call_messages = CallWebSocketHandler.update_call_messages.__get__(h)
+            h._persist_reserved_call_message = CallWebSocketHandler._persist_reserved_call_message.__get__(h)
             h.recorder = SimpleNamespace(get_offset_ms=lambda: int(h.clock.now() * 1000))
             h._mirror_pcm = AsyncMock()
             monkeypatch.setattr("src.handlers.call.publish_workspace_event", AsyncMock())
@@ -2035,36 +2044,28 @@ async def lifecycle_leg(create_call, db_session, monkeypatch):
     try:
         yield make
     finally:
-        pending = set()
-        admitted = set()
-        for handler in handlers:
-            handler.state.finalized = True
-            handler._cp_stop_self_speech()
-            pending.update(value for value in vars(handler).values() if isinstance(value, asyncio.Future))
-            pending.update(handler._caller_side_tasks or ())
-            if isinstance(handler, CallWebSocketHandler):
-                pending.update(value for value in vars(handler.tasks).values() if isinstance(value, asyncio.Future))
-            admitted.update(handler.tool_runner._in_flight)
-            admitted.update(handler._cp_history_tasks or ())
-            admitted.update(handler._cp_cost_tasks or ())
-        for task in pending:
-            if not task.done():
-                task.cancel()
-        results = await asyncio.gather(*pending, return_exceptions=True)
-        for handler in handlers:
-            tools = set(handler.tool_runner._in_flight)
-            admitted.update(tools)
-            await handler.tool_runner.drain()
-            await asyncio.gather(*tools, return_exceptions=True)
-            admitted.update(handler._cp_history_tasks or ())
-            admitted.update(handler._cp_cost_tasks or ())
-            await type(handler)._cp_drain_history(handler)
-            admitted.update(handler._cp_cost_tasks or ())
-            await type(handler)._cp_drain_costs(handler)
-        results.extend(await asyncio.gather(*admitted, return_exceptions=True))
-        errors = [result for result in results if isinstance(result, Exception)]
-        if errors:
-            raise ExceptionGroup("Lifecycle background tasks failed", errors)
+        await drain_handlers(handlers)
+
+
+@pytest.fixture
+async def parity_boundaries(monkeypatch):
+    monkeypatch.setattr(control_plane_module, "can_workspace_make_calls", AsyncMock(return_value=(True, "")))
+    monkeypatch.setattr(control_plane_module.CostService, "record_cost", AsyncMock())
+    monkeypatch.setattr(control_plane_module.CostService, "record_chat_completion", AsyncMock())
+    owners = set()
+
+    def tracked(factory):
+        def make(**overrides):
+            handler = factory(**overrides)
+            owners.add(handler)
+            return handler
+
+        return make
+
+    monkeypatch.setattr(_parity, "make_call_handler", tracked(_parity.make_call_handler))
+    monkeypatch.setattr(_parity, "make_web_handler", tracked(_parity.make_web_handler))
+    yield
+    await drain_handlers(list(owners))
 
 
 @pytest.fixture
@@ -2096,19 +2097,4 @@ async def replay_boundaries(monkeypatch):
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.CostService.record_cost", AsyncMock())
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.CostService.record_chat_completion", AsyncMock())
     yield
-    pending = set()
-    for handler in handlers:
-        handler.state.finalized = True
-        pending.update(value for value in vars(handler).values() if isinstance(value, asyncio.Future))
-        pending.update(handler._caller_side_tasks or ())
-    for task in pending:
-        if not task.done():
-            task.cancel()
-    results = await asyncio.gather(*pending, return_exceptions=True)
-    errors = [result for result in results if isinstance(result, Exception)]
-    for handler in handlers:
-        await handler.tool_runner.drain()
-        await handler._cp_drain_history()
-        await handler._cp_drain_costs()
-    if errors:
-        raise ExceptionGroup("Replay background tasks failed", errors)
+    await drain_handlers(handlers)

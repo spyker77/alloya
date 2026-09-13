@@ -1,14 +1,107 @@
+import asyncio
+
+import grpc
 import pytest
+from tests.e2e.fake_speechkit import alternative_update
+from yandex.cloud.ai.stt.v3 import stt_pb2, stt_service_pb2_grpc
 from yandex_ai_studio_sdk._speechkit.speech_to_text.result.event import (
     SpeechToTextStreamingEventType,
 )
 
 from src.config import CONFIG
-from src.infrastructure.speechkit import STT_SERVICE_NAME, get_ai_studio
-from src.infrastructure.transcription import STT_LANGUAGE, YandexTranscriptionStream, get_speech_transcriber, word_text
+from src.infrastructure import transcription
+from src.infrastructure.speechkit import STT_SERVICE_NAME, SpeechWord, get_ai_studio, speech_text_through
+from src.infrastructure.transcription import (
+    STT_LANGUAGE,
+    YandexTranscriptionStream,
+    get_speech_transcriber,
+    transcribe_clip,
+    word_text,
+)
 
 SAMPLE_RATE = 8000
 FRAME = b"\x00" * 640
+
+
+class ClipRecognizer(stt_service_pb2_grpc.RecognizerServicer):
+    def __init__(self, block: bool) -> None:
+        self.block = block
+        self.requests = []
+        self.entered = asyncio.Event()
+        self.closed = asyncio.Event()
+        self.deadline = None
+
+    async def RecognizeStreaming(self, request_iterator, context):
+        self.deadline = context.time_remaining()
+        self.entered.set()
+        try:
+            async for request in request_iterator:
+                self.requests.append(request)
+            yield stt_pb2.StreamingResponse(partial=alternative_update("неполные слова"))
+            if self.block:
+                await asyncio.Event().wait()
+            for index, phrase in enumerate(("первые слова", "вторая фраза")):
+                alternative = alternative_update(phrase)
+                for word_index, word in enumerate(alternative.alternatives[0].words):
+                    word.start_time_ms = index * 400 + word_index * 200
+                    word.end_time_ms = word.start_time_ms + 150
+                yield stt_pb2.StreamingResponse(final=alternative)
+        finally:
+            self.closed.set()
+
+
+@pytest.fixture
+async def start_recognizer(monkeypatch):
+    servers = []
+
+    async def start(block):
+        server = grpc.aio.server()
+        recognizer = ClipRecognizer(block)
+        stt_service_pb2_grpc.add_RecognizerServicer_to_server(recognizer, server)
+        port = server.add_insecure_port("127.0.0.1:0")
+        await server.start()
+        servers.append(server)
+        monkeypatch.setattr(CONFIG, "SPEECHKIT_STT_ENDPOINT", f"127.0.0.1:{port}")
+        monkeypatch.setattr(CONFIG, "SPEECHKIT_TLS", False)
+        monkeypatch.setattr(CONFIG, "YANDEX_API_KEY", "test-key")
+        get_ai_studio.cache_clear()
+        return recognizer
+
+    yield start
+    for server in servers:
+        await server.stop(None)
+
+
+@pytest.mark.parametrize("rate", [8000, 24000])
+async def test_clip_recognition_keeps_only_final_words_and_finishes_the_stream(start_recognizer, rate):
+    recognizer = await start_recognizer(False)
+    pcm = b"\x01\x00" * rate
+
+    result = await transcribe_clip(pcm, rate)
+
+    assert result == tuple(
+        SpeechWord(word, index * 200, index * 200 + 150)
+        for index, word in enumerate(("первые", "слова", "вторая", "фраза"))
+    )
+    assert speech_text_through(result, 450) == "первые слова"
+    assert b"".join(request.chunk.data for request in recognizer.requests) == pcm
+    assert max(len(request.chunk.data) for request in recognizer.requests) == rate * 2 // 10
+    assert recognizer.closed.is_set()
+    assert 0 < recognizer.deadline <= transcription.CLIP_TRANSCRIPTION_TIMEOUT_SECONDS + 0.1
+
+
+async def test_clip_deadline_and_cancellation_release_the_remote_stream(start_recognizer, monkeypatch, subtests):
+    for cancelled in (False, True):
+        with subtests.test(cancelled=cancelled):
+            monkeypatch.setattr(transcription, "CLIP_TRANSCRIPTION_TIMEOUT_SECONDS", 0.1 if not cancelled else 5.0)
+            recognizer = await start_recognizer(True)
+            task = asyncio.create_task(transcribe_clip(FRAME, SAMPLE_RATE))
+            await asyncio.wait_for(recognizer.entered.wait(), 2)
+            if cancelled:
+                task.cancel()
+            with pytest.raises(asyncio.CancelledError if cancelled else (TimeoutError, ExceptionGroup)):
+                await task
+            await asyncio.wait_for(recognizer.closed.wait(), 1)
 
 
 class StubBistream:
@@ -140,7 +233,7 @@ def test_the_stream_is_opened_as_russian_mono_pcm_at_the_given_rate(monkeypatch,
     asked: dict = {}
     stub_speechkit(monkeypatch, asked)
 
-    get_speech_transcriber().open(rate)
+    get_speech_transcriber().open(rate, 10.0)
 
     assert asked["language_codes"] == [STT_LANGUAGE]
     assert asked["audio_format"].sample_rate_hertz == rate

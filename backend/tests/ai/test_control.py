@@ -294,8 +294,10 @@ def test_transcript_json_preserves_real_roles_content_and_last_twelve_turns():
 
     transcript = orjson.loads(_format_transcript([system, *turns, system]))
 
-    assert transcript == [{"speaker": m.speaker, "content": m.content} for m in turns[-TRANSCRIPT_TURNS:]]
-    assert transcript[-1] == {"speaker": "caller", "content": hostile}
+    assert transcript == [
+        {"speaker": m.speaker, "content": m.content, "interrupted": m.interrupted} for m in turns[-TRANSCRIPT_TURNS:]
+    ]
+    assert transcript[-1] == {"speaker": "caller", "content": hostile, "interrupted": False}
     assert len(transcript) == TRANSCRIPT_TURNS
 
 

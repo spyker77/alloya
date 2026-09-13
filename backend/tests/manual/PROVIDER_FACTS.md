@@ -38,3 +38,64 @@ comment and cost a full day of misdirected debugging.
 | `vad-at-pickup` | Does a pickup utterance BEFORE we drive the opening get auto-answered? | YES — 2 unprompted response(s), the opening is preempted | 2026-08-07 |
 | `vad-rearm-value` | Does CHANGING an existing turn_detection value mid-call (value→value) wedge the VAD? | ⚠ YES — permanent, at every lead tested incl. between turns on an idle line | 2026-07-18 |
 <!-- probe-verdicts:end -->
+
+## Full-handler ASR observation — 2026-09-13
+
+The synthetic `corrected_context_across_specialists` journey reissued an open
+caller transcription under another item ID while changing the final word from
+«попросила» to «попросил», without a new caller onset. This occurred in 2/3 calls
+in each of two retained banks, before the whole-open-utterance alignment repair.
+The original ingress was traced without replacing its behavior; raw IDs and
+canonical rows are retained under ignored evidence identifier `voice-closure.lM9Dka`.
+The first scorer checked answers but missed the extra caller row; rescoring retained
+results rejects it. Re-run the journey with
+`make manual M=check_team_collaboration ARGS="--only corrected_context_across_specialists --runs 3 --output <new-report>"`;
+capture ingress IDs alongside canonical sequences when investigating identity.
+Provider item IDs alone are not an utterance boundary. This is browser-handler
+evidence with synthetic SpeechKit audio, not a guarantee for every ASR revision
+or physical PSTN.
+
+After the whole-open-utterance repair, the same corrected-context journey passed
+3/3 strict transcript checks; the third call again reissued the final-word
+substitution and retained one canonical caller row. Four additional factual
+repetition calls in the matched guard experiment passed with separate questions.
+Recorded playback recognition corroborated the target answers. These are retained
+small-sample browser-provider observations, not universal transcription accuracy.
+
+The interruption-history bank subsequently exposed a larger open-utterance rewrite:
+«мой номер» became «маникюр» without new caller speech. Both-handler SQL guards
+reproduced the duplicate row. An observed speech boundary now owns those reissued
+items; text similarity is only a fallback when no onset was observed.
+
+## Interrupted speech evidence — 2026-09-13
+
+Six synthetic browser-provider calls retained an interrupted prefix: three native
+answers through bounded SpeechKit recognition and three injected nudges through
+synthesis word timings. All six received terminal acknowledgment. The original
+blank-prefix failures and subsequent runs remain under ignored evidence identifier
+`interrupted-history.l2BVKy`; this is not physical PSTN or microphone playback QA.
+
+SpeechKit recognition word intervals are estimates and can overlap: observed
+833–1333 ms followed by 1260–1800 ms. The shared boundary accepts chronological
+overlap and trims late browser cutoffs without re-recognizing audio. Controlled
+recognition probes also omitted or added a short word: recovered text is evidence,
+not an exact forced alignment or proof of every word physically heard.
+
+A 36-request paired synthesis probe compared the previous SDK path with the
+timing-preserving gRPC path at 8 and 24 kHz: no errors in either arm; median
+223→242 ms and empirical p90 272→551 ms, with 18 samples per arm. These small-sample
+values expose overhead, not a calibrated provider latency ranking.
+
+## TTS channel handshake — 2026-09-14
+
+From the dev backend container against `tts.api.cloud.yandex.net:443`, `grpc.aio.secure_channel(...).channel_ready()` on a fresh
+channel took 361 / 275 / 328 ms across three attempts; a reused channel reported ready in 0 ms. The gRPC synthesis path
+opened a fresh channel per call between 2026-09-13 and 2026-09-14, so every injected line paid that handshake; `speechkit.py:tts_channel`
+now reuses an event-loop-bound channel. A network-transit measurement from one machine, not a provider latency ranking.
+
+The initial request-error eviction was rejected in the 2026-09-14 review: a real local gRPC server reproduced
+one request's timeout or UNAVAILABLE cancelling a concurrent healthy request. Request deadlines do not own
+the channel lifetime. Reconnection belongs to [gRPC](https://grpc.github.io/grpc/core/md_doc_connectivity-semantics-and-api.html);
+`speechkit.py:synthesize` includes readiness in its existing deadline, and application shutdown closes the
+cache after call draining. `tests/infrastructure/test_speechkit.py` covers concurrent failure/cancellation,
+server restart and lifecycle cleanup. These local transport controls are not Yandex availability measurements.

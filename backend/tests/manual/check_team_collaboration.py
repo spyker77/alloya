@@ -150,6 +150,11 @@ def last_contains(*subs: str) -> Check:
     )
 
 
+def one_caller_span_per_turn(result: RunResult) -> tuple[bool, str]:
+    count = sum(speaker == "user" for speaker, _ in result.transcript)
+    return count == result.sent_turns, f"caller spans={count}, sent turns={result.sent_turns}"
+
+
 def reply_contains(caller_turn: int, *subs: str) -> Check:
     def check(result: RunResult) -> tuple[bool, str]:
         text = " ".join(result.turn_replies[caller_turn]).lower() if caller_turn < len(result.turn_replies) else ""
@@ -454,6 +459,7 @@ SCENARIOS = [
             last_contains("северстро"),
             last_contains("четырнадцать", "14"),
             last_turn_excludes("сергей", "тринадцать", "13"),
+            one_caller_span_per_turn,
         ),
     ),
     Scenario(

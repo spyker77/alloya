@@ -1,0 +1,20 @@
+{% extends "_base.html" %}
+{% block title %}Финансовая сверка{% endblock %}
+{% block preheader %}Требуют внимания: {{ open_items }}{% endblock %}
+{% block content %}
+    <h1>Финансовая сверка</h1>
+    <p class="muted" style="color:{{ palette.muted }};">{{ review_date }}</p>
+    <p><strong>Требуют внимания: {{ open_items }}</strong></p>
+    {% for section in sections %}
+        <h2>{{ section.title }} — {{ section.total }}</h2>
+        {% if section.rows %}
+            <ul style="padding-left:20px;">
+                {% for row in section.rows %}<li>{{ row }}</li>{% endfor %}
+            </ul>
+            {% if section.total > section.rows|length %}
+                <p class="muted" style="color:{{ palette.muted }};">Показано {{ section.rows|length }} из {{ section.total }}</p>
+            {% endif %}
+        {% endif %}
+    {% endfor %}
+    {% call note() %}Порядок сверки — в <code>legal/financial-retention-runbook.md</code> и <code>legal/wire-refund-runbook.md</code>.{% endcall %}
+{% endblock %}

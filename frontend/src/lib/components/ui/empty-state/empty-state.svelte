@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { cn } from '$lib/utils';
 	import { Card, CardContent } from '$lib/components/ui/card';
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import type { Snippet } from 'svelte';
 	import type { IconComponent } from '$lib/types';
 
@@ -30,9 +31,9 @@
 			{/if}
 
 			{#if actions}
-				<div class="mt-6 flex justify-center gap-3">
+				<ActionGroup layout="stack" class="mt-6 empty:mt-0 sm:justify-center">
 					{@render actions()}
-				</div>
+				</ActionGroup>
 			{/if}
 		</div>
 	</CardContent>

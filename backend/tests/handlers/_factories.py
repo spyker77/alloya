@@ -173,3 +173,36 @@ def make_web_handler(**overrides) -> WebCallHandler:
     for name, value in overrides.items():
         setattr(handler, name, value)
     return handler
+
+
+async def drain_handlers(handlers: list[CallWebSocketHandler | WebCallHandler]) -> None:
+    pending = set()
+    admitted = set()
+    for handler in handlers:
+        handler.state.finalized = True
+        handler._cp_stop_self_speech()
+        pending.update(value for value in vars(handler).values() if isinstance(value, asyncio.Future))
+        pending.update(handler._caller_side_tasks or ())
+        if isinstance(handler, CallWebSocketHandler):
+            pending.update(value for value in vars(handler.tasks).values() if isinstance(value, asyncio.Future))
+        admitted.update(handler.tool_runner._in_flight)
+        admitted.update(handler._cp_history_tasks or ())
+        admitted.update(handler._cp_cost_tasks or ())
+    for task in pending:
+        if not task.done():
+            task.cancel()
+    results = await asyncio.gather(*pending, return_exceptions=True)
+    for handler in handlers:
+        tools = set(handler.tool_runner._in_flight)
+        admitted.update(tools)
+        await handler.tool_runner.drain()
+        await asyncio.gather(*tools, return_exceptions=True)
+        admitted.update(handler._cp_history_tasks or ())
+        admitted.update(handler._cp_cost_tasks or ())
+        await type(handler)._cp_drain_history(handler)
+        admitted.update(handler._cp_cost_tasks or ())
+        await type(handler)._cp_drain_costs(handler)
+    results.extend(await asyncio.gather(*admitted, return_exceptions=True))
+    errors = [result for result in results if isinstance(result, Exception)]
+    if errors:
+        raise ExceptionGroup("Handler background tasks failed", errors)

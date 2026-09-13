@@ -26,15 +26,16 @@
 </script>
 
 {#if totalItems > 0}
-	<div class="flex items-center justify-between">
+	<div class="flex flex-wrap items-center justify-between gap-3">
 		<p class="text-muted-foreground text-sm">
 			{m.pagination_showing({ from, to, total: totalItems })}
 		</p>
 		{#if totalPages > 1}
-			<div class="flex items-center gap-2">
+			<div class="ml-auto flex max-w-full items-center gap-1.5">
 				<Button
 					variant="outline"
-					size="sm"
+					size="icon"
+					class="shrink-0"
 					onclick={() => goToPage(1)}
 					disabled={!hasPrevPage || isLoading}
 					aria-label={m.pagination_firstpage()}
@@ -44,7 +45,8 @@
 
 				<Button
 					variant="outline"
-					size="sm"
+					size="icon"
+					class="shrink-0"
 					onclick={() => goToPage(currentPage - 1)}
 					disabled={!hasPrevPage || isLoading}
 					aria-label={m.pagination_previouspage()}
@@ -52,13 +54,15 @@
 					<ChevronLeft class="h-4 w-4" />
 				</Button>
 
-				<span class="px-2 text-sm">
-					{m.pagination_page({ current: currentPage, total: totalPages })}
+				<span class="min-w-0 text-center text-sm break-words tabular-nums">
+					<span class="sr-only">{m.pagination_page({ current: currentPage, total: totalPages })}</span>
+					<span aria-hidden="true">{currentPage} / {totalPages}</span>
 				</span>
 
 				<Button
 					variant="outline"
-					size="sm"
+					size="icon"
+					class="shrink-0"
 					onclick={() => goToPage(currentPage + 1)}
 					disabled={!hasNextPage || isLoading}
 					aria-label={m.pagination_nextpage()}
@@ -68,7 +72,8 @@
 
 				<Button
 					variant="outline"
-					size="sm"
+					size="icon"
+					class="shrink-0"
 					onclick={() => goToPage(totalPages)}
 					disabled={!hasNextPage || isLoading}
 					aria-label={m.pagination_lastpage()}

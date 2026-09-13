@@ -1,8 +1,9 @@
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from tests.e2e.speaking_participant import speaking_participant, speech_like_pcm
+from tests.e2e.speaking_participant import SAMPLE_RATE, decode_to_pcm, speaking_participant
 
 from src.config import CONFIG
 
@@ -12,8 +13,14 @@ GREETING_SECONDS = 5
 BETWEEN_TURNS_SECONDS = 2
 
 
+def caller_speech_pcm(ms: int, sample_rate: int) -> bytes:
+    fixture = Path(__file__).parents[1] / "test-audio.mp3"
+    return decode_to_pcm(fixture.read_bytes(), sample_rate)[: sample_rate * ms // 1000 * 2]
+
+
 @asynccontextmanager
 async def speaking_caller(room: str, identity: str) -> AsyncIterator[Callable[[], Awaitable[None]]]:
+    pcm = caller_speech_pcm(CALLER_SPEECH_MS, SAMPLE_RATE)
     async with speaking_participant(
         CONFIG.LIVEKIT_API_URL.replace("http", "ws", 1),
         CONFIG.LIVEKIT_API_KEY,
@@ -24,7 +31,7 @@ async def speaking_caller(room: str, identity: str) -> AsyncIterator[Callable[[]
         await asyncio.sleep(GREETING_SECONDS)
 
         async def turn() -> None:
-            await say.pcm(speech_like_pcm(CALLER_SPEECH_MS), trailing_silence_s=TRAILING_SILENCE_S)
+            await say.pcm(pcm, trailing_silence_s=TRAILING_SILENCE_S)
 
         yield turn
 

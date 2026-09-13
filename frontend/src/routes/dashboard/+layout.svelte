@@ -245,7 +245,7 @@
 
 		<aside
 			class={cn(
-				'bg-sidebar shadow-soft duration-slow fixed top-(--spacing-sidebar-inset) bottom-(--spacing-sidebar-inset) left-(--spacing-sidebar-inset) z-40 hidden rounded-2xl transition-[width] lg:block',
+				'bg-sidebar shadow-soft duration-slow fixed top-[max(var(--spacing-sidebar-inset),env(safe-area-inset-top))] bottom-[max(var(--spacing-sidebar-inset),env(safe-area-inset-bottom))] left-[max(var(--spacing-sidebar-inset),env(safe-area-inset-left))] z-40 hidden rounded-2xl transition-[width] lg:block',
 				isSidebarCollapsed ? 'w-(--spacing-sidebar-collapsed)' : 'w-(--spacing-sidebar-expanded)'
 			)}
 		>
@@ -389,10 +389,10 @@
 		<main
 			id="main-content"
 			class={cn(
-				'duration-slow flex min-w-0 flex-1 flex-col overflow-x-clip pb-[calc(4.5rem+env(safe-area-inset-bottom))] transition-[margin,padding] lg:pb-0',
+				'duration-slow flex min-w-0 flex-1 flex-col overflow-x-clip pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[calc(4.5rem+env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] transition-[margin,padding] lg:pb-[env(safe-area-inset-bottom)] lg:pl-0',
 				isSidebarCollapsed
-					? 'lg:ml-[calc(var(--spacing-sidebar-collapsed)+var(--spacing-sidebar-inset)*2)]'
-					: 'lg:ml-[calc(var(--spacing-sidebar-expanded)+var(--spacing-sidebar-inset)*2)]'
+					? 'lg:ml-[calc(var(--spacing-sidebar-collapsed)+var(--spacing-sidebar-inset)+max(var(--spacing-sidebar-inset),env(safe-area-inset-left)))]'
+					: 'lg:ml-[calc(var(--spacing-sidebar-expanded)+var(--spacing-sidebar-inset)+max(var(--spacing-sidebar-inset),env(safe-area-inset-left)))]'
 			)}
 		>
 			<div class="@container min-w-0 flex-1 p-4 sm:p-6 lg:px-8 lg:pt-8 lg:pb-(--spacing-sidebar-inset)">

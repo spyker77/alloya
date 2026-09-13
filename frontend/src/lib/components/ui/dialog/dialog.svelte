@@ -1,6 +1,7 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-shared';
 	import { Dialog } from 'bits-ui';
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import { cn } from '$lib/utils';
 	import { ChevronLeft, X } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
@@ -48,7 +49,7 @@
 		/>
 		<Dialog.Content
 			class={cn(
-				'glass border-border shadow-soft-lg @container fixed top-[50%] left-[50%] z-(--z-modal) max-h-[90dvh] w-[calc(100%-2rem)] max-w-md translate-x-[-50%] translate-y-[-50%] overflow-y-auto rounded-xl border p-6',
+				'glass border-border shadow-soft-lg @container fixed top-[max(5dvh,env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] bottom-[max(5dvh,env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] z-(--z-modal) m-auto h-fit max-h-[calc(100dvh-max(5dvh,env(safe-area-inset-top))-max(5dvh,env(safe-area-inset-bottom)))] max-w-md overflow-y-auto rounded-xl border p-6',
 				className
 			)}
 		>
@@ -60,7 +61,7 @@
 								type="button"
 								onclick={onBack}
 								aria-label={backLabel ?? m.common_goback()}
-								class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-primary -ml-1.5 shrink-0 rounded-lg p-1 transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none"
+								class="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-primary -ml-1.5 inline-flex shrink-0 items-center justify-center rounded-lg p-1 transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none pointer-coarse:min-h-11 pointer-coarse:min-w-11"
 							>
 								<ChevronLeft class="h-5 w-5" />
 							</button>
@@ -92,9 +93,9 @@
 			{@render children()}
 
 			{#if footer}
-				<div class="mt-6 flex flex-col-reverse gap-2 empty:mt-0 empty:hidden sm:flex-row sm:justify-end sm:gap-3">
+				<ActionGroup layout="stack" class="mt-6 empty:mt-0 sm:justify-end">
 					{@render footer()}
-				</div>
+				</ActionGroup>
 			{/if}
 		</Dialog.Content>
 	</Dialog.Portal>

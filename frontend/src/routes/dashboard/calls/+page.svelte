@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
@@ -378,17 +379,17 @@
 <div class="space-y-6">
 	<PageHeader title={m.calls_title()}>
 		{#snippet actions()}
-			<Button variant="outline" onclick={exportToCsv} disabled={exportAction.isLoading || list.total === 0}>
-				<Download class="mr-2 h-4 w-4" />
-				{m.calls_exportcsv()}{exportAction.isLoading ? '...' : ''}
-			</Button>
 			<Button onclick={() => (showNewCallForm = !showNewCallForm)}>
 				{#if showNewCallForm}
 					{m.common_cancel()}
 				{:else}
-					<Phone class="mr-2 h-4 w-4" />
+					<Phone class="h-4 w-4" />
 					{m.calls_newcall()}
 				{/if}
+			</Button>
+			<Button variant="outline" onclick={exportToCsv} disabled={exportAction.isLoading || list.total === 0}>
+				<Download class="mr-2 h-4 w-4" />
+				{m.calls_exportcsv()}{exportAction.isLoading ? '...' : ''}
 			</Button>
 		{/snippet}
 	</PageHeader>
@@ -431,12 +432,14 @@
 						</div>
 					</div>
 
-					<Button type="submit" disabled={dialAction.isLoading || !selectedAssistantId || !toNumber.trim()}>
-						{#if dialAction.isLoading}
-							<Spinner />
-						{/if}
-						{dialAction.isLoading ? m.calls_calling() : m.calls_startcall()}
-					</Button>
+					<ActionGroup layout="stack">
+						<Button type="submit" disabled={dialAction.isLoading || !selectedAssistantId || !toNumber.trim()}>
+							{#if dialAction.isLoading}
+								<Spinner />
+							{/if}
+							{dialAction.isLoading ? m.calls_calling() : m.calls_startcall()}
+						</Button>
+					</ActionGroup>
 				</form>
 			</CardContent>
 		</Card>

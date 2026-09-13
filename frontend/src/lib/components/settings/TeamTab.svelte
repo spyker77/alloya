@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
@@ -507,23 +508,23 @@
 											{/if}
 										</TableCell>
 										<TableCell class="text-right">
-											<div class="flex justify-end gap-2">
-												<Button variant="outline" size="sm" onclick={() => copyInviteLink(invite.code)}>
-													{copyFeedback.isCopied(invite.code) ? m.common_copied() : m.common_copy()}
-												</Button>
-												<Button
-													variant="destructive"
-													size="sm"
-													disabled={inviteActionInProgress === invite.id}
-													onclick={() => handleDeleteInvite(invite.id)}
-												>
-													{#if inviteActionInProgress === invite.id}
-														<Spinner size="sm" />
-													{:else}
-														{m.common_delete()}
-													{/if}
-												</Button>
-											</div>
+											<RowActions
+												actions={[
+													{
+														label: m.common_copylink(),
+														feedback: copyFeedback.isCopied(invite.code) ? m.common_copied() : undefined,
+														icon: copyFeedback.isCopied(invite.code) ? Check : Copy,
+														onclick: () => copyInviteLink(invite.code)
+													},
+													{
+														label: m.common_delete(),
+														icon: Trash2,
+														kind: 'destructive',
+														busy: inviteActionInProgress === invite.id,
+														onclick: () => handleDeleteInvite(invite.id)
+													}
+												]}
+											/>
 										</TableCell>
 									</TableRow>
 								{/each}
@@ -635,15 +636,7 @@
 						</div>
 					</div>
 
-					<div class="flex justify-end gap-2 pt-4">
-						<Button
-							variant="outline"
-							type="button"
-							onclick={() => (showCreateInvite = false)}
-							disabled={createInviteAction.isLoading}
-						>
-							{m.common_cancel()}
-						</Button>
+					<ActionGroup layout="stack" class="pt-4 sm:justify-end">
 						<Button type="submit" disabled={createInviteAction.isLoading}>
 							{#if createInviteAction.isLoading}
 								<Spinner size="sm" class="mr-2" />
@@ -654,7 +647,15 @@
 								{m.settings_createlink()}
 							{/if}
 						</Button>
-					</div>
+						<Button
+							variant="outline"
+							type="button"
+							onclick={() => (showCreateInvite = false)}
+							disabled={createInviteAction.isLoading}
+						>
+							{m.common_cancel()}
+						</Button>
+					</ActionGroup>
 				</form>
 			{/if}
 		</Dialog>

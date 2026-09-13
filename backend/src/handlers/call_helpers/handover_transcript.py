@@ -5,7 +5,12 @@ import math
 from collections import deque
 
 from src.enums.telephony import AudioSourceEnum, SpeakerEnum
-from src.infrastructure.transcription import SpeechTranscriber, TranscriptionStream, get_speech_transcriber
+from src.infrastructure.transcription import (
+    STT_STREAM_TIMEOUT_SECONDS,
+    SpeechTranscriber,
+    TranscriptionStream,
+    get_speech_transcriber,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +101,7 @@ class TranscribedLeg:
     def _open(self) -> bool:
         self.open_attempts += 1
         try:
-            self.stream = self.transcriber.open(self.sample_rate)
+            self.stream = self.transcriber.open(self.sample_rate, STT_STREAM_TIMEOUT_SECONDS)
         except Exception:
             logger.warning(f"Call {self.call_id} - could not open {self.speaker.value} transcription", exc_info=True)
             return False

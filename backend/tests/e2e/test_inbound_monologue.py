@@ -48,6 +48,7 @@ async def test_a_hesitant_monologue_on_an_echoing_line_is_one_turn_answered_once
     ) as say:
         await asyncio.sleep(5)
         before = len(await assistant_transcripts(seeded_workspace))
+        assert before == 1
         speech_started = time.monotonic()
         await say.pcm(caller_monologue(), trailing_silence_s=TRAILING_SILENCE_S)
         speech_ended = time.monotonic() - TRAILING_SILENCE_S
@@ -72,7 +73,7 @@ async def test_a_hesitant_monologue_on_an_echoing_line_is_one_turn_answered_once
             f"answer: {seen[before:]!r}"
         )
 
-    assert len(seen) > before
+    assert len(seen) == before + 1
     assert during == []
 
     call = await finalized_call(seeded_workspace, lambda c: c.call_sid == dispatch_room)

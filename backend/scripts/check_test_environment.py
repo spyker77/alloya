@@ -11,14 +11,14 @@ TEST_ENVIRONMENT_PATTERNS = {
     "ENVIRONMENT": r"test",
     "DATABASE_URL": r"(?:postgresql\+asyncpg|postgresql|postgres)://(?:[^/@?#\s]+@)?db-test:5432/alloya_test",
     "REDIS_URL": r"redis://(?:[^/@?#\s]+@)?valkey-test:6379/(?:[0-9]|1[0-5])",
-    "STORAGE_ENDPOINT": r"http://minio-test:9000/?",
+    "STORAGE_ENDPOINT": r"http://storage-test:9000/?",
     "STORAGE_BUCKET": r"alloya-test",
 }
 OPTIONAL_TEST_ENVIRONMENT_PATTERNS = {
     "DATABASE_HOST": r"db-test",
     "DATABASE_PORT": r"5432",
     "DATABASE_SSL": r"",
-    "STORAGE_PUBLIC_ENDPOINT": r"(?:http://minio-test:9000/?)?",
+    "STORAGE_PUBLIC_ENDPOINT": r"(?:http://storage-test:9000/?)?",
 }
 
 

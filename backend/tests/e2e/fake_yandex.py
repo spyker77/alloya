@@ -231,7 +231,7 @@ class FakeYandexRealtime:
         self._buffer_ms = 0.0
         self._buffer.clear()
         own_words = self._own_words_heard()
-        if own_words and not caller_speech_present(committed):
+        if not caller_speech_present(committed):
             await _send(ws, {"type": "conversation.item.input_audio_transcription.completed", "transcript": own_words})
             return
         if self._script_idx >= len(self.scripts):

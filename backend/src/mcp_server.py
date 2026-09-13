@@ -143,9 +143,9 @@ def _transcript_turns(call) -> list[TranscriptTurn]:
     turns = []
     for m in sorted(call.messages, key=lambda m: m.sequence):
         if m.speaker == SpeakerEnum.CALLER:
-            turns.append(TranscriptTurn(speaker="caller", text=m.content))
+            turns.append(TranscriptTurn(speaker="caller", text=m.content, interrupted=m.interrupted))
         elif m.speaker == SpeakerEnum.ASSISTANT:
-            turns.append(TranscriptTurn(speaker="assistant", text=m.content))
+            turns.append(TranscriptTurn(speaker="assistant", text=m.content, interrupted=m.interrupted))
     return turns
 
 

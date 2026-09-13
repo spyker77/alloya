@@ -51,6 +51,10 @@ Every `npm run X` has a `make frontend-X` alias at the repo root for parity with
 - `npm run detect-missing-translations` — list of backend-referenced keys that have no frontend translation
 - `npm run detect-duplicates` — jscpd code-duplication report
 
+### Adaptive layout QA
+
+Responsive QA includes narrow split windows and short landscape windows, not only portrait phones and desktops. Keep an open dialog, search query and unsaved draft through resizing; check scrollable content, reachable dismissal/pagination/actions and all four safe-area edges. Check controls themselves, not only document overflow: a clipped main area can hide an off-screen button. Use 320×626 and 678×466 as stress canvases alongside 390/768/1440-width checks. Display pixels divided by an assumed scale are not a verified Safari viewport. Chrome resizing does not certify iOS keyboard, fold/unfold, browser chrome, PWA or background/return behavior; those remain device/Safari checks.
+
 ### What the guardrails enforce (so you don't have to remember)
 
 | Guardrail               | Catches                                                             | Config                                    |

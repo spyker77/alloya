@@ -1,6 +1,5 @@
 import logging
 from datetime import datetime
-from html import escape as html_escape
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -12,6 +11,8 @@ from src.config import CONFIG
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.telephony import CallDirectionEnum, MessageKindEnum, SentimentEnum, SpeakerEnum
 from src.infrastructure.email import send_email
+from src.models.pending_external_deletion import PendingExternalDeletion
+from src.services.financial_review import FinancialReview
 from src.utils.text_utils import pluralize_ru
 from src.utils.time_utils import utcnow
 
@@ -135,15 +136,21 @@ async def send_transcript_email(
             group = None
             continue
         content = message["content"].strip()
+        interrupted = message.get("interrupted", False)
 
-        if not content:
+        if not content and not interrupted:
             continue
 
         role_class, role_display = SPEAKER_PRESENTATION[speaker]
-        if group is not None and group["role"] == role_class:
+        if group is not None and group["role"] == role_class and not group["interrupted"] and not interrupted:
             group["raw_content"] += "\n\n" + content
         else:
-            group = {"role": role_class, "role_display": role_display, "raw_content": content}
+            group = {
+                "role": role_class,
+                "role_display": role_display,
+                "raw_content": content,
+                "interrupted": interrupted,
+            }
             formatted_messages.append(group)
 
     for message in formatted_messages:
@@ -287,6 +294,19 @@ async def send_verification_email(to_email: str, verify_url: str, expires_in_hou
     return await send_email(to=to_email, subject=subject, html=html)
 
 
+async def send_financial_review_email(to_email: str, review: FinancialReview, now: datetime) -> bool:
+    html = _render(
+        "financial_review.html",
+        {
+            "review_date": f"{_format_ru_datetime(now, 'UTC')} UTC",
+            "open_items": review.open_items,
+            "sections": review.sections,
+        },
+    )
+    subject = f"[аллоя ops] Финансовая сверка: {review.open_items}"
+    return await send_email(to=to_email, subject=subject, html=html)
+
+
 async def send_invoice_request_notification(
     to_email: str,
     workspace_id: str,
@@ -296,23 +316,16 @@ async def send_invoice_request_notification(
     contact_email: str,
     requester_email: str,
 ) -> bool:
-    workspace_label = html_escape(workspace_name)
-    entity_label = html_escape(entity_name)
-    tax_id_label = html_escape(tax_id)
-    contact_label = html_escape(contact_email)
-    requester_label = html_escape(requester_email)
-
-    html = (
-        "<p>Рабочее пространство запросило счёт для оплаты по безналу.</p>"
-        "<ul>"
-        f"<li><b>Рабочее пространство:</b> {workspace_label} ({workspace_id})</li>"
-        f"<li><b>Юр. лицо:</b> {entity_label}</li>"
-        f"<li><b>Налоговый ID:</b> {tax_id_label}</li>"
-        f"<li><b>Контакт для счёта:</b> {contact_label}</li>"
-        f"<li><b>Запросил:</b> {requester_label}</li>"
-        "</ul>"
-        "<p>Дальнейшие действия: выставить счёт через банк-эквайер, затем после поступления оплаты запустить "
-        "<code>docker compose exec backend python -m scripts.activate_wire_payment</code>.</p>"
+    html = _render(
+        "invoice_request.html",
+        {
+            "workspace_id": workspace_id,
+            "workspace_name": workspace_name,
+            "customer_entity_name": entity_name,
+            "tax_id": tax_id,
+            "contact_email": contact_email,
+            "requester_email": requester_email,
+        },
     )
 
     subject = f"[аллоя ops] Запрос счёта · {workspace_name}"
@@ -320,18 +333,14 @@ async def send_invoice_request_notification(
 
 
 async def send_contact_form_notification(to_email: str, sender_name: str, sender_email: str, message: str) -> bool:
-    name_label = html_escape(sender_name)
-    email_label = html_escape(sender_email)
-    message_label = html_escape(message).replace("\n", "<br>")
-
-    html = (
-        f"<p>Новое сообщение с контактной формы на {CONFIG.EMAIL_DOMAIN}:</p>"
-        "<ul>"
-        f"<li><b>От:</b> {name_label} &lt;{email_label}&gt;</li>"
-        "</ul>"
-        "<p><b>Сообщение:</b></p>"
-        f'<blockquote style="border-left:3px solid #ccc;padding-left:12px;color:#333">{message_label}</blockquote>'
-        f'<p>Ответить напрямую: <a href="mailto:{email_label}">{email_label}</a>.</p>'
+    html = _render(
+        "contact_form.html",
+        {
+            "sender_name": sender_name,
+            "sender_email": sender_email,
+            "message_lines": message.split("\n"),
+            "site_domain": CONFIG.EMAIL_DOMAIN,
+        },
     )
 
     subject = f"[аллоя ops] Контактная форма: {sender_name}"
@@ -347,37 +356,27 @@ async def send_fraud_alert_email(
     evidence: str,
     dashboard_url: str,
 ) -> bool:
-    cats = html_escape(", ".join(categories)) or "—"
-    ev = html_escape(evidence) or "—"
-    html = (
-        f"<p>⚠️ Звонок помечен как потенциально мошеннический (уровень: {html_escape(severity)}).</p>"
-        "<ul>"
-        f"<li><b>Call ID:</b> {html_escape(call_id)}</li>"
-        f"<li><b>Workspace:</b> {html_escape(workspace_id)}</li>"
-        f"<li><b>Сигналы:</b> {cats}</li>"
-        "</ul>"
-        "<p><b>Цитата из разговора:</b></p>"
-        f'<blockquote style="border-left:3px solid #c00;padding-left:12px;color:#333">{ev}</blockquote>'
-        f'<p><a href="{html_escape(dashboard_url)}">Открыть звонок</a> — проверьте и при подтверждении '
-        "заблокируйте аккаунт согласно условиям использования.</p>"
+    html = _render(
+        "fraud_alert.html",
+        {
+            "call_id": call_id,
+            "workspace_id": workspace_id,
+            "severity": severity,
+            "categories": ", ".join(categories) or "—",
+            "evidence_lines": (evidence or "—").split("\n"),
+            "call_url": dashboard_url,
+        },
     )
-    subject = f"[аллоя ops] ⚠️ Подозрение на мошенничество ({severity})"
+    subject = f"[аллоя ops] Подозрение на мошенничество ({severity})"
     return await send_email(to=to_email, subject=subject, html=html)
 
 
-async def send_stuck_external_deletions_email(to_email: str, rows: list) -> bool:
-    items = "".join(
-        f"<li><b>{html_escape(row.kind.value)}</b> {html_escape(row.reference)} — workspace {html_escape(str(row.workspace_id))}, "
-        f"попыток: {row.attempts}, последняя ошибка: {html_escape(row.last_error or '—')}</li>"
-        for row in rows
+async def send_stuck_external_deletions_email(to_email: str, rows: list[PendingExternalDeletion]) -> bool:
+    html = _render(
+        "external_deletions.html",
+        {"rows": rows},
     )
-    html = (
-        f"<p>⚠️ {len(rows)} внешних объектов не удаляются после нескольких попыток. Данные владельца уже удалены из базы; "
-        "эти объекты остаются у провайдера и требуют ручного вмешательства (152-ФЗ ст. 21).</p>"
-        f"<ul>{items}</ul>"
-        "<p>Очередь продолжит попытки раз в сутки; удалите объект вручную или почините доступ.</p>"
-    )
-    subject = f"[аллоя ops] ⚠️ Зависшее удаление внешних данных ({len(rows)})"
+    subject = f"[аллоя ops] Не удалось удалить внешние данные: {len(rows)}"
     return await send_email(to=to_email, subject=subject, html=html)
 
 

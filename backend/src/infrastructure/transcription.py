@@ -1,9 +1,10 @@
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Protocol
 
-from src.infrastructure.speechkit import get_ai_studio
+from src.infrastructure.speechkit import SpeechWord, get_ai_studio
 
 logger = logging.getLogger(__name__)
 
@@ -12,12 +13,14 @@ STT_LANGUAGE = "ru-RU"
 
 PARTIAL_EVENT = "partial"
 FINAL_EVENT = "final"
+CLIP_TRANSCRIPTION_TIMEOUT_SECONDS = 5.0
 
 
 @dataclass(frozen=True)
 class TranscriptUpdate:
     text: str
     is_final: bool
+    words: tuple[SpeechWord, ...] = ()
 
 
 class TranscriptionStream(Protocol):
@@ -29,7 +32,7 @@ class TranscriptionStream(Protocol):
 
 
 class SpeechTranscriber(Protocol):
-    def open(self, sample_rate: int) -> TranscriptionStream: ...
+    def open(self, sample_rate: int, timeout: float) -> TranscriptionStream: ...
 
 
 class YandexTranscriptionStream:
@@ -47,20 +50,21 @@ class YandexTranscriptionStream:
             kind = str(getattr(event, "event_type", "")).split(".")[-1]
             if kind not in (PARTIAL_EVENT, FINAL_EVENT):
                 continue
-            text = word_text(getattr(event, kind, None))
+            alternatives = getattr(event, kind, None)
+            text = word_text(alternatives)
             if text:
-                yield TranscriptUpdate(text=text, is_final=kind == FINAL_EVENT)
+                yield TranscriptUpdate(text=text, is_final=kind == FINAL_EVENT, words=word_timings(alternatives))
 
 
 class YandexTranscriber:
-    def open(self, sample_rate: int) -> TranscriptionStream:
+    def open(self, sample_rate: int, timeout: float) -> TranscriptionStream:
         speechkit = get_ai_studio().speechkit
         handle = speechkit.speech_to_text(
             audio_format=speechkit.AudioFormat.PCM16(sample_rate),
             language_codes=[STT_LANGUAGE],
             text_normalization=True,
         )
-        return YandexTranscriptionStream(handle.create_bistream(timeout=STT_STREAM_TIMEOUT_SECONDS))
+        return YandexTranscriptionStream(handle.create_bistream(timeout=timeout))
 
 
 def word_text(alternatives) -> str:
@@ -70,5 +74,36 @@ def word_text(alternatives) -> str:
     return " ".join(word.text for word in getattr(options[0], "words", []))
 
 
+def word_timings(alternatives) -> tuple[SpeechWord, ...]:
+    options = getattr(alternatives, "alternatives", None) or []
+    if not options:
+        return ()
+    words = getattr(options[0], "words", [])
+    if any(getattr(word, "timespan", None) is None for word in words):
+        return ()
+    return tuple(SpeechWord(word.text, word.timespan.start_time_ms, word.timespan.end_time_ms) for word in words)
+
+
 def get_speech_transcriber() -> SpeechTranscriber:
     return YandexTranscriber()
+
+
+async def transcribe_clip(pcm16: bytes, sample_rate: int) -> tuple[SpeechWord, ...]:
+    stream = get_speech_transcriber().open(sample_rate, CLIP_TRANSCRIPTION_TIMEOUT_SECONDS)
+    final = []
+
+    async def write() -> None:
+        chunk_bytes = sample_rate * 2 // 10
+        for start in range(0, len(pcm16), chunk_bytes):
+            await stream.send(pcm16[start : start + chunk_bytes])
+        await stream.finish()
+
+    async def read() -> None:
+        async for update in stream:
+            if update.is_final:
+                final.extend(update.words)
+
+    async with asyncio.timeout(CLIP_TRANSCRIPTION_TIMEOUT_SECONDS), asyncio.TaskGroup() as tasks:
+        tasks.create_task(read())
+        tasks.create_task(write())
+    return tuple(final)

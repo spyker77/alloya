@@ -41,7 +41,8 @@ async def detect_fraud_task(call_id: str) -> dict[str, Any]:
         workspace_id = call.workspace_id
         duration = call.duration
         messages = [
-            MessageInput(speaker=m.speaker, content=m.content) for m in sorted(call.messages, key=lambda m: m.sequence)
+            MessageInput(speaker=m.speaker, content=m.content, interrupted=m.interrupted)
+            for m in sorted(call.messages, key=lambda m: m.sequence)
         ]
         since = utcnow() - timedelta(hours=1)
         calls_last_hour = (

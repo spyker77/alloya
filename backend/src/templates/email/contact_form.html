@@ -1,0 +1,9 @@
+{% extends "_base.html" %}
+{% block title %}Сообщение с сайта{% endblock %}
+{% block preheader %}{{ sender_name }} · {{ site_domain }}{% endblock %}
+{% block content %}
+    <h1>Сообщение с сайта</h1>
+    {{ details([("Отправитель", sender_name), ("Почта", sender_email)]) }}
+    <p>{% for line in message_lines %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>
+    {{ cta("mailto:" ~ sender_email, "Ответить") }}
+{% endblock %}

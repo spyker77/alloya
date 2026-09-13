@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	import { callCostLabel } from '$lib/i18n/lookups-dashboard';
@@ -497,8 +498,8 @@
 					disabled={!canEdit || saveAction.isLoading}
 				/>
 
-				<div class="flex flex-wrap items-center justify-between gap-3">
-					<div class="flex flex-wrap gap-4">
+				<ActionGroup layout="stack" class="gap-3 sm:justify-between">
+					<ActionGroup layout="stack">
 						{#if canEdit}
 							<Button type="submit" disabled={saveAction.isLoading || deleteAction.isLoading || isActioning}>
 								{#if saveAction.isLoading}
@@ -514,10 +515,11 @@
 						>
 							{m.common_cancel()}
 						</Button>
-					</div>
+					</ActionGroup>
 					{#if campaign.status === CampaignStatus.DRAFT || campaign.status === CampaignStatus.COMPLETED || campaign.status === CampaignStatus.STOPPED}
 						<Button
-							variant="destructive"
+							variant="outline"
+							class="text-muted-foreground hover:text-destructive focus-visible:text-destructive focus-visible:ring-destructive"
 							onclick={deleteCampaign}
 							disabled={saveAction.isLoading || deleteAction.isLoading || isActioning}
 						>
@@ -527,7 +529,7 @@
 							{m.common_delete()}
 						</Button>
 					{/if}
-				</div>
+				</ActionGroup>
 			</form>
 		{/if}
 	{/if}

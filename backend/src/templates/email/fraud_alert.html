@@ -1,0 +1,16 @@
+{% extends "_base.html" %}
+{% block title %}Подозрение на мошенничество{% endblock %}
+{% block preheader %}Проверьте звонок перед решением об ограничениях{% endblock %}
+{% block content %}
+    <h1>Подозрение на мошенничество</h1>
+    {{ details([
+        ("Уровень риска", severity),
+        ("Звонок", call_id),
+        ("Рабочее пространство", workspace_id),
+        ("Сигналы", categories)
+    ]) }}
+    <h2>Цитата из разговора</h2>
+    <p>{% for line in evidence_lines %}{{ line }}{% if not loop.last %}<br>{% endif %}{% endfor %}</p>
+    {{ cta(call_url, "Открыть звонок") }}
+    {% call note() %}Это сигнал для проверки, не подтверждённое нарушение. Решение об ограничениях принимайте по результатам проверки и условиям использования.{% endcall %}
+{% endblock %}

@@ -23,7 +23,7 @@ SAFE_ENVIRONMENT = {
     "DATABASE_PORT": "5432",
     "DATABASE_SSL": "",
     "REDIS_URL": "redis://valkey-test:6379/0",
-    "STORAGE_ENDPOINT": "http://minio-test:9000",
+    "STORAGE_ENDPOINT": "http://storage-test:9000",
     "STORAGE_BUCKET": "alloya-test",
     "STORAGE_PUBLIC_ENDPOINT": "",
 }
@@ -49,13 +49,13 @@ UNSAFE_OVERRIDES = [
     ("REDIS_URL", "redis://valkey-test:6379/0?db=1"),
     ("REDIS_URL", "redis://valkey-test:6379/16"),
     ("REDIS_URL", "redis://valkey-test:6379/0/extra"),
-    ("STORAGE_ENDPOINT", "http://minio:9000"),
+    ("STORAGE_ENDPOINT", "http://storage:9000"),
     ("STORAGE_ENDPOINT", "http://localhost:9000"),
     ("STORAGE_ENDPOINT", "https://storage.yandexcloud.net"),
-    ("STORAGE_ENDPOINT", "http://minio-test:9001"),
-    ("STORAGE_ENDPOINT", "http://minio-test:9000@production:9000"),
-    ("STORAGE_ENDPOINT", "http://minio-test:9000/production"),
-    ("STORAGE_ENDPOINT", "http://minio-test:9000?endpoint=production"),
+    ("STORAGE_ENDPOINT", "http://storage-test:9001"),
+    ("STORAGE_ENDPOINT", "http://storage-test:9000@production:9000"),
+    ("STORAGE_ENDPOINT", "http://storage-test:9000/production"),
+    ("STORAGE_ENDPOINT", "http://storage-test:9000?endpoint=production"),
     ("STORAGE_BUCKET", "alloya"),
     ("STORAGE_BUCKET", "some-other-test-bucket"),
     ("STORAGE_PUBLIC_ENDPOINT", "https://storage.yandexcloud.net"),
@@ -113,8 +113,8 @@ class TestEnvironmentGuard(TestCase):
                         | {
                             "DATABASE_URL": f"{scheme}://postgres:test-password@db-test:5432/alloya_test",
                             "REDIS_URL": f"redis://:test-password@valkey-test:6379/{redis_db}",
-                            "STORAGE_ENDPOINT": "http://minio-test:9000/",
-                            "STORAGE_PUBLIC_ENDPOINT": "http://minio-test:9000",
+                            "STORAGE_ENDPOINT": "http://storage-test:9000/",
+                            "STORAGE_PUBLIC_ENDPOINT": "http://storage-test:9000",
                         }
                     )
             connect.assert_not_called()

@@ -1,8 +1,8 @@
-{{- if .Values.minio.enabled }}
+{{- if .Values.storage.enabled }}
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ .Release.Name }}-minio
+  name: {{ .Release.Name }}-storage
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "alloya.labels" . | nindent 4 }}
@@ -15,11 +15,11 @@ spec:
     app.kubernetes.io/component: storage
   ports:
     - name: api
-      port: {{ .Values.minio.apiPort }}
+      port: {{ .Values.storage.apiPort }}
       targetPort: api
       protocol: TCP
     - name: console
-      port: {{ .Values.minio.consolePort }}
+      port: {{ .Values.storage.consolePort }}
       targetPort: console
       protocol: TCP
 {{- end }}

@@ -4,6 +4,7 @@ from typing import Any, Protocol
 from src.ai.models import MODEL_REGISTRY, ModelProviderEnum
 from src.config import CONFIG
 from src.enums.assistant import OpenAIVoiceEnum, VadEngineEnum, YandexVoiceEnum
+from src.enums.telephony import TranscriptScopeEnum
 from src.handlers.call_helpers.constants import build_vad_config
 from src.handlers.call_helpers.session import build_openai_session_update, build_yandex_session_update
 
@@ -35,6 +36,7 @@ class RealtimeProvider(Protocol):
     cached_tokens_inclusive: bool
     meters_audio_seconds: bool
     speaks_pcm: bool
+    transcript_scope: TranscriptScopeEnum
 
     def connection_params(self, llm_model: str) -> tuple[str, dict]: ...
     def turn_detection(self, engine: VadEngineEnum) -> dict | None: ...
@@ -55,6 +57,7 @@ class YandexRealtimeProvider:
     cached_tokens_inclusive = False
     meters_audio_seconds = True
     speaks_pcm = True
+    transcript_scope = TranscriptScopeEnum.CUMULATIVE
 
     def connection_params(self, llm_model: str) -> tuple[str, dict]:
         model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{llm_model}/latest"
@@ -91,6 +94,7 @@ class OpenAIRealtimeProvider:
     cached_tokens_inclusive = True
     meters_audio_seconds = False
     speaks_pcm = False
+    transcript_scope = TranscriptScopeEnum.ITEM
 
     def connection_params(self, llm_model: str) -> tuple[str, dict]:
         url = f"wss://api.openai.com/v1/realtime?model={llm_model}"

@@ -32,6 +32,7 @@ from tests.handlers._tool_catalog import offer_integrations
 from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.agents.control_agent import ControlAction, SideActionEnum
 from src.ai.control import ControlOutcome
+from src.ai.prompt_assembler import NO_EXTERNAL_WRITES_RULE
 from src.enums.integration import IntegrationProviderEnum
 from src.enums.telephony import CallbackDestinationEnum, SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers import control_plane
@@ -71,10 +72,11 @@ from src.handlers.call_helpers.pcm_audio import lin2ulaw
 from src.handlers.call_helpers.provider import READBACK_ACTION_INSTRUCTIONS
 from src.handlers.call_helpers.readback import READBACK_REQUIRED_MESSAGE
 from src.handlers.call_helpers.response_output import ResponseOutput, TurnVerdictEnum
+from src.handlers.call_helpers.tool_classification import classify_tools
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tools import CallToolsExecutor
 from src.handlers.web_call import WebCallHandler
-from src.infrastructure.speechkit import synthesize_injected_line
+from src.infrastructure.speechkit import SynthesizedSpeech, synthesize_timed_line
 from src.integrations import registry
 from src.integrations.base import IntegrationOutcome
 from src.models import Message
@@ -82,13 +84,17 @@ from src.schemas.call import TeammateRef
 from src.services.knowledge_backends import VectorStoreBackend
 from src.utils.time_utils import utcnow
 
+pytestmark = pytest.mark.usefixtures("parity_boundaries")
+
 
 @pytest.fixture(autouse=True)
 def _fake_synth(monkeypatch):
     async def _synth(text, voice, role, sample_rate=None, timeout=None):
-        return b"\x00\x00" * 240  # deterministic PCM — the play path runs for real, only the network TTS is faked
+        return SynthesizedSpeech(
+            b"\x00\x00" * 240, ()
+        )  # deterministic PCM — the play path runs for real, only the network TTS is faked
 
-    monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_injected_line", _synth)
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_timed_line", _synth)
 
 
 @pytest.fixture(autouse=True)
@@ -97,23 +103,6 @@ def _fast_echo_tail(monkeypatch):
     monkeypatch.setattr("src.handlers.call.TIMEOUTS", fast)
     monkeypatch.setattr("src.handlers.web_call.TIMEOUTS", fast)
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.TIMEOUTS", fast)
-
-
-@pytest.fixture(autouse=True)
-async def _parity_boundaries(monkeypatch):
-    monkeypatch.setattr(control_plane, "can_workspace_make_calls", AsyncMock(return_value=(True, "")))
-    monkeypatch.setattr(control_plane.CostService, "record_cost", AsyncMock())
-    monkeypatch.setattr(control_plane.CostService, "record_chat_completion", AsyncMock())
-    owners = set()
-    track_cost = control_plane.ControlPlaneMixin._cp_track_cost
-
-    def _track_cost(handler, task):
-        track_cost(handler, task)
-        owners.add(handler)
-
-    monkeypatch.setattr(control_plane.ControlPlaneMixin, "_cp_track_cost", _track_cost)
-    yield
-    await asyncio.gather(*(handler._cp_drain_costs() for handler in owners))
 
 
 @pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
@@ -263,15 +252,18 @@ async def test_parity_the_length_heads_up_waits_for_a_free_floor_then_speaks_onc
     leg = make_leg()
     leg.set_caller_speaking(True)
     ticks = []
+    clock = DrivenClock()
+    leg.h.clock = clock
+    leg.h.turn._clock = clock.now
 
     async def _wait(seconds):
         ticks.append(seconds)
+        clock.advance(seconds)
         if len(ticks) == 2:
             leg.set_caller_speaking(False)
         await asyncio.sleep(0)
 
     leg.h.clock.wait = _wait
-    leg.h.clock.now = lambda: 0.0
 
     await leg.h._cp_wait_out_the_call_length_cap(MAX_LENGTH_WARNING_LEAD + 10)
 
@@ -548,7 +540,7 @@ async def test_parity_no_phantom_line_when_synth_fails(make_leg, monkeypatch):
     async def _boom(text, voice, role, sample_rate=None, timeout=None):
         raise RuntimeError("speechkit unavailable")
 
-    monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_injected_line", _boom)
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_timed_line", _boom)
     leg = make_leg()
 
     await leg.nudge(20, 30)  # the check-in wants to fire, but synth raises
@@ -566,7 +558,7 @@ async def test_parity_partial_synthesis_never_repeats_or_leaks_audio(
     monkeypatch,
 ):
     synthesizer = await start_synthesizer(FaultingSynthesizer(1, failures, grpc.StatusCode.UNAVAILABLE))
-    monkeypatch.setattr(control_plane, "synthesize_injected_line", synthesize_injected_line)
+    monkeypatch.setattr(control_plane, "synthesize_timed_line", synthesize_timed_line)
     leg = make_leg()
 
     await leg.nudge(20, 30)
@@ -590,7 +582,7 @@ async def test_parity_an_invisible_kb_answer_uses_audible_fallback(
     requests = kb_answer_server([answer])
     backend = VectorStoreBackend()
     monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: backend)
-    monkeypatch.setattr(control_plane, "synthesize_injected_line", synthesize_injected_line)
+    monkeypatch.setattr(control_plane, "synthesize_timed_line", synthesize_timed_line)
     leg = make_leg()
     leg.h.assistant_config.specialty = "Запись на приём"
     dispatcher = leg.h.dispatcher if leg.name == "web" else leg.h.tools_executor.dispatcher
@@ -659,7 +651,7 @@ async def test_parity_reconnect_resumes_with_real_config_on_wire(make_leg, monke
     types = [m["type"] for m in sent]
     assert "session.update" in types  # config REALLY reached the fresh socket (real build path, not a mocked delegate)
     cfg = next(m for m in sent if m["type"] == "session.update")["session"]
-    assert cfg["instructions"] == "BASE PROMPT"
+    assert cfg["instructions"] == f"BASE PROMPT\n\n{NO_EXTERNAL_WRITES_RULE}"
     assert cfg["audio"]["input"]["turn_detection"] == leg.h._cp_turn_detection()  # the engine's real strategy
     assert "conversation.item.create" in types and "response.create" in types  # pending caller turn re-driven
     items = [m["item"]["content"][0]["text"] for m in sent if m["type"] == "conversation.item.create"]
@@ -860,8 +852,10 @@ async def test_parity_callback_context_reports_booking_and_delivery_separately(m
     leg = _attach_callback(make_leg(), create_ok=booked)
     chunk_size = int(leg.h._cp_audio_rate * 2 * leg.h._cp_chunk_seconds)
     pcm = b"\x01\x01" * chunk_size
-    synth = AsyncMock(return_value=pcm, side_effect=TimeoutError if playback == "failed" else None)
-    monkeypatch.setattr(control_plane, "synthesize_injected_line", synth)
+    synth = AsyncMock(
+        return_value=SynthesizedSpeech(pcm, ()), side_effect=TimeoutError if playback == "failed" else None
+    )
+    monkeypatch.setattr(control_plane, "synthesize_timed_line", synth)
     send_chunk = leg.h._cp_send_audio_chunk
 
     async def deliver(chunk, rate):
@@ -1808,8 +1802,8 @@ async def test_parity_a_duplicate_transcript_does_not_re_run_the_control_decisio
     leg = make_leg()
     leg.h._launch_control_decision = MagicMock()
 
-    await leg.caller_says("переведите меня на техподдержку")
-    await leg.caller_says("переведите меня на техподдержку")
+    await leg.caller_says("переведите меня на техподдержку", "item_request")
+    await leg.caller_says("переведите меня на техподдержку", "item_request")
 
     assert leg.h._launch_control_decision.call_count == 1
 
@@ -1968,8 +1962,8 @@ async def test_parity_provider_audio_is_refused_once_the_call_is_ending(make_leg
 async def test_parity_an_stt_revision_reopens_the_same_turn(make_leg):
     leg = make_leg()
 
-    await leg.caller_says("а давай короче")
-    await leg.caller_says("а а давай короче")
+    await leg.caller_says("а давай короче", "item_request")
+    await leg.caller_says("а а давай короче", "item_request")
 
     assert leg.caller_placements()[-1] is TurnPlacementEnum.OPEN_TURN
 
@@ -1979,6 +1973,7 @@ async def test_parity_a_revision_after_the_assistant_answered_opens_a_new_turn(m
     leg = make_leg()
 
     await leg.caller_says("запишите меня")
+    leg.h._cp_response_turn = leg.h._cp_caller_turns
     await leg.response_done(_TEXT_TURN, heard=True)
     await leg.caller_says("запишите меня на пятницу")  # a subsequence — only the answered gate keeps it separate
 
@@ -1998,8 +1993,8 @@ async def test_parity_an_unrelated_utterance_is_never_folded_in(make_leg):
 async def test_the_web_leg_collapses_the_revision_into_one_row():
     leg = _web_leg()
 
-    await leg.caller_says("а давай короче")
-    await leg.caller_says("а а давай короче")
+    await leg.caller_says("а давай короче", "item_request")
+    await leg.caller_says("а а давай короче", "item_request")
 
     assert leg.caller_lines() == ["а а давай короче"]
 
@@ -2121,7 +2116,7 @@ async def test_parity_an_unread_back_write_whispers_the_values_to_speak(
         transcript=leg.h.state.messages,
     )
     spec = registry.get(IntegrationProviderEnum.YCLIENTS)
-    await offer_integrations(dispatcher, spec.tools)
+    offered = await offer_integrations(dispatcher, spec.tools)
     vendor = AsyncMock(return_value=IntegrationOutcome.written("Запись создана", "7"))
     monkeypatch.setattr("src.handlers.call_helpers.tool_dispatch.dispatch_integration_tool", vendor)
     injected: list[str] = []
@@ -2146,10 +2141,12 @@ async def test_parity_an_unread_back_write_whispers_the_values_to_speak(
     }
     if leg.name == "web":
         leg.h.dispatcher = dispatcher
+        leg.h.tools = classify_tools(offered)
         await WebCallHandler._handle_tool_call(leg.h, item, lambda: True)
     else:
         executor = CallToolsExecutor(leg.h)
         executor.dispatcher = dispatcher
+        executor.tools = classify_tools(offered)
         leg.h.tools_executor = executor
         leg.h.update_call_messages = AsyncMock()
         leg.h.call_id = "parity-tel"

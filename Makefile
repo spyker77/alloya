@@ -147,7 +147,7 @@ e2e-telephony:  ## Full telephony e2e: real backend+dispatcher+livekit, fake Yan
 e2e-handoff:  ## Team-handoff e2e: caller routing intent → fake classifier ROUTE → real mid-call swap. Needs Docker.
 	FAKE_YANDEX_SCRIPT=1 E2E_SELECT="e2e and handoff" $(e2e-run)
 
-e2e-recording:  ## Recording e2e on its OWN stack: full ~31s call → mp3 → MinIO → billed duration. Needs Docker.
+e2e-recording:  ## Recording e2e on its OWN stack: full ~31s call → mp3 → S3 → billed duration. Needs Docker.
 	E2E_SELECT="e2e and recording" $(e2e-run)
 
 e2e-kb-grounding: E2E_LIVE_FILE = -f compose.e2e-live.yml
@@ -379,8 +379,8 @@ helm_args_local = \
 	--set traefik.ingressRoute.tls.enabled=false \
 	--set postgres.enabled=true \
 	--set valkey.enabled=true \
-	--set minio.enabled=true \
-	--set minio.publicHost=storage.alloya.local \
+	--set storage.enabled=true \
+	--set storage.publicHost=storage.alloya.local \
 	--set secrets.postgresUser=alloya \
 	--set secrets.postgresPassword=alloya-local-password \
 	--set secrets.postgresDb=alloya \

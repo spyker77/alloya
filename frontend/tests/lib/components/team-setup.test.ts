@@ -176,6 +176,9 @@ describe('setup shared controls', () => {
 		show(ConfirmDialog, { open: true, title, onConfirm });
 		await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
 		const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+		expect(
+			[...dialog.querySelectorAll('[data-action-layout="stack"] button')].map((action) => action.textContent?.trim())
+		).toEqual([shared.common_confirm(), shared.common_cancel()]);
 		const close = button(dialog, shared.common_close());
 		for (const token of ['pointer-coarse:h-11', 'pointer-coarse:w-11', 'shrink-0', 'p-1.5']) {
 			expect(close.classList.contains(token), token).toBe(true);
@@ -273,6 +276,11 @@ describe('selected members knowledge guidance', () => {
 describe('saved team test boundary', () => {
 	it('names and tests the saved entry even when it is not the first member and has no files', () => {
 		const target = show(TeamEdit, { data: { team: { ...team, members: [...team.members].reverse() }, assistants } });
+		expect(
+			[...target.querySelectorAll('[data-page-header] [data-action-layout="adaptive"] button')].map((action) =>
+				action.textContent?.trim()
+			)
+		).toEqual([m.teams_test(), m.teams_clone()]);
 		expect(button(target, m.teams_clone()).textContent?.trim()).toBe(m.teams_clone());
 		expect(target.querySelector('#team-entry')?.textContent).toContain('Анна');
 		for (const member of team.members) {
@@ -324,6 +332,7 @@ describe('saved team test boundary', () => {
 	it('requires saving a new member in an empty saved team', () => {
 		const target = show(TeamEdit, { data: { team: { ...team, members: [], entry_assistant_id: null }, assistants } });
 		expect(target.textContent).not.toContain(m.teams_test());
+		expect(button(target, m.teams_clone()).disabled).toBe(false);
 		selectMember(target, 'Анна');
 		expect(button(target, m.teams_test()).disabled).toBe(true);
 		expect(target.querySelector('#team-test-draft')).not.toBeNull();

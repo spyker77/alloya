@@ -1,24 +1,18 @@
 import asyncio
-from pathlib import Path
 
 import pytest
+from tests.e2e.caller import caller_speech_pcm, speaking_caller
 from tests.e2e.fake_yandex import ANSWER, ORDER_TURNS
-from tests.e2e.speaking_participant import SAMPLE_RATE, decode_to_pcm, speaking_participant, speech_like_pcm
+from tests.e2e.speaking_participant import SAMPLE_RATE, speaking_participant
 
 from src.config import CONFIG
 
 pytestmark = [pytest.mark.e2e, pytest.mark.manualturn]
 
-CALLER_SPEECH_MS = 1200
 TRAILING_SILENCE_S = 0.5
 SOAK_TURNS = 6
 TURN_TIMEOUT_S = 20
-REAL_COMPLETE_SPEECH_S = 3.5
-
-
-def real_complete_speech_pcm() -> bytes:
-    fixture = Path(__file__).parents[1] / "test-audio.mp3"
-    return decode_to_pcm(fixture.read_bytes())[: int(SAMPLE_RATE * REAL_COMPLETE_SPEECH_S) * 2]
+REAL_COMPLETE_SPEECH_MS = 3500
 
 
 async def test_our_own_endpointing_hears_a_real_caller_and_answers(
@@ -40,7 +34,7 @@ async def test_our_own_endpointing_hears_a_real_caller_and_answers(
         "manual-turn-caller",
     ) as say:
         await asyncio.sleep(5)
-        await say.pcm(real_complete_speech_pcm(), trailing_silence_s=TRAILING_SILENCE_S)
+        await say.pcm(caller_speech_pcm(REAL_COMPLETE_SPEECH_MS, SAMPLE_RATE), trailing_silence_s=TRAILING_SILENCE_S)
 
         seen: list[str] = []
         for _ in range(20):
@@ -70,17 +64,10 @@ async def test_a_long_conversation_records_every_caller_turn_exactly_once(
     caller_room = "e2e-manual-soak"
     assert await dial_and_await_room(room=caller_room)
 
-    async with speaking_participant(
-        CONFIG.LIVEKIT_API_URL.replace("http", "ws", 1),
-        CONFIG.LIVEKIT_API_KEY,
-        CONFIG.LIVEKIT_API_SECRET,
-        caller_room,
-        "manual-turn-soak",
-    ) as say:
-        await asyncio.sleep(5)
+    async with speaking_caller(caller_room, "manual-turn-soak") as turn:
         for _turn in range(SOAK_TURNS):
             before = len(await assistant_transcripts(seeded_workspace))
-            await say.pcm(speech_like_pcm(CALLER_SPEECH_MS), trailing_silence_s=TRAILING_SILENCE_S)
+            await turn()
             for _ in range(TURN_TIMEOUT_S):
                 if len(await assistant_transcripts(seeded_workspace)) > before:
                     break

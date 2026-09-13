@@ -55,7 +55,7 @@ class StubTranscriber:
         self.fail_to_open = fail_to_open
         self.opened: list[int] = []
 
-    def open(self, sample_rate: int):
+    def open(self, sample_rate: int, timeout: float):
         if self.fail_to_open:
             raise RuntimeError("yandex unavailable")
         self.opened.append(sample_rate)

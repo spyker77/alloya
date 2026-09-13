@@ -10,7 +10,7 @@ import time
 
 import httpx2
 from livekit import api, rtc
-from tests.e2e.audio import FRAME_MS, SAMPLE_RATE, attenuate, mix, rms, speech_like_pcm
+from tests.e2e.audio import FRAME_MS, SAMPLE_RATE, attenuate, mix, rms
 
 from src.config import CONFIG
 
@@ -20,7 +20,6 @@ __all__ = [
     "SAMPLE_RATE",
     "decode_to_pcm",
     "speaking_participant",
-    "speech_like_pcm",
     "speech_pcm",
     "tone_pcm",
 ]

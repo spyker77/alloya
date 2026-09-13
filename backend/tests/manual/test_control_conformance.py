@@ -39,6 +39,7 @@ def correct_outcome(scenario):
         target=target,
         actions=list(scenario.expect_actions),
         usage=RunUsage(input_tokens=100, cache_read_tokens=40, output_tokens=10),
+        intent=scenario.expect_intent or conformance.CallerIntentEnum.UNKNOWN,
     )
 
 
@@ -66,6 +67,34 @@ def test_complete_banks_retain_every_repeat_and_reset_cost_samples(isolated_conf
         assert len(harness.TURN_SAMPLES) == invocations
         assert f"n={invocations}" in output
         assert f"planned invocations={invocations}" in output
+
+
+def test_intent_cases_reject_a_correct_action_with_the_wrong_intent(isolated_conformance, monkeypatch):
+    harness = isolated_conformance
+    for scenario in harness.SCENARIOS:
+        if scenario.expect_intent is None:
+            continue
+        correct = correct_outcome(scenario)
+        for wrong in harness.CallerIntentEnum:
+            if wrong is scenario.expect_intent:
+                continue
+            monkeypatch.setattr(harness, "decide_action", AsyncMock(return_value=replace(correct, intent=wrong)))
+            result = asyncio.run(harness.run_scenario(scenario, 1))
+            assert (result.hits, result.errors) == (0, 0), scenario.label
+
+
+def test_one_unrequested_action_fails_even_when_all_category_floors_pass(isolated_conformance, monkeypatch):
+    harness = isolated_conformance
+    outcomes = [correct_outcome(scenario) for scenario in harness.SCENARIOS]
+    index = next(i for i, scenario in enumerate(harness.SCENARIOS) if scenario.category == "end")
+    outcomes[index] = replace(outcomes[index], actions=[harness.SideActionEnum.SCHEDULE_CALLBACK])
+    monkeypatch.setattr(harness, "decide_action", AsyncMock(side_effect=outcomes))
+    monkeypatch.setattr(sys, "argv", ["check_control_conformance", "--repeats", "1"])
+
+    with pytest.raises(SystemExit) as error:
+        asyncio.run(harness.main())
+
+    assert error.value.code == 1
 
 
 def test_inconclusive_banks_neither_retry_nor_hide_exhausted_attempts(isolated_conformance, monkeypatch, capsys):

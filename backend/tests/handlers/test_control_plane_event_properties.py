@@ -24,6 +24,7 @@ from src.enums.billing import CostCategoryEnum
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.dtmf import DTMF_INPUT_PREFIX
+from src.infrastructure.speechkit import SynthesizedSpeech
 
 pytestmark = pytest.mark.usefixtures("replay_boundaries")
 
@@ -224,7 +225,11 @@ async def test_an_injected_line_meters_its_synthesis_as_vendor_spend(monkeypatch
     handler._cp_speech_in_flight = 0
     handler._cp_caller_turns = 0
     handler._cp_play_pcm = AsyncMock(return_value=True)
-    monkeypatch.setattr(control_plane_module, "synthesize_injected_line", AsyncMock(return_value=b"\x00\x00"))
+    monkeypatch.setattr(
+        control_plane_module,
+        "synthesize_timed_line",
+        AsyncMock(return_value=SynthesizedSpeech(b"\x00\x00", ())),
+    )
 
     recorded = AsyncMock()
     monkeypatch.setattr(control_plane_module.CostService, "record_cost", recorded)
@@ -255,11 +260,11 @@ async def test_synthesis_is_metered_even_when_the_caller_takes_the_turn(monkeypa
 
     async def synth_then_caller_speaks(*args, **kwargs):
         handler._cp_caller_turns += 1
-        return b"\x00\x00"
+        return SynthesizedSpeech(b"\x00\x00", ())
 
     monkeypatch.setattr(
         control_plane_module,
-        "synthesize_injected_line",
+        "synthesize_timed_line",
         AsyncMock(side_effect=synth_then_caller_speaks),
     )
     recorded = AsyncMock()
@@ -289,7 +294,7 @@ async def test_a_failed_synthesis_is_never_metered(monkeypatch):
     handler._cp_caller_turns = 0
     monkeypatch.setattr(
         control_plane_module,
-        "synthesize_injected_line",
+        "synthesize_timed_line",
         AsyncMock(side_effect=RuntimeError("tts down")),
     )
     recorded = AsyncMock()

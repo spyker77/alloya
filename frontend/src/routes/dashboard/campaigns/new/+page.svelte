@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
 	const m = { ...mShared, ...mDashboard };
@@ -90,7 +91,7 @@
 			disabled={createAction.isLoading}
 		/>
 
-		<div class="flex gap-4">
+		<ActionGroup layout="stack">
 			<Button type="submit" disabled={createAction.isLoading}>
 				{#if createAction.isLoading}
 					<Spinner />
@@ -100,6 +101,6 @@
 			<Button variant="outline" href="/dashboard/campaigns" disabled={createAction.isLoading}>
 				{m.common_cancel()}
 			</Button>
-		</div>
+		</ActionGroup>
 	</form>
 </div>

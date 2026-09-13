@@ -58,7 +58,12 @@ async def send_transcript_email_task(call_id: str, recipients: list[str]) -> dic
 
         recording_key = call.recording_key
         messages = [
-            {"speaker": message.speaker, "kind": message.kind, "content": message.content}
+            {
+                "speaker": message.speaker,
+                "kind": message.kind,
+                "content": message.content,
+                "interrupted": message.interrupted,
+            }
             for message in sorted(call.messages, key=lambda m: m.sequence)
         ]
         assistant_config = call.assistant_config or {}

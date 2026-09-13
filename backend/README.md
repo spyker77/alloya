@@ -8,7 +8,7 @@ FastAPI backend for voice AI calls over self-hosted LiveKit + Exolve telephony (
 - PostgreSQL (asyncpg)
 - Valkey (Redis-compatible) for caching, pub/sub, and the taskiq broker
 - taskiq for background jobs and scheduled crons (renewals, reconcilers)
-- Managed S3-compatible object storage for recordings (MinIO locally)
+- Managed S3-compatible object storage for recordings (SeaweedFS locally)
 - Yandex AI Studio Vector Store for knowledge-base retrieval (native `file_search`)
 - LiveKit media bridge (room audio ↔ Yandex Realtime over WebSocket)
 - Yandex AI Studio realtime + Responses API
@@ -53,7 +53,7 @@ uv lock                       # Update uv.lock after changes
 - `src/ai/` — PydanticAI agents (sentiment, mood, outcome) + tool definitions
 - `src/handlers/` — Call handlers (LiveKit media over Exolve SIP, behind a unified TelephonyProvider seam ↔ Yandex Realtime bridge)
 - `src/services/` — Business logic, one file per domain (assistants, billing, calls, campaigns, fx, integrations, invoices, knowledge, live, notifications, numbers, partner, payment, phone_number, subscription_renewal, telephony_cost, trial, user, workspace, …)
-- `src/infrastructure/` — Provider clients with shared singleton patterns (DB, Redis/Valkey, MinIO storage, Yandex AI Studio, LiveKit, Exolve clients under `numbers/` (rental manager + read-only branded-call/подпись lookup, both over a shared `ExolveApi` given an explicit base URL), payment providers under `payments/`)
+- `src/infrastructure/` — Provider clients with shared singleton patterns (DB, Redis/Valkey, S3 storage, Yandex AI Studio, LiveKit, Exolve clients under `numbers/` (rental manager + read-only branded-call/подпись lookup, both over a shared `ExolveApi` given an explicit base URL), payment providers under `payments/`)
 - `src/taskiq/` — Background tasks and crons (renewals, reconcilers, webhooks, email)
 - `src/security/` — JWT, password hashing, request auth dependencies, destination allowlist, disposable-email screening
 

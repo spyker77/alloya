@@ -35,7 +35,7 @@ from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.provider import is_recoverable_provider_error
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
-from src.handlers.call_helpers.response_output import CUT_MARKER
+from src.infrastructure.speechkit import SynthesizedSpeech
 from src.integrations.base import IntegrationOutcome
 from src.integrations.yclients.tools import FIND_AVAILABLE_SLOTS
 from src.schemas.call import ActionOutcome, AssistantConfig, TeammateRef
@@ -512,7 +512,8 @@ async def test_noise_over_an_answer_never_makes_the_assistant_repeat_itself():
     assert not [m for m in tape.sent if m.get("type") == "response.create"]
     spoken = [m.content for m in h.state.messages if m.speaker is SpeakerEnum.ASSISTANT]
     assert len(spoken) == 1
-    assert spoken[0].startswith("У нас три тарифа: «Росток» — 9 900 рублей в месяц.")
+    assert spoken == [""]
+    assert next(m for m in h.state.messages if m.speaker is SpeakerEnum.ASSISTANT).interrupted
 
 
 async def _resolved(value: str) -> str:
@@ -947,7 +948,7 @@ async def test_a_fabricated_tool_result_without_evidence_answers_only_from_fresh
     assert not any(event["type"] == "response.create" for event in tape.sent)
     assert h._reconnect_requested and tape.state.name == "CLOSED"
     assert h._cp_answered_turn != h._cp_caller_turns
-    assert texts(h) == [prefix + CUT_MARKER]
+    assert texts(h) == [prefix]
     assert _delivered_audio_count(leg, h) == 1
     answer = "Расписание сейчас недоступно. Подтвердить свободное время не могу."
     replacement = _recovery_tape(chunk, answer)
@@ -961,7 +962,7 @@ async def test_a_fabricated_tool_result_without_evidence_answers_only_from_fresh
     restored = "\n".join(
         event["item"]["content"][0]["text"] for event in replacement.sent if event["type"] == "conversation.item.create"
     )
-    assert question in restored and restored.count(prefix + CUT_MARKER) == 1
+    assert question in restored and restored.count(prefix) == 1
     assert "10:00" not in restored and "tool_result" not in restored
     assert "придумал результат" not in orjson.dumps(redrives).decode()
     async for raw in replacement:
@@ -969,7 +970,7 @@ async def test_a_fabricated_tool_result_without_evidence_answers_only_from_fresh
         clock.advance(0.4)
     await h._cp_await_tail()
 
-    assert texts(h) == [prefix + CUT_MARKER, answer]
+    assert texts(h) == [prefix, answer]
     assert _delivered_audio_count(leg, h) == 2
     assert h._cp_answered_turn == h._cp_caller_turns
     assert not h._reconnect_requested
@@ -1051,7 +1052,7 @@ async def test_a_real_prefetched_read_survives_taint_and_reconnect_exactly_once(
             assert h._reconnect_requested and tape.state.name == "CLOSED"
             assert not any(event["type"] == "response.create" for event in tape.sent)
             assert h._cp_answered_turn != h._cp_caller_turns
-            assert texts(h) == [prefix + CUT_MARKER]
+            assert texts(h) == [prefix]
             assert _delivered_audio_count(leg, h) == 1
             answer = "Свободное время — 14:00 и 16:30. Какое вам подходит?"
             replacement = _recovery_tape(chunk, answer)
@@ -1100,7 +1101,7 @@ async def test_a_real_prefetched_read_survives_taint_and_reconnect_exactly_once(
         == MessageBuilder.tool_call_message(FIND_AVAILABLE_SLOTS.name, orjson.dumps(arguments).decode()).content
     )
     assert ActionOutcome.model_validate(actions[0].action_outcome).tool_name == FIND_AVAILABLE_SLOTS.name
-    assert texts(h) == [prefix + CUT_MARKER, answer]
+    assert texts(h) == [prefix, answer]
     assert _delivered_audio_count(leg, h) == 2
     assert h._cp_answered_turn == h._cp_caller_turns
     assert not h._reconnect_requested
@@ -1232,7 +1233,7 @@ async def test_a_handoff_is_repaired_without_confusing_money_transfers(
             ControlOutcome(action=ControlAction.STAY, target=None, usage=None, failed=failed),
         ]
     )
-    h._cp_synthesize_line = AsyncMock(return_value=b"\x01\x00" * (h._cp_audio_rate // 5))
+    h._cp_synthesize_line = AsyncMock(return_value=SynthesizedSpeech(b"\x01\x00" * (h._cp_audio_rate // 5), ()))
     promise = audible_prefix + "".join(fragments)
     tape = _Tape(
         [
@@ -1415,7 +1416,7 @@ async def test_new_speech_cannot_rebind_the_previous_reply_to_its_transcript(leg
     await emit({"type": "response.created", "response": {"id": "old"}})
     await h._cp_leg_speech_started()
     await h._cp_leg_speech_stopped()
-    await h._cp_ingest_caller_transcript("Нет, расскажите про сроки доставки")
+    await h._cp_ingest_caller_transcript({"transcript": "Нет, расскажите про сроки доставки"})
     await emit({"type": "response.output_text.delta", "response_id": "old", "delta": "Старый ответ"})
     await emit({"type": "response.output_audio.delta", "response_id": "old", "item_id": "old-item", "delta": chunk})
     await emit({"type": "response.done", "response": {"id": "old", "output": []}})
@@ -1641,7 +1642,7 @@ async def test_a_stalled_then_truncated_response_gets_exactly_one_continuation(l
 async def test_a_suppressed_denial_settles_the_turn_without_a_second_remedy(leg: str):
     h, chunk, _texts = _delivery_leg(leg)
     h._cp_play_reengagement = AsyncMock(return_value=True)
-    h._cp_synthesize_reengagement = AsyncMock(return_value=b"\x00\x00")
+    h._cp_synthesize_reengagement = AsyncMock(return_value=SynthesizedSpeech(b"\x00\x00", ()))
     h._cp_play_prepared_reengagement = AsyncMock(return_value=True)
     clock = _drive_clock(h)
     _attach_store(h, "vs-1")
@@ -1747,7 +1748,7 @@ async def test_an_overlapping_injected_line_trips_the_invariant_counter():
     h, _, _ = _delivery_leg("web")
     h._cp_speech_in_flight = 1
     with patch(
-        "src.handlers.call_helpers.control_plane.synthesize_injected_line",
+        "src.handlers.call_helpers.control_plane.synthesize_timed_line",
         side_effect=RuntimeError("synth down"),
     ):
         assert await h._cp_play_reengagement("Секунду, уточняю.") is False
@@ -1755,7 +1756,7 @@ async def test_an_overlapping_injected_line_trips_the_invariant_counter():
 
     clean, _, _ = _delivery_leg("web")
     with patch(
-        "src.handlers.call_helpers.control_plane.synthesize_injected_line",
+        "src.handlers.call_helpers.control_plane.synthesize_timed_line",
         side_effect=RuntimeError("synth down"),
     ):
         assert await clean._cp_play_reengagement("Секунду, уточняю.") is False

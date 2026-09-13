@@ -10,6 +10,7 @@
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { StatCard, StatCardSkeleton } from '$lib/components/ui/stat-card';
 	import { Button } from '$lib/components/ui/button';
+	import { RowActions } from '$lib/components/ui/row-actions';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Input } from '$lib/components/ui/input';
 	import {
@@ -173,6 +174,14 @@
 		downloadCsv(`alloya-partner-statement-${s.period_key}-${s.currency}.csv`, headers, rows);
 	}
 </script>
+
+{#snippet statementActions(statement: PartnerStatementOut)}
+	{#if statement.customers.length > 0}
+		<RowActions
+			actions={[{ label: m.partner_downloadcsv(), icon: Download, onclick: () => downloadStatementItems(statement) }]}
+		/>
+	{/if}
+{/snippet}
 
 {#snippet statementAmount(statement: PartnerStatementOut)}
 	<div class="space-y-1 tabular-nums">
@@ -425,16 +434,7 @@
 											<p class="text-muted-foreground">{m.partner_col_payable()}</p>
 											{@render statementAmount(statement)}
 										</div>
-										{#if statement.customers.length > 0}
-											<Button
-												variant="outline"
-												size="sm"
-												class="w-full"
-												onclick={() => downloadStatementItems(statement)}
-											>
-												<Download class="mr-2 h-4 w-4" />{m.partner_downloadcsv()}
-											</Button>
-										{/if}
+										{@render statementActions(statement)}
 									</CardContent>
 								</Card>
 							{/each}
@@ -481,16 +481,7 @@
 											{@render statementStatus(s)}
 										</TableCell>
 										<TableCell class="text-right">
-											{#if s.customers.length > 0}
-												<Button
-													variant="ghost"
-													size="icon"
-													title={m.partner_downloadcsv()}
-													onclick={() => downloadStatementItems(s)}
-												>
-													<Download class="h-4 w-4" />
-												</Button>
-											{/if}
+											{@render statementActions(s)}
 										</TableCell>
 									</TableRow>
 								{/each}

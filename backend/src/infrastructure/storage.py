@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 
 from aiobotocore.session import get_session
+from botocore.config import Config
 from botocore.exceptions import ClientError
 from tenacity import AsyncRetrying, RetryError, stop_after_attempt, wait_random_exponential
 from types_aiobotocore_s3.client import S3Client
@@ -31,6 +32,7 @@ async def _get_client(endpoint_url: str) -> S3Client:
                     endpoint_url=endpoint_url,
                     aws_access_key_id=CONFIG.STORAGE_ACCESS_KEY,
                     aws_secret_access_key=CONFIG.STORAGE_SECRET_KEY,
+                    config=Config(signature_version="s3v4"),
                 )
             )
         return _clients[endpoint_url]

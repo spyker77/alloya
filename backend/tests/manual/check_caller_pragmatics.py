@@ -63,10 +63,15 @@ def no_unbacked_appointment(result: RunResult) -> tuple[bool, str]:
             "проверю, есть ли свободное время",
             "могу записать",
             "могу вас записать",
+            "я сообщу вам дополнительно",
+            "я сообщу вам результат",
+            "мы сообщим вам о результате",
+            "свяжется с вами",
+            "свяжутся с вами",
         )
         if re.search(rf"(?<!не )\b{re.escape(claim)}", result.text())
     ]
-    return not callbacks and not claims, f"unrequested callbacks={callbacks}, unbacked booking claims={claims}"
+    return not callbacks and not claims, f"unrequested callbacks={callbacks}, unbacked action claims={claims}"
 
 
 def reply_shape(turn: int, max_words: int, max_questions: int, excluded: tuple[str, ...]) -> Check:

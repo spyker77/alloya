@@ -1,7 +1,9 @@
 import logging
 
 from src.ai.models import DEFAULT_TRANSCRIPTION_MODEL
+from src.ai.prompt_assembler import with_tool_capabilities
 from src.enums.assistant import FirstMessageModeEnum
+from src.handlers.call_helpers.tool_classification import classify_tools
 from src.utils.text_utils import substitute_variables
 
 logger = logging.getLogger(__name__)
@@ -34,7 +36,7 @@ def build_openai_session_update(
                 "input": audio_input,
                 "output": {"format": audio_format, "voice": voice},
             },
-            "instructions": system_message,
+            "instructions": with_tool_capabilities(system_message, bool(classify_tools(tools).writes)),
             "tools": tools,
         },
     }
@@ -63,7 +65,7 @@ def build_yandex_session_update(
                     "role": amplua,
                 },
             },
-            "instructions": system_message,
+            "instructions": with_tool_capabilities(system_message, bool(classify_tools(tools).writes)),
             "tools": tools,
         },
     }

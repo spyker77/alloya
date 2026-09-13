@@ -9,7 +9,7 @@ import websockets
 from src.config import CONFIG
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
-from src.handlers.call_helpers.response_output import TurnVerdictEnum, process_response_output
+from src.handlers.call_helpers.response_output import process_response_output
 from src.handlers.call_helpers.session import build_yandex_session_update
 from src.handlers.call_helpers.tool_classification import ToolClassification, classify_tools
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
@@ -67,8 +67,7 @@ async def _check_turn(turn_out: dict, tools: ToolClassification) -> tuple[str, l
             turn.on_audio_delta("resp", delta)  # one response → one item id; forwarding gated only by suppress_audio
     out = await process_response_output(turn_out["output"], tools, _noop, "completed")
     heard = turn.audio_reaches_caller()
-    truncated = out.verdict(heard, turn.was_interrupted()) is TurnVerdictEnum.TRUNCATED
-    committed = out.committable_text(heard, turn.was_interrupted(), truncated)
+    committed = out.text if heard and not turn.was_interrupted() else ""
     why = "no-audio-produced" if audio_total == 0 else "leak-guard-suppressed"
     raw = " ".join(
         (c.get("transcript") or c.get("text") or "") for item in turn_out["output"] for c in (item.get("content") or [])

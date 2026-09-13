@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import * as m from '$lib/i18n/messages-dashboard';
 	import { IntegrationAuthFieldKind, IntegrationAuthType } from '$lib/constants';
 	import { integrationStatusLabel, translateKey } from '$lib/i18n/lookups-dashboard';
@@ -306,10 +307,7 @@
 				</div>
 			{/each}
 
-			<div class="flex justify-end gap-2 pt-2">
-				<Button type="button" variant="outline" onclick={closeConnectDialog} disabled={connectAction.isLoading}>
-					{m.integrations_cancel()}
-				</Button>
+			<ActionGroup layout="stack" class="pt-2 sm:justify-end">
 				<Button type="submit" disabled={connectAction.isLoading}>
 					{#if connectAction.isLoading}
 						<Spinner size="sm" />
@@ -318,7 +316,10 @@
 						{m.integrations_connect()}
 					{/if}
 				</Button>
-			</div>
+				<Button type="button" variant="outline" onclick={closeConnectDialog} disabled={connectAction.isLoading}>
+					{m.integrations_cancel()}
+				</Button>
+			</ActionGroup>
 		</form>
 	{/if}
 </Dialog>

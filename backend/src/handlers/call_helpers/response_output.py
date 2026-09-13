@@ -19,12 +19,12 @@ from src.ai.tool_call_parsing import (
 )
 from src.handlers.call_helpers.lines import ROUTE_UNAVAILABLE_LINE
 from src.handlers.call_helpers.messages import MessageInput
+from src.handlers.call_helpers.speech_playback import SpeechPlayback
 from src.handlers.call_helpers.tool_classification import ToolClassification
 from src.handlers.call_helpers.turn_patience import RU_UNFINISHED_CONJUNCTIONS, RU_UNFINISHED_PREPOSITIONS
 
 logger = logging.getLogger(__name__)
 
-CUT_MARKER = "…"
 RESPONSE_STATUS_INCOMPLETE = "incomplete"
 
 
@@ -39,6 +39,9 @@ class ResponseOrigin:
     history_task: asyncio.Task[None] | None = None
     completed: bool = False
     contaminated: bool = False
+    playback: SpeechPlayback | None = None
+    recovery_started: bool = False
+    item_id: str | None = None
 
 
 class TurnVerdictEnum(StrEnum):
@@ -74,11 +77,6 @@ class ResponseOutput:
         if self.produced_real_turn(heard):
             return TurnVerdictEnum.COMPLETE
         return TurnVerdictEnum.EMPTY
-
-    def committable_text(self, heard: bool, interrupted: bool, truncated: bool) -> str:
-        if not heard:
-            return ""
-        return f"{self.text}{CUT_MARKER}" if (interrupted or truncated) and self.text else self.text
 
     def produced_real_turn(self, heard: bool) -> bool:
         return (

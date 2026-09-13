@@ -230,6 +230,7 @@ class CallSessionService:
                             "updated_at": m.updated_at,
                             "audio_offset_ms": m.audio_offset_ms,
                             "action_outcome": m.action_outcome,
+                            "interrupted": m.interrupted,
                         }
                         for m in db_messages
                     ],

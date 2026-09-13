@@ -287,6 +287,7 @@
 			speaker: string;
 			kind: string;
 			message: string;
+			interrupted?: boolean;
 			sequence?: number | null;
 			created_at?: string | null;
 			updated_at?: string | null;
@@ -299,7 +300,13 @@
 			const content = msg.message || '';
 			const placement = resolveTurnPlacement(
 				messages,
-				{ speaker: msg.speaker, content, sequence: msg.sequence, updated_at: msg.updated_at },
+				{
+					speaker: msg.speaker,
+					content,
+					interrupted: msg.interrupted,
+					sequence: msg.sequence,
+					updated_at: msg.updated_at
+				},
 				Boolean(msg.replaces_open_turn),
 				(row) => row
 			);
@@ -307,11 +314,12 @@
 			const replaceAt = placement.action === 'replace' ? placement.index : -1;
 			const replaced = replaceAt >= 0 ? messages[replaceAt] : null;
 			const newMessage: CallMessage = replaced
-				? { ...replaced, content, updated_at: msg.updated_at ?? null }
+				? { ...replaced, content, interrupted: Boolean(msg.interrupted), updated_at: msg.updated_at ?? null }
 				: {
 						speaker: msg.speaker as CallMessage['speaker'],
 						kind: (msg.kind ?? MessageKind.SPEECH) as CallMessage['kind'],
 						content,
+						interrupted: Boolean(msg.interrupted),
 						sequence: msg.sequence ?? messages.reduce((max, row) => Math.max(max, row.sequence), -1) + 1,
 						created_at: msg.created_at ?? new Date().toISOString(),
 						updated_at: msg.updated_at ?? null,
@@ -749,7 +757,7 @@
 <DashboardPageMeta title={m.calls_call_title()} />
 
 <div class="space-y-6">
-	<PageHeader {backHref} onBackClick={backToCalls} title={m.calls_calldetails()}>
+	<PageHeader {backHref} onBackClick={backToCalls} title={m.calls_calldetails()} actionLayout="stack">
 		{#snippet actions()}
 			{#if call?.status === CallStatus.COMPLETED}
 				<Button variant="outline" onclick={handleDownloadRecording} disabled={downloadAction.isLoading}>
@@ -1190,6 +1198,7 @@
 											<div data-message-index={row.convIndex}>
 												<ChatBubble
 													content={row.content}
+													interrupted={row.interrupted}
 													role={speakerRole(row.speaker)}
 													isFirstInGroup={row.isFirstInGroup}
 													isLastInGroup={row.isLastInGroup}

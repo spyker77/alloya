@@ -9,6 +9,7 @@
 	export interface DemoTranscriptMessage {
 		speaker: SpeakerType;
 		content: string;
+		interrupted?: boolean;
 		sequence?: number | null;
 	}
 
@@ -191,6 +192,7 @@
 							<div data-message-index={index}>
 								<ChatBubble
 									content={message.content}
+									interrupted={message.interrupted}
 									role={message.speaker === Speaker.CALLER ? 'caller' : 'assistant'}
 									isFirstInGroup={position.isFirstInGroup}
 									isLastInGroup={position.isLastInGroup}

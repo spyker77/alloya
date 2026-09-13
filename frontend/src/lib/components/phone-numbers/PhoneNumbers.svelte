@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ActionGroup } from '$lib/components/ui/action-group';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import { PhoneNumberSource, PhoneNumberStatus } from '$lib/constants';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
@@ -347,6 +348,33 @@
 	}
 </script>
 
+{#snippet phoneActions(phone: PhoneNumber, className: string)}
+	<RowActions
+		class={className}
+		actions={[
+			{ label: m.common_edit(), icon: Pencil, onclick: () => openEditPhoneNumber(phone) },
+			...(phone.source === PhoneNumberSource.BYOC_SIP
+				? [
+						{
+							label: m.settings_phonebyoc_rotate_password(),
+							icon: KeyRound,
+							disabled: isTransitioning(phone.status),
+							onclick: () => openRotatePassword(phone)
+						}
+					]
+				: []),
+			{
+				label: m.common_delete(),
+				icon: Trash2,
+				kind: 'destructive',
+				busy: isDeletingPhoneNumber === phone.id,
+				disabled: isTransitioning(phone.status),
+				onclick: () => (showDeletePhoneConfirm = phone.id)
+			}
+		]}
+	/>
+{/snippet}
+
 {#snippet rentalDetails(phone: PhoneNumber)}
 	{#if phone.source === PhoneNumberSource.PROVIDER_RENTED || phone.source === PhoneNumberSource.BYOC_FORWARDING}
 		<div class="text-muted-foreground mt-2 space-y-1 font-sans text-xs" data-testid="phone-rental-details">
@@ -477,39 +505,13 @@
 								{/if}
 							</Button>
 						{/if}
-						{#if phone.source === PhoneNumberSource.BYOC_SIP}
-							<Button
-								variant="outline"
-								size="sm"
-								onclick={() => openRotatePassword(phone)}
-								disabled={isTransitioning(phone.status)}
-								title={m.settings_phonebyoc_rotate_password()}
-								aria-label={m.settings_phonebyoc_rotate_password()}
-							>
-								<KeyRound class="mr-1.5 h-3.5 w-3.5" strokeWidth={2} />
-								{m.settings_phonebyoc_rotate_password_short()}
-							</Button>
-						{/if}
 						{#if phone.source === PhoneNumberSource.BYOC_FORWARDING}
 							<Button variant="outline" size="sm" onclick={() => (forwardingInstructionsFor = phone)}>
 								<PhoneForwarded class="mr-1.5 h-3.5 w-3.5" strokeWidth={2} />
 								{m.settings_phonefwd_showcode()}
 							</Button>
 						{/if}
-						<RowActions
-							class="ml-auto"
-							actions={[
-								{ label: m.common_edit(), icon: Pencil, onclick: () => openEditPhoneNumber(phone) },
-								{
-									label: m.common_delete(),
-									icon: Trash2,
-									kind: 'destructive',
-									busy: isDeletingPhoneNumber === phone.id,
-									disabled: isTransitioning(phone.status),
-									onclick: () => (showDeletePhoneConfirm = phone.id)
-								}
-							]}
-						/>
+						{@render phoneActions(phone, 'ml-auto')}
 					</div>
 				</CardContent>
 			</Card>
@@ -638,37 +640,13 @@
 											{/if}
 										</Button>
 									{/if}
-									{#if phone.source === PhoneNumberSource.BYOC_SIP}
-										<Button
-											variant="outline"
-											size="sm"
-											onclick={() => openRotatePassword(phone)}
-											disabled={isTransitioning(phone.status)}
-											title={m.settings_phonebyoc_rotate_password()}
-											aria-label={m.settings_phonebyoc_rotate_password()}
-										>
-											<KeyRound class="h-3.5 w-3.5" strokeWidth={2} />
-										</Button>
-									{/if}
 									{#if phone.source === PhoneNumberSource.BYOC_FORWARDING}
 										<Button variant="outline" size="sm" onclick={() => (forwardingInstructionsFor = phone)}>
 											<PhoneForwarded class="mr-1.5 h-3.5 w-3.5" strokeWidth={2} />
 											{m.settings_phonefwd_showcode()}
 										</Button>
 									{/if}
-									<RowActions
-										actions={[
-											{ label: m.common_edit(), icon: Pencil, onclick: () => openEditPhoneNumber(phone) },
-											{
-												label: m.common_delete(),
-												icon: Trash2,
-												kind: 'destructive',
-												busy: isDeletingPhoneNumber === phone.id,
-												disabled: isTransitioning(phone.status),
-												onclick: () => (showDeletePhoneConfirm = phone.id)
-											}
-										]}
-									/>
+									{@render phoneActions(phone, '')}
 								</div>
 							</TableCell>
 						</TableRow>
@@ -747,7 +725,13 @@
 				</div>
 			</div>
 
-			<div class="flex justify-end gap-2 border-t pt-4">
+			<ActionGroup layout="stack" class="border-t pt-4 sm:justify-end">
+				<Button type="submit" disabled={updateAction.isLoading}>
+					{#if updateAction.isLoading}
+						<Spinner size="sm" class="mr-2" />
+					{/if}
+					{m.common_save()}
+				</Button>
 				<Button
 					variant="outline"
 					type="button"
@@ -760,13 +744,7 @@
 				>
 					{m.common_cancel()}
 				</Button>
-				<Button type="submit" disabled={updateAction.isLoading}>
-					{#if updateAction.isLoading}
-						<Spinner size="sm" class="mr-2" />
-					{/if}
-					{m.common_save()}
-				</Button>
-			</div>
+			</ActionGroup>
 		</form>
 	{/if}
 </Dialog>
@@ -803,7 +781,15 @@
 				<p class="text-muted-foreground text-xs">{m.settings_phonebyoc_rotate_password_hint()}</p>
 			</div>
 
-			<div class="flex justify-end gap-2 border-t pt-4">
+			<ActionGroup layout="stack" class="border-t pt-4 sm:justify-end">
+				<Button type="submit" disabled={rotateAction.isLoading}>
+					{#if rotateAction.isLoading}
+						<Spinner size="sm" class="mr-2" />
+						{m.settings_phonebyoc_rotating_password()}
+					{:else}
+						{m.common_save()}
+					{/if}
+				</Button>
 				<Button
 					variant="outline"
 					type="button"
@@ -815,15 +801,7 @@
 				>
 					{m.common_cancel()}
 				</Button>
-				<Button type="submit" disabled={rotateAction.isLoading}>
-					{#if rotateAction.isLoading}
-						<Spinner size="sm" class="mr-2" />
-						{m.settings_phonebyoc_rotating_password()}
-					{:else}
-						{m.common_save()}
-					{/if}
-				</Button>
-			</div>
+			</ActionGroup>
 		</form>
 	{/if}
 </Dialog>
@@ -836,10 +814,7 @@
 	}}
 >
 	<p class="text-muted-foreground mb-6">{m.settings_deletephonenumberconfirm()}</p>
-	<div class="flex justify-end gap-2">
-		<Button variant="outline" onclick={() => (showDeletePhoneConfirm = null)}>
-			{m.common_cancel()}
-		</Button>
+	<ActionGroup layout="stack" class="sm:justify-end">
 		<Button
 			variant="destructive"
 			onclick={() => showDeletePhoneConfirm && handleDeletePhoneNumber(showDeletePhoneConfirm)}
@@ -850,5 +825,8 @@
 			{/if}
 			{m.common_confirm()}
 		</Button>
-	</div>
+		<Button variant="outline" onclick={() => (showDeletePhoneConfirm = null)}>
+			{m.common_cancel()}
+		</Button>
+	</ActionGroup>
 </Dialog>
