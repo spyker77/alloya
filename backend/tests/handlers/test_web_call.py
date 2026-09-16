@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import itertools
+from collections import Counter
 from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call
@@ -21,7 +22,12 @@ from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers import clock as clock_module
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
-from src.handlers.call_helpers.control_plane import CONTEXT_PREFIX, NO_REGREET_WHISPER, WHISPER_PREFIX
+from src.handlers.call_helpers.control_plane import (
+    CONTEXT_PREFIX,
+    MAX_CANCELLED_REDRIVES,
+    NO_REGREET_WHISPER,
+    WHISPER_PREFIX,
+)
 from src.handlers.call_helpers.lines import (
     ESCALATE_UNAVAILABLE_LINE,
     IDLE_FAREWELL_LINE,
@@ -113,11 +119,101 @@ async def test_dead_turn_reprompts_for_direct_answer():
     assert handler._cp_remedy_attempted is True
 
 
-async def test_dead_turn_recovers_at_most_once_per_caller_turn():
+CANCELLED_BY_PROVIDER = {
+    "response": {
+        "status": "cancelled",
+        "status_details": {"type": "cancelled", "reason": "turn_detected"},
+        "output": [],
+    }
+}
+
+
+async def _cancelled_by_provider(handler) -> None:
+    await handler._handle_response_done(CANCELLED_BY_PROVIDER)
+    await handler._cp_await_tail()
+
+
+async def test_a_response_the_provider_cancelled_on_its_own_vad_is_re_driven_not_re_prompted():
     handler = _make_handler()
-    handler._cp_remedy_attempted = True  # already recovered this caller turn
-    await _run_response_done(handler, [])
+    handler._cp_owe_the_caller()
+
+    await _cancelled_by_provider(handler)
+
+    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    assert sent == [{"type": "response.create"}]
+    compensations = handler._cp_drain_compensations()
+    assert compensations["provider_cancelled_response"] == 1
+    assert "dead_turn_reprompt" not in compensations
+    assert handler._cp_remedy_attempted is False
+
+
+async def test_provider_cancellations_are_re_driven_only_a_bounded_number_of_times():
+    handler = _make_handler()
+    handler._cp_owe_the_caller()
+
+    for _ in range(MAX_CANCELLED_REDRIVES):
+        await _cancelled_by_provider(handler)
+    await _cancelled_by_provider(handler)
+
+    sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+    assert sent[:MAX_CANCELLED_REDRIVES] == [{"type": "response.create"}] * MAX_CANCELLED_REDRIVES
+    assert "instructions" in sent[MAX_CANCELLED_REDRIVES]["response"]
+    compensations = handler._cp_drain_compensations()
+    assert compensations["provider_cancelled_response"] == MAX_CANCELLED_REDRIVES
+    assert compensations["dead_turn_reprompt"] == 1
+
+
+async def test_a_cancellation_while_the_caller_really_speaks_is_left_to_their_new_turn():
+    handler = _make_handler()
+    handler._cp_owe_the_caller()
+    handler.turn.caller_speaking = True
+
+    await _cancelled_by_provider(handler)
+
     handler.provider_ws.send.assert_not_awaited()
+    assert "provider_cancelled_response" not in handler._cp_drain_compensations()
+
+
+async def test_a_second_empty_completion_escalates_instead_of_re_prompting():
+    handler = _make_handler()
+    handler._cp_owe_the_caller()
+    handler._cp_remedy_attempted = True
+    handler._cp_escalate_unresponsive_session = AsyncMock()
+
+    await _run_response_done(handler, [])
+
+    sent = [orjson.loads(c.args[0])["type"] for c in handler.provider_ws.send.await_args_list]
+    assert "response.create" not in sent
+    handler._cp_escalate_unresponsive_session.assert_awaited_once()
+    assert handler._cp_drain_compensations()["dead_turn_escalated"] == 1
+    assert handler._cp_owed_since == 0.0
+
+
+async def test_a_second_empty_completion_waits_while_a_newer_response_streams():
+    handler = _make_handler()
+    handler._cp_owe_the_caller()
+    handler._cp_remedy_attempted = True
+    handler._cp_escalate_unresponsive_session = AsyncMock()
+
+    await handler._handle_response_done({"response": {"output": []}})
+    handler.turn.response_in_flight = True
+    await handler._cp_await_tail()
+
+    handler._cp_escalate_unresponsive_session.assert_not_awaited()
+    handler.provider_ws.send.assert_not_awaited()
+
+
+async def test_a_second_empty_completion_defers_to_our_own_kb_recovery():
+    handler = _make_handler()
+    handler._cp_owe_the_caller()
+    handler._cp_remedy_attempted = True
+    handler._cp_escalate_unresponsive_session = AsyncMock()
+    handler._cp_kb_recoveries = Counter({(handler._cp_tool_generation(), handler._cp_caller_turns): 1})
+
+    await _run_response_done(handler, [])
+
+    handler._cp_escalate_unresponsive_session.assert_not_awaited()
+    assert "dead_turn_escalated" not in handler._cp_drain_compensations()
 
 
 async def test_structural_kb_recovery_supersedes_a_generic_quiet_remedy_once():

@@ -5,7 +5,7 @@ from tests.handlers._parity import TEAM_LEG_IDS, TEAM_LEGS, _assert_lifecycle_hi
 from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle_event
 
 from src.handlers.call_helpers import control_plane as control_plane_module
-from src.handlers.call_helpers.readback import missing_readbacks
+from src.handlers.call_helpers.readback import missing_readbacks, retained_assistant_speech
 from src.infrastructure.speechkit import SpeechWord
 
 BOOK_ARGS = {"service_id": 42, "datetime": "2026-05-01T11:00:00", "phone": "+79991234567"}
@@ -36,7 +36,7 @@ async def test_readback_uses_only_the_speech_retained_by_playback(
     await h._cp_drain_history()
     await h._cp_drain_costs()
 
-    stored = h._cp_tool_dispatcher._recent_speech()
+    stored = retained_assistant_speech(h.state.messages)
     expected = {"complete": READ_BACK, "interrupted": "Записываю: телефон", "unheard": ""}[delivery]
     assert stored == expected
     assert missing_readbacks(BOOK_ARGS, stored) == ([] if delivery == "complete" else ["phone", "datetime"])

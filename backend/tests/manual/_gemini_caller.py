@@ -7,7 +7,9 @@ import time
 import websockets
 
 from src.config import CONFIG
+from src.handlers.call_helpers.pcm_audio import pcm16_rms, resample_pcm16
 
+from ._caller_stream import AudioBuffer
 from ._conversation_spec import (
     API_BASE_URL,
     APP_SUBPROTOCOL,
@@ -25,7 +27,6 @@ from .probe_realtime_caller import (
     _telephony_degrade,
     _wait_quiet,
 )
-from .smart_turn.audio import _ffmpeg
 
 GEMINI_CALLER_MODEL = "gemini-3.1-flash-live-preview"
 GEMINI_WS_URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
@@ -81,7 +82,9 @@ async def _bridge(
     caller_audio: asyncio.Queue[bytes | None] = asyncio.Queue()
     caller_text = bytearray()
     pcm = bytearray()
-    state = {"ended": False, "last_a_audio": 0.0, "queued_audio_chunks": 0, "stream_audio_bytes": 0}
+    assistant_audio = AudioBuffer()
+    assistant_recording = bytearray()
+    state = {"ended": False, "queued_audio_chunks": 0, "stream_audio_bytes": 0}
     ended = asyncio.Event()
     speaking = asyncio.Event()
     lock_a, lock_b = asyncio.Lock(), asyncio.Lock()
@@ -149,23 +152,17 @@ async def _bridge(
             m = json.loads(raw)
             t = time.monotonic()
             match m.get("type"):
+                case "session.started":
+                    run.events.append({**m, "at": t})
                 case "audio":
                     rec_a.append((t, "audio"))
                     speaking.set()
-                    state["last_a_audio"] = t
                     audio = base64.b64decode(m["audio"])
                     run.conv.audio_bytes += len(audio)
-                    pcm16k = _ffmpeg(audio, PCM_RATE, GEMINI_IN_RATE)
-                    await send_b(
-                        {
-                            "realtimeInput": {
-                                "audio": {
-                                    "data": base64.b64encode(pcm16k).decode(),
-                                    "mimeType": f"audio/pcm;rate={GEMINI_IN_RATE}",
-                                }
-                            }
-                        }
-                    )
+                    run.events.append({"type": "audio", "at": t, "bytes": len(audio)})
+                    assistant_audio.append(audio)
+                case "stop_playback":
+                    run.events.append({**m, "at": t, "discarded_audio_bytes": assistant_audio.clear()})
                 case "transcript":
                     run.transcript_events.append({**m, "at": t})
                 case "test_mode":
@@ -215,15 +212,31 @@ async def _bridge(
                     return
 
     async def caller_keepalive() -> None:
-        # Same trick as the OpenAI leg: hold the caller's input line open with silence whenever the assistant is
-        # quiet, so Gemini's automatic VAD sees end-of-turn instead of a stalled stream.
-        frame_16k = base64.b64encode(b"\x00" * int(GEMINI_IN_RATE * 2 * FRAME_MS / 1000)).decode()
+        deadline = time.monotonic()
         while not state["ended"]:
-            await asyncio.sleep(FRAME_MS / 1000)
-            if time.monotonic() - state["last_a_audio"] > 0.2:
-                await send_b(
-                    {"realtimeInput": {"audio": {"data": frame_16k, "mimeType": f"audio/pcm;rate={GEMINI_IN_RATE}"}}}
-                )
+            frame = assistant_audio.frame()
+            pcm16k = resample_pcm16(frame, PCM_RATE, GEMINI_IN_RATE)
+            await send_b(
+                {
+                    "realtimeInput": {
+                        "audio": {
+                            "data": base64.b64encode(pcm16k).decode(),
+                            "mimeType": f"audio/pcm;rate={GEMINI_IN_RATE}",
+                        }
+                    }
+                }
+            )
+            assistant_recording.extend(frame)
+            run.audio_frames.append(
+                {
+                    "direction": "assistant",
+                    "at": time.monotonic(),
+                    "rms": round(pcm16_rms(frame), 1),
+                    "pending_bytes": len(assistant_audio.pending),
+                }
+            )
+            deadline = max(deadline + FRAME_MS / 1000, time.monotonic())
+            await asyncio.sleep(max(0, deadline - time.monotonic()))
 
     async def silence_to_a(seconds: float) -> None:
         frame = base64.b64encode(b"\x00" * FRAME_BYTES).decode()
@@ -281,6 +294,7 @@ async def _bridge(
             spawn(recv_a(), "assistant_receiver")
             spawn(recv_b(), "caller_receiver")
             try:
+                spawn(caller_keepalive(), "caller_keepalive")
                 async with asyncio.TaskGroup() as greeting_tasks:
                     greeting = greeting_tasks.create_task(wait_greeting(), name="caller_greeting")
                     terminal = greeting_tasks.create_task(ended.wait(), name="caller_greeting_end")
@@ -288,7 +302,6 @@ async def _bridge(
                     greeting.cancel()
                     terminal.cancel()
                 if not state["ended"]:
-                    spawn(caller_keepalive(), "caller_keepalive")
                     drain = spawn(drain_caller(), "caller_drain")
                     try:
                         await asyncio.wait_for(ended.wait(), timeout=GEMINI_WALL_CLOCK_S - 30.0)
@@ -320,6 +333,7 @@ async def _bridge(
         run.error = run.error or f"{type(error).__name__}: {error}"
         terminate({"type": "bridge_failure", "error": f"{type(error).__name__}: {error}"})
 
+    run.assistant_audio_pcm = bytes(assistant_recording)
     if caller_text:
         run.events.append(
             {"type": "caller_transcript_partial", "text": caller_text.decode(errors="ignore"), "at": time.monotonic()}

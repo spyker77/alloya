@@ -135,19 +135,20 @@ async def synthesize(
             reraise=True,
         ):
             with attempt:
-                chunks = [
-                    chunk
-                    async for chunk in stub.UtteranceSynthesis(
-                        request,
-                        metadata=(
-                            ("authorization", f"Api-Key {CONFIG.YANDEX_API_KEY}"),
-                            ("x-folder-id", CONFIG.YANDEX_FOLDER_ID),
-                            ("x-data-logging-enabled", "false"),
-                        ),
-                        timeout=max(0, deadline - loop.time()),
-                        wait_for_ready=True,
-                    )
-                ]
+                call = stub.UtteranceSynthesis(
+                    request,
+                    metadata=(
+                        ("authorization", f"Api-Key {CONFIG.YANDEX_API_KEY}"),
+                        ("x-folder-id", CONFIG.YANDEX_FOLDER_ID),
+                        ("x-data-logging-enabled", "false"),
+                    ),
+                    timeout=max(0, deadline - loop.time()),
+                    wait_for_ready=True,
+                )
+                try:
+                    chunks = [chunk async for chunk in call]
+                finally:
+                    call.cancel()
                 pcm = b"".join(chunk.audio_chunk.data for chunk in chunks)
                 if not pcm:
                     raise RuntimeError("SpeechKit returned no audio")

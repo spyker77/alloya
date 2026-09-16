@@ -1,12 +1,19 @@
 import re
 from datetime import datetime
 
+from src.enums.telephony import MessageKindEnum, SpeakerEnum
+from src.handlers.call_helpers.messages import MessageInput
+
 READBACK_FIELDS = ("phone", "phone_number", "datetime", "date", "time")
 TIME_FIELDS = ("datetime", "date", "time")
 
 READBACK_WINDOW_TURNS = 3
 MAX_READBACK_REFUSALS = 1
+HOUR_LEAD_WORDS = frozenset({"в", "на", "к"})
+HOUR_TAIL_WORDS = frozenset({"час", "часа", "часов", "утра", "дня", "вечера", "ночи"})
+CLOCK_TIME_PATTERN = re.compile(r"(?<!\d)([01]?\d|2[0-3]):[0-5]\d(?!\d)")
 
+CALLBACK_NOT_BOOKED_PREFIX = "Перезвон пока НЕ назначен."
 READBACK_REQUIRED_MESSAGE = (
     "Прежде чем оформлять, повтори собеседнику вслух то, что записал, и дождись подтверждения. "
     "После подтверждения вызови инструмент снова."
@@ -31,6 +38,15 @@ def readback_whisper(tool_name: str, arguments: dict, missing: list[str]) -> str
         f"Действие пока НЕ выполнено. Сначала произнеси собеседнику вслух своими словами ({values}) "
         f"и спроси, всё ли верно. Как только собеседник подтвердит — сразу СНОВА вызови инструмент "
         f"{tool_name} с теми же данными."
+    )
+
+
+def callback_readback_whisper(values: dict[str, str]) -> str:
+    spoken = "; ".join(f"{READBACK_FIELD_LABELS[name]}: {value}" for name, value in values.items())
+    detail = f" ({spoken})" if spoken else ""
+    return (
+        f"{CALLBACK_NOT_BOOKED_PREFIX} Сначала произнеси собеседнику вслух своими словами, когда и куда "
+        f"перезвонить{detail}, и спроси, всё ли верно. Как только собеседник подтвердит, перезвон будет назначен."
     )
 
 
@@ -151,14 +167,26 @@ def readback_target(name: str, value: str) -> str:
     return national_digits(str(value))
 
 
+def spoken_hours(text: str) -> list[int]:
+    tokens = spoken_tokens(text)
+    hours = [int(match.group(1)) for match in CLOCK_TIME_PATTERN.finditer(text)]
+    for index, token in enumerate(tokens):
+        if not token.isdigit() or int(token) > 23:
+            continue
+        before = tokens[index - 1] if index else ""
+        after = tokens[index + 1] if index + 1 < len(tokens) else ""
+        if before in HOUR_LEAD_WORDS or after in HOUR_TAIL_WORDS:
+            hours.append(int(token))
+    return hours
+
+
 def value_was_read_back(name: str, value: str, spoken: str) -> bool:
     wanted = readback_target(name, value)
     if not wanted:
         return True
     if name in TIME_FIELDS:
-        spoken_numbers = re.findall(r"\d+", spoken) + re.findall(r"\d+", normalize_spoken(spoken))
         hour = int(wanted)
-        return any(str(hour) == n or (hour >= 13 and str(hour - 12) == n) for n in spoken_numbers)
+        return any(hour == said or (hour >= 13 and hour - 12 == said) for said in spoken_hours(spoken))
     return wanted in digits_of(normalize_spoken(spoken))
 
 
@@ -168,3 +196,8 @@ def missing_readbacks(arguments: dict, spoken: str) -> list[str]:
         for name in READBACK_FIELDS
         if (raw := arguments.get(name)) is not None and not value_was_read_back(name, raw, spoken)
     ]
+
+
+def retained_assistant_speech(messages: list[MessageInput]) -> str:
+    said = [m for m in messages if m.speaker is SpeakerEnum.ASSISTANT and m.kind is MessageKindEnum.SPEECH]
+    return " ".join(m.content for m in said[-READBACK_WINDOW_TURNS:])

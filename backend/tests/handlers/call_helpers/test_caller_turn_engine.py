@@ -97,13 +97,15 @@ def test_an_unfinished_utterance_is_left_open_and_rescored_rather_than_cut_off(m
     assert e.endpoint_scored(e.score_in_flight, True, 0.88)[1].reason is EndpointReasonEnum.RESCORE
 
 
-def test_a_missed_endpoint_is_never_slower_than_the_provider_window_when_the_detector_is_unsure():
+def test_an_unsure_verdict_earns_the_extension_instead_of_a_cut_at_the_provider_window():
     clock = FakeClock()
     e = engine(clock)
     reach_endpointing(e)
     e.endpoint_scored(e.score_in_flight, False, 0.6)
 
     clock.advance_ms(CALL_VAD_SILENCE_MS)
+    assert take(e.tick(), CommitCallerTurn) == []
+    clock.advance_ms(CALL_VAD_SILENCE_EXTENSION_MS)
     capped = e.tick()
 
     assert take(capped, CommitCallerTurn)[0].reason is EndpointReasonEnum.CAP
@@ -121,7 +123,7 @@ def test_the_cap_is_measured_from_the_start_of_trailing_silence():
     clock.advance_ms(MANUAL_ENDPOINT_SILENCE_MS - MANUAL_SPECULATIVE_SILENCE_MS)
     e.voice_ended()
 
-    clock.advance_ms(CALL_VAD_SILENCE_MS - MANUAL_ENDPOINT_SILENCE_MS - 1)
+    clock.advance_ms(CALL_VAD_SILENCE_MS + CALL_VAD_SILENCE_EXTENSION_MS - MANUAL_ENDPOINT_SILENCE_MS - 1)
     assert take(e.tick(), CommitCallerTurn) == []
     clock.advance_ms(1)
     capped = take(e.tick(), CommitCallerTurn)
@@ -146,7 +148,9 @@ def test_the_three_rung_policy_never_repeats_its_last_threshold_at_the_cap(monke
 
     assert len(scores) == 3
     assert take(emitted, ScoreEndpoint) == []
-    assert take(emitted, CommitCallerTurn)[0].reason is EndpointReasonEnum.CAP
+    assert take(emitted, CommitCallerTurn) == []
+    clock.advance_ms(CALL_VAD_SILENCE_EXTENSION_MS)
+    assert take(e.tick(), CommitCallerTurn)[0].reason is EndpointReasonEnum.CAP
 
 
 def test_our_own_clip_can_never_commit_a_caller_turn():
@@ -302,7 +306,8 @@ def test_a_barge_after_a_capped_turn_restarts_the_score_ladder_at_rung_zero(monk
         if rung < 2:
             score = take(emitted, ScoreEndpoint)[0]
 
-    assert take(emitted, CommitCallerTurn)[0].reason is EndpointReasonEnum.CAP
+    clock.advance_ms(CALL_VAD_SILENCE_EXTENSION_MS)
+    assert take(e.tick(), CommitCallerTurn)[0].reason is EndpointReasonEnum.CAP
     assert e.rescores == 3
 
     e.self_speech_started()
@@ -1282,15 +1287,82 @@ def test_a_caller_the_detector_is_sure_has_not_finished_waits_one_extra_provider
 
 
 @pytest.mark.parametrize("echo_free", [True, False])
-def test_a_pause_the_detector_is_unsure_about_still_commits_at_the_provider_window(echo_free):
+def test_a_pause_the_detector_is_unsure_about_commits_only_at_the_extended_window(echo_free):
     clock = FakeClock()
     e = engine(clock, echo_free_input=echo_free)
     _pause_scored(e, clock, 0.8)
 
     clock.advance_ms(CALL_VAD_SILENCE_MS + 50)
+    assert take(e.caller_audio(FRAME, RATE), CommitCallerTurn) == []
+    clock.advance_ms(CALL_VAD_SILENCE_EXTENSION_MS)
 
     committed = take(e.caller_audio(FRAME, RATE), CommitCallerTurn)
     assert committed and committed[0].reason is EndpointReasonEnum.CAP
+
+
+@pytest.mark.parametrize("echo_free", [True, False])
+def test_a_verdict_at_the_last_rung_is_complete_and_the_cap_never_stretches_for_it(echo_free):
+    clock = FakeClock()
+    e = engine(clock, echo_free_input=echo_free)
+    _pause_scored(e, clock, CONFIG.EOU_RUNG_THRESHOLDS[-1])
+
+    assert e.cap_at == e._cap_at
+
+
+def _unsure_pause_after_speaking_over_our_clip(clock: FakeClock, echo_free: bool) -> CallerTurnEngine:
+    e = engine(clock, echo_free_input=echo_free)
+    e.self_speech_started()
+    e.caller_audio(FRAME, RATE)
+    e.voice_started()
+    if echo_free:
+        clock.advance_ms(MANUAL_BARGE_IN_MIN_VOICE_MS + 10)
+        e.caller_audio(FRAME, RATE)
+    clock.advance_ms(MANUAL_SPECULATIVE_SILENCE_MS)
+    score = take(e.silence_began(), ScoreEndpoint)[0]
+    e.voice_ended()
+    e.endpoint_scored(score.score_id, False, 0.6)
+    return e
+
+
+def test_a_talk_over_on_the_echoing_leg_never_waits_the_extension():
+    clock = FakeClock()
+    e = _unsure_pause_after_speaking_over_our_clip(clock, echo_free=False)
+
+    assert e.cap_at == e._cap_at
+
+
+def test_a_confirmed_barge_on_the_echo_free_leg_keeps_the_extension():
+    clock = FakeClock()
+    e = _unsure_pause_after_speaking_over_our_clip(clock, echo_free=True)
+
+    assert e.cap_at == e._cap_at + CALL_VAD_SILENCE_EXTENSION_MS / 1000
+
+
+def test_a_resume_within_the_extension_after_a_cap_is_the_same_turn():
+    clock = FakeClock()
+    e = engine(clock, echo_free_input=True)
+    _pause_scored(e, clock, 0.2)
+    clock.advance_ms(CALL_VAD_SILENCE_MS + CALL_VAD_SILENCE_EXTENSION_MS + 50)
+    assert take(e.caller_audio(FRAME, RATE), CommitCallerTurn)[0].reason is EndpointReasonEnum.CAP
+
+    clock.advance_ms(MANUAL_RESUME_AFTER_COMMIT_MS + 200)
+    resumed = take(e.voice_started(), CallerResumedAfterCommit)
+
+    assert len(resumed) == 1
+    assert resumed[0].reason is EndpointReasonEnum.CAP
+    assert resumed[0].after_ms == pytest.approx(MANUAL_RESUME_AFTER_COMMIT_MS + 200)
+
+
+def test_a_resume_after_the_extension_following_a_cap_is_a_new_turn():
+    clock = FakeClock()
+    e = engine(clock, echo_free_input=True)
+    _pause_scored(e, clock, 0.2)
+    clock.advance_ms(CALL_VAD_SILENCE_MS + CALL_VAD_SILENCE_EXTENSION_MS + 50)
+    assert take(e.caller_audio(FRAME, RATE), CommitCallerTurn)[0].reason is EndpointReasonEnum.CAP
+
+    clock.advance_ms(CALL_VAD_SILENCE_EXTENSION_MS + 1)
+
+    assert take(e.voice_started(), CallerResumedAfterCommit) == []
 
 
 def test_a_resume_forgets_the_last_verdict_so_the_next_pause_starts_from_the_plain_window():
@@ -1309,7 +1381,7 @@ def test_only_a_cap_cut_turn_asks_the_model_to_continue_the_fragment():
     reach_endpointing(e)
     e.endpoint_scored(e.score_in_flight, False, 0.6)
 
-    clock.advance_ms(CALL_VAD_SILENCE_MS)
+    clock.advance_ms(CALL_VAD_SILENCE_MS + CALL_VAD_SILENCE_EXTENSION_MS)
     capped = e.tick()
 
     assert take(capped, CommitCallerTurn)[0].reason is EndpointReasonEnum.CAP

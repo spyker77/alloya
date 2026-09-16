@@ -22,6 +22,9 @@ make manual M=<harness> [ARGS="..."]
 Run it after any prompt/control-plane change and before a prod push; it is an instrument, not a CI gate.
 `CALLER=gemini` swaps the data-capture caller when OpenAI credits are dry. The compose backend does NOT
 hot-reload: `docker compose restart backend` before any live run, or you measure stale code.
+Gemini consumes assistant audio through the shared bounded playback buffer at real-time speed and
+honours `stop_playback`. Earlier unpaced runs could let the actor hear words before their playback
+time; keep those failures, but do not compare their interruption timing as an unchanged instrument.
 
 ## Progressive tool loading (QA only)
 
@@ -291,7 +294,7 @@ which only resolves inside compose. One-liner: `export DATABASE_URL="$(grep -h '
 | `check_realtime_conformance` | Do the Yandex realtime protocol assumptions the handlers depend on still hold (barge-in truncate, no audio after `end_call`, tool-result ordering)? | real model — `YANDEX_API_KEY`, `YANDEX_FOLDER_ID` |
 | `check_control_conformance` | Does the control-plane classifier still route / END / ESCALATE accurately, per category floor? | real model — same keys |
 | `check_write_chain` | Does the real in-call model finish a lookup→write chain, and refuse to write a slot it was just told is taken? | real model + **`ffmpeg`** |
-| `check_turn_taking` | Full-duplex turn-taking tapes: barge-in, latency, mid-sentence pauses, KB reply latency. Drives `/api/playground/web-call` only — never crosses the LiveKit bridge. | real model + **`ffmpeg`**, dev stack up |
+| `check_turn_taking` | Full-duplex turn-taking tapes: barge-in, latency, mid-sentence pauses (`--speed` sets the caller's TTS tempo; `clip_*` tapes replay the director's actor recordings and score their internal pauses, printing the reply for a wording read), KB reply latency. Drives `/api/playground/web-call` only — never crosses the LiveKit bridge. | real model + **`ffmpeg`**, dev stack up |
 | `smart_turn.ru_corpus` | Build a self-labelled Russian EOU corpus (TTS → STT word timestamps → cut at word boundaries). | Yandex TTS+STT keys |
 | `smart_turn.tune` | Score the EOU detector over a corpus and tune the decision threshold offline. | none (local model file) |
 | `smart_turn.yandex_eou` | Measure Yandex's own `eou_classifier` against ours on the same clips. | real model — Yandex keys |
@@ -336,7 +339,7 @@ which only resolves inside compose. One-liner: `export DATABASE_URL="$(grep -h '
 | `probe_speechkit_matrix` | Races every SpeechKit approach head to head on the real service (`--lane tts\|stt`): does synthesis actually stream, and does the 4× cheaper `deferred-general` recognition tier cost us accuracy? | real SpeechKit — a few ₽ |
 | `probe_action_ux` | How a side action reads to the caller (filler → confirmation shape). | real model, dev stack up |
 | `probe_realtime_caller` | Realtime caller plus opt-in GPT-Live free caller driving `/web-call`; controlled beat tests remain Realtime-only. | OpenAI key, synthetic localhost workspace only; paid manual QA |
-| `probe_mcp_team` | MCP tools reaching a team assistant end to end. | **blocked**: same |
+| `probe_mcp_team` | MCP tools reaching a team assistant end to end. 2026-09-16: 0/5 on the dev stack — the provider cancels every response (`turn_detected`) before the tool or the route fires; see docs/quality.md. | **blocked**: same |
 | `bench_frame_processing` | The 20 ms audio-frame CPU budget. | free |
 | `bench_voice_amplua` | `VOICE_AMPLUA_COMPATIBILITY` vs the live provider — catches voice-enum rot. | real SpeechKit |
 | `sim_unit_economics` | Offline cost coverage, utilization/answer-rate sensitivity and partner-adjusted contribution; explicit BYN/KZT scenarios. | free |

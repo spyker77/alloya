@@ -26,6 +26,7 @@ from src.handlers.call_helpers.turn_patience import RU_UNFINISHED_CONJUNCTIONS, 
 logger = logging.getLogger(__name__)
 
 RESPONSE_STATUS_INCOMPLETE = "incomplete"
+RESPONSE_STATUS_CANCELLED = "cancelled"
 
 
 @dataclass(slots=True)
@@ -50,6 +51,7 @@ class TurnVerdictEnum(StrEnum):
     NARRATED_SEARCH = "narrated_search"
     FABRICATED = "fabricated"
     TRUNCATED = "truncated"
+    CANCELLED = "cancelled"
 
 
 def ends_mid_sentence(text: str) -> bool:
@@ -66,12 +68,15 @@ class ResponseOutput:
     refused_write: bool = False
     fabricated_result: bool = False
     status_incomplete: bool = False
+    status_cancelled: bool = False
 
     def verdict(self, heard: bool, interrupted: bool) -> TurnVerdictEnum:
         if self.narrated_search:
             return TurnVerdictEnum.NARRATED_SEARCH
         if self.fabricated_result:
             return TurnVerdictEnum.FABRICATED
+        if self.status_cancelled and not heard and not self.text:
+            return TurnVerdictEnum.CANCELLED
         if (self.status_incomplete or (self.text and ends_mid_sentence(self.text))) and heard and not interrupted:
             return TurnVerdictEnum.TRUNCATED
         if self.produced_real_turn(heard):
@@ -333,4 +338,5 @@ async def process_response_output(
         refused_write,
         fabricated,
         response_status == RESPONSE_STATUS_INCOMPLETE,
+        response_status == RESPONSE_STATUS_CANCELLED,
     )

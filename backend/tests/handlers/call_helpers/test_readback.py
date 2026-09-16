@@ -1,7 +1,10 @@
+from src.enums.telephony import SpeakerEnum
+from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.readback import (
     READBACK_FIELDS,
     missing_readbacks,
     normalize_spoken,
+    retained_assistant_speech,
     value_was_read_back,
 )
 from src.integrations import registry
@@ -100,3 +103,104 @@ def test_a_phone_read_back_with_a_wrong_group_is_still_refused():
         "+79623332211",
         "номер девятьсот шестьдесят два, три три три, двадцать два, двенадцать",
     )
+
+
+def test_a_number_the_caller_interrupted_mid_readback_is_still_incomplete():
+    args = {"phone": "89535930098"}
+
+    assert missing_readbacks(args, "Перезвоню на номер восемь девятьсот пятьдесят три") == ["phone"]
+
+
+def test_a_cut_readback_of_a_different_number_is_still_missing():
+    args = {"phone": "89535930098"}
+
+    assert missing_readbacks(args, "Перезвоню на номер восемь девятьсот шестьдесят") == ["phone"]
+
+
+def test_a_cut_readback_that_never_reached_the_digits_is_missing():
+    args = {"phone": "89535930098", "datetime": "2026-05-01T11:00:00"}
+
+    assert missing_readbacks(args, "Записываю: телефон") == ["phone", "datetime"]
+
+
+def test_a_trunk_digit_does_not_make_an_incomplete_number_verified():
+    args = {"phone": "89535930098"}
+
+    assert missing_readbacks(args, "плюс семь девятьсот пятьдесят три пять") == ["phone"]
+
+
+def test_a_retained_hour_does_not_require_the_rest_of_the_utterance():
+    args = {"datetime": "2026-05-01T11:00:00"}
+
+    assert missing_readbacks(args, "Перезвоню завтра в 11") == []
+
+
+def test_retained_speech_keeps_only_the_recovered_interrupted_prefix():
+    lines = [
+        MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
+        MessageInput(speaker=SpeakerEnum.CALLER, content="перезвоните на 8 953 593 00 98"),
+        MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Перезвоню на номер восемь девятьсот", interrupted=True),
+    ]
+
+    window = retained_assistant_speech(lines)
+
+    assert window == "Здравствуйте! Перезвоню на номер восемь девятьсот"
+    assert retained_assistant_speech(lines[:2]) == "Здравствуйте!"
+
+
+def test_a_time_read_before_an_incomplete_number_does_not_verify_the_number():
+    args = {"phone": "89535930098"}
+
+    assert missing_readbacks(args, "Перезвонить завтра в 15:00 на номер восемь девятьсот пятьдесят три") == ["phone"]
+
+
+def test_a_single_digit_before_the_cut_is_not_a_number_readback():
+    args = {"phone": "89535930098"}
+
+    assert missing_readbacks(args, "Перезвонить завтра в 9") == ["phone"]
+
+
+def test_an_hour_spoken_with_its_zero_minutes_counts():
+    args = {"datetime": "2026-05-01T15:00:00"}
+
+    assert missing_readbacks(args, "хорошо, перезвоню завтра в пятнадцать ноль ноль на этот номер") == []
+
+
+def test_an_hour_written_with_its_minutes_still_counts():
+    args = {"datetime": "2026-05-01T15:00:00"}
+
+    assert missing_readbacks(args, "Перезвоню завтра в 15:00.") == []
+
+
+def test_a_neighbouring_hour_spoken_with_zero_minutes_is_still_refused():
+    args = {"datetime": "2026-05-01T15:00:00"}
+
+    assert missing_readbacks(args, "перезвоню завтра в шестнадцать ноль ноль") == ["datetime"]
+
+
+def test_phone_digits_are_never_mistaken_for_an_hour():
+    args = {"datetime": "2026-05-01T11:00:00"}
+
+    assert missing_readbacks(args, "Записываю: девять шесть два, три три три, двадцать два, одиннадцать.") == [
+        "datetime"
+    ]
+
+
+def test_an_hour_named_by_its_daytime_word_counts():
+    args = {"datetime": "2026-05-01T15:00:00"}
+
+    assert missing_readbacks(args, "перезвоню завтра три дня, хорошо") == []
+
+
+def test_interrupted_other_numbers_and_prices_are_not_phone_readback():
+    arguments = {"phone": "89535930098"}
+    for spoken in (
+        "Номер восемь девятьсот шестьдесят два три три три двадцать два девяносто пять",
+        "Стоимость девяносто пять",
+        "Номер восемь девятьсот пятьдесят три",
+    ):
+        assert missing_readbacks(arguments, spoken) == ["phone"], spoken
+
+
+def test_explicit_clock_readback_does_not_require_a_preposition():
+    assert missing_readbacks({"datetime": "2099-01-02T15:00:00"}, "Перезвон завтра, 15:00") == []

@@ -27,6 +27,7 @@ class ControlOutcome:
     target: TeammateRef | None
     usage: RunUsage | None
     actions: list[SideActionEnum] = field(default_factory=list)
+    pending_actions: list[SideActionEnum] = field(default_factory=list)
     reason: str | None = None
     confidence: float | None = None
     failed: bool = False
@@ -125,12 +126,14 @@ async def decide_action(
             f"at conf={decision.confidence:.2f} < {SIDE_ACTION_MIN_CONFIDENCE}"
         )
         actions = []
+    pending = decision.pending_actions if decision.confidence >= SIDE_ACTION_MIN_CONFIDENCE else []
 
     outcome = ControlOutcome(
         action=ControlAction.STAY,
         target=None,
         usage=result.usage,
         actions=actions,
+        pending_actions=pending,
         reason=decision.reason,
         confidence=decision.confidence,
         intent=decision.intent if decision.confidence >= INTENT_MIN_CONFIDENCE else CallerIntentEnum.UNKNOWN,

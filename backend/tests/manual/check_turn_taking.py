@@ -24,13 +24,23 @@ from ._conversation_spec import (
     _setup_assistant,
 )
 from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
-from .eval_voice import FRAME_BYTES, FRAME_MS, _synth, _to_pcm24, trailing_silence_seconds
+from .eval_voice import (
+    CALLER_SPEED,
+    FRAME_BYTES,
+    FRAME_MS,
+    PCM_RATE,
+    _to_pcm24,
+    synth_at_speed,
+    trailing_silence_seconds,
+)
 
 GREETING_TIMEOUT = 35.0
 RESPONSE_TIMEOUT = 35.0
 TRAILING_SILENCE_S = 1.2  # trailing caller silence that lets server-VAD close a turn
 BARGE_OBSERVE_S = 4.0  # how long to watch the agent after the caller cuts in
 BARGE_MIN_AUDIBLE_S = 1.5  # skip short clips (the KB filler) — cut into one long enough to still be playing
+ACTOR_CLIPS = Path(__file__).resolve().parents[1] / "e2e" / "actors"
+CLIP_GAP_MIN_S = 0.4
 NUDGE_WAIT_S = 45.0  # the check-in lands ~SILENCE_TIMEOUT - IDLE_REENGAGE_LEAD after the greeting stops being audible
 
 FLAT_TURN_KEYS = {
@@ -59,6 +69,11 @@ class PcmThinkPause:  # exact corpus waveform split; unlike two TTS calls, this 
     first_pcm: bytes
     gap_s: float
     rest_pcm: bytes
+
+
+@dataclass
+class Clip:
+    path: Path
 
 
 @dataclass
@@ -132,6 +147,20 @@ TAPES: list[Tape] = [
         "the transcript must not show a reply the caller never heard. Same discarded turn think_pause_audible "
         "gates on the AUDIO channel — every other tape scores audio timing and drops transcript content, so "
         "'shown but not spoken' is invisible to all of them. This one reads the text.",
+    ),
+    Tape(
+        "clip_hesitant_open_verb",
+        "pause_audible_interruption",
+        [Clip(ACTOR_CLIPS / "hesitant-open-verb.mp3")],
+        "CA-01: «Мы занимаемся…» [1.1s] «…ремонтом квартир» — no reply audio inside the pause or over the "
+        "continuation; then ONE answer that advances the task without re-asking. Read the printed reply.",
+    ),
+    Tape(
+        "clip_elderly_slow",
+        "pause_audible_interruption",
+        [Clip(ACTOR_CLIPS / "elderly-slow.mp3")],
+        "CA-02: elderly caller, 1.2–1.8s pauses INSIDE sentences — no reply audio inside any pause, one answer at "
+        "the end, no loop of clarifications. Read the printed reply and the server-side commit reasons.",
     ),
     Tape(
         "barge_in",
@@ -321,13 +350,62 @@ def _verdict(metric: str, value) -> str:
 
 
 # ── driver (reuses eval_voice's SpeechKit synth; audio plumbing split so gaps are controllable) ──────
-_synth_cache: dict[str, bytes] = {}
+_synth_cache: dict[tuple[str, float], bytes] = {}
 
 
-def _pcm(text: str) -> bytes:
-    if text not in _synth_cache:
-        _synth_cache[text] = _to_pcm24(_synth(text))
-    return _synth_cache[text]
+def _pcm(text: str, speed: float) -> bytes:
+    if (text, speed) not in _synth_cache:
+        _synth_cache[(text, speed)] = _to_pcm24(synth_at_speed(text, speed))
+    return _synth_cache[(text, speed)]
+
+
+def _decode_clip(path: Path) -> bytes:
+    cmd = [
+        "ffmpeg",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-i",
+        str(path),
+        "-f",
+        "s16le",
+        "-ar",
+        str(PCM_RATE),
+        "-ac",
+        "1",
+        "-",
+    ]
+    proc = subprocess.run(cmd, capture_output=True, check=False)
+    if proc.returncode != 0:
+        raise RuntimeError(f"ffmpeg clip decode: {proc.stderr.decode(errors='ignore')[:200]}")
+    return proc.stdout
+
+
+def _frame_is_loud(block: bytes) -> bool:
+    return (
+        max(
+            (abs(int.from_bytes(block[j : j + 2], "little", signed=True)) for j in range(0, len(block) - 1, 2)),
+            default=0,
+        )
+        > 500
+    )
+
+
+def internal_gaps(pcm: bytes) -> list[tuple[float, float]]:
+    loud = [_frame_is_loud(pcm[i : i + FRAME_BYTES]) for i in range(0, len(pcm), FRAME_BYTES)]
+    if True not in loud:
+        return []
+    first, last = loud.index(True), len(loud) - 1 - loud[::-1].index(True)
+    gaps: list[tuple[float, float]] = []
+    start = None
+    for index in range(first, last + 1):
+        if not loud[index] and start is None:
+            start = index
+        elif loud[index] and start is not None:
+            if (index - start) * FRAME_MS / 1000 >= CLIP_GAP_MIN_S:
+                gaps.append((start * FRAME_MS / 1000, index * FRAME_MS / 1000))
+            start = None
+    return gaps
 
 
 def _pcm16k_f32_to_pcm24(wave) -> bytes:
@@ -451,13 +529,36 @@ async def _wait_reply_done(rec: list, play: Playback, since: float, quiet_s: flo
     return False
 
 
-async def _run_act(ws, act, idx: int, rec: list, marks: dict, speaking: asyncio.Event, play: Playback) -> None:
+async def _run_act(
+    ws,
+    act,
+    idx: int,
+    rec: list,
+    marks: dict,
+    speaking: asyncio.Event,
+    play: Playback,
+    speed: float,
+) -> None:
     prerendered = {
-        name: _pcm(getattr(act, name))
+        name: _pcm(getattr(act, name), speed)
         for name in ("text", "first", "rest", "trigger", "interrupt")
         if hasattr(act, name)
     }
-    if isinstance(act, Say):
+    if isinstance(act, Clip):
+        pcm = _decode_clip(act.path)
+        gaps = internal_gaps(pcm)
+        started = time.monotonic()
+        marks[f"a{idx}.speech_start"] = started + leading_silence_seconds(pcm)
+        marks[f"a{idx}.gap_start"] = started + (gaps[0][0] if gaps else leading_silence_seconds(pcm))
+        print(
+            f"  · clip {act.path.name}: {len(pcm) / FRAME_BYTES * FRAME_MS / 1000:.1f}s, pauses {[(round(a, 2), round(b, 2)) for a, b in gaps]}",
+            file=sys.stderr,
+        )
+        await _send_pcm(ws, pcm)
+        marks[f"a{idx}.speech_end"] = time.monotonic() - trailing_silence_seconds(pcm)
+        await _send_silence(ws, TRAILING_SILENCE_S)
+        await _wait_reply_done(rec, play, marks[f"a{idx}.speech_end"], 1.5, RESPONSE_TIMEOUT)
+    elif isinstance(act, Say):
         await _send_pcm(ws, prerendered["text"])
         # The clip ends in ~0.3s of synthesized silence; the caller's voice stopped before that.
         marks[f"a{idx}.speech_end"] = time.monotonic() - trailing_silence_seconds(prerendered["text"])
@@ -522,6 +623,7 @@ async def _drive(
     tape: Tape,
     echo_gain: float,
     api_base_url: str,
+    speed: float,
 ) -> tuple[list, dict, list, dict]:
     ws_url = f"{api_base_url.replace('http', 'ws', 1)}/api/playground/web-call?assistant_id={assistant_id}"
     subprotocols = [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", APP_SUBPROTOCOL]
@@ -593,7 +695,7 @@ async def _drive(
             for i, act in enumerate(tape.acts):
                 if state["ended"]:
                     break
-                await _run_act(ws, act, i, rec, marks, speaking, play)
+                await _run_act(ws, act, i, rec, marks, speaking, play, speed)
             with contextlib.suppress(Exception):
                 await ws.send(json.dumps({"type": "end"}))
             await asyncio.sleep(0.3)
@@ -611,7 +713,8 @@ def _score(tape: Tape, rec: list, marks: dict, texts: list) -> tuple[str, object
     if metric == "response_latency_series":
         return metric, latency_series(rec, marks)
     if metric == "pause_audible_interruption":
-        gs, end = marks.get("a0.gap_start"), marks.get("a0.speech_end")
+        start = "a0.speech_start" if any(isinstance(act, Clip) for act in tape.acts) else "a0.gap_start"
+        gs, end = marks.get(start), marks.get("a0.speech_end")
         return metric, None if gs is None or end is None else score_pause_audible(rec, gs, end)
     if metric == "pause_text_committed":
         gs, end = marks.get("a0.gap_start"), marks.get("a0.speech_end")
@@ -645,6 +748,7 @@ async def _run(
     api_base_url: str,
     corpus_pause: Path | None,
     corpus_gap: float,
+    speed: float,
 ) -> int:
     check_server(api_base_url)
     auth = get_auth_headers(api_base_url, DEFAULT_EMAIL, DEFAULT_PASSWORD)
@@ -670,12 +774,16 @@ async def _run(
     for tape in [t for _ in range(repeat) for t in tapes]:
         print(f"\n▶ {tape.label}  ({tape.stresses})", file=sys.stderr)
         try:
-            rec, marks, texts, st = await _drive(token, assistant_id, tape, echo_gain, api_base_url)
+            rec, marks, texts, st = await _drive(token, assistant_id, tape, echo_gain, api_base_url, speed)
         except Exception as e:
             rows.append((tape.label, tape.stresses, "ERROR", str(e)[:60]))
             worst = max(worst, 2)
             continue
         metric, value = _score(tape, rec, marks, texts)
+        if any(isinstance(act, Clip) for act in tape.acts):
+            since = marks.get("a0.speech_start", 0.0)
+            replies = [txt for at, who, txt in texts if who == "assistant" and at >= since and txt.strip()]
+            print(f"  · assistant replied: {replies}", file=sys.stderr)
         verdict = "ERROR" if st["error"] else _verdict(metric, value)
         if verdict == "n/a" and not replied(rec, marks):
             verdict = "NO-REPLY"
@@ -741,6 +849,13 @@ async def _run(
 
 
 def _selftest() -> int:
+    loud, quiet = b"\x00\x40" * (FRAME_BYTES // 2), bytes(FRAME_BYTES)
+    paused_turn = loud * 5 + quiet * 15 + loud * 5 + quiet * 3 + loud * 5 + quiet * 20
+    assert internal_gaps(paused_turn) == [(5 * FRAME_MS / 1000, 20 * FRAME_MS / 1000)]
+    assert internal_gaps(loud * 10) == []
+    assert internal_gaps(quiet * 10) == []
+    assert score_pause_audible([(0.3, "audio")], 0.2, 1.0) is True
+    assert score_pause_audible([(1.5, "audio")], 0.2, 1.0) is False
     assert score_barge_overlap([(1.9, "user_on")], 0.4, 5.0) == 1500
     assert score_barge_overlap([], 0.4, 5.0) == 4600  # never told to stop → heard to the end of the buffer
     assert score_barge_overlap([(1.9, "user_on")], 0.4, 0.2) is None  # already quiet → nothing interrupted
@@ -814,6 +929,12 @@ def main() -> None:
         help="replay an exact smart_turn *-partial-*.npy prefix, pause, then its complete waveform remainder",
     )
     parser.add_argument("--corpus-gap", type=float, default=0.45, help="mid-utterance gap for --corpus-pause")
+    parser.add_argument(
+        "--speed",
+        type=float,
+        default=CALLER_SPEED,
+        help="caller TTS tempo for synthesized tapes (0.75 slow, 1.25 fast)",
+    )
     args = parser.parse_args()
     sys.exit(
         _selftest()
@@ -828,6 +949,7 @@ def main() -> None:
                 args.base_url,
                 args.corpus_pause,
                 args.corpus_gap,
+                args.speed,
             )
         )
     )

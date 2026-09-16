@@ -2,13 +2,14 @@ import asyncio
 import logging
 import re
 from contextlib import contextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import orjson
 import pytest
 from pydantic_ai.usage import RunUsage
-from tests.handlers._factories import make_web_handler
+from tests.handlers._factories import DrivenClock, make_web_handler
 from tests.handlers._native_audio import deliver_native_audio
 from tests.handlers._parity import LEG_IDS as MEDIA_LEG_IDS
 from tests.handlers._parity import LEGS as MEDIA_LEGS
@@ -232,7 +233,7 @@ async def test_redrive_rechecks_identity_between_context_and_response(make_leg, 
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("boundary", ["unchanged", "caller", "assistant", "socket"])
+@pytest.mark.parametrize("boundary", ["unchanged", "caller", "assistant", "socket", "monitoring"])
 @pytest.mark.parametrize("phase", ["narrated", "empty", "suppressed", "denial", "answer", "synthesis", "speculation"])
 async def test_kb_recovery_keeps_evidence_with_its_origin(
     make_leg,
@@ -304,6 +305,8 @@ async def test_kb_recovery_keeps_evidence_with_its_origin(
         elif boundary == "socket":
             h.provider_ws = AsyncMock()
             h.provider_ws.state.name = "OPEN"
+        elif boundary == "monitoring":
+            h.state.monitoring = True
         history = [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
         audio = leg.audio_bytes()
         debt = h._cp_owed_since
@@ -814,9 +817,7 @@ async def test_a_narrated_search_is_answered_off_band_and_spoken_not_re_driven()
         handler._cp_play_reengagement = AsyncMock(return_value=True)
         await handler._cp_recover_narrated_search(handler.provider_ws, QUERY)
 
-    spoken = [call.args[0] for call in handler._cp_play_reengagement.await_args_list]
-    assert spoken[0] in TOOL_FILLER_LINES
-    assert len(spoken) == 1
+    handler._cp_play_reengagement.assert_not_awaited()
     assert _prepared_spoken(handler) == ["Стрижка стоит 2 500 рублей."]
     assert not [item for item in _sent(handler) if item.get("type") == "response.create"]
     assert handler._cp_owed_since == 0.0
@@ -850,14 +851,26 @@ async def test_consecutive_rescues_rotate_the_bridge_line_instead_of_repeating_i
         patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
     ):
         backend.return_value.search = AsyncMock(return_value=FACTS)
-        backend.return_value.answer = AsyncMock(return_value=KbAnswer("Стрижка стоит 2 500 рублей.", 10, 5))
-        handler._cp_play_reengagement = AsyncMock(return_value=True)
+        released = asyncio.Event()
+
+        async def answer(*args):
+            await released.wait()
+            return KbAnswer("Стрижка стоит 2 500 рублей.", 10, 5)
+
+        async def play(text, pcm, turn):
+            if text in TOOL_FILLER_LINES:
+                released.set()
+            return True
+
+        backend.return_value.answer = AsyncMock(side_effect=answer)
+        handler._cp_play_prepared_reengagement.side_effect = play
         await handler._cp_recover_narrated_search(handler.provider_ws, QUERY)
         handler.state.messages = []
         handler._cp_caller_turns += 1
+        released.clear()
         await handler._cp_recover_narrated_search(handler.provider_ws, QUERY)
 
-    spoken = [call.args[0] for call in handler._cp_play_reengagement.await_args_list]
+    spoken = _prepared_spoken(handler)
     bridges = [line for line in spoken if line in TOOL_FILLER_LINES]
     assert len(bridges) == 2
     assert bridges[0] != bridges[1]
@@ -890,9 +903,7 @@ async def test_a_silent_off_band_answer_falls_back_to_the_grounded_re_drive():
         handler._cp_play_reengagement = AsyncMock(return_value=True)
         await handler._cp_recover_narrated_search(handler.provider_ws, QUERY)
 
-    spoken = [call.args[0] for call in handler._cp_play_reengagement.await_args_list]
-    assert len(spoken) == 1
-    assert spoken[0] in TOOL_FILLER_LINES
+    assert _prepared_spoken(handler) == []
     assert [item for item in _sent(handler) if item.get("type") == "response.create"]
 
 
@@ -942,8 +953,7 @@ async def test_a_suppressed_denial_with_no_off_band_answer_still_speaks_the_mode
         await handler._cp_replace_suppressed_denial("Точно не подскажу. Могу помочь с чем-то ещё?")
 
     spoken = [call.args[0] for call in handler._cp_play_reengagement.await_args_list]
-    assert spoken[0] in TOOL_FILLER_LINES
-    assert spoken[1:] == ["Точно не подскажу. Могу помочь с чем-то ещё?"]
+    assert spoken == ["Точно не подскажу. Могу помочь с чем-то ещё?"]
 
 
 async def test_a_suppressed_denial_prefers_the_off_band_answer_over_the_denial():
@@ -958,9 +968,7 @@ async def test_a_suppressed_denial_prefers_the_off_band_answer_over_the_denial()
 
         await handler._cp_replace_suppressed_denial("Точно не подскажу.")
 
-    spoken = [call.args[0] for call in handler._cp_play_reengagement.await_args_list]
-    assert spoken[0] in TOOL_FILLER_LINES
-    assert len(spoken) == 1
+    handler._cp_play_reengagement.assert_not_awaited()
     assert _prepared_spoken(handler) == ["Стрижка стоит 2 500 рублей."]
 
 
@@ -1205,15 +1213,16 @@ async def test_forced_retrieval_and_answer_tts_run_while_the_lookup_bridge_is_pl
         await release_answer.wait()
         return KbAnswer("Стрижка стоит 2 500 рублей.", 10, 5)
 
-    async def _play(text, **kwargs):
+    async def _play(text, pcm, turn):
         if text in TOOL_FILLER_LINES:
             await asyncio.wait_for(answer_started.wait(), 0.1)
             release_answer.set()
             await asyncio.wait_for(answer_tts_started.wait(), 0.1)
         return True
 
-    async def _synthesize(*args, **kwargs):
-        answer_tts_started.set()
+    async def _synthesize(text):
+        if text == "Стрижка стоит 2 500 рублей.":
+            answer_tts_started.set()
         return SynthesizedSpeech(b"\x00\x00", ())
 
     with (
@@ -1221,15 +1230,15 @@ async def test_forced_retrieval_and_answer_tts_run_while_the_lookup_bridge_is_pl
         patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
     ):
         backend.return_value.answer = _answer
-        handler._cp_play_reengagement = AsyncMock(side_effect=_play)
+        handler._cp_play_prepared_reengagement = AsyncMock(side_effect=_play)
         handler._cp_synthesize_reengagement = AsyncMock(side_effect=_synthesize)
         handler._cp_pending_caller_text = lambda: QUERY
-        assert await handler._cp_replace_suppressed_denial("У меня нет такой информации.") is True
+        async with asyncio.timeout(2):
+            assert await handler._cp_replace_suppressed_denial("У меня нет такой информации.") is True
 
-    spoken = [call.args[0] for call in handler._cp_play_reengagement.await_args_list]
+    spoken = _prepared_spoken(handler)
     assert spoken[0] in TOOL_FILLER_LINES
-    assert len(spoken) == 1
-    assert _prepared_spoken(handler) == ["Стрижка стоит 2 500 рублей."]
+    assert spoken[1:] == ["Стрижка стоит 2 500 рублей."]
     assert handler._cp_answered_turn == handler._cp_caller_turns
 
 
@@ -1243,21 +1252,369 @@ async def test_narrated_and_denial_recovery_share_one_bridged_answer_attempt():
         return True
 
     with _handler() as handler:
-        handler._cp_answer_while_bridging_once = AsyncMock(side_effect=_attempt)
+        handler._cp_answer_kb_once = AsyncMock(side_effect=_attempt)
         narrated = asyncio.create_task(handler._cp_answer_while_bridging(handler.provider_ws, QUERY, FACTS))
         await started.wait()
         denial = asyncio.create_task(handler._cp_answer_while_bridging(handler.provider_ws, QUERY, FACTS))
         await asyncio.sleep(0)
 
-        handler._cp_answer_while_bridging_once.assert_awaited_once_with(
+        handler._cp_answer_kb_once.assert_awaited_once_with(
             handler.provider_ws,
             QUERY,
             FACTS,
             (handler._cp_tool_generation(), handler._cp_caller_turns),
+            True,
+            "recovered",
         )
         release.set()
 
         assert await asyncio.gather(narrated, denial) == [True, True]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("phase", ["answer", "synthesis"])
+async def test_recovery_adopts_in_flight_preparation_without_repeating_paid_work(
+    make_leg,
+    phase,
+    lifecycle_leg,
+    db_session,
+    monkeypatch,
+):
+    team_leg = await lifecycle_leg(make_leg)
+    h = team_leg.h
+    leg = ParityLeg(team_leg.name, h)
+    team_leg.dispatcher.vector_store_id = STORE_ID
+    h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
+    h._cp_on_caller_turn()
+    await h._cp_commit_caller_turn(QUERY, TurnPlacementEnum.NEW_TURN)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def answer(*args):
+        if phase == "answer":
+            entered.set()
+            await release.wait()
+        return KbAnswer(FACTS, 10, 5)
+
+    async def synth(*args, **kwargs):
+        if phase == "synthesis":
+            entered.set()
+            await release.wait()
+        return SynthesizedSpeech(RECOVERY_PCM, ())
+
+    async def bridge(pending, text):
+        release.set()
+        return True
+
+    backend = SimpleNamespace(search=AsyncMock(return_value=FACTS), answer=AsyncMock(side_effect=answer))
+    synthesize = AsyncMock(side_effect=synth)
+    monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: backend)
+    monkeypatch.setattr(control_plane, "synthesize_timed_line", synthesize)
+    monkeypatch.setattr(control_plane, "TIMEOUTS", replace(TIMEOUTS, KB_SPECULATION_WAIT=0.01))
+    monkeypatch.setattr(control_plane.CostService, "record_chat_completion", AsyncMock())
+    monkeypatch.setattr(control_plane.CostService, "record_cost", AsyncMock())
+    h._cp_bridge_the_wait = bridge
+    h._cp_launch_kb_prefetch(QUERY)
+    h._cp_launch_kb_speculation(QUERY)
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.wait_for(h._cp_recover_narrated_search(h.provider_ws, QUERY), 2)
+        await h._cp_drain_history()
+        backend.search.assert_awaited_once()
+        backend.answer.assert_awaited_once()
+        synthesize.assert_awaited_once()
+        assert leg.audio_bytes() == (RECOVERY_PCM if leg.name == "web" else lin2ulaw(RECOVERY_PCM))
+        assert await leg.assistant_lines() == [FACTS]
+        assert h._cp_answered_turn == h._cp_caller_turns
+        await _assert_lifecycle_history(
+            team_leg,
+            db_session,
+            [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages],
+        )
+    finally:
+        release.set()
+        h._cancel_control_tail()
+        await h._cp_drain_history()
+        await h._cp_drain_costs()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("filler", ["obsolete", "failed", "waiting", "interrupted"])
+async def test_optional_filler_never_withholds_a_prepared_answer(
+    make_leg,
+    filler,
+    lifecycle_leg,
+    db_session,
+    monkeypatch,
+):
+    team_leg = await lifecycle_leg(make_leg)
+    h = team_leg.h
+    leg = ParityLeg(team_leg.name, h)
+    team_leg.dispatcher.vector_store_id = STORE_ID
+    h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
+    h._cp_on_caller_turn()
+    await h._cp_commit_caller_turn(QUERY, TurnPlacementEnum.NEW_TURN)
+    answer_released = asyncio.Event()
+    answer_synthesized = asyncio.Event()
+    filler_pcm = b"\x00\x10" * 480
+    send_audio = h._cp_send_audio_chunk
+
+    async def send(pcm, rate):
+        sent = await send_audio(pcm, rate)
+        if filler in {"waiting", "interrupted"} and not answer_released.is_set():
+            answer_released.set()
+            if filler == "interrupted":
+                h._cp_on_caller_turn()
+                h.turn.caller_speaking = True
+        return sent
+
+    async def answer(*args):
+        await answer_released.wait()
+        return KbAnswer(FACTS)
+
+    async def synth(text, *args, **kwargs):
+        if text == FACTS:
+            answer_synthesized.set()
+            return SynthesizedSpeech(RECOVERY_PCM, ())
+        assert text == TOOL_FILLER_LINES[0]
+        if filler in {"waiting", "interrupted"}:
+            return SynthesizedSpeech(filler_pcm, ())
+        answer_released.set()
+        await answer_synthesized.wait()
+        await asyncio.sleep(0)
+        return None if filler == "failed" else SynthesizedSpeech(filler_pcm, ())
+
+    backend = SimpleNamespace(answer=AsyncMock(side_effect=answer))
+    monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: backend)
+    monkeypatch.setattr(control_plane, "synthesize_timed_line", synth)
+    monkeypatch.setattr(control_plane.CostService, "record_chat_completion", AsyncMock())
+    monkeypatch.setattr(control_plane.CostService, "record_cost", AsyncMock())
+    h._cp_send_audio_chunk = send
+    try:
+        async with asyncio.timeout(2):
+            assert await h._cp_answer_while_bridging(h.provider_ws, QUERY, FACTS)
+        frame_bytes = int(h._cp_audio_rate * 2 * h._cp_chunk_seconds)
+        heard_filler = filler_pcm[:frame_bytes] if filler == "interrupted" else filler_pcm
+        expected_pcm = (heard_filler if filler in {"waiting", "interrupted"} else b"") + (
+            RECOVERY_PCM if filler != "interrupted" else b""
+        )
+        expected_lines = (
+            [""] if filler == "interrupted" else ([TOOL_FILLER_LINES[0], FACTS] if filler == "waiting" else [FACTS])
+        )
+        assert leg.audio_bytes() == (expected_pcm if leg.name == "web" else lin2ulaw(expected_pcm))
+        assert await leg.assistant_lines() == expected_lines
+        if filler == "interrupted":
+            assert h.state.messages[-1].interrupted
+        await _assert_lifecycle_history(
+            team_leg,
+            db_session,
+            [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages],
+        )
+    finally:
+        answer_released.set()
+        h._cancel_control_tail()
+        await h._cp_drain_history()
+        await h._cp_drain_costs()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("phase", ["synthesis", "playback"])
+async def test_optional_filler_never_replaces_existing_speech(make_leg, phase, lifecycle_leg, db_session, monkeypatch):
+    team_leg = await lifecycle_leg(make_leg)
+    h = team_leg.h
+    leg = ParityLeg(team_leg.name, h)
+    h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
+    entered, release, pending_release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    send_audio = h._cp_send_audio_chunk
+
+    async def synth(text, *args, **kwargs):
+        if text == FACTS and phase == "synthesis":
+            entered.set()
+            await release.wait()
+        return SynthesizedSpeech(RECOVERY_PCM, ())
+
+    async def send(pcm, rate):
+        if phase == "playback" and not entered.is_set():
+            entered.set()
+            await release.wait()
+        return await send_audio(pcm, rate)
+
+    monkeypatch.setattr(control_plane, "synthesize_timed_line", synth)
+    monkeypatch.setattr(control_plane.CostService, "record_cost", AsyncMock())
+    h._cp_send_audio_chunk = send
+    speech = asyncio.create_task(h._cp_play_reengagement(FACTS))
+    pending = asyncio.create_task(pending_release.wait())
+    bridge = None
+    try:
+        async with asyncio.timeout(2):
+            await entered.wait()
+            bridge = asyncio.create_task(h._cp_bridge_the_wait(pending, TOOL_FILLER_LINES[0]))
+            for _ in range(10):
+                await asyncio.sleep(0)
+            release.set()
+            assert await bridge is False
+            assert await speech is True
+        assert await leg.assistant_lines() == [FACTS]
+        assert leg.audio_bytes() == (RECOVERY_PCM if leg.name == "web" else lin2ulaw(RECOVERY_PCM))
+        await _assert_lifecycle_history(
+            team_leg,
+            db_session,
+            [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages],
+        )
+    finally:
+        release.set()
+        pending_release.set()
+        await asyncio.gather(*(task for task in (speech, pending, bridge) if task is not None), return_exceptions=True)
+        await h._cp_drain_history()
+        await h._cp_drain_costs()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("answers", [False, True], ids=["silent-retry", "useful-retry"])
+async def test_response_retry_has_its_own_quiet_deadline_without_resetting_caller_wait(
+    make_leg,
+    answers,
+    lifecycle_leg,
+    db_session,
+    monkeypatch,
+):
+    team_leg = await lifecycle_leg(make_leg)
+    h = team_leg.h
+    leg = ParityLeg(team_leg.name, h)
+    h.clock.advance(10)
+    h.state.waiting_for_initial_greeting = False
+    h._cp_on_caller_turn()
+    await h._cp_commit_caller_turn(QUERY, TurnPlacementEnum.NEW_TURN)
+    owed_since = h._cp_owed_since
+    h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE + 0.1)
+
+    await h._maybe_recover_dead_turn(False, False, False, None, TurnVerdictEnum.EMPTY, "")
+    assert any(orjson.loads(call.args[0])["type"] == "response.create" for call in h.provider_ws.send.await_args_list)
+    await h._cp_tick_response_debt()
+    assert not h._reconnect_requested
+    assert h._cp_owed_since == owed_since
+    h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE - 0.1)
+    await h._cp_tick_response_debt()
+    assert not h._reconnect_requested
+
+    if answers:
+        response_id = "resp_fresh_retry_01"
+        await _lifecycle_event(leg, {"type": "response.created", "response": {"id": response_id}})
+        await _lifecycle_event(leg, {"type": "response.output_text.delta", "response_id": response_id, "delta": FACTS})
+        heard = await deliver_native_audio(leg, monkeypatch, response_id, RECOVERY_PCM)
+        await _lifecycle_event(leg, _lifecycle_done(response_id, FACTS))
+        await h._cp_await_tail()
+        assert leg.audio_bytes() == heard
+        assert await leg.assistant_lines() == [FACTS]
+        await _assert_lifecycle_history(
+            team_leg,
+            db_session,
+            [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages],
+        )
+    h.clock.advance(0.2)
+    await h._cp_tick_response_debt()
+    assert h._reconnect_requested is (not answers)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("boundary", ["unchanged", "caller", "assistant", "socket", "failed"])
+async def test_only_a_current_successful_request_refreshes_the_response_deadline(make_leg, boundary):
+    leg = make_leg(clock=DrivenClock())
+    h = leg.h
+    ws = h.provider_ws
+    entered, release = asyncio.Event(), asyncio.Event()
+    h.clock.advance(10)
+
+    async def send(payload):
+        entered.set()
+        await release.wait()
+        if boundary == "failed":
+            raise ConnectionError("response request was not accepted")
+
+    ws.send.side_effect = send
+    task = asyncio.create_task(h._cp_redrive_answer(ws, kb_grounded_recovery_command(FACTS, ""), None))
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        if boundary == "caller":
+            h._cp_on_caller_turn()
+        elif boundary == "assistant":
+            leg.dispatcher.retarget(leg.dispatcher.ctx)
+        elif boundary == "socket":
+            h.provider_ws = AsyncMock()
+        h.clock.advance(1)
+        release.set()
+        await asyncio.wait_for(task, 2)
+        assert h.turn.last_response_request_monotonic == (h.clock.now() if boundary == "unchanged" else 0.0)
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("denial_first", [False, True])
+async def test_a_denial_recovery_cannot_interrupt_the_prepared_answer_already_being_delivered(
+    make_leg,
+    denial_first,
+    lifecycle_leg,
+    db_session,
+    monkeypatch,
+):
+    team_leg = await lifecycle_leg(make_leg)
+    h = team_leg.h
+    leg = ParityLeg(team_leg.name, h)
+    team_leg.dispatcher.vector_store_id = STORE_ID
+    h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
+    h._cp_on_caller_turn()
+    await h._cp_commit_caller_turn(QUERY, TurnPlacementEnum.NEW_TURN)
+    backend = SimpleNamespace(search=AsyncMock(return_value=FACTS), answer=AsyncMock(return_value=KbAnswer(FACTS)))
+    synth = AsyncMock(return_value=SynthesizedSpeech(RECOVERY_PCM, ()))
+    monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: backend)
+    monkeypatch.setattr(control_plane, "synthesize_timed_line", synth)
+    monkeypatch.setattr(control_plane.CostService, "record_chat_completion", AsyncMock())
+    monkeypatch.setattr(control_plane.CostService, "record_cost", AsyncMock())
+    h._cp_launch_kb_prefetch(QUERY)
+    h._cp_launch_kb_speculation(QUERY)
+    await h._cp_kb_speculation
+    entered, release = asyncio.Event(), asyncio.Event()
+    send_audio = h._cp_send_audio_chunk
+
+    async def blocked_send(pcm, rate):
+        entered.set()
+        await release.wait()
+        return await send_audio(pcm, rate)
+
+    h._cp_send_audio_chunk = blocked_send
+    first = asyncio.create_task(
+        h._cp_replace_suppressed_denial(DENIAL)
+        if denial_first
+        else h._cp_deliver_speculation(h.provider_ws, QUERY, "dead_air")
+    )
+    second = None
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        second = asyncio.create_task(
+            h._cp_deliver_speculation(h.provider_ws, QUERY, "dead_air")
+            if denial_first
+            else h._cp_replace_suppressed_denial(DENIAL)
+        )
+        for _ in range(30):
+            await asyncio.sleep(0)
+        release.set()
+        assert await asyncio.wait_for(asyncio.gather(first, second), 2) == [True, True]
+        assert await leg.assistant_lines() == [FACTS]
+        assert leg.audio_bytes() == (RECOVERY_PCM if leg.name == "web" else lin2ulaw(RECOVERY_PCM))
+        backend.answer.assert_awaited_once()
+        synth.assert_awaited_once()
+        await _assert_lifecycle_history(
+            team_leg,
+            db_session,
+            [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages],
+        )
+    finally:
+        release.set()
+        await asyncio.gather(*(t for t in (first, second) if t is not None), return_exceptions=True)
+        h._cancel_control_tail()
+        await h._cp_drain_history()
+        await h._cp_drain_costs()
 
 
 async def test_an_empty_forced_answer_still_records_the_file_search_cost():
@@ -1292,9 +1649,7 @@ async def test_a_suppressed_denial_falls_back_to_the_prefetch_query_when_the_tur
 
     backend.return_value.answer.assert_awaited_once()
     assert backend.return_value.answer.await_args.args[1] == QUERY
-    spoken = [call.args[0] for call in handler._cp_play_reengagement.await_args_list]
-    assert spoken[0] in TOOL_FILLER_LINES
-    assert len(spoken) == 1
+    handler._cp_play_reengagement.assert_not_awaited()
     assert _prepared_spoken(handler) == ["Стрижка стоит 2 500 рублей."]
 
 
@@ -1356,8 +1711,7 @@ async def test_a_stale_fallback_denial_is_never_spoken_into_the_next_turn():
         await handler._cp_replace_suppressed_denial("Не подскажу про шум.")
 
     spoken = [call.args[0] for call in handler._cp_play_reengagement.await_args_list]
-    assert any(line in TOOL_FILLER_LINES for line in spoken)
-    assert "Не подскажу про шум." not in spoken
+    assert spoken == []
 
 
 def test_an_assistant_with_no_knowledge_base_never_suppresses_a_denial():

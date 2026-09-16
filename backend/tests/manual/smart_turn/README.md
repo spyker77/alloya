@@ -383,7 +383,17 @@ lever — re-ask on `input_audio_buffer.committed` (~95ms) rather than on a 700m
 mitigation nearly free. Stall position is run-specific (turn 2 in one run, turn 3 in the next); do not
 build anything on the clustering.
 
-## ★★★ Ladder audit and the two-rung operating point (measured 2026-09-01)
+## Current cap simulation — 2026-09-15
+
+`tune.py` now prices ordinary confirmed-input turns using the engine's current cap: 900ms from
+silence onset, extended to 1800ms when the last probability is below the final configured threshold.
+Both scalar reports and the vectorized policy sweep use that rule. The false-split estimate still
+prices model commits under the stated pause-survival prior; it does not estimate cap-induced cuts
+or reproduce carrier echo/APM. Provisional carrier speech keeps the ordinary cap. The historical
+September 1 table below used a fixed 900ms cap and is not a current latency guarantee. Read the
+effective configuration before evaluating an operating point; this change did not tune thresholds.
+
+## ★★★ Ladder audit and the two-rung operating point — history (measured 2026-09-01)
 
 The first policy report understated both ends of the latency distribution. It priced a score at its start
 rather than when inference returned, and treated the cap as 900ms after the 100ms acoustic close even though

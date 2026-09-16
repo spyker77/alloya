@@ -174,20 +174,34 @@ def assistant_timeline():
     return _fetch
 
 
+async def _assistant_transcripts(db: AsyncSession, workspace_id, call_sid: str | None) -> list[str]:
+    query = (
+        select(Message.call_id, Message.content)
+        .join(Call, Message.call_id == Call.id)
+        .where(Call.workspace_id == workspace_id, Message.speaker == SpeakerEnum.ASSISTANT)
+        .order_by(Message.created_at, Message.id)
+    )
+    if call_sid is not None:
+        query = query.where(Call.call_sid == call_sid)
+    rows = await db.execute(query)
+    triples = [(str(call_id), "assistant", content) for call_id, content in rows.all()]
+    assert not echo_pairs(triples)
+    return [content for _, _, content in triples]
+
+
 @pytest.fixture
-def assistant_transcripts():
+def assistant_transcripts(call_assistant_transcripts):
     async def _fetch(workspace_id) -> list[str]:
-        # Commits from the app process, so read through the real engine (not the rolled-back _override_db session).
+        return await call_assistant_transcripts(workspace_id, None)
+
+    return _fetch
+
+
+@pytest.fixture
+def call_assistant_transcripts():
+    async def _fetch(workspace_id, call_sid: str | None) -> list[str]:
         async with AsyncSession(engine, expire_on_commit=False) as db:
-            rows = await db.execute(
-                select(Message.call_id, Message.content)
-                .join(Call, Message.call_id == Call.id)
-                .where(Call.workspace_id == workspace_id, Message.speaker == SpeakerEnum.ASSISTANT)
-                .order_by(Message.created_at, Message.id)
-            )
-            triples = [(str(call_id), "assistant", content) for call_id, content in rows.all()]
-            assert not echo_pairs(triples)
-            return [content for _, _, content in triples]
+            return await _assistant_transcripts(db, workspace_id, call_sid)
 
     return _fetch
 

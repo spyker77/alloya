@@ -24,6 +24,13 @@ class MessageInput:
     interrupted: bool = False
 
 
+def last_caller_sequence(messages: list[MessageInput]) -> int | None:
+    return next(
+        (index for index in range(len(messages) - 1, -1, -1) if messages[index].speaker is SpeakerEnum.CALLER),
+        None,
+    )
+
+
 def is_meaningful_transcript(text: str) -> bool:
     return any(c.isdigit() for c in text) or sum(c.isalpha() for c in text) >= 2
 

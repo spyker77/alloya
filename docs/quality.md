@@ -77,6 +77,242 @@ than trusting a stale row.
 
 Moved from `backend/tests/BEHAVIOUR_MATRIX.md` on 2026-09-14: the matrix keeps scenario contracts and their instruments; this log keeps dated results. Each entry describes the source and instrument revision it measured, not the current tree. Newest first.
 
+### Callback/readback and KB-recovery review — 2026-09-15
+
+The callback request marker now uses the canonical caller row, not a counter that ASR revisions
+advance. Four PostgreSQL lifecycle controls reproduced forged-consent scheduling within one caller
+row, including reissued provider IDs. Partial phone prefixes and unrelated price digits no longer
+count as a full readback; this supersedes the September 14 interrupted-number acceptance below.
+The existing bounded-refusal escape remains model-dependent, not a deterministic consent proof.
+Correction and human takeover revoke preparation; an already-dispatched booking drains and is
+recorded, without a stale spoken confirmation. The recovery-origin matrix also covers takeover.
+
+Four more red controls exposed the callback filler's provisional-input boundary: raw echo could
+discard a valid request, while an already-committed provisional turn allowed booking before its
+transcript could reveal a correction. The existing floor-resolution wait now settles that input
+with zero additional quiet grace. Six engine/playback orderings cover echo, correction and absent
+resolution; the focused callback/manual-turn/harness set passed 425 checks.
+The first full E2E matrix also exposed a newly added greeting assertion counting the whole shared
+workspace. Call-scoped transcript reads now retain that assertion without including earlier calls;
+SQL and scenario-entry controls cover the scope. Workspace-wide reads remain explicit for aggregate
+probes. This was a harness defect, not evidence of five greetings in one call.
+
+KB recovery adopts matching in-flight preparation instead of cancelling it at the consumer timeout
+and repeating generation/TTS. A shared delivery owner prevents a denial recovery from interrupting
+the prepared answer; both arrival orders assert actual PCM and persisted history. Useful work
+finishing during filler synthesis makes that filler obsolete; an existing reply is never replaced
+by an optional acknowledgement. A failed filler cannot discard a healthy answer. Red controls and
+focused green checks are retained under ignored `voice-readiness.90IEce`; a filtered coverage exit
+is not a full-suite pass.
+
+Three frozen six-call browser-provider banks reused identical caller PCM (capabilities, cheapest
+tariff, YCLIENTS; two repetitions). All 18 attempts are retained, without replacement retries.
+The baseline's first audio was 2.82–3.76s; reusing preparation alone gave 1.38–3.41s, but the 1.38s
+reply began with an unrecognized KB denial, not a correct useful answer. Fillers put the capability
+answer near 6.3s even after reuse. One long answer exceeded the harness observation window; its
+audio remains available but its completion is not certified. The experiment overlapping prefetch
+with managed answer generation without early snippets gave 3.01–4.05s first audio and was removed.
+It did not justify losing early evidence or paying speculative generation before the precheck.
+These sequential small banks are defect discovery, not a calibrated ranking or a causal estimate.
+
+Six further trace calls exposed a retry deadline measured from before the new response request.
+Successful current-origin requests now get their own quiet deadline without resetting total caller
+wait. A separate network-disabled real-handler probe caught the reconnect watchdog erasing debt
+while the fresh socket was still being adopted; both legs now retain the pending answer through
+the first restored request and escalate if the replacement remains silent.
+
+The final latency comparison used a fixed 45s observation window, identical caller PCM and six
+calls per arm. Useful-answer PCM began at an observed median 4.61s before optional-filler repair
+and 3.73s after it; ranges were 3.09–6.10s and 3.15–5.80s. Three lookup fillers became one, not zero.
+All twelve fixed-window answers completed, but the minimum useful-answer delay remains around
+three seconds. Provider load and answer length confound this small sequential comparison; these
+are received-PCM/estimated-playout measurements, not a causal speedup or production p90 guarantee.
+
+A full backend run also caught cancellation leaving a SpeechKit RPC active. In a real-gRPC probe
+with concurrent healthy synthesis, 2/100 cancelled requests stayed active before explicit cleanup,
+0/100 afterward. Buffered synthesis now cancels its own RPC in `finally`; it does not close the
+shared channel or cancel a sibling request. The guard observes transport completion rather than
+depending on Python generator finalization. The subsequent full backend suite passed 9,356 tests
+with one existing xfail and 92.81% coverage, before the final reconnect/QA-caller follow-up.
+
+The unpaced Gemini capture gate remained 0/2, while controlled fully-heard confirmations produced
+4/4 exact single-booking notices. Review found that the QA caller received whole native audio chunks
+ahead of playback and ignored `stop_playback`. Its input now uses the existing bounded frame buffer
+and paced delivery; a socket-level red control covers pacing, clearing and task cleanup. With the
+same two capture goals, `make vitals CALLER=gemini` then passed 19/19 extraction cases, 62/62 control
+cases and 2/2 live callback journeys. The runtime candidate was
+`dc7b4014848a92dadff482a76473aa06f82fe973f20132c55cbf90247e222ae3` (SHA256 of the diff from
+`5a54212e06c486c20d1b9e9c0409a59a867e65d0`). Earlier failures remain recorded; this is a changed
+instrument, not replacement retries or a two-call reliability estimate. Repeated native callback
+confirmations and a redundant extraction filler after booking remain UX observations.
+
+The expanded capture bank passed two of three cases: two-number selection and day-after-tomorrow;
+the corrected-number case failed. Realtime merged the old and corrected suffix, and the QA caller
+incorrectly confirmed that malformed readback. No callback was scheduled, but an unsupported
+follow-up promise remained. Six direct replays of the captured history also produced three
+contradictory extractions: `current_line` with a non-null alternate phone. The executor currently
+chooses the destination branch without rejecting that contradiction. This is an open selection
+boundary, not demonstrated wrong-number production incidence. The grounding check accepted the
+correctly reconstructed number; relaxing it would not address the failure.
+One of two cancellation journeys completed one booking and one cancellation without opt-out;
+the other ended after booking before the caller voiced cancellation, so that branch was not tested.
+
+On frozen candidate `3a82a5ffb49b342455d388d98c7208ace5c2bc1e74af7add6376b1fb643745c6`,
+`make all` passed 9,361 backend tests (one existing xfail, 92.80% coverage) and 4,365 frontend tests,
+plus lint/type/build checks. All 25 `make e2e-matrix` targets passed with the strict carrier
+open-verb xfail retained. Helm lint/render and Trivy HIGH/CRITICAL scans passed. These gates do not
+clear the open live corrected-number, spoken-confirmation and useful-answer latency findings.
+
+The WAVs reconstruct received browser PCM and estimated queueing, not physical-device playback or
+PSTN. Offline recognition uses a separately recorded 30s QA deadline where the production 5s
+interruption-recovery deadline timed out. Recognition sometimes invents words in digital silence;
+timing must agree with received PCM and wire events. Native provider `felt` telemetry excludes
+suppression and injected playback and must not be reported as caller-heard recovery latency.
+Recorded-clip tape scoring now starts at caller speech onset, not only its first long pause;
+the shared scorer controls reject early talk-over even when a correct later answer arrives.
+Common-case useful-answer latency, brand-name recovery and the open-verb carrier false cut remain
+open. The separate demo-truthfulness bank passed 7/8: the owner-notification answer was incomplete.
+Final candidate gates and environment cleanup are recorded in the ignored result report. No new
+physical PSTN/device run or independent reviewer was used in this pass.
+
+### Team probes, the cancellation cascade and the ambiguity guard — 2026-09-16
+
+The live half of TE-52 ran on the dev stack after the dead-turn work: `check_team_collaboration.py:SCENARIOS`
+(nine scenarios × 3, Gemini caller) and the `deep_multi_shift` case of `check_team_robustness.py` × 3 on
+the tree before the cancellation re-drive, then `probe_mcp_team.py:main` (`--suite team`) × 2 on the
+re-drive tree. Collaboration: eight scenarios 3/3 (`context_pickup`, `wrong_specialist_correction`,
+`waiting_caller_is_not_rerouted`, `waiting_caller_on_the_wrong_specialist_still_routes`,
+`clarify_then_route`, `handoff_injection`, `post_handoff_no_regreet`,
+`corrected_context_across_specialists`); `deep_multi_shift` 3/3 with its three handoffs in the wanted
+order; `grounded_round_trip` 0/3 (`backend/output/team-collaboration-20260916T080458399098.json`,
+`backend/output/team-collaboration-20260916T082841281782.json`). Two findings, neither repaired here.
+
+The cancellation is not caused by caller speech. The caller actor streams digital silence while it
+waits, yet 23 of those 33 calls carried at least one `response.done status=cancelled
+reason=turn_detected` (43 in all, up to four per call); ten paid the whole ladder — re-prompt,
+escalation, reconnect, answer about 7 s later — and three ended on the apology line. The scenarios
+still passed because the post-reconnect answer was correct, so their pass rate hides a latency tax.
+The probe then showed the re-drive is mechanically right and still insufficient: both re-drives fired
+within a second, each re-driven response was cancelled again about 0.5 s later, the ladder fell
+through to the reconnect, the fresh session still owed its answer, and the call ended on the apology —
+0/2 tool calls, 0/2 handoffs, the same result as 0/3 before the fix. `MAX_CANCELLED_REDRIVES` counts
+attempts; the cascade is a rate. The trigger is unknown — the provider's own detection running over
+the committed audio, or the caller audio we keep appending after our commit, are the candidates — and
+the answer belongs in the provider adapter with a matched A/B, not in another ladder branch. TE-52
+stays PARTIAL; vendor certification additionally needs a production connection (0 MCP and 0
+integration connections in prod).
+
+`grounded_round_trip` failed in a new shape. The third utterance («Вернёмся к покупке. Напомните цену
+одной лицензии при моём количестве?») was committed as one turn, then its 68-character transcript was
+rejected by the ambiguity rule in `messages.py:CallerTranscription.reconcile`, and
+`control_plane.py:ControlPlaneMixin._cp_ingest_caller_transcript` asked the caller to repeat; the
+scripted caller never repeats. The rule is deliberate
+(`test_transcript_span_cursor.py:test_repeating_an_ambiguous_snapshot_establishes_a_new_spoken_boundary`):
+after a cumulative-shaped transcript, text that does not extend the consumed span is treated as an
+unexplained provider reset. Under manual turn-taking a two-sentence request commits twice (here turn 2
+«хочу купить тринадцать лицензий» and turn 4 «сколько стоит одна»), the second transcript is
+cumulative, and the next utterance is rejected once — the 50-character «Сначала помогите с ошибкой
+семнадцать в приложении» was rejected the same way earlier in the same calls, 3/3. The guard is
+untouched by this set and the scenario was 0/3 on 2026-09-09 for other reasons, so this is not a
+regression, but it is a caller-visible cost on every call with a two-sentence request. The INFO log
+carries no transcript text, so the next step is raw-transcript capture on the dev stack and a
+red-first guard that lets an observed caller onset establish the boundary instead of demanding
+repetition. OPEN.
+
+### Provider dead turns — 2026-09-16
+
+The 8.6–9.5 s first-audio outliers in the turn-taking run were empty `response.done` events from
+`aliceai` realtime: over 40 h on the dev stack, 39 of 140 committed caller turns, always the first
+turn after the greeting, on an assistant that advertises no tools at all (`build_tools` adds
+`file_search` only with an attached store, and the salon eval assistant has none) — so this is not the
+narrated-`file_search` silent turn the quirks note describes; that population showed up separately as
+`kb_dead_turn` on the demo assistant. The same tape produced 0/3 empties the next day, so the cause is
+provider-side variance, and the tail now logs every empty completion with its status and output item
+types to carry the shape when it recurs. What is ours is the ladder: empty at +1 s → re-prompt → empty
+again at ~+2 s → `PROVIDER_QUIET_DEADLINE` 2.5 s → reconnect → bridge line → answer at ~+9 s. A second
+empty completion for the same owed turn is a definite provider answer, not silence, so the tail now
+escalates to the reconnect at once (`DEAD_TURN_ESCALATED`; guarded by the in-flight, side-action, tool
+and KB-recovery checks the watchdog already applies) — 2.5 s off the ladder. Red first, then green
+(406 web-call and parity cases). The post-reconnect reply (~4 s: session setup, context, generation)
+is the remaining cost and needs the provider's shape before any further change.
+
+The shape arrived the same day, from the MCP team probe: `response.done status='cancelled'
+details={'type': 'cancelled', 'reason': 'turn_detected'} items=[]` about one second after our
+`response.create`, twice in a row, while our own engine committed no caller turn in between — the
+OpenAI realtime caller had said «Хорошо, я подожду» into the wait. Yandex evidently keeps its own
+speech detection alive under manual turns and cancels the in-progress response when it fires; the
+old ladder then re-prompted (cancelled again), reconnected, and ended the call with «Извините,
+связь прерывается». The collaboration run the same day showed the identical cancellation with a caller that streams digital silence while it waits, so caller speech is not the trigger (see «Team probes, the cancellation cascade and the ambiguity guard» above). The
+tail now classifies a cancelled completion as its own verdict and re-drives the answer (plain
+`response.create`, no remedy budget spent) up to `MAX_CANCELLED_REDRIVES` times unless the caller
+is really speaking; red first, then 721 cases green across web-call, parity and recovery. The
+collaboration calls also showed the third shape, `status='completed'` with text but `heard=False`:
+a reply whose audio a simultaneous ROUTE dropped, by design. Whether the provider's session
+options can switch that interruption off is an open question — its documentation pages for the
+Realtime API could not be located from the docs root — so the re-drive stands on the observed
+payload.
+
+### Turn-taking across slow and fast callers — 2026-09-15
+
+Instruments: `backend/tests/manual/check_turn_taking.py` (now with `--speed` for the caller's TTS
+tempo and two `Clip` tapes that replay the director's actor recordings and score their internal
+pauses), the offline detector scored at every pause of those recordings, and a new e2e case that
+drives both clips through the real endpointer on the echoing carrier leg
+(`test_inbound_monologue.py:test_a_directed_caller_clip_is_not_cut_into_half_replies`). Production
+could not be the instrument: 21 calls in 60 days and none through the turn engine (prod runs v1.41.0,
+older than it). 20 live web calls: think-pause tapes (0.6 s and 1.3 s gaps) at 0.75/1.0/1.25 tempo ×2,
+both clips ×2, barge-in and the pause-text tape — **0/12 audible interruptions inside the pauses,
+0/4 on the clips, barge overlap 100 ms**. Detector scores: the fragment «Мне нужно записаться на»
+0.05–0.19 at every tempo (clearly unfinished); whole sentences 0.977–0.991, but at 0.75 tempo below
+the 0.99 first rung; the elderly clip's in-sentence pauses 0.01–0.46 and its ending 0.08–0.17;
+«Мы занимаемся…» 0.91/0.73/0.99 at +60/+360/+900 ms of its 1.48 s pause. That last one was the defect:
+the old rule stretched the cap only below 0.5, so the fragment was cut at 0.9 s, the resume 0.58 s
+later fell outside the 500 ms rejoin window, and the e2e case showed two caller rows and a half-reply
+audible for 1.5 s on the echo leg. Fix: the cap stretches for any verdict below the last rung, and a
+resume inside the extension after a cap rejoins the turn; red first (4 engine cases), five older
+cases updated to the timing the rule now implies, 848 turn-taking tests green; live after the fix,
+the clip is one turn with one reply and first audio 0.75–0.82 s after the caller finishes (was two
+turns, 1.4 s), and the 1.3 s pause stays one turn. Cap-committed endings still cost ~2.4 s to first
+audio against ~0.9 s for model commits — the detector, not the cap, decides that; the per-call
+`caller_eou_scores` buckets now carry a probability decile so production can show how often endings
+land in the unsure band before any threshold is touched. The first full matrix run on the change
+caught its one side effect: a talk-over on the echoing carrier leg is a provisional turn, and giving
+its unsure verdict the extension delayed the check-in cut to 9.3 s (bound 8.5 s); provisional turns
+now keep the plain cap. The same leg exposed the remaining gap: replicating its AEC3 → noise
+suppression → `CallerVad` path offline, the open-verb fragment scores 0.978 at the rescore against 0.73
+on clean audio (the 8 kHz band alone changes nothing), so on the carrier leg the *model* commits it and
+no cap patience applies — the clip case is a strict xfail there, and moving thresholds waits for PSTN
+evidence. Separate finding: three of the 18 tape calls
+waited 8.6–9.5 s for first audio — Yandex returned an empty `response.done` ~1 s after the commit and
+the ladder (re-prompt, 2.5 s quiet, reconnect) filled the rest; 10 of 26 committed turns in the dev
+log that day were `dead_turn_reprompt`. Recorded in `backend/tests/manual/PROVIDER_FACTS.md`; not a
+turn-taking defect.
+
+### Callback consent grounded in roles — 2026-09-14
+
+The open P0 row (CA-39/41/42, TE-07/17) said a forged callback dialogue inside one caller row passed
+both classifier and extractor. It now books nothing: `_cp_schedule_callback` fires only on a caller
+turn later than the one that requested it and only after the assistant's own retained speech read
+the value back, reusing the write guard's `readback.missing_readbacks`. Red first on both legs (the
+exact retained row from `flash-no-examples-heldout.9rU03D`), then green; three mutation checks — turn
+rule off, readback rule off, cancel keeps the request — each fail only their own tests, twice (before
+and after the gate was moved ahead of extraction so an early fire no longer plays «Секунду,
+записываю время звонка» for nothing). Full suite 9267 passed.
+
+Live `check_data_capture --caller gemini` found two defects in the shared readback primitive that no
+unit test had modelled. The harness dictates «восемь ноль ноль ноль девятьсот…», which normalises to
++375, so the assistant's readback could never match the normalised digits — the gate now compares
+against the digits the caller dictated. And the assistant said «в пятнадцать ноль ноль», which
+`normalize_spoken` joined into `1500`, so the hour check compared 15 to 1500 — every spoken-word
+time with «ноль ноль» had been invisible to the write guard as well; hours are now read only inside a
+time phrase (`readback.spoken_hours`), which also stops a phone's trailing «одиннадцать» from
+counting as 11 o'clock. A readback the caller cut short mid-number counts when its trailing digits
+prefix the number (`CUT_READBACK_MIN_DIGITS`). After the fixes: `phone-plain` 2/2 and 2/2,
+`time-tomorrow-afternoon` 2/2, 2/2 and 1/2 — the miss was booked (`schedule_callback simulated`) but
+the Gemini caller hung up before hearing «Готово…», the same actor behaviour as the morning miss.
+Remaining refusals in the logs are all `same turn`: the classifier fires on the first naming, the
+gate records the request, the model reads back, and the agreement turn books.
+
 ### Gate — 2026-09-14
 
 Frozen tree: the parallel email/finance/UI work plus the demo-call fixes (debt watchdog vs KB

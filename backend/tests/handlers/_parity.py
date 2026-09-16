@@ -50,6 +50,7 @@ class ParityLeg:
         self.h = handler
         handler._launch_control_decision = lambda _msgs, _placement: None
         self.ear = CallerEar(handler._cp_bytes_per_ms)
+        self._seeded_assistant_lines = 0
         if name == "web":
             browser = handler.send_to_browser
 
@@ -106,7 +107,12 @@ class ParityLeg:
                 lines = {frame["sequence"]: frame["text"] for frame in frames}
                 return [lines[sequence] for sequence in sorted(lines)]
             return [frame["text"] for frame in frames]
-        return [message.content for message in self.h.state.messages if message.speaker == SpeakerEnum.ASSISTANT]
+        spoken = [message.content for message in self.h.state.messages if message.speaker == SpeakerEnum.ASSISTANT]
+        return spoken[self._seeded_assistant_lines :]
+
+    def seed_messages(self, messages: list) -> None:
+        self.h.state.messages = list(messages)
+        self._seeded_assistant_lines = sum(1 for m in messages if m.speaker == SpeakerEnum.ASSISTANT)
 
     def caller_placements(self) -> list:
         if self.name == "web":

@@ -6,6 +6,7 @@ import numpy as np
 
 from src.ai.eou.detector import EndOfUtteranceDetector
 from src.handlers.call_helpers.constants import (
+    CALL_VAD_SILENCE_EXTENSION_MS,
     CALL_VAD_SILENCE_MS,
     MANUAL_ENDPOINT_SILENCE_MS,
     MANUAL_MISSED_ENDPOINT_RESCORE_MS,
@@ -143,26 +144,29 @@ def _false_cutoff_rate(labels, hits, partial_survival):
 def policy_rates(y, probabilities, policy, mask, partial_survival):
     selected = np.ones(len(y), dtype=bool) if mask is None else mask
     labels = y[selected]
-    hits = probabilities[selected, : len(policy)] > np.asarray(policy)
+    scores = probabilities[selected, : len(policy)]
+    hits = scores > np.asarray(policy)
     false_cutoff = _false_cutoff_rate(labels, hits, partial_survival)
-    model_closed, _, delays = _endpoint_outcomes(labels, hits)
+    model_closed, _, delays = _endpoint_outcomes(labels, hits, scores[:, -1] < policy[-1])
     return float(false_cutoff), float((~model_closed).mean()), float(delays.mean())
 
 
-def _endpoint_outcomes(labels, hits):
+def _endpoint_outcomes(labels, hits, extended):
     endpoint_hits = hits[labels]
     model_closed = endpoint_hits.any(axis=1)
     first = endpoint_hits.argmax(axis=1)
     commit_ms = np.asarray(POLICY_COMMIT_MS[: hits.shape[1]])
-    delays = np.where(model_closed, commit_ms[first], POLICY_CAP_MS)
+    cap_ms = POLICY_CAP_MS + extended[labels] * CALL_VAD_SILENCE_EXTENSION_MS
+    delays = np.where(model_closed, commit_ms[first], cap_ms)
     return model_closed, first, delays
 
 
 def policy_latency_shape(y, probabilities, policy, mask):
     selected = np.ones(len(y), dtype=bool) if mask is None else mask
     labels = y[selected]
-    hits = probabilities[selected, : len(policy)] > np.asarray(policy)
-    model_closed, first, delays = _endpoint_outcomes(labels, hits)
+    scores = probabilities[selected, : len(policy)]
+    hits = scores > np.asarray(policy)
+    model_closed, first, delays = _endpoint_outcomes(labels, hits, scores[:, -1] < policy[-1])
     rung_rates = tuple(float((model_closed & (first == rung)).mean()) for rung in range(len(policy)))
     return (
         float(np.percentile(delays, 50, method="higher")),
@@ -196,13 +200,12 @@ def best_policies(y, probabilities, fit, partial_survival):
         endpoint_hits = hits[:, labels, :]
         model_closed = endpoint_hits.any(axis=2)
         first = endpoint_hits.argmax(axis=2)
-        delays = np.where(model_closed, commit_ms[first], POLICY_CAP_MS).mean(axis=1)
+        cap_ms = POLICY_CAP_MS + (scores[None, labels, -1] < chunk[:, None, -1]) * CALL_VAD_SILENCE_EXTENSION_MS
+        delays = np.where(model_closed, commit_ms[first], cap_ms).mean(axis=1)
         for budget in FALSE_CUTOFF_BUDGETS:
             eligible = np.flatnonzero(false_cutoff <= budget)
             if not len(eligible):
                 continue
-            # Latency is the objective. For an exact latency tie, retain the safer policy rather than spending
-            # false-cutoff budget that bought nothing.
             index = min(eligible, key=lambda i: (delays[i], false_cutoff[i], -chunk[i].sum()))
             candidate = (
                 float(delays[index]),
@@ -220,7 +223,7 @@ def best_policies(y, probabilities, fit, partial_survival):
 def policy_report(det, clips, y, degrade, sources, fit_fraction, partial_survival):
     print(
         f"    scoring candidate rungs at {POLICY_RUNG_LEADS_MS}ms; modeled commits={POLICY_COMMIT_MS}ms; "
-        f"cap={POLICY_CAP_MS}ms; "
+        f"cap={POLICY_CAP_MS}ms, below-final-threshold cap={POLICY_CAP_MS + CALL_VAD_SILENCE_EXTENSION_MS}ms; "
         f"grid={len(POLICY_GRID)}^3={len(POLICY_GRID) ** 3:,} policies; "
         f"partial survival={tuple(round(v, 3) for v in partial_survival)}"
     )

@@ -22,25 +22,31 @@ from tests.manual._caller_stream import (
 )
 
 
-@pytest.mark.parametrize("actor", [False, True])
+@pytest.mark.parametrize("scenario_name", ["actor", "think_pause", "clip_hesitant_open_verb"])
 @pytest.mark.parametrize(
-    "events,expected",
+    "events,expected,clip_expected",
     [
-        ([(1.5, "user_off"), (4.0, "audio")], "PASS"),
-        ([(1.5, "audio"), (4.0, "audio")], "FAIL"),
-        ([], "NO-REPLY"),
-        ([(0.5, "audio")], "NO-REPLY"),
+        ([(1.5, "user_off"), (4.0, "audio")], "PASS", "PASS"),
+        ([(1.5, "audio"), (4.0, "audio")], "FAIL", "FAIL"),
+        ([], "NO-REPLY", "NO-REPLY"),
+        ([(0.5, "audio")], "NO-REPLY", "FAIL"),
+        ([(0.5, "audio"), (4.0, "audio")], "PASS", "FAIL"),
     ],
 )
-def test_pause_scorers_require_an_answer_without_mistaking_acoustic_silence_for_a_turn(actor, events, expected):
-    marks = {"a0.gap_start": 1.0, "a0.gap_end": 2.0, "a0.speech_end": 3.0}
-    if actor:
+def test_pause_scorers_require_an_answer_without_mistaking_acoustic_silence_for_a_turn(
+    scenario_name,
+    events,
+    expected,
+    clip_expected,
+):
+    marks = {"a0.speech_start": 0.2, "a0.gap_start": 1.0, "a0.gap_end": 2.0, "a0.speech_end": 3.0}
+    if scenario_name == "actor":
         scenario = next(case for case in bridge.BEAT_SCENARIOS if case.name == "think_pause")
         metric, value = scenario.stresses, bridge._score_beat(scenario.stresses, events, marks)
     else:
-        tape = next(case for case in tapes.TAPES if case.label == "think_pause")
+        tape = next(case for case in tapes.TAPES if case.label == scenario_name)
         metric, value = tapes._score(tape, events, marks, [])
-    assert tapes._verdict(metric, value) == expected
+    assert tapes._verdict(metric, value) == (clip_expected if scenario_name == "clip_hesitant_open_verb" else expected)
 
 
 def test_pause_text_scoring_requires_a_reply_and_rejects_an_unheard_interim_answer():

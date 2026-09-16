@@ -36,6 +36,7 @@ from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_hea
 # as PCM16 24kHz, the rate the web-call session expects (mirrors check_web_call.py).
 TTS_URL = "https://tts.api.cloud.yandex.net/speech/v1/tts:synthesize"
 CALLER_VOICE = "filipp"  # distinct from the salon agent's voice so STT doesn't conflate speakers
+CALLER_SPEED = 1.0
 PCM_RATE = 24000
 FRAME_MS = 40
 FRAME_BYTES = int(PCM_RATE * 2 * FRAME_MS / 1000)
@@ -48,7 +49,7 @@ END_LINGER_S = 12.0  # after the caller's goodbye, the agent confirms then end_c
 VAD_CLOSE_SILENCE_S = 1.2  # trailing silence that lets the server VAD mark end-of-speech
 
 
-def _synth(text: str) -> bytes:
+def synth_at_speed(text: str, speed: float) -> bytes:
     resp = httpx2.post(
         TTS_URL,
         headers={"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"},
@@ -56,6 +57,7 @@ def _synth(text: str) -> bytes:
             "text": text,
             "lang": "ru-RU",
             "voice": CALLER_VOICE,
+            "speed": str(speed),
             "format": "lpcm",
             "sampleRateHertz": "48000",
             "folderId": CONFIG.YANDEX_FOLDER_ID,
@@ -64,6 +66,10 @@ def _synth(text: str) -> bytes:
     )
     resp.raise_for_status()
     return resp.content
+
+
+def _synth(text: str) -> bytes:
+    return synth_at_speed(text, CALLER_SPEED)
 
 
 def _to_pcm24(lpcm48k: bytes) -> bytes:

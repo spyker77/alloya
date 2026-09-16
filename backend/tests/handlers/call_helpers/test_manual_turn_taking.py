@@ -25,6 +25,7 @@ from src.handlers.call_helpers.caller_turn_engine import CallerResumedAfterCommi
 from src.handlers.call_helpers.caller_vad import CallerVad, VadEvent
 from src.handlers.call_helpers.compensation import CompensationEnum
 from src.handlers.call_helpers.constants import (
+    CALL_VAD_SILENCE_EXTENSION_MS,
     CALL_VAD_SILENCE_MS,
     LIMITS,
     MANUAL_BARGE_IN_MIN_VOICE_MS,
@@ -1084,7 +1085,7 @@ async def test_a_turn_cut_by_the_cap_is_answered_with_an_invitation_to_finish_no
     await handler._cp_caller_vad_event(VadEvent.SILENCE_STARTED)
     handler.clock.advance(0.1)
     await handler._cp_caller_vad_event(VadEvent.SPEECH_ENDED)
-    handler.clock.advance(CALL_VAD_SILENCE_MS / 1000 + 0.1)
+    handler.clock.advance((CALL_VAD_SILENCE_MS + CALL_VAD_SILENCE_EXTENSION_MS) / 1000 + 0.1)
     await speak_and_stop(handler)
     await settle(handler)
 

@@ -220,15 +220,13 @@ class ConcurrentSynthesizer(FakeSynthesizer):
     async def UtteranceSynthesis(self, request, context):
         self.requests.append(request)
         if request.text == "Сбой":
+            context.add_done_callback(lambda _: self.failed_request_finished.set())
             self.started[request.text].set()
-            try:
-                yield tts_pb2.UtteranceSynthesisResponse(audio_chunk=tts_pb2.AudioChunk(data=RETRY_AUDIO_CHUNKS[0]))
-                await self.release[request.text].wait()
-                if self.code is not None:
-                    await context.abort(self.code, "request-scoped failure")
-                await asyncio.Event().wait()
-            finally:
-                self.failed_request_finished.set()
+            yield tts_pb2.UtteranceSynthesisResponse(audio_chunk=tts_pb2.AudioChunk(data=RETRY_AUDIO_CHUNKS[0]))
+            await self.release[request.text].wait()
+            if self.code is not None:
+                await context.abort(self.code, "request-scoped failure")
+            await asyncio.Event().wait()
         else:
             if request.text in self.started:
                 self.started[request.text].set()
@@ -386,7 +384,7 @@ async def test_a_live_call_gets_a_far_tighter_deadline_than_a_dashboard_preview(
 
 
 async def test_cancelling_a_call_cancels_synthesis_without_retrying(start_synthesizer):
-    for cancelled_first in (True, False):
+    for cancelled_first in (True, False) * 20:
         service = await start_synthesizer(ConcurrentSynthesizer(None))
         task = asyncio.create_task(synthesize_preview_clip("Сбой", "alena", "neutral"))
         healthy = asyncio.create_task(synthesize_preview_clip("Ответ", "alena", "neutral"))

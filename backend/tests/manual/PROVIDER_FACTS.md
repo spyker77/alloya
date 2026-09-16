@@ -39,6 +39,22 @@ comment and cost a full day of misdirected debugging.
 | `vad-rearm-value` | Does CHANGING an existing turn_detection value mid-call (value→value) wedge the VAD? | ⚠ YES — permanent, at every lead tested incl. between turns on an idle line | 2026-07-18 |
 <!-- probe-verdicts:end -->
 
+## Browser KB latency bank — 2026-09-15
+
+Three sequential frozen banks reused the same synthesized Russian caller PCM: capabilities,
+cheapest tariff and YCLIENTS, two attempts each. All 18 browser-provider attempts are retained under
+ignored `voice-readiness.90IEce` with source hashes, wire events, received-audio WAVs and the driving
+`latency_bank.py`. Realtime was `speech-realtime-260528`, managed rescue `aliceai-llm-flash`, voice
+`lera`, configured EOU `(0.99, 0.96)`. These are not carrier-PSTN measurements.
+
+The preparation-reuse repair stopped reproduced duplicate work but did not establish a sub-3s
+common-case useful answer. One native 1.38s first-audio result began with «не удалось найти
+информацию о подключении Эклайнс»; a generic denial is not a fast grounded answer. Overlapping
+managed generation without early snippets with prefetch gave 3.01–4.05s first audio in six attempts,
+with no useful speedup demonstrated; that experiment was removed. Keep early evidence and the
+managed forced search. Sequential small samples cannot isolate provider-load effects or establish
+a quality rate. See the matching checkpoint in `docs/quality.md` for instrumentation limitations.
+
 ## Full-handler ASR observation — 2026-09-13
 
 The synthetic `corrected_context_across_specialists` journey reissued an open
@@ -99,3 +115,25 @@ the channel lifetime. Reconnection belongs to [gRPC](https://grpc.github.io/grpc
 `speechkit.py:synthesize` includes readiness in its existing deadline, and application shutdown closes the
 cache after call draining. `tests/infrastructure/test_speechkit.py` covers concurrent failure/cancellation,
 server restart and lifecycle cleanup. These local transport controls are not Yandex availability measurements.
+
+## Empty realtime responses — 2026-09-15
+
+On the dev stack against `aliceai` realtime over `/api/playground/web-call`, 10 of 26 committed caller
+turns in one day produced an empty `response.done` about one second after our `response.create`
+(`COMPENSATION dead_turn_reprompt … turn_empty`), across the Gemini caller journeys and the synthesized
+turn-taking tapes alike. The remedy ladder then costs the caller 8.6–9.5 s to first audio: re-prompt,
+`PROVIDER_QUIET_DEADLINE` 2.5 s, reconnect with the bridge line, reply. A measurement of one day on one
+stack, not a provider rate; the ladder timing is ours.
+Follow-up 2026-09-16: the same tape gave 0/3 empties the next day; every empty completion is now logged
+by the tail with its status and output item types (`empty response:`), and the ladder escalates to the
+reconnect on the second empty completion instead of waiting the quiet deadline.
+2026-09-16, observed shape: `response.done` with `status: "cancelled"`, `status_details:
+{"type": "cancelled", "reason": "turn_detected"}` and no output, ~1 s after `response.create`, while
+the session runs manual turns (`turn_detection` unset) and our engine registered no caller turn —
+the provider reports its own turn detection cancelling the in-progress response. Two such
+cancellations in a row killed a call under the old ladder. Corrected the same day: 23 of 33 team calls
+whose caller streams digital silence while waiting carried the same cancellation (43 in all, up to four
+per call), and on the OpenAI-actor probe it recurred about 0.5 s after every re-driven `response.create`
+(8 in 2 calls), so caller speech is not the trigger and a count-based re-drive does not survive the
+cascade. Open: the trigger (its detection over the committed audio, or the audio we append after our
+commit) and whether a session option disables it; the docs page could not be located.

@@ -7,7 +7,6 @@ from src.enums.assistant import EndpointReasonEnum
 from src.handlers.call_helpers.constants import (
     CALL_VAD_SILENCE_EXTENSION_MS,
     CALL_VAD_SILENCE_MS,
-    EOU_CLEARLY_UNFINISHED,
     MANUAL_BARGE_IN_MIN_VOICE_MS,
     MANUAL_ENDPOINT_SILENCE_MS,
     MANUAL_MIC_BUFFER_FRAMES,
@@ -225,7 +224,9 @@ class CallerTurnEngine:
 
     @property
     def cap_at(self) -> float:
-        if self._last_probability is not None and self._last_probability < EOU_CLEARLY_UNFINISHED:
+        if self._began_through_clip:
+            return self._cap_at
+        if self._last_probability is not None and self._last_probability < eou_rung_thresholds()[-1]:
             return self._cap_at + CALL_VAD_SILENCE_EXTENSION_MS / 1000
         return self._cap_at
 
@@ -305,7 +306,8 @@ class CallerTurnEngine:
             return []
         after_ms = (at - self.committed_at) * 1000
         reason, self.committed_reason, self.committed_at = self.committed_reason, None, None
-        if after_ms > MANUAL_RESUME_AFTER_COMMIT_MS:
+        window_ms = CALL_VAD_SILENCE_EXTENSION_MS if reason is EndpointReasonEnum.CAP else MANUAL_RESUME_AFTER_COMMIT_MS
+        if after_ms > window_ms:
             return []
         rung = self.rescores if reason is not EndpointReasonEnum.CAP else None
         return [CallerResumedAfterCommit(reason, after_ms, rung)]

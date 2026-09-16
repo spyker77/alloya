@@ -2,6 +2,7 @@ import asyncio
 import base64
 import inspect
 import json
+import time
 from copy import deepcopy
 from datetime import datetime
 from functools import partial
@@ -107,7 +108,6 @@ async def bridge_audio(monkeypatch, messages, telephony, expected, after_first_a
     monkeypatch.setattr(
         caller.websockets, "connect", lambda url, **_kwargs: gemini if "googleapis" in url else assistant
     )
-    monkeypatch.setattr(caller, "_ffmpeg", lambda pcm, *_args: pcm)
     monkeypatch.setattr(caller, "_telephony_degrade", degrade)
     monkeypatch.setattr(caller, "_wait_quiet", greeting_finished)
     monkeypatch.setattr(caller.asyncio, "sleep", fast_sleep)
@@ -210,7 +210,6 @@ async def observed_bridge(monkeypatch, assistant_messages, gemini_messages, on_s
         "connect",
         lambda url, **_kwargs: gemini if "googleapis" in url else assistant,
     )
-    monkeypatch.setattr(caller, "_ffmpeg", lambda pcm, *_args: pcm)
     monkeypatch.setattr(caller, "_wait_quiet", quiet)
     monkeypatch.setattr(caller.asyncio, "sleep", fast_sleep)
     run = await asyncio.wait_for(
@@ -303,6 +302,48 @@ def test_drain_failure_and_failure_during_cancellation_are_not_swallowed(monkeyp
         assert any(event["type"] == "task_failure" and event["task"] == "caller_drain" for event in run.events)
         assert run.termination["type"] == ("caller_hang_up" if during_cleanup else "task_failure")
         assert run.termination["stream_audio_bytes"] > 0
+
+
+def test_gemini_input_is_paced_and_cleared_before_unheard_audio_reaches_the_caller(monkeypatch):
+    async def run():
+        pcm = b"\x10\x10" * caller.FRAME_BYTES * 10
+        assistant = Socket([{"type": "audio", "audio": base64.b64encode(pcm).decode()}])
+        gemini = Socket([])
+        heard = []
+
+        def receive(message):
+            audio = message.get("realtimeInput", {}).get("audio")
+            if audio is None:
+                return
+            frame = base64.b64decode(audio["data"])
+            if not heard and caller.pcm16_rms(frame) <= 1:
+                return
+            heard.append((time.monotonic(), frame))
+            if len(heard) == 1:
+                assistant.incoming.put_nowait({"type": "stop_playback"})
+            elif caller.pcm16_rms(frame) <= 1:
+                assistant.incoming.put_nowait({"type": "call_ended", "reason": "assistant_request"})
+
+        gemini.on_send = receive
+        monkeypatch.setattr(
+            caller.websockets, "connect", lambda url, **_kwargs: gemini if "googleapis" in url else assistant
+        )
+        monkeypatch.setattr(caller, "_wait_quiet", AsyncMock())
+        before = asyncio.all_tasks()
+        result = await asyncio.wait_for(
+            caller._bridge({"Authorization": "Bearer test"}, "test", "test", "test", False, None), 4
+        )
+        assert result.error is None
+        assert len(heard) >= 2
+        assert all(len(frame) == caller.GEMINI_IN_RATE * 2 * caller.FRAME_MS // 1000 for _, frame in heard)
+        assert heard[1][0] - heard[0][0] >= caller.FRAME_MS / 1000 * 0.75
+        assert all(caller.pcm16_rms(frame) <= 1 for _, frame in heard[1:])
+        cleared = next(event for event in result.events if event["type"] == "stop_playback")
+        assert cleared["discarded_audio_bytes"] == len(pcm) - caller.FRAME_BYTES
+        assert result.assistant_audio_pcm.startswith(pcm[: caller.FRAME_BYTES])
+        assert not asyncio.all_tasks() - before
+
+    asyncio.run(run())
 
 
 def test_gemini_usage_is_retained_without_inventing_a_price(monkeypatch):
@@ -890,7 +931,6 @@ def test_greeting_termination_cleans_up_waits_without_starting_caller_audio(monk
                 "connect",
                 lambda url, **_kwargs: gemini if "googleapis" in url else assistant,
             )
-            patch.setattr(caller, "_ffmpeg", lambda pcm, *_args: pcm)
             patch.setattr(caller, "_wait_quiet", quiet)
             patch.setattr(caller.asyncio, "sleep", fast_sleep)
             bridge = asyncio.create_task(

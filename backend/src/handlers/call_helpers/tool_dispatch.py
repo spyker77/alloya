@@ -10,13 +10,13 @@ from sqlalchemy import select
 
 from src.enums.assistant import CapabilityIssueEnum
 from src.enums.integration import IntegrationStatusEnum
-from src.enums.telephony import CallDirectionEnum, SpeakerEnum
+from src.enums.telephony import CallDirectionEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.readback import (
     MAX_READBACK_REFUSALS,
     READBACK_REQUIRED_MESSAGE,
-    READBACK_WINDOW_TURNS,
     missing_readbacks,
+    retained_assistant_speech,
 )
 from src.handlers.call_helpers.test_mode import (
     DESTRUCTIVE_REFUSED_MESSAGE,
@@ -498,10 +498,6 @@ class ToolDispatcher:
             logger.info(f"Session {self.ctx.session_id} - test mode withholds destructive tools: {sorted(withheld)}")
         return tool_defs
 
-    def _recent_speech(self) -> str:
-        said = [m.content for m in self.transcript if m.speaker == SpeakerEnum.ASSISTANT]
-        return " ".join(said[-READBACK_WINDOW_TURNS:])
-
     async def _guard_write(
         self,
         tool_name: str,
@@ -524,7 +520,7 @@ class ToolDispatcher:
             return key, settled, False
 
         spoken_args = {k: v for k, v in arguments.items() if k not in server_supplied}
-        if declared_write and (missing := missing_readbacks(spoken_args, self._recent_speech())):
+        if declared_write and (missing := missing_readbacks(spoken_args, retained_assistant_speech(self.transcript))):
             self.readback_refusals[key] = seen = self.readback_refusals.get(key, 0) + 1
             if seen <= MAX_READBACK_REFUSALS:
                 logger.info(f"Session {self.ctx.session_id} - '{tool_name}' not read back: {missing} — refusing")

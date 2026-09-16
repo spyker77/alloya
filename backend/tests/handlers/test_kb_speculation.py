@@ -347,7 +347,7 @@ async def test_speculative_answer_settlement_tracks_audio_delivery(kb_web_handle
         assert restored.index("[Реплика прервана, текст не распознан]") < restored.index(follow_up)
 
 
-async def test_a_path_that_stops_waiting_for_the_speculation_takes_the_turn_from_it(kb_web_handler):
+async def test_a_bounded_wait_does_not_discard_preparation_that_recovery_can_adopt(kb_web_handler):
     release = asyncio.Event()
 
     async def slow_answer(*_a, **_k):
@@ -364,7 +364,7 @@ async def test_a_path_that_stops_waiting_for_the_speculation_takes_the_turn_from
         await _drain()
 
     assert delivered is False
-    assert handler._cp_kb_speculation is None
+    assert handler._cp_kb_speculation.result()[0][0].text == ANSWER
     assert _spoken(handler) == []
 
 
