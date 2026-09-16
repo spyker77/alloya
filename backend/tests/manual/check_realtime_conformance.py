@@ -4,6 +4,7 @@ import contextlib
 import os
 import sys
 import time
+from collections import Counter
 from datetime import UTC, datetime
 from itertools import pairwise
 from pathlib import Path
@@ -12,7 +13,6 @@ import numpy as np
 import orjson
 import websockets
 
-from src.ai.models import DEFAULT_TRANSCRIPTION_MODEL
 from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
 from src.config import CONFIG
 from src.handlers.call_helpers.audio_denoise import build_noise_suppressor
@@ -86,7 +86,6 @@ def _session(instructions: str, tools: list[dict], vad: dict | None = VAD, voice
                 "input": {
                     "format": {"type": "audio/pcm", "rate": RATE},
                     "turn_detection": vad,
-                    "transcription": {"model": DEFAULT_TRANSCRIPTION_MODEL},
                 },
                 "output": {"format": {"type": "audio/pcm", "rate": RATE}, "voice": voice},
             },
@@ -1472,6 +1471,56 @@ async def check_manual_transcript_spans() -> None:
         await ws.close()
 
 
+CREATE_SPACING_ROUNDS = 6
+CREATE_SPACINGS_MS = (0, 250)
+CREATE_SPACING_LINES = ("Сколько стоит стрижка?", "А окрашивание в один тон?", "Какие у вас часы работы?")
+
+
+async def check_manual_create_spacing() -> None:
+    audio = {line: _to_pcm24(await asyncio.to_thread(_synth, line)) for line in CREATE_SPACING_LINES}
+    outcomes: dict[int, Counter[str]] = {spacing: Counter() for spacing in CREATE_SPACINGS_MS}
+    for round_index in range(CREATE_SPACING_ROUNDS):
+        order = CREATE_SPACINGS_MS if round_index % 2 == 0 else CREATE_SPACINGS_MS[::-1]
+        for spacing in order:
+            ws = await _open(None)
+            events = []
+            stop = asyncio.Event()
+            reader = asyncio.create_task(_recv_loop(ws, time.monotonic(), events, stop))
+            try:
+                async with asyncio.timeout(90):
+                    for line in CREATE_SPACING_LINES:
+                        start = len(events)
+                        await stream_manual_audio(ws, audio[line])
+                        await _send(ws, {"type": "input_audio_buffer.commit"})
+                        await asyncio.sleep(spacing / 1000)
+                        await _send(ws, {"type": "response.create"})
+                        async with asyncio.timeout(25):
+                            while not any(kind == "response.done" for _, kind, _ in events[start:]):
+                                await asyncio.sleep(0.05)
+                        done = next(payload for _, kind, payload in events[start:] if kind == "response.done")
+                        outcomes[spacing][done.get("response", {}).get("status", "?")] += 1
+            finally:
+                stop.set()
+                await reader
+                await ws.close()
+    print("\n▶ manual commit → response.create spacing vs provider cancellation (turn_detected)")
+    summary = []
+    for spacing in CREATE_SPACINGS_MS:
+        counts = outcomes[spacing]
+        turns = sum(counts.values())
+        cancelled = counts.get("cancelled", 0)
+        print(f"    OBSERVED spacing {spacing} ms: {cancelled}/{turns} cancelled, statuses={dict(counts)}")
+        summary.append(f"{spacing} ms → {cancelled}/{turns} cancelled")
+    record_fact(
+        "manual-create-spacing",
+        "Does spacing response.create from input_audio_buffer.commit stop the provider cancelling the answer?",
+        f"{CREATE_SPACING_ROUNDS} interleaved sessions per arm, three synthetic turns each: {'; '.join(summary)}. "
+        f"The shipped default is CONFIG.MANUAL_REPLY_DELAY_MS={CONFIG.MANUAL_REPLY_DELAY_MS}, measured on the "
+        "full-handler bank; a direct socket that shows no cancellation in either arm cannot guard the value. "
+        "Direct provider socket, not full-handler or PSTN certification",
+    )
+
+
 async def check_manual_transcript_identity() -> None:
     pcm = _trim_trailing_silence(_to_pcm24(_synth("На завтра в четыре часа не надо")))
     outcomes = []
@@ -1551,6 +1600,7 @@ GAP_PROBES = {
     "kb-grounded": check_kb_grounded_recovery,
     "kb-injection-channel": check_kb_injection_channel,
     "off-band-bridge": check_off_band_context_bridge,
+    "create-spacing": check_manual_create_spacing,
 }
 
 

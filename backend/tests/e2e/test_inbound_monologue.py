@@ -33,7 +33,11 @@ async def test_a_hesitant_monologue_on_an_echoing_line_is_one_turn_answered_once
     dial_and_await_room,
     call_assistant_transcripts,
     finalized_call,
+    provider_shape,
+    speechkit_shape,
 ):
+    await provider_shape(script="orders", audible=True, audio_ms=1500)
+    await speechkit_shape(chunks=20, audio="speech")
     caller_room = "e2e-monologue"
     dispatch_room = await dial_and_await_room(room=caller_room)
     assert dispatch_room
@@ -88,8 +92,10 @@ DIRECTED_CLIPS = {
     "elderly-slow": (1, 2),
 }
 CARRIER_LEG_OPEN_VERB_GAP = (
-    "the carrier leg's noise suppression lifts the detector's verdict on «Мы занимаемся…» from 0.73 to 0.978 "
-    "at the rescore, so the model itself commits the fragment there; measured 2026-09-15, see docs/quality.md"
+    "the carrier leg's noise suppression lifts the detector's verdict on «Мы занимаемся…» from 0.72 to 0.98 "
+    "at the rescore (0.975 at the first rung), so the model itself commits the fragment there; a single-clip "
+    "effect of the suppressor, not a population shift (ten corpora through the leg move at most 0.6 pp, "
+    "tune.py --condition via-leg); measured 2026-09-15 and 2026-09-17, see docs/quality.md"
 )
 
 
@@ -113,7 +119,11 @@ async def test_a_directed_caller_clip_is_not_cut_into_half_replies(
     dial_and_await_room,
     call_assistant_transcripts,
     finalized_call,
+    provider_shape,
+    speechkit_shape,
 ):
+    await provider_shape(script="orders", audible=True, audio_ms=1500)
+    await speechkit_shape(chunks=20, audio="speech")
     tolerated_interjections, tolerated_caller_rows = DIRECTED_CLIPS[fixture_id]
     caller_room = f"e2e-clip-{fixture_id}"
     dispatch_room = await dial_and_await_room(room=caller_room)

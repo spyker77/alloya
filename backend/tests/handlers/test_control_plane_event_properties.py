@@ -24,6 +24,7 @@ from src.enums.billing import CostCategoryEnum
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.dtmf import DTMF_INPUT_PREFIX
+from src.handlers.call_helpers.state import HeardSourceEnum
 from src.infrastructure.speechkit import SynthesizedSpeech
 
 pytestmark = pytest.mark.usefixtures("replay_boundaries")
@@ -234,7 +235,7 @@ async def test_an_injected_line_meters_its_synthesis_as_vendor_spend(monkeypatch
     recorded = AsyncMock()
     monkeypatch.setattr(control_plane_module.CostService, "record_cost", recorded)
 
-    spoken = await handler._cp_play_reengagement("x" * 300)
+    spoken = await handler._cp_play_reengagement("x" * 300, HeardSourceEnum.NOTICE)
 
     assert spoken is True
     await handler._cp_drain_costs()
@@ -270,7 +271,7 @@ async def test_synthesis_is_metered_even_when_the_caller_takes_the_turn(monkeypa
     recorded = AsyncMock()
     monkeypatch.setattr(control_plane_module.CostService, "record_cost", recorded)
 
-    spoken = await handler._cp_play_reengagement("короткая строка")
+    spoken = await handler._cp_play_reengagement("короткая строка", HeardSourceEnum.NOTICE)
 
     assert spoken is False
     played.assert_not_awaited()
@@ -300,7 +301,7 @@ async def test_a_failed_synthesis_is_never_metered(monkeypatch):
     recorded = AsyncMock()
     monkeypatch.setattr(control_plane_module.CostService, "record_cost", recorded)
 
-    spoken = await handler._cp_play_reengagement("текст")
+    spoken = await handler._cp_play_reengagement("текст", HeardSourceEnum.NOTICE)
 
     assert spoken is False
     await handler._cp_drain_costs()

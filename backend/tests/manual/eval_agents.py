@@ -1171,7 +1171,7 @@ async def main():
         "--model",
         default=None,
         help="Model id to test. Default: yandexgpt-5.1/latest (yandex), "
-        "openai/gpt-5.6-sol (openrouter), yandex/yandexgpt-pro-5.1 (timeweb), gemini-3.5-flash (google)",
+        "openai/gpt-5.6-sol (openrouter), yandex/yandexgpt-pro-5.1 (timeweb), gemini-3.8-flash (google)",
     )
     parser.add_argument(
         "--repeats",
@@ -1201,7 +1201,7 @@ async def main():
 
     _DEFAULT_MODELS = {
         "timeweb": "yandex/yandexgpt-pro-5.1",
-        "google": "gemini-3.5-flash",
+        "google": "gemini-3.8-flash",
         "yandex": "yandexgpt-5.1/latest",
     }
     default_model = _DEFAULT_MODELS.get(args.provider, f"openai/{DEFAULT_CHAT_MODEL}")

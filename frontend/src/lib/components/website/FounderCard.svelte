@@ -16,7 +16,12 @@
 	let { name, role, bio, initials, photo, telegram, class: className }: Props = $props();
 </script>
 
-<div class={cn('glass-frosted card-interactive group relative overflow-hidden rounded-2xl', className)}>
+<div
+	class={cn(
+		'glass-frosted border-surface-border card-interactive group relative overflow-hidden rounded-2xl border',
+		className
+	)}
+>
 	<div class="relative aspect-square overflow-hidden">
 		{#if photo}
 			<img src={photo} alt={name} width="400" height="400" class="h-full w-full object-cover" loading="lazy" />

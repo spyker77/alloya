@@ -292,10 +292,14 @@ which only resolves inside compose. One-liner: `export DATABASE_URL="$(grep -h '
 | `M=` | What it answers | Costs / needs |
 | --- | --- | --- |
 | `check_realtime_conformance` | Do the Yandex realtime protocol assumptions the handlers depend on still hold (barge-in truncate, no audio after `end_call`, tool-result ordering)? | real model — `YANDEX_API_KEY`, `YANDEX_FOLDER_ID` |
+| `check_call_kpis` | Scores stored calls, harness evidence JSONs under `output/` and optionally `calls.cost_details` (`--db`), on answer latency by source (provider vs off-band), first-heard-audio source shares, unanswered turns, per-call compensation shares, transcript-ambiguity captures from the web leg's turn tape and the six-slice turn budget (silence wait, spacing, provider lead, provider audio, answer tail, felt); the baseline a control-plane change must not worsen. Against production, run it inside a backend pod where `DATABASE_URL` resolves: `kubectl -n alloya-prod exec deploy/alloya-backend -- python -m tests.manual.check_call_kpis --db --since-hours 24 --harness-glob none`. | free — reads what is already recorded |
+| `check_core_bank` | The scored core bank: interleaved arms with environment overrides (`--arm spaced:MANUAL_REPLY_DELAY_MS=400`), the dev backend recreated per arm and restored, the backend log followed and windowed per block, each arm scored on the KPI summary plus cancellations per committed turn, reconnects, apologies, superseded requests and ambiguity captures. `make manual M=check_core_bank ARGS="--label step5-baseline --blocks 3 --runs 2"`. | real model + SpeechKit-voiced caller tapes (`check_team_collaboration`) — the dev stack's spend per call × blocks × runs × scenarios |
 | `check_control_conformance` | Does the control-plane classifier still route / END / ESCALATE accurately, per category floor? | real model — same keys |
 | `check_write_chain` | Does the real in-call model finish a lookup→write chain, and refuse to write a slot it was just told is taken? | real model + **`ffmpeg`** |
 | `check_turn_taking` | Full-duplex turn-taking tapes: barge-in, latency, mid-sentence pauses (`--speed` sets the caller's TTS tempo; `clip_*` tapes replay the director's actor recordings and score their internal pauses, printing the reply for a wording read), KB reply latency. Drives `/api/playground/web-call` only — never crosses the LiveKit bridge. | real model + **`ffmpeg`**, dev stack up |
 | `smart_turn.ru_corpus` | Build a self-labelled Russian EOU corpus (TTS → STT word timestamps → cut at word boundaries). | Yandex TTS+STT keys |
+| `smart_turn.voice_corpus` | Voice the same corpus lines with a second engine (`--engine gemini` with `gemini-3.1-flash-tts-preview`, paced to its 10 requests/min; `--engine openai` with `gpt-4o-mini-tts`) and label them with the same word cuts, so a schedule is never swept on one engine's prosody. | `GOOGLE_API_KEY` or `OPENAI_API_KEY`, plus Yandex STT |
+| `synthesize_caller_actor` | Render the caller-side fixtures in `tests/e2e/actors` from director's notes with Gemini TTS (`gemini-3.1-flash-tts-preview`; the fixtures in the tree were rendered with 2.5 Flash and are not re-rendered on a model bump). | `GOOGLE_API_KEY` |
 | `smart_turn.tune` | Score the EOU detector over a corpus and tune the decision threshold offline. | none (local model file) |
 | `smart_turn.yandex_eou` | Measure Yandex's own `eou_classifier` against ours on the same clips. | real model — Yandex keys |
 | `smart_turn.el_variants` | Multiply a seed corpus through ElevenLabs voice-changer to add speaker variety. | `ELEVENLABS_API_KEY` |
@@ -336,7 +340,7 @@ which only resolves inside compose. One-liner: `export DATABASE_URL="$(grep -h '
 | `probe_kb_synth_brevity` | Does the off-band KB voice compress dense facts (rate tables, tariff grids) to a spoken headline + follow-up offer instead of reading them aloud — grounded, ≤4 sentences, no «Я узнала» narration? Also reports how many answers fit the 6s off-band deadline (informational: dense KBs ride the grounded redrive). | real Yandex (store + synthesis) — kopecks |
 | `probe_stt_post_transfer` | Can SpeechKit transcribe the caller↔operator legs from BYTES (no bucket), with per-channel attribution and word timings? | real SpeechKit — kopecks |
 | `probe_knowledge_contract` | Does `FakeKnowledgeBackend` still behave like the real Yandex vector store? Runs the CI contract against the real service. | real Yandex — kopecks |
-| `probe_speechkit_matrix` | Races every SpeechKit approach head to head on the real service (`--lane tts\|stt`): does synthesis actually stream, and does the 4× cheaper `deferred-general` recognition tier cost us accuracy? | real SpeechKit — a few ₽ |
+| `probe_speechkit_matrix` | Direct gRPC synthesis comparison (`--lane tts --voice lera --role friendly --repeats 3 --sample-rates 8000 24000 --output output/<new-directory>`): UtteranceSynthesis, complete-input StreamSynthesis and paced incremental input. Retains input/PCM timestamps, word timings, errors and WAVs; chunk count is not proof of progressivity. `--lane stt` compares recognition tiers. | real SpeechKit — paid |
 | `probe_action_ux` | How a side action reads to the caller (filler → confirmation shape). | real model, dev stack up |
 | `probe_realtime_caller` | Realtime caller plus opt-in GPT-Live free caller driving `/web-call`; controlled beat tests remain Realtime-only. | OpenAI key, synthetic localhost workspace only; paid manual QA |
 | `probe_mcp_team` | MCP tools reaching a team assistant end to end. 2026-09-16: 0/5 on the dev stack — the provider cancels every response (`turn_detected`) before the tool or the route fires; see docs/quality.md. | **blocked**: same |
@@ -440,6 +444,13 @@ response is in flight wedges that response permanently (3/3 dead with appends, 3
 digital silence and for dither noise alike), and ~9% of manual turns (2/23) start a response that never
 produces audio. Barge-in itself is fine — `--bargein` recovers the interrupted turn 6/6 via
 `conversation.item.truncate`, the gesture prod already uses — but `--cancel` shows `response.cancel`
-crashes the Yandex session with a server-side NPE, so never send it. Those two constraints are now SOLVED and shipped (2026-08-30): the mic gate in `CallerTurnEngine` never
-appends while a wanted reply is in flight, and the 400ms re-ask covers the response that never produces audio.
-We own every turn on the fp32 Smart Turn export — there is no VAD setting to run without it; `make e2e-manualturn` is the end-to-end gate.
+crashes the Yandex session with a server-side NPE, so never send it. Those observations informed the
+shipped mic gate and 400ms re-ask on 2026-08-30; they are not a general reliability guarantee. The
+re-ask covers a request with no response start, not every response that starts and then goes silent.
+The existing answer-debt recovery owns later failures. On 2026-09-16, tracing also showed that a
+cancelled completion releases the input gate before recovery requests another answer. Fresh-question,
+continuous-microphone and interruption diagnostics are recorded in [the quality reference](../../../docs/quality.md);
+the commit-to-create spacing is a shipped, measured default (`config.py:Config.MANUAL_REPLY_DELAY_MS`: 250 ms from the
+36-call bank of 2026-09-16, 150 ms since the 48-call confirmation bank of 2026-09-17, settled in `docs/decisions.md`),
+not a provider readiness fence. We own turns on the fp32 Smart Turn export;
+`make e2e-manualturn` is the deterministic end-to-end gate, not live-provider certification.

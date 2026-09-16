@@ -2,7 +2,8 @@ import asyncio
 import base64
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from enum import StrEnum
 from pathlib import Path
 
 import numpy as np
@@ -65,9 +66,73 @@ FOLLOWUP_ANSWER_CHUNKS = (
     ("Понял ", "вас, ", "выполняю."),
     ("Отметил, ", "всё ", "верно."),
 )
-VALID_FAULTS = frozenset({"empty_text", "ws_drop", "silent", "ack_then_silent", "narrated_search"})
+
+
+class FaultEnum(StrEnum):
+    SILENT = "silent"
+    ACK_THEN_SILENT = "ack_then_silent"
+    EMPTY_TEXT = "empty_text"
+    WS_DROP = "ws_drop"
+    NARRATED_SEARCH = "narrated_search"
+    EMPTY_COMPLETION = "empty_completion"
+    CANCELLED = "cancelled"
+
+
+VALID_FAULTS = frozenset(fault.value for fault in FaultEnum)
 NARRATED_SEARCH_TEXT = '{"query": "балаяж цена"}'
-CALLER_MUTING_FAULTS = frozenset({"empty_text", "ws_drop"})
+CALLER_MUTING_FAULTS = frozenset({FaultEnum.EMPTY_TEXT, FaultEnum.WS_DROP})
+CANCEL_DELAY_S = 0.5
+CANCELLED_STATUS_DETAILS = {"type": "cancelled", "reason": "turn_detected", "error": None}
+DEFAULT_AUDIO_MS = 60
+
+
+@dataclass(frozen=True)
+class SessionShape:
+    fault: str = ""
+    fault_count: int | None = None
+    script: str = ""
+    tool_calls: str = ""
+    barge: bool = False
+    audio_ms: int = DEFAULT_AUDIO_MS
+    audible: bool = False
+
+    @classmethod
+    def from_env(cls) -> "SessionShape":
+        return cls(
+            fault=os.environ.get("FAKE_YANDEX_FAULT", ""),
+            script=os.environ.get("FAKE_YANDEX_SCRIPT", ""),
+            tool_calls=os.environ.get("FAKE_YANDEX_TOOL_CALLS", ""),
+            barge=os.environ.get("FAKE_YANDEX_BARGE", "") == "1",
+            audio_ms=int(os.environ.get("FAKE_YANDEX_AUDIO_MS", "") or DEFAULT_AUDIO_MS),
+            audible=os.environ.get("FAKE_YANDEX_AUDIO", "silence") == "speech",
+        ).validated()
+
+    @classmethod
+    def parse(cls, payload: dict) -> "SessionShape":
+        unknown = set(payload) - set(cls.__dataclass_fields__)
+        if unknown:
+            raise ValueError(f"unknown shape fields: {sorted(unknown)}")
+        merged = {**asdict(cls.from_env()), **payload}
+        if merged["fault_count"] is not None:
+            merged["fault_count"] = int(merged["fault_count"])
+        merged["audio_ms"] = int(merged["audio_ms"])
+        merged["barge"] = bool(merged["barge"])
+        merged["audible"] = bool(merged["audible"])
+        return cls(**merged).validated()
+
+    def validated(self) -> "SessionShape":
+        if self.fault and self.fault not in VALID_FAULTS:
+            raise ValueError(f"unknown FAKE_YANDEX_FAULT {self.fault!r}; valid: {sorted(VALID_FAULTS)}")
+        if self.fault_count is not None and self.fault_count < 1:
+            raise ValueError(f"fault_count must be at least 1, got {self.fault_count}")
+        if self.audio_ms < 1:
+            raise ValueError(f"audio_ms must be positive, got {self.audio_ms}")
+        return self
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
 BARGE_UTTERANCE = "подождите, я вас перебью"
 DEFAULT_CALLER_SCRIPT = "переведите меня на техподдержку, приложение выдаёт ошибку при входе"
 WAITING_FOLLOWUP = "спасибо, я на линии, жду специалиста"
@@ -133,39 +198,60 @@ class FakeYandexRealtime:
         script: str = "",
         tool_calls: list[ScriptedToolCall] | None = None,
     ) -> None:
-        self._buffer_ms = 0.0  # audio received since the last commit, in ms — mirrors the provider
-        self._buffer = bytearray()
         self.host = host
         self.port = port
-        self.fault = fault or os.environ.get("FAKE_YANDEX_FAULT", "")
-        self.barge = os.environ.get("FAKE_YANDEX_BARGE", "") == "1"
-        self.audio_ms = int(os.environ.get("FAKE_YANDEX_AUDIO_MS", "") or 60)
-        self.audible = os.environ.get("FAKE_YANDEX_AUDIO", "silence") == "speech"
-        self._barged = False
-        self.manual_turns = False
         self._voice_task = None
-        if self.fault and self.fault not in VALID_FAULTS:
-            raise ValueError(f"unknown FAKE_YANDEX_FAULT {self.fault!r}; valid: {sorted(VALID_FAULTS)}")
-        raw_script = script or os.environ.get("FAKE_YANDEX_SCRIPT", "")
-        self.scripts = NAMED_SCRIPTS.get(raw_script, [raw_script] if raw_script else [])
+        self.tool_results: list[dict] = []
+        self.session_instructions: list[str] = []
+        self._resp_seq = 0
+        self.saw_input_audio = False
+        self.connections = 0
+        self._server: websockets.Server | None = None
+        shape = SessionShape.from_env()
+        overrides = {key: value for key, value in (("fault", fault), ("script", script)) if value}
+        if overrides:
+            shape = SessionShape.parse({**shape.as_dict(), **overrides})
+        self.configure(shape, tool_calls)
+
+    def configure(self, shape: SessionShape, tool_calls: list[ScriptedToolCall] | None = None) -> None:
+        self.shape = shape
+        self.fault = shape.fault
+        self.fault_count = shape.fault_count
+        self.barge = shape.barge
+        self.audio_ms = shape.audio_ms
+        self.audible = shape.audible
+        self.scripts = NAMED_SCRIPTS.get(shape.script, [shape.script] if shape.script else [])
+        self.tool_calls = tool_calls if tool_calls is not None else parse_tool_calls(shape.tool_calls)
+        self.manual_turns = False
+        self._buffer_ms = 0.0
+        self._buffer = bytearray()
+        self._barged = False
+        self._faulted = 0
         self._script_idx = 0
         self._reply_text = ""
         self._reply_audible_until = 0.0
         self._reply_audio = b""
-        if tool_calls is None:
-            tool_calls = parse_tool_calls(os.environ.get("FAKE_YANDEX_TOOL_CALLS", ""))
-        self.tool_calls = tool_calls
         self._tool_idx = 0
         self._chain_open = False  # a tool result came back for a call marked chain → the next call may fire
         self._chain_armed = False
         self._awaiting_tool_result = False  # a real caller does not speak into an open tool call
-        self.tool_results: list[dict] = []
         self._answered = 0
-        self.session_instructions: list[str] = []
-        self._resp_seq = 0  # unique ids per response so multi-turn turn-tracking doesn't collide
-        self.saw_input_audio = False
-        self.connections = 0
-        self._server: websockets.Server | None = None
+
+    def _take_fault(self, fault: FaultEnum) -> bool:
+        if self.fault != fault:
+            return False
+        if self.fault_count is not None and self._faulted >= self.fault_count:
+            return False
+        self._faulted += 1
+        return True
+
+    def status(self) -> dict:
+        return {
+            "shape": self.shape.as_dict(),
+            "faulted": self._faulted,
+            "answered": self._answered,
+            "connections": self.connections,
+        }
 
     async def start(self) -> None:
         self._server = await websockets.serve(self._handler, self.host, self.port)
@@ -272,18 +358,18 @@ class FakeYandexRealtime:
         return scripted
 
     async def _respond(self, ws, answering_caller: bool) -> None:
-        if self.fault == "silent":
+        if self._take_fault(FaultEnum.SILENT):
             return  # accepted the response.create and produced nothing — the caller hears dead air
-        if self.fault == "ack_then_silent":
+        if self._take_fault(FaultEnum.ACK_THEN_SILENT):
             self._resp_seq += 1
             await _send(ws, {"type": "response.created", "response": {"id": f"resp_{self._resp_seq}"}})
             return
         self._resp_seq += 1
         rid, item = f"resp_{self._resp_seq}", f"item_{self._resp_seq}"
-        if self.fault == "empty_text":
+        if self._take_fault(FaultEnum.EMPTY_TEXT):
             await _send(ws, {"type": "error", "error": {"code": "INVALID_ARGUMENT", "message": "Empty text"}})
             return
-        if self.fault == "ws_drop":
+        if self._take_fault(FaultEnum.WS_DROP):
             delta = base64.b64encode(b"\x00" * 960).decode()
             await _send(
                 ws, {"type": "response.output_audio.delta", "delta": delta, "item_id": item, "response_id": rid}
@@ -291,7 +377,32 @@ class FakeYandexRealtime:
             await ws.close()  # drop mid-response
             return
         await _send(ws, {"type": "response.created", "response": {"id": rid, "status": "in_progress", "output": []}})
-        if self.fault == "narrated_search" and answering_caller:
+        if answering_caller and self._take_fault(FaultEnum.EMPTY_COMPLETION):
+            await _send(
+                ws,
+                {
+                    "type": "response.done",
+                    "response": {"id": rid, "status": "completed", "output": [], "usage": {}},
+                },
+            )
+            return
+        if answering_caller and self._take_fault(FaultEnum.CANCELLED):
+            await asyncio.sleep(CANCEL_DELAY_S)
+            await _send(
+                ws,
+                {
+                    "type": "response.done",
+                    "response": {
+                        "id": rid,
+                        "status": "cancelled",
+                        "status_details": dict(CANCELLED_STATUS_DETAILS),
+                        "output": [],
+                        "usage": {},
+                    },
+                },
+            )
+            return
+        if answering_caller and self._take_fault(FaultEnum.NARRATED_SEARCH):
             await self._narrate_search(ws, rid, item)
             return
         scripted = self._next_tool_call(answering_caller)
@@ -416,13 +527,27 @@ async def _send(ws, obj: dict) -> None:
 
 INTROSPECTION_PORT = 9102  # plain HTTP: what a test reads to see what REALLY reached the provider
 INSTRUCTIONS_PATH = "/instructions"
+SHAPE_PATH = "/shape"
 
 
 def build_introspection_app(fake: "FakeYandexRealtime") -> Starlette:
     async def instructions(request):
         return JSONResponse({"instructions": fake.session_instructions})
 
-    return Starlette(routes=[Route(INSTRUCTIONS_PATH, instructions, methods=["GET"])])
+    async def shape(request):
+        if request.method == "POST":
+            try:
+                fake.configure(SessionShape.parse(await request.json()))
+            except (ValueError, TypeError) as exc:
+                return JSONResponse({"error": str(exc)}, status_code=400)
+        return JSONResponse(fake.status())
+
+    return Starlette(
+        routes=[
+            Route(INSTRUCTIONS_PATH, instructions, methods=["GET"]),
+            Route(SHAPE_PATH, shape, methods=["GET", "POST"]),
+        ]
+    )
 
 
 if __name__ == "__main__":

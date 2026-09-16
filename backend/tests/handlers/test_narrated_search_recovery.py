@@ -43,6 +43,7 @@ from src.handlers.call_helpers.response_output import (
     TurnVerdictEnum,
     kb_grounded_recovery_command,
 )
+from src.handlers.call_helpers.state import HeardSourceEnum
 from src.infrastructure.speechkit import SynthesizedSpeech
 from src.services.knowledge_backends import KbAnswer
 
@@ -157,7 +158,12 @@ async def test_off_band_results_reach_playback_before_drained_accounting(make_le
                 parse.assert_awaited_once()
             await entered.wait()
             assert not recorded
-            assert await h._cp_play_prepared_reengagement(spoken, SynthesizedSpeech(pcm, ()), h._cp_caller_turns)
+            assert await h._cp_play_prepared_reengagement(
+                spoken,
+                SynthesizedSpeech(pcm, ()),
+                h._cp_caller_turns,
+                HeardSourceEnum.OFF_BAND_ANSWER,
+            )
             assert (await leg.assistant_lines()) == [spoken]
             assert leg.audio_bytes() == (lin2ulaw(pcm) if leg.name == "telephony" else pcm)
             assert not recorded
@@ -207,7 +213,7 @@ async def test_redrive_rechecks_identity_between_context_and_response(make_leg, 
             h.provider_ws = AsyncMock()
         elif boundary == "ended":
             h.state.finalized = True
-        answered, debt = h._cp_answered_turn, h._cp_owed_since
+        answered, debt = h.debt.answered_turn, h.debt.owed_since
         release.set()
         await asyncio.wait_for(task, 2)
         assert commands[0]["type"] == "conversation.item.create"
@@ -222,7 +228,7 @@ async def test_redrive_rechecks_identity_between_context_and_response(make_leg, 
             },
         }
         assert commands[1:] == ([expected] if boundary == "unchanged" else [])
-        assert (h._cp_answered_turn, h._cp_owed_since) == (answered, debt)
+        assert (h.debt.answered_turn, h.debt.owed_since) == (answered, debt)
         if h.provider_ws is not None and h.provider_ws is not ws:
             h.provider_ws.send.assert_not_awaited()
     finally:
@@ -288,7 +294,7 @@ async def test_kb_recovery_keeps_evidence_with_its_origin(
         pending = h._cp_verify_denial(ws, QUERY, DENIAL)
     else:
         if phase == "speculation":
-            h._cp_answered_turn = -1
+            h.debt.answered_turn = -1
             h._cp_owe_the_caller()
             h._cp_launch_kb_speculation(QUERY)
         pending = h._cp_apply_control_tail(False, False, QUERY, TurnVerdictEnum.NARRATED_SEARCH, "", None)
@@ -309,8 +315,8 @@ async def test_kb_recovery_keeps_evidence_with_its_origin(
             h.state.monitoring = True
         history = [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
         audio = leg.audio_bytes()
-        debt = h._cp_owed_since
-        answered = h._cp_answered_turn
+        debt = h.debt.owed_since
+        answered = h.debt.answered_turn
         sent = ws.send.await_count
         release.set()
         await asyncio.wait_for(task, 2)
@@ -321,15 +327,15 @@ async def test_kb_recovery_keeps_evidence_with_its_origin(
             else:
                 assert (await leg.assistant_lines()) == [FACTS]
                 assert len(leg.audio_bytes()) > len(audio)
-                assert h._cp_answered_turn == h._cp_caller_turns
-                assert h._cp_owed_since == 0.0
+                assert h.debt.answered_turn == h._cp_caller_turns
+                assert h.debt.owed_since == 0.0
                 history = [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
                 backend.answer.assert_awaited_once()
         else:
             assert (await leg.assistant_lines()) == []
             assert leg.audio_bytes() == audio
-            assert h._cp_answered_turn == answered
-            assert h._cp_owed_since == debt
+            assert h.debt.answered_turn == answered
+            assert h.debt.owed_since == debt
             assert ws.send.await_count == sent
             if h.provider_ws is not ws:
                 h.provider_ws.send.assert_not_awaited()
@@ -567,7 +573,7 @@ async def test_the_denial_check_runs_once_per_turn():
     with _handler() as handler:
         handler.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content=QUERY))
         assert handler._cp_denial_to_verify(_denial_output(narrated=False), DENIAL) == QUERY
-        handler._cp_denial_checked = True
+        handler.debt.denial_checked = True
         assert handler._cp_denial_to_verify(_denial_output(narrated=False), DENIAL) is None
 
         handler._cp_owe_the_caller()
@@ -605,13 +611,13 @@ async def test_a_correction_reopens_the_debt_so_a_silent_failure_is_noticed():
         patch(f"{CONTROL_PLANE}.get_knowledge_backend", return_value=_backend({"return_value": FACTS})),
     ):
         handler.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content=QUERY))
-        handler._cp_owed_since = 0.0
-        handler._cp_remedy_attempted = True
+        handler.debt.owed_since = 0.0
+        handler.debt.remedy_attempted = True
 
         await handler._cp_recover_narrated_search(handler.provider_ws, QUERY)
 
-        assert handler._cp_owed_since > 0.0
-        assert handler._cp_remedy_attempted is False
+        assert handler.debt.owed_since > 0.0
+        assert handler.debt.remedy_attempted is False
 
 
 async def test_counting_a_denial_never_owes_the_caller_another_turn():
@@ -620,11 +626,11 @@ async def test_counting_a_denial_never_owes_the_caller_another_turn():
         patch(f"{CONTROL_PLANE}.get_knowledge_backend", return_value=_backend({"return_value": FACTS})),
     ):
         handler.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content=QUERY))
-        handler._cp_owed_since = 0.0
+        handler.debt.owed_since = 0.0
 
         await handler._cp_verify_denial(handler.provider_ws, QUERY, DENIAL)
 
-        assert handler._cp_owed_since == 0.0  # owing a remedy here is what produced the second spoken turn
+        assert handler.debt.owed_since == 0.0  # owing a remedy here is what produced the second spoken turn
 
 
 async def test_a_correction_that_was_never_sent_leaves_the_debt_alone():
@@ -633,11 +639,11 @@ async def test_a_correction_that_was_never_sent_leaves_the_debt_alone():
         patch(f"{CONTROL_PLANE}.get_knowledge_backend", return_value=_backend({"return_value": ""})),
     ):
         handler.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content=QUERY))
-        handler._cp_owed_since = 0.0
+        handler.debt.owed_since = 0.0
 
         await handler._cp_verify_denial(handler.provider_ws, QUERY, DENIAL)
 
-        assert handler._cp_owed_since == 0.0
+        assert handler.debt.owed_since == 0.0
 
 
 def _answer_output(text: str, narrated: bool):
@@ -820,7 +826,7 @@ async def test_a_narrated_search_is_answered_off_band_and_spoken_not_re_driven()
     handler._cp_play_reengagement.assert_not_awaited()
     assert _prepared_spoken(handler) == ["Стрижка стоит 2 500 рублей."]
     assert not [item for item in _sent(handler) if item.get("type") == "response.create"]
-    assert handler._cp_owed_since == 0.0
+    assert handler.debt.owed_since == 0.0
 
 
 async def test_an_existing_bridge_still_uses_the_stronger_off_band_answer_not_a_re_drive():
@@ -857,7 +863,7 @@ async def test_consecutive_rescues_rotate_the_bridge_line_instead_of_repeating_i
             await released.wait()
             return KbAnswer("Стрижка стоит 2 500 рублей.", 10, 5)
 
-        async def play(text, pcm, turn):
+        async def play(text, pcm, turn, source):
             if text in TOOL_FILLER_LINES:
                 released.set()
             return True
@@ -1069,14 +1075,14 @@ async def test_the_debt_watchdog_never_reconnects_while_our_own_kb_recovery_is_s
         backend.return_value.search = AsyncMock(side_effect=_slow_search(searching, release))
         backend.return_value.answer = AsyncMock(return_value=KbAnswer("Росток — 9 900 ₽ в месяц.", 10, 5))
         handler._cp_play_reengagement = AsyncMock(return_value=True)
-        handler._cp_remedy_attempted = True
+        handler.debt.remedy_attempted = True
         recovery = asyncio.create_task(handler._cp_recover_narrated_search(handler.provider_ws, QUERY))
         await searching.wait()
-        handler._cp_owed_since = handler.clock.now() - TIMEOUTS.PROVIDER_QUIET_DEADLINE * 4
+        handler.debt.owed_since = handler.clock.now() - TIMEOUTS.PROVIDER_QUIET_DEADLINE * 4
 
         await handler._cp_settle_response_debt()
         assert handler._reconnect_requested is False
-        assert handler._cp_owed_since
+        assert handler.debt.owed_since
 
         release.set()
         await recovery
@@ -1094,13 +1100,13 @@ async def test_the_watchdog_gate_lifts_once_the_recovery_has_finished():
         backend.return_value.search = AsyncMock(side_effect=_slow_search(searching, release))
         backend.return_value.answer = AsyncMock(return_value=KbAnswer("Росток — 9 900 ₽ в месяц.", 10, 5))
         handler._cp_play_reengagement = AsyncMock(return_value=True)
-        handler._cp_remedy_attempted = True
+        handler.debt.remedy_attempted = True
         recovery = asyncio.create_task(handler._cp_recover_narrated_search(handler.provider_ws, QUERY))
         await searching.wait()
         release.set()
         await recovery
-        handler._cp_answered_turn = -1
-        handler._cp_owed_since = handler.clock.now() - TIMEOUTS.PROVIDER_QUIET_DEADLINE * 4
+        handler.debt.answered_turn = -1
+        handler.debt.owed_since = handler.clock.now() - TIMEOUTS.PROVIDER_QUIET_DEADLINE * 4
 
         await handler._cp_settle_response_debt()
 
@@ -1116,11 +1122,11 @@ async def test_a_recovery_for_a_superseded_turn_does_not_shield_the_current_turn
         backend.return_value.search = AsyncMock(side_effect=_slow_search(searching, release))
         backend.return_value.answer = AsyncMock(return_value=KbAnswer("Росток — 9 900 ₽ в месяц.", 10, 5))
         handler._cp_play_reengagement = AsyncMock(return_value=True)
-        handler._cp_remedy_attempted = True
+        handler.debt.remedy_attempted = True
         recovery = asyncio.create_task(handler._cp_recover_narrated_search(handler.provider_ws, QUERY))
         await searching.wait()
         handler._cp_caller_turns += 1
-        handler._cp_owed_since = handler.clock.now() - TIMEOUTS.PROVIDER_QUIET_DEADLINE * 4
+        handler.debt.owed_since = handler.clock.now() - TIMEOUTS.PROVIDER_QUIET_DEADLINE * 4
 
         await handler._cp_settle_response_debt()
         assert handler._reconnect_requested is True
@@ -1140,14 +1146,14 @@ async def test_the_dead_air_bridge_still_fires_while_a_recovery_is_in_flight():
         backend.return_value.search = AsyncMock(side_effect=_slow_search(searching, release))
         backend.return_value.answer = AsyncMock(return_value=KbAnswer("Росток — 9 900 ₽ в месяц.", 10, 5))
         handler._cp_play_reengagement = AsyncMock(return_value=True)
-        handler._cp_remedy_attempted = True
+        handler.debt.remedy_attempted = True
         recovery = asyncio.create_task(handler._cp_recover_narrated_search(handler.provider_ws, QUERY))
         await searching.wait()
         handler._cp_kb_prefetch_query = SPECULATED_QUERY
         handler._cp_kb_prefetch = asyncio.create_task(_resolved(FACTS))
         handler._cp_launch_kb_speculation(SPECULATED_QUERY)
         await handler._cp_kb_speculation
-        handler._cp_owed_since = handler.clock.now() - TIMEOUTS.PROVIDER_QUIET_DEADLINE * 4
+        handler.debt.owed_since = handler.clock.now() - TIMEOUTS.PROVIDER_QUIET_DEADLINE * 4
 
         await handler._cp_settle_response_debt()
         assert _prepared_spoken(handler) == ["Росток — 9 900 ₽ в месяц."]
@@ -1213,7 +1219,7 @@ async def test_forced_retrieval_and_answer_tts_run_while_the_lookup_bridge_is_pl
         await release_answer.wait()
         return KbAnswer("Стрижка стоит 2 500 рублей.", 10, 5)
 
-    async def _play(text, pcm, turn):
+    async def _play(text, pcm, turn, source):
         if text in TOOL_FILLER_LINES:
             await asyncio.wait_for(answer_started.wait(), 0.1)
             release_answer.set()
@@ -1239,7 +1245,7 @@ async def test_forced_retrieval_and_answer_tts_run_while_the_lookup_bridge_is_pl
     spoken = _prepared_spoken(handler)
     assert spoken[0] in TOOL_FILLER_LINES
     assert spoken[1:] == ["Стрижка стоит 2 500 рублей."]
-    assert handler._cp_answered_turn == handler._cp_caller_turns
+    assert handler.debt.answered_turn == handler._cp_caller_turns
 
 
 async def test_narrated_and_denial_recovery_share_one_bridged_answer_attempt():
@@ -1324,7 +1330,7 @@ async def test_recovery_adopts_in_flight_preparation_without_repeating_paid_work
         synthesize.assert_awaited_once()
         assert leg.audio_bytes() == (RECOVERY_PCM if leg.name == "web" else lin2ulaw(RECOVERY_PCM))
         assert await leg.assistant_lines() == [FACTS]
-        assert h._cp_answered_turn == h._cp_caller_turns
+        assert h.debt.answered_turn == h._cp_caller_turns
         await _assert_lifecycle_history(
             team_leg,
             db_session,
@@ -1441,7 +1447,7 @@ async def test_optional_filler_never_replaces_existing_speech(make_leg, phase, l
     monkeypatch.setattr(control_plane, "synthesize_timed_line", synth)
     monkeypatch.setattr(control_plane.CostService, "record_cost", AsyncMock())
     h._cp_send_audio_chunk = send
-    speech = asyncio.create_task(h._cp_play_reengagement(FACTS))
+    speech = asyncio.create_task(h._cp_play_reengagement(FACTS, HeardSourceEnum.OFF_BAND_ANSWER))
     pending = asyncio.create_task(pending_release.wait())
     bridge = None
     try:
@@ -1484,14 +1490,14 @@ async def test_response_retry_has_its_own_quiet_deadline_without_resetting_calle
     h.state.waiting_for_initial_greeting = False
     h._cp_on_caller_turn()
     await h._cp_commit_caller_turn(QUERY, TurnPlacementEnum.NEW_TURN)
-    owed_since = h._cp_owed_since
+    owed_since = h.debt.owed_since
     h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE + 0.1)
 
     await h._maybe_recover_dead_turn(False, False, False, None, TurnVerdictEnum.EMPTY, "")
     assert any(orjson.loads(call.args[0])["type"] == "response.create" for call in h.provider_ws.send.await_args_list)
     await h._cp_tick_response_debt()
     assert not h._reconnect_requested
-    assert h._cp_owed_since == owed_since
+    assert h.debt.owed_since == owed_since
     h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE - 0.1)
     await h._cp_tick_response_debt()
     assert not h._reconnect_requested
@@ -1660,7 +1666,7 @@ async def test_a_denial_regenerated_for_an_already_answered_turn_is_not_suppress
     ):
         handler._cp_kb_prefetch = None
         handler._cp_kb_has_an_answer = lambda: True
-        handler._cp_answered_turn = handler._cp_caller_turns
+        handler.debt.answered_turn = handler._cp_caller_turns
 
         handler._cp_on_text_delta("У меня нет такой информации в базе знаний.", frozenset())
 
@@ -1795,4 +1801,4 @@ async def test_valid_repeated_words_reach_audio_and_history_without_recovery(
         assert not leg.recovery_fired()
         assert not leg.truncate_sent()
         assert not h._reconnect_requested
-        assert h._cp_owed_since == 0.0
+        assert h.debt.owed_since == 0.0

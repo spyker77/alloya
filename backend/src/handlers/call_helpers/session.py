@@ -3,7 +3,7 @@ import logging
 from src.ai.models import DEFAULT_TRANSCRIPTION_MODEL
 from src.ai.prompt_assembler import with_tool_capabilities
 from src.enums.assistant import FirstMessageModeEnum
-from src.handlers.call_helpers.tool_classification import classify_tools
+from src.handlers.call_helpers.tool_classification import WRITES_EXTERNAL_KEY, classify_tools
 from src.utils.text_utils import substitute_variables
 
 logger = logging.getLogger(__name__)
@@ -12,6 +12,10 @@ TELEPHONY_AUDIO_FORMAT = {"type": "audio/pcmu"}
 BROWSER_AUDIO_FORMAT = {"type": "audio/pcm", "rate": 24000}
 TELEPHONY_BYTES_PER_MS = 8000 / 1000
 BROWSER_BYTES_PER_MS = 2 * 24000 / 1000
+
+
+def wire_tools(tools: list[dict]) -> list[dict]:
+    return [{key: value for key, value in tool.items() if key != WRITES_EXTERNAL_KEY} for tool in tools]
 
 
 def build_openai_session_update(
@@ -37,7 +41,7 @@ def build_openai_session_update(
                 "output": {"format": audio_format, "voice": voice},
             },
             "instructions": with_tool_capabilities(system_message, bool(classify_tools(tools).writes)),
-            "tools": tools,
+            "tools": wire_tools(tools),
         },
     }
 
@@ -66,7 +70,7 @@ def build_yandex_session_update(
                 },
             },
             "instructions": with_tool_capabilities(system_message, bool(classify_tools(tools).writes)),
-            "tools": tools,
+            "tools": wire_tools(tools),
         },
     }
 

@@ -19,16 +19,21 @@ async def test_a_waiting_caller_does_not_get_routed_again(
     seeded_team,
     dial_and_await_room,
     workspace_messages,
+    provider_shape,
+    classifier_shape,
 ):
+    await provider_shape(script="waiting")
+    await classifier_shape(target_sequence=[1, 0])
     caller_room = "e2e-reroute"
-    assert await dial_and_await_room(room=caller_room)
+    room = await dial_and_await_room(room=caller_room)
+    assert room
 
     async with speaking_caller(caller_room, "reroute-caller") as turn:
         await turn()
 
         routed = 0
         for _ in range(TURN_TIMEOUT_S):
-            routed = _handoff_count(await workspace_messages(seeded_team.workspace_id))
+            routed = _handoff_count(await workspace_messages(seeded_team.workspace_id, room))
             if routed:
                 break
             await asyncio.sleep(1)
@@ -36,6 +41,6 @@ async def test_a_waiting_caller_does_not_get_routed_again(
 
         await turn()
         await asyncio.sleep(SECOND_SWAP_GRACE_S)
-        after_waiting = _handoff_count(await workspace_messages(seeded_team.workspace_id))
+        after_waiting = _handoff_count(await workspace_messages(seeded_team.workspace_id, room))
 
     assert after_waiting == 1

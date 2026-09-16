@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 
 from src.ai.eou.detector import EndOfUtteranceDetector
+from src.config import Config
 from src.handlers.call_helpers.constants import (
     CALL_VAD_SILENCE_EXTENSION_MS,
     CALL_VAD_SILENCE_MS,
@@ -14,7 +15,7 @@ from src.handlers.call_helpers.constants import (
 )
 
 from . import ru_corpus
-from .audio import add_noise, decode_to_16k, degrade_via_8k
+from .audio import add_noise, decode_to_16k, degrade_via_8k, through_carrier_leg
 
 SILENCE_LEADS_MS = [0, 20, 40, 60, 100, 200, 400]
 FALSE_CUTOFF_BUDGETS = [0.01, 0.02, 0.05]
@@ -30,6 +31,10 @@ CONDITIONS = {
     "clean-16k": lambda a: a,
     "via-8k": degrade_via_8k,
     "8k+noise10dB": lambda a: add_noise(degrade_via_8k(a), 10),
+    "via-leg-none": lambda a: through_carrier_leg(a, False, False),
+    "via-leg-aec": lambda a: through_carrier_leg(a, True, False),
+    "via-leg-ns": lambda a: through_carrier_leg(a, False, True),
+    "via-leg": lambda a: through_carrier_leg(a, True, True),
 }
 
 
@@ -220,7 +225,14 @@ def best_policies(y, probabilities, fit, partial_survival):
     return best
 
 
-def policy_report(det, clips, y, degrade, sources, fit_fraction, partial_survival):
+def parse_schedule(spec: str) -> tuple[float, ...]:
+    schedule = tuple(float(part) for part in spec.split(",") if part)
+    if not 1 <= len(schedule) <= 3 or any(not 0 < value < 1 for value in schedule):
+        raise ValueError(f"a schedule is one to three probabilities in (0, 1): {spec!r}")
+    return schedule
+
+
+def policy_report(det, clips, y, degrade, sources, fit_fraction, partial_survival, candidates=()):
     print(
         f"    scoring candidate rungs at {POLICY_RUNG_LEADS_MS}ms; modeled commits={POLICY_COMMIT_MS}ms; "
         f"cap={POLICY_CAP_MS}ms, below-final-threshold cap={POLICY_CAP_MS + CALL_VAD_SILENCE_EXTENSION_MS}ms; "
@@ -252,14 +264,17 @@ def policy_report(det, clips, y, degrade, sources, fit_fraction, partial_surviva
         "previous-flat-97": (0.97, 0.97),
         "strict-fast-98": (0.99, 0.98),
         "strict-fast": (0.99, 0.97),
-        "superseded-first-99": (0.99, 0.96),
         "strict-fast-95": (0.99, 0.95),
         "strict-fast-94": (0.99, 0.94),
-        "shipping": (0.995, 0.96),
+        "superseded-995": (0.995, 0.96),
+        "superseded-99-96": (0.99, 0.96),
+        "shipping": tuple(Config.model_fields["EOU_RUNG_THRESHOLDS"].default),
         "rejected-0.97": (0.97, 0.99, 0.99),
         "strict": (0.99, 0.99, 0.99),
         "patient-first": (0.99, 0.99, 0.81),
     }
+    for schedule in candidates:
+        controls[f"candidate-{'-'.join(str(value) for value in schedule)}"] = schedule
     for name, policy in controls.items():
         for split, mask in (("fit", fit), ("holdout", ~fit)):
             if not mask.any():
@@ -340,6 +355,12 @@ def main() -> None:
         help="fraction of RECORDINGS used to fit the threshold; the rest scores it unseen",
     )
     ap.add_argument("--lead-ms", type=int, default=0, help="trailing silence granted before the decision")
+    ap.add_argument(
+        "--candidate",
+        action="append",
+        default=[],
+        help="score an extra schedule as a control, e.g. 0.97,0.96,0.65; repeatable",
+    )
     args = ap.parse_args()
 
     det = EndOfUtteranceDetector(args.model)
@@ -373,7 +394,16 @@ def main() -> None:
         conditions = {args.condition: CONDITIONS[args.condition]} if args.condition else CONDITIONS
         for condition, transform in conditions.items():
             print(f"\n[{condition} policy ladder]")
-            policy_report(det, clips, y, transform, sources, args.holdout, survival)
+            policy_report(
+                det,
+                clips,
+                y,
+                transform,
+                sources,
+                args.holdout,
+                survival,
+                [parse_schedule(spec) for spec in args.candidate],
+            )
         return
 
     if args.lead_ms:

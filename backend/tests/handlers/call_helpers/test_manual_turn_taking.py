@@ -54,6 +54,7 @@ from src.handlers.call_helpers.realtime_provider import (
     resolve_turn_detection,
 )
 from src.handlers.call_helpers.response_output import FRAGMENT_CONTINUATION_INSTRUCTIONS
+from src.handlers.call_helpers.state import HeardSourceEnum
 from src.handlers.call_helpers.telephony.events import TelephonyMediaReceived
 from src.infrastructure.speechkit import SynthesizedSpeech
 from src.models.do_not_call import DoNotCallNumber
@@ -290,7 +291,7 @@ async def test_a_committed_turn_records_the_latency_mark_the_dashboards_read(mon
     await speak_and_stop(handler)
 
     assert handler.state.turn_latency.vad_window_ms == MANUAL_ENDPOINT_SILENCE_MS
-    assert handler.state.turn_latency.mark_first_audio_delta(handler.clock.now()) is not None
+    assert handler.state.turn_latency.mark_first_audio(handler.clock.now(), HeardSourceEnum.PROVIDER) is not None
 
 
 async def test_caller_audio_is_withheld_while_a_reply_we_want_is_in_flight(monkeypatch):
@@ -355,7 +356,7 @@ async def test_playing_an_injected_clip_puts_the_caller_engine_into_self_speakin
 
     monkeypatch.setattr(type(handler), "_cp_send_audio_chunk", AsyncMock(side_effect=send_chunk))
 
-    await handler._cp_play_pcm(SynthesizedSpeech(_pcm8k(40), ()), 8000, "вы на связи?", None)
+    await handler._cp_play_pcm(SynthesizedSpeech(_pcm8k(40), ()), 8000, "вы на связи?", None, HeardSourceEnum.CHECK_IN)
 
     assert seen and all(state is CallerTurnState.SELF_SPEAKING for state in seen)
     assert handler.caller_turn.state is CallerTurnState.LISTENING
@@ -386,6 +387,7 @@ async def test_the_carrier_leg_plays_its_clip_through_its_own_echo(monkeypatch):
             8000,
             "Секунду, уточняю.",
             None,
+            HeardSourceEnum.FILLER,
         )
     )
     await asyncio.sleep(0)
@@ -418,6 +420,7 @@ async def _speak_over_our_clip(handler, clip_ms: int = 60_000):
             8000,
             IDLE_REENGAGE_LINE,
             None,
+            HeardSourceEnum.CHECK_IN,
         )
     )
     await asyncio.sleep(0)
@@ -546,6 +549,7 @@ async def test_the_web_leg_tells_the_browser_about_a_caller_who_barges_over_the_
             24000,
             IDLE_REENGAGE_LINE,
             None,
+            HeardSourceEnum.CHECK_IN,
         )
     )
     await asyncio.sleep(0)
@@ -955,7 +959,7 @@ async def test_on_the_web_leg_a_turn_that_carried_no_words_is_never_answered(mon
 
     assert leg.audio_bytes() == b""
     assert (await leg.assistant_lines()) == []
-    assert handler._cp_answered_turn == handler._cp_caller_turns
+    assert handler.debt.answered_turn == handler._cp_caller_turns
     assert handler._cp_compensations[CompensationEnum.WORDLESS_TURN_RETRACTED.value] == 1
     assert _caller_rows(handler) == []
 
@@ -1153,7 +1157,7 @@ async def test_a_caller_who_asks_us_to_wait_gets_reassurance_instead_of_a_farewe
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
     handler._cp_synthesize_line = AsyncMock(return_value=SynthesizedSpeech(b"\x10\x27" * 800, ()))
     spoken: list[str] = []
-    handler._cp_play_reengagement = AsyncMock(side_effect=lambda text: spoken.append(text) or True)
+    handler._cp_play_reengagement = AsyncMock(side_effect=lambda text, source: spoken.append(text) or True)
     handler._launch_control_decision = type(handler)._launch_control_decision.__get__(handler)
     monkeypatch.setattr(
         "src.handlers.call_helpers.control_plane.decide_action",
@@ -1181,7 +1185,7 @@ async def test_a_caller_who_asks_us_to_wait_gets_reassurance_instead_of_a_farewe
 async def test_without_a_hold_request_the_check_in_is_the_usual_one(monkeypatch):
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
     spoken: list[str] = []
-    handler._cp_play_reengagement = AsyncMock(side_effect=lambda text: spoken.append(text) or True)
+    handler._cp_play_reengagement = AsyncMock(side_effect=lambda text, source: spoken.append(text) or True)
 
     await _turn_through_the_vad(handler)
     await handler._cp_ingest_caller_transcript({"transcript": "хочу записаться на стрижку"})
@@ -1195,26 +1199,26 @@ async def test_without_a_hold_request_the_check_in_is_the_usual_one(monkeypatch)
 async def test_a_caller_we_have_not_answered_hears_a_filler_not_a_check_in(monkeypatch):
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
     spoken: list[str] = []
-    handler._cp_play_reengagement = AsyncMock(side_effect=lambda text: spoken.append(text) or True)
+    handler._cp_play_reengagement = AsyncMock(side_effect=lambda text, source: spoken.append(text) or True)
 
     await _turn_through_the_vad(handler)
     await handler._cp_ingest_caller_transcript({"transcript": "хочу записаться на стрижку"})
     await handler._maybe_idle_reengage(20.0, 30.0)
 
     assert spoken and spoken[0] in TOOL_FILLER_LINES
-    assert handler._cp_owed_since
+    assert handler.debt.owed_since
 
 
 async def test_a_goodbye_the_caller_talks_over_cancels_the_hangup(monkeypatch):
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
 
-    async def barged(text):
+    async def barged(text, source):
         handler._cp_caller_turns += 1
         return False
 
     handler._cp_play_reengagement = AsyncMock(side_effect=barged)
     handler._cp_apply_end = AsyncMock()
-    handler._cp_answered_turn = handler._cp_caller_turns - 1
+    handler.debt.answered_turn = handler._cp_caller_turns - 1
 
     await handler._apply_end_decision()
 
@@ -1226,7 +1230,7 @@ async def test_a_goodbye_nobody_interrupts_ends_the_call_after_a_short_grace(mon
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
     handler._cp_play_reengagement = AsyncMock(return_value=True)
     handler._cp_apply_end = AsyncMock()
-    handler._cp_answered_turn = handler._cp_caller_turns - 1
+    handler.debt.answered_turn = handler._cp_caller_turns - 1
 
     await handler._apply_end_decision()
 
@@ -1238,7 +1242,7 @@ async def test_an_afterthought_inside_the_grace_after_the_goodbye_cancels_the_ha
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
     handler._cp_play_reengagement = AsyncMock(return_value=True)
     handler._cp_apply_end = AsyncMock()
-    handler._cp_answered_turn = handler._cp_caller_turns - 1
+    handler.debt.answered_turn = handler._cp_caller_turns - 1
 
     async def speak_up(_seconds):
         handler._cp_caller_turns += 1
@@ -1344,7 +1348,7 @@ async def test_an_afterthought_after_the_models_own_goodbye_cancels_the_hangup(m
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
     handler._cp_play_reengagement = AsyncMock(return_value=True)
     handler._cp_apply_end = AsyncMock()
-    handler._cp_answered_turn = handler._cp_caller_turns
+    handler.debt.answered_turn = handler._cp_caller_turns
 
     async def speak_up(_seconds):
         handler._cp_caller_turns += 1
@@ -1361,7 +1365,7 @@ async def test_the_models_own_goodbye_still_ends_the_call_when_nobody_speaks(mon
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
     handler._cp_play_reengagement = AsyncMock(return_value=True)
     handler._cp_apply_end = AsyncMock()
-    handler._cp_answered_turn = handler._cp_caller_turns
+    handler.debt.answered_turn = handler._cp_caller_turns
 
     await handler._apply_end_decision()
 
@@ -1374,7 +1378,7 @@ async def test_a_retraction_during_the_transfer_announcement_cancels_the_transfe
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
     monkeypatch.setattr(type(handler), "_cp_can_escalate", property(lambda self: True))
 
-    async def retracted(text):
+    async def retracted(text, source):
         handler._cp_caller_turns += 1
         return False
 
@@ -1395,7 +1399,7 @@ async def test_a_caller_who_asks_never_to_be_called_again_is_recorded_confirmed_
     recorded = AsyncMock()
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.record_opt_out", recorded)
     spoken: list[str] = []
-    handler._cp_play_reengagement = AsyncMock(side_effect=lambda text: spoken.append(text) or True)
+    handler._cp_play_reengagement = AsyncMock(side_effect=lambda text, source: spoken.append(text) or True)
     handler._cp_apply_end = AsyncMock()
 
     assert await handler._cp_dispatch_side_action(SideActionEnum.OPT_OUT, MagicMock()) is True
@@ -1414,7 +1418,7 @@ async def test_on_the_web_leg_an_opt_out_is_confirmed_and_ends_without_a_number_
     recorded = AsyncMock()
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.record_opt_out", recorded)
     spoken: list[str] = []
-    handler._cp_play_reengagement = AsyncMock(side_effect=lambda text: spoken.append(text) or True)
+    handler._cp_play_reengagement = AsyncMock(side_effect=lambda text, source: spoken.append(text) or True)
     handler._cp_apply_end = AsyncMock()
 
     assert await handler._cp_dispatch_side_action(SideActionEnum.OPT_OUT, MagicMock()) is True
@@ -1558,11 +1562,11 @@ async def test_an_unresolved_afterthought_cancels_the_action(
     speech_ends,
 ):
     handler = carrier_turn_handler
-    handler._cp_answered_turn = handler._cp_caller_turns - 1
+    handler.debt.answered_turn = handler._cp_caller_turns - 1
     handler.assistant_config.forward_phone_number = "+79991234567"
     handler.call.call_sid = "afterthought-call"
 
-    async def speak_through_line(text):
+    async def speak_through_line(text, source):
         await handler._cp_own_playout(True)
         await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
         handler.clock.advance(1)
@@ -1594,7 +1598,7 @@ async def _no_wait(seconds):
 @pytest.mark.parametrize("action", ["end", "escalate"])
 async def test_an_echo_that_lapsed_before_the_line_never_cancels_the_action(monkeypatch, action):
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
-    handler._cp_answered_turn = handler._cp_caller_turns - 1
+    handler.debt.answered_turn = handler._cp_caller_turns - 1
     handler.assistant_config.forward_phone_number = "+79991234567"
     handler.call.call_sid = "stale-orphan-call"
     handler._cp_orphan_until = handler.clock.now() + ORPHAN_TRANSCRIPT_WINDOW_MS / 1000
@@ -1612,11 +1616,11 @@ async def test_an_echo_that_lapsed_before_the_line_never_cancels_the_action(monk
 @pytest.mark.parametrize("action", ["end", "escalate"])
 async def test_speech_that_lapses_while_the_line_plays_cancels_the_action(monkeypatch, action):
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make_call_handler(clock=DrivenClock()))
-    handler._cp_answered_turn = handler._cp_caller_turns - 1
+    handler.debt.answered_turn = handler._cp_caller_turns - 1
     handler.assistant_config.forward_phone_number = "+79991234567"
     handler.call.call_sid = "fresh-orphan-call"
 
-    async def lapse_through_line(text):
+    async def lapse_through_line(text, source):
         handler._cp_orphan_until = handler.clock.now() + ORPHAN_TRANSCRIPT_WINDOW_MS / 1000
         return True
 

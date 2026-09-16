@@ -13,7 +13,7 @@
 
 <div
 	class={cn(
-		'bg-card text-card-foreground shadow-soft-sm rounded-xl',
+		'bg-card border-surface-border text-card-foreground shadow-soft-sm rounded-xl border',
 		interactive && 'card-interactive cursor-pointer',
 		className
 	)}

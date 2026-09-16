@@ -17,7 +17,9 @@ pytestmark = [pytest.mark.e2e, pytest.mark.barge]
 async def test_a_barged_in_answer_is_persisted_as_cut_not_as_fully_heard(
     seeded_workspace,
     dial_and_await_room,
+    provider_shape,
 ):
+    await provider_shape(script="1", barge=True)
     caller_room = "e2e-barge"
     room = await dial_and_await_room(room=caller_room)
     assert room

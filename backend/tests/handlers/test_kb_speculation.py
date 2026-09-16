@@ -54,7 +54,7 @@ def _start_turn(handler) -> tuple[int, float]:
     handler._cp_on_caller_turn()
     handler._cp_launch_kb_prefetch(QUERY)
     handler._cp_launch_kb_speculation(QUERY)
-    return handler._cp_caller_turns, handler._cp_owed_since
+    return handler._cp_caller_turns, handler.debt.owed_since
 
 
 def _spoken(handler) -> list[str]:
@@ -126,8 +126,8 @@ async def test_the_dead_air_budget_speaks_the_prepared_answer_and_condemns_the_n
 
     assert _spoken(handler) == [ANSWER]
     assert handler.turn.condemn_response is True
-    assert handler._cp_answered_turn == turn
-    assert handler._cp_owed_since == 0.0
+    assert handler.debt.answered_turn == turn
+    assert handler.debt.owed_since == 0.0
     assert _sources(caplog) == ["speculative:dead_air"]
     assert "conversation.item.create" in _sent_types(handler)
 
@@ -151,7 +151,7 @@ async def test_a_speculation_that_is_still_preparing_is_spoken_as_soon_as_it_lan
         await handler._cp_settle_response_debt()
 
     assert _spoken(handler) == [ANSWER]
-    assert handler._cp_answered_turn == turn
+    assert handler.debt.answered_turn == turn
 
 
 async def test_a_narrated_search_takes_the_prepared_answer_without_a_filler(kb_web_handler):
@@ -176,7 +176,7 @@ async def test_the_watchdog_takes_the_prepared_answer_instead_of_redriving_the_m
 
     assert _spoken(handler) == [ANSWER]
     assert "response.create" not in _sent_types(handler)
-    assert handler._cp_owed_since == 0.0
+    assert handler.debt.owed_since == 0.0
 
 
 async def test_two_consumers_of_one_prepared_answer_speak_it_once_and_never_redrive_the_model(kb_web_handler):
@@ -192,7 +192,7 @@ async def test_two_consumers_of_one_prepared_answer_speak_it_once_and_never_redr
 
     assert _spoken(handler) == [ANSWER]
     assert "response.create" not in _sent_types(handler)
-    assert handler._cp_answered_turn == turn
+    assert handler.debt.answered_turn == turn
 
 
 async def test_a_new_caller_turn_drops_the_previous_speculation(kb_web_handler):
@@ -286,12 +286,12 @@ async def test_speculative_answer_settlement_tracks_audio_delivery(kb_web_handle
                 assert seconds > 0
                 assert sent == [pcm[:chunk]]
                 handler._cp_on_caller_turn()
-                next_owed = handler._cp_owed_since
+                next_owed = handler.debt.owed_since
                 await handler._cp_commit_caller_turn(follow_up, TurnPlacementEnum.NEW_TURN)
 
         handler.websocket.send_json.side_effect = send_json
         turn, owed = _start_turn(handler)
-        answered_before = handler._cp_answered_turn
+        answered_before = handler.debt.answered_turn
         await handler._cp_commit_caller_turn(QUERY, TurnPlacementEnum.NEW_TURN)
         await _drain()
         prepared = handler._cp_kb_speculation.result()
@@ -312,14 +312,14 @@ async def test_speculative_answer_settlement_tracks_audio_delivery(kb_web_handle
     expected_sends = {"zero": 0, "partial": 1, "complete": 3, "caller": 1}[outcome]
     assert attempts == {"zero": 1, "partial": 2, "complete": 3, "caller": 1}[outcome]
     assert sent == [pcm[index * chunk : (index + 1) * chunk] for index in range(expected_sends)]
-    assert handler._cp_answered_turn == (turn if outcome == "complete" else answered_before)
+    assert handler.debt.answered_turn == (turn if outcome == "complete" else answered_before)
     if outcome == "caller":
         assert handler._cp_caller_turns == turn + 1
         assert next_owed is not None and next_owed > owed
-        assert handler._cp_owed_since == next_owed
+        assert handler.debt.owed_since == next_owed
     else:
         assert handler._cp_caller_turns == turn
-        assert handler._cp_owed_since == (0.0 if outcome == "complete" else owed)
+        assert handler.debt.owed_since == (0.0 if outcome == "complete" else owed)
 
     events = [orjson.loads(call.args[0]) for call in handler.provider_ws.send.await_args_list]
     contexts = [

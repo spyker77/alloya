@@ -57,7 +57,8 @@ from src.config import CONFIG
 from src.handlers.call_helpers.constants import CALL_VAD_SILENCE_MS
 from src.handlers.call_helpers.provider import connect_realtime_ws
 from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
-from src.handlers.call_helpers.response_output import RESPONSE_STATUS_INCOMPLETE, ends_mid_sentence
+from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum, parse_completion
+from src.handlers.call_helpers.response_output import ends_mid_sentence
 from src.handlers.call_helpers.session import build_yandex_session_update
 from src.handlers.call_helpers.turn_engine import TruncateResponse, truncate_command
 from src.infrastructure.speechkit import TTS_INJECTED_TIMEOUT_SECONDS, synthesize_injected_line
@@ -668,7 +669,7 @@ def _spoken_text(events: list[Event], since: float) -> str:
 
 def _incomplete(events: list[Event], since: float) -> bool:
     return any(
-        payload.get("response", {}).get("status") == RESPONSE_STATUS_INCOMPLETE
+        parse_completion(payload).status is CompletionStatusEnum.INCOMPLETE
         for dt, etype, payload in events
         if dt > since and etype == "response.done"
     )

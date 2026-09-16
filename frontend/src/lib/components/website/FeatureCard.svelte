@@ -15,7 +15,12 @@
 	let { icon: Icon, title, description, step, stat, statLabel, class: className }: Props = $props();
 </script>
 
-<div class={cn('glass-frosted shadow-soft card-interactive overflow-hidden rounded-2xl p-6 sm:p-8', className)}>
+<div
+	class={cn(
+		'glass-frosted border-surface-border shadow-soft card-interactive overflow-hidden rounded-2xl border p-6 sm:p-8',
+		className
+	)}
+>
 	<div>
 		<div class="mb-4 flex items-center gap-3">
 			<div class="bg-primary/10 inline-flex rounded-xl p-3">

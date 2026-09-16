@@ -52,7 +52,7 @@
 <Section pad="bottom" ariaLabel={m.website_sections_aboutthisrole()}>
 	<div class="website-container">
 		<div class="mx-auto max-w-3xl">
-			<div class="glass shadow-soft-lg rounded-3xl p-8 sm:p-12">
+			<div class="glass border-surface-border shadow-soft-lg rounded-3xl border p-8 sm:p-12">
 				<h2 class="text-foreground text-xl font-bold sm:text-2xl">
 					{websiteRoleMessages(role.i18nKey)?.aboutTitle()}
 				</h2>

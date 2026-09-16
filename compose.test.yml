@@ -27,6 +27,7 @@ services:
     command: ["./scripts/start_tests.sh"]
     environment:
       PYTEST_ARGS: "${PYTEST_ARGS:-}"
+      MANUAL_REPLY_DELAY_MS: "0"
 
   db-test:
     image: postgres:18-alpine
@@ -250,7 +251,13 @@ services:
         "9000",
       ]
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:9000/health')"]
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request;urllib.request.urlopen('http://localhost:9000/health')",
+        ]
       interval: 2s
       timeout: 3s
       retries: 15

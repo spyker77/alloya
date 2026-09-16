@@ -245,7 +245,7 @@
 
 		<aside
 			class={cn(
-				'bg-sidebar shadow-soft duration-slow fixed top-[max(var(--spacing-sidebar-inset),env(safe-area-inset-top))] bottom-[max(var(--spacing-sidebar-inset),env(safe-area-inset-bottom))] left-[max(var(--spacing-sidebar-inset),env(safe-area-inset-left))] z-40 hidden rounded-2xl transition-[width] lg:block',
+				'bg-sidebar border-surface-border shadow-soft duration-slow fixed top-[max(var(--spacing-sidebar-inset),env(safe-area-inset-top))] bottom-[max(var(--spacing-sidebar-inset),env(safe-area-inset-bottom))] left-[max(var(--spacing-sidebar-inset),env(safe-area-inset-left))] z-40 hidden rounded-2xl border transition-[width] lg:block',
 				isSidebarCollapsed ? 'w-(--spacing-sidebar-collapsed)' : 'w-(--spacing-sidebar-expanded)'
 			)}
 		>

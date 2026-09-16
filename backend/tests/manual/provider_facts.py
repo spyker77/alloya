@@ -9,6 +9,7 @@ TABLE_END = "<!-- probe-verdicts:end -->"
 HEADER = (
     "# Provider evidence: live probes and primary contracts\n\n"
     "Rows prefixed `contract-` are dated checks of linked primary documentation, not live observations.\n"
+    "Rows prefixed `experiment-` name their own reproducer and scope. "
     "Other rows were produced by `check_realtime_conformance.py`; re-derive them with\n"
     '`make manual M=check_realtime_conformance ARGS="gaps <probe>"`.\n\n'
     "**A row is evidence, not doctrine.** It records what the provider did on the date shown. Yandex ships\n"

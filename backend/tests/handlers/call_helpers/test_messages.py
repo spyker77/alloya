@@ -3,10 +3,11 @@ from uuid import uuid4
 import pytest
 
 from src.enums.integration import IntegrationOutcomeStatusEnum
-from src.enums.telephony import MessageKindEnum, SpeakerEnum, TurnPlacementEnum
+from src.enums.telephony import MessageKindEnum, SpeakerEnum, TranscriptScopeEnum, TurnPlacementEnum
 from src.handlers.call_helpers.constants import AUDIO
 from src.handlers.call_helpers.messages import (
     ACTION_SUMMARIES,
+    CallerTranscription,
     MessageBuilder,
     MessageInput,
     _rewind_offset,
@@ -390,3 +391,40 @@ def test_a_provider_that_resets_its_span_hands_us_the_whole_utterance():
 
 def test_the_cursor_never_eats_into_a_word_that_merely_starts_the_same_way():
     assert caller_transcript_delta("да", "давайте").text == "давайте"
+
+
+def test_a_new_utterance_after_an_observed_onset_is_not_ambiguous_after_a_two_commit_turn():
+    cursor = CallerTranscription(TranscriptScopeEnum.CUMULATIVE)
+    first = "Сначала помогите"
+    whole = "Сначала помогите с ошибкой семнадцать в приложении"
+    following = "Вернёмся к покупке. Напомните цену за тринадцать лицензий"
+
+    opening = cursor.reconcile(first, ("item_1", 0))
+    cursor.accept(first, opening.text, ("item_1", 0))
+    cursor.speech_started()
+    resumed = cursor.reconcile(whole, ("item_2", 0))
+    assert not resumed.ambiguous
+    cursor.accept(whole, resumed.text, ("item_2", 0))
+    assert cursor.cumulative_seen
+    cursor.settle()
+
+    cursor.speech_started()
+    next_turn = cursor.reconcile(following, ("item_3", 0))
+
+    assert not next_turn.ambiguous
+    assert next_turn.text == following
+
+
+def test_a_reset_without_an_observed_onset_still_asks_for_a_repeat():
+    cursor = CallerTranscription(TranscriptScopeEnum.CUMULATIVE)
+    first = "Сначала помогите"
+    whole = "Сначала помогите с ошибкой семнадцать в приложении"
+
+    cursor.accept(first, cursor.reconcile(first, ("item_1", 0)).text, ("item_1", 0))
+    cursor.speech_started()
+    cursor.accept(whole, cursor.reconcile(whole, ("item_2", 0)).text, ("item_2", 0))
+    cursor.settle()
+
+    unexplained = cursor.reconcile("Вернёмся к покупке", ("item_3", 0))
+
+    assert unexplained.ambiguous

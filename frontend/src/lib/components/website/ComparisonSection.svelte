@@ -63,7 +63,7 @@
 
 		<div class="mx-auto grid max-w-5xl grid-cols-1 gap-6 md:grid-cols-2">
 			{#each columns as col (col.tone)}
-				<div class="glass shadow-soft-lg rounded-2xl p-6 sm:p-8">
+				<div class="glass border-surface-border shadow-soft-lg rounded-2xl border p-6 sm:p-8">
 					<h3 class="text-foreground text-lg font-bold">{col.header()}</h3>
 
 					<ul class="border-border mt-5 space-y-3 border-t pt-5 text-sm">

@@ -225,7 +225,9 @@ def test_session_and_recovery_share_the_effective_catalog_policy():
         )
         for update in updates:
             assert update["session"]["instructions"] == expected
-            assert update["session"]["tools"] == tools
+            assert update["session"]["tools"] == [
+                {k: v for k, v in tool.items() if k != "writes_external"} for tool in tools
+            ]
         follow_up = with_response_policy(command, policy, classify_tools(tools))
         assert follow_up["response"]["instructions"] == f"{expected}\n\nОтветь на последний вопрос"
         assert command["response"]["instructions"] == "Ответь на последний вопрос"
@@ -292,3 +294,36 @@ def test_a_callback_call_keeps_the_recording_consent_prefix():
 
     assert result.startswith("Разговор записывается.")
     assert "вы просили перезвонить" in result
+
+
+@pytest.mark.parametrize("build", [build_yandex_session_update, build_openai_session_update], ids=["yandex", "openai"])
+def test_session_tools_carry_no_internal_annotation(build):
+    tools = [
+        {
+            "type": "function",
+            "name": "crm_book",
+            "description": "Записать",
+            "parameters": {"type": "object"},
+            "writes_external": True,
+        },
+        {"type": "file_search", "vector_store_ids": ["vs_1"]},
+    ]
+    common = {"system_message": "policy", "tools": tools, "turn_detection": None, "arm_turn_detection": False}
+    update = (
+        build(voice="marina", amplua="neutral", **common)
+        if build is build_yandex_session_update
+        else build(model="gpt-realtime-2.1", voice="alloy", audio_format=BROWSER_AUDIO_FORMAT, **common)
+    )
+
+    wire = update["session"]["tools"]
+
+    assert all("writes_external" not in tool for tool in wire)
+    assert wire[0] == {
+        "type": "function",
+        "name": "crm_book",
+        "description": "Записать",
+        "parameters": {"type": "object"},
+    }
+    assert wire[1] == tools[1]
+    assert classify_tools(tools).writes == frozenset({"crm_book"})
+    assert NO_EXTERNAL_WRITES_RULE not in update["session"]["instructions"]

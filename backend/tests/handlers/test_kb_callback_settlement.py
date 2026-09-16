@@ -138,7 +138,7 @@ async def test_callback_confirmation_does_not_consume_the_narrated_kb_answer(mak
     assert leg.audio_bytes() == _heard_bytes(leg, CONFIRMATION_PCM) + answer_bytes
     leg.h._cp_drop_callback.assert_awaited_once()
     assert backend.answer.await_count == 1
-    assert leg.h._cp_owed_since == 0.0
+    assert leg.h.debt.owed_since == 0.0
     requests = len(_response_requests(leg))
     leg.h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE * 2)
     await leg.h._cp_tick_response_debt()
@@ -168,7 +168,7 @@ async def test_a_compensated_kb_answer_is_not_redriven_by_native_completion(make
     assert (await leg.assistant_lines()) == [ANSWER]
     assert leg.audio_bytes() == _heard_bytes(leg, ANSWER_PCM)
     assert _response_requests(leg) == []
-    assert leg.h._cp_owed_since == 0.0
+    assert leg.h.debt.owed_since == 0.0
     backend.answer.assert_awaited_once()
     leg.h._cp_drop_callback.assert_not_awaited()
 
@@ -190,6 +190,6 @@ async def test_native_answer_and_callback_confirmation_do_not_recover_again(make
     assert (await leg.assistant_lines()) == [ANSWER, CALLBACK_CANCELLED_LINE]
     assert leg.audio_bytes() == answer_bytes + _heard_bytes(leg, CONFIRMATION_PCM)
     assert _response_requests(leg) == []
-    assert leg.h._cp_owed_since == 0.0
+    assert leg.h.debt.owed_since == 0.0
     backend.answer.assert_awaited_once()
     leg.h._cp_drop_callback.assert_awaited_once()

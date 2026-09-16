@@ -4,7 +4,7 @@ import sys
 from urllib.parse import parse_qsl
 
 from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
-from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler, LogRecordProcessor
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.resources import Resource
 
@@ -25,6 +25,7 @@ SENSITIVE_QUERY_PARAMS = {
 }
 
 HTTP_CLIENT_LOGGERS = ("httpx", "httpx2", "httpx_sse", "botocore", "aiobotocore")
+TELEMETRY_LOGGER = "opentelemetry"
 
 
 def _redact_query(value: str) -> str:
@@ -38,6 +39,11 @@ def _redact_query(value: str) -> str:
         return value
     parts = [f"{k}=***" if k.lower() in SENSITIVE_QUERY_PARAMS else f"{k}={v}" for k, v in params]
     return f"{path}?{'&'.join(parts)}"
+
+
+class ExcludeTelemetryPlumbingFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.name != TELEMETRY_LOGGER and not record.name.startswith(f"{TELEMETRY_LOGGER}.")
 
 
 class RedactSensitiveQueryParamsFilter(logging.Filter):
@@ -82,12 +88,18 @@ def setup_logging(log_level: str | None = None) -> None:
     _logging_configured = True
 
 
+def build_otlp_log_handler(processor: LogRecordProcessor) -> LoggingHandler:
+    provider = LoggerProvider(resource=Resource.create())
+    provider.add_log_record_processor(processor)
+    handler = LoggingHandler(level=logging.NOTSET, logger_provider=provider)
+    handler.addFilter(ExcludeTelemetryPlumbingFilter())
+    return handler
+
+
 def _add_otlp_log_export() -> None:
     if not os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT"):
         return
-    provider = LoggerProvider(resource=Resource.create())
-    provider.add_log_record_processor(BatchLogRecordProcessor(OTLPLogExporter()))
-    logging.getLogger().addHandler(LoggingHandler(level=logging.NOTSET, logger_provider=provider))
+    logging.getLogger().addHandler(build_otlp_log_handler(BatchLogRecordProcessor(OTLPLogExporter())))
 
 
 def route_uvicorn_to_root() -> None:

@@ -29,7 +29,11 @@ async def send_frames(ws, frames: list[str]) -> None:
         await asyncio.sleep(FRAME_MS / 1000)
 
 
-async def test_a_narrated_search_is_answered_from_the_knowledge_base_before_the_dead_air_budget(web_call):
+async def test_a_narrated_search_is_answered_from_the_knowledge_base_before_the_dead_air_budget(
+    web_call,
+    provider_shape,
+):
+    await provider_shape(fault="narrated_search", script="сколько стоит окрашивание в один тон")
     frames = caller_speech_frames()
     events: list[tuple[float, str, dict]] = []
     answered = asyncio.Event()

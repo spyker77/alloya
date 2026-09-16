@@ -18,10 +18,12 @@ REAL_COMPLETE_SPEECH_MS = 3500
 async def test_our_own_endpointing_hears_a_real_caller_and_answers(
     seeded_workspace,
     dial_and_await_room,
-    assistant_transcripts,
+    call_assistant_transcripts,
     workspace_messages,
     finalized_call,
+    provider_shape,
 ):
+    await provider_shape(script="orders")
     caller_room = "e2e-manual"
     dispatch_room = await dial_and_await_room(room=caller_room)
     assert dispatch_room
@@ -38,13 +40,13 @@ async def test_our_own_endpointing_hears_a_real_caller_and_answers(
 
         seen: list[str] = []
         for _ in range(20):
-            seen = await assistant_transcripts(seeded_workspace)
+            seen = await call_assistant_transcripts(seeded_workspace, dispatch_room)
             if any(ANSWER in transcript for transcript in seen):
                 break
             await asyncio.sleep(1)
 
     assert any(ANSWER in transcript for transcript in seen)
-    assert any(ORDER_TURNS[0] in message for message in await workspace_messages(seeded_workspace))
+    assert any(ORDER_TURNS[0] in message for message in await workspace_messages(seeded_workspace, dispatch_room))
 
     call = await finalized_call(seeded_workspace, lambda c: c.call_sid == dispatch_room)
     assert call.cost_details["caller_audio"]["speech"] >= 1
@@ -58,23 +60,26 @@ async def test_our_own_endpointing_hears_a_real_caller_and_answers(
 async def test_a_long_conversation_records_every_caller_turn_exactly_once(
     seeded_workspace,
     dial_and_await_room,
-    assistant_transcripts,
+    call_assistant_transcripts,
     workspace_messages,
+    provider_shape,
 ):
+    await provider_shape(script="orders")
     caller_room = "e2e-manual-soak"
-    assert await dial_and_await_room(room=caller_room)
+    dispatch_room = await dial_and_await_room(room=caller_room)
+    assert dispatch_room
 
     async with speaking_caller(caller_room, "manual-turn-soak") as turn:
         for _turn in range(SOAK_TURNS):
-            before = len(await assistant_transcripts(seeded_workspace))
+            before = len(await call_assistant_transcripts(seeded_workspace, dispatch_room))
             await turn()
             for _ in range(TURN_TIMEOUT_S):
-                if len(await assistant_transcripts(seeded_workspace)) > before:
+                if len(await call_assistant_transcripts(seeded_workspace, dispatch_room)) > before:
                     break
                 await asyncio.sleep(1)
-            assert len(await assistant_transcripts(seeded_workspace)) > before
+            assert len(await call_assistant_transcripts(seeded_workspace, dispatch_room)) > before
 
-        messages = await workspace_messages(seeded_workspace)
+        messages = await workspace_messages(seeded_workspace, dispatch_room)
 
     spoken = [utterance for utterance in ORDER_TURNS[:SOAK_TURNS] if any(utterance in m for m in messages)]
     repeated = {u: sum(u in m for m in messages) for u in spoken if sum(u in m for m in messages) > 1}

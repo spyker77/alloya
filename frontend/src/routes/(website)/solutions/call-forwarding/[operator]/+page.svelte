@@ -98,7 +98,7 @@
 			{#snippet subtitle()}{m.website_forwarding_codes_subtitle()}{/snippet}
 		</SectionHeading>
 
-		<div class="glass-frosted shadow-soft mx-auto mt-12 max-w-2xl rounded-2xl p-6">
+		<div class="glass-frosted border-surface-border shadow-soft mx-auto mt-12 max-w-2xl rounded-2xl border p-6">
 			<div class="flex flex-col gap-4 sm:hidden">
 				{#each FORWARDING_CODES as row (row.mode)}
 					<div class="border-border/50 not-first:border-t not-first:pt-4">

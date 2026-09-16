@@ -46,11 +46,7 @@ from src.handlers.call_helpers.constants import (
     MAX_LENGTH_WARNING_LEAD,
     TIMEOUTS,
 )
-from src.handlers.call_helpers.control_plane import (
-    CALLBACK_ASAP_LEAD_MINUTES,
-    WHISPER_PREFIX,
-    callback_scheduled_line,
-)
+from src.handlers.call_helpers.control_plane import CALLBACK_ASAP_LEAD_MINUTES, WHISPER_PREFIX, callback_scheduled_line
 from src.handlers.call_helpers.lines import (
     CALLBACK_CANCELLED_LINE,
     CALLBACK_CONFIRM_DICTATED_PREFIX,
@@ -73,6 +69,7 @@ from src.handlers.call_helpers.pcm_audio import lin2ulaw
 from src.handlers.call_helpers.provider import READBACK_ACTION_INSTRUCTIONS
 from src.handlers.call_helpers.readback import CALLBACK_NOT_BOOKED_PREFIX, READBACK_REQUIRED_MESSAGE
 from src.handlers.call_helpers.response_output import ResponseOutput, TurnVerdictEnum
+from src.handlers.call_helpers.state import HeardSourceEnum
 from src.handlers.call_helpers.tool_classification import classify_tools
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tools import CallToolsExecutor
@@ -91,9 +88,7 @@ pytestmark = pytest.mark.usefixtures("parity_boundaries")
 @pytest.fixture(autouse=True)
 def _fake_synth(monkeypatch):
     async def _synth(text, voice, role, sample_rate=None, timeout=None):
-        return SynthesizedSpeech(
-            b"\x00\x00" * 240, ()
-        )  # deterministic PCM — the play path runs for real, only the network TTS is faked
+        return SynthesizedSpeech(b"\x00\x00" * 240, ())
 
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_timed_line", _synth)
 
@@ -124,7 +119,15 @@ async def test_parity_a_wordless_turn_discards_held_work_without_poisoning_the_n
         h = leg.h
         h.state.waiting_for_initial_greeting = False
         h.assistant_config = h.assistant_config.model_copy(
-            update={"teammates": [TeammateRef(assistant_id=uuid4(), name="Продажи", description="тарифы")]}
+            update={
+                "teammates": [
+                    TeammateRef(
+                        assistant_id=uuid4(),
+                        name="Продажи",
+                        description="тарифы",
+                    )
+                ],
+            }
         )
         h._launch_control_decision = type(h)._launch_control_decision.__get__(h)
         h._cp_spawn_control_tail = type(h)._cp_spawn_control_tail.__get__(h)
@@ -231,7 +234,7 @@ async def test_parity_idle_checkin_then_farewell(make_leg):
 async def test_parity_a_line_with_nothing_to_say_is_never_synthesized(make_leg, wordless):
     leg = make_leg()
 
-    spoken = await leg.h._cp_play_reengagement(wordless)
+    spoken = await leg.h._cp_play_reengagement(wordless, HeardSourceEnum.NOTICE)
 
     assert spoken is False
     assert (await leg.assistant_lines()) == []
@@ -474,20 +477,18 @@ def _skip_the_grace(leg, then=None):
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_clear_goodbye_ends_the_call(make_leg):
     leg = make_leg()
-    leg.h._cp_answered_turn = leg.h._cp_caller_turns - 1
+    leg.h.debt.answered_turn = leg.h._cp_caller_turns - 1
 
     await leg.apply_end()  # the classifier decided the caller is ending the call
 
     assert leg.ended() is True  # it actually hangs up — no confirm/instruction limbo that never resolves
-    assert (await leg.assistant_lines()) == [
-        GOODBYE_LINE
-    ]  # exactly one clean, injected goodbye (no leaked tag, no double)
+    assert (await leg.assistant_lines()) == [GOODBYE_LINE]
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_goodbye_not_repeated_when_model_already_said_it(make_leg):
     leg = make_leg()
-    leg.h._cp_answered_turn = leg.h._cp_caller_turns
+    leg.h.debt.answered_turn = leg.h._cp_caller_turns
     _skip_the_grace(leg)
 
     await leg.apply_end()
@@ -499,7 +500,7 @@ async def test_parity_goodbye_not_repeated_when_model_already_said_it(make_leg):
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_an_afterthought_after_the_models_own_goodbye_cancels_the_hangup(make_leg):
     leg = make_leg()
-    leg.h._cp_answered_turn = leg.h._cp_caller_turns
+    leg.h.debt.answered_turn = leg.h._cp_caller_turns
     _skip_the_grace(leg, then=lambda: setattr(leg.h, "_cp_caller_turns", leg.h._cp_caller_turns + 1))
 
     await leg.apply_end()
@@ -527,7 +528,7 @@ async def test_parity_response_done_resolves_and_applies_pending_control(make_le
 async def test_parity_end_deferred_while_caller_speaking(make_leg):
     leg = make_leg()
     leg.set_caller_speaking(True)
-    leg.h._cp_answered_turn = leg.h._cp_caller_turns - 1
+    leg.h.debt.answered_turn = leg.h._cp_caller_turns - 1
 
     await leg.apply_end()
 
@@ -647,7 +648,7 @@ async def test_parity_reconnect_resumes_with_real_config_on_wire(make_leg, monke
 
     await leg.h._cp_reconnect_session()
 
-    assert leg.h.provider_ws is fresh and leg.h._reconnect_count == 1
+    assert leg.h.provider_ws is fresh and leg.h.debt.reconnects == 1
     assert leg.h.state.waiting_for_initial_greeting is False  # no re-greeting on resume
     sent = leg.reconnect_sent()
     types = [m["type"] for m in sent]
@@ -671,14 +672,14 @@ async def test_parity_reconnect_keeps_response_debt_during_the_first_request(mak
     h.clock.advance(50)
     h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="Сколько стоит услуга?")]
     h._cp_caller_turns = 1
-    h._cp_answered_turn = 0
+    h.debt.answered_turn = 0
     fresh = AsyncMock()
     fresh.state.name = "OPEN"
     sending = asyncio.Event()
     finish = asyncio.Event()
 
     async def send(raw):
-        if h._cp_owed_since and orjson.loads(raw)["type"] == paused_type and not finish.is_set():
+        if h.debt.owed_since and orjson.loads(raw)["type"] == paused_type and not finish.is_set():
             sending.set()
             await finish.wait()
 
@@ -688,7 +689,7 @@ async def test_parity_reconnect_keeps_response_debt_during_the_first_request(mak
     try:
         await asyncio.wait_for(sending.wait(), 2)
         await h._cp_settle_response_debt()
-        assert h._cp_owed_since == 50
+        assert h.debt.owed_since == 50
         finish.set()
         await reconnect
         assert h.provider_ws is fresh
@@ -814,9 +815,7 @@ async def test_parity_kb_turn_redrives_the_model_to_search(monkeypatch, make_leg
     await leg.response_done([{"content": [{"type": "output_text", "text": '{"query":"тарифы"}'}]}], heard=False)
 
     assert leg.kb_recovery_fired() is True
-    assert (
-        await leg.assistant_lines()
-    ) == []  # we never speak for the model: no filler, no injected answer, no double answer
+    assert (await leg.assistant_lines()) == []
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -847,7 +846,7 @@ async def test_parity_empty_text_after_file_search_retrieves(monkeypatch, make_l
     assert handled is True
     assert leg.kb_recovery_fired() is True  # the model is re-driven to search
     assert (await leg.assistant_lines()) == []  # nothing spoken on our side
-    assert leg.h._empty_text_streak == 0  # a file_search crash is not a session wedge → reconnect ladder untouched
+    assert leg.h.debt.empty_text_streak == 0  # a file_search crash is not a session wedge → reconnect ladder untouched
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -860,7 +859,7 @@ async def test_parity_empty_text_flake_without_file_search_reprompts(monkeypatch
     assert (await leg.assistant_lines()) == []  # nothing spoken on a non-file_search turn
     assert leg.kb_recovery_fired() is False  # a generic flake gets the plain re-prompt, not the KB one
     assert leg.recovery_fired() is True  # the legacy dead-turn re-prompt
-    assert leg.h._empty_text_streak == 1  # the sticky-loop reconnect ladder stays intact
+    assert leg.h.debt.empty_text_streak == 1  # the sticky-loop reconnect ladder stays intact
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -874,7 +873,7 @@ async def test_parity_confirmed_callback_survives_the_empty_text_reconnect(monke
         ),
     )
     leg = _attach_callback(make_leg())
-    leg.h._empty_text_streak = LIMITS.EMPTY_TEXT_RECONNECT_THRESHOLD - 1
+    leg.h.debt.empty_text_streak = LIMITS.EMPTY_TEXT_RECONNECT_THRESHOLD - 1
 
     async def _decision():
         return ControlOutcome(ControlAction.STAY, None, None, actions=[SideActionEnum.SCHEDULE_CALLBACK])
@@ -886,15 +885,13 @@ async def test_parity_confirmed_callback_survives_the_empty_text_reconnect(monke
     assert handled is True
     assert leg.h._reconnect_requested is True  # the ladder really reached its reconnect threshold
     leg.h._cp_create_callback.assert_awaited_once()  # the agreed callback was booked, not dropped
-    assert any(
-        line.startswith(CALLBACK_CONFIRM_PREFIX) for line in (await leg.assistant_lines())
-    )  # and the caller was told, truthfully
+    assert any(line.startswith(CALLBACK_CONFIRM_PREFIX) for line in (await leg.assistant_lines()))
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_empty_text_reconnect_drops_the_flow_decision(monkeypatch, make_leg):
     leg = _attach_callback(make_leg())
-    leg.h._empty_text_streak = LIMITS.EMPTY_TEXT_RECONNECT_THRESHOLD - 1
+    leg.h.debt.empty_text_streak = LIMITS.EMPTY_TEXT_RECONNECT_THRESHOLD - 1
     leg.h._apply_route = AsyncMock()
 
     async def _decision():
@@ -989,8 +986,13 @@ async def test_parity_callback_context_reports_booking_and_delivery_separately(m
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_schedule_callback_no_time_is_not_confirmed(monkeypatch, make_leg):
     _stub_callback_extract(
-        monkeypatch, ExtractedCallback(requested=True, destination=CallbackDestinationEnum.UNCHANGED, datetime_iso=None)
-    )  # extractor found no usable time
+        monkeypatch,
+        ExtractedCallback(
+            requested=True,
+            destination=CallbackDestinationEnum.UNCHANGED,
+            datetime_iso=None,
+        ),
+    )
     leg = _attach_callback(make_leg())
 
     ok = await leg.h._cp_schedule_callback()
@@ -1140,7 +1142,12 @@ async def test_parity_an_unbooked_callback_number_is_not_reused(monkeypatch, mak
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_a_failed_booking_tells_the_model_it_did_not_happen(monkeypatch, make_leg):
     _stub_callback_extract(
-        monkeypatch, ExtractedCallback(requested=True, destination=CallbackDestinationEnum.UNCHANGED, datetime_iso=None)
+        monkeypatch,
+        ExtractedCallback(
+            requested=True,
+            destination=CallbackDestinationEnum.UNCHANGED,
+            datetime_iso=None,
+        ),
     )
     leg = _attach_callback(make_leg())
     leg.h.provider_ws.state.name = "OPEN"
@@ -2533,7 +2540,7 @@ def test_a_moved_callback_is_confirmed_as_moved_not_as_a_fresh_booking():
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_a_later_response_cannot_resurrect_the_injected_goodbye(make_leg):
     leg = make_leg()
-    leg.h._cp_answered_turn = leg.h._cp_caller_turns
+    leg.h.debt.answered_turn = leg.h._cp_caller_turns
     leg.h.turn.audio_forwarded = False
     _skip_the_grace(leg)
 

@@ -6,7 +6,7 @@ The compact working guide is [AGENTS.md](../AGENTS.md). Read the relevant contra
 
 - Lint + format: **`make backend-fix`** then **`make backend-lint`**, from the repo **root** — `cd backend && ruff …` diverges on isort and CI rejects it.
 - Tests: **`make backend-test`** (full suite in the compose stack; coverage `fail-under = 80`). "Suite green" ≠ CI green — also run the check-form lint and read the coverage report. Narrow a run with **`PYTEST_ARGS='tests/handlers -q' make backend-test`** — a filtered run trips the coverage gate and exits non-zero, so read the pass/fail line, not the exit code.
-- e2e (real backend + dispatcher + LiveKit, fake Yandex, no PSTN): **`make e2e-telephony`**, **`e2e-recording`**, **`e2e-handoff`**, **`e2e-transfer`**, **`e2e-escalate`**, **`e2e-reroute`**, plus `e2e-write`, `e2e-stall`, `e2e-barge`, `e2e-webstall`, `e2e-webbarge`, `e2e-acksilent`, `e2e-playback`, `e2e-chain`, `e2e-live`, `e2e-medialoss` — the full fake-stack set is the `E2E_MATRIX_SUITES` list in the Makefile, which `make e2e-matrix` walks. Each runs its own compose stack and tears it down. None of them run in CI today — `ci.yml` runs lint, backend-test, frontend, helm and a Trivy security scan only; e2e is a local/manual gate run by hand before a release.
+- e2e (real backend + dispatcher + LiveKit, fake Yandex, no PSTN): **`make e2e-telephony`**, **`e2e-recording`**, **`e2e-handoff`**, **`e2e-transfer`**, **`e2e-escalate`**, **`e2e-reroute`**, plus `e2e-write`, `e2e-stall`, `e2e-barge`, `e2e-webstall`, `e2e-webbarge`, `e2e-acksilent`, `e2e-playback`, `e2e-chain`, `e2e-live`, `e2e-medialoss` — the full fake-stack set is the `E2E_MATRIX_SUITES` list in the Makefile, which `make e2e-matrix` walks. Since 2026-09-16 the matrix is ten stacks: telephony, medialoss, transfer, write, chain and recording keep their own, and three combined stacks run the rest because every test shapes the fake provider, classifier and SpeechKit per call over `POST /shape`: `make e2e-faults` (stall, ack-then-silent, web stall, knowledge race, barge, playback, cancellation, empty completion), `make e2e-journeys` (handoff, escalation, reroute, live events, manual turn, web turns and barge) and `make e2e-carrier` (echo, talk-over, monologue, reply echo); `e2e-replyecho-noaec` stays alone because it changes the bridge. On a shared stack no call may outlive its test (an autouse teardown deletes lingering LiveKit rooms) and seeds claim the shared number per test. None of them run in CI today — `ci.yml` runs lint, backend-test, frontend, helm and a Trivy security scan only; e2e is a local/manual gate run by hand before a release.
 - Build handlers in tests via **`tests/handlers/_factories.py`** (`make_call_handler` / `make_web_handler`), never `object.__new__` + hand-assigned fields — that pattern makes every new handler field break dozens of tests at once. Override only what the test asserts on.
 - Message/wire lifecycle tests use **`tests/conftest.py:lifecycle_leg`**. It closes admission, stops producers and drains admitted work before database rollback. Its single test connection serializes session contexts; this is not database-concurrency evidence. Races between database transactions still need independent connections and committed fixtures. Await transcript publication before asserting wire history, without making audio playback wait for it.
 - **`make vitals`** bundles the cheap always-relevant live gates (extractor probe + classifier floors + 2 data-capture calls, ~1$; `CALLER=gemini` when OpenAI credits are dry) — run it after any prompt/control-plane change and before a prod push. The compose backend does **not** hot-reload: `docker compose restart backend` before any live harness run, or you measure stale code.
@@ -76,6 +76,94 @@ than trusting a stale row.
 ## Checkpoint log
 
 Moved from `backend/tests/BEHAVIOUR_MATRIX.md` on 2026-09-14: the matrix keeps scenario contracts and their instruments; this log keeps dated results. Each entry describes the source and instrument revision it measured, not the current tree. Newest first.
+
+### Manual sequencing holdouts — 2026-09-16
+
+Follow-up on `236041acb4ca71a6e6c3157b7e425e06409e41ca`, with production source unchanged:
+33 synthetic full-handler calls and 16 direct-provider attempts, not 49 passes. Frozen banks covered
+fresh facts, name recall, noisy follow-ups/topic changes, pending corrections and actual talk-over.
+One continuous 40ms microphone pump replaced the earlier short post-question silence window;
+playback acknowledgements/cutoffs were emulated, not physical-device measurements. The diagnostic
+250ms request was scheduled outside the caller-turn lock and invalidated by changed authority or
+new speech. Initial session configuration was unchanged except the normal current-time prompt line.
+
+The comparable ten calls per arm yielded 37 versus two cancellations; 31 versus zero had no scripted
+speech overlapping the latest commit-to-cancellation interval. Target questions were answered in
+8/10 baseline calls and 10/10 delayed calls, based on transcript review, not a universal quality score.
+Both baseline failures were noisy follow-ups: one exhausted recovery, the other requested repetition
+after ambiguous ASR despite a successful harness return. One delayed call still reconnected. Raw
+first-PCM medians, including fillers/clarification/failure notices, were 3327/2998.5ms; they are **not**
+useful-answer latency or an established speedup. This broader bank exercised endpoint caps; none
+of the VAD settings changed. All four pending corrections answered the replacement price correctly.
+
+The original 24-target bank completed 21 provider calls before the driver's reused 15-minute access
+token expired; the failed authentication attempt and two unattempted targets remain accounted for.
+Three original talk-over attempts never exercised interruption because the trigger demanded two
+seconds of queued audio that paced injected speech did not accumulate. Four separately manifested
+follow-up calls corrected the trigger; all interrupted the old reply and answered the replacement
+price. Estimated queue clearing took 345–346ms; one interrupted native and three injected output.
+Independent recognition of eight reconstructed audio spans corroborated all four heard prefixes
+and final prices. Its 20s deadline does not certify the production 5s recognition budget.
+
+Minimal controls acknowledged null turn detection: immediate gated input 2/2 completed, 250ms gated
+2/2, equivalent typed input 2/2. Continuing digital silence after commit cancelled 2/2 even with the
+delay. Commit without create produced no acknowledgement within eight seconds in 2/2; every received
+commit acknowledgement had a null item ID. A six-attempt recovery replay reached the initial
+cancellation in five attempts; all five redrives completed, whether input stayed gated (2/2) or resumed
+only until `response.created` (3/3). Therefore the full handler's post-cancellation gate release is
+**not** a proven cause of the cascade. The four-call hold-only exploration is inconclusive: the faster
+name call never exercised the changed branch, and the noisy follow-up still failed through ambiguous
+ASR. An empty completed response was followed by a new provider-created response without another
+client create; a hosted-search parent/child relationship is an inference, not exposed by these events.
+
+All ten synthetic-noise startup calls displaced the configured greeting. A network-free replay of
+noise-only PCM through the real caller probe reproduced onset at 40ms and speech end at 160ms.
+The web handler advertises `session.started` before provider initialization, then starts its reader;
+queued startup microphone frames are processed in a burst. This is a separate reproducible synthetic
+startup/DSP concern, not established device incidence or a defect fixed by the delay.
+
+No supported manual-input readiness fence was established; neither acknowledgement waiting nor a
+fixed delay is a production contract. Keep the existing caller/response/debt owners and distinguish
+local continuous listening from provider forwarding. No runtime policy was changed. All attempts,
+the original/corrected instruments and an unsent provider-question draft are retained in ignored
+`provider-sequencing.7Iatn1` and `provider-contract.9aZD9b` (`RESULTS.md`). The temporary routers were
+stopped. No PSTN, sustained-load, team-handoff, full-suite, E2E or vitals clearance is implied.
+Repo-root `make backend-fix` left all 922 files unchanged; `make backend-lint` and `git diff --check`
+passed after the documentation update. Existing unrelated changes were preserved.
+
+### Manual cancellation timing — 2026-09-16
+
+On `236041acb4ca71a6e6c3157b7e425e06409e41ca` with the preceding QA-only streaming changes,
+passive socket/engine/browser tracing reproduced pricing cancellation before any post-commit append
+or competing response request. The provider acknowledged `audio.input.turn_detection: null`.
+The two discovery calls first cancelled 404/297 ms after commit. Replaying the same outbound prefix
+with no post-commit audio still cancelled: immediate commit/create 2/2; create without commit 2/2.
+Commit alone produced neither an acknowledgement nor a reply in the eight-second observation window
+(2/2); the acknowledgement-wait arm timed out at three seconds (2/2). A current acknowledgement is
+therefore not an established readiness barrier. The [commit reference](https://aistudio.yandex.ru/en/docs/ai-studio/clientEvents/realtimeInputAudioBufferCommit)
+describes an acknowledgement but gives no timing guarantee.
+
+The counterbalanced timing bank retained all 18 attempts: immediate 3/3 cancelled; explicitly repeating
+null turn detection 3/3; delayed create at 250/750/1500 ms 0/3 each; equivalent typed input 0/3.
+This supports an audio/response timing dependency, not a proven provider-internal root cause.
+The follow-up three full-handler pairs changed only the experiment's commit-to-create spacing:
+baseline answer PCM 3509/3311/3081 ms versus 1653/1870/2011 ms at 250 ms spacing. Medians were
+3311 versus 1870 ms; paired savings 1856/1441/1070 ms. Estimated active-audio onset was 230 ms
+later in both arms. The existing handler's native-only latency summary missed one rescue turn;
+the comparison uses captured browser PCM, not that summary. All six answered the queried price,
+included minutes and overage correctly. Baseline: five cancellations and rescue on 3/3; experiment:
+zero cancellations and native answers on 3/3. The net improvement includes the changed answer path,
+not merely time spent retrying. EOU thresholds stayed `(0.99, 0.96)`, with no cap or caller-resume event.
+
+This is one synthetic question on one local browser-provider path, not a production rate, p90 estimate,
+physical-PSTN result or a new shipping policy. Native answers were longer (20.6–28.9 s versus 11.7–14.4 s).
+The fixed 30-second window ended the longest queued answer about 0.66 s early and teardown logged an
+interrupted-recognition timeout; the bank is not full-playback/lifecycle clearance. Healthy-turn latency,
+continuous microphone input, real interruptions, reconnects, teams and cost still need matched holdouts.
+Production handlers and provider settings were unchanged; no subagents or independent review were used.
+The 36 live sessions comprise two discovery calls, eight protocol replays, two retained preflight probes,
+18 timing probes and six matched calls; no failed outcomes were replaced. Artifacts and reproducers:
+`backend/output/cancellation-trace.Z4VdkO/` (`RESULTS.md`). Temporary router processes were stopped.
 
 ### Callback/readback and KB-recovery review — 2026-09-15
 
@@ -175,6 +263,546 @@ open. The separate demo-truthfulness bank passed 7/8: the owner-notification ans
 Final candidate gates and environment cleanup are recorded in the ignored result report. No new
 physical PSTN/device run or independent reviewer was used in this pass.
 
+### Dark cards drew their top edge twice — 2026-09-17
+
+Founder observation, Firefox and Chrome, any zoom: every dark-mode card showed a second border along its
+top edge only. Reproduced headless (Playwright, chromium, `deviceScaleFactor` 4, `colorScheme: dark`, the
+seeded demo login, the first dashboard card's top-left corner clipped) and read from the computed style:
+the dark `--elevation-ring` token was two shadows, an inset 1 px top light at 5% white and a 1 px outer
+hairline at 10% white, so the top edge carried both lines and the other three sides one. The top light is
+gone; the ring is the hairline alone and `.card-interactive:hover` no longer prepends the ring a second
+time on top of `--shadow-soft-lg`, which already carries it (the hover hairline was drawn at double
+alpha). Light mode is untouched (its ring is transparent). After: one hairline on every edge at 4× and a
+single ring on hover; `make frontend-lint`, `make frontend-check` and `make frontend-test` (4 365 passed)
+green.
+
+The same edge class then turned up wherever a real border met the ring: dialogs, tooltips, selects, the
+command palette and the date picker drew a 1 px dark border inside the box and the 1 px light ring outside
+it, a double edge on all four sides in dark mode. Rather than trim sites, the edge model was made single:
+elevation tokens are shadows only (the dark ring is gone), every surface declares its edge as a border, and
+a new `--color-surface-border` token (transparent in light, the hairline in dark) gives resting surfaces
+the dark hairline the ring used to draw; featured cards keep their `glow-border` ring as the edge. Two
+guards make the class unrepresentable: `frontend/tests/lib/elevation-coherence.test.ts` parses the shadow
+tokens for hairline layers (proven against the shipped ring string) and every component class string for a
+surface without an edge; `frontend/tests/manual/edge-audit.visual.mjs` renders card, segmented control,
+glass and frosted panels, dialog and tooltip in both themes at 4× and counts the lines on each edge, with
+the shipped ring drawn inline as a control it must see twice. Result: light resting surfaces zero lines,
+light chrome one, dark everything one, four edges alike, control two at the top.
+
+### The carrier leg, replicated offline — 2026-09-17
+
+The open item from 2026-09-15 said the telephony leg's echo cancellation and noise suppression lift the
+endpoint model's verdict on the open-verb fragment from 0.73 to 0.978, and that per-leg rungs or
+pre-suppression scoring would wait for PSTN evidence. The leg is our own processing, so it was replicated
+offline first: `tune.py` now has channel conditions that push every clip through the production chain at
+8 kHz (`audio.py:through_carrier_leg`: the AEC3 canceller against a silent far end, the level-2 suppressor,
+the handler's resampler), with `via-leg-none`, `via-leg-aec` and `via-leg-ns` isolating each stage.
+
+The single clip reproduces exactly (the fragment «Мы занимаемся…» at the 360 ms lead): clean 0.716, via the
+plain 8 kHz channel 0.755, echo cancellation alone 0.650, the suppressor alone 0.980, the whole leg 0.948,
+with the μ-law hop 0.934. The suppressor is the whole effect; under the shipped first rung it now commits
+that fragment at 60 ms (0.975) instead of at the rescore.
+
+The population does not move. Same ten corpora and schedule as the endpoint checkpoint, realistic false-cut
+rate / cap rate / mean delay, clean 8 kHz channel → through the leg:
+
+| corpus | shipped `(0.97, 0.96, 0.77)` | previous `(0.99, 0.96)` |
+| --- | --- | --- |
+| SpeechKit fluent | 1.0% / 20.8% / 616 ms → 1.6% / 16.7% / 590 | 0.1 / 37.5 / 922 → 0.1 / 33.3 / 872 |
+| SpeechKit disfluent | 0.9 / 22.9 / 681 → 0.9 / 14.6 / 581 | 0.2 / 43.8 / 1 020 → 0.3 / 35.4 / 913 |
+| OpenAI fluent | 0.5 / 8.3 / 534 → 0.6 / 8.3 / 571 | 0.1 / 33.3 / 897 → 0.1 / 41.7 / 1 010 |
+| OpenAI disfluent | 0.3 / 12.5 / 615 → 0.3 / 16.7 / 697 | 0.0 / 45.8 / 1 067 → 0.0 / 50.0 / 1 123 |
+| Gemini 2.5 fluent | 1.4 / 0.0 / 196 → 3.1 / 4.2 / 265 | 0.6 / 4.2 / 427 → 0.6 / 4.2 / 452 |
+| Gemini 2.5 disfluent | 3.7 / 8.3 / 309 → 3.5 / 4.2 / 302 | 0.4 / 8.3 / 509 → 0.3 / 8.3 / 509 |
+| Gemini 3.1 fluent | 5.8 / 4.2 / 240 → 6.8 / 0.0 / 196 | 1.0 / 4.2 / 390 → 0.6 / 4.2 / 440 |
+| Gemini 3.1 disfluent | 0.9 / 12.5 / 490 → 0.6 / 8.3 / 521 | 0.3 / 25.0 / 760 → 0.0 / 37.5 / 954 |
+| human English (pipecat) | 2.1 / 6.1 / 291 → 2.0 / 7.4 / 328 | 0.3 / 13.5 / 573 → 0.2 / 18.4 / 652 |
+| Russian TTS (pipecat) | 4.2 / 3.4 / 250 → 4.8 / 2.8 / 249 | 1.5 / 18.2 / 588 → 1.3 / 16.9 / 590 |
+
+On real human speech the stages isolate to 2.4% (no processing), 1.6% (canceller), 2.1% (suppressor), 2.0%
+(both) against 2.1% clean; cap rates and delays move by a few points and tens of milliseconds in both
+directions. So neither per-leg rungs nor scoring before suppression is warranted: the clip is a
+single-utterance effect of the suppressor on an open verb followed by a long pause, not a shift the schedule
+has to absorb, and the pre-suppression change was not built. The monologue e2e keeps that clip as its strict
+xfail, now citing this measurement. What this replication cannot produce is the real carrier: codec tails,
+line noise and far-end echo that survives cancellation. That confirmation still needs a handful of PSTN calls
+with the hesitation tapes, read through the turn tape's rungs and rejoins; the offline conditions are the
+first thing to re-run after any change to the suppressor, the canceller or the resampler.
+
+### Model currency sweep — 2026-09-17
+
+Every pinned model id was listed against the live catalogues (OpenAI `/v1/models`, Gemini `models`, OpenRouter,
+Hugging Face for Smart Turn, Yandex's model page). Production is current: `speech-realtime-260528` (its
+predecessor 250923 retires 2026-09-30), `gpt-realtime-2.1`, `gpt-5.6-sol`, `yandexgpt-5.1`, `aliceai-llm-flash`,
+SpeechKit v3, Smart Turn v3.2 (no v4 exists). What moved, and the test that proved each move:
+
+- `DEFAULT_TRANSCRIPTION_MODEL` `gpt-4o-mini-transcribe` → `gpt-transcribe` (the OpenAI realtime leg only;
+  the Yandex session never names a transcription model). OpenAI's session reference lists it and its guide
+  names it for transcription that starts after a committed turn, which is the manual-turn shape. A direct
+  socket with our exact session payload echoed the model and transcribed a committed clip; the full web-call
+  handler on a one-off backend with `REALTIME_MODEL=gpt-realtime-2.1` delivered the caller transcript.
+- The same live run exposed a pre-existing break of the OpenAI leg: our internal `writes_external` tool
+  annotation went out on the wire and OpenAI rejects unknown tool parameters before the greeting. The
+  annotation now stays in-process (`session.py:wire_tools`, one chokepoint for both providers, classification
+  still reads the annotated list); the guard was proven against the leaky builder. Still open on that leg: a
+  caller talking over the greeting makes the next `response.create` collide with the active response
+  (`conversation_already_has_active_response`), where Yandex cancels the abandoned answer itself. Recorded in
+  `PROVIDER_FACTS.md`; the OpenAI leg is not the production provider.
+- `check_realtime_conformance.py` sent that transcription model to Yandex although production never does;
+  it now mirrors the production Yandex session, and the `manual-transcript-spans` probe re-recorded its
+  transcript evidence without it.
+- Test tooling: `synthesize_caller_actor` and `smart_turn/voice_corpus.py` on `gemini-3.1-flash-tts-preview`
+  (same request shape, verified while building the corpora); `eval_agents --provider google` defaults to
+  `gemini-3.8-flash` (outcome agent 10/10 on it). The data-capture Gemini caller stays on
+  `gemini-3.1-flash-live-preview`: `gemini-3.8-live` connects and dictates, but hangs up right after the
+  read-back instead of confirming as the caller rules require (2 of 4 `phone-plain` runs), while the 3.1
+  caller confirmed and waited (1 of 1); `--caller-model` keeps it reachable. ElevenLabs
+  `eleven_multilingual_sts_v2` is still the multilingual voice-conversion model. `gpt-4o-mini-tts` is OpenAI's
+  newest speech model. The captured Yandex session fixture (`yandex_capture_bargein.json`) keeps the
+  provider's own `whisper-1` / `gpt-4o-realtime-preview` echo: it is evidence, not a choice.
+
+Gates on the tree at that point: `make backend-test` 9 525 passed, `make e2e-faults` 8, `make e2e-journeys` 10,
+`make e2e-carrier` 6 passed plus the strict xfail.
+
+### The endpoint schedule: a real first rung and a third rung, decided offline on ten corpora — 2026-09-17
+
+The second near-term lever, and the first decision made entirely on this machine: production carries almost no
+traffic, so the schedule was chosen from the ladder simulator over every voice family we could synthesize and
+confirmed on two interleaved banks against the live provider. `EOU_RUNG_THRESHOLDS` moved from `(0.99, 0.96)` to
+`(0.97, 0.96, 0.77)`: the first rung can now fire (the model saturates at 0.991, so 0.99 fired on 10–19% of
+finished turns), and a third rung at 660 ms commits the turns the model was only moderately sure about at
+746 ms instead of waiting out the 1.8 s extension.
+
+**Corpora.** `tune.py --policy-sweep --candidate` (rungs 60/360/660 ms, commits 146/446/746 ms, cap 900 ms,
+extension to 1 800 ms below the last rung, pause survival 1.0/0.10/0.03, half the recordings held out by
+recording id): SpeechKit self-labelled fluent (392 clips) and disfluent (393); the same lines voiced by OpenAI
+`gpt-4o-mini-tts` coral/ash (196/196), Gemini 2.5 Flash TTS Kore/Charon (198/204) and Gemini 3.1 Flash TTS
+(200/200), all labelled by the same SpeechKit word cuts (`smart_turn/voice_corpus.py`); pipecat's real-human
+English test rows (1 200, native labels, no holdout needed) and its Russian TTS rows (581).
+
+Holdout mean endpoint delay / cap rate / realistic false-cut rate (pipecat: the whole split):
+
+| corpus | shipping `(0.99, 0.96)` | `(0.99, 0.96, 0.77)` | `(0.97, 0.96)` | **`(0.97, 0.96, 0.77)`** |
+| --- | --- | --- | --- | --- |
+| SpeechKit fluent | 922 ms / 37.5% / 0.1% | 747 / 20.8 / 1.0 | 769 / 35.4 / 0.1 | **616 / 20.8 / 1.0** |
+| SpeechKit disfluent | 1 020 / 43.8 / 0.2 | 800 / 22.9 / 0.9 | 879 / 41.7 / 0.2 | **681 / 22.9 / 0.9** |
+| OpenAI fluent | 897 / 33.3 / 0.1 | 634 / 8.3 / 0.5 | 797 / 33.3 / 0.1 | **534 / 8.3 / 0.5** |
+| OpenAI disfluent | 1 067 / 45.8 / 0.0 | 715 / 12.5 / 0.3 | 923 / 41.7 / 0.0 | **615 / 12.5 / 0.3** |
+| Gemini 2.5 fluent | 427 / 4.2 / 0.6 | 384 / 0.0 / 1.4 | 240 / 4.2 / 4.7 | **196 / 0.0 / 5.8** |
+| Gemini 2.5 disfluent | 509 / 8.3 / 0.4 | 509 / 8.3 / 1.1 | 309 / 8.3 / 3.0 | **309 / 8.3 / 3.7** |
+| Gemini 3.1 fluent | 390 / 4.2 / 1.0 | 390 / 4.2 / 2.0 | 240 / 4.2 / 4.7 | **240 / 4.2 / 5.8** |
+| Gemini 3.1 disfluent | 760 / 25.0 / 0.3 | 628 / 12.5 / 0.9 | 622 / 25.0 / 0.3 | **490 / 12.5 / 0.9** |
+| human English (pipecat) | 573 / 13.5 / 0.3 | 495 / 6.1 / 0.4 | 345 / 11.1 / 1.9 | **291 / 6.1 / 2.1** |
+| Russian TTS (pipecat) | 588 / 18.2 / 1.5 | 442 / 4.4 / 1.8 | 316 / 9.7 / 4.0 | **250 / 3.4 / 4.2** |
+
+Two things only the extra voice families showed. The first rung at 0.97 is free on SpeechKit and OpenAI voices
+(the false-cut rate does not move) and costs 1.8 pp on real human English and 2.4–4.8 pp on Gemini voices, where
+the detector reads a mid-phrase word boundary as a finished sentence far more often; one engine's prosody is not
+evidence. The third rung costs 0.1–1.0 pp everywhere and halves the cap rate where it was high; 0.65 and 0.51
+buy at most 66 ms more for another 0.2 pp and would commit the measured unsure fragment class (0.73 at 360 ms)
+that the extension was written to protect, so 0.77 stays.
+
+**Bank 1** (`backend/output/step5-eou-20260917T082712/`, three arms interleaved over two blocks, 16 calls and
+40–44 committed turns per arm, SpeechKit-voiced callers):
+
+| arm | felt mean / p50 / p90 | first-rung closes | cap turns | rung-0 rejoins | compensations |
+| --- | --- | --- | --- | --- | --- |
+| baseline `(0.99, 0.96)` | 1 373 / 977 / 2 474 ms | 20 of 40 | 11 (all extended to 1.7 s) | 8 | 11 fragment continuations, 1 superseded |
+| `(0.97, 0.96, 0.77)` | 1 022 / 695 / 2 342 ms | 32 of 44 | 4 | 12 | 4 continuations, 1 superseded, one provider cascade → reconnect |
+| `(0.97, 0.96, 0.65)` | 1 010 / 698 / 2 293 ms | 33 of 44 | 4 | 12 | 4 continuations |
+
+The 350 ms mean and 280 ms p50 are mechanical: the turns that closed at the first rung commit 146 ms after the
+silence instead of 446 ms. The four extra rejoins per arm are first-rung commits at 0.97–0.99 on the scripted
+two-sentence lines, every one absorbed by the 500 ms resume window (`caller_resumed_after_commit`), no
+ambiguity capture and no unanswered turn. The one reconnect followed the line «хочу купить тринадцать лицензий |
+сколько стоит одна», which the model scores 0.991 after the first sentence and which every arm, baseline
+included, cuts at the first rung; the candidate arm then received four empty `response.done` events to the
+superseding turn, the provider variance recorded on 2026-09-15, not a schedule effect (the baseline absorbed the
+same cut four times out of four).
+
+**Bank 2** (`backend/output/step5-eou2-20260917T090725/`, baseline against `(0.99, 0.96, 0.77)`, 16 calls per
+arm): the third rung alone fired once in 40 turns on these tapes, whose cap turns are scripted hesitations the
+model rightly scores below 0.77 at 660 ms (felt mean 1 292 against 1 286 ms, p50 1 059 against 973, both within
+the provider's run-to-run spread). It is neutral live and pays offline; the first rung is where the bank gain
+is.
+
+**What to watch.** Every call persists `eou_rung_thresholds`, `caller_turn_rungs` and
+`caller_resumed_after_commit` in `cost_details`; `check_call_kpis --db` reads the budget slices and the tape
+instrument reads rejoins per committed turn on the bank. A real-caller rejoin rate well above the bank's
+(12 in 44 turns on scripted two-sentence lines) is the signal to move the first rung back to 0.99, one
+environment variable, no deploy of code. Open, adapter-level: the empty `response.done` storm after a
+superseded turn (1 reconnect in 48 candidate calls, 0 in 32 baseline calls, same cut in both).
+
+Gates on the shipped default: `make backend-test` 9 523 passed (two engine tests that had hand-pinned «unsure» at
+0.8 now derive it from the last configured rung), `make e2e-faults` 8, `make e2e-journeys` 10, `make e2e-carrier` 6
+passed with the echo-leg clip still the one strict xfail; the Gemini-voiced hesitation clips in
+`test_inbound_monologue.py` pass under the three-rung ladder.
+
+### The turn budget: six stamps per caller turn — 2026-09-17
+
+The first of the two near-term levers. Every caller turn now carries the stamps that split felt
+latency into the slices we can act on: the endpoint decision (`TurnTape.note_eou`: rung, threshold,
+probability, scoring time), the commit with the VAD close it answers (`note_commit` carries
+`vad_closed_at_ms`, the same instant the latency tracker calls speech stopped), the response request
+(`note_request` at the moment `mark_response_requested` fires), the response start (`note_response`
+from `_cp_on_response_created`), and, from the latency tracker's new per-turn `turns` list, the first
+audio with its source and the answer. `check_call_kpis.py:turn_budget` joins the tape and the heard
+stamps on the VAD close and reports per turn: silence wait (VAD close → commit), spacing (commit →
+request), provider lead (request → response start), provider audio (response start → first provider
+audio), answer tail (first audio → answer, when a filler or notice came first) and felt (VAD close →
+answer). `summarize` reports p50/p90 per slice and the EOU scoring time, `check_core_bank.py` prints the
+p50 line per arm, and both evidence shapes are pinned by
+`backend/tests/manual/test_check_call_kpis.py:test_the_turn_budget_reads_every_slice_from_the_tape_and_the_heard_stamps`.
+Stamps stay on the conversation clock and carry no caller text; the per-turn heard stamps travel with
+`turn_summary()` into `cost_details`, so production calls decompose the same way as bank calls.
+
+First slice table, one bank block on the current tree (8 calls, 20 committed turns, 16 answered):
+
+| slice | p50 | p90 | max | what it is |
+| --- | --- | --- | --- | --- |
+| silence wait | 67 ms | 1 728 ms | 1 734 ms | VAD close → commit: 64 ms on a first-rung commit, ~380 ms on a rescore, ~1 730 ms on a cap |
+| spacing | 252 ms | 255 ms | 255 ms | commit → response request, the measured 250 ms default |
+| provider lead | 112 ms | 120 ms | 164 ms | request → `response.created` |
+| provider audio | 387 ms | 465 ms | 603 ms | `response.created` → first provider audio |
+| answer tail | 0 | 0 | 0 | first audio was the answer on every answered turn |
+| felt | 1 119 ms | 2 544 ms | 2 749 ms | VAD close → answer |
+
+Commit reasons: 10 first-rung, 6 rescore, 4 cap. The p90 is our own cap wait: four turns where the
+endpoint model scored a finished utterance 0.85–0.91 on both rungs and the cap fired at 1.7 s. Four
+more turns lost about 310 ms to a first rung missed by a hair (0.969–0.973, caught at 0.96 one rescore
+later). Endpoint scoring itself costs ~100 ms per decision on the dev machine. The p50 is provider-side
+(lead plus first audio ≈ 500 ms) plus the fixed spacing. Two arms are ours to measure on a matched bank
+and were launched from this table: request spacing 150 ms against 250, and a third rung at 0.90 between
+the second rung and the cap; the first-rung threshold itself is left alone because four first-rung
+commits at ≥ 0.99 were followed by the caller resuming, and this bank's caller is synthesized, so the
+real-caller distribution from production (`check_call_kpis --db` after the next deploy) decides that one.
+
+The two arms launched from that table, on a matched bank (three arms interleaved, two blocks, one run,
+8 calls and 20 committed turns per arm, the backend recreated per arm and its environment verified):
+
+| arm | felt p50 / p90 | spacing p50 | silence wait p50 / p90 | cancellations | superseded |
+| --- | --- | --- | --- | --- | --- |
+| baseline (250 ms, rungs 0.99/0.96) | 1 174 / 2 625 ms | 251 ms | 64 / 1 733 ms | 0 in 20 | 4 |
+| spacing 150 ms | 1 074 / 2 521 ms | 151 ms | 66 / 1 707 ms | 1 in 20 | 0 |
+| third rung at 0.90 | 1 180 / 2 677 ms | 251 ms | 65 / 1 718 ms | 0 in 20 | 4 |
+
+The third rung is a null result: the same two turns per block still reached the cap because the model's
+score had fallen from 0.914 to 0.625 by the third rescore, so a lower late rung catches nothing on this
+caller; the schedule stays at two rungs. The 150 ms spacing returned its full 100 ms per turn and one
+cancellation in twenty turns against zero at 250, which at this sample is neither the cascade nor its
+absence, so a confirmation bank (baseline against 150 ms, three blocks, two runs, about sixty committed
+turns per arm) decides whether the default moves. A first attempt at this bank ran its arms against the
+baseline process: the harness wrote the compose override relative to `backend/` and ran compose from the
+repo root, compose failed, the failure was swallowed and the old process kept passing the health check;
+`check_core_bank.py` now resolves override paths, fails a block on a non-zero compose exit, and reads the
+recreated container's environment before running it (twelve paid calls of that attempt are retained as
+baseline-only evidence).
+
+The confirmation bank (baseline against 150 ms, three blocks, two runs, 24 calls and 60 committed turns per
+arm, interleaved, arms verified in the recreated container, `backend/output/step5-spacing-20260917T064150/`):
+
+| arm | felt p50 / p90 / max | first audio p50 | spacing p50 | cancellations | superseded | ladder calls |
+| --- | --- | --- | --- | --- | --- | --- |
+| 250 ms | 1 187 / 2 723 / 2 877 ms | 1 087 ms | 252 ms | 0 in 60 | 12 | 0 |
+| 150 ms | 1 078 / 2 527 / 2 648 ms | 978 ms | 151 ms | 3 in 60 | 1 | 0 |
+
+All 48 calls passed their scenarios; every turn on both arms was answered with provider audio first, no
+reconnect or apology. The three cancellations at 150 ms each sit where the caller's next turn was committed:
+the provider cancelled a response the caller had already talked over, nothing was re-driven, and the next
+turn was answered. That is the legitimate cancellation, not the cascade, and the default moves to 150 ms
+(`config.py:Config.MANUAL_REPLY_DELAY_MS`, the spacing test pins the new value). Below 150 ms is unmeasured
+and stays a bank question, not a tweak: the 2026-09-16 bank put 0 ms at 0.90 cancellations per turn.
+
+The second lever proposed alongside the stamps, streaming synthesis for injected lines, was withdrawn on
+the evidence already in `backend/output/streaming-rescue.f0k6Ol/` before a line was written: buffered
+synthesis of a full 15-second answer takes 0.27–0.45 s and streaming its first chunk saves about 50 ms.
+Recorded in `docs/decisions.md`; the stamps now decide between the silence window and provider waits.
+
+### The core bank baseline, the ambiguity guard and the closed cascade residue — 2026-09-16
+
+The first run of `check_core_bank.py` (`--label step5-baseline --blocks 3 --runs 2`: four scenarios,
+24 web calls, the backend recreated per block) on the current tree: 24/24 scenarios passed, 48/48 turns
+answered with provider audio first, answer felt p50 1 175 ms / p90 2 674 ms / max 3 762 ms, one
+cancellation in 60 committed turns (0.017 per turn), zero reconnects, zero apologies, one call with a
+ladder event, eleven superseded spaced requests, zero ambiguity rejections. Evidence:
+`backend/output/step5-baseline-20260916T192357/` (`report.json`, per-block harness JSON with the
+transcript tape, the followed backend log).
+
+An earlier launch of the same bank ran twelve calls against a backend process that had started before
+the 250 ms default landed (`docker compose up -d` does not recreate a running container; the harness
+now force-recreates per block), and its completed first block is a matched pre-spacing comparison on
+the same scenarios: felt p50 3 391 ms / p90 7 868 ms, six cancellations in eight calls, the route
+announcement or a filler first on seven of sixteen turns, three ambiguity rejections and both
+`grounded_round_trip` runs failed on the return-to-purchase turn. Same day, same scenarios, same
+provider; the only difference was the commit-to-create spacing. That closes the cascade residue for
+now: at 1 in 60 there is nothing for a longer-spacing A/B to measure, so none was run; the arms stay
+ready in the harness for the day a bank shows the cascade again.
+
+The transcript-ambiguity guard (`messages.py:CallerTranscription.reconcile`) asked the caller to repeat
+whenever cumulative transcripts had been seen and the next transcript did not extend the consumed span,
+even after an observed speech onset. Under manual turn-taking a two-commit utterance makes cumulative
+transcripts routine, so the next genuinely new utterance was rejected once (the September 16 live
+calls: `transcript_ambiguous chars=50` and `chars=68`, 3/3 on that scenario). The rule now asks for a
+repeat only when no onset was observed (`TranscriptDelta(content, not self.new_speech)`); an
+unexplained provider reset without an onset still asks. Pinned red-first by
+`backend/tests/handlers/call_helpers/test_messages.py:test_a_new_utterance_after_an_observed_onset_is_not_ambiguous_after_a_two_commit_turn`,
+its no-onset sibling, and the leg-level
+`backend/tests/handlers/test_transcript_span_cursor.py:test_a_two_commit_turn_does_not_make_the_next_spoken_turn_ambiguous`.
+Honest scope: the current-code bank produced no ambiguity captures in 24 calls, so the guard rests on the
+code-level reproduction of the mechanism recorded from the live logs, not on new tape captures; the tape
+stays in place for the next occurrence.
+
+### Telemetry plumbing failures are not application errors — 2026-09-16
+
+Production incident: the dedicated observability node was replaced during a cluster maintenance
+(the replacement worker is six hours old, every app pod restarted at the same time) and came back
+without the `pool=observability` label, so the OpenObserve pod sat `Pending` on a node selector no
+node matched, the Service lost its endpoints, and every OTLP batch from five app pods failed with
+connection refused. Two things turned an outage of a telemetry sink into a Sentry bill: the OTLP
+`LoggingHandler` was attached to the root logger with no guard, so the exporter's own failure records
+re-entered the export pipeline; and Sentry's logging integration captured the exporter's ERROR log
+as an event, one per pod every eight seconds. Guards: `logging_config.py:ExcludeTelemetryPlumbingFilter`
+on the OTLP handler and `ignore_logger("opentelemetry.*")` in `sentry.py:init_sentry`, pinned by
+`backend/tests/test_logging_config.py:test_the_otlp_handler_never_exports_the_exporters_own_failures`
+and `backend/tests/infrastructure/test_sentry.py:test_telemetry_plumbing_never_becomes_a_sentry_event`.
+The runbook lives in `observability/README.md`; the unreferenced `observability/pvc.yaml` (the store is a
+hostPath and the cluster has no StorageClass) was removed as dead config.
+Resolution the same evening: the observability node group's VM had not re-joined the cluster after the
+maintenance; a restart from the Timeweb panel brought it back as `worker-192.168.0.13` with its label and
+taint, the pod scheduled, and both backend pods' export errors stopped at 19:49 UTC (OpenObserve's access log
+shows the batches landing with 200). The `LoggingHandler` of `opentelemetry-sdk` 1.44 is deprecated in favour
+of a handler that `opentelemetry-instrumentation-logging` 0.65b0 does not ship yet; the one deprecation
+warning in the suite is that, kept visible on purpose for the upgrade that brings the replacement.
+
+### Step 5a: the transcript tape, the core bank and the merged fault journeys — 2026-09-16
+
+Instrumentation first, because the open transcript-ambiguity defect (the guard that asks the caller to
+repeat after a two-commit request) was deliberately left unfixed until raw transcripts could be read.
+`turn_tape.py:TurnTape` now records, per call and bounded to 400 entries, every caller onset,
+commit and confirmation (endpoint reason, provisional flag) and every provider transcript with the raw
+text, the reconciled delta, the cursor's cumulative flag, the consumed length and the ambiguity verdict;
+a rejected transcript adds a reject entry. The web leg ships it in the `call_ended` frame, so the
+collaboration harness's evidence JSON carries it with no harness change, and `check_call_kpis.py`
+extracts ambiguity captures (the ambiguous transcript with its four preceding entries) and counts
+ambiguous transcripts per call. Nothing is persisted: telephony keeps caller text in messages only.
+
+`check_core_bank.py` promotes the September 16 spacing bank from a scratch script into a harness:
+arms are named and carry environment overrides (`--arm spaced:MANUAL_REPLY_DELAY_MS=400`), blocks
+interleave the arms in alternating order, the dev backend is recreated per arm through a generated
+compose override and restored afterwards, the backend log is followed across recreations and windowed
+per block by the app's own timestamps, and each arm is scored with the KPI summary plus log-derived
+cancellations per committed turn, reconnects, apologies, superseded requests and ambiguity marks. The
+default scenario set is `context_pickup`, `clarify_then_route`, `post_handoff_no_regreet` and
+`grounded_round_trip` (the scenario where the ambiguity was observed 3/3). Pure parts are unit-tested
+(`backend/tests/manual/test_check_core_bank.py`); the bank itself is a paid run on the dev stack.
+
+Journeys merged where the per-call shapes made the modules identical: the two telephony quiet-provider
+tests are one parametrized journey (`backend/tests/e2e/test_inbound_provider_faults.py`, silent and
+ack-then-silent, markers kept so `make e2e-stall` and `make e2e-acksilent` still select them) and the
+web stall test joined the two measured completion shapes as one data-driven journey
+(`backend/tests/e2e/test_web_provider_shapes.py`, `webstall` and `shapes` markers kept). `make e2e-faults`
+runs the same eight journeys.
+
+### Review of the consolidation steps before step 5 — 2026-09-16
+
+A read-through of every hunk of the uncommitted work (75 files) before the journey merges, by the
+same author, one angle at a time: line by line, removed behaviour, callers of every changed signature,
+conventions, docs. It found one real defect that four green gates had not: the typed-completion step
+changed `control_plane.py:ControlPlaneMixin._cp_record_interrupted_response_history` to take a
+`ResponseCompletion`, and two of its four callers still handed it a dict — the reconnect loop passed
+an empty dict for origins whose history was not yet sequenced, and the suppressed-denial branch of the
+completion handler passed the raw event. Both raised `AttributeError` on the `.output` read; the
+completion handler's broad exception guard turned the second into a log line, and the first would have
+failed a reconnect while an answer's history was still in flight. Neither branch had a test with an
+origin that carried history. Two guards were written first and went red on both legs
+(`backend/tests/handlers/test_team_parity.py:test_parity_reconnect_records_the_interrupted_history_of_an_unsequenced_response`,
+`backend/tests/handlers/test_web_call.py:test_a_denial_replacement_that_loses_the_turn_still_records_the_interrupted_history`);
+the recorder now takes the output items it actually uses, so the reconnect call is an empty tuple and
+type-consistent. The lesson is recorded as a working rule: after a parameter-type change, list every
+caller including sentinel literals, and write a guard that reaches each branch the suites do not.
+
+Closed in the same pass: both legs record token usage from the typed completion (the plane reads
+nothing from the raw `response.done` dict now); the per-call fault suite lost its assert messages and
+a stale positional argument; two inherited inline comments left the fake provider; the completion
+parser keeps its known statuses in a module constant. Docs refreshed where the day's own notes had
+gone stale: the manual README, the behaviour matrix preamble and its vendor list, and two provider-facts
+rows still called the commit-to-create spacing experimental after the 36-call bank had shipped it as
+the measured default. Gates after the fixes: backend suite 9,475 passed, 1 xfailed (coverage 92.86%);
+`make e2e-faults` 8 passed; `make e2e-journeys` 10 passed; `make e2e-carrier` 6 passed and the expected
+carrier xfail; lint and the docs citation guard clean. Still raw by design: the `response.created` id
+read in `control_plane.py:ControlPlaneMixin._cp_response_event_is_current` and the streaming deltas.
+
+### The response tail is one decision ladder — 2026-09-16
+
+Step 4 of the consolidation plan, in two moves. First the twelve tail flags that lived as loose
+attributes on the control plane (`_cp_owed_since`, the remedy and cancelled re-drive budgets, the answered
+turn, the truncation memory, the empty-text and reconnect streaks) became one per-handler value,
+`response_debt.py:ResponseDebt`, with the transitions the plane used to spell out inline (`owe_caller`,
+`owe_remedy`, `settle`, `take_remedy`, `take_cancelled_redrive`, `note_truncated`, `note_reconnect`,
+`note_produced`); `_cp_owe_the_caller` and `_cp_owe_the_remedy` stayed as wrappers. Then the three ladders
+moved off the plane: the watchdog rung order (`ResponseDebt.decide_on_tick`: settle on audio or a dead
+session, wait while busy, the routing deadline, the dead-air bridge, the quiet deadline, greeting rescue,
+tool filler, the one remedy, escalation), the completion rung order (`ResponseDebt.decide_on_completion`:
+route repair, truncation, produced, cancelled re-drives within budget, narrated-search recovery once per
+turn, the answered turn, escalation after a spent remedy, prefetched tool over a fabricated one, side
+action, response in flight, re-prompt) and the truncation policy (`ResponseDebt.decide_on_truncation`:
+continue once, then redeliver). The plane builds a frozen `TickContext` or `CompletionContext` and
+executes the action; a failed dead-air bridge re-decides on a fresh snapshot without the speculation.
+
+What the move caught. The first cut read `TIMEOUTS` inside the new module and the two real-loop parity
+tests (`backend/tests/handlers/test_team_parity.py:test_parity_the_real_silence_loop_drives_the_debt_on_both_legs`,
+`backend/tests/handlers/test_team_parity.py:test_parity_the_real_loop_reaches_the_greeting_rung_on_both_legs`)
+went red on both legs: they shorten the deadlines by rebinding the plane module's `TIMEOUTS`, and a budget
+captured elsewhere silently ignores that. The deadlines now ride in the snapshot, so the plane's binding is
+the only source, and those two tests are the guard for it. Two of the new hypothesis properties also
+tripped the filter-too-much health check on their first run; they now build their preconditions into the
+strategy instead of assuming them away, which is the difference between a property that runs two hundred
+examples and one that runs one.
+
+Pinned: examples for every rung in `backend/tests/handlers/call_helpers/test_response_debt.py` (including
+that each handler owns its own debt, the class-attribute aliasing trap the lazy property avoids) and pure
+properties in `backend/tests/handlers/test_response_debt_properties.py` beside the existing handler-level
+ones: a tick spends nothing but the debt and its one remedy, audio after the debt always settles, a busy
+session only waits, before the quiet deadline the tick waits, settles or bridges, escalation only after
+the remedy was spent, at most one remedy across any completion sequence, cancelled re-drives never exceed
+their budget, a suppressed completion never touches the debt. Gates: the backend suite green
+(9,472 passed, 1 xfailed), `make e2e-faults`, `make e2e-journeys` and `make e2e-carrier` one stack at a
+time. Mutation-proven: escalating before the remedy in `ResponseDebt.decide_on_tick` turns 33 tests red (the pure
+examples and properties, the handler-level properties, both real-loop parity tests, the replay suite); a
+re-prompt that keeps the remedy in `ResponseDebt.decide_on_completion` turns 9 red. No budget or deadline
+value changed.
+
+### The provider's completion is one typed outcome — 2026-09-16
+
+Step 3 of the consolidation plan. A `response.done` event now reaches the control plane only as
+`response_lifecycle.py:ResponseCompletion`, produced by the provider adapter (`realtime_provider.py:RealtimeProvider`
+gained `completion(event)`; both adapters delegate to `response_lifecycle.py:parse_completion`): the response
+id, a `CompletionStatusEnum` (completed, incomplete, cancelled, failed, unknown; a missing status reads
+as completed, as the plane always treated it), a `CancellationReasonEnum` (turn detected, client, other)
+taken from `status_details`, the output items, the usage block and the error text. `response_output.py`
+takes the completion instead of an output list plus a status string, and the plane's completion
+handler no longer reads `status`, `status_details`, `output`, `usage` or `id` from the raw dict (both
+legs record usage from the typed completion); the empty and
+cancelled diagnostics log the typed reason and item shapes. Nothing about the ladder changed, which is
+the point: the two shapes the fake provider emits per call (cancel on turn detection, empty
+completion) and the live replay shapes are now parsed in one place that a new provider overrides,
+and `test_response_lifecycle.py` pins every measured shape to its outcome. Coverage stayed where step 2 put
+it: the fault stack runs the shapes over the wire through the adapter.
+
+### Every fake shaped per call, and the matrix cut to ten stacks — 2026-09-16
+
+The remaining stack-level knobs are gone: the fake classifier takes a `ClassifierShape` on
+`POST /shape` (`fake_classifier.py:ClassifierShape`, resets the target sequence) and the fake SpeechKit
+takes a `SpeechkitShape` on a control port beside its gRPC server (`fake_speechkit.py:SpeechkitShape`);
+`classifier_shape` and `speechkit_shape` fixtures apply them before a call and restore the environment
+defaults afterwards, and both fakes keep their unit tests. Eleven suites now configure their own
+provider, classifier and synthesizer shapes and read transcripts by their own call, so
+`make e2e-journeys` runs handoff, escalation, reroute, live events, manual-turn and the web-leg
+journeys on one stack (10 passed in 4 min 39 s) and `make e2e-carrier` runs the carrier-leg audio
+journeys on one stack (6 passed and the expected carrier xfail in 9 min 14 s). `E2E_MATRIX_SUITES` is
+now ten stacks instead of twenty-five; the single-suite targets remain for focused runs and the
+no-AEC reply-echo variant keeps its own stack because it changes the bridge, not a fake.
+
+Two isolation rules had to be made explicit for one stack. Seeds claim the shared called number
+instead of inserting it, and the seed fixtures are per test, so escalation, team and single-assistant
+seeds no longer collide on `+70000000001`. And no call may outlive its test: an autouse teardown
+deletes every `e2e-*` and `alloya-call_*` LiveKit room after each test, because a call that kept
+running into the next test kept committing turns into the process-global fake provider and consumed
+the next test's scripted caller lines — its caller was heard and never transcribed, and no route
+fired. In separate stacks that never mattered. The e2e runner already runs serially (`-o addopts=""`
+drops the unit suite's `-n auto`); the two failures were sequential contamination, not parallelism.
+A stall journey also failed once with the ladder plainly in the app log, and passed twice since; the
+test now logs the room and the transcripts it saw, so the next occurrence carries its evidence.
+
+### Commit-to-create spacing, measured on the full handler — 2026-09-16
+
+Step 2b of the consolidation plan, on our own matched holdouts. Three arms, interleaved in six blocks
+of six web calls each on the shared dev backend (restarted per block with the arm's parameters), the
+Gemini caller streaming digital silence between its lines, three team scenarios that pass 3/3 today
+(`context_pickup`, `clarify_then_route`, `post_handoff_no_regreet`), two runs each per block; 36 calls,
+every scenario passed in every arm, so the arms differ only in what the caller waited for. Arms:
+baseline; the first `response.create` after a manual commit scheduled 250 ms later; the input gate held
+across a provider cancellation with the re-drive delayed 800 ms. Evidence:
+`backend/output/ab2b-{A,B,C}-{1..6}.json`; the followed backend log for blocks 2–6 and the run manifest
+were session-only and are not retained, so the JSON evidence is the durable record.
+
+| Arm | Answer felt p50 / p90 | First audio p50 | Cancellations per committed turn (log) | Calls with a ladder event |
+| --- | --- | --- | --- | --- |
+| baseline | 7.36 s / 8.91 s (n=20) | 2.27 s, route announcement first on 10 of 20 turns | 0.90 (9 in 10 turns, 6 of 6 logged calls) | 4 of 12, 2 reconnects |
+| create spaced 250 ms | 1.20 s / 2.84 s, max 3.07 s | 1.10 s, provider audio first on 20 of 20 | 0.25 (3 in 12 turns, 1 of 8 logged calls) | 3 of 12, 2 reconnects |
+| gate held + re-drive 800 ms | 4.97 s / 10.44 s | 2.60 s | 1.15 (23 in 20 turns, 11 of 12 calls) | 12 of 12 re-driven, 0 reconnects |
+
+The spacing is now the default (`config.py:Config.MANUAL_REPLY_DELAY_MS` = 250, applied by
+`control_plane.py:ControlPlaneMixin._cp_request_reply_later`: scheduled outside the caller-turn lock,
+dropped with a `reply_request_superseded` compensation if the socket, assistant generation or caller
+turn moved on or the caller is speaking again; zero drops in the bank). It removes most cancellations,
+not all: one call in eight still hit the cascade, and the ladder is unchanged behind it. Holding the
+input gate made the cascade worse, which agrees with the September 16 replay bank that found the
+gate release was not the cause; that policy is removed, not merely off. A second empty-or-cancelled
+completion still escalates as before. The unit suite pins the spacing at zero in `compose.test.yml`
+because it drives caller intents synchronously; the two spacing tests set the value explicitly and the
+e2e stacks run the code default. The `create-spacing` gap probe of `check_realtime_conformance.py`
+was written as the guard and then did not reproduce the cancellation at all: 0 of 18 turns cancelled in
+both arms on short synthetic lines over a direct socket, while the full handler cancels on most first
+turns. Whatever triggers the cancellation lives in the full-handler wire shape (the session, the tools,
+the greeting or the silence appended before the commit), so the guard for this value is the
+full-handler bank, and the probe row records a non-reproduction, not a measurement of the effect. Baseline turns in these scenarios answered at 7–9 s with no ladder event on the
+call, which the pre-instrumentation summary could not explain; source attribution shows the route
+announcement was the first audio on half of them and the answer followed the cancellation ladder.
+Twelve calls per arm is a regression signal, not a population rate.
+
+### Per-call provider shapes and the single-stack fault suite — 2026-09-16
+
+Step 2 of the consolidation plan. The e2e fake provider (`fake_yandex.py:FakeYandexRealtime`) no longer
+takes its fault from the environment at process start only: `fake_yandex.py:SessionShape` names a
+per-call shape (fault, fault count, caller script, tool calls, barge, audio length, audibility), the
+introspection server accepts it on `POST /shape` and resets call progress, and the
+`provider_shape` fixture applies it before a call and restores the environment defaults afterwards.
+Two shapes measured this week were added beside the existing five: `empty_completion`
+(`response.done` completed with no output) and `cancelled` (`response.done` cancelled with
+`turn_detected` half a second after the create). Both apply only to responses that answer a caller
+turn, never to the greeting, which is where the first attempt spent its budget. A fault count bounds
+how many responses a shape touches, so a cascade of two cancellations and a normal answer is one
+configuration; without a count a shape stays permanent, as the environment faults always were.
+
+`make e2e-faults` runs eight fault journeys on one stack in 2 min 19 s: stall, ack-then-silent,
+web stall, knowledge race, barge, playback clock and the two new shapes. The six existing suites
+keep their environment-driven targets and now also configure the fake themselves, scoped to their
+own call: the telephony three read transcripts by the caller room that `dial_and_await_room` returns
+(the requested room name is not the call id), which is what stops a stalled-line assertion passing on
+an earlier call's transcript in a shared stack. Red first: with `MAX_CANCELLED_REDRIVES` set to zero
+the cancellation journey fails exactly as the September 16 probe calls did — re-prompt, escalation,
+reconnect and no re-drive — and passes with the shipped value, so the e2e now reproduces the shape
+that only live calls showed before. Fake unit tests (`test_fake_yandex_shapes.py`) cover parsing,
+budgets, greeting immunity and the control endpoint; full backend suite 9404 passed, 1 xfailed.
+Left for later steps (resolved the same day, see the checkpoint above): the fake classifier and fake SpeechKit still take their knobs from the stack
+environment, so escalate, reroute, echo and the audio suites keep their own stacks.
+
+### Source-attributed turn latency and the call KPI scorer — 2026-09-16
+
+Step 1 of the consolidation plan. `state.py:TurnLatencyTracker` now records, for every caller turn,
+the first audio the caller heard and its source (`HeardSourceEnum`: provider, off-band answer, filler,
+check-in, repeat request, route announcement, notice) and separately the first answer, where an
+answer is provider audio or our off-band answer. `inference` and `felt` keep their meaning as answer
+latency, so the dashboard figure does not shift silently; `first_audio`, `unanswered` and `sources`
+are new keys of the summary, and every injected playback names its source at the call site
+(`control_plane.py:ControlPlaneMixin._cp_play_pcm`). A turn that ends in a filler, a repeat request
+or a reconnect bridge with no answer before the next caller turn is now counted as unanswered instead
+of vanishing; the API latency field stays empty when no answered turn exists. Guarded by
+`test_latency.py` (filler first, off-band answer, holding lines never close a turn, unanswered turns
+in the summary) and a web-call playback test through the real `_cp_play_pcm`.
+
+`check_call_kpis.py` scores stored calls, harness evidence JSONs and optionally `calls.cost_details`,
+on answer latency by source, first-audio source shares, unanswered turns and per-call compensation
+shares. First baseline from the 30 team calls of 2026-09-16, all recorded before this instrumentation
+so without source attribution: answer felt p50 2349 ms, p90 7783 ms, max 9068 ms across 63 answered
+turns; 8 of 30 calls carried ladder events; per-call shares — fragment continuation 40%, dead-turn
+re-prompt 27%, escalation 23%, reconnect 23%, route recheck 10%, transcript ambiguity 10%. The five
+slowest turns (7.8–9.1 s) sit in calls with no ladder event at all, which the old summary cannot
+explain and the new one will attribute; the handoff path is the suspect. Evidence:
+`backend/output/call-kpis-20260916T131555.json`. This is a baseline for the refactor to beat, not a
+quality verdict: 30 synthetic web calls on one dev stack.
+
 ### Team probes, the cancellation cascade and the ambiguity guard — 2026-09-16
 
 The live half of TE-52 ran on the dev stack after the dead-turn work: `check_team_collaboration.py:SCENARIOS`
@@ -196,9 +824,11 @@ The probe then showed the re-drive is mechanically right and still insufficient:
 within a second, each re-driven response was cancelled again about 0.5 s later, the ladder fell
 through to the reconnect, the fresh session still owed its answer, and the call ended on the apology —
 0/2 tool calls, 0/2 handoffs, the same result as 0/3 before the fix. `MAX_CANCELLED_REDRIVES` counts
-attempts; the cascade is a rate. The trigger is unknown — the provider's own detection running over
-the committed audio, or the caller audio we keep appending after our commit, are the candidates — and
-the answer belongs in the provider adapter with a matched A/B, not in another ladder branch. TE-52
+attempts; the cascade is a rate. The initial trace did not distinguish detection over committed audio
+from post-commit appends. The manual-cancellation timing checkpoint above subsequently excluded
+post-commit appends as necessary for the first cancellation on its frozen pricing case; the wider
+cascade remains open. The answer belongs in the provider adapter with matched measurements,
+not in another ladder branch. TE-52
 stays PARTIAL; vendor certification additionally needs a production connection (0 MCP and 0
 integration connections in prod).
 

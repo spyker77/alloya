@@ -44,7 +44,8 @@ async def hold_the_line(ws, seconds: float, until: asyncio.Event | None = None) 
             return
 
 
-async def test_a_wordless_commit_during_our_answer_earns_no_second_answer(web_call):
+async def test_a_wordless_commit_during_our_answer_earns_no_second_answer(web_call, provider_shape):
+    await provider_shape(script="wordless", audible=True)
     said: list[tuple[float, str, str]] = []
     answer_audio = asyncio.Event()
     async with web_call() as (_workspace_id, ws):

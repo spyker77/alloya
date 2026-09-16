@@ -39,7 +39,11 @@ async def test_escalated_call_survives_and_bills_the_whole_conversation(
     dial_and_await_room,
     loopback_trunk,
     finalized_call,
+    provider_shape,
+    classifier_shape,
 ):
+    await provider_shape(script="1")
+    await classifier_shape(action="escalate")
     caller_room = "e2e-escalate"
     call_room = await dial_and_await_room(room=caller_room)
     assert call_room

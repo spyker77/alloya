@@ -26,7 +26,10 @@
 	);
 </script>
 
-<div class={cn('bg-card shadow-soft-sm rounded-lg p-1', disabled && 'opacity-50', className)} role="radiogroup">
+<div
+	class={cn('bg-card border-surface-border shadow-soft-sm rounded-lg border p-1', disabled && 'opacity-50', className)}
+	role="radiogroup"
+>
 	<div class="relative grid" style:grid-template-columns="repeat({segments.length}, minmax(0, 1fr))">
 		<div
 			class="bg-primary duration-fast shadow-soft-sm pointer-events-none absolute inset-y-0 rounded-md transition-transform [transition-timing-function:var(--ease-spring)]"

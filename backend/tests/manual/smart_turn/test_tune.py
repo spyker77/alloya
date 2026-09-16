@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 from tests.manual.smart_turn import tune
 from tests.manual.smart_turn.tune import (
     POLICY_CAP_MS,
@@ -115,3 +116,11 @@ def test_policy_rates_discount_late_false_cutoffs_by_real_pause_survival():
     )
 
     assert false_cutoff == 0.125
+
+
+def test_candidate_schedules_parse_as_one_to_three_probabilities():
+    assert tune.parse_schedule("0.97,0.96,0.65") == (0.97, 0.96, 0.65)
+    assert tune.parse_schedule("0.94") == (0.94,)
+    for bad in ("", "0.5,1.5", "0.9,0.9,0.9,0.9", "abc"):
+        with pytest.raises(ValueError):
+            tune.parse_schedule(bad)

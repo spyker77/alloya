@@ -21,9 +21,10 @@ e2e_log      = $${TMPDIR:-/tmp}/alloya-e2e-$$$$.log
 # The one list of fake-stack e2e suites. E2E stays OUT of `make all` and CI by product decision
 # (developer velocity + credits). Run the affected target locally when a change touches its risk surface;
 # use `make e2e-matrix` for cross-cutting telephony/media changes or a release whose delta warrants it.
-E2E_MATRIX_SUITES = e2e-telephony e2e-medialoss e2e-handoff e2e-transfer e2e-escalate e2e-reroute \
-                    e2e-write e2e-stall e2e-barge e2e-webstall e2e-webbarge e2e-webturns e2e-kbrace e2e-acksilent e2e-playback \
-                    e2e-chain e2e-live e2e-recording e2e-manualturn e2e-manualhandoff e2e-echo e2e-echotalk e2e-monologue e2e-replyecho e2e-replyecho-noaec
+E2E_MATRIX_SUITES = e2e-telephony e2e-medialoss e2e-transfer e2e-write e2e-chain e2e-recording \
+                    e2e-faults e2e-journeys e2e-carrier e2e-replyecho-noaec
+# Single-suite targets (e2e-stall, e2e-handoff, e2e-echo, ...) stay for focused runs; the matrix walks the
+# per-call-configured stacks above, where each test shapes the fake provider, classifier and SpeechKit itself.
 # Suites held out of the matrix: they bill real vendor spend.
 E2E_SPEND_SUITES = e2e-kb-grounding e2e-concurrency
 
@@ -176,7 +177,7 @@ e2e-write:  ## Write-safety e2e: real writes hit a real (fake) vendor over TLS �
 	E2E_SELECT="e2e and write" $(e2e-run)
 
 e2e-stall:  ## Stalled-provider e2e: caller speaks, model answers nothing → watchdog re-drives, reconnects, then ends.
-	FAKE_YANDEX_SCRIPT=1 FAKE_YANDEX_FAULT=silent E2E_SELECT="e2e and stall" $(e2e-run)
+	E2E_SELECT="e2e and stall" $(e2e-run)
 
 e2e-barge:  ## Barge-in e2e: caller interrupts a streaming answer; the transcript must record it as CUT.
 	FAKE_YANDEX_SCRIPT=1 FAKE_YANDEX_BARGE=1 E2E_SELECT="e2e and barge" $(e2e-run)
@@ -185,7 +186,7 @@ e2e-live:  ## Live-event conformance: a REAL inbound call watched on the dashboa
 	FAKE_YANDEX_SCRIPT=1 E2E_SELECT="e2e and liveevents" $(e2e-run)
 
 e2e-webstall:  ## Web-leg stall e2e: drives the real /web-call socket against a provider that answers nothing.
-	FAKE_YANDEX_FAULT=silent E2E_SELECT="e2e and webstall" $(e2e-run)
+	E2E_SELECT="e2e and webstall" $(e2e-run)
 
 e2e-kbrace:  ## Knowledge race e2e: the provider narrates a search instead of answering; the caller must hear the KB answer within the dead-air budget.
 	FAKE_YANDEX_FAULT=narrated_search FAKE_YANDEX_SCRIPT="сколько стоит окрашивание в один тон" E2E_SELECT="e2e and kbrace" $(e2e-run)
@@ -197,10 +198,19 @@ e2e-webbarge:  ## Web-leg barge-in over an INJECTED clip on the shipped manual e
 	FAKE_SPEECHKIT_CHUNKS=300 E2E_SELECT="e2e and webbarge" $(e2e-run)
 
 e2e-acksilent:  ## Ack-then-silent e2e: provider acknowledges the turn then dies; the caller must still be carried.
-	FAKE_YANDEX_SCRIPT=1 FAKE_YANDEX_FAULT=ack_then_silent E2E_SELECT="e2e and acksilent" $(e2e-run)
+	E2E_SELECT="e2e and acksilent" $(e2e-run)
 
 e2e-playback:  ## Playback-clock e2e: a LONG answer must not trip the idle check-in while the carrier is still playing it.
 	FAKE_YANDEX_AUDIO_MS=30000 E2E_SELECT="e2e and playback" $(e2e-run)
+
+e2e-faults:  ## Provider-shape e2e on ONE stack: every test configures the fake provider per call (POST /shape) — stall, ack-then-silent, narrated search, barge, playback, cancellation on turn_detected and empty completion.
+	E2E_SELECT="e2e and (shapes or stall or webstall or acksilent or kbrace or barge or playback)" $(e2e-run)
+
+e2e-journeys:  ## Handoff, escalation, reroute, live events, manual-turn and web-leg journeys on ONE stack: each test shapes the fake provider, classifier and SpeechKit per call.
+	E2E_SELECT="e2e and (handoff or escalate or reroute or liveevents or manualturn or manualhandoff or webturns or webbarge)" $(e2e-run)
+
+e2e-carrier:  ## Carrier-leg audio journeys on ONE stack (echo, talk-over, monologue, reply echo); each test shapes the fakes per call. The no-AEC reply-echo variant keeps its own stack.
+	E2E_SELECT="e2e and (echo or echotalk or monologue or replyecho)" $(e2e-run)
 
 e2e-clean:  ## Remove any orphaned test/e2e stacks (a SIGKILL cannot run the teardown trap).
 	@for p in $$($(dc) ls -aq | grep -E '^alloya-(e2e|test)-' || true); do \

@@ -39,6 +39,31 @@ kubectl -n observability port-forward svc/openobserve 5080:5080
 
 Ingest stays internal (ClusterIP) — nothing is published to Traefik/the LB.
 
+## When the export target is unreachable
+
+What the app does: every OTLP batch times out, the exporter retries with backoff and logs one
+ERROR per failed batch; nothing is buffered beyond the batch processor's queue and no request is
+blocked. Two guards keep that failure from feeding on itself (`logging_config.py:ExcludeTelemetryPlumbingFilter`
+keeps the exporter's own records out of the OTLP handler, and `sentry.py:init_sentry` ignores the
+`opentelemetry.*` loggers so exporter failures never become Sentry events). The pod logs still carry
+the errors: that is the outage signal.
+
+What to check, in order:
+
+```bash
+kubectl -n observability get deploy,pods,endpoints
+kubectl -n observability describe pod -l app.kubernetes.io/name=openobserve | tail -20
+kubectl get nodes -L pool
+```
+
+`endpoints/openobserve <none>` means no pod is serving. A pod stuck in `Pending` with
+`didn't match Pod's node affinity/selector` means no node carries `pool=observability` any more:
+the dedicated node group was replaced (a provider upgrade or node rotation recreates nodes without
+the group's label and taint). Restore the label and taint on the replacement node in the Timeweb
+panel, or label a node by hand as a stop-gap; the pod schedules within a minute and the exporters
+recover on their next batch. The store is a `hostPath` under `/var/lib/openobserve` on that node,
+so a replaced node starts with an empty local metadata store while the data files stay in S3.
+
 ## Wire the app
 
 The app is auto-instrumented (`opentelemetry-instrument`) and exports **metrics + logs**
@@ -95,8 +120,8 @@ alerts need the `voice_turn_*` streams (after first calls). Queries/thresholds l
 
 ## Notes
 
-- WAL/cache lives on the node: the pod mounts `hostPath /var/lib/openobserve`, not a PVC
-  (`pvc.yaml` is not in `kustomization.yaml`'s `resources`). The data lives on S3.
+- WAL/cache lives on the node: the pod mounts `hostPath /var/lib/openobserve`, not a PVC (the cluster
+  has no StorageClass). The data lives on S3; a replaced node starts with an empty local metadata store.
 - Single-node (`ZO_LOCAL_MODE=true`) handles >2 TB/day per the docs — ample headroom.
 - To reach the dashboard without kubectl later, add a dedicated `observe.alloya.ru`
   Traefik route (TLS + IP allowlist); it serves its own UI/CSP, so it won't touch the

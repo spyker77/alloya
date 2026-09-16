@@ -5,9 +5,15 @@ import logging
 from pathlib import Path
 
 import pytest
+from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 
 from src import logging_config
-from src.logging_config import RedactSensitiveQueryParamsFilter, _redact_query
+from src.logging_config import (
+    ExcludeTelemetryPlumbingFilter,
+    RedactSensitiveQueryParamsFilter,
+    _redact_query,
+    build_otlp_log_handler,
+)
 
 
 def test_redact_query_strips_sensitive_values():
@@ -193,3 +199,43 @@ def test_no_module_rebinds_a_module_level_name_without_using_it():
 
     assert scanned > 100
     assert rebinds == []
+
+
+def test_the_otlp_handler_never_exports_the_exporters_own_failures():
+    exporter = InMemoryLogRecordExporter()
+    handler = build_otlp_log_handler(SimpleLogRecordProcessor(exporter))
+    app_record = logging.LogRecord("src.handlers.call", logging.INFO, __file__, 1, "call started", None, None)
+    plumbing = logging.LogRecord(
+        "opentelemetry.exporter.otlp.proto.http._log_exporter",
+        logging.ERROR,
+        __file__,
+        1,
+        "Failed to export logs batch due to timeout, max retries or shutdown.",
+        None,
+        None,
+    )
+    worker = logging.LogRecord(
+        "opentelemetry.sdk._shared_internal", logging.WARNING, __file__, 1, "retrying", None, None
+    )
+
+    handler.handle(app_record)
+    handler.handle(plumbing)
+    handler.handle(worker)
+
+    assert [log.log_record.body for log in exporter.get_finished_logs()] == ["call started"]
+
+
+@pytest.mark.parametrize(
+    ("name", "kept"),
+    [
+        ("src.handlers.call", True),
+        ("uvicorn.access", True),
+        ("opentelemetry", False),
+        ("opentelemetry.exporter.otlp.proto.http.metric_exporter", False),
+        ("opentelemetry_plugin", True),
+    ],
+)
+def test_the_plumbing_filter_matches_the_telemetry_namespace_only(name, kept):
+    record = logging.LogRecord(name, logging.ERROR, __file__, 1, "x", None, None)
+
+    assert ExcludeTelemetryPlumbingFilter().filter(record) is kept

@@ -6,6 +6,12 @@ from src.config import CONFIG
 from src.enums.assistant import OpenAIVoiceEnum, VadEngineEnum, YandexVoiceEnum
 from src.enums.telephony import TranscriptScopeEnum
 from src.handlers.call_helpers.constants import build_vad_config
+from src.handlers.call_helpers.response_lifecycle import (
+    ResponseCompletion,
+    ResponseStart,
+    parse_completion,
+    parse_start,
+)
 from src.handlers.call_helpers.session import build_openai_session_update, build_yandex_session_update
 
 logger = logging.getLogger(__name__)
@@ -40,6 +46,8 @@ class RealtimeProvider(Protocol):
 
     def connection_params(self, llm_model: str) -> tuple[str, dict]: ...
     def turn_detection(self, engine: VadEngineEnum) -> dict | None: ...
+    def start(self, event: dict) -> ResponseStart: ...
+    def completion(self, event: dict) -> ResponseCompletion: ...
     def voice(self, configured: str) -> str: ...
     def build_session_update(
         self,
@@ -63,6 +71,12 @@ class YandexRealtimeProvider:
         model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{llm_model}/latest"
         url = f"{CONFIG.YANDEX_REALTIME_BASE_URL.rstrip('/')}/v1/realtime?model={model_uri}"
         return url, {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
+
+    def start(self, event: dict) -> ResponseStart:
+        return parse_start(event)
+
+    def completion(self, event: dict) -> ResponseCompletion:
+        return parse_completion(event)
 
     def turn_detection(self, engine: VadEngineEnum) -> dict | None:
         return resolve_turn_detection(engine)
@@ -99,6 +113,12 @@ class OpenAIRealtimeProvider:
     def connection_params(self, llm_model: str) -> tuple[str, dict]:
         url = f"wss://api.openai.com/v1/realtime?model={llm_model}"
         return url, {"Authorization": f"Bearer {CONFIG.OPENAI_API_KEY}"}
+
+    def start(self, event: dict) -> ResponseStart:
+        return parse_start(event)
+
+    def completion(self, event: dict) -> ResponseCompletion:
+        return parse_completion(event)
 
     def turn_detection(self, engine: VadEngineEnum) -> dict | None:
         return resolve_turn_detection(engine)

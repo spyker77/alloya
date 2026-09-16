@@ -1,0 +1,148 @@
+import json
+from collections import Counter
+from datetime import UTC, datetime
+
+import pytest
+from tests.manual import check_core_bank as bank
+
+
+def test_arms_parse_names_and_overrides():
+    assert bank.parse_arm("baseline") == bank.Arm("baseline", {})
+    assert bank.parse_arm("spaced:MANUAL_REPLY_DELAY_MS=400,X=y") == bank.Arm(
+        "spaced",
+        {"MANUAL_REPLY_DELAY_MS": "400", "X": "y"},
+    )
+    assert bank.parse_arm("rung3:EOU_RUNG_THRESHOLDS=[0.99,0.96,0.90],MANUAL_REPLY_DELAY_MS=250") == bank.Arm(
+        "rung3",
+        {"EOU_RUNG_THRESHOLDS": "[0.99,0.96,0.90]", "MANUAL_REPLY_DELAY_MS": "250"},
+    )
+    with pytest.raises(ValueError):
+        bank.parse_arm(":A=1")
+    with pytest.raises(ValueError):
+        bank.parse_arm("arm:novalue")
+
+
+def test_blocks_alternate_the_arm_order():
+    arms = [bank.Arm("a", {}), bank.Arm("b", {})]
+
+    order = [(block, arm.name) for block, arm in bank.interleave(arms, 3)]
+
+    assert order == [(1, "a"), (1, "b"), (2, "b"), (2, "a"), (3, "a"), (3, "b")]
+
+
+def test_the_override_compose_passes_the_arm_environment():
+    assert bank.override_compose({"MANUAL_REPLY_DELAY_MS": "400"}) == (
+        'services:\n  backend:\n    environment:\n      MANUAL_REPLY_DELAY_MS: "400"\n'
+    )
+
+
+LOG = """
+backend-1  | 2026-09-16T10:00:01+0000 INFO Web call 11111111-1111-1111-1111-111111111111 - caller turn 1 committed: reason=model rescores=0
+backend-1  | 2026-09-16T10:00:02+0000 INFO Web call 11111111-1111-1111-1111-111111111111 - provider cancelled the response: reason=turn_detected
+backend-1  | 2026-09-16T10:00:03+0000 INFO Web call 11111111-1111-1111-1111-111111111111 - caller turn 2 provisionally committed: reason=cap rescores=0
+backend-1  | 2026-09-16T10:00:04+0000 WARNING Web call 11111111-1111-1111-1111-111111111111 - reconnecting realtime session (1/1)
+backend-1  | 2026-09-16T10:00:05+0000 INFO Web call 22222222-2222-2222-2222-222222222222 - caller turn 1 committed: reason=model rescores=1
+backend-1  | 2026-09-16T10:09:00+0000 INFO Web call 33333333-3333-3333-3333-333333333333 - caller turn 1 committed: reason=model rescores=0
+"""
+
+
+def test_log_counts_are_per_call_and_ignore_provisional_commits():
+    counts = bank.log_counts(LOG)
+
+    assert counts["11111111-1111-1111-1111-111111111111"] == Counter(committed=1, cancelled=1, reconnects=1)
+    assert counts["22222222-2222-2222-2222-222222222222"] == Counter(committed=1)
+
+
+def test_the_log_window_keeps_only_the_blocks_lines():
+    window = bank.log_window(
+        LOG,
+        datetime(2026, 9, 16, 10, 0, 0, tzinfo=UTC),
+        datetime(2026, 9, 16, 10, 0, 10, tzinfo=UTC),
+    )
+
+    assert "33333333" not in window
+    assert "22222222" in window
+
+
+def test_the_arm_report_joins_harness_scores_with_log_counts(tmp_path):
+    evidence = tmp_path / "baseline-1.json"
+    evidence.write_text(
+        json.dumps(
+            {
+                "runs": [
+                    {
+                        "key": "context_pickup",
+                        "passed": True,
+                        "result": {
+                            "events": [
+                                {
+                                    "type": "call_ended",
+                                    "compensations": {"provider_cancelled_response": 1},
+                                    "turn_latency": {
+                                        "turn_count": 2,
+                                        "unanswered": 0,
+                                        "inference": {"values_ms": [600.0, 900.0]},
+                                        "felt": {"values_ms": [700.0, 1000.0]},
+                                        "first_audio": {"values_ms": [700.0, 1000.0]},
+                                        "sources": {"first_audio": {"provider": 2}, "answer": {"provider": 2}},
+                                    },
+                                    "turn_tape": [],
+                                }
+                            ]
+                        },
+                    }
+                ]
+            }
+        )
+    )
+    calls = bank.kpis.load_harness_calls([evidence])
+
+    report = bank.arm_report(calls, bank.log_counts(LOG))
+
+    assert report["calls"] == 1
+    assert report["felt_ms"] == {"p50": 1000.0, "p90": 1000.0, "max": 1000.0}
+    assert report["log"]["calls"] == 3
+    assert report["log"]["committed_turns"] == 3
+    assert report["log"]["cancellations_per_committed_turn"] == pytest.approx(0.333, abs=0.001)
+    assert report["log"]["reconnects"] == 1
+    assert report["ambiguous_transcripts"] == 0
+
+
+def test_the_compose_command_uses_absolute_override_paths(tmp_path):
+    command = bank.compose_command(bank.Arm("spaced", {"MANUAL_REPLY_DELAY_MS": "150"}), tmp_path)
+
+    override = tmp_path / "compose.spaced.yml"
+    assert override.read_text() == bank.override_compose({"MANUAL_REPLY_DELAY_MS": "150"})
+    assert command == [
+        "docker",
+        "compose",
+        "-f",
+        str(bank.COMPOSE_FILE),
+        "-f",
+        str(override.resolve()),
+        "up",
+        "-d",
+        "--force-recreate",
+        "--no-deps",
+        "backend",
+    ]
+    assert bank.compose_command(bank.Arm("baseline", {}), tmp_path)[4:] == [
+        "up",
+        "-d",
+        "--force-recreate",
+        "--no-deps",
+        "backend",
+    ]
+
+
+def test_a_block_is_skipped_when_the_arm_did_not_reach_the_backend(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        bank.subprocess,
+        "run",
+        lambda *args, **kwargs: type("Done", (), {"returncode": 0, "stdout": "", "stderr": ""})(),
+    )
+    monkeypatch.setattr(bank, "wait_for_backend", lambda: True)
+    monkeypatch.setattr(bank, "backend_environment", lambda: {"MANUAL_REPLY_DELAY_MS": "250"})
+
+    assert bank.restart_backend(bank.Arm("spaced", {"MANUAL_REPLY_DELAY_MS": "150"}), tmp_path) is False
+    assert bank.restart_backend(bank.Arm("baseline", {}), tmp_path) is True

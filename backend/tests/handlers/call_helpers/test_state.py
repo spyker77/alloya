@@ -5,6 +5,7 @@ import pytest
 from src.ai.models import Unit, price_usage, serialize_units
 from src.handlers.call_helpers.state import (
     CallState,
+    HeardSourceEnum,
     TaskState,
     TokenUsage,
     TurnLatency,
@@ -296,7 +297,7 @@ def test_single_turn_measurement():
     tracker = TurnLatencyTracker()
 
     tracker.mark_speech_stopped(1.200)  # VAD endpoint detected
-    turn = tracker.mark_first_audio_delta(1.500)  # inference takes 300ms
+    turn = tracker.mark_first_audio(1.500, HeardSourceEnum.PROVIDER)  # inference takes 300ms
 
     assert turn is not None
     assert isinstance(turn, TurnLatency)
@@ -306,7 +307,7 @@ def test_single_turn_measurement():
 
 def test_audio_delta_without_speech_stop_is_skipped():
     tracker = TurnLatencyTracker()
-    result = tracker.mark_first_audio_delta(1.5)
+    result = tracker.mark_first_audio(1.5, HeardSourceEnum.PROVIDER)
 
     assert result is None
     assert tracker.turns == []
@@ -314,10 +315,10 @@ def test_audio_delta_without_speech_stop_is_skipped():
 
 def test_unpaired_turns_excluded_from_median():
     tracker = TurnLatencyTracker()
-    assert tracker.mark_first_audio_delta(0.02) is None  # greeting, no speech_stopped → skipped
+    assert tracker.mark_first_audio(0.02, HeardSourceEnum.PROVIDER) is None  # greeting, no speech_stopped → skipped
     for base in (1.0, 2.0):  # two real turns, ~320ms inference each
         tracker.mark_speech_stopped(base + 0.02)
-        assert tracker.mark_first_audio_delta(base + 0.34) is not None
+        assert tracker.mark_first_audio(base + 0.34, HeardSourceEnum.PROVIDER) is not None
 
     summary = tracker.to_summary()
     assert summary["turn_count"] == 2  # greeting excluded
@@ -327,7 +328,7 @@ def test_unpaired_turns_excluded_from_median():
 def test_pending_consumed_after_audio_delta():
     tracker = TurnLatencyTracker()
     tracker.mark_speech_stopped(1.1)
-    tracker.mark_first_audio_delta(1.4)
+    tracker.mark_first_audio(1.4, HeardSourceEnum.PROVIDER)
 
     assert tracker._pending_speech_stop is None
 
@@ -336,10 +337,10 @@ def test_multiple_turns_accumulate():
     tracker = TurnLatencyTracker()
 
     tracker.mark_speech_stopped(1.1)
-    tracker.mark_first_audio_delta(1.4)
+    tracker.mark_first_audio(1.4, HeardSourceEnum.PROVIDER)
 
     tracker.mark_speech_stopped(2.2)
-    tracker.mark_first_audio_delta(2.7)
+    tracker.mark_first_audio(2.7, HeardSourceEnum.PROVIDER)
 
     assert len(tracker.turns) == 2
     assert tracker.turns[0].turn_index == 0
@@ -352,7 +353,7 @@ def test_turn_indices_sequential():
     for i in range(5):
         base = float(i * 2)
         tracker.mark_speech_stopped(base + 0.1)
-        tracker.mark_first_audio_delta(base + 0.3)
+        tracker.mark_first_audio(base + 0.3, HeardSourceEnum.PROVIDER)
 
     indices = [t.turn_index for t in tracker.turns]
     assert indices == [0, 1, 2, 3, 4]
@@ -361,7 +362,7 @@ def test_turn_indices_sequential():
 def test_summary_single_turn():
     tracker = TurnLatencyTracker()
     tracker.mark_speech_stopped(1.1)
-    tracker.mark_first_audio_delta(1.4)
+    tracker.mark_first_audio(1.4, HeardSourceEnum.PROVIDER)
 
     summary = tracker.to_summary()
     assert summary["turn_count"] == 1
@@ -375,11 +376,11 @@ def test_summary_multiple_turns_statistics():
 
     # Turn 0: inference = 200ms.
     tracker.mark_speech_stopped(1.1)
-    tracker.mark_first_audio_delta(1.3)
+    tracker.mark_first_audio(1.3, HeardSourceEnum.PROVIDER)
 
     # Turn 1: inference = 400ms.
     tracker.mark_speech_stopped(2.1)
-    tracker.mark_first_audio_delta(2.5)
+    tracker.mark_first_audio(2.5, HeardSourceEnum.PROVIDER)
 
     summary = tracker.to_summary()
     assert summary["turn_count"] == 2
@@ -394,7 +395,7 @@ def test_summary_consistent_shape():
     empty_summary = TurnLatencyTracker().to_summary()
     tracker = TurnLatencyTracker()
     tracker.mark_speech_stopped(1.1)
-    tracker.mark_first_audio_delta(1.3)
+    tracker.mark_first_audio(1.3, HeardSourceEnum.PROVIDER)
     filled_summary = tracker.to_summary()
 
     # Both must have the core keys (tool_timings only present when non-empty).
@@ -432,7 +433,7 @@ def test_empty_stats_shape():
 def test_latency_values_rounded_to_one_decimal():
     tracker = TurnLatencyTracker()
     tracker.mark_speech_stopped(1.1234)
-    turn = tracker.mark_first_audio_delta(1.4567)
+    turn = tracker.mark_first_audio(1.4567, HeardSourceEnum.PROVIDER)
     assert turn.inference_ms == round(turn.inference_ms, 1)
 
 
@@ -453,7 +454,7 @@ def test_tool_timings_keyed_by_turn_index():
 
     # Complete turn 0 without tools.
     tracker.mark_speech_stopped(1.1)
-    tracker.mark_first_audio_delta(1.4)
+    tracker.mark_first_audio(1.4, HeardSourceEnum.PROVIDER)
 
     # Start turn 1, record tool timing before it completes.
     tracker.mark_speech_stopped(2.1)
@@ -469,7 +470,7 @@ def test_tool_timings_included_in_summary():
     tracker = TurnLatencyTracker()
     tracker.mark_speech_stopped(1.1)
     tracker.record_tool_timing({"tool": "search_knowledge", "total_ms": 100.0})
-    tracker.mark_first_audio_delta(1.5)
+    tracker.mark_first_audio(1.5, HeardSourceEnum.PROVIDER)
 
     summary = tracker.to_summary()
     assert "tool_timings" in summary
@@ -479,7 +480,7 @@ def test_tool_timings_included_in_summary():
 def test_tool_timings_omitted_from_summary_when_empty():
     tracker = TurnLatencyTracker()
     tracker.mark_speech_stopped(1.1)
-    tracker.mark_first_audio_delta(1.4)
+    tracker.mark_first_audio(1.4, HeardSourceEnum.PROVIDER)
 
     summary = tracker.to_summary()
     assert "tool_timings" not in summary

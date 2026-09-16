@@ -59,7 +59,7 @@
 
 <Section pad="bottom">
 	<div class="website-container">
-		<div class="glass shadow-soft-lg mx-auto max-w-3xl rounded-3xl p-8 sm:p-12">
+		<div class="glass border-surface-border shadow-soft-lg mx-auto max-w-3xl rounded-3xl border p-8 sm:p-12">
 			<p class="text-muted-foreground text-base leading-relaxed sm:text-lg">{intro}</p>
 		</div>
 	</div>
@@ -83,7 +83,7 @@
 				{/each}
 			</ol>
 
-			<div class="glass shadow-soft-lg rounded-3xl p-6 sm:p-8">
+			<div class="glass border-surface-border shadow-soft-lg rounded-3xl border p-6 sm:p-8">
 				<div class="mb-3 flex items-center justify-between gap-3">
 					<span class="text-muted-foreground min-w-0 truncate font-mono text-xs">{configHint}</span>
 					<CopyButton text={configCode} showLabel class="shrink-0" />

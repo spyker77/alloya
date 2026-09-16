@@ -127,7 +127,9 @@ async def test_a_real_call_emits_the_live_frames_the_dashboard_store_consumes(
     seeded_workspace,
     dashboard_live_ws,
     dial_and_await_room,
+    provider_shape,
 ):
+    await provider_shape(script="1")
     source_hashes = capture_source_hashes()
     token = await login(await seed_dashboard_user(seeded_workspace), WEB_CALLER_PASSWORD)
     request_id = str(uuid4())

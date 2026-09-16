@@ -108,6 +108,8 @@ async def test_monologue_scenarios_require_delivered_answer_audio(monkeypatch, f
         AsyncMock(return_value="room"),
         AsyncMock(side_effect=[["greeting"], ["greeting", "answer"]]),
         AsyncMock(return_value=call),
+        AsyncMock(),
+        AsyncMock(),
     )
     with nullcontext() if audible else pytest.raises(AssertionError, match="without answer audio"):
         if fixture_id == "monologue":

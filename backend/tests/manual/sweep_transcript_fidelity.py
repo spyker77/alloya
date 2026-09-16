@@ -9,6 +9,7 @@ import websockets
 from src.config import CONFIG
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
+from src.handlers.call_helpers.response_lifecycle import parse_completion
 from src.handlers.call_helpers.response_output import process_response_output
 from src.handlers.call_helpers.session import build_yandex_session_update
 from src.handlers.call_helpers.tool_classification import ToolClassification, classify_tools
@@ -65,7 +66,11 @@ async def _check_turn(turn_out: dict, tools: ToolClassification) -> tuple[str, l
         else:
             audio_total += 1
             turn.on_audio_delta("resp", delta)  # one response → one item id; forwarding gated only by suppress_audio
-    out = await process_response_output(turn_out["output"], tools, _noop, "completed")
+    out = await process_response_output(
+        parse_completion({"response": {"status": "completed", "output": turn_out["output"]}}),
+        tools,
+        _noop,
+    )
     heard = turn.audio_reaches_caller()
     committed = out.text if heard and not turn.was_interrupted() else ""
     why = "no-audio-produced" if audio_total == 0 else "leak-guard-suppressed"

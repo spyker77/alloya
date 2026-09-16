@@ -27,7 +27,7 @@
 	const fmtRub = $derived((v: number) => formatCostMajor(v, 'RUB', 0));
 </script>
 
-<div class="glass shadow-soft-lg mx-auto max-w-3xl rounded-3xl p-8 sm:p-12">
+<div class="glass border-surface-border shadow-soft-lg mx-auto max-w-3xl rounded-3xl border p-8 sm:p-12">
 	<div class="grid grid-cols-1 gap-8 sm:grid-cols-2">
 		<div>
 			<div class="mb-4 text-center">

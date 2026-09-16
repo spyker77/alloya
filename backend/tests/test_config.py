@@ -52,7 +52,7 @@ def test_eou_rung_thresholds_must_be_probabilities():
     with pytest.raises(ValidationError):
         _config(EOU_RUNG_THRESHOLDS=(0.995, 0.96))
 
-    assert _config().EOU_RUNG_THRESHOLDS == (0.99, 0.96)
+    assert _config().EOU_RUNG_THRESHOLDS == (0.97, 0.96, 0.77)
     assert _config(EOU_RUNG_THRESHOLDS=(0.81,)).EOU_RUNG_THRESHOLDS == (0.81,)
     assert _config(EOU_RUNG_THRESHOLDS=(0.81, 0.9)).EOU_RUNG_THRESHOLDS == (0.81, 0.9)
     assert _config(EOU_RUNG_THRESHOLDS=(0.81, 0.81, 0.81)).EOU_RUNG_THRESHOLDS == (0.81, 0.81, 0.81)

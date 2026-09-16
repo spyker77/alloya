@@ -208,7 +208,10 @@
 	{/if}
 
 	<nav
-		class={cn('glass shadow-soft-lg duration-fast relative overflow-hidden rounded-xl transition-opacity', className)}
+		class={cn(
+			'glass border-surface-border shadow-soft-lg duration-fast relative overflow-hidden rounded-xl border transition-opacity',
+			className
+		)}
 		aria-label={m.aria_navigation()}
 	>
 		{#if canScrollLeft}

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from src.config import CONFIG
 
-MODEL = "gemini-2.5-flash-preview-tts"
+MODEL = "gemini-3.1-flash-tts-preview"
 OUTPUT_DIR = Path(__file__).parents[1] / "e2e" / "actors"
 TARGET_RATE = 8000
 PREAMBLE = (
@@ -124,10 +124,10 @@ CORPUS = (
 )
 
 
-def synthesize(client, actor: Actor) -> tuple[bytes, str]:
+def synthesize(client, actor: Actor, model: str) -> tuple[bytes, str]:
     types = importlib.import_module("google.genai.types")
     response = client.models.generate_content(
-        model=MODEL,
+        model=model,
         contents=f"{PREAMBLE}Director's notes: {actor.note}\n\nTranscript: {actor.script}",
         config=types.GenerateContentConfig(
             response_modalities=["AUDIO"],
@@ -196,7 +196,7 @@ def main() -> int:
     chosen = [a for a in CORPUS if not args.only or a.id in args.only]
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     for actor in chosen:
-        pcm, mime = synthesize(client, actor)
+        pcm, mime = synthesize(client, actor, MODEL)
         rate = source_rate(mime)
         target = OUTPUT_DIR / f"{actor.id}.mp3"
         save_mp3(pcm, rate, target)

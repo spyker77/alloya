@@ -1,7 +1,7 @@
 import logging
 
 from src.handlers.call_helpers.metrics import record_turn
-from src.handlers.call_helpers.state import TurnLatencyTracker
+from src.handlers.call_helpers.state import HeardSourceEnum, TurnLatencyTracker
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +20,7 @@ class CallLatencyObserver:
             item_id = data.get("item_id")
             if item_id and item_id != self._last_seen_item_id:
                 self._last_seen_item_id = item_id
-                turn = self._tracker.mark_first_audio_delta(mono_now)
+                turn = self._tracker.mark_first_audio(mono_now, HeardSourceEnum.PROVIDER)
                 if turn:
                     record_turn(turn)
                     logger.info(

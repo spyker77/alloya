@@ -115,8 +115,13 @@ describe('website page composition', () => {
 		);
 		expect(files.length).toBeGreaterThan(20);
 
-		const shell = /flex flex-col items-center gap-3 rounded-xl p-5 text-center/;
-		const owners = files.filter((path) => shell.test(readFileSync(path, 'utf8'))).map((path) => basename(path));
+		const shell = ['flex', 'flex-col', 'items-center', 'gap-3', 'rounded-xl', 'p-5', 'text-center'];
+		const wearsShell = (source: string) =>
+			[...source.matchAll(/class="([^"]*)"/g)].some((mo) => {
+				const tokens = new Set(mo[1].split(/\s+/));
+				return shell.every((token) => tokens.has(token));
+			});
+		const owners = files.filter((path) => wearsShell(readFileSync(path, 'utf8'))).map((path) => basename(path));
 
 		expect(owners).toEqual(['TileCard.svelte']);
 	});

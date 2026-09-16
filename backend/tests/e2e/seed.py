@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from uuid import UUID, uuid4
 
 from pydantic_ai.models.test import TestModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tests._kb import require_attached_kb
 from tests.e2e.fake_vendor import VENDOR_HOST
@@ -100,6 +101,16 @@ def _active_phone(workspace_id: UUID, assistant_id: UUID, number: str) -> PhoneN
     )
 
 
+async def _claim_number(db: AsyncSession, workspace_id: UUID, assistant_id: UUID, number: str) -> None:
+    existing = await db.scalar(select(PhoneNumber).where(PhoneNumber.phone_number == number))
+    if existing is None:
+        db.add(_active_phone(workspace_id, assistant_id, number))
+        return
+    existing.workspace_id = workspace_id
+    existing.assistant_id = assistant_id
+    existing.status = PhoneNumberStatusEnum.ACTIVE
+
+
 async def seed_dashboard_user(workspace_id: UUID) -> str:
     async with AsyncSession(engine, expire_on_commit=False) as db:
         email = f"e2e-dash-{uuid4().hex[:8]}@alloya.ru"
@@ -124,7 +135,7 @@ async def seed_inbound_assistant(number: str) -> UUID:
         assistant = _assistant(workspace.id, "e2e assistant")
         db.add(assistant)
         await db.flush()
-        db.add(_active_phone(workspace.id, assistant.id, number))
+        await _claim_number(db, workspace.id, assistant.id, number)
         await db.commit()
         return workspace.id
 
@@ -152,7 +163,7 @@ async def seed_kb_assistant(number: str) -> tuple[UUID, UUID]:
         assistant = _assistant(workspace.id, "e2e kb assistant", system_prompt=KB_ASSISTANT_PROMPT)
         db.add(assistant)
         await db.flush()
-        db.add(_active_phone(workspace.id, assistant.id, number))
+        await _claim_number(db, workspace.id, assistant.id, number)
         await db.commit()
 
         await _attach_price_list(db, workspace.id, assistant)
@@ -165,7 +176,7 @@ async def seed_recording_assistant(number: str) -> UUID:
         assistant = _assistant(workspace.id, "e2e recording assistant", recording_enabled=True)
         db.add(assistant)
         await db.flush()
-        db.add(_active_phone(workspace.id, assistant.id, number))
+        await _claim_number(db, workspace.id, assistant.id, number)
         await db.commit()
         return workspace.id
 
@@ -181,7 +192,7 @@ async def seed_escalating_assistant(number: str, forward_to: str) -> UUID:
         )
         db.add(assistant)
         await db.flush()
-        db.add(_active_phone(workspace.id, assistant.id, number))
+        await _claim_number(db, workspace.id, assistant.id, number)
         await db.commit()
         return workspace.id
 
@@ -192,7 +203,7 @@ async def seed_writing_assistant(number: str) -> UUID:
         assistant = _assistant(workspace.id, "e2e writing assistant")
         db.add(assistant)
         await db.flush()
-        db.add(_active_phone(workspace.id, assistant.id, number))
+        await _claim_number(db, workspace.id, assistant.id, number)
 
         encrypted, key_version = get_default_crypto().encrypt({"subdomain": VENDOR_HOST, "api_key": "e2e-api-key"})
         db.add(
@@ -246,7 +257,7 @@ async def seed_inbound_team(number: str) -> SeededTeam:
         db.add_all([coordinator, specialist])
         await db.flush()
 
-        db.add(_active_phone(workspace.id, coordinator.id, number))
+        await _claim_number(db, workspace.id, coordinator.id, number)
         await db.commit()
         return SeededTeam(workspace.id, coordinator.id, specialist.id)
 

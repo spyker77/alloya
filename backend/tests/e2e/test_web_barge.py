@@ -23,7 +23,8 @@ async def _send(ws, audio: str) -> None:
     await ws.send(orjson.dumps({"type": "audio", "audio": audio}).decode())
 
 
-async def test_a_caller_talking_over_our_injected_check_in_stops_it_on_the_web_leg(web_call):
+async def test_a_caller_talking_over_our_injected_check_in_stops_it_on_the_web_leg(web_call, speechkit_shape):
+    await speechkit_shape(chunks=300)
     voice = caller_speech_pcm(int(BARGE_SECONDS * 1000), RATE)
     events: list[tuple[float, str]] = []
     injected_started = asyncio.Event()

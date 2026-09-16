@@ -41,7 +41,7 @@
 		<div
 			class={cn(
 				'glass shadow-soft-lg duration-slow relative flex flex-col rounded-2xl p-6 text-left transition-[box-shadow,border-color,opacity] sm:p-8',
-				tier.featured && 'glow-border'
+				tier.featured ? 'glow-border' : 'border-surface-border border'
 			)}
 		>
 			<h3 class="text-foreground text-lg font-bold">{copy.name()}</h3>

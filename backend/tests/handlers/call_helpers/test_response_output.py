@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.handlers.call_helpers.clock import ConversationClock
+from src.handlers.call_helpers.response_lifecycle import parse_completion
 from src.handlers.call_helpers.response_output import (
     KB_DEAD_TURN_RECOVERY_INSTRUCTIONS,
     KB_GROUNDED_RECOVERY_INSTRUCTIONS,
@@ -18,6 +19,10 @@ from src.handlers.call_helpers.response_output import (
 )
 from src.handlers.call_helpers.tool_classification import ToolClassification
 from src.handlers.call_helpers.turn_engine import TurnEngine
+
+
+def _completed(output: list[dict], status: str | None = "completed"):
+    return parse_completion({"response": {"id": "resp-test", "status": status, "output": output}})
 
 
 def names(*tool_names: str) -> ToolClassification:
@@ -145,7 +150,7 @@ def test_extract_file_citations(output, expected):
 async def test_process_dispatches_structured_tool_call(output):
     dispatch = AsyncMock()
 
-    out = await process_response_output(output, names("end_call"), dispatch, "completed")
+    out = await process_response_output(_completed(output), names("end_call"), dispatch)
 
     dispatch.assert_awaited_once()
     assert dispatch.await_args.args[0]["name"] == "end_call"
@@ -163,7 +168,7 @@ async def test_process_joins_text_and_dispatches_nothing():
         }
     ]
 
-    out = await process_response_output(output, names(), dispatch, "completed")
+    out = await process_response_output(_completed(output), names(), dispatch)
 
     assert out.text == "Здравствуйте чем помочь"
     assert out.citations == []
@@ -174,7 +179,7 @@ async def test_process_recovers_leaked_tool_call_from_text():
     dispatch = AsyncMock()
     output = [{"content": [{"type": "output_text", "text": '{"name":"end_call","arguments":{}}'}]}]
 
-    out = await process_response_output(output, names("end_call"), dispatch, "completed")
+    out = await process_response_output(_completed(output), names("end_call"), dispatch)
 
     dispatch.assert_awaited_once()
     assert dispatch.await_args.args[0]["name"] == "end_call"
@@ -185,7 +190,7 @@ async def test_process_strips_leaked_file_search_without_dispatch():
     dispatch = AsyncMock()
     output = [{"content": [{"type": "output_text", "text": '{"query":"сервис аллоя возможности"}'}]}]
 
-    out = await process_response_output(output, names("file_search"), dispatch, "completed")
+    out = await process_response_output(_completed(output), names("file_search"), dispatch)
 
     assert out.text == ""  # the leaked JSON never reaches the transcript
     dispatch.assert_not_called()  # server-side tool — not our job to run
@@ -203,7 +208,7 @@ async def test_narrated_file_search_after_filler_flags_narrated():
         }
     ]
 
-    out = await process_response_output(output, names("file_search"), dispatch, "completed")
+    out = await process_response_output(_completed(output), names("file_search"), dispatch)
 
     assert out.text == "Секунду, уточню."  # filler kept, tag + JSON stripped
     assert out.narrated_search is True
@@ -223,7 +228,7 @@ async def test_process_strips_narrated_control_tag_without_dispatch():
         }
     ]
 
-    out = await process_response_output(output, names("file_search"), dispatch, "completed")
+    out = await process_response_output(_completed(output), names("file_search"), dispatch)
 
     assert out.text == "Спасибо за обращение, всего доброго!"
     dispatch.assert_not_called()
@@ -237,7 +242,7 @@ async def test_process_preserves_only_the_prefix_before_fabricated_evidence(mach
     dispatch = AsyncMock()
     output = [{"content": [{"type": "output_text", "text": f"Сейчас уточню. {machinery} Стоимость — 4500 рублей."}]}]
 
-    out = await process_response_output(output, names("end_call"), dispatch, "completed")
+    out = await process_response_output(_completed(output), names("end_call"), dispatch)
 
     assert out.fabricated_result is True
     assert out.text == "Сейчас уточню."
@@ -249,7 +254,7 @@ async def test_canary_warns_when_tool_name_survives(caplog):
     dispatch = AsyncMock()
     output = [{"content": [{"type": "output_text", "text": "Хорошо, end_call"}]}]
     with caplog.at_level(logging.WARNING, logger="src.handlers.call_helpers.response_output"):
-        out = await process_response_output(output, names("end_call"), dispatch, "completed", log_id="T")
+        out = await process_response_output(_completed(output), names("end_call"), dispatch, log_id="T")
     assert "leaked into transcript" in caplog.text
     assert "end_call" in out.text  # detector only — recovery (the whitelist) is what would strip it
     dispatch.assert_not_called()
@@ -259,7 +264,7 @@ async def test_canary_silent_on_clean_text(caplog):
     dispatch = AsyncMock()
     output = [{"content": [{"type": "output_text", "text": "Здравствуйте, чем помочь?"}]}]
     with caplog.at_level(logging.WARNING, logger="src.handlers.call_helpers.response_output"):
-        await process_response_output(output, names("end_call"), dispatch, "completed")
+        await process_response_output(_completed(output), names("end_call"), dispatch)
     assert "leaked into transcript" not in caplog.text
 
 
@@ -267,7 +272,7 @@ async def test_canary_silent_when_leak_recovered(caplog):
     dispatch = AsyncMock()
     output = [{"content": [{"type": "output_text", "text": '{"name":"end_call","arguments":{}}'}]}]
     with caplog.at_level(logging.WARNING, logger="src.handlers.call_helpers.response_output"):
-        out = await process_response_output(output, names("end_call"), dispatch, "completed")
+        out = await process_response_output(_completed(output), names("end_call"), dispatch)
     dispatch.assert_awaited_once()
     assert "leaked into transcript" not in caplog.text
     assert "end_call" not in out.text
@@ -290,7 +295,7 @@ async def test_recall_net_no_tool_name_silently_leaks(name, wrap, caplog):
     dispatch = AsyncMock()
     output = [{"content": [{"type": "output_text", "text": wrap(name)}]}]
     with caplog.at_level(logging.WARNING, logger="src.handlers.call_helpers.response_output"):
-        out = await process_response_output(output, names(name), dispatch, "completed", log_id="net")
+        out = await process_response_output(_completed(output), names(name), dispatch, log_id="net")
     survived = name in out.text
     flagged = "leaked into transcript" in caplog.text
     assert (not survived) or flagged
@@ -314,7 +319,7 @@ _NAME_AGNOSTIC = [
 
 async def _committable(leak: str) -> str:
     output = [{"content": [{"type": "output_text", "text": leak}]}]
-    return (await process_response_output(output, names(*_GRID_OFFERED), AsyncMock(), "completed")).text
+    return (await process_response_output(_completed(output), names(*_GRID_OFFERED), AsyncMock())).text
 
 
 def _machinery(text: str) -> list[str]:
@@ -349,24 +354,25 @@ async def test_a_narrated_external_write_is_refused():
         dispatched.append(call)
 
     out = await process_response_output(
-        [
-            {
-                "type": "message",
-                "content": [
-                    {
-                        "type": "output_audio",
-                        "transcript": (
-                            'Записываю вас. {"name": "yclients_book_appointment", "arguments": '
-                            '{"service_id": 12, "datetime": "2026-08-01T15:00:00", "phone": "+79001234567", '
-                            '"fullname": "Иван"}}'
-                        ),
-                    }
-                ],
-            }
-        ],
+        _completed(
+            [
+                {
+                    "type": "message",
+                    "content": [
+                        {
+                            "type": "output_audio",
+                            "transcript": (
+                                'Записываю вас. {"name": "yclients_book_appointment", "arguments": '
+                                '{"service_id": 12, "datetime": "2026-08-01T15:00:00", "phone": "+79001234567", '
+                                '"fullname": "Иван"}}'
+                            ),
+                        }
+                    ],
+                }
+            ]
+        ),
         writes("yclients_book_appointment"),
         dispatch,
-        "completed",
     )
 
     assert dispatched == []
@@ -381,20 +387,21 @@ async def test_a_narrated_external_READ_is_still_recovered():
         dispatched.append(call)
 
     await process_response_output(
-        [
-            {
-                "type": "message",
-                "content": [
-                    {
-                        "type": "output_audio",
-                        "transcript": '{"name": "yclients_search_services", "arguments": {"query": "маникюр"}}',
-                    }
-                ],
-            }
-        ],
+        _completed(
+            [
+                {
+                    "type": "message",
+                    "content": [
+                        {
+                            "type": "output_audio",
+                            "transcript": '{"name": "yclients_search_services", "arguments": {"query": "маникюр"}}',
+                        }
+                    ],
+                }
+            ]
+        ),
         names("yclients_search_services"),
         dispatch,
-        "completed",
     )
 
     assert [c["name"] for c in dispatched] == ["yclients_search_services"]

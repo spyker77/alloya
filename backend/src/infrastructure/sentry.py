@@ -1,10 +1,13 @@
 import sentry_sdk
+from sentry_sdk.integrations.logging import ignore_logger
 
 from src.config import CONFIG
 from src.enums.common import EnvironmentEnum
+from src.logging_config import TELEMETRY_LOGGER
 
 
 def init_sentry() -> None:
+    ignore_logger(f"{TELEMETRY_LOGGER}.*")
     if CONFIG.ENVIRONMENT == EnvironmentEnum.TEST:
         return
 

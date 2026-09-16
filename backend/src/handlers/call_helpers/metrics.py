@@ -5,29 +5,51 @@ from src.handlers.call_helpers.caller_turn_engine import CallerResumedAfterCommi
 from src.handlers.call_helpers.state import TurnLatency
 
 _meter = metrics.get_meter("alloya.voice")
-_turn_inference = _meter.create_histogram("voice.turn.inference", unit="ms", description="speech stopped → first audio")
-_turn_felt = _meter.create_histogram(
-    "voice.turn.felt", unit="ms", description="what the caller waits: VAD silence window + inference"
+_turn_inference = _meter.create_histogram(
+    "voice.turn.inference",
+    unit="ms",
+    description="speech stopped → first audio",
 )
-_caller_turn = _meter.create_counter("voice.caller.turn", description="caller turns we closed, by what closed them")
+_turn_felt = _meter.create_histogram(
+    "voice.turn.felt",
+    unit="ms",
+    description="what the caller waits: VAD silence window + inference",
+)
+_turn_first_audio = _meter.create_histogram(
+    "voice.turn.first_audio",
+    unit="ms",
+    description="speech stopped → the first audio the caller heard, by source",
+)
+_caller_turn = _meter.create_counter(
+    "voice.caller.turn",
+    description="caller turns we closed, by what closed them",
+)
 _caller_rescores = _meter.create_histogram(
-    "voice.caller.rescores", description="how many times a turn was re-scored before it closed"
+    "voice.caller.rescores",
+    description="how many times a turn was re-scored before it closed",
 )
 _caller_resumed = _meter.create_counter(
     "voice.caller.resumed_after_commit",
     description="caller was still talking after we closed their turn, by what closed it",
 )
 _caller_resumed_after = _meter.create_histogram(
-    "voice.caller.resumed_after", unit="ms", description="how soon the caller resumed after we closed their turn"
+    "voice.caller.resumed_after",
+    unit="ms",
+    description="how soon the caller resumed after we closed their turn",
 )
 _eou_probability = _meter.create_histogram(
-    "voice.eou.probability", description="end-of-utterance model score at every endpoint decision"
+    "voice.eou.probability",
+    description="end-of-utterance model score at every endpoint decision",
 )
 
 
 def record_turn(turn: TurnLatency) -> None:
-    _turn_inference.record(turn.inference_ms)
-    _turn_felt.record(turn.felt_ms)
+    if turn.inference_ms is None or turn.felt_ms is None:
+        return
+    answer = {"source": str(turn.answer_source)}
+    _turn_inference.record(turn.inference_ms, answer)
+    _turn_felt.record(turn.felt_ms, answer)
+    _turn_first_audio.record(turn.first_audio_ms, {"source": str(turn.first_audio_source)})
 
 
 def record_caller_turn(commit: CommitCallerTurn) -> None:

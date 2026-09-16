@@ -35,6 +35,7 @@ from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.provider import is_recoverable_provider_error
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
+from src.handlers.call_helpers.state import HeardSourceEnum
 from src.infrastructure.speechkit import SynthesizedSpeech
 from src.integrations.base import IntegrationOutcome
 from src.integrations.yclients.tools import FIND_AVAILABLE_SLOTS
@@ -277,7 +278,7 @@ async def test_telephony_empty_text_loop_reconnects_and_resumes(monkeypatch):
     await h.receive_from_provider()
 
     assert h.provider_ws is fresh  # the loop rebound to the reconnected socket and resumed on it
-    assert h._reconnect_count == 1
+    assert h.debt.reconnects == 1
     assert h.telephony.send_audio.await_count == 1  # audio from the FRESH session was forwarded
     h.finalize_call_once.assert_not_called()  # clean resume, no error finalize
 
@@ -298,7 +299,7 @@ async def test_web_empty_text_loop_reconnects_and_resumes(monkeypatch):
 
     await h.send_to_browser_from_openai()
 
-    assert h.provider_ws is fresh and h._reconnect_count == 1
+    assert h.provider_ws is fresh and h.debt.reconnects == 1
     audio = [c.args[0] for c in h.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
     assert len(audio) == 1  # audio from the reconnected session forwarded (resumed)
     assert h.state.finalized is False  # clean resume, not ended
@@ -454,7 +455,7 @@ async def test_a_tool_only_response_does_not_count_as_answering_the_caller():
     await h.send_to_browser_from_openai()
     await h._cp_await_tail()
 
-    assert h._cp_answered_turn != h._cp_caller_turns
+    assert h.debt.answered_turn != h._cp_caller_turns
 
 
 async def test_a_barged_in_answer_does_not_settle_the_turn_the_caller_moved_to():
@@ -480,8 +481,8 @@ async def test_a_barged_in_answer_does_not_settle_the_turn_the_caller_moved_to()
         await h._cp_dispatch_provider_event(raw)
         h.clock.advance(0.05)
     await h._cp_await_tail()
-    assert h._cp_answered_turn != h._cp_caller_turns
-    assert h._cp_owed_since > h.turn.last_audio_out_monotonic
+    assert h.debt.answered_turn != h._cp_caller_turns
+    assert h.debt.owed_since > h.turn.last_audio_out_monotonic
     h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE + 1)
     await h._cp_tick_response_debt()
 
@@ -585,7 +586,7 @@ async def test_a_reprompt_is_owed_exactly_when_the_last_real_caller_turn_went_un
     await h._cp_tick_response_debt()
 
     assert response_turn is not None
-    assert h._cp_answered_turn <= response_turn
+    assert h.debt.answered_turn <= response_turn
     reprompts = [m for m in tape.sent if m.get("type") == "response.create"]
     assert bool(reprompts) is owed
     assert len(reprompts) <= 1
@@ -805,7 +806,7 @@ async def test_a_stream_that_dies_mid_answer_is_rescued_with_a_continue_re_drive
     assert len(redrives) == 1
     assert "оборвался" in redrives[0]["response"]["instructions"]
     assert h.turn.response_in_flight is False
-    assert h._cp_owed_since > 0
+    assert h.debt.owed_since > 0
 
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])
@@ -901,7 +902,7 @@ async def test_a_reconnected_failed_route_preserves_the_terminal_reply_contract(
 
     assert texts(h) == ([failure] if delivered or compliant else [])
     assert _delivered_audio_count(leg, h) == int(not delivered and compliant)
-    assert (h._cp_answered_turn == h._cp_caller_turns) is (delivered or compliant)
+    assert (h.debt.answered_turn == h._cp_caller_turns) is (delivered or compliant)
     assert "4500" not in h._build_reconnect_summary()
     assert not h._reconnect_requested
 
@@ -947,7 +948,7 @@ async def test_a_fabricated_tool_result_without_evidence_answers_only_from_fresh
 
     assert not any(event["type"] == "response.create" for event in tape.sent)
     assert h._reconnect_requested and tape.state.name == "CLOSED"
-    assert h._cp_answered_turn != h._cp_caller_turns
+    assert h.debt.answered_turn != h._cp_caller_turns
     assert texts(h) == [prefix]
     assert _delivered_audio_count(leg, h) == 1
     answer = "Расписание сейчас недоступно. Подтвердить свободное время не могу."
@@ -972,7 +973,7 @@ async def test_a_fabricated_tool_result_without_evidence_answers_only_from_fresh
 
     assert texts(h) == [prefix, answer]
     assert _delivered_audio_count(leg, h) == 2
-    assert h._cp_answered_turn == h._cp_caller_turns
+    assert h.debt.answered_turn == h._cp_caller_turns
     assert not h._reconnect_requested
 
 
@@ -1051,7 +1052,7 @@ async def test_a_real_prefetched_read_survives_taint_and_reconnect_exactly_once(
             await h._cp_tick_response_debt()
             assert h._reconnect_requested and tape.state.name == "CLOSED"
             assert not any(event["type"] == "response.create" for event in tape.sent)
-            assert h._cp_answered_turn != h._cp_caller_turns
+            assert h.debt.answered_turn != h._cp_caller_turns
             assert texts(h) == [prefix]
             assert _delivered_audio_count(leg, h) == 1
             answer = "Свободное время — 14:00 и 16:30. Какое вам подходит?"
@@ -1103,7 +1104,7 @@ async def test_a_real_prefetched_read_survives_taint_and_reconnect_exactly_once(
     assert ActionOutcome.model_validate(actions[0].action_outcome).tool_name == FIND_AVAILABLE_SLOTS.name
     assert texts(h) == [prefix, answer]
     assert _delivered_audio_count(leg, h) == 2
-    assert h._cp_answered_turn == h._cp_caller_turns
+    assert h.debt.answered_turn == h._cp_caller_turns
     assert not h._reconnect_requested
 
 
@@ -1359,8 +1360,8 @@ async def test_a_manual_reply_survives_its_own_late_transcript(leg, transcript_f
             assert len([c for c in h.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]) == 1
         else:
             h.telephony.send_audio.assert_awaited_once()
-        assert h._cp_answered_turn == h._cp_caller_turns
-        assert h._cp_owed_since == 0
+        assert h.debt.answered_turn == h._cp_caller_turns
+        assert h.debt.owed_since == 0
         assert not h.turn.response_in_flight
         assert h.caller_turn.state is CallerTurnState.LISTENING
         assert len([event for event in tape.sent if event["type"] == "response.create"]) == 1
@@ -1423,7 +1424,7 @@ async def test_new_speech_cannot_rebind_the_previous_reply_to_its_transcript(leg
 
     assert spoken_texts(h) == []
     h._cp_spawn_control_tail.assert_not_called()
-    assert h._cp_answered_turn != h._cp_caller_turns
+    assert h.debt.answered_turn != h._cp_caller_turns
     await emit({"type": "response.created", "response": {"id": "new"}})
     await emit({"type": "response.output_text.delta", "response_id": "new", "delta": "Новый ответ"})
     await emit({"type": "response.output_audio.delta", "response_id": "new", "item_id": "new-item", "delta": chunk})
@@ -1735,11 +1736,11 @@ async def test_a_redrive_on_an_answered_turn_trips_the_invariant_counter():
     tape = _Tape([])
     h.provider_ws = tape
     h._cp_caller_turns = 1
-    h._cp_answered_turn = 1
+    h.debt.answered_turn = 1
     await h._cp_redrive_answer(tape, {"type": "response.create"}, None)
     assert dict(h._cp_compensations) == {"invariant_remedy_on_answered": 1}
 
-    h._cp_continuation_expected = True
+    h.debt.continuation_expected = True
     await h._cp_redrive_answer(tape, {"type": "response.create"}, None)
     assert dict(h._cp_compensations) == {"invariant_remedy_on_answered": 1}
 
@@ -1751,7 +1752,7 @@ async def test_an_overlapping_injected_line_trips_the_invariant_counter():
         "src.handlers.call_helpers.control_plane.synthesize_timed_line",
         side_effect=RuntimeError("synth down"),
     ):
-        assert await h._cp_play_reengagement("Секунду, уточняю.") is False
+        assert await h._cp_play_reengagement("Секунду, уточняю.", HeardSourceEnum.NOTICE) is False
     assert dict(h._cp_compensations) == {"invariant_overlapping_injection": 1}
 
     clean, _, _ = _delivery_leg("web")
@@ -1759,7 +1760,7 @@ async def test_an_overlapping_injected_line_trips_the_invariant_counter():
         "src.handlers.call_helpers.control_plane.synthesize_timed_line",
         side_effect=RuntimeError("synth down"),
     ):
-        assert await clean._cp_play_reengagement("Секунду, уточняю.") is False
+        assert await clean._cp_play_reengagement("Секунду, уточняю.", HeardSourceEnum.NOTICE) is False
     assert clean._cp_compensations is None
 
 
@@ -1786,7 +1787,7 @@ async def test_a_patience_held_reply_never_marks_the_turn_answered(leg: str):
 
     assert h.turn.held_deltas
     assert not h.turn.audio_forwarded
-    assert h._cp_answered_turn == -1
+    assert h.debt.answered_turn == -1
 
     clock.advance(TIMEOUTS.MIDSTREAM_STALL_DEADLINE + 2.0)
     await h._cp_tick_response_debt()
@@ -1836,6 +1837,6 @@ async def test_a_completed_answer_pays_the_debt_before_a_late_continuation_stall
 
     compensations = dict(h._cp_compensations or {})
     assert not any(k.startswith("invariant_") for k in compensations)
-    assert h._cp_owed_since == 0.0
+    assert h.debt.owed_since == 0.0
     if h._patience_task is not None and not h._patience_task.done():
         h._patience_task.cancel()

@@ -15,6 +15,7 @@ from src.handlers.call_helpers.constants import AUDIO
 from src.handlers.call_helpers.lines import CALLER_REPEAT_LINE, IDLE_REENGAGE_LINE
 from src.handlers.call_helpers.messages import MAX_TRANSCRIPT_CHARS
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
+from src.handlers.call_helpers.state import HeardSourceEnum
 from src.infrastructure.speechkit import SynthesizedSpeech
 
 LEGS = pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
@@ -179,11 +180,11 @@ async def test_a_revised_consumed_span_never_replays_old_questions(make_leg, lif
             if aside:
                 h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
                 h._cp_synthesize_reengagement = AsyncMock(return_value=SynthesizedSpeech(b"\x02\x00" * 1200, ()))
-                await h._cp_play_reengagement(IDLE_REENGAGE_LINE)
-                assert h._cp_answered_turn != h._cp_caller_turns
+                await h._cp_play_reengagement(IDLE_REENGAGE_LINE, HeardSourceEnum.CHECK_IN)
+                assert h.debt.answered_turn != h._cp_caller_turns
             else:
                 await answer(leg, ANSWER)
-                assert h._cp_answered_turn == h._cp_caller_turns
+                assert h.debt.answered_turn == h._cp_caller_turns
             await h._cp_drain_history()
             history = [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
             assert [row[0] for row in history] == [FIRST, IDLE_REENGAGE_LINE if aside else ANSWER]
@@ -227,7 +228,7 @@ async def test_cumulative_echo_is_not_published_as_new_caller_speech(make_leg, l
     await transcribe(leg, FIRST)
     h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
     h._cp_synthesize_reengagement = AsyncMock(return_value=SynthesizedSpeech(b"\x02\x00" * 1200, ()))
-    await h._cp_play_reengagement(IDLE_REENGAGE_LINE)
+    await h._cp_play_reengagement(IDLE_REENGAGE_LINE, HeardSourceEnum.CHECK_IN)
     await h._cp_drain_history()
     history = [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
     assert [row[0] for row in history] == [FIRST, IDLE_REENGAGE_LINE]
@@ -444,3 +445,23 @@ async def test_late_intent_cannot_extend_silence_in_a_replacement_context(make_l
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@LEGS
+async def test_a_two_commit_turn_does_not_make_the_next_spoken_turn_ambiguous(make_leg, lifecycle_leg):
+    leg = await lifecycle_leg(make_leg)
+    h = leg.h
+    await transcribe(leg, "Сначала помогите")
+    h._cp_on_caller_speech()
+    await transcribe(leg, "Сначала помогите с ошибкой семнадцать в приложении")
+    await answer(leg, "Отключите VPN и перезапустите приложение.")
+    h._launch_control_decision.reset_mock()
+
+    h._cp_on_caller_speech()
+    await transcribe(leg, "Вернёмся к покупке. Напомните цену за тринадцать лицензий")
+    await h._cp_await_tail()
+
+    assert CompensationEnum.TRANSCRIPT_AMBIGUOUS.value not in (h._cp_compensations or {})
+    assert h._launch_control_decision.call_args.args[0][-1].content == (
+        "Вернёмся к покупке. Напомните цену за тринадцать лицензий"
+    )

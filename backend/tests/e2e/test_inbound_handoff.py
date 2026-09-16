@@ -13,10 +13,10 @@ NUDGE_LINE = IDLE_REENGAGE_LINE
 TURN_TIMEOUT_S = 45
 
 
-async def _await_messages(workspace_messages, workspace_id, predicate) -> list[str]:
+async def _await_messages(workspace_messages, workspace_id, call_sid, predicate) -> list[str]:
     seen: list[str] = []
     for _ in range(TURN_TIMEOUT_S):
-        seen = await workspace_messages(workspace_id)
+        seen = await workspace_messages(workspace_id, call_sid)
         if predicate(seen):
             break
         await asyncio.sleep(1)
@@ -27,15 +27,19 @@ async def test_a_speaking_caller_is_handed_off_to_the_specialist(
     seeded_team,
     dial_and_await_room,
     workspace_messages,
+    provider_shape,
 ):
+    await provider_shape(script="1")
     caller_room = "e2e-handoff"
-    assert await dial_and_await_room(room=caller_room)
+    room = await dial_and_await_room(room=caller_room)
+    assert room
 
     async with speaking_caller(caller_room, "handoff-caller") as turn:
         await turn()
         messages = await _await_messages(
             workspace_messages,
             seeded_team.workspace_id,
+            room,
             lambda ms: any(HANDOFF_LINE in m for m in ms),
         )
 
@@ -46,15 +50,19 @@ async def test_the_specialist_checks_in_when_the_caller_goes_quiet_after_the_han
     seeded_team,
     dial_and_await_room,
     workspace_messages,
+    provider_shape,
 ):
+    await provider_shape(script="1")
     caller_room = "e2e-idle-handoff"
-    assert await dial_and_await_room(room=caller_room)
+    room = await dial_and_await_room(room=caller_room)
+    assert room
 
     async with speaking_caller(caller_room, "idle-handoff-caller") as turn:
         await turn()
         messages = await _await_messages(
             workspace_messages,
             seeded_team.workspace_id,
+            room,
             lambda ms: any(HANDOFF_LINE in m for m in ms) and any(NUDGE_LINE in m for m in ms),
         )
 

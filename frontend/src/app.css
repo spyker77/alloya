@@ -163,6 +163,7 @@
 	--color-foreground: oklch(15% 0.005 325);
 
 	--color-border: oklch(91% 0.004 325);
+	--color-surface-border: transparent;
 	--color-input: oklch(94% 0.005 325);
 	--color-ring: oklch(65% 0.26 325);
 	/* Граница ИНТЕРАКТИВНОГО контрола, где рамка и есть аффорданс (чекбокс, радио).
@@ -304,7 +305,6 @@
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Shadow System — pure black at low alpha (was brand-tinted, read muddy)
 	   ───────────────────────────────────────────────────────────────────────── */
-	--elevation-ring: 0 0 0 0 transparent;
 	--shadow-soft: 0 2px 8px -2px oklch(0% 0 0 / 0.08), 0 4px 16px -4px oklch(0% 0 0 / 0.04);
 	--shadow-soft-sm: 0 1px 4px -1px oklch(0% 0 0 / 0.06), 0 2px 8px -2px oklch(0% 0 0 / 0.03);
 	--shadow-soft-lg: 0 4px 16px -4px oklch(0% 0 0 / 0.1), 0 8px 32px -8px oklch(0% 0 0 / 0.06);
@@ -363,6 +363,7 @@
 	--color-background: oklch(13% 0.005 325);
 	--color-foreground: oklch(98% 0.001 325);
 	--color-border: oklch(25% 0.012 325);
+	--color-surface-border: var(--color-border);
 	--color-input: oklch(28% 0.014 325);
 	--color-control: oklch(75% 0.014 325);
 
@@ -423,12 +424,9 @@
 	/* ─────────────────────────────────────────────────────────────────────────
 	   Shadow System — Flat shadows for dark mode (subtle, no dual shadow)
 	   ───────────────────────────────────────────────────────────────────────── */
-	--elevation-ring: inset 0 1px 0 0 oklch(100% 0 0 / 0.05), 0 0 0 1px oklch(100% 0 0 / 0.1);
-	--shadow-soft: var(--elevation-ring), 0 2px 8px -2px oklch(0% 0 0 / 0.5);
-	--shadow-soft-sm: var(--elevation-ring), 0 1px 4px -1px oklch(0% 0 0 / 0.4);
-	/* Keeps the ring that soft and soft-sm carry: without it a card loses its hairline on hover,
-	   which reads as a flicker rather than a lift. */
-	--shadow-soft-lg: var(--elevation-ring), 0 4px 16px -4px oklch(0% 0 0 / 0.6);
+	--shadow-soft: 0 2px 8px -2px oklch(0% 0 0 / 0.5);
+	--shadow-soft-sm: 0 1px 4px -1px oklch(0% 0 0 / 0.4);
+	--shadow-soft-lg: 0 4px 16px -4px oklch(0% 0 0 / 0.6);
 	--shadow-inset: inset 0 1px 2px oklch(0% 0 0 / 0.4);
 }
 
@@ -469,6 +467,7 @@
 	--color-background: var(--color-background);
 	--color-foreground: var(--color-foreground);
 	--color-border: var(--color-border);
+	--color-surface-border: var(--color-surface-border);
 	--color-input: var(--color-input);
 	--color-control: var(--color-control);
 	--color-ring: var(--color-ring);
@@ -978,7 +977,7 @@ html {
 @media (hover: hover) {
 	.card-interactive:hover {
 		transform: translateY(-2px);
-		box-shadow: var(--elevation-ring), var(--shadow-soft-lg);
+		box-shadow: var(--shadow-soft-lg);
 	}
 }
 

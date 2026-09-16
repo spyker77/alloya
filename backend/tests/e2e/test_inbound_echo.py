@@ -36,10 +36,10 @@ def caller_phrase() -> bytes:
     return decode_to_pcm(fixture.read_bytes())[: int(SAMPLE_RATE * CALLER_PHRASE_S) * 2]
 
 
-async def answered(assistant_transcripts, workspace_id, text: str) -> list[str]:
+async def answered(call_assistant_transcripts, workspace_id, call_sid, text: str) -> list[str]:
     seen: list[str] = []
     for _ in range(ANSWER_TIMEOUT_S):
-        seen = await assistant_transcripts(workspace_id)
+        seen = await call_assistant_transcripts(workspace_id, call_sid)
         if any(text in transcript for transcript in seen):
             return seen
         await asyncio.sleep(1)
@@ -71,10 +71,14 @@ async def check_in_started(line, since: float) -> float:
 async def test_our_check_in_plays_through_its_own_echo_on_the_carrier(
     seeded_workspace,
     dial_and_await_room,
-    assistant_transcripts,
+    call_assistant_transcripts,
     workspace_messages,
     finalized_call,
+    provider_shape,
+    speechkit_shape,
 ):
+    await provider_shape(script="echo", audible=True, audio_ms=1500)
+    await speechkit_shape(chunks=300, audio="speech")
     caller_room = "e2e-echo"
     dispatch_room = await dial_and_await_room(room=caller_room)
     assert dispatch_room
@@ -90,7 +94,7 @@ async def test_our_check_in_plays_through_its_own_echo_on_the_carrier(
     ) as say:
         await asyncio.sleep(5)
         await say.pcm(caller_phrase(), trailing_silence_s=TRAILING_SILENCE_S)
-        seen = await answered(assistant_transcripts, seeded_workspace, ANSWER)
+        seen = await answered(call_assistant_transcripts, seeded_workspace, dispatch_room, ANSWER)
         assert any(ANSWER in transcript for transcript in seen)
         turns_before = len(seen)
         quiet_from = await line_settled(say.line)
@@ -99,13 +103,13 @@ async def test_our_check_in_plays_through_its_own_echo_on_the_carrier(
         await asyncio.sleep(CLIP_SECONDS + 2)
         played = longest_run_from(say.line.heard, started)
         echoed = say.line.echoed_frames
-        after = await assistant_transcripts(seeded_workspace)
+        after = await call_assistant_transcripts(seeded_workspace, dispatch_room)
         logger.info(f"echo tape: check-in played {played:.1f}s of {CLIP_SECONDS:.0f}s, {say.line.describe()}")
 
     assert echoed > CLIP_SECONDS * 1000 / 20 * CLIP_SURVIVAL_SHARE
     assert played >= CLIP_SECONDS * CLIP_SURVIVAL_SHARE
     assert after[turns_before:] == [IDLE_REENGAGE_LINE]
-    assert not any(ORDER_TURNS[1] in message for message in await workspace_messages(seeded_workspace))
+    assert not any(ORDER_TURNS[1] in message for message in await workspace_messages(seeded_workspace, dispatch_room))
 
     call = await finalized_call(seeded_workspace, lambda c: c.call_sid == dispatch_room)
     assert sum(call.cost_details["caller_turns"].values()) == 1
@@ -115,10 +119,14 @@ async def test_our_check_in_plays_through_its_own_echo_on_the_carrier(
 async def test_a_caller_who_talks_over_the_check_in_on_the_carrier_is_still_answered(
     seeded_workspace,
     dial_and_await_room,
-    assistant_transcripts,
+    call_assistant_transcripts,
     workspace_messages,
     finalized_call,
+    provider_shape,
+    speechkit_shape,
 ):
+    await provider_shape(script="orders", audible=True, audio_ms=1500)
+    await speechkit_shape(chunks=300, audio="speech")
     caller_room = "e2e-echo-talkover"
     dispatch_room = await dial_and_await_room(room=caller_room)
     assert dispatch_room
@@ -134,7 +142,7 @@ async def test_a_caller_who_talks_over_the_check_in_on_the_carrier_is_still_answ
     ) as say:
         await asyncio.sleep(5)
         await say.pcm(caller_phrase(), trailing_silence_s=TRAILING_SILENCE_S)
-        seen = await answered(assistant_transcripts, seeded_workspace, ANSWER)
+        seen = await answered(call_assistant_transcripts, seeded_workspace, dispatch_room, ANSWER)
         assert any(ANSWER in transcript for transcript in seen)
         quiet_from = await line_settled(say.line)
 
@@ -145,8 +153,8 @@ async def test_a_caller_who_talks_over_the_check_in_on_the_carrier_is_still_answ
         played = longest_run_from(say.line.heard, started)
         logger.info(f"talk-over tape: check-in played {played:.1f}s of {CLIP_SECONDS:.0f}s, {say.line.describe()}")
         followup = "".join(FOLLOWUP_ANSWER_CHUNKS[0])
-        seen = await answered(assistant_transcripts, seeded_workspace, followup)
-        messages = await workspace_messages(seeded_workspace)
+        seen = await answered(call_assistant_transcripts, seeded_workspace, dispatch_room, followup)
+        messages = await workspace_messages(seeded_workspace, dispatch_room)
 
     assert TALK_OVER_AT_S + CALLER_PHRASE_S <= played <= TALK_OVER_AT_S + CALLER_PHRASE_S + CONFIRM_LAG_S
     assert any(ORDER_TURNS[1] in message for message in messages)

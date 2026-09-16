@@ -128,7 +128,7 @@ class CallerTranscription:
         ):
             return TranscriptDelta(content, self.cumulative_seen)
         if self.cumulative_seen and self.consumed and delta.text == content:
-            return TranscriptDelta(content, True)
+            return TranscriptDelta(content, not self.new_speech)
         return delta
 
     def placement(self, content: str, source: tuple[str, int] | None) -> TurnPlacementEnum:

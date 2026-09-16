@@ -4,19 +4,60 @@ import os
 import sys
 import time
 from collections.abc import AsyncIterator
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import grpc
+import uvicorn
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
 from tests.e2e.audio import speech_like_pcm
 from yandex.cloud.ai.stt.v3 import stt_pb2, stt_service_pb2_grpc
 from yandex.cloud.ai.tts.v3 import tts_pb2, tts_service_pb2_grpc
 
 SILENT_FRAME = b"\x00" * 640
 CHUNK_BYTES = len(SILENT_FRAME)
-CHUNK_COUNT = int(os.environ.get("FAKE_SPEECHKIT_CHUNKS", "3"))
-AUDIO_MODE = os.environ.get("FAKE_SPEECHKIT_AUDIO", "silence")
 SPOKEN_LEDGER = os.environ.get("FAKE_SPOKEN_LEDGER", "")
-EXPECTED_AUDIO = SILENT_FRAME * CHUNK_COUNT
+AUDIO_MODES = ("silence", "speech")
+DEFAULT_CHUNKS = 3
+CONTROL_PORT = 9104
+SHAPE_PATH = "/shape"
+
+
+@dataclass(frozen=True)
+class SpeechkitShape:
+    chunks: int = DEFAULT_CHUNKS
+    audio: str = "silence"
+
+    @classmethod
+    def from_env(cls) -> "SpeechkitShape":
+        return cls(
+            chunks=int(os.environ.get("FAKE_SPEECHKIT_CHUNKS", "") or DEFAULT_CHUNKS),
+            audio=os.environ.get("FAKE_SPEECHKIT_AUDIO", "silence"),
+        ).validated()
+
+    @classmethod
+    def parse(cls, payload: dict) -> "SpeechkitShape":
+        unknown = set(payload) - set(cls.__dataclass_fields__)
+        if unknown:
+            raise ValueError(f"unknown shape fields: {sorted(unknown)}")
+        merged = {**asdict(cls.from_env()), **payload}
+        return cls(chunks=int(merged["chunks"]), audio=str(merged["audio"])).validated()
+
+    def validated(self) -> "SpeechkitShape":
+        if self.chunks < 1:
+            raise ValueError(f"chunks must be at least 1, got {self.chunks}")
+        if self.audio not in AUDIO_MODES:
+            raise ValueError(f"audio must be one of {AUDIO_MODES}, got {self.audio!r}")
+        return self
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+EXPECTED_AUDIO = SILENT_FRAME * SpeechkitShape.from_env().chunks
 RETRY_AUDIO_CHUNKS = tuple(value.to_bytes(2, "little") * 160 for value in (1000, 2000, 3000))
 DEFAULT_SAMPLE_RATE = 8000
 
@@ -31,23 +72,30 @@ def requested_sample_rate(request: tts_pb2.UtteranceSynthesisRequest) -> int:
     return rate if rate > 0 else DEFAULT_SAMPLE_RATE
 
 
-def synthesized_chunks(request: tts_pb2.UtteranceSynthesisRequest) -> list[bytes]:
-    if AUDIO_MODE != "speech":
-        return [SILENT_FRAME] * CHUNK_COUNT
+def synthesized_chunks(request: tts_pb2.UtteranceSynthesisRequest, shape: SpeechkitShape) -> list[bytes]:
+    if shape.audio != "speech":
+        return [SILENT_FRAME] * shape.chunks
     rate = requested_sample_rate(request)
-    total_samples = CHUNK_COUNT * CHUNK_BYTES // 2
+    total_samples = shape.chunks * CHUNK_BYTES // 2
     voice = speech_like_pcm(total_samples * 1000 // rate + 1, rate)[: total_samples * 2]
     return [voice[i : i + CHUNK_BYTES] for i in range(0, len(voice), CHUNK_BYTES)]
 
 
 class FakeSynthesizer(tts_service_pb2_grpc.SynthesizerServicer):
-    def __init__(self) -> None:
+    def __init__(self, shape: SpeechkitShape | None = None) -> None:
         self.requests: list[tts_pb2.UtteranceSynthesisRequest] = []
+        self.shape = shape or SpeechkitShape.from_env()
+
+    def configure(self, shape: SpeechkitShape) -> None:
+        self.shape = shape
+
+    def status(self) -> dict:
+        return {"shape": self.shape.as_dict(), "requests": len(self.requests)}
 
     async def UtteranceSynthesis(self, request, context) -> AsyncIterator[tts_pb2.UtteranceSynthesisResponse]:
         self.requests.append(request)
-        chunks = synthesized_chunks(request)
-        record_spoken(request, chunks)
+        chunks = synthesized_chunks(request, self.shape)
+        record_spoken(request, chunks, self.shape.audio == "speech")
         for chunk in chunks:
             yield tts_pb2.UtteranceSynthesisResponse(audio_chunk=tts_pb2.AudioChunk(data=chunk))
 
@@ -67,11 +115,11 @@ class FaultingSynthesizer(FakeSynthesizer):
             yield tts_pb2.UtteranceSynthesisResponse(audio_chunk=tts_pb2.AudioChunk(data=chunk))
 
 
-def record_spoken(request: tts_pb2.UtteranceSynthesisRequest, chunks: list[bytes]) -> None:
+def record_spoken(request: tts_pb2.UtteranceSynthesisRequest, chunks: list[bytes], voiced: bool) -> None:
     if not SPOKEN_LEDGER:
         return
     seconds = sum(len(c) for c in chunks) / 2 / requested_sample_rate(request)
-    entry = {"text": request.text, "at": time.time(), "seconds": seconds, "voiced": AUDIO_MODE == "speech"}
+    entry = {"text": request.text, "at": time.time(), "seconds": seconds, "voiced": voiced}
     ledger = Path(SPOKEN_LEDGER)
     ledger.parent.mkdir(parents=True, exist_ok=True)
     with ledger.open("a", encoding="utf-8") as f:
@@ -108,13 +156,28 @@ def build_server(port: int, host: str) -> tuple[grpc.aio.Server, int, FakeSynthe
     return server, bound_port, synthesizer
 
 
+def build_control_app(synthesizer: FakeSynthesizer) -> Starlette:
+    async def shape(request: Request) -> JSONResponse:
+        if request.method == "POST":
+            try:
+                synthesizer.configure(SpeechkitShape.parse(await request.json()))
+            except (ValueError, TypeError) as exc:
+                return JSONResponse({"error": str(exc)}, status_code=400)
+        return JSONResponse(synthesizer.status())
+
+    return Starlette(routes=[Route(SHAPE_PATH, shape, methods=["GET", "POST"])])
+
+
 async def serve(port: int, host: str) -> None:
     if SPOKEN_LEDGER:
         Path(SPOKEN_LEDGER).parent.mkdir(parents=True, exist_ok=True)
         Path(SPOKEN_LEDGER).write_text("", encoding="utf-8")
-    server, port, _ = build_server(port, host)
+    server, port, synthesizer = build_server(port, host)
     await server.start()
-    await server.wait_for_termination()
+    control = uvicorn.Server(
+        uvicorn.Config(build_control_app(synthesizer), host=host, port=CONTROL_PORT, log_level="warning")
+    )
+    await asyncio.gather(server.wait_for_termination(), control.serve())
 
 
 if __name__ == "__main__":

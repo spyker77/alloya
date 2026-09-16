@@ -47,17 +47,17 @@ def called():
     return CALLED
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture
 async def seeded_workspace():
     return await seed_inbound_assistant(CALLED)
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture
 async def seeded_team():
     return await seed_inbound_team(CALLED)
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture
 async def seeded_recording_workspace():
     return await seed_recording_assistant(CALLED)
 
@@ -130,28 +130,90 @@ def calls_with_caller_speech():
     return _fetch
 
 
+FAKE_YANDEX_CONTROL = "http://fake-yandex:9102"
+FAKE_CLASSIFIER_CONTROL = "http://fake-classifier:9102"
+FAKE_SPEECHKIT_CONTROL = "http://fake-speechkit:9104"
+
+
+async def _post_shape(base_url: str, shape: dict) -> dict:
+    async with httpx2.AsyncClient(timeout=10.0) as client:
+        resp = await client.post(f"{base_url}/shape", json=shape)
+        resp.raise_for_status()
+        return resp.json()
+
+
 @pytest.fixture
 def provider_instructions():
     async def _fetch() -> list[str]:
         async with httpx2.AsyncClient(timeout=10.0) as client:
-            resp = await client.get("http://fake-yandex:9102/instructions")
+            resp = await client.get(f"{FAKE_YANDEX_CONTROL}/instructions")
             resp.raise_for_status()
             return resp.json()["instructions"]
 
     return _fetch
 
 
+LINGERING_CALL_SETTLE_S = 2.0
+
+
+@pytest.fixture(autouse=True)
+async def _no_call_outlives_its_test():
+    yield
+    with suppress(Exception):
+        lingering = [name for name in await room_names() if name.startswith(("e2e-", CALLER_ROOM_PREFIX))]
+        if not lingering:
+            return
+        lk = livekit_api()
+        try:
+            for name in lingering:
+                with suppress(Exception):
+                    await lk.room.delete_room(api.DeleteRoomRequest(room=name))
+        finally:
+            await lk.aclose()
+        await asyncio.sleep(LINGERING_CALL_SETTLE_S)
+
+
+@pytest.fixture
+async def provider_shape():
+    async def _apply(**shape) -> dict:
+        return await _post_shape(FAKE_YANDEX_CONTROL, shape)
+
+    yield _apply
+    await _apply()
+
+
+@pytest.fixture
+async def classifier_shape():
+    async def _apply(**shape) -> dict:
+        return await _post_shape(FAKE_CLASSIFIER_CONTROL, shape)
+
+    yield _apply
+    await _apply()
+
+
+@pytest.fixture
+async def speechkit_shape():
+    async def _apply(**shape) -> dict:
+        return await _post_shape(FAKE_SPEECHKIT_CONTROL, shape)
+
+    yield _apply
+    await _apply()
+
+
 @pytest.fixture
 def workspace_messages():
-    async def _fetch(workspace_id) -> list[str]:
+    async def _fetch(workspace_id, call_sid: str | None = None) -> list[str]:
         # ALL messages (incl. the SYSTEM handoff line), read through the real engine.
+        query = (
+            select(Message.call_id, Message.speaker, Message.content)
+            .join(Call, Message.call_id == Call.id)
+            .where(Call.workspace_id == workspace_id)
+            .order_by(Message.created_at, Message.id)
+        )
+        if call_sid is not None:
+            query = query.where(Call.call_sid == call_sid)
         async with AsyncSession(engine, expire_on_commit=False) as db:
-            rows = await db.execute(
-                select(Message.call_id, Message.speaker, Message.content)
-                .join(Call, Message.call_id == Call.id)
-                .where(Call.workspace_id == workspace_id)
-                .order_by(Message.created_at, Message.id)
-            )
+            rows = await db.execute(query)
             triples = [(str(call_id), speaker, content) for call_id, speaker, content in rows.all()]
             assert not echo_pairs(triples)
             return [content for _, _, content in triples]
@@ -161,14 +223,17 @@ def workspace_messages():
 
 @pytest.fixture
 def assistant_timeline():
-    async def _fetch(workspace_id) -> list[tuple[str, datetime]]:
+    async def _fetch(workspace_id, call_sid: str | None = None) -> list[tuple[str, datetime]]:
+        query = (
+            select(Message.content, Message.created_at)
+            .join(Call, Message.call_id == Call.id)
+            .where(Call.workspace_id == workspace_id, Message.speaker == SpeakerEnum.ASSISTANT)
+            .order_by(Message.created_at)
+        )
+        if call_sid is not None:
+            query = query.where(Call.call_sid == call_sid)
         async with AsyncSession(engine, expire_on_commit=False) as db:
-            rows = await db.execute(
-                select(Message.content, Message.created_at)
-                .join(Call, Message.call_id == Call.id)
-                .where(Call.workspace_id == workspace_id, Message.speaker == SpeakerEnum.ASSISTANT)
-                .order_by(Message.created_at)
-            )
+            rows = await db.execute(query)
             return list(rows.all())
 
     return _fetch
@@ -206,7 +271,7 @@ def call_assistant_transcripts():
     return _fetch
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture
 async def escalating_workspace():
     return await seed_escalating_assistant(CALLED, ESCALATE_OPERATOR)
 

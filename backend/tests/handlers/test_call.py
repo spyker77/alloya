@@ -47,6 +47,7 @@ from src.handlers.call_helpers.state import (
     CallState,
     Handover,
     HangupState,
+    HeardSourceEnum,
     TaskState,
     TokenUsage,
 )
@@ -229,7 +230,7 @@ async def test_response_done_structured_call_skips_leak_recovery():
 async def test_dead_turn_reprompts_for_direct_answer():
     handler = _make_leak_handler()
     handler.hangup_state = HangupState()
-    handler._cp_remedy_attempted = False
+    handler.debt.remedy_attempted = False
 
     await handler.handle_response_done({"response": {"output": []}})
     await handler._cp_await_tail()
@@ -244,7 +245,7 @@ async def test_narrated_file_search_filler_not_recorded():
     handler = _make_leak_handler()
     handler.tools_executor.tools = ToolClassification(frozenset({"file_search"}), frozenset(), frozenset())
     handler.hangup_state = HangupState()
-    handler._cp_remedy_attempted = False
+    handler.debt.remedy_attempted = False
 
     await handler.handle_response_done(
         {
@@ -272,7 +273,7 @@ async def test_narrated_filler_recorded_when_actually_spoken():
     handler = _make_leak_handler()
     handler.tools_executor.tools = ToolClassification(frozenset({"file_search"}), frozenset(), frozenset())
     handler.hangup_state = HangupState()
-    handler._cp_remedy_attempted = False
+    handler.debt.remedy_attempted = False
 
     await handler._handle_audio_delta_event({"delta": "AAAAAA=="})
     assert handler.turn.audio_forwarded is True
@@ -302,7 +303,7 @@ async def test_narrated_filler_recorded_when_actually_spoken():
 async def test_spoken_turn_is_recorded():
     handler = _make_leak_handler()
     handler.hangup_state = HangupState()
-    handler._cp_remedy_attempted = False
+    handler.debt.remedy_attempted = False
     handler.turn.audio_forwarded = True  # a real spoken turn delivered audio to the caller
 
     await handler.handle_response_done(
@@ -325,7 +326,7 @@ async def test_spoken_turn_is_recorded():
 async def test_empty_text_error_reprompts():
     handler = _make_leak_handler()
     handler.hangup_state = HangupState()
-    handler._cp_remedy_attempted = False
+    handler.debt.remedy_attempted = False
 
     await handler._handle_provider_error_event({"type": "error", "error": {"message": "INVALID_ARGUMENT: Empty text"}})
 
@@ -669,7 +670,7 @@ async def test_control_escalate_announces_before_transfer(control_handler):
     await handler._apply_escalate_decision()
 
     # The model is told nothing about transfers, so the control plane must announce it — never a silent yank.
-    handler._cp_play_reengagement.assert_awaited_once_with(control_plane_module.ESCALATE_LINE)
+    handler._cp_play_reengagement.assert_awaited_once_with(control_plane_module.ESCALATE_LINE, HeardSourceEnum.NOTICE)
     handler._cp_apply_escalate.assert_awaited_once()
 
 
@@ -690,13 +691,13 @@ async def test_control_end_hangs_up_directly_with_a_clean_goodbye(control_handle
     handler = control_handler
     handler.hangup_state = HangupState()
     handler.state.finalized = False
-    handler._cp_answered_turn = handler._cp_caller_turns - 1
+    handler.debt.answered_turn = handler._cp_caller_turns - 1
     handler._cp_apply_end = AsyncMock()
     handler._cp_play_reengagement = AsyncMock()
 
     await handler._apply_control_decision(ControlOutcome(ControlAction.END, None, None))
 
-    handler._cp_play_reengagement.assert_awaited_once_with(GOODBYE_LINE)
+    handler._cp_play_reengagement.assert_awaited_once_with(GOODBYE_LINE, HeardSourceEnum.NOTICE)
     handler._cp_apply_end.assert_awaited_once()
 
 
@@ -704,7 +705,7 @@ async def test_control_end_skips_injected_goodbye_when_model_already_heard(contr
     handler = control_handler
     handler.hangup_state = HangupState()
     handler.state.finalized = False
-    handler._cp_answered_turn = handler._cp_caller_turns
+    handler.debt.answered_turn = handler._cp_caller_turns
     handler._cp_apply_end = AsyncMock()
     handler._cp_play_reengagement = AsyncMock()
 
@@ -1187,7 +1188,7 @@ async def test_idle_reengage_single_checkin():
 
     await handler._maybe_idle_reengage(elapsed_silence=20, silence_timeout=30)  # >= T-LEAD (20) → the check-in
 
-    handler._cp_play_reengagement.assert_awaited_once_with(IDLE_REENGAGE_LINE)
+    handler._cp_play_reengagement.assert_awaited_once_with(IDLE_REENGAGE_LINE, HeardSourceEnum.CHECK_IN)
     assert handler._idle_reengaged is True
 
 
@@ -1209,7 +1210,7 @@ async def test_idle_reengage_fires_once_then_stops():
     await handler._maybe_idle_reengage(25, 30)  # already fired → no second nudge
     await handler._maybe_idle_reengage(28, 30)
 
-    handler._cp_play_reengagement.assert_awaited_once_with(IDLE_REENGAGE_LINE)
+    handler._cp_play_reengagement.assert_awaited_once_with(IDLE_REENGAGE_LINE, HeardSourceEnum.CHECK_IN)
     assert handler._idle_reengaged is True
 
 
@@ -1288,7 +1289,13 @@ async def test_telephony_cp_play_pcm_holds_echo_guard_through_tail(monkeypatch):
 
     monkeypatch.setattr("asyncio.sleep", rec_sleep)
 
-    await handler._cp_play_pcm(SynthesizedSpeech(b"\x00\x00" * 200, ()), 8000, IDLE_REENGAGE_LINE, None)
+    await handler._cp_play_pcm(
+        SynthesizedSpeech(b"\x00\x00" * 200, ()),
+        8000,
+        IDLE_REENGAGE_LINE,
+        None,
+        HeardSourceEnum.CHECK_IN,
+    )
 
     assert all(flag for _, flag in flags)
     assert TIMEOUTS.IDLE_ECHO_TAIL <= flags[-1][0] <= TIMEOUTS.IDLE_ECHO_TAIL + 0.025
@@ -1305,7 +1312,7 @@ async def test_telephony_injected_audio_stays_out_of_turn_tracker():
     handler.send_mark = AsyncMock()
 
     await handler._cp_play_pcm(
-        SynthesizedSpeech(b"\x00\x00" * 240, ()), 8000, IDLE_REENGAGE_LINE, None
+        SynthesizedSpeech(b"\x00\x00" * 240, ()), 8000, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN
     )  # a real injected nudge playback
 
     assert handler.turn.last_assistant_item is None  # never entered the response tracker
@@ -1368,8 +1375,8 @@ async def test_silence_monitor_nudges_then_hangs_up_if_unanswered(monkeypatch):
     await handler._silence_monitor_loop()
 
     assert handler._cp_play_reengagement.await_args_list == [
-        call(IDLE_REENGAGE_LINE),
-        call(IDLE_FAREWELL_LINE),
+        call(IDLE_REENGAGE_LINE, HeardSourceEnum.CHECK_IN),
+        call(IDLE_FAREWELL_LINE, HeardSourceEnum.NOTICE),
     ]
     handler.request_hangup.assert_awaited_once_with()
     assert handler.hangup_state.silence_timeout is True
@@ -1379,7 +1386,13 @@ async def test_injected_audio_streams_paced_frames(monkeypatch):
     handler = _make_lifecycle_handler()
     monkeypatch.setattr("asyncio.sleep", AsyncMock())
 
-    await handler._cp_play_pcm(SynthesizedSpeech(b"\x00\x00" * 800, ()), 8000, IDLE_REENGAGE_LINE, None)
+    await handler._cp_play_pcm(
+        SynthesizedSpeech(b"\x00\x00" * 800, ()),
+        8000,
+        IDLE_REENGAGE_LINE,
+        None,
+        HeardSourceEnum.CHECK_IN,
+    )
 
     assert handler.telephony.send_audio.await_count == 5  # counted where the bytes leave, not at our own method
     assert handler._idle_nudge_in_flight is False  # flag restored after playback
@@ -1390,7 +1403,13 @@ async def test_injected_audio_aborts_when_call_finalized(monkeypatch):
     monkeypatch.setattr("asyncio.sleep", AsyncMock())
     handler.state.finalized = True
 
-    await handler._cp_play_pcm(SynthesizedSpeech(b"\x00\x00" * 2000, ()), 8000, IDLE_REENGAGE_LINE, None)
+    await handler._cp_play_pcm(
+        SynthesizedSpeech(b"\x00\x00" * 2000, ()),
+        8000,
+        IDLE_REENGAGE_LINE,
+        None,
+        HeardSourceEnum.CHECK_IN,
+    )
 
     handler.telephony.send_audio.assert_not_awaited()  # a finalize mid-nudge stops the clip immediately
     assert handler._idle_nudge_in_flight is False
@@ -2239,8 +2258,10 @@ async def test_telephony_reconnect_resumes_without_regreeting(monkeypatch):
 
     await handler._cp_reconnect_session()
 
-    handler._cp_play_reengagement.assert_awaited_once_with(RECONNECT_BRIDGE_LINE)  # bridged on the carrier leg
-    assert handler._reconnect_count == 1 and handler._reconnect_requested is False and handler._empty_text_streak == 0
+    handler._cp_play_reengagement.assert_awaited_once_with(RECONNECT_BRIDGE_LINE, HeardSourceEnum.FILLER)
+    assert (
+        handler.debt.reconnects == 1 and handler._reconnect_requested is False and handler.debt.empty_text_streak == 0
+    )
     old_ws.close.assert_awaited_once()
     assert handler.provider_ws is new_ws
     assert handler.state.waiting_for_initial_greeting is False  # no re-greeting
@@ -2298,7 +2319,7 @@ async def test_telephony_reconnect_redrives_pending_despite_persisted_bridge_lin
     handler.realtime = _offline_provider()
     handler.finalize_call_once = AsyncMock()
 
-    async def deliver(pcm, rate, text, origin):
+    async def deliver(pcm, rate, text, origin, source):
         handler._cp_queue_audio_history(handler._cp_injected_message(text), origin)
         return True
 
@@ -2485,7 +2506,11 @@ async def test_silence_clock_does_not_advance_through_our_own_injected_speech_te
     rate = 8000  # telephony caller leg
     answer_seconds = 65
     await handler._cp_play_pcm(
-        SynthesizedSpeech(b"\x00\x00" * (rate * answer_seconds), ()), rate, "длинный ответ из базы знаний", None
+        SynthesizedSpeech(b"\x00\x00" * (rate * answer_seconds), ()),
+        rate,
+        "длинный ответ из базы знаний",
+        None,
+        HeardSourceEnum.OFF_BAND_ANSWER,
     )
 
     for elapsed in (LIMITS.SILENCE_TIMEOUT - TIMEOUTS.IDLE_REENGAGE_LEAD, LIMITS.SILENCE_TIMEOUT):
@@ -2509,7 +2534,13 @@ async def test_telephony_injected_clip_stops_when_the_caller_talks_over_it(monke
     handler.telephony.send_audio.side_effect = barge_in_once_two_frames_are_out
     monkeypatch.setattr("asyncio.sleep", AsyncMock())
 
-    await handler._cp_play_pcm(SynthesizedSpeech(pcm, ()), rate, "длинный ответ из базы знаний", None)
+    await handler._cp_play_pcm(
+        SynthesizedSpeech(pcm, ()),
+        rate,
+        "длинный ответ из базы знаний",
+        None,
+        HeardSourceEnum.OFF_BAND_ANSWER,
+    )
 
     full_clip_frames = seconds / 0.02  # the leg emits 20ms frames
     assert handler.telephony.send_audio.await_count < full_clip_frames / 100
@@ -2608,7 +2639,7 @@ async def test_an_injected_line_is_stamped_where_it_was_actually_spoken(monkeypa
     handler._cp_persist_audio_history = AsyncMock(side_effect=persist)
 
     try:
-        await handler._cp_play_reengagement(IDLE_REENGAGE_LINE)
+        await handler._cp_play_reengagement(IDLE_REENGAGE_LINE, HeardSourceEnum.CHECK_IN)
     finally:
         await handler._cp_drain_history()
         await handler._cp_drain_costs()

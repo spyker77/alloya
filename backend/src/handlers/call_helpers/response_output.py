@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -19,14 +19,12 @@ from src.ai.tool_call_parsing import (
 )
 from src.handlers.call_helpers.lines import ROUTE_UNAVAILABLE_LINE
 from src.handlers.call_helpers.messages import MessageInput
+from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum, ResponseCompletion
 from src.handlers.call_helpers.speech_playback import SpeechPlayback
 from src.handlers.call_helpers.tool_classification import ToolClassification
 from src.handlers.call_helpers.turn_patience import RU_UNFINISHED_CONJUNCTIONS, RU_UNFINISHED_PREPOSITIONS
 
 logger = logging.getLogger(__name__)
-
-RESPONSE_STATUS_INCOMPLETE = "incomplete"
-RESPONSE_STATUS_CANCELLED = "cancelled"
 
 
 @dataclass(slots=True)
@@ -235,7 +233,7 @@ def kb_grounded_recovery_command(facts: str, already_heard: str) -> dict:
     }
 
 
-def extract_file_citations(output_items: list[dict]) -> list[dict]:
+def extract_file_citations(output_items: Sequence[dict]) -> list[dict]:
     citations: list[dict] = []
     seen: set[str] = set()
     for item in output_items:
@@ -251,7 +249,7 @@ def extract_file_citations(output_items: list[dict]) -> list[dict]:
     return citations
 
 
-def extract_response_text(output_items: list[dict]) -> str:
+def extract_response_text(output_items: Sequence[dict]) -> str:
     transcripts: list[str] = []
     for item in output_items:
         for content in item.get("content") or []:
@@ -270,12 +268,12 @@ def visible_response_text(text: str, tool_names: frozenset[str]) -> str:
 
 
 async def process_response_output(
-    output_items: list[dict],
+    completion: ResponseCompletion,
     tools: ToolClassification,
     dispatch_tool_call: Callable[[dict], Awaitable[None]],
-    response_status: str | None,
     log_id: str = "",
 ) -> ResponseOutput:
+    output_items = completion.output
     had_structured_call = False
     dispatched_real_tool = False
 
@@ -337,6 +335,6 @@ async def process_response_output(
         narrated_server_tool,
         refused_write,
         fabricated,
-        response_status == RESPONSE_STATUS_INCOMPLETE,
-        response_status == RESPONSE_STATUS_CANCELLED,
+        completion.status is CompletionStatusEnum.INCOMPLETE,
+        completion.status is CompletionStatusEnum.CANCELLED,
     )

@@ -64,12 +64,14 @@ from src.handlers.call_helpers.pcm_audio import lin2ulaw, resample_pcm16, ulaw2l
 from src.handlers.call_helpers.persistence import persist_call_record
 from src.handlers.call_helpers.provider import connect_realtime_ws
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
+from src.handlers.call_helpers.response_lifecycle import ResponseCompletion
 from src.handlers.call_helpers.response_output import ResponseOrigin
 from src.handlers.call_helpers.session import TELEPHONY_AUDIO_FORMAT, TELEPHONY_BYTES_PER_MS, build_opening_line
 from src.handlers.call_helpers.state import (
     CallState,
     Handover,
     HangupState,
+    HeardSourceEnum,
     TaskState,
     TokenUsage,
 )
@@ -727,8 +729,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         if not self._cp_response_event_is_current(response):
             return
         if kind == "response.created":
-            self._cp_note_response_started(response.get("response", {}).get("id"))
-            await self._cp_caller_turns_reply_started()
+            await self._cp_on_response_created(response)
         if kind in ("response.audio.delta", "response.output_audio.delta") and (
             self.state.finalized or self._cp_ending or self.turn.is_audio_dropped(response.get("item_id"))
         ):
@@ -876,8 +877,8 @@ class CallWebSocketHandler(ControlPlaneMixin):
         else:
             await self._update_call_messages(message, origin)
 
-    async def _cp_record_response_usage(self, response: dict) -> None:
-        await self.update_token_usage(response.get("response", {}).get("usage", {}))
+    async def _cp_record_response_usage(self, completion: ResponseCompletion) -> None:
+        await self.update_token_usage(completion.usage)
         now_mono = self.clock.now()
         if self.call.workspace_id and (
             now_mono - self.state.last_running_cost_monotonic >= TIMEOUTS.RUNNING_COST_BROADCAST_INTERVAL
@@ -1556,7 +1557,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
         if self.state.call_start_time is not None:
             with contextlib.suppress(Exception):
-                await self._cp_play_reengagement(PROVIDER_STALLED_LINE)
+                await self._cp_play_reengagement(PROVIDER_STALLED_LINE, HeardSourceEnum.NOTICE)
 
         self.state.finalized = True
         self.tasks.cancel_all()

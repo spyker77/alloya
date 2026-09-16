@@ -40,6 +40,7 @@ SRC = Path(tests.manual.__file__).parents[2] / "src"
 ASSEMBLER = "assemble_system_prompt"
 
 PROMPT_FORWARDERS = {"_voice_eval.py", "_caller_stream.py"}
+SPEECH_STYLE_SENDERS = {"voice_corpus.py"}
 REQUIRED_KWARGS = {"TeammateRef": ("specialty",)}
 PRODUCTION_LOADERS = {
     "AssistantConfig": "CallService.load_assistant_config() — hand-built config drifts from what a real call carries",
@@ -68,6 +69,8 @@ def test_every_manual_harness_still_imports(module):
 def test_realtime_probes_send_the_assembled_prompt():
     senders, handwritten = [], []
     for path in manual_sources():
+        if path.name in SPEECH_STYLE_SENDERS:
+            continue
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source)
         if not any(

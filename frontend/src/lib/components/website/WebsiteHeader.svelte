@@ -92,7 +92,7 @@
 		aria-label={m.nav_mainnavigation()}
 		class={cn(
 			'duration-fast relative flex h-14 items-center justify-center transition-[background-color,box-shadow] lg:h-16 lg:justify-between lg:rounded-2xl lg:px-5',
-			scrollY > 0 && 'lg:glass lg:shadow-soft'
+			scrollY > 0 && 'lg:glass lg:border-surface-border lg:shadow-soft lg:border'
 		)}
 	>
 		<Logo href="/" current={isActive('/')} />

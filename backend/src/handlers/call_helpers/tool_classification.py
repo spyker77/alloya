@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+WRITES_EXTERNAL_KEY = "writes_external"
+
 
 @dataclass(frozen=True)
 class ToolClassification:
@@ -27,7 +29,7 @@ def classify_tools(tools: list[dict]) -> ToolClassification:
         if not name:
             continue
         names.add(name)
-        declared = tool.get("writes_external")
+        declared = tool.get(WRITES_EXTERNAL_KEY)
         if declared is None:
             writes.add(name)
             unknown.add(name)

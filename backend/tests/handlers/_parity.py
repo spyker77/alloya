@@ -345,7 +345,7 @@ def _web_leg() -> ParityLeg:
     h.realtime = OpenAIRealtimeProvider()
     h._control_task = None
     h._routed_this_utterance = False
-    h._cp_remedy_attempted = False
+    h.debt.remedy_attempted = False
     h.assistant_config = SimpleNamespace(
         forward_phone_number=None,
         teammates=[],
@@ -395,7 +395,7 @@ def _telephony_leg() -> ParityLeg:
     )
     h._control_task = None
     h._routed_this_utterance = False
-    h._cp_remedy_attempted = False
+    h.debt.remedy_attempted = False
     h.websocket = AsyncMock()
     h.provider_ws = AsyncMock()
     h.provider_ws.state.name = "OPEN"

@@ -225,7 +225,7 @@ class CallResponse(BaseModel):
         if not tl:
             return None
         felt = tl.get("felt")
-        if not felt:
+        if not felt or not felt.get("values_ms"):
             return None
         return LatencyResponse(
             median_ms=felt["median"],

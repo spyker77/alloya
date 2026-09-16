@@ -27,10 +27,10 @@ def caller_utterance() -> bytes:
     return decode_to_pcm(fixture.read_bytes())[: SAMPLE_RATE * 2 * UTTERANCE_MS // 1000]
 
 
-async def _wait_for_transcripts(assistant_transcripts, workspace, count: int) -> list[str]:
+async def _wait_for_transcripts(call_assistant_transcripts, workspace, call_sid, count: int) -> list[str]:
     seen: list[str] = []
     for _ in range(ANSWER_TIMEOUT_S * 2):
-        seen = await assistant_transcripts(workspace)
+        seen = await call_assistant_transcripts(workspace, call_sid)
         if len(seen) >= count:
             break
         await asyncio.sleep(0.5)
@@ -40,11 +40,12 @@ async def _wait_for_transcripts(assistant_transcripts, workspace, count: int) ->
 async def test_a_silent_caller_on_an_echoing_line_is_never_answered_as_if_they_spoke(
     dial_and_await_room,
     seeded_workspace,
-    assistant_transcripts,
+    call_assistant_transcripts,
     finalized_call,
+    provider_shape,
 ):
+    await provider_shape(script="orders", audible=True, audio_ms=1500)
     caller_room = "e2e-replyecho-silent"
-    before = len(await assistant_transcripts(seeded_workspace))
     dispatch_room = await dial_and_await_room(room=caller_room)
     assert dispatch_room
 
@@ -58,7 +59,7 @@ async def test_a_silent_caller_on_an_echoing_line_is_never_answered_as_if_they_s
         echo_delay_ms=CARRIER_ECHO_DELAY_MS,
     ) as say:
         await asyncio.sleep(GREETING_SETTLE_S + SILENT_LISTEN_S)
-        seen = (await assistant_transcripts(seeded_workspace))[before:]
+        seen = await call_assistant_transcripts(seeded_workspace, dispatch_room)
         logger.info(f"reply-echo tape (silent caller): assistant said {seen!r}; {say.line.describe()}")
 
     call = await finalized_call(seeded_workspace, lambda c: c.call_sid == dispatch_room)
@@ -70,11 +71,12 @@ async def test_a_silent_caller_on_an_echoing_line_is_never_answered_as_if_they_s
 async def test_one_utterance_on_an_echoing_line_is_one_turn_and_one_answer(
     dial_and_await_room,
     seeded_workspace,
-    assistant_transcripts,
+    call_assistant_transcripts,
     finalized_call,
+    provider_shape,
 ):
+    await provider_shape(script="orders", audible=True, audio_ms=1500)
     caller_room = "e2e-replyecho-once"
-    before = len(await assistant_transcripts(seeded_workspace))
     dispatch_room = await dial_and_await_room(room=caller_room)
     assert dispatch_room
 
@@ -89,9 +91,9 @@ async def test_one_utterance_on_an_echoing_line_is_one_turn_and_one_answer(
     ) as say:
         await asyncio.sleep(GREETING_SETTLE_S)
         await say.pcm(caller_utterance(), trailing_silence_s=1.0)
-        await _wait_for_transcripts(assistant_transcripts, seeded_workspace, before + 2)
+        await _wait_for_transcripts(call_assistant_transcripts, seeded_workspace, dispatch_room, 2)
         await asyncio.sleep(SILENT_LISTEN_S / 2)
-        seen = (await assistant_transcripts(seeded_workspace))[before:]
+        seen = await call_assistant_transcripts(seeded_workspace, dispatch_room)
         logger.info(f"reply-echo tape (one utterance): assistant said {seen!r}; {say.line.describe()}")
 
     call = await finalized_call(seeded_workspace, lambda c: c.call_sid == dispatch_room)

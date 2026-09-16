@@ -46,7 +46,9 @@
 
 	<div class={cn('flex justify-center', reverse && 'lg:order-first')}>
 		{#if image}
-			<div class="glass-frosted shadow-soft relative w-full overflow-hidden rounded-2xl sm:rounded-3xl">
+			<div
+				class="glass-frosted border-surface-border shadow-soft relative w-full overflow-hidden rounded-2xl border sm:rounded-3xl"
+			>
 				<img
 					src="{image}-dark.webp"
 					alt={imageAlt}
@@ -65,7 +67,9 @@
 				/>
 			</div>
 		{:else}
-			<div class="glass-frosted relative flex aspect-square w-full max-w-sm items-center justify-center rounded-3xl">
+			<div
+				class="glass-frosted border-surface-border relative flex aspect-square w-full max-w-sm items-center justify-center rounded-3xl border"
+			>
 				<div class="bg-primary/10 absolute inset-0 rounded-3xl"></div>
 				<div class="relative flex flex-col items-center gap-4">
 					<div class="bg-primary shadow-soft flex h-20 w-20 items-center justify-center rounded-2xl">

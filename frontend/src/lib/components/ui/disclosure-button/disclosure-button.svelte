@@ -21,7 +21,7 @@
 	class={cn(
 		'focus-visible:ring-ring duration-fast flex min-h-9 w-full items-center justify-between gap-3 text-left font-semibold transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50 motion-reduce:transition-none pointer-coarse:min-h-11',
 		variant === 'card'
-			? 'bg-card text-card-foreground shadow-soft-sm hover:bg-muted/50 rounded-xl p-6 text-2xl leading-none tracking-tight'
+			? 'bg-card border-surface-border text-card-foreground shadow-soft-sm hover:bg-muted/50 rounded-xl border p-6 text-2xl leading-none tracking-tight'
 			: 'text-muted-foreground hover:text-foreground rounded-sm text-xs tracking-wide uppercase',
 		variant === 'card' && expanded && 'bg-primary/5 ring-primary/20 ring-2',
 		className

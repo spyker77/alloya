@@ -33,6 +33,7 @@ from src.handlers.call_helpers.constants import (
     MANUAL_RESUME_AFTER_COMMIT_MS,
     MANUAL_SPECULATIVE_SILENCE_MS,
     MANUAL_SPEECH_ONSET_MS,
+    eou_rung_thresholds,
 )
 
 RATE = 8000
@@ -1290,7 +1291,7 @@ def test_a_caller_the_detector_is_sure_has_not_finished_waits_one_extra_provider
 def test_a_pause_the_detector_is_unsure_about_commits_only_at_the_extended_window(echo_free):
     clock = FakeClock()
     e = engine(clock, echo_free_input=echo_free)
-    _pause_scored(e, clock, 0.8)
+    _pause_scored(e, clock, eou_rung_thresholds()[-1] - 0.05)
 
     clock.advance_ms(CALL_VAD_SILENCE_MS + 50)
     assert take(e.caller_audio(FRAME, RATE), CommitCallerTurn) == []

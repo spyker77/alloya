@@ -154,7 +154,7 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
 
 DEFAULT_CHAT_MODEL = "gpt-5.6-sol"
 DEFAULT_AGENT_MODEL = "aliceai-llm-flash"
-DEFAULT_TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe"
+DEFAULT_TRANSCRIPTION_MODEL = "gpt-transcribe"
 STREAMING_STT_MODEL = "speechkit-stt-streaming"
 SYNTHESIS_MODEL = "speechkit-tts-v3"
 SYNTHESIS_CHARS_PER_REQUEST = 250

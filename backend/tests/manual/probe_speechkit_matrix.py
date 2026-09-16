@@ -1,13 +1,25 @@
 import argparse
 import asyncio
+import hashlib
+import json
 import re
 import time
+from enum import StrEnum
+from pathlib import Path
 
 from tests.manual._speechkit_probe import CALLER_LINE, OPERATOR_LINE, SAMPLE_RATE, interleave, speech_seconds, to_wav
+from yandex.cloud.ai.tts.v3 import tts_pb2
+from yandex.cloud.ai.tts.v3.tts_service_pb2_grpc import SynthesizerStub
 
 from src.config import CONFIG
 from src.enums.assistant import YandexVoiceEnum
-from src.infrastructure.speechkit import TTS_INJECTED_TIMEOUT_SECONDS, get_ai_studio, synthesize_injected_line
+from src.infrastructure.speechkit import (
+    TTS_INJECTED_TIMEOUT_SECONDS,
+    close_tts_channels,
+    get_ai_studio,
+    synthesize_injected_line,
+    tts_channel,
+)
 
 PRICING_URL = "https://aistudio.yandex.ru/docs/ru/speechkit/pricing"
 
@@ -18,12 +30,14 @@ LONG_TEXT = (
     "перезвоните по этому номеру, и мы подберём другое время."
 )
 
-TTS_INCREMENTS = [
-    "Добрый день! ",
-    "Я записал вас на понедельник, ",
-    "тридцатого числа, на три часа дня. ",
-    "За сутки до приёма мы отправим напоминание.",
-]
+TTS_INPUT_GAP_SECONDS = 0.75
+TTS_PROBE_TIMEOUT_SECONDS = 20
+
+
+class TtsMode(StrEnum):
+    BUFFERED = "buffered"
+    STREAMED = "streamed"
+    INCREMENTAL = "incremental"
 
 
 def normalize(text: str) -> list[str]:
@@ -44,64 +58,6 @@ def word_error_rate(reference: str, hypothesis: str) -> float:
     return previous[-1] / len(ref)
 
 
-def tts_handle(sample_rate: int | None):
-    sk = get_ai_studio().speechkit
-    audio_format = sk.AudioFormat.PCM16(sample_rate) if sample_rate else "mp3"
-    return sk.text_to_speech(
-        voice=YandexVoiceEnum.ALENA.value,
-        role="neutral",
-        audio_format=audio_format,
-        loudness_normalization="lufs",
-    )
-
-
-async def tts_oneshot(text: str) -> tuple[float, float, int, bytes]:
-    started = time.monotonic()
-    result = await tts_handle(SAMPLE_RATE).run(text, timeout=60)
-    elapsed = time.monotonic() - started
-    return elapsed, elapsed, 1, result.data
-
-
-async def tts_server_stream(text: str) -> tuple[float, float, int, bytes]:
-    started = time.monotonic()
-    first: float | None = None
-    chunks = 0
-    audio = b""
-    async for part in tts_handle(SAMPLE_RATE).run_stream(text, timeout=60):
-        data = getattr(part, "data", b"") or b""
-        if data and first is None:
-            first = time.monotonic() - started
-        chunks += 1
-        audio += data
-    total = time.monotonic() - started
-    return (first if first is not None else total), total, chunks, audio
-
-
-async def tts_bistream(text: str) -> tuple[float, float, int, bytes]:
-    stream = tts_handle(SAMPLE_RATE).create_bistream(timeout=120)
-    started = time.monotonic()
-    first: float | None = None
-    chunks = 0
-    audio = b""
-
-    async def reader() -> None:
-        nonlocal first, chunks, audio
-        async for part in stream:
-            data = getattr(part, "data", b"") or b""
-            if data and first is None:
-                first = time.monotonic() - started
-            chunks += 1
-            audio += data
-
-    reading = asyncio.create_task(reader())
-    for piece in sentences(text):
-        await stream.write(piece)
-    await stream.done_writing()
-    await reading
-    total = time.monotonic() - started
-    return (first if first is not None else total), total, chunks, audio
-
-
 def sentences(text: str) -> list[str]:
     parts = re.split(r"(?<=[.!?])\s+", text.strip())
     return [p + " " for p in parts if p]
@@ -115,42 +71,129 @@ def median(values: list[float]) -> float:
     return (ordered[middle - 1] + ordered[middle]) / 2
 
 
-async def measure_tts(runner, text: str, label: str, note: str, repeats: int) -> dict:
-    firsts, totals, chunks, audio = [], [], 0, b""
-    for _ in range(repeats):
-        first, total, count, data = await runner(text)
-        firsts.append(first)
-        totals.append(total)
-        chunks, audio = count, data
+def tts_timing(events: list[dict], sample_rate: int) -> dict:
+    audio = [event for event in events if event.get("bytes", 0) > 0]
+    inputs = [event["at_s"] for event in events if event["kind"] == "input"]
+    if not audio:
+        return {"first_audio_s": None, "last_audio_s": None, "before_last_input": False, "underflow_s": None}
+    ready = audio[0]["at_s"]
+    underflow = 0.0
+    for event in audio:
+        underflow += max(0, event["at_s"] - ready)
+        ready = max(ready, event["at_s"]) + event["bytes"] / (sample_rate * 2)
     return {
-        "approach": label,
-        "first_audio_s": median(firsts),
-        "first_spread": f"{min(firsts):.2f}-{max(firsts):.2f}",
-        "total_s": median(totals),
-        "chunks": chunks,
-        "audio_s": speech_seconds(audio),
-        "note": note,
+        "first_audio_s": audio[0]["at_s"],
+        "last_audio_s": audio[-1]["at_s"],
+        "before_last_input": bool(inputs and audio[0]["at_s"] < max(inputs)),
+        "underflow_s": underflow,
     }
 
 
-async def run_tts_lane(repeats: int) -> list[dict]:
-    print("\n=== LANE A — TTS: how soon does the caller hear the first byte? ===")
-    print("warming the gRPC channel (the first call pays connection setup and would flatter whoever runs first)")
-    await tts_handle(SAMPLE_RATE).run(SHORT_TEXT, timeout=60)
-    print(f"one text for all three approaches ({len(LONG_TEXT)} chars, {len(sentences(LONG_TEXT))} sentences),")
-    print(f"median of {repeats} runs each\n")
+async def measure_tts(mode: TtsMode, text: str, voice: str, role: str, sample_rate: int) -> tuple[dict, bytes]:
+    started = time.monotonic()
+    events = []
+    chunks = []
+    audio_format = tts_pb2.AudioFormatOptions(
+        raw_audio=tts_pb2.RawAudio(audio_encoding=tts_pb2.RawAudio.LINEAR16_PCM, sample_rate_hertz=sample_rate)
+    )
+    metadata = (
+        ("authorization", f"Api-Key {CONFIG.YANDEX_API_KEY}"),
+        ("x-folder-id", CONFIG.YANDEX_FOLDER_ID),
+        ("x-data-logging-enabled", "false"),
+    )
+    stub = SynthesizerStub(tts_channel())
 
-    plan = [
-        (tts_oneshot, "run() one-shot", "nothing to play until it all arrives"),
-        (tts_server_stream, "run_stream() server-stream", "one RPC, chunks as the service emits them"),
-        (tts_bistream, "create_bistream() incremental", "text written sentence by sentence, as an LLM would"),
-    ]
+    async def requests():
+        yield tts_pb2.StreamSynthesisRequest(
+            options=tts_pb2.SynthesisOptions(
+                voice=voice, role=role, output_audio_spec=audio_format, loudness_normalization_type=tts_pb2.LUFS
+            )
+        )
+        parts = sentences(text) if mode is TtsMode.INCREMENTAL else [text]
+        for index, part in enumerate(parts):
+            if index:
+                await asyncio.sleep(TTS_INPUT_GAP_SECONDS)
+            events.append({"kind": "input", "at_s": time.monotonic() - started, "text": part})
+            yield tts_pb2.StreamSynthesisRequest(synthesis_input=tts_pb2.SynthesisInput(text=part))
+            if mode is TtsMode.INCREMENTAL:
+                yield tts_pb2.StreamSynthesisRequest(force_synthesis=tts_pb2.ForceSynthesisEvent())
+
+    if mode is TtsMode.BUFFERED:
+        events.append({"kind": "input", "at_s": time.monotonic() - started, "text": text})
+        call = stub.UtteranceSynthesis(
+            tts_pb2.UtteranceSynthesisRequest(
+                text=text,
+                hints=[tts_pb2.Hints(voice=voice), tts_pb2.Hints(role=role)],
+                output_audio_spec=audio_format,
+                loudness_normalization_type=tts_pb2.UtteranceSynthesisRequest.LUFS,
+                unsafe_mode=True,
+            ),
+            metadata=metadata,
+            timeout=TTS_PROBE_TIMEOUT_SECONDS,
+        )
+    elif mode in (TtsMode.STREAMED, TtsMode.INCREMENTAL):
+        call = stub.StreamSynthesis(requests(), metadata=metadata, timeout=TTS_PROBE_TIMEOUT_SECONDS)
+    else:
+        raise ValueError(f"Unknown synthesis mode: {mode}")
+    error = None
+    try:
+        async for part in call:
+            chunks.append(part.audio_chunk.data)
+            events.append(
+                {
+                    "kind": "audio",
+                    "at_s": time.monotonic() - started,
+                    "bytes": len(part.audio_chunk.data),
+                    "text": part.text_chunk.text,
+                    "start_ms": part.start_ms,
+                    "length_ms": part.length_ms,
+                    "words": [
+                        {"word": word.word, "start_ms": word.start_ms, "length_ms": word.length_ms}
+                        for word in part.word_timings
+                    ],
+                }
+            )
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {exc}"
+    finally:
+        call.cancel()
+    audio = b"".join(chunks)
+    row = {
+        "mode": mode,
+        "voice": voice,
+        "role": role,
+        "sample_rate": sample_rate,
+        "input_sha256": hashlib.sha256(text.encode()).hexdigest(),
+        "pcm_sha256": hashlib.sha256(audio).hexdigest(),
+        "total_s": time.monotonic() - started,
+        "audio_s": len(audio) / (sample_rate * 2),
+        "events": events,
+        "error": error or (None if audio else "No audio returned"),
+        **tts_timing(events, sample_rate),
+    }
+    return row, audio
+
+
+async def run_tts_lane(repeats: int, voice: str, role: str, sample_rates: list[int], output: Path | None) -> list[dict]:
+    print("\n=== LANE A — TTS: received PCM, not caller-heard latency ===")
+    print("Warming only the shared transport; every synthesis attempt remains in the results.")
+    async with asyncio.timeout(TTS_PROBE_TIMEOUT_SECONDS):
+        await tts_channel().channel_ready()
+    if output is not None:
+        output.mkdir(parents=True, exist_ok=False)
     rows = []
-    for runner, label, note in plan:
-        try:
-            rows.append(await measure_tts(runner, LONG_TEXT, label, note, repeats))
-        except Exception as e:
-            rows.append({"approach": label, "error": f"{type(e).__name__}: {str(e)[:180]}"})
+    modes = list(TtsMode)
+    for repeat in range(repeats):
+        for sample_rate in sample_rates:
+            for mode in modes[repeat % len(modes) :] + modes[: repeat % len(modes)]:
+                row, audio = await measure_tts(mode, LONG_TEXT, voice, role, sample_rate)
+                row["repeat"] = repeat + 1
+                rows.append(row)
+                if output is not None:
+                    stem = f"{repeat + 1}-{sample_rate}-{mode}"
+                    (output / f"{stem}.json").write_text(json.dumps(row, ensure_ascii=False, indent=2))
+                    (output / f"{stem}.wav").write_bytes(to_wav(audio, 1, sample_rate))
+                print(json.dumps({key: value for key, value in row.items() if key != "events"}), flush=True)
     return rows
 
 
@@ -288,39 +331,17 @@ async def run_stt_lane() -> list[dict]:
 
 
 def print_tts(rows: list[dict]) -> None:
-    print(f"{'approach':<32} {'1st audio':>10} {'spread':>12} {'total':>9} {'chunks':>7} {'audio':>8}  note")
-    print("-" * 118)
-    for row in rows:
-        if "error" in row:
-            print(f"{row['approach']:<32} {'FAILED':>10}  {row['error']}")
-            continue
-        print(
-            f"{row['approach']:<32} {row['first_audio_s']:>9.2f}s {row['first_spread']:>12} "
-            f"{row['total_s']:>8.2f}s {row['chunks']:>7} {row['audio_s']:>7.1f}s  {row['note']}"
-        )
-
-    good = [r for r in rows if "error" not in r]
-    progressive = [r for r in good if r["chunks"] > 1]
-    oneshot = [r for r in good if r["chunks"] == 1]
-    print()
-    for row in oneshot:
-        print(f"{row['approach']}: {row['chunks']} chunk for {row['audio_s']:.1f}s of audio — NOT progressive.")
-    if not progressive:
-        print("\nVERDICT: nothing streams. AGENTS.md's cascade verdict stands, now confirmed on gRPC too.")
-        return
-    best = min(progressive, key=lambda r: r["first_audio_s"])
-    print(
-        f"\nVERDICT: only {best['approach']} is progressive "
-        f"({best['chunks']} chunks, first at {best['first_audio_s']:.2f}s)."
-    )
-    if oneshot:
-        baseline = min(oneshot, key=lambda r: r["total_s"])
-        print(
-            f"         Same text one-shot: {baseline['total_s']:.2f}s before ANY audio exists "
-            f"→ {baseline['total_s'] - best['first_audio_s']:.2f}s of dead air removed."
-        )
-    print("         So 'utteranceSynthesis does not stream' is still true — but the SDK exposes a")
-    print("         SEPARATE streaming-synthesis API that AGENTS.md's HTTP-era measurement never saw.")
+    for sample_rate in sorted({row["sample_rate"] for row in rows}):
+        for mode in TtsMode:
+            attempts = [row for row in rows if row["mode"] is mode and row["sample_rate"] == sample_rate]
+            good = [row for row in attempts if row["error"] is None]
+            first = f"{median([row['first_audio_s'] for row in good]):.3f}s" if good else "n/a"
+            early = sum(row["before_last_input"] for row in good)
+            print(
+                f"{sample_rate} Hz {mode}: {len(good)}/{len(attempts)} complete; first PCM {first}; before final input {early}/{len(attempts)}"
+            )
+    print("Chunk count alone cannot establish progressivity. Inspect input/audio timestamps, word timings and WAVs.")
+    print("No full-handler, PSTN, grounding or rollout verdict follows from this synthesis-only probe.")
 
 
 def print_stt(rows: list[dict]) -> None:
@@ -364,19 +385,37 @@ async def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lane", choices=["tts", "stt", "roles", "all"], default="all")
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument(
+        "--voice",
+        choices=[voice.value for voice in YandexVoiceEnum],
+        default=YandexVoiceEnum.ALENA.value,
+    )
+    parser.add_argument("--role", default="neutral")
+    parser.add_argument("--sample-rates", type=int, nargs="+", default=[8000, 24000])
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.repeats < 1 or any(rate <= 0 for rate in args.sample_rates):
+        parser.error("Repeats and sample rates must be positive")
 
     if not CONFIG.YANDEX_API_KEY or not CONFIG.YANDEX_FOLDER_ID:
         print("YANDEX_API_KEY / YANDEX_FOLDER_ID required")
         return 2
 
-    if args.lane in ("tts", "all"):
-        print_tts(await run_tts_lane(args.repeats))
-    if args.lane in ("stt", "all"):
-        print_stt(await run_stt_lane())
-    if args.lane in ("roles", "all"):
-        await run_roles_lane()
-    return 0
+    failed = False
+    try:
+        if args.lane in ("tts", "all"):
+            rows = await run_tts_lane(args.repeats, args.voice, args.role, args.sample_rates, args.output)
+            print_tts(rows)
+            failed |= any(row["error"] for row in rows)
+        if args.lane in ("stt", "all"):
+            rows = await run_stt_lane()
+            print_stt(rows)
+            failed |= any("error" in row for row in rows)
+        if args.lane in ("roles", "all"):
+            await run_roles_lane()
+        return int(failed)
+    finally:
+        await close_tts_channels()
 
 
 if __name__ == "__main__":

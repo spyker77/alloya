@@ -113,7 +113,8 @@ class Config(BaseSettings):
     TELEPHONY_ECHO_CANCELLATION: bool = Field(default=True)
     REALTIME_MODEL: str = Field(default="speech-realtime-260528")
     EOU_MODEL_PATH: str = Field(default="/usr/local/share/alloya/smart-turn-v3.2.onnx")
-    EOU_RUNG_THRESHOLDS: tuple[float, ...] = Field(default=(0.99, 0.96))
+    EOU_RUNG_THRESHOLDS: tuple[float, ...] = Field(default=(0.97, 0.96, 0.77))
+    MANUAL_REPLY_DELAY_MS: int = Field(default=150)
 
     SENTRY_DSN: str = Field(default="")
     DADATA_API_KEY: str = Field(default="")

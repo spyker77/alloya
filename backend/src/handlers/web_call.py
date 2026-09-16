@@ -27,6 +27,7 @@ from src.handlers.call_helpers.messages import MessageBuilder, MessageInput, Tra
 from src.handlers.call_helpers.pcm_audio import resample_pcm16
 from src.handlers.call_helpers.provider import connect_realtime_ws, send_tool_response
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
+from src.handlers.call_helpers.response_lifecycle import ResponseCompletion
 from src.handlers.call_helpers.response_output import ResponseOrigin
 from src.handlers.call_helpers.session import BROWSER_AUDIO_FORMAT, BROWSER_BYTES_PER_MS
 from src.handlers.call_helpers.state import ConversationState, TokenUsage
@@ -282,8 +283,7 @@ class WebCallHandler(ControlPlaneMixin):
         if not self._cp_response_event_is_current(response):
             return
         if kind == "response.created":
-            self._cp_note_response_started(response.get("response", {}).get("id"))
-            await self._cp_caller_turns_reply_started()
+            await self._cp_on_response_created(response)
         if kind != "response.done":
             self.turn.mark_provider_event(kind)
         event_type = response.get("type")
@@ -443,10 +443,12 @@ class WebCallHandler(ControlPlaneMixin):
             "replaces_open_turn": replaces_open_turn,
         }
 
-    async def _cp_record_response_usage(self, response: dict) -> None:
-        usage = response.get("response", {}).get("usage", {})
-        if usage:
-            self.state.tokens.update_from_openai(usage, cached_inclusive=self.realtime.cached_tokens_inclusive)
+    async def _cp_record_response_usage(self, completion: ResponseCompletion) -> None:
+        if completion.usage:
+            self.state.tokens.update_from_openai(
+                completion.usage,
+                cached_inclusive=self.realtime.cached_tokens_inclusive,
+            )
 
     async def _cp_commit_caller_turn(self, text: str, placement: TurnPlacementEnum) -> None:
         messages = self.state.messages
@@ -607,6 +609,7 @@ class WebCallHandler(ControlPlaneMixin):
             "reason": reason,
             "compensations": self._cp_drain_compensations(),
             "tools": self.dispatcher.drain_tool_metrics(),
+            "turn_tape": self.tape.to_list(),
             **self.state.turn_summary(),
         }
 

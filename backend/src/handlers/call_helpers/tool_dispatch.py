@@ -23,7 +23,7 @@ from src.handlers.call_helpers.test_mode import (
     MCP_WRITE_REFUSED_MESSAGE,
     mark_test_arguments,
 )
-from src.handlers.call_helpers.tool_classification import classify_tools
+from src.handlers.call_helpers.tool_classification import WRITES_EXTERNAL_KEY, classify_tools
 from src.handlers.call_helpers.write_ledger import (
     IN_FLIGHT_FAILED_MESSAGE,
     MAX_UNKNOWN_CALLS_PER_CALL,
@@ -147,7 +147,7 @@ class ToolDispatcher:
         if generation != self.generation:
             return []
         tools.extend(
-            {**_to_realtime(tool_def), "writes_external": tool_def.writes_external} for tool_def in integration_tools
+            {**_to_realtime(tool_def), WRITES_EXTERNAL_KEY: tool_def.writes_external} for tool_def in integration_tools
         )
         mcp_tools = await self._mcp_tool_definitions()
         if generation != self.generation:
@@ -291,7 +291,7 @@ class ToolDispatcher:
                     "name": prefix + tool["name"],
                     "description": tool.get("description", ""),
                     "parameters": tool.get("parameters") or {"type": "object", "properties": {}},
-                    "writes_external": _mcp_writes_external(tool.get("annotations")),
+                    WRITES_EXTERNAL_KEY: _mcp_writes_external(tool.get("annotations")),
                 }
                 for tool in discovered
             )

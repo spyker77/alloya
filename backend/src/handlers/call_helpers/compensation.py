@@ -44,6 +44,7 @@ class CompensationEnum(StrEnum):
     DEAD_TURN_REPROMPT = "dead_turn_reprompt"
     DEAD_TURN_ESCALATED = "dead_turn_escalated"
     PROVIDER_CANCELLED_RESPONSE = "provider_cancelled_response"
+    REPLY_REQUEST_SUPERSEDED = "reply_request_superseded"
     EMPTY_TEXT_REPROMPT = "empty_text_reprompt"
     EMPTY_TEXT_RECONNECT = "empty_text_reconnect"
     PROVIDER_TRANSIENT_RECONNECT = "provider_transient_reconnect"
