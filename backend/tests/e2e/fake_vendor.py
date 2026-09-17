@@ -80,6 +80,9 @@ class OrderBook:
         self.orders.append(order)
         return len(self.orders)
 
+    def forget(self) -> None:
+        self.orders.clear()
+
 
 def build_vendor_app(orders: OrderBook) -> Starlette:
     async def create_order(request: Request) -> JSONResponse:
@@ -118,7 +121,16 @@ def build_introspection_app(orders: OrderBook) -> Starlette:
     async def received(request: Request) -> JSONResponse:
         return JSONResponse({"orders": orders.orders})
 
-    return Starlette(routes=[Route(RECEIVED_PATH, received, methods=["GET"])])
+    async def forget(request: Request) -> JSONResponse:
+        orders.forget()
+        return JSONResponse({"orders": orders.orders})
+
+    return Starlette(
+        routes=[
+            Route(RECEIVED_PATH, received, methods=["GET"]),
+            Route(RECEIVED_PATH, forget, methods=["DELETE"]),
+        ]
+    )
 
 
 async def serve(host: str, tls_port: int, introspection_port: int, tls_dir: str) -> None:

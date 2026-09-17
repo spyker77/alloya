@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 from tests.e2e.caller import speaking_caller
-from tests.e2e.seed import SPECIALIST_NAME
+from tests.e2e.seed import SPECIALIST_NAME, SPECIALIST_ROSTER_INDEX
 
 pytestmark = [pytest.mark.e2e, pytest.mark.reroute]
 
@@ -23,7 +23,7 @@ async def test_a_waiting_caller_does_not_get_routed_again(
     classifier_shape,
 ):
     await provider_shape(script="waiting")
-    await classifier_shape(target_sequence=[1, 0])
+    await classifier_shape(action="route", target_sequence=[SPECIALIST_ROSTER_INDEX, 0])
     caller_room = "e2e-reroute"
     room = await dial_and_await_room(room=caller_room)
     assert room

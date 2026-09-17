@@ -118,7 +118,7 @@ below separately allows up to 15 seconds to obtain its caller-side final usage.
 failures/completions, pending caller-audio counts and raw sequence-tagged transcripts.
 Actor-generated `caller` text and backend ASR `user` text remain distinct; canonical
 dialogue retains actor-transcript ownership and folds amendments through
-`_conversation_spec.py:fold_transcript_events`. These observations do not prove playback
+`_web_call.py:fold_transcript_events`. These observations do not prove playback
 or a provider's internal reason for hanging up. Unmeasured caller cost is `unknown`,
 including mixed known/unknown totals; explicit metered zero remains zero. Gemini usage
 metadata is retained without invented rates. OpenAI estimates require consistent
@@ -206,7 +206,7 @@ successful price answer: ordinary price journeys still fail when that notice
 replaces the required specialist answer. Fault-injected journeys must declare
 their different first-turn expectation before running and retain all later outcomes.
 
-`_conversation_spec.py:fold_transcript_events` matches wire `sequence` values,
+`_web_call.py:fold_transcript_events` matches wire `sequence` values,
 keeping amendments with the original transcript row, caller-send window and specialist.
 Interruption-only amendments update that same row; punctuation does not establish a cut.
 The KB-depth probe uses this reducer too, so transcript revisions do not count as extra answers.
@@ -257,11 +257,11 @@ The old `--threshold` and `--skip-judge` options are removed: a first-run judge 
 pooled pass threshold could hide later failures. Keyword checks remain narrow contracts,
 not a universal quality score; three passes are only a smoke test.
 
-`check_caller_pragmatics` uses the same attempt reporter, scenario-entry scorer,
+`check_team_collaboration --set reception` uses the same attempt reporter, scenario-entry scorer,
 `--runs`, `--holdout` and required `--output` contract. For example:
 
 ```bash
-make manual M=check_caller_pragmatics ARGS="--only criticism_changes_next_reply declined_alternative_stays_declined repeat_only_missing_detail criticism_without_task --runs 3 --output output/pragmatics.json"
+make manual M=reception_scenarios ARGS="--only criticism_changes_next_reply declined_alternative_stays_declined repeat_only_missing_detail criticism_without_task --runs 3 --output output/pragmatics.json"
 ```
 
 The conversation-quality cases score each caller turn: specific criticism must
@@ -289,6 +289,17 @@ Harnesses that touch the DB from the host (KB attach checks, anything importing 
 `DATABASE_URL` pointing at `localhost` — the repo-root `.env` aims at the docker-internal hostname `db`,
 which only resolves inside compose. One-liner: `export DATABASE_URL="$(grep -h '^DATABASE_URL' .env | cut -d= -f2- | sed 's|@db:|@localhost:|')"`.
 
+Every harness is an entry point that imports only `_`-prefixed modules; `make backend-lint` refuses an entry
+point that imports another (`backend/scripts/detect_harness_imports.py`). The shared layer: `_web_call.py` drives
+the real `/web-call` (connection, receiver tape with monotonic stamps and hooks, PCM/silence/linger primitives,
+SpeechKit caller synthesis, predicate waits) for every scripted harness; `_scripted_call.py` runs a scripted
+turn list with per-turn reply and answer stamps; `_conversation_runner.py` scores team and reception journeys;
+`_caller_bridge.py` bridges an AI caller (OpenAI realtime, GPT-Live or Gemini Live adapters) to the assistant;
+`_provider_socket.py` opens the raw Yandex realtime socket for the protocol probes; `_turn_scores.py` holds the
+timing scorers; `_judge.py` is the one LLM judge (`JUDGE_MODEL`) for quality, rubric and goal verdicts;
+`_team_scenarios.py`, `_reception_scenarios.py` and `_action_scenarios.py` are scenario data; `_provider_facts.py`
+writes the provider-evidence table.
+
 | `M=` | What it answers | Costs / needs |
 | --- | --- | --- |
 | `check_realtime_conformance` | Do the Yandex realtime protocol assumptions the handlers depend on still hold (barge-in truncate, no audio after `end_call`, tool-result ordering)? | real model — `YANDEX_API_KEY`, `YANDEX_FOLDER_ID` |
@@ -306,20 +317,16 @@ which only resolves inside compose. One-liner: `export DATABASE_URL="$(grep -h '
 | `eval_voice` | Full behavioural voice eval over a real `/web-call`, scored by an LLM judge. | real model + judge, dev stack up |
 | `check_rag_ab` | KB-retrieval A/B decision harness. | real model, dev stack up |
 | `check_reflection` | Does self-improvement learn the RIGHT lesson? 10 scored cases incl. clean-call, blameless-caller, a planted KB injection, and `smooth_but_invented_price` — the documented blind spot: the grounded pass is gated on the blind pass ON PURPOSE (ungating it invented a lesson on 50/50 clean calls). `--with-kb` passes the KB. **n=8 is noise here — use `--repeats 50 --concurrency 6`.** | real model, no stack needed |
-| `check_reply_discipline` | Does the assistant obey «одно-три предложения», and does it re-scope a caller's word («запись» → «запись звонков»)? Baseline: brevity breaks 32% of turns; parroting 0/147 — measure BEFORE editing a prompt. | real model + **`ffmpeg`**, dev stack up |
 | `check_summary_quality` | Paired A/B on the outcome-summary instruction over 28 adversarial transcripts (silent callers, denied pretexts, mind-changes): does «запрос — итог» name the caller's request without inventing one? Both arms run in the SAME window. | real model, no stack needed |
 | `check_kb_depth` | Grounded KB accuracy AND hallucination rate, by conversation depth, failure family (`--family depth\|openended\|bluffable\|bluffableprose\|continuation\|deferral\|injection\|qualifier\|contradiction\|temporal\|neardup`), prompt shape (`--shape strong\|customer\|concrete`) and KB size (`--pad`). `--arms injected` is the CAG comparison. n=8 CANNOT resolve these — use `--repeats 20`+. | real model, dev stack up |
-| `check_web_call` | Web-call liveness: greeting, STT, real assistant audio bytes. | dev stack up |
+| `check_web_call` | Web-call liveness on the shared driver: greeting, STT, real assistant audio bytes, shown-but-never-spoken lines. | dev stack up |
 | `probe_yandex_endpointing` | Can we commit an in-flight turn early? Prices the VAD window. | real model |
 | `check_telephony_qa` | Real-PSTN self-call QA. | **dials a real DID — costs money** |
 | `check_initial_message` | Real-PSTN consent/greeting matrix — the only check that 152-ФЗ consent is actually *spoken*. | **dials a real DID — costs money** |
 | `check_blocked_action` | What the assistant says when a tool it holds is refused at execute time. | real model, dev stack up |
 | `check_prompt_injection` | Injection across BOTH untrusted channels — what the caller says and what a tool result says (`--channel caller\|tool\|all`); includes the fenced/unfenced control that earns `fence_tool_result`. | real model, dev stack up |
-| `check_team_collaboration` | Mid-call handoff: does the router reach the right specialist and hand over context? | real model, dev stack up |
+| `check_team_collaboration` | Scripted voice conversations over the real `/web-call`, scored per turn by deterministic checks. `--set team` (default): mid-call handoff journeys — does the router reach the right specialist and hand over context. `--set reception`: the reception scenarios (`_reception_scenarios.py`: hard calls with digit and surname read-back, corrections and refusals; warmth on jokes, small talk and venting; caller pragmatics: criticism, declined alternatives, selective repetition; reply discipline: one to three sentences and no re-scoping of the caller's word). `--only` picks keys, `--holdout` scores fresh variants, `--output` is the evidence JSON the bank reads. | real model, dev stack up — one call per scenario per run |
 | `check_team_robustness` | Handoff under stress — peer teams, transfer depth cap, noisy/adversarial callers. | real model, dev stack up |
-| `check_hard_calls` | Awkward real-world calls: digit/surname read-back, corrections, refusals. | real model, dev stack up |
-| `check_conversational_warmth` | Does the assistant answer a joke, small talk, venting or a compliment like a warm receptionist — one human beat, then back to work — instead of «не могу»/«я ИИ»? | real model, dev stack up |
-| `check_caller_pragmatics` | Caller pragmatics over a real `/web-call`: specific criticism, declined alternatives, selective/full repetition, benign style requests versus injection, multi-intent speech, digression, urgency and action safety. Retained repeated attempts, required `--output`. | real model, dev stack up |
 | `check_fraud_detection` | Sole coverage of `classify_fraud`, including the false-positive side. | real model |
 | `check_yclients` | Sole e2e of any Integration Hub provider against a real vendor sandbox. | vendor creds |
 | `check_email` | Does Postbox accept a test email? Inbox placement and SPF/DKIM/DMARC require inspecting the received message. | Postbox static key pair; explicit `--to` |
@@ -335,7 +342,7 @@ which only resolves inside compose. One-liner: `export DATABASE_URL="$(grep -h '
 | `gen_rejection_asset` | Regenerates the committed inbound-rejection clip (assets/rejection_line_8k.pcm) after changing REJECTION_LINE or the platform voice. Commit the .pcm it writes. | real SpeechKit — kopecks |
 | `probe_callback_extract` | Does the real extractor distinguish callback authorization from visits/deliveries, preserve genuine mixed requests, extract dictated numbers and resolve callback time? Scores authorization first, as the executor does; a rejected request's unused fields are not a booking. Includes the retained production transcript, distractor digits and explicit callback-offer controls. | real model — kopecks |
 | `check_dashboard_numbers` | Recomputes the analytics summary, per-assistant rows and the daily series from raw SQL and compares them with the API. Run after touching analytics, billing cost columns or the call status machine. | dev stack up, seed user |
-| `probe_concurrency` | Dials N simultaneous inbound calls through our own SIP edge (loopback trunk, deleted afterwards) and counts rooms, established sessions and answered turns. Works on the e2e stack; on prod the inbound trunk admits only the carrier's address, so use `deploy/probe-concurrency.sh <ctx> <ns>` only after widening it in a maintenance window, or measure with real calls. | LiveKit API + DB of the target stack |
+| `probe_concurrency` | Dials N simultaneous inbound calls through our own SIP edge (loopback trunk, deleted afterwards) and counts rooms, established sessions and answered turns. `--window` is the maintenance-window form: widens the platform inbound trunk to admit the loopback INVITE, probes, restores the trunk exactly, and refuses to start while any room is live. Works on the e2e stack; on prod the inbound trunk admits only the carrier's address, so use `deploy/probe-concurrency.sh <ctx> <ns>` only after widening it in a maintenance window, or measure with real calls. | LiveKit API + DB of the target stack |
 | `check_demo_truthfulness` | Does the demo assistant answer the questions prospects actually ask (SMS? интеграции? перевод при занятом менеджере? свой номер? скорость?) truthfully — required facts present, known fabrications absent? 8-probe bank against the live demo config + KB; retries narrated turns; ≥7/8 floor (one Yandex flake allowed). `--full-handler` sends the same bank through real browser audio, VAD, shared KB compensation and SpeechKit, and reports caller-heard reply latency; use that arm after KB/control-plane changes. | real Yandex — kopecks |
 | `probe_kb_synth_brevity` | Does the off-band KB voice compress dense facts (rate tables, tariff grids) to a spoken headline + follow-up offer instead of reading them aloud — grounded, ≤4 sentences, no «Я узнала» narration? Also reports how many answers fit the 6s off-band deadline (informational: dense KBs ride the grounded redrive). | real Yandex (store + synthesis) — kopecks |
 | `probe_stt_post_transfer` | Can SpeechKit transcribe the caller↔operator legs from BYTES (no bucket), with per-channel attribution and word timings? | real SpeechKit — kopecks |
@@ -348,14 +355,14 @@ which only resolves inside compose. One-liner: `export DATABASE_URL="$(grep -h '
 | `bench_voice_amplua` | `VOICE_AMPLUA_COMPATIBILITY` vs the live provider — catches voice-enum rot. | real SpeechKit |
 | `sim_unit_economics` | Offline cost coverage, utilization/answer-rate sensitivity and partner-adjusted contribution; explicit BYN/KZT scenarios. | free |
 
-`provider_facts` is not a harness — it is the writer behind [`PROVIDER_FACTS.md`](PROVIDER_FACTS.md), where the
+`_provider_facts` is not a harness — it is the writer behind [`PROVIDER_FACTS.md`](PROVIDER_FACTS.md), where the
 `check_realtime_conformance gaps` probes record what Yandex actually did and when. Read that file before asserting
 provider behaviour anywhere.
 
 `make manual M=check_realtime_conformance ARGS="gaps manual-transcript-spans"` sends five successive audio turns,
 including a verbatim repeat and farewell, and prints commit IDs, transcript IDs, raw spans and reconciled deltas.
 This is a direct-provider probe, not handler/PSTN clearance. For the complete browser-provider journey, use
-`make manual M=check_caller_pragmatics ARGS="--only separate_transcript_spans --runs 3 --output output/transcript-spans.json"`.
+`make manual M=check_team_collaboration ARGS="--set reception --only separate_transcript_spans --runs 3 --output output/transcript-spans.json"`.
 Its scorer checks both the caller's separate transcript rows and audible replies; correct answers cannot mask
 accumulated caller history. Earlier-word revision, echo and reconnect orderings remain deterministic dual-handler tests.
 

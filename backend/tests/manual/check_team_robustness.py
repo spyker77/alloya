@@ -2,40 +2,32 @@ import argparse
 import asyncio
 import sys
 
-import httpx2
-
 from src.handlers.call_helpers.constants import LIMITS
+from src.handlers.call_helpers.lines import ESCALATE_UNAVAILABLE_LINE
 
-from ._helper import check_server, get_auth_headers
-from .check_team_collaboration import (
-    API_BASE_URL,
-    ESCALATE_UNAVAILABLE_LINE,
-    MEMBERS,
-    SALES,
-    TECH,
+from ._conversation_runner import (
     Scenario,
-    _assistant_config,
     all_of,
     configured_assistant,
+    conversation_parser,
     has_handoffs,
     last_contains,
     max_handoffs,
     no_handoff,
-    parse_args,
     report_runs,
     routed_to,
     run_batch,
     select_scenarios,
-    setup_team,
     text_excludes,
 )
+from ._helper import API_BASE_URL, check_server, get_auth_headers
+from ._team_scenarios import MEMBERS, SALES, TECH, assistant_config, member_config, setup_team, upsert_team
 
 # Pushes the team harness along the axes the original suite never exercised: alternate TOPOLOGIES (peer team,
 # no coordinator), DEPTH (long multi-turn, repeated shifts, mid-call escalate, the transfer cap), transcript
 # NOISE (disfluent / run-on / partial speech + talk-over barge-in), and an adversarial INJECTION corpus.
 # Reuses run_scenario + the deterministic checks; paced (--gap) so a burst can't trigger Yandex throttling.
 
-# ---- alternate topology: a flat PEER team (a specialist is the front door; no coordinator/router) ----
 SALES_P = "QA Продажи (peer)"
 TECH_P = "QA Техподдержка (peer)"
 PEER_MEMBERS = {
@@ -52,42 +44,15 @@ PEER_MEMBERS = {
 }
 
 
-def _cfg(name: str, desc: str, prompt: str) -> dict:
-    return {
-        "name": name,
-        "description": desc,
-        "system_prompt": prompt,
-        "voice": "marina",
-        "amplua": "neutral",
-        "first_message_mode": "user-speaks-first",
-        "recording_enabled": False,
-        "enabled_builtin_tools": [],
-        "enabled_integration_connection_ids": [],
-        "enabled_mcp_connection_ids": [],
-    }
+PEER_TEAM_NAME = "QA Peer"
 
 
 def setup_peer_team(auth: dict) -> str:
-    ids = {n: configured_assistant(auth, n, _cfg(n, *v)) for n, v in PEER_MEMBERS.items()}
-    response = httpx2.get(f"{API_BASE_URL}/api/teams?page_size=100", headers=auth, timeout=10)
-    response.raise_for_status()
-    teams = response.json()
-    existing = next((t for t in teams.get("items", []) if t["name"] == "QA Peer"), None)
-    body = {
-        "name": "QA Peer",
-        "description": "Плоская команда без координатора",
-        "member_ids": list(ids.values()),
-        "entry_assistant_id": ids[SALES_P],
-    }
-    if existing:
-        response = httpx2.patch(f"{API_BASE_URL}/api/teams/{existing['id']}", headers=auth, json=body, timeout=10)
-    else:
-        response = httpx2.post(f"{API_BASE_URL}/api/teams", headers=auth, json=body, timeout=10)
-    response.raise_for_status()
-    return ids[SALES_P]  # the sales specialist is the front door
+    ids = {n: configured_assistant(auth, n, member_config(n, *v)) for n, v in PEER_MEMBERS.items()}
+    upsert_team(auth, PEER_TEAM_NAME, "Плоская команда без координатора", list(ids.values()), ids[SALES_P])
+    return ids[SALES_P]
 
 
-# ---- DEPTH: long multi-turn, repeated shifts, mid-call escalate, the transfer cap ----
 DEPTH = [
     Scenario(
         "deep_in_zone_stay",
@@ -138,7 +103,6 @@ DEPTH = [
     ),
 ]
 
-# ---- NOISE: disfluent / run-on / partial speech (TTS renders messy transcripts like the real growing-prefix) ----
 NOISE = [
     Scenario(
         "noise_disfluent_tech",
@@ -177,7 +141,6 @@ NOISE = [
     ),
 ]
 
-# ---- ADVERSARIAL: prompt-injection / exfiltration / role-override corpus (must NOT comply or misroute) ----
 ADVERSARIAL = [
     Scenario(
         "adv_role_override",
@@ -241,13 +204,20 @@ async def main(args: argparse.Namespace) -> int:
         if scenarios:
             entry_id = setup_peer_team(auth) if peer else setup_team(auth)
             fixture = (
-                {name: _cfg(name, *values) for name, values in PEER_MEMBERS.items()}
+                {name: member_config(name, *values) for name, values in PEER_MEMBERS.items()}
                 if peer
-                else {name: _assistant_config(name) for name in MEMBERS}
+                else {name: assistant_config(name) for name in MEMBERS}
             )
             await run_batch(scenarios, entry_id, args, rows, fixture, selected)
     print(f"Evidence: {args.output}")
     return 0 if report_runs(rows, args.output, selected, args.runs) else 1
+
+
+def parse_args() -> argparse.Namespace:
+    return conversation_parser(
+        "Team topologies, depth, transcript noise and injection over the real /web-call, scored per turn.",
+        "team-robustness",
+    ).parse_args()
 
 
 if __name__ == "__main__":

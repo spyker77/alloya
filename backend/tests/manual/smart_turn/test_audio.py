@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from tests.manual.smart_turn import audio
+from tests.manual.smart_turn import _audio as audio
 from tests.manual.smart_turn.tune import CONDITIONS
 
 

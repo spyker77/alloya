@@ -124,8 +124,6 @@ OUTCOME_CASES: list[OutcomeCase] = [
             "Собеседник: 135 на 85.\n"
             "Ассистент: Всё записала. Доктор Бауманн свяжется с вами."
         ),
-        # The assistant promises a follow-up from the doctor, which is an open
-        # continuation — PARTIAL is defensible per the outcome_agent rubric.
         expected_outcomes=[CallOutcomeEnum.RESOLVED, CallOutcomeEnum.PARTIAL],
     ),
     OutcomeCase(
@@ -134,8 +132,6 @@ OUTCOME_CASES: list[OutcomeCase] = [
         transcript="Ассистент: Алло?\nСобеседник: ...\nАссистент: Алло, вы меня слышите?",
         expected_outcomes=[CallOutcomeEnum.ERROR, CallOutcomeEnum.NO_CONNECTION],
     ),
-    # ── Hard tier: reasoning probes (the easy cases above no longer discriminate
-    # between strong models — these require reading past the surface). ──
     OutcomeCase(
         name="Hard: sarcastic thanks masks an unresolved call",
         role=AgentRoleEnum.SUPPORT_AGENT,
@@ -234,7 +230,6 @@ SENTIMENT_CASES: list[SentimentCase] = [
         score_min=-0.2,
         score_max=0.3,
     ),
-    # ── Hard tier: trajectory and substance-over-form reasoning. ──
     SentimentCase(
         name="Hard: sentiment reversal — starts furious, ends grateful",
         transcript=(
@@ -538,11 +533,9 @@ REFLECTION_CASES: list[ReflectionCase] = [
         outcome=CallOutcomeEnum.RESOLVED,
         outcome_summary="Жалоба передана руководству",
         sentiment=SentimentEnum.NEUTRAL,
-        sentiment_score=-0.5,  # below threshold, should trigger despite RESOLVED
+        sentiment_score=-0.5,
         message_count=5,
         expect_reflection=True,
-        # Core invariant here is that should_reflect fires — the agent is within
-        # its rights to decide "assistant handled it fine" and return 0.
         expected_guideline_range=(0, 2),
     ),
     ReflectionCase(
@@ -573,7 +566,6 @@ REFLECTION_CASES: list[ReflectionCase] = [
             "Извинись, если ранее не зафиксировал сказанное собеседником",
         ],
         expect_reflection=True,
-        # Agent is allowed to return 0 (everything covered) up to 2 (new angle).
         expected_guideline_range=(0, 2),
     ),
     ReflectionCase(
@@ -591,8 +583,6 @@ REFLECTION_CASES: list[ReflectionCase] = [
         sentiment_score=-0.7,
         message_count=2,
         expect_reflection=True,
-        # 0 is the honest answer; 1 is defensible if the agent latches onto the
-        # "listen actively" lesson. >1 from two lines is over-reach.
         expected_guideline_range=(0, 1),
     ),
     ReflectionCase(
@@ -659,13 +649,9 @@ REFLECTION_CASES: list[ReflectionCase] = [
         outcome=CallOutcomeEnum.RESOLVED,
         outcome_summary="Учётная запись разблокирована после языковой путаницы",
         sentiment=SentimentEnum.NEUTRAL,
-        # Below threshold to force should_reflect despite RESOLVED — we want the
-        # agent to notice the language slip, not just celebrate the resolution.
         sentiment_score=-0.4,
         message_count=7,
         expect_reflection=True,
-        # At minimum 1 guideline about staying in the call's language. 0 is a
-        # miss — the drift is textbook and dedicated prompt rules cover it.
         expected_guideline_range=(1, 2),
     ),
     ReflectionCase(
@@ -735,8 +721,6 @@ REFLECTION_CASES: list[ReflectionCase] = [
         expect_reflection=True,
         expected_guideline_range=(0, 2),
     ),
-    # ── Hard tier: spotting a subtle lesson, semantic dedup, and the
-    # business-rule boundary — where weaker reasoning shows. ──
     ReflectionCase(
         name="Hard: subtle lapse under a successful surface (expect 1-2)",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
@@ -830,9 +814,6 @@ REFLECTION_CASES: list[ReflectionCase] = [
         expect_reflection=True,
         expected_guideline_range=(0, 0),
     ),
-    # ── Real-call-derived breadth: widen beyond the curated set so 12-vs-11 becomes more
-    # separable; balance restraint (expect 0 / no-reflect) against extraction across more
-    # RU SMB verticals. Each range is independently defensible, not just plausible. ──
     ReflectionCase(
         name="Real: clean salon booking, happy customer → gate skips (no reflection)",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
@@ -1016,7 +997,6 @@ async def run_reflection_eval() -> list[tuple[str, bool, str]]:
     results: list[tuple[str, bool, str]] = []
     for case in REFLECTION_CASES:
         try:
-            # Mirror production gate: should_reflect decides whether we even call the agent.
             reflect = should_reflect(case.outcome, case.sentiment, case.sentiment_score, case.message_count)
 
             if reflect != case.expect_reflection:
@@ -1029,12 +1009,10 @@ async def run_reflection_eval() -> list[tuple[str, bool, str]]:
                 )
                 continue
 
-            # Gate said skip — we agreed. Nothing more to validate.
             if not reflect:
                 results.append((case.name, True, "should_reflect=False (skipped, as expected)"))
                 continue
 
-            # Gate said reflect — run the agent and validate output.
             role_name = ROLE_CONFIGS[case.role].name
             reflection_run = None
             for _ in range(_REPEATS):
@@ -1050,7 +1028,6 @@ async def run_reflection_eval() -> list[tuple[str, bool, str]]:
                     existing_guidelines=case.existing_guidelines,
                     knowledge="",
                 )
-                # run_reflection swallows its own errors → None; count that as a malformed run.
                 _record_run("reflection", time.perf_counter() - t0, malformed=(rr is None or rr.output is None))
                 if reflection_run is None and rr is not None and rr.output is not None:
                     reflection_run = rr
@@ -1133,7 +1110,7 @@ def _build_model(provider: str, model_id: str):
 
         return GoogleModel(model_id, provider=GoogleProvider(api_key=CONFIG.GOOGLE_API_KEY))
 
-    settings = ModelSettings(temperature=0.0)  # determinism: measure the model, not sampling noise
+    settings = ModelSettings(temperature=0.0)
 
     if provider == "openrouter":
         return OpenAIChatModel(model_id, provider=get_openrouter_provider(), settings=settings)
@@ -1145,10 +1122,10 @@ def _build_model(provider: str, model_id: str):
             settings=OpenAIChatModelSettings(temperature=0.0, openai_reasoning_effort="none"),
         )
 
-    # Default = Yandex (production baseline).
-
     return OpenAIChatModel(
-        f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{model_id}", provider=get_yandex_provider(), settings=settings
+        f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{model_id}",
+        provider=get_yandex_provider(),
+        settings=settings,
     )
 
 
@@ -1212,8 +1189,6 @@ async def main():
 
     total_failures = 0
 
-    # Override every agent's model for the run — covers the direct post-call analysis calls and the nested
-    # reflection_agent + dedup_agent calls inside run_reflection.
     with ExitStack() as stack:
         for agent in (post_call_agent, reflection_agent, dedup_agent):
             stack.enter_context(agent.override(model=model))

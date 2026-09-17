@@ -14,8 +14,8 @@ from src.handlers.call_helpers.constants import (
     MANUAL_SPECULATIVE_SILENCE_MS,
 )
 
-from . import ru_corpus
-from .audio import add_noise, decode_to_16k, degrade_via_8k, through_carrier_leg
+from . import _corpus as corpus
+from ._audio import add_noise, decode_to_16k, degrade_via_8k, through_carrier_leg
 
 SILENCE_LEADS_MS = [0, 20, 40, 60, 100, 200, 400]
 FALSE_CUTOFF_BUDGETS = [0.01, 0.02, 0.05]
@@ -365,7 +365,7 @@ def main() -> None:
 
     det = EndOfUtteranceDetector(args.model)
     if args.ru_cache_dir:
-        clips = asyncio.run(ru_corpus.build_or_load(args.ru_cache_dir, args.ru_audio_dir))
+        clips = asyncio.run(corpus.build_or_load(args.ru_cache_dir, args.ru_audio_dir))
         source = f"ru-self-labelled ({'recorded' if args.ru_audio_dir else 'tts'})"
     elif args.data_dir:
         clips = load_clips(sorted(Path(args.data_dir).glob("*.parquet")), args.lang, args.synthetic, args.cap)
@@ -374,7 +374,7 @@ def main() -> None:
         raise SystemExit("Pass --data-dir (pipecat eval set) or --ru-cache-dir (self-labelling RU corpus)")
     y = np.array([c for _, c in clips])
     print(f"{source}  n={len(clips)}  complete={y.mean():.0%}\n")
-    sources = ru_corpus.recordings(args.ru_cache_dir) if args.holdout and args.ru_cache_dir else None
+    sources = corpus.recordings(args.ru_cache_dir) if args.holdout and args.ru_cache_dir else None
     if args.holdout and sources is None:
         raise SystemExit("--holdout needs --ru-cache-dir (recording ids come from its manifest)")
 

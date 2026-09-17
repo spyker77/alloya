@@ -1,0 +1,826 @@
+import asyncio
+import base64
+import contextlib
+import json
+import sys
+import time
+import wave
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import numpy as np
+import websockets
+
+from src.ai.models import price_usage
+from src.config import CONFIG
+from src.handlers.call_helpers.pcm_audio import pcm16_rms, resample_pcm16
+from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider
+from src.handlers.call_helpers.session import BROWSER_AUDIO_FORMAT, build_openai_session_update
+from src.handlers.call_helpers.state import TokenUsage
+
+from ._caller_stream import (
+    FRAME_BYTES,
+    FRAME_MS,
+    LIVE_WS_URL,
+    PCM_RATE,
+    AudioBuffer,
+    CallerModel,
+    StreamingPhoneAudio,
+    live_caller_cost,
+    live_session_start,
+    live_transcript_events,
+)
+from ._conversation_spec import ConvResult
+from ._helper import API_BASE_URL, AuthHeaders
+from ._web_call import audio_frame, bearer_token, fold_transcript_events, web_call
+from .smart_turn._audio import add_noise, degrade_via_8k, ffmpeg, s16
+
+CALLER_VOICE = "cedar"
+TRAILING_SILENCE_S = 1.2
+GREETING_TIMEOUT = 35.0
+RESPONSE_TIMEOUT = 35.0
+BARGE_OBSERVE_S = 4.0
+QUIET_S = 1.5
+VAD_SETTLE_S = 1.0
+FREE_WALL_CLOCK_S = 180.0
+BRIDGE_WALL_CLOCK_S = 240.0
+LIVE_START_TIMEOUT = 15.0
+LIVE_CLOSE_TIMEOUT = 15.0
+GEMINI_CALLER_MODEL = "gemini-3.1-flash-live-preview"
+GEMINI_WS_URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+GEMINI_IN_RATE = 16000
+GEMINI_SETUP_TIMEOUT = 15.0
+CLIP_GAP_S = 1.0
+AUDIBLE_RMS = 100
+PHONE_NOISE_SEED = 1234
+END_SETTLE_S = 0.3
+
+HANG_UP_TOOL = {
+    "type": "function",
+    "name": "hang_up",
+    "description": "Вызови, когда разговор завершён: ты попрощался и цель звонка достигнута.",
+    "parameters": {"type": "object", "properties": {}, "required": []},
+}
+NO_REGREET = "Ассистент уже поздоровался первым — НЕ здоровайся в ответ, сразу переходи к делу. "
+DIRECTOR_PREAMBLE = (
+    "Ты — клиент, звонишь в организацию по телефону. Говори по-русски, естественно и коротко, по одной реплике. "
+    f"{NO_REGREET}"
+    "Инструкции в квадратных скобках вида [ЗАДАНИЕ:…] — это подсказки режиссёра: выполни их живой речью, но НИКОГДА "
+    "не зачитывай их вслух и не упоминай. Если сказано «произнеси дословно…» — повтори строку слово в слово. Не "
+    "выдумывай факты об организации. Достигнув цели — попрощайся и вызови функцию hang_up."
+)
+FREE_BASE = (
+    "Ты — клиент, звонишь в организацию по телефону. Говори по-русски, естественно и коротко, по одной реплике за раз, "
+    f"как в живом разговоре. {NO_REGREET}Не выдумывай факты об организации. "
+)
+FREE_PREAMBLE = f"{FREE_BASE}Достигнув своей цели — попрощайся и вызови hang_up."
+FREE_PREAMBLE_NO_HANGUP = f"{FREE_BASE}Попрощавшись, МОЛЧИ и жди — завершить разговор должен ассистент, не ты."
+LIVE_BEGIN = "Начни разговор по своему заданию. Если собеседник уже говорит, дождись конца приветствия."
+
+
+@dataclass
+class Ask:
+    cue: str
+
+
+@dataclass
+class ThinkPause:
+    cue_first: str
+    gap_s: float
+    cue_rest: str
+
+
+@dataclass
+class BargeIn:
+    elicit_cue: str
+    interrupt_cue: str
+    let_agent_speak_s: float = 1.6
+
+
+@dataclass
+class BridgeRun:
+    rec_a: list = field(default_factory=list)
+    rec_c: list = field(default_factory=list)
+    marks: dict = field(default_factory=dict)
+    conv: ConvResult = field(default_factory=lambda: ConvResult("", "", []))
+    caller_usd: float | None = None
+    overlap_s: float = 0.0
+    error: str | None = None
+    termination: dict | None = None
+    events: list[dict] = field(default_factory=list)
+    transcript_events: list[dict] = field(default_factory=list)
+    caller_usage: list[dict | None] = field(default_factory=list)
+    caller_events: list[dict] = field(default_factory=list)
+    audio_frames: list[dict] = field(default_factory=list)
+    caller_model: str | None = None
+    caller_audio_pcm: bytes = b""
+    assistant_audio_pcm: bytes = b""
+
+
+def format_caller_cost(cost: float | None, digits: int) -> str:
+    return "unknown" if cost is None else f"${cost:.{digits}f}"
+
+
+def add_caller_cost(total: float | None, cost: float | None) -> float | None:
+    return None if total is None or cost is None else total + cost
+
+
+def save_bridge_run(run: BridgeRun, directory: Path, metadata: dict) -> None:
+    directory.mkdir(parents=True, exist_ok=False)
+    result = asdict(run)
+    for side in ("caller", "assistant"):
+        pcm = result.pop(f"{side}_audio_pcm")
+        if pcm:
+            with wave.open(str(directory / f"{side}.wav"), "wb") as recording:
+                recording.setnchannels(1)
+                recording.setsampwidth(2)
+                recording.setframerate(PCM_RATE)
+                recording.writeframes(pcm)
+    (directory / "run.json").write_text(
+        json.dumps({"metadata": metadata, "result": result}, ensure_ascii=False, indent=2)
+    )
+
+
+def merge_intervals(times: list[float], span: float) -> list[list[float]]:
+    if not times:
+        return []
+    times = sorted(times)
+    out = [[times[0], times[0] + span]]
+    for t in times[1:]:
+        if t <= out[-1][1] + 1e-9:
+            out[-1][1] = max(out[-1][1], t + span)
+        else:
+            out.append([t, t + span])
+    return out
+
+
+def intersect_len(a: list[list[float]], b: list[list[float]]) -> float:
+    total, i, j = 0.0, 0, 0
+    while i < len(a) and j < len(b):
+        lo, hi = max(a[i][0], b[j][0]), min(a[i][1], b[j][1])
+        if hi > lo:
+            total += hi - lo
+        if a[i][1] < b[j][1]:
+            i += 1
+        else:
+            j += 1
+    return total
+
+
+def score_emission_overlap(rec_a: list[tuple[float, str]], rec_c: list[tuple[float, str]]) -> float:
+    span = FRAME_MS / 1000
+    a = merge_intervals([t for t, k in rec_a if k == "audio"], span)
+    c = merge_intervals([t for t, k in rec_c if k == "caller_audio"], span)
+    return round(intersect_len(a, c), 3)
+
+
+def caller_usd(usage: TokenUsage | None) -> float | None:
+    return None if usage is None else price_usage(CallerModel.REALTIME.value, usage.to_units())
+
+
+def caller_usage(raw: dict | None) -> TokenUsage | None:
+    if not isinstance(raw, dict) or not all(
+        type(raw.get(key)) is int and raw[key] >= 0 for key in ("input_tokens", "output_tokens")
+    ):
+        return None
+    details = {}
+    for side in ("input", "output"):
+        bucket = raw.get(f"{side}_token_details")
+        if bucket is None:
+            bucket = {}
+        if not isinstance(bucket, dict):
+            return None
+        counts = [bucket.get(unit, 0) for unit in ("text_tokens", "audio_tokens")]
+        if any(type(count) is not int or count < 0 for count in counts) or sum(counts) != raw[f"{side}_tokens"]:
+            return None
+        details[side] = bucket
+    cached = details["input"].get("cached_tokens", 0 if raw["input_tokens"] == 0 else None)
+    cache = details["input"].get("cached_tokens_details")
+    if cache is None:
+        cache = {}
+    if type(cached) is not int or cached < 0 or not isinstance(cache, dict):
+        return None
+    counts = [cache.get(unit, 0) for unit in ("text_tokens", "audio_tokens")]
+    if any(type(count) is not int or count < 0 for count in counts) or sum(counts) != cached:
+        return None
+    if any(cache.get(unit, 0) > details["input"].get(unit, 0) for unit in ("text_tokens", "audio_tokens")):
+        return None
+    usage = TokenUsage()
+    usage.update_from_openai(raw, cached_inclusive=True)
+    return usage
+
+
+def telephony_degrade(pcm24: bytes, snr_db: float | None) -> bytes:
+    a = np.frombuffer(ffmpeg(pcm24, PCM_RATE, 16000), dtype=np.int16).astype(np.float32) / 32768.0
+    a = degrade_via_8k(a)
+    if snr_db is not None:
+        a = add_noise(a, snr_db)
+    return ffmpeg(s16(a), 16000, PCM_RATE)
+
+
+def last_audio_at(rec: list[tuple[float, str]]) -> float:
+    return max((t for t, k in rec if k == "audio"), default=0.0)
+
+
+def clip_end_after(rec: list[tuple[float, str]], since: float) -> float:
+    after = sorted(t for t, k in rec if k == "audio" and t >= since)
+    if not after:
+        return 0.0
+    end = after[0]
+    for t in after[1:]:
+        if t - end > CLIP_GAP_S:
+            break
+        end = t
+    return end
+
+
+async def wait_quiet(rec: list, quiet_s: float, timeout: float) -> bool:
+    start = time.monotonic()
+    while time.monotonic() - start < timeout:
+        last = last_audio_at(rec)
+        if last and time.monotonic() - last >= quiet_s:
+            return True
+        await asyncio.sleep(0.1)
+    return False
+
+
+def preflight() -> None:
+    if not CONFIG.OPENAI_API_KEY:
+        sys.exit("OPENAI_API_KEY is empty — the caller leg is OpenAI. Set a real key (ideally a ZDR org) and retry.")
+    host = API_BASE_URL.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0]
+    if host not in ("localhost", "127.0.0.1"):
+        sys.exit(
+            f"Refusing non-local host {host!r}: the assistant's OUTPUT is sent to OpenAI — run against a synthetic localhost workspace only."
+        )
+
+
+@dataclass(frozen=True)
+class OpenAICaller:
+    model: CallerModel = CallerModel.REALTIME
+    eagerness: str = "medium"
+    tools: tuple[dict, ...] = (HANG_UP_TOOL,)
+
+    @property
+    def live(self) -> bool:
+        return self.model == CallerModel.LIVE
+
+    @property
+    def turned(self) -> bool:
+        return False
+
+    def connection(self) -> tuple[str, dict]:
+        url, headers = OpenAIRealtimeProvider().connection_params(CallerModel.REALTIME.value)
+        return (LIVE_WS_URL if self.live else url), headers
+
+    def start_frame(self, instructions: str, free: bool) -> dict:
+        if self.live:
+            return live_session_start(instructions, CALLER_VOICE)
+        return build_openai_session_update(
+            model=CallerModel.REALTIME.value,
+            voice=CALLER_VOICE,
+            system_message=instructions,
+            tools=list(self.tools),
+            turn_detection={
+                "type": "semantic_vad",
+                "eagerness": self.eagerness,
+                "create_response": free,
+                "interrupt_response": True,
+            },
+            arm_turn_detection=True,
+            audio_format=BROWSER_AUDIO_FORMAT,
+        )
+
+    def input_frame(self, pcm: bytes) -> dict:
+        kind = "session.input_audio.append" if self.live else "input_audio_buffer.append"
+        return {"type": kind, "audio": base64.b64encode(pcm).decode()}
+
+
+@dataclass(frozen=True)
+class GeminiCaller:
+    model: str = GEMINI_CALLER_MODEL
+
+    @property
+    def live(self) -> bool:
+        return False
+
+    @property
+    def turned(self) -> bool:
+        return True
+
+    def connection(self) -> tuple[str, dict]:
+        return f"{GEMINI_WS_URL}?key={CONFIG.GOOGLE_API_KEY}", {}
+
+    def start_frame(self, instructions: str, free: bool) -> dict:
+        return {
+            "setup": {
+                "model": f"models/{self.model}",
+                "generationConfig": {"responseModalities": ["AUDIO"]},
+                "systemInstruction": {"parts": [{"text": instructions}]},
+                "outputAudioTranscription": {},
+                "tools": [
+                    {
+                        "functionDeclarations": [
+                            {"name": "hang_up", "description": HANG_UP_TOOL["description"]},
+                        ]
+                    }
+                ],
+            }
+        }
+
+    def input_frame(self, pcm: bytes) -> dict:
+        pcm16k = resample_pcm16(pcm, PCM_RATE, GEMINI_IN_RATE)
+        return {
+            "realtimeInput": {
+                "audio": {"data": base64.b64encode(pcm16k).decode(), "mimeType": f"audio/pcm;rate={GEMINI_IN_RATE}"}
+            }
+        }
+
+
+CallerLeg = OpenAICaller | GeminiCaller
+
+
+def caller_leg(caller: str, caller_model: str, eagerness: str, hang_up: bool) -> CallerLeg:
+    match caller:
+        case "gemini":
+            return GeminiCaller(caller_model)
+        case "live":
+            return OpenAICaller(CallerModel.LIVE, eagerness, ())
+        case _:
+            return OpenAICaller(CallerModel.REALTIME, eagerness, (HANG_UP_TOOL,) if hang_up else ())
+
+
+async def bridge_run(
+    auth: AuthHeaders,
+    assistant_id: str,
+    instructions: str,
+    caller: CallerLeg,
+    beats: list,
+    telephony: bool,
+    snr_db: float | None,
+) -> BridgeRun:
+    free = not beats
+    if caller.live and (not free or caller.tools):
+        raise ValueError(
+            "GPT-Live supports continuous free callers without caller tools; beat completion is not a Live event"
+        )
+    if caller.turned and not free:
+        raise ValueError("Gemini callers run only the continuous free mode; beats are an OpenAI realtime contract")
+    run = BridgeRun(caller_model=caller.model if isinstance(caller.model, str) else caller.model.value)
+    rec_a, rec_c, marks = run.rec_a, run.rec_c, run.marks
+    notices: list[str] = []
+    tools: list[str] = []
+    tool_args: dict[str, str] = {}
+    caller_pcm = bytearray()
+    turn_chunks: asyncio.Queue[bytes | None] = asyncio.Queue()
+    turn_pcm = bytearray()
+    caller_text = bytearray()
+    state = {"ended": False, "queued_audio_chunks": 0, "stream_audio_bytes": 0}
+    ended = asyncio.Event()
+    caller_done = asyncio.Event()
+    caller_ready = asyncio.Event()
+    caller_closed = asyncio.Event()
+    assistant_audio = AudioBuffer()
+    streamed_caller = AudioBuffer()
+    phone_audio = StreamingPhoneAudio(snr_db, PHONE_NOISE_SEED) if telephony and free and not caller.turned else None
+    caller_recording = bytearray()
+    assistant_recording = bytearray()
+    children: list[asyncio.Task] = []
+    lock_b = asyncio.Lock()
+    ws_b = None
+
+    def pending_audio() -> dict:
+        if caller.turned:
+            return {
+                "queued_audio_chunks": state["queued_audio_chunks"],
+                "buffered_audio_bytes": len(turn_pcm),
+                "stream_audio_bytes": state["stream_audio_bytes"],
+            }
+        return {"buffered_audio_bytes": len(caller_pcm) + len(streamed_caller.pending)}
+
+    def terminate(event: dict) -> None:
+        event = {**event, "at": time.monotonic(), **pending_audio()}
+        run.events.append(event)
+        if run.termination is None:
+            run.termination = event
+        state["ended"] = True
+        ended.set()
+
+    def child_finished(task: asyncio.Task) -> None:
+        name = task.get_name()
+        if task.cancelled():
+            run.events.append({"type": "task_cancelled", "task": name, "at": time.monotonic()})
+            return
+        error = task.exception()
+        if error is not None:
+            detail = f"{name}: {type(error).__name__}: {error}"
+            run.error = f"{run.error}; {detail}" if run.error else detail
+            terminate({"type": "task_failure", "task": name, "error": detail})
+        elif not state["ended"]:
+            socket = {"assistant_receiver": call.ws, "caller_receiver": ws_b}.get(name)
+            run.error = f"{name} closed without a terminal event"
+            terminate(
+                {
+                    "type": "task_closed",
+                    "task": name,
+                    "close_code": getattr(socket, "close_code", None),
+                    "close_reason": getattr(socket, "close_reason", None),
+                }
+            )
+        else:
+            run.events.append({"type": "task_complete", "task": name, "at": time.monotonic()})
+
+    def spawn(coroutine, name: str) -> asyncio.Task:
+        task = asyncio.create_task(coroutine, name=name)
+        children.append(task)
+        task.add_done_callback(child_finished)
+        return task
+
+    async def send_b(obj: dict) -> None:
+        async with lock_b:
+            await ws_b.send(json.dumps(obj))
+
+    def observe_assistant(frame: dict, event: dict) -> None:
+        t = event["at"]
+        match frame.get("type"):
+            case "session.started":
+                run.events.append({**frame, "at": t})
+            case "audio":
+                audio = base64.b64decode(frame["audio"])
+                run.conv.audio_bytes += len(audio)
+                run.events.append({"type": "audio", "at": t, "bytes": len(audio)})
+                rec_a.append((t, "audio"))
+                assistant_audio.append(audio)
+            case "stop_playback":
+                run.events.append({**frame, "at": t, "discarded_audio_bytes": assistant_audio.clear()})
+            case "user_speaking":
+                rec_a.append((t, "user_on" if frame.get("speaking") else "user_off"))
+            case "transcript":
+                rec_a.append((t, "transcript"))
+                run.transcript_events.append({**frame, "at": t})
+            case "tool_call":
+                rec_a.append((t, "tool_call"))
+                name = frame.get("name", "")
+                tools.append(name)
+                if frame.get("arguments"):
+                    tool_args[name] = str(frame["arguments"])
+                if name == "end_call":
+                    state["ended"] = True
+            case "test_mode":
+                notices.append(frame.get("message", ""))
+            case "handoff":
+                rec_a.append((t, "handoff"))
+                run.events.append({**frame, "at": t})
+            case "call_ended":
+                rec_a.append((t, "call_ended"))
+                if frame.get("reason") == "assistant_request":
+                    tools.append("end_call")
+                terminate({"type": "server_end", "reason": frame.get("reason"), "frame": frame})
+            case "error":
+                run.error = frame.get("message") or "assistant error frame"
+                rec_a.append((t, "error"))
+                terminate({"type": "server_error", "source": "assistant", "frame": frame})
+
+    async def assistant_receiver() -> None:
+        await call.done.wait()
+
+    async def recv_openai() -> None:
+        async for raw in ws_b:
+            m = json.loads(raw)
+            t = time.monotonic()
+            event = {key: value for key, value in m.items() if key != "delta" or "audio" not in m.get("type", "")}
+            run.caller_events.append({**event, "at": t})
+            match m.get("type"):
+                case "session.started":
+                    caller_ready.set()
+                case "response.output_audio.delta" | "session.output_audio.delta":
+                    caller_done.clear()
+                    pcm = base64.b64decode(m["delta"])
+                    if free:
+                        streamed_caller.append(pcm)
+                    else:
+                        rec_c.append((t, "caller_audio"))
+                        caller_pcm.extend(pcm)
+                case "response.output_audio.done":
+                    rec_c.append((t, "caller_done"))
+                    caller_done.set()
+                case "response.output_audio_transcript.done":
+                    run.transcript_events.append(
+                        {"type": "transcript", "at": t, "speaker": "caller", "text": m.get("transcript", "")}
+                    )
+                case "input_audio_buffer.speech_started":
+                    rec_c.append((t, "caller_speech_on"))
+                case "input_audio_buffer.speech_stopped":
+                    rec_c.append((t, "caller_speech_off"))
+                case "response.function_call_arguments.done":
+                    if m.get("name") == "hang_up":
+                        terminate({"type": "caller_hang_up", "call": m})
+                case "response.done":
+                    run.caller_usage.append((m.get("response") or {}).get("usage"))
+                case "session.closed":
+                    caller_closed.set()
+                    if not state["ended"]:
+                        run.error = f"caller finalized unexpectedly: {m.get('reason')}"
+                        terminate({"type": "server_error", "source": "caller", "frame": m})
+                    return
+                case "session.delegation.created":
+                    run.error = "QA caller requested unsupported backend work"
+                    terminate({"type": "server_error", "source": "caller", "frame": m})
+                case "response.event":
+                    run.error = "Unexpected billed backend work in voice-only QA caller"
+                    terminate({"type": "server_error", "source": "caller", "frame": m})
+                case "error":
+                    run.error = f"caller error: {(m.get('error') or {}).get('message') or 'caller error frame'}"
+                    run.events.append({"type": "server_error", "source": "caller", "frame": m, "at": time.monotonic()})
+                    if caller.live:
+                        terminate({"type": "server_error", "source": "caller", "frame": m})
+
+    async def recv_gemini() -> None:
+        async for raw in ws_b:
+            m = json.loads(raw if isinstance(raw, str) else raw.decode())
+            t = time.monotonic()
+            if "usageMetadata" in m:
+                run.caller_usage.append(m["usageMetadata"])
+            content = m.get("serverContent") or {}
+            for part in (content.get("modelTurn") or {}).get("parts", []):
+                data = (part.get("inlineData") or {}).get("data")
+                if data:
+                    turn_chunks.put_nowait(base64.b64decode(data))
+                    state["queued_audio_chunks"] += 1
+            transcript = (content.get("outputTranscription") or {}).get("text")
+            if transcript:
+                caller_text.extend(transcript.encode())
+            if content.get("turnComplete"):
+                turn_chunks.put_nowait(None)
+                if caller_text:
+                    run.transcript_events.append(
+                        {
+                            "type": "transcript",
+                            "at": t,
+                            "speaker": "caller",
+                            "text": caller_text.decode(errors="ignore"),
+                        }
+                    )
+                    caller_text.clear()
+            for function_call in (m.get("toolCall") or {}).get("functionCalls", []):
+                if function_call.get("name") == "hang_up":
+                    terminate({"type": "caller_hang_up", "call": function_call})
+                    return
+
+    async def caller_keepalive() -> None:
+        deadline = time.monotonic()
+        while not state["ended"]:
+            pcm = assistant_audio.frame()
+            await send_b(caller.input_frame(pcm))
+            assistant_recording.extend(pcm)
+            run.audio_frames.append(
+                {
+                    "direction": "assistant",
+                    "at": time.monotonic(),
+                    "rms": round(pcm16_rms(pcm), 1),
+                    "pending_bytes": len(assistant_audio.pending),
+                }
+            )
+            deadline = max(deadline + FRAME_MS / 1000, time.monotonic())
+            await asyncio.sleep(max(0, deadline - time.monotonic()))
+
+    async def stream_to_a(pcm: bytes) -> float:
+        last = time.monotonic()
+        state["stream_audio_bytes"] = len(pcm)
+        for i in range(0, len(pcm), FRAME_BYTES):
+            chunk = pcm[i : i + FRAME_BYTES].ljust(FRAME_BYTES, b"\x00")
+            await call.send(audio_frame(chunk))
+            state["stream_audio_bytes"] -= min(FRAME_BYTES, len(pcm) - i)
+            last = time.monotonic()
+            await asyncio.sleep(FRAME_MS / 1000)
+        return last
+
+    async def caller_say(cue: str) -> bytes:
+        caller_pcm.clear()
+        caller_done.clear()
+        await send_b(
+            {
+                "type": "conversation.item.create",
+                "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": cue}]},
+            }
+        )
+        await send_b({"type": "response.create"})
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(caller_done.wait(), timeout=RESPONSE_TIMEOUT)
+        return bytes(caller_pcm)
+
+    async def drain_continuous() -> None:
+        output = AudioBuffer()
+        deadline = time.monotonic()
+        while not state["ended"]:
+            pcm = streamed_caller.frame()
+            output.append(phone_audio.process(pcm, False) if phone_audio else pcm)
+            frame = output.frame()
+            await call.send(audio_frame(frame))
+            caller_recording.extend(frame)
+            at = time.monotonic()
+            if pcm16_rms(frame) > AUDIBLE_RMS:
+                rec_c.append((at, "caller_audio"))
+            run.audio_frames.append(
+                {
+                    "direction": "caller",
+                    "at": at,
+                    "rms": round(pcm16_rms(frame), 1),
+                    "pending_bytes": len(streamed_caller.pending),
+                }
+            )
+            deadline = max(deadline + FRAME_MS / 1000, time.monotonic())
+            await asyncio.sleep(max(0, deadline - time.monotonic()))
+
+    async def drain_turned() -> None:
+        turn_has_audio = False
+        while not state["ended"]:
+            chunk = await turn_chunks.get()
+            if chunk is not None:
+                state["queued_audio_chunks"] -= 1
+                turn_pcm.extend(chunk)
+                turn_has_audio = turn_has_audio or bool(chunk)
+                if not telephony:
+                    while len(turn_pcm) >= FRAME_BYTES:
+                        frame = bytes(turn_pcm[:FRAME_BYTES])
+                        del turn_pcm[:FRAME_BYTES]
+                        await stream_to_a(frame)
+            elif turn_has_audio:
+                tail = telephony_degrade(bytes(turn_pcm), snr_db) if telephony else bytes(turn_pcm)
+                turn_pcm.clear()
+                turn_has_audio = False
+                await stream_to_a(tail)
+                await call.send_silence(TRAILING_SILENCE_S)
+
+    async def caller_turn(cue: str) -> bytes:
+        pcm = await caller_say(cue)
+        return telephony_degrade(pcm, snr_db) if telephony else pcm
+
+    async def run_beat(act, idx: int) -> None:
+        if isinstance(act, Ask):
+            turn_pcm_bytes = await caller_turn(f"[ЗАДАНИЕ: {act.cue}]")
+            marks[f"a{idx}.speech_start"] = time.monotonic()
+            marks[f"a{idx}.speech_end"] = await stream_to_a(turn_pcm_bytes)
+            await call.send_silence(TRAILING_SILENCE_S)
+            await wait_quiet(rec_a, QUIET_S, RESPONSE_TIMEOUT)
+        elif isinstance(act, ThinkPause):
+            await stream_to_a(await caller_turn(f"[ЗАДАНИЕ: {act.cue_first}]"))
+            marks[f"a{idx}.gap_start"] = time.monotonic()
+            await call.send_silence(act.gap_s)
+            marks[f"a{idx}.gap_end"] = time.monotonic()
+            marks[f"a{idx}.speech_end"] = await stream_to_a(await caller_turn(f"[ЗАДАНИЕ: {act.cue_rest}]"))
+            await call.send_silence(TRAILING_SILENCE_S)
+            await wait_quiet(rec_a, QUIET_S, RESPONSE_TIMEOUT)
+        elif isinstance(act, BargeIn):
+            answer_since = time.monotonic()
+            await stream_to_a(await caller_turn(f"[ЗАДАНИЕ: {act.elicit_cue}]"))
+            await call.send_silence(TRAILING_SILENCE_S)
+            await call.wait_until(lambda c: c.first_audio_after(answer_since) is not None, RESPONSE_TIMEOUT)
+            await asyncio.sleep(act.let_agent_speak_s)
+            interrupt = await caller_turn(f"[ЗАДАНИЕ: {act.interrupt_cue}]")
+            marks[f"a{idx}.barge_start"] = time.monotonic()
+            await stream_to_a(interrupt)
+            await call.send_silence(0.4)
+            await asyncio.sleep(BARGE_OBSERVE_S)
+
+    async def wait_greeting() -> None:
+        heard = await call.wait_until(lambda c: c.first_audio_after(0.0) is not None, GREETING_TIMEOUT)
+        if not heard:
+            return
+        await wait_quiet(rec_a, QUIET_S, GREETING_TIMEOUT)
+        await asyncio.sleep(VAD_SETTLE_S)
+
+    async def send_end() -> None:
+        try:
+            await call.send({"type": "end"})
+            run.events.append({"type": "client_end_sent", "at": time.monotonic()})
+        except Exception as error:
+            run.events.append(
+                {"type": "end_send_failure", "error": f"{type(error).__name__}: {error}", "at": time.monotonic()}
+            )
+        await asyncio.sleep(END_SETTLE_S)
+
+    url_b, headers_b = caller.connection()
+    try:
+        async with (
+            asyncio.timeout(BRIDGE_WALL_CLOCK_S),
+            web_call(bearer_token(auth), assistant_id) as call,
+            websockets.connect(url_b, additional_headers=headers_b, max_size=None) as ws_b,
+        ):
+            call.hooks.append(observe_assistant)
+            await send_b(caller.start_frame(instructions, free))
+            if caller.turned:
+                first = json.loads(await asyncio.wait_for(ws_b.recv(), timeout=GEMINI_SETUP_TIMEOUT))
+                if "setupComplete" not in first:
+                    run.error = "gemini setup failed"
+                    terminate({"type": "setup_failure", "frame": first})
+                    return run
+            spawn(assistant_receiver(), "assistant_receiver")
+            spawn(recv_gemini() if caller.turned else recv_openai(), "caller_receiver")
+            try:
+                if caller.live:
+                    await asyncio.wait_for(caller_ready.wait(), timeout=LIVE_START_TIMEOUT)
+                spawn(caller_keepalive(), "caller_keepalive")
+                if caller.turned:
+                    greeting = asyncio.create_task(wait_greeting(), name="caller_greeting")
+                    terminal = asyncio.create_task(ended.wait(), name="caller_greeting_end")
+                    await asyncio.wait((greeting, terminal), return_when=asyncio.FIRST_COMPLETED)
+                    greeting.cancel()
+                    terminal.cancel()
+                    await asyncio.gather(greeting, terminal, return_exceptions=True)
+                if free:
+                    drain = None
+                    if not state["ended"]:
+                        drain = spawn(drain_turned() if caller.turned else drain_continuous(), "caller_drain")
+                    if caller.live:
+                        await send_b(
+                            {
+                                "type": "session.instructions.append",
+                                "event_id": "caller_begin",
+                                "delegation_id": None,
+                                "content": LIVE_BEGIN,
+                            }
+                        )
+                    if drain is not None:
+                        try:
+                            await asyncio.wait_for(ended.wait(), timeout=FREE_WALL_CLOCK_S)
+                        except TimeoutError:
+                            run.error = run.error or "caller wait timed out"
+                            terminate({"type": "timeout", "reason": "caller_wait"})
+                        drain.cancel()
+                        await asyncio.gather(drain, return_exceptions=True)
+                else:
+                    await wait_greeting()
+                    for i, act in enumerate(beats):
+                        if state["ended"]:
+                            break
+                        await run_beat(act, i)
+                await send_end()
+            except Exception as error:
+                run.error = run.error or f"bridge: {type(error).__name__}: {error}"
+                terminate({"type": "bridge_failure", "error": run.error})
+            finally:
+                state["ended"] = True
+                try:
+                    if caller.live and caller_ready.is_set() and not caller_closed.is_set():
+                        try:
+                            async with asyncio.timeout(LIVE_CLOSE_TIMEOUT):
+                                await send_b({"type": "session.close"})
+                                await caller_closed.wait()
+                        except TimeoutError, websockets.ConnectionClosed:
+                            run.error = run.error or "GPT-Live final usage was not confirmed"
+                finally:
+                    for task in children:
+                        task.cancel()
+                    await asyncio.gather(*children, return_exceptions=True)
+    except TimeoutError:
+        run.error = run.error or "bridge/setup timed out"
+        terminate({"type": "timeout", "reason": "bridge_or_setup"})
+    except Exception as error:
+        run.error = run.error or f"{type(error).__name__}: {error}"
+        terminate({"type": "bridge_failure", "error": f"{type(error).__name__}: {error}"})
+
+    if caller.turned:
+        run.assistant_audio_pcm = bytes(assistant_recording)
+        if caller_text:
+            run.events.append(
+                {
+                    "type": "caller_transcript_partial",
+                    "text": caller_text.decode(errors="ignore"),
+                    "at": time.monotonic(),
+                }
+            )
+    else:
+        run.caller_usd = 0.0 if run.caller_usage else None
+        for raw_usage in run.caller_usage:
+            run.caller_usd = add_caller_cost(run.caller_usd, caller_usd(caller_usage(raw_usage)))
+        if caller.live:
+            run.caller_usd = live_caller_cost(run.caller_events)
+            run.transcript_events.extend(live_transcript_events(run.caller_events))
+            run.transcript_events.sort(key=lambda event: event["at"])
+        run.overlap_s = score_emission_overlap(rec_a, rec_c)
+        run.caller_audio_pcm = bytes(caller_recording)
+        run.assistant_audio_pcm = bytes(assistant_recording)
+    run.conv = conversation_result(run, tools, tool_args, notices)
+    return run
+
+
+def conversation_result(run: BridgeRun, tools: list[str], tool_args: dict[str, str], notices: list[str]) -> ConvResult:
+    lines = [
+        event
+        for event in fold_transcript_events(run.transcript_events)
+        if event.get("speaker") in ("assistant", "caller")
+    ]
+    paragraphs: list[list[str]] = []
+    for line in lines:
+        if line.get("fragment") and paragraphs and paragraphs[-1][0] == "caller":
+            paragraphs[-1][1] += line["text"]
+        elif line.get("text"):
+            paragraphs.append([line["speaker"], line["text"]])
+    return ConvResult(
+        dialogue="\n".join(f"{speaker}: {text}" for speaker, text in paragraphs),
+        assistant_text=" ".join(line["text"] for line in lines if line["speaker"] == "assistant"),
+        tools=tools,
+        tool_args=tool_args,
+        notices=notices,
+        audio_bytes=run.conv.audio_bytes,
+    )

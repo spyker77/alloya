@@ -31,10 +31,10 @@ from src.handlers.call_helpers.tool_dispatch import FILE_SEARCH_TOOL_NAME, file_
 from src.services.knowledge_backends import get_knowledge_backend
 from src.services.plan_catalog import PLAN_NAME_RU
 
-from .eval_voice import _synth, _to_pcm24
-from .probe_yandex_endpointing import _open, _recv_loop, _send, _trim_trailing_silence
-from .probe_yandex_endpointing import _stream as stream_manual_audio
-from .provider_facts import flush_facts, record_fact
+from ._provider_facts import flush_facts, record_fact
+from ._provider_socket import open_session, recv_loop, send, trim_trailing_silence
+from ._provider_socket import stream as stream_manual_audio
+from ._web_call import caller_clip
 
 URL = f"wss://ai.api.cloud.yandex.net/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{CONFIG.REALTIME_MODEL}/latest"
 HEADERS = {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
@@ -124,7 +124,7 @@ async def _end_call_then_farewell(send_tool_output: bool) -> tuple[bool, str | N
     async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
         await ws.send(orjson.dumps(_session(END_SILENT, [END_CALL_TOOL])).decode())
         await asyncio.sleep(0.4)
-        await _stream(ws, _to_pcm24(_synth(GOODBYE)))
+        await _stream(ws, caller_clip(GOODBYE))
         call_id = await _await_function_call(ws, "end_call")
         if call_id is None:
             return False, "model did not emit end_call (rerun)"
@@ -157,7 +157,7 @@ async def check_truncate_does_not_stop_audio() -> str:
     async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
         await ws.send(orjson.dumps(_session("Ты — ассистент. Отвечай развёрнуто и долго.", [])).decode())
         await asyncio.sleep(0.4)
-        await _stream(ws, _to_pcm24(_synth(LONG)))
+        await _stream(ws, caller_clip(LONG))
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(20):
                 async for raw in ws:
@@ -221,7 +221,7 @@ async def check_model_speaks_goodbye() -> str:
     async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
         await ws.send(orjson.dumps(_session(SPEAK_GOODBYE, [END_CALL_TOOL])).decode())
         await asyncio.sleep(0.4)
-        await _stream(ws, _to_pcm24(_synth(GOODBYE)))
+        await _stream(ws, caller_clip(GOODBYE))
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(15):
                 async for raw in ws:
@@ -266,11 +266,11 @@ async def check_noise_bargein_recovery(burst: str) -> None:
     transcripts: list[str] = []
     post_noise_responses = 0
     error = None
-    burst_pcm = _noise_pcm(0.4, -12) if burst == "white" else _to_pcm24(_synth("Эй!"))
+    burst_pcm = _noise_pcm(0.4, -12) if burst == "white" else caller_clip("Эй!")
     async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
         await ws.send(orjson.dumps(_session("Ты — ассистент. Отвечай развёрнуто и долго.", [])).decode())
         await asyncio.sleep(0.4)
-        await _stream(ws, _to_pcm24(_synth(LONG)))
+        await _stream(ws, caller_clip(LONG))
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(45):
                 async for raw in ws:
@@ -318,7 +318,7 @@ async def check_vad_off_buffer_then_enable(send_clear: bool) -> None:
         async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
             await ws.send(orjson.dumps(_session(CAPTURE_SYSTEM, [], vad=None)).decode())
             await asyncio.sleep(0.4)
-            await _stream_frames(ws, _to_pcm24(_synth(early)), trailing_silence_frames=10)
+            await _stream_frames(ws, caller_clip(early), trailing_silence_frames=10)
             if send_clear:
                 await ws.send(orjson.dumps({"type": "input_audio_buffer.clear"}).decode())
                 with contextlib.suppress(TimeoutError):
@@ -332,7 +332,7 @@ async def check_vad_off_buffer_then_enable(send_clear: bool) -> None:
                                 break
             await ws.send(orjson.dumps(_session(CAPTURE_SYSTEM, [])).decode())
             await asyncio.sleep(0.4)
-            await _stream(ws, _to_pcm24(_synth(late)))
+            await _stream(ws, caller_clip(late))
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(20):
                     async for raw in ws:
@@ -361,7 +361,7 @@ async def check_vad_off_buffer_then_enable(send_clear: bool) -> None:
 
 async def check_mid_utterance_session_update() -> None:
     utterance = "Здравствуйте, я хотел бы записаться на приём к стоматологу на пятницу после обеда."
-    pcm = _to_pcm24(_synth(utterance))
+    pcm = caller_clip(utterance)
     half = len(pcm) // 2 // FRAME_BYTES * FRAME_BYTES
     transcripts: list[str] = []
     speech_stopped = False
@@ -409,7 +409,7 @@ async def capture_session(outfile: str, bargein: bool) -> None:
     async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
         await ws.send(orjson.dumps(_session(CAPTURE_SYSTEM, [END_CALL_TOOL])).decode())
         await asyncio.sleep(0.4)
-        await _stream(ws, _to_pcm24(_synth(CAPTURE_QUESTION)))
+        await _stream(ws, caller_clip(CAPTURE_QUESTION))
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(40):
                 async for raw in ws:
@@ -419,7 +419,7 @@ async def capture_session(outfile: str, bargein: bool) -> None:
                         audio_total += 1
                         if not interrupted and audio_total >= 8:  # mid-reply → inject the barge-in
                             interrupted = True
-                            await _stream(ws, _to_pcm24(_synth(CAPTURE_INTERRUPT)))
+                            await _stream(ws, caller_clip(CAPTURE_INTERRUPT))
                         if audio_total > MAX_AUDIO_DELTAS:
                             continue  # keep a replayable prefix; skip the rest of the audio bytes
                         if m.get("delta"):  # trim to a valid ~3 ms PCM prefix — replay tests shape, not audio fidelity
@@ -480,7 +480,7 @@ async def check_response_collision_error_grammar() -> None:
     async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
         await ws.send(orjson.dumps(_session("Ты — ассистент. Отвечай развёрнуто и долго.", [])).decode())
         await asyncio.sleep(0.4)
-        await _stream(ws, _to_pcm24(_synth(LONG)))
+        await _stream(ws, caller_clip(LONG))
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(30):
                 async for raw in ws:
@@ -564,7 +564,7 @@ async def check_auto_response_ack(rounds: int = 6) -> None:
         await ws.send(orjson.dumps(_session("Ты — ассистент. Отвечай кратко.", [])).decode())
         await asyncio.sleep(0.4)
         for _ in range(rounds):
-            await _stream(ws, _to_pcm24(_synth(LONG)))
+            await _stream(ws, caller_clip(LONG))
             stopped_at = None
             created_at = None
             with contextlib.suppress(TimeoutError):
@@ -866,7 +866,7 @@ async def check_vad_live_through_opening() -> None:
             async with asyncio.timeout(15):
                 await first_audio.wait()
         await asyncio.sleep(0.6)
-        await _stream(ws, _to_pcm24(_synth(interrupt)))
+        await _stream(ws, caller_clip(interrupt))
         await asyncio.sleep(5.0)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -905,7 +905,7 @@ async def check_vad_live_before_opening(create_response: bool) -> None:
                     transcripts.append(m.get("transcript", ""))
 
         task = asyncio.create_task(reader())
-        await _stream(ws, _to_pcm24(_synth(allo)))
+        await _stream(ws, caller_clip(allo))
         await asyncio.sleep(6.0)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -965,7 +965,7 @@ async def check_vad_armed_mid_greeting() -> None:
             async with asyncio.timeout(15):
                 await armed.wait()
         await asyncio.sleep(0.6)
-        await _stream(ws, _to_pcm24(_synth(interrupt)))
+        await _stream(ws, caller_clip(interrupt))
         await asyncio.sleep(5.0)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -1011,7 +1011,7 @@ async def check_greeting_echo_sweep() -> None:
 
 async def _echo_trips_vad(gain: float) -> bool:
     line = "Здравствуйте! Это компания Ромашка, меня зовут Марина. Я помогу вам записаться на приём."
-    echo = _carrier_echo(_to_pcm24(_synth(line)), gain)
+    echo = _carrier_echo(caller_clip(line), gain)
     events: list[str] = []
     transcripts: list[str] = []
     async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
@@ -1086,7 +1086,7 @@ async def check_pause_fragment_timeline() -> None:
                         second_done.set()
 
         task = asyncio.create_task(reader())
-        await _stream_frames(ws, _to_pcm24(_synth(PAUSE_FRAGMENT)), trailing_silence_frames=PAUSE_SILENCE_FRAMES)
+        await _stream_frames(ws, caller_clip(PAUSE_FRAGMENT), trailing_silence_frames=PAUSE_SILENCE_FRAMES)
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(20):
                 while not first_item:
@@ -1104,9 +1104,7 @@ async def check_pause_fragment_timeline() -> None:
                 ).decode()
             )
             stamps["_truncated"] = time.monotonic() - t0
-            await _stream_frames(
-                ws, _to_pcm24(_synth(PAUSE_CONTINUATION)), trailing_silence_frames=PAUSE_SILENCE_FRAMES
-            )
+            await _stream_frames(ws, caller_clip(PAUSE_CONTINUATION), trailing_silence_frames=PAUSE_SILENCE_FRAMES)
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(25):
                     await second_done.wait()
@@ -1159,7 +1157,7 @@ async def check_pause_filler_transcript() -> None:
                     caller_transcripts.append(m.get("transcript", ""))
 
         task = asyncio.create_task(reader())
-        await _stream_frames(ws, _to_pcm24(_synth(PAUSE_FILLER_FRAGMENT)), trailing_silence_frames=PAUSE_SILENCE_FRAMES)
+        await _stream_frames(ws, caller_clip(PAUSE_FILLER_FRAGMENT), trailing_silence_frames=PAUSE_SILENCE_FRAMES)
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(15):
                 while not caller_transcripts:
@@ -1411,11 +1409,11 @@ async def check_manual_transcript_spans() -> None:
         "Есть ли тариф с меньшим количеством минут?",
         "На этом всё, спасибо, пока.",
     )
-    audio = {line: _to_pcm24(await asyncio.to_thread(_synth, line)) for line in dict.fromkeys(lines)}
-    ws = await _open(None)
+    audio = {line: await asyncio.to_thread(caller_clip, line) for line in dict.fromkeys(lines)}
+    ws = await open_session(None)
     events = []
     stop = asyncio.Event()
-    reader = asyncio.create_task(_recv_loop(ws, time.monotonic(), events, stop))
+    reader = asyncio.create_task(recv_loop(ws, time.monotonic(), events, stop))
     spans = []
     deltas = []
     consumed = ""
@@ -1424,8 +1422,8 @@ async def check_manual_transcript_spans() -> None:
             for turn, line in enumerate(lines):
                 start = len(events)
                 await stream_manual_audio(ws, audio[line])
-                await _send(ws, {"type": "input_audio_buffer.commit"})
-                await _send(ws, {"type": "response.create"})
+                await send(ws, {"type": "input_audio_buffer.commit"})
+                await send(ws, {"type": "response.create"})
                 async with asyncio.timeout(25):
                     while not any(kind == "response.done" for _, kind, _ in events[start:]):
                         await asyncio.sleep(0.05)
@@ -1477,23 +1475,23 @@ CREATE_SPACING_LINES = ("Сколько стоит стрижка?", "А окр�
 
 
 async def check_manual_create_spacing() -> None:
-    audio = {line: _to_pcm24(await asyncio.to_thread(_synth, line)) for line in CREATE_SPACING_LINES}
+    audio = {line: await asyncio.to_thread(caller_clip, line) for line in CREATE_SPACING_LINES}
     outcomes: dict[int, Counter[str]] = {spacing: Counter() for spacing in CREATE_SPACINGS_MS}
     for round_index in range(CREATE_SPACING_ROUNDS):
         order = CREATE_SPACINGS_MS if round_index % 2 == 0 else CREATE_SPACINGS_MS[::-1]
         for spacing in order:
-            ws = await _open(None)
+            ws = await open_session(None)
             events = []
             stop = asyncio.Event()
-            reader = asyncio.create_task(_recv_loop(ws, time.monotonic(), events, stop))
+            reader = asyncio.create_task(recv_loop(ws, time.monotonic(), events, stop))
             try:
                 async with asyncio.timeout(90):
                     for line in CREATE_SPACING_LINES:
                         start = len(events)
                         await stream_manual_audio(ws, audio[line])
-                        await _send(ws, {"type": "input_audio_buffer.commit"})
+                        await send(ws, {"type": "input_audio_buffer.commit"})
                         await asyncio.sleep(spacing / 1000)
-                        await _send(ws, {"type": "response.create"})
+                        await send(ws, {"type": "response.create"})
                         async with asyncio.timeout(25):
                             while not any(kind == "response.done" for _, kind, _ in events[start:]):
                                 await asyncio.sleep(0.05)
@@ -1522,25 +1520,25 @@ async def check_manual_create_spacing() -> None:
 
 
 async def check_manual_transcript_identity() -> None:
-    pcm = _trim_trailing_silence(_to_pcm24(_synth("На завтра в четыре часа не надо")))
+    pcm = trim_trailing_silence(caller_clip("На завтра в четыре часа не надо"))
     outcomes = []
     for _ in range(2):
-        ws = await _open(None)
+        ws = await open_session(None)
         events = []
         stop = asyncio.Event()
-        reader = asyncio.create_task(_recv_loop(ws, time.monotonic(), events, stop))
+        reader = asyncio.create_task(recv_loop(ws, time.monotonic(), events, stop))
         try:
-            await _send(ws, {"type": "response.create"})
+            await send(ws, {"type": "response.create"})
             async with asyncio.timeout(10):
                 while not any(kind == "response.done" for _, kind, _ in events):
                     await asyncio.sleep(0.05)
             events.clear()
             for _ in range(2):
                 await stream_manual_audio(ws, pcm)
-                await _send(ws, {"type": "input_audio_buffer.commit"})
+                await send(ws, {"type": "input_audio_buffer.commit"})
             await asyncio.sleep(4)
             before = sum(kind == "conversation.item.input_audio_transcription.completed" for _, kind, _ in events)
-            await _send(ws, {"type": "response.create"})
+            await send(ws, {"type": "response.create"})
             async with asyncio.timeout(10):
                 while not any(kind == "response.done" for _, kind, _ in events):
                     await asyncio.sleep(0.05)

@@ -12,7 +12,7 @@ alembic upgrade head
 
 echo "Running telephony e2e tests (${E2E_SELECT})..."
 set +e
-pytest tests/e2e -m "${E2E_SELECT}" -o addopts="" -o log_cli=true -o log_cli_level=INFO -p no:cacheprovider -v
+pytest tests/e2e -m "${E2E_SELECT}" -o addopts="" -o log_cli=true -o log_cli_level=INFO -p no:cacheprovider -v --durations=25
 pytest_status=$?
 set -e
 echo "PYTEST_EXIT=${pytest_status}"

@@ -1,4 +1,3 @@
-import os
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -79,10 +78,6 @@ def _completion(tool_name: str | None, arguments: str) -> dict:
     }
 
 
-def _env_list(name: str) -> list[str]:
-    return [item for item in os.environ.get(name, "").split(",") if item]
-
-
 SHAPE_PATH = "/shape"
 
 
@@ -96,22 +91,11 @@ class ClassifierShape:
     target_sequence: tuple[int, ...] = ()
 
     @classmethod
-    def from_env(cls) -> "ClassifierShape":
-        return cls(
-            action=os.environ.get("FAKE_CLASSIFIER_ACTION", "stay"),
-            target_index=int(os.environ.get("FAKE_CLASSIFIER_TARGET_INDEX", "0")),
-            confidence=float(os.environ.get("FAKE_CLASSIFIER_CONFIDENCE", "0.95")),
-            actions=tuple(_env_list("FAKE_CLASSIFIER_ACTIONS")),
-            pending_actions=tuple(_env_list("FAKE_CLASSIFIER_PENDING_ACTIONS")),
-            target_sequence=tuple(int(i) for i in _env_list("FAKE_CLASSIFIER_TARGET_SEQUENCE")),
-        )
-
-    @classmethod
     def parse(cls, payload: dict) -> "ClassifierShape":
         unknown = set(payload) - set(cls.__dataclass_fields__)
         if unknown:
             raise ValueError(f"unknown shape fields: {sorted(unknown)}")
-        merged = {**asdict(cls.from_env()), **payload}
+        merged = {**asdict(cls()), **payload}
         return cls(
             action=str(merged["action"]),
             target_index=int(merged["target_index"]),
@@ -150,7 +134,7 @@ def build_app(
     pending_actions: list[str] | None = None,
     target_sequence: list[int] | None = None,
 ) -> Starlette:
-    initial = ClassifierShape.from_env().as_dict()
+    initial = ClassifierShape().as_dict()
     if action:
         initial["action"] = action
     if target_index:

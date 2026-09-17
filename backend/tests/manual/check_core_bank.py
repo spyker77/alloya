@@ -192,7 +192,7 @@ def arm_report(calls: list[dict], per_call: dict[str, Counter[str]]) -> dict:
     return summary
 
 
-def run_block(arm: Arm, block: int, scenarios: str, runs: int, output_dir: Path) -> tuple[Path, int]:
+def run_block(arm: Arm, block: int, scenario_set: str, scenarios: str, runs: int, output_dir: Path) -> tuple[Path, int]:
     evidence = output_dir / f"{arm.name}-{block}.json"
     with (output_dir / f"{arm.name}-{block}.log").open("w") as sink:
         result = subprocess.run(
@@ -200,6 +200,8 @@ def run_block(arm: Arm, block: int, scenarios: str, runs: int, output_dir: Path)
                 sys.executable,
                 "-m",
                 "tests.manual.check_team_collaboration",
+                "--set",
+                scenario_set,
                 "--only",
                 scenarios,
                 "--runs",
@@ -238,6 +240,7 @@ def main() -> int:
     parser.add_argument("--label", default="core-bank")
     parser.add_argument("--blocks", type=int, default=DEFAULT_BLOCKS)
     parser.add_argument("--runs", type=int, default=DEFAULT_RUNS)
+    parser.add_argument("--set", default="team", help="scenario set of check_team_collaboration")
     parser.add_argument("--only", default=",".join(CORE_SCENARIOS))
     parser.add_argument("--arm", action="append", default=[], help="name or name:KEY=VALUE,KEY=VALUE; repeatable")
     parser.add_argument("--output-dir", type=Path, default=None)
@@ -257,7 +260,7 @@ def main() -> int:
                 manifest.append({"block": block, "arm": arm.name, "error": "backend was not recreated with the arm"})
                 continue
             started = datetime.now(UTC)
-            evidence, code = run_block(arm, block, args.only, args.runs, output_dir)
+            evidence, code = run_block(arm, block, args.set, args.only, args.runs, output_dir)
             manifest.append(
                 {
                     "block": block,
@@ -273,7 +276,14 @@ def main() -> int:
         restart_backend(Arm("restore", {}), output_dir)
         follower.stop()
     log_text = (output_dir / "backend.log").read_text(errors="ignore")
-    report = {"label": args.label, "scenarios": args.only, "runs": args.runs, "manifest": manifest, "arms": {}}
+    report = {
+        "label": args.label,
+        "set": args.set,
+        "scenarios": args.only,
+        "runs": args.runs,
+        "manifest": manifest,
+        "arms": {},
+    }
     for arm in arms:
         entries = [entry for entry in manifest if entry["arm"] == arm.name and "evidence" in entry]
         calls = kpis.load_harness_calls([Path(entry["evidence"]) for entry in entries])

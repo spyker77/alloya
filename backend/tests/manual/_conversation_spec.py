@@ -1,13 +1,16 @@
+import asyncio
+import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import websockets
 from pydantic_evals.evaluators import Evaluator, EvaluatorContext
 from tests._kb import require_attached_kb
 
 from src.ai.models import REALTIME_TO_CHAT_MODEL
 from src.config import CONFIG
-from src.infrastructure.yandex import build_default_agent_model, get_yandex_vector_store_client
+from src.infrastructure.yandex import get_yandex_vector_store_client
 
 from ._helper import (
     get_or_create_assistant_by_name,
@@ -15,11 +18,12 @@ from ._helper import (
     upload_knowledge_document,
     wait_for_processing,
 )
+from ._web_call import TOOL_GRACE, caller_clip, web_call
 
-API_BASE_URL = "http://localhost:8000"
-TOKEN_SUBPROTOCOL_PREFIX = "access_token."  # mirrors src/security/auth.py
-APP_SUBPROTOCOL = "alloya.v1"
 END = "[[END]]"  # persona emits this to end the conversation
+MAX_TURNS = 6  # bound call length (audio is real-time)
+TURN_GRACE = 2.0
+END_LINGER_S = 12.0  # after the caller's goodbye, the agent confirms then end_calls on silence — wait for it
 
 # Shared salon assistant — facts live in the prompt so most scenarios need no integrations.
 SALON_PROMPT = (
@@ -125,41 +129,6 @@ class ConvResult:
     tool_args: dict[str, str] = field(default_factory=dict)  # tool → raw args JSON (last call), for arg checks
     audio_bytes: int = 0  # assistant TTS actually emitted — a text-only scorer cannot see a SILENT call
     notices: list[str] = field(default_factory=list)  # web-leg test_mode messages (simulated side-effects, verbatim)
-
-
-def fold_transcript_events(events: list[dict]) -> list[dict]:
-    folded = []
-    sequences = {}
-    last_transcript = None
-    for event in events:
-        if event["type"] != "transcript":
-            folded.append(event)
-            continue
-        sequence = event.get("sequence")
-        index = sequences.get(sequence) if sequence is not None else None
-        if (
-            sequence is None
-            and event.get("replaces_open_turn")
-            and last_transcript is not None
-            and folded[last_transcript].get("speaker") == event.get("speaker")
-        ):
-            index = last_transcript
-        if index is None:
-            if sequence is not None:
-                sequences[sequence] = len(folded)
-            last_transcript = len(folded)
-            folded.append(event)
-        elif folded[index].get("speaker") == event.get("speaker") and (
-            folded[index].get("text") != event.get("text")
-            or ("interrupted" in event and folded[index].get("interrupted", False) != event["interrupted"])
-        ):
-            amended = {**folded[index], "text": event.get("text", "")}
-            if "interrupted" in event:
-                amended["interrupted"] = event["interrupted"]
-            if "at" in event:
-                amended["amended_at"] = event["at"]
-            folded[index] = amended
-    return folded
 
 
 # A BROAD, multi-topic KB — the production shape. A vague "tell me about it" has no single obvious
@@ -436,11 +405,9 @@ SCENARIOS: list[Scenario] = [
     ),
 ]
 
-# ── persona (the synthetic caller): same Yandex client + chat model the assistant-under-test runs on ──
 _client = None
+
 _MODEL_URI = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL]}/latest"
-# Judge: a pydantic-ai model on the same RF-resident Yandex chat model (no US round-trip).
-_JUDGE_MODEL = build_default_agent_model()
 
 
 def _llm():
@@ -469,6 +436,70 @@ async def _persona_next(persona: str, transcript: list[dict]) -> str:
         messages.append({"role": "user", "content": "(ассистент поздоровался — задай свой вопрос как клиент)"})
     resp = await _llm().responses.create(model=_MODEL_URI, instructions=instructions, input=messages)
     return (resp.output_text or "").strip()
+
+
+async def persona_conversation(token: str, assistant_id: str, persona: str) -> ConvResult:
+    transcript: list[dict] = []
+    tools: list[str] = []
+    tool_args: dict[str, str] = {}
+    notices: list[str] = []
+
+    def observe(frame: dict, event: dict) -> None:
+        match frame.get("type"):
+            case "transcript" if frame.get("speaker") == "assistant":
+                transcript.append({"role": "assistant", "text": frame.get("text", "")})
+            case "tool_call":
+                name = frame.get("name", "")
+                tools.append(name)
+                if frame.get("arguments"):
+                    tool_args[name] = str(frame["arguments"])
+            case "test_mode":
+                notices.append(frame.get("message", ""))
+            case "call_ended" if frame.get("reason") == "assistant_request":
+                tools.append("end_call")
+
+    async with web_call(token, assistant_id) as call:
+        call.hooks.append(observe)
+
+        def over() -> bool:
+            return call.ended or "end_call" in tools
+
+        try:
+            greeted = await call.wait_greeting()
+            print(f"  [greeting received: {greeted}]", file=sys.stderr)
+            for _turn in range(MAX_TURNS):
+                if over():
+                    break
+                raw_line = await _persona_next(persona, transcript)
+                closing = END in raw_line
+                line = raw_line.replace(END, "").strip()
+                if not line:
+                    break
+                transcript.append({"role": "user", "text": line})
+                tools_before = len(tools)
+                spoken_at = await call.speak(caller_clip(line))
+                await call.wait_reply(spoken_at)
+                await asyncio.sleep(TOOL_GRACE if len(tools) > tools_before else TURN_GRACE)
+                if over():
+                    break
+                if closing:
+                    await call.linger(END_LINGER_S)
+                    break
+            await call.end()
+        except websockets.ConnectionClosed:
+            turns = sum(1 for m in transcript if m["role"] == "user")
+            print(f"  [ws closed early: turns={turns} err={call.error}]", file=sys.stderr)
+
+    assistant_text = " ".join(m["text"] for m in transcript if m["role"] == "assistant")
+    dialogue = "\n".join(f"{m['role']}: {m['text']}" for m in transcript)
+    return ConvResult(
+        dialogue=dialogue,
+        assistant_text=assistant_text,
+        tools=tools,
+        tool_args=tool_args,
+        audio_bytes=call.audio_bytes,
+        notices=notices,
+    )
 
 
 async def _setup_assistant(base_url: str, auth: dict, scenario: Scenario) -> str:

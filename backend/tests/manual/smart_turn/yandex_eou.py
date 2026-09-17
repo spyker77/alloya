@@ -11,7 +11,7 @@ from yandex_ai_studio_sdk._speechkit.speech_to_text.structures import (
 
 from src.infrastructure.speechkit import get_ai_studio
 
-from .ru_corpus import SAMPLE_RATE, manifest_path
+from ._corpus import SAMPLE_RATE, manifest_path
 
 TRAILING_SILENCE_MS = 4000
 CHUNK_MS = 100

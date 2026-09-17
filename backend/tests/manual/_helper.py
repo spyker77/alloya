@@ -14,6 +14,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from src.ai.models import MODEL_REGISTRY, Unit
 from src.services.knowledge import SUPPORTED_MIMES
 
+API_BASE_URL = "http://localhost:8000"
+
 # Default credentials: demo user with real phone number.
 DEFAULT_EMAIL = "demo@alloya.ru"
 DEFAULT_PASSWORD = "DemoPass0+"

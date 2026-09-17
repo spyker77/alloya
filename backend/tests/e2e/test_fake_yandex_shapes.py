@@ -4,7 +4,6 @@ from httpx import ASGITransport, AsyncClient
 from tests.e2e.fake_yandex import (
     CANCELLED_STATUS_DETAILS,
     FakeYandexRealtime,
-    FaultEnum,
     SessionShape,
     build_introspection_app,
 )
@@ -42,15 +41,6 @@ def test_shape_parsing_validates_faults_counts_and_fields(monkeypatch):
         SessionShape.parse({"fault": "silent", "fault_count": 0})
     with pytest.raises(ValueError):
         SessionShape.parse({"volume": 11})
-
-
-def test_environment_defaults_still_shape_the_fake(monkeypatch):
-    monkeypatch.setenv("FAKE_YANDEX_FAULT", "silent")
-    monkeypatch.setenv("FAKE_YANDEX_AUDIO_MS", "30000")
-    fake = FakeYandexRealtime(port=0)
-    assert fake.fault == FaultEnum.SILENT
-    assert fake.audio_ms == 30000
-    assert fake.fault_count is None
 
 
 async def test_a_cancelled_shape_cancels_the_configured_responses_then_answers():

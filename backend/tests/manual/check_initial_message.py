@@ -113,7 +113,6 @@ SCENARIOS: list[Scenario] = [
         expected_first_message=None,
         validation_keywords=[],
     ),
-    # ── Edge cases: greeting fidelity ────────────────────────────────
     Scenario(
         name="long greeting (RU)",
         receiver_config={

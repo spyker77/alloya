@@ -58,7 +58,6 @@ async def main() -> None:
     salon_id = int(salon_id_str)
     application_id = int(CONFIG.YCLIENTS_APPLICATION_ID)
 
-    # ── --status: read-only diagnostic, exits early ──────────────────
     if args.status:
         _section(f"integration_status salon={salon_id} app={application_id}")
         client = YclientsClient(user_token="", partner_token=CONFIG.YCLIENTS_PARTNER_TOKEN)
@@ -70,7 +69,6 @@ async def main() -> None:
         print(data)
         return
 
-    # ── --uninstall: exits early ─────────────────────────────────────
     if args.uninstall:
         _section(f"uninstall salon={salon_id} app={application_id}")
         context = IntegrationContext(
@@ -86,7 +84,6 @@ async def main() -> None:
         print("✅ uninstall request sent (errors logged, not raised)")
         return
 
-    # ── 1. Marketplace install (idempotent) ──────────────────────────
     _section("1. install_from_marketplace")
     try:
         install = await install_from_marketplace({"salon_id": salon_id_str})
@@ -109,7 +106,6 @@ async def main() -> None:
         credentials=install.credentials,
     )
 
-    # ── 2. search_services ───────────────────────────────────────────
     _section("2. search_services")
     try:
         out = await execute_tool(context, SEARCH_SERVICES.name, {"query": args.query})
@@ -125,7 +121,6 @@ async def main() -> None:
     service_id = int(sid_match.group(1))
     print(f"\n↳ using service_id={service_id} for next steps")
 
-    # ── 3. find_available_slots (tomorrow) ───────────────────────────
     test_date = (datetime.now(tz=UTC).date() + timedelta(days=1)).isoformat()
     _section(f"3. find_available_slots ({test_date})")
     try:
@@ -141,7 +136,6 @@ async def main() -> None:
 
     time_match = re.search(r"\b(\d{1,2}:\d{2})\b", slots_out)
 
-    # ── 4. book_appointment (opt-in) ─────────────────────────────────
     if not args.book:
         print("\nℹ️  read-only scenarios passed. Pass --book to exercise the write path.")
         return

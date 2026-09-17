@@ -115,6 +115,7 @@ class Config(BaseSettings):
     EOU_MODEL_PATH: str = Field(default="/usr/local/share/alloya/smart-turn-v3.2.onnx")
     EOU_RUNG_THRESHOLDS: tuple[float, ...] = Field(default=(0.97, 0.96, 0.77))
     MANUAL_REPLY_DELAY_MS: int = Field(default=150)
+    SILENCE_TIMEOUT_SECONDS: int = Field(default=30, ge=18)
 
     SENTRY_DSN: str = Field(default="")
     DADATA_API_KEY: str = Field(default="")

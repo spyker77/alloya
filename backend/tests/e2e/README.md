@@ -8,8 +8,11 @@ The full-stack suites in `backend/tests/e2e/` are excluded from the default `mak
 profile in the root `compose.test.yml`: real `app` (`uvicorn src.main:app`) + real `dispatcher` (the helm
 command `uvicorn ...livekit_dispatcher:create_app`) + `livekit-server` + `livekit-sip` + `e2e-migrate` +
 `e2e-runner`, on a Docker **bridge** net (stack configs in `stack/`, `use_external_ip: false`). `fake-yandex`
-replaces realtime via `YANDEX_REALTIME_BASE_URL`; classifier, injected SpeechKit and vendor
-seams use the other fake services configured for the suite. `seed.py:_attach_price_list`
+replaces realtime via `YANDEX_REALTIME_BASE_URL`; the classifier, injected SpeechKit and vendor seams are the
+other fake services. Every fake starts in its code-level baseline shape (silent replies, a classifier that
+stays, three-frame synthesis, an empty order book) and each test shapes what it needs through the control
+endpoints — `provider_shape`, `classifier_shape`, `speechkit_shape` (reset at teardown) and
+`forget_vendor_orders` — so the stack carries no per-suite environment and one stack runs every suite. `seed.py:_attach_price_list`
 temporarily overrides the KB qualifier model with a schema-valid local result when
 the KB backend is fake, preserving real normalization and ingest without a provider
 request from the runner. The override restores on exit and is not applied to the paid
@@ -21,8 +24,10 @@ These suites are deliberately a **risk-triggered local gate**, not part of `make
 target after changing the path it owns (telephony signalling, media teardown/playback, VAD, control-plane
 recovery, provider protocol, recording or deployment wiring). Run `make e2e-matrix` when a cross-cutting
 change spans several of those seams. This keeps the fast gate fast without pretending the expensive stack
-has no value. The matrix runs every target in `E2E_MATRIX_SUITES` once with the shared manual-turn
-engine. Caller-driven tapes publish real audio; there is no second server-VAD matrix pass.
+has no value. The matrix is two stacks: `make e2e-all` runs every fake-provider suite on one stack, because
+each test shapes the fake provider, classifier and SpeechKit per call, and `e2e-replyecho-noaec` keeps its own
+stack for the app-level echo-cancellation switch. Caller-driven tapes publish real audio; there is no second
+server-VAD matrix pass.
 
 `conftest.py:finalized_call` waits for the completed call and its ended media session,
 then applies the caller's selection predicate. A completed status alone precedes
@@ -31,8 +36,10 @@ fails the wait rather than returning another call or an unsettled result.
 
 ## Every suite, and what it is for
 
-Each target boots its own stack and selects one suite; they are not run by `make backend-test`.
-Regenerate this table from the Makefile's `##` help text when targets change.
+Each single-suite target boots its own stack and selects one suite by marker — a suite is a marker, not a
+file: the carrier journeys (`echo`, `echotalk`, `monologue`, `replyecho`) live in `test_carrier_leg.py` and the
+provider shapes (`stall`, `acksilent`, `webstall`, `shapes`) in `test_provider_shapes.py`. None of them run under
+`make backend-test`. Regenerate this table from the Makefile's `##` help text when targets change.
 
 | Target | What it proves |
 | --- | --- |
@@ -52,7 +59,8 @@ Regenerate this table from the Makefile's `##` help text when targets change.
 | `make e2e-live` | Live-event conformance: a REAL inbound call watched on the dashboard socket — proves Мониторинг is fed |
 | `make e2e-manualturn` | Manual-turn e2e: real caller audio into the room -> bridge APM -> our endpointer -> commit -> answer. |
 | `make e2e-manualhandoff` | Manual-turn routing e2e: real caller audio -> our endpointer -> classifier ROUTE -> specialist. |
-| `make e2e-matrix` | Every fake-stack suite above, sequentially |
+| `make e2e-all` | Every fake-provider suite on ONE stack (the matrix minus the no-AEC variant) |
+| `make e2e-matrix` | The pre-release gate: `e2e-all`, then the no-AEC reply-echo stack |
 | `make e2e-medialoss` | Media-loss e2e: the bridge is torn out from under a live caller; the call must record MEDIA_LOST, and a real hangup must NOT |
 | `make e2e-playback` | Playback-clock e2e: a LONG answer must not trip the idle check-in while the carrier is still playing it |
 | `make e2e-recording` | Recording e2e on its OWN stack: full ~31s call → mp3 → S3 → billed duration |
@@ -64,6 +72,22 @@ Regenerate this table from the Makefile's `##` help text when targets change.
 | `make e2e-webbarge` | Web-leg barge-in over an INJECTED clip on the manual engine: the caller's voice must stop our check-in within a second |
 | `make e2e-webturns` | Web-leg conversation on real decoded caller audio: a wordless commit during our answer earns no second answer |
 | `make e2e-write` | Write-safety e2e: real writes hit a real (fake) vendor over TLS — dedupe, cap, read-back, unknown outcome |
+
+## Shared-stack rules
+
+One stack runs the whole matrix, so every suite is written as if another suite ran just before it:
+
+- Seed and claim the shared number right before dialing (the write and chain module fixtures do); a seed made
+  earlier loses the number to the next claimant and the call reaches the wrong assistant.
+- No call outlives its test: the autouse teardown deletes lingering `e2e-*`/`alloya-call_*` rooms, because a
+  call that keeps committing into the process-global fake eats the next test's script lines.
+- Shapes are per call and reset at teardown; state a fake accumulates is forgotten per module — the vendor's
+  order book (`DELETE` on its introspection path) after the chain suite landed an order there.
+- The test stack runs the product's silence timeout at `SILENCE_TIMEOUT_SECONDS=20` (prod default 30) so idle
+  journeys settle sooner; a wait that must land inside or outside the idle check-in derives from
+  `LIMITS.SILENCE_TIMEOUT` and `TIMEOUTS.IDLE_REENGAGE_LEAD`, never from literal seconds. The first single-stack
+  run caught a 12 s listening window that now contained the check-in and a 35 s silent wait that the loopback
+  operator leg's own watchdog ended.
 
 What the fake provider «hears» on a commit: `caller_speech_present` looks at the committed audio — energy outside the fake voices' two tones (120 Hz and 700 Hz) above a floor means a caller spoke. Only that evidence consumes the next scripted caller line. Without caller speech, a recent voiced reply or a clip in `FAKE_SPOKEN_LEDGER` supplies the echoed words; otherwise the transcript is empty. Expiry of `ECHO_WINDOW_S` cannot turn silence or unidentified echo into a caller sentence. Wire controls cover delayed greeting echo followed by real caller audio; the monologue suite requires one opening greeting and one answer. This deterministic stand-in is not a real-STT accuracy measurement.
 
@@ -105,8 +129,8 @@ the test reads. Nothing in the client is faked or branched — `RetailcrmClient`
 that hostname here, and the `app` trusts the cert through `SSL_CERT_FILE` (public bundle **plus** this cert, so
 no other https call loses its trust store).
 
-One real inbound call drives `stack/write_tape.json` — the same file `make e2e-write` feeds to `fake-yandex`
-and the test unpacks, so the scripted `function_call`s and the expected effects cannot drift. Seven scripted
+One real inbound call drives `stack/write_tape.json` — the module fixture posts the same file to `fake-yandex`
+per call and the test unpacks it, so the scripted `function_call`s and the expected effects cannot drift. Seven scripted
 writes over one call cover: a declared write reaching the vendor with the caller's line injected server-side, an
 identical repeat replayed from the ledger instead of rewritten, a value never read back aloud nudged **once**
 and then let through, a write the vendor accepts and never answers settling as outcome-unknown and never being

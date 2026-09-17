@@ -1,37 +1,30 @@
 import argparse
 import asyncio
-import base64
-import contextlib
-import json
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-import httpx2
-import websockets
-
 from ._helper import (
+    API_BASE_URL,
     DEFAULT_EMAIL,
     DEFAULT_PASSWORD,
     check_server,
     get_auth_headers,
     get_or_create_assistant_by_name,
 )
+from ._web_call import (
+    GREETING_TIMEOUT,
+    PCM_RATE,
+    TOOL_GRACE,
+    VAD_SETTLE_S,
+    bearer_token,
+    fold_transcript_events,
+    web_call,
+)
 
-# Mirrors src/security/auth.py — the WebSocket auth handshake.
-TOKEN_SUBPROTOCOL_PREFIX = "access_token."
-APP_SUBPROTOCOL = "alloya.v1"
-
-API_BASE_URL = "http://localhost:8000"
 ASSISTANT_NAME = "Web Call Test"
 DEFAULT_AUDIO = str(Path(__file__).resolve().parents[1] / "test-audio.mp3")
-
-PCM_RATE = 24000  # realtime session input rate (PCM16 mono)
-FRAME_MS = 40
-FRAME_BYTES = int(PCM_RATE * 2 * FRAME_MS / 1000)
-GREETING_TIMEOUT = 30.0
-RESPONSE_TIMEOUT = 30.0
 
 ASSISTANT_CONFIG = {
     "description": "Headless web-call pipeline validation (STT→LLM→TTS).",
@@ -58,170 +51,84 @@ def decode_to_pcm16_24k(path: str, max_seconds: float) -> bytes:
     return proc.stdout
 
 
-def attach_knowledge(base_url: str, auth: dict, assistant_id: str, path: str) -> None:
-    fname = Path(path).name
-    with Path(path).open("rb") as f:
-        resp = httpx2.post(
-            f"{base_url}/api/knowledge", headers=auth, files={"file": (fname, f, "text/markdown")}, timeout=30
-        )
-    resp.raise_for_status()
-    doc_id = resp.json()["id"]
-    print(f"  uploaded {fname} ({doc_id}); waiting for indexing...")
-    deadline = time.time() + 120
-    while time.time() < deadline:
-        items = httpx2.get(f"{base_url}/api/knowledge?page_size=100", headers=auth, timeout=15).json().get("items", [])
-        doc = next((d for d in items if d["id"] == doc_id), None)
-        status = doc.get("status") if doc else None
-        if status == "ready":
-            print("  indexed (ready)")
-            break
-        if status == "failed":
-            raise RuntimeError(f"indexing failed: {doc.get('error_message')}")
-        time.sleep(3)
-    else:
-        raise RuntimeError("document not ready within timeout")
-    r = httpx2.patch(
-        f"{base_url}/api/assistants/{assistant_id}", headers=auth, json={"knowledge_document_ids": [doc_id]}, timeout=15
-    )
-    r.raise_for_status()
-    print("  linked document to assistant")
+def _ms(value: float | None) -> str:
+    return f"{value * 1000:.0f} ms" if value is not None else "(n/a)"
 
 
-async def _stream_audio(ws, pcm: bytes) -> None:
-    with contextlib.suppress(websockets.exceptions.ConnectionClosed):
-        for i in range(0, len(pcm), FRAME_BYTES):
-            frame = pcm[i : i + FRAME_BYTES]
-            await ws.send(json.dumps({"type": "audio", "audio": base64.b64encode(frame).decode()}))
-            await asyncio.sleep(FRAME_MS / 1000)
-        # Trailing ~1s of silence so server VAD detects end-of-speech and replies.
-        silence = base64.b64encode(b"\x00" * FRAME_BYTES).decode()
-        for _ in range(int(1000 / FRAME_MS)):
-            await ws.send(json.dumps({"type": "audio", "audio": silence}))
-            await asyncio.sleep(FRAME_MS / 1000)
+def silent_lines(events: list[dict]) -> list[str]:
+    silent, watermark, heard = [], 0, 0
+    for event in fold_transcript_events(events):
+        if event["type"] == "audio":
+            heard += event["bytes"]
+        elif event["type"] == "transcript" and event.get("speaker") == "assistant" and event.get("text", "").strip():
+            if heard <= watermark:
+                silent.append(event["text"])
+            watermark = heard
+    return silent
 
 
-async def run_session(ws_url: str, token: str, pcm: bytes | None, require_stt: bool) -> bool:
-    subprotocols = [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", APP_SUBPROTOCOL]
-    result = {
-        "session_id": None, "greeting": None, "user_tx": None, "response": None,
-        "audio_bytes": 0, "error": None, "tools": [], "call_ended": None,
-        "greeting_ms": None, "first_audio_ms": None, "response_ms": None, "user_speaking": 0,
-        "assistant_lines": [],
-    }  # fmt: skip
-    greeting_done = asyncio.Event()
-    response_after_audio = asyncio.Event()
+async def run_session(token: str, assistant_id: str, pcm: bytes | None, require_stt: bool, base_url: str) -> bool:
+    response_s = None
+    async with web_call(token, assistant_id, base_url) as call:
+        greeted = await call.wait_until(lambda c: bool(c.assistant_transcripts()), GREETING_TIMEOUT)
+        if not greeted:
+            print("  ✗ no assistant greeting within timeout")
+        if pcm and greeted:
+            await asyncio.sleep(VAD_SETTLE_S)
+            print(f"  streaming {len(pcm)} bytes of input audio...")
+            sent_at = await call.speak(pcm)
+            if await call.wait_reply(sent_at):
+                response_s = call.assistant_transcripts(sent_at)[0]["at"] - sent_at
+            if call.tool_names():
+                await asyncio.sleep(TOOL_GRACE)
+        await call.end()
 
-    async with websockets.connect(ws_url, subprotocols=subprotocols, max_size=None) as ws:
-        connect_at = time.monotonic()
+    for event in call.events:
+        match event["type"]:
+            case "session.started":
+                print(f"  session.started: {event.get('session_id')}")
+            case "transcript":
+                print(f"  [{event.get('speaker')}] {event.get('text', '')}")
+            case "tool_call":
+                print(f"  tool_call: {event.get('name')} — {event.get('message', '')}")
+            case "user_speaking" if event.get("speaking"):
+                print("  user_speaking: true (VAD detected the caller)")
+            case "call_ended":
+                print(f"  call_ended: {event.get('reason')}")
+            case "error":
+                print(f"  ERROR: {event.get('message')}")
 
-        async def receiver() -> None:
-            async for raw in ws:
-                msg = json.loads(raw)
-                match msg.get("type"):
-                    case "session.started":
-                        result["session_id"] = msg.get("session_id")
-                        print(f"  session.started: {result['session_id']}")
-                    case "audio":
-                        if result["first_audio_ms"] is None:
-                            result["first_audio_ms"] = (time.monotonic() - connect_at) * 1000
-                        result["audio_bytes"] += len(base64.b64decode(msg.get("audio", "")))
-                    case "transcript":
-                        speaker, text = msg.get("speaker"), msg.get("text", "")
-                        print(f"  [{speaker}] {text}")
-                        if speaker == "assistant":
-                            # (line text, audio bytes so far) — for the shown==spoken fidelity check below.
-                            result["assistant_lines"].append((text, result["audio_bytes"]))
-                            if result["greeting"] is None:
-                                result["greeting"] = text
-                                result["greeting_ms"] = (time.monotonic() - connect_at) * 1000
-                                greeting_done.set()
-                            else:
-                                result["response"] = text
-                                response_after_audio.set()
-                        elif speaker == "user":
-                            result["user_tx"] = text
-                    case "tool_call":
-                        result["tools"].append(msg.get("name"))
-                        print(f"  tool_call: {msg.get('name')} — {msg.get('message', '')}")
-                    case "user_speaking":
-                        if msg.get("speaking"):
-                            result["user_speaking"] += 1
-                            print("  user_speaking: true (VAD detected the caller)")
-                    case "call_ended":
-                        result["call_ended"] = msg.get("reason")
-                        print(f"  call_ended: {msg.get('reason')}")
-                        return
-                    case "error":
-                        result["error"] = msg.get("message")
-                        print(f"  ERROR: {result['error']}")
-                        return
-
-        recv_task = asyncio.create_task(receiver())
-        try:
-            try:
-                await asyncio.wait_for(greeting_done.wait(), timeout=GREETING_TIMEOUT)
-            except TimeoutError:
-                print("  ✗ no assistant greeting within timeout")
-
-            if pcm and result["greeting"]:
-                await asyncio.sleep(2.0)  # let VAD enable after the greeting
-                print(f"  streaming {len(pcm)} bytes of input audio...")
-                response_after_audio.clear()  # measure the reply to end-of-input, not a mid-stream turn
-                await _stream_audio(ws, pcm)
-                audio_sent_at = time.monotonic()
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(response_after_audio.wait(), timeout=RESPONSE_TIMEOUT)
-                    result["response_ms"] = (time.monotonic() - audio_sent_at) * 1000
-                # Grace for a tool round-trip (search → result → spoken answer) to land;
-                # result["response"] keeps the latest assistant transcript.
-                if result["tools"]:
-                    await asyncio.sleep(8.0)
-
-            with contextlib.suppress(Exception):
-                await ws.send(json.dumps({"type": "end"}))
-            await asyncio.sleep(0.3)
-        finally:
-            recv_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await recv_task
-
-    def _ms(v: float | None) -> str:
-        return f"{v:.0f} ms" if v is not None else "(n/a)"
+    session = next((e.get("session_id") for e in call.events if e["type"] == "session.started"), None)
+    assistant = call.assistant_transcripts()
+    greeting = assistant[0] if assistant else None
+    user_lines = [e.get("text", "") for e in call.of_type("transcript") if e.get("speaker") == "user"]
+    response = assistant[-1].get("text", "") if len(assistant) > 1 else None
+    first_audio = call.first_audio_after(0.0)
+    silent = silent_lines(call.events)
 
     print("\n── Summary ──────────────────────────────────────")
-    print(f"  session            : {result['session_id']}")
-    print(f"  greeting (LLM→TTS) : {result['greeting'] or '(none)'}")
-    print(f"  assistant audio    : {result['audio_bytes']} bytes")
-    print(f"  user transcript    : {result['user_tx'] or '(none)'}")
-    print(f"  response after STT : {result['response'] or '(none)'}")
-    print(f"  tool calls         : {', '.join(result['tools']) or '(none)'}")
-    print(f"  call_ended reason  : {result['call_ended'] or '(none)'}")
-    print(f"  ttf transcript     : {_ms(result['greeting_ms'])}  (connect→greeting)")
-    print(f"  ttf audio          : {_ms(result['first_audio_ms'])}  (connect→first audio)")
-    stt_lat = result["response_ms"]
-    stt_str = (
-        "(overlapped mid-stream — use a short --audio clip)" if stt_lat is not None and stt_lat < 50 else _ms(stt_lat)
-    )
-    print(f"  stt reply latency  : {stt_str}  (audio sent→response)")
-
-    # Fidelity: an assistant line with no new audio since the previous one was shown but never spoken.
-    silent_lines, watermark = [], 0
-    for line_text, line_watermark in result["assistant_lines"]:
-        if line_watermark <= watermark:
-            silent_lines.append(line_text)
-        watermark = line_watermark
-    if silent_lines:
+    print(f"  session            : {session}")
+    print(f"  greeting (LLM→TTS) : {greeting.get('text') if greeting else '(none)'}")
+    print(f"  assistant audio    : {call.audio_bytes} bytes")
+    print(f"  user transcript    : {user_lines[-1] if user_lines else '(none)'}")
+    print(f"  response after STT : {response or '(none)'}")
+    print(f"  tool calls         : {', '.join(call.tool_names()) or '(none)'}")
+    print(f"  call_ended reason  : {call.ended_frame.get('reason') if call.ended_frame else '(none)'}")
+    print(f"  ttf transcript     : {_ms(greeting['at'] - call.started if greeting else None)}  (connect→greeting)")
+    print(f"  ttf audio          : {_ms(first_audio - call.started if first_audio else None)}  (connect→first audio)")
+    overlapped = response_s is not None and response_s < 0.05
+    stt = "(overlapped mid-stream — use a short --audio clip)" if overlapped else _ms(response_s)
+    print(f"  stt reply latency  : {stt}  (audio sent→response)")
+    if silent:
         print("  ✗ FIDELITY: assistant transcript shown but NEVER spoken (no audio):")
-        for t in silent_lines:
-            print(f"      · {t!r}")
+        for text in silent:
+            print(f"      · {text!r}")
 
-    if result["error"]:
+    if call.error or silent:
         return False
-    if silent_lines:
-        return False
-    ok = bool(result["greeting"]) and result["audio_bytes"] > 0
+    ok = bool(greeting) and call.audio_bytes > 0
     if require_stt:
-        ok = ok and bool(result["user_tx"]) and bool(result["response"])
+        ok = ok and bool(user_lines) and bool(response)
     return ok
 
 
@@ -243,7 +150,6 @@ def main() -> None:
 
     check_server(args.base_url)
     auth = get_auth_headers(args.base_url, args.email, args.password)
-    token = auth["Authorization"].removeprefix("Bearer ")
 
     config = dict(ASSISTANT_CONFIG, voice=args.voice)
     if args.system_prompt:
@@ -259,11 +165,12 @@ def main() -> None:
         else:
             pcm = decode_to_pcm16_24k(args.audio, args.max_audio_seconds)
 
-    ws_url = f"{args.base_url.replace('http', 'ws', 1)}/api/playground/web-call?assistant_id={assistant_id}"
-    print(f"\nConnecting {ws_url}\n  model={args.model} voice={args.voice} stt={'on' if pcm else 'off'}\n")
+    print(
+        f"\nConnecting {args.base_url} assistant={assistant_id}\n  model={args.model} voice={args.voice} stt={'on' if pcm else 'off'}\n"
+    )
 
     t0 = time.time()
-    ok = asyncio.run(run_session(ws_url, token, pcm, args.require_stt))
+    ok = asyncio.run(run_session(bearer_token(auth), assistant_id, pcm, args.require_stt, args.base_url))
     print(f"\n{'✅ PASS' if ok else '❌ FAIL'} — pipeline {'validated' if ok else 'failed'} in {time.time() - t0:.1f}s")
     sys.exit(0 if ok else 1)
 

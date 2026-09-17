@@ -87,7 +87,7 @@ TIMEOUTS = CallTimeouts()
 REALTIME_WS = RealtimeWsConstants()
 AUDIO = AudioConstants()
 NOISE_SUPPRESSION = NoiseSuppressionConstants()
-LIMITS = CallLimits()
+LIMITS = CallLimits(SILENCE_TIMEOUT=CONFIG.SILENCE_TIMEOUT_SECONDS)
 SHUTDOWN = ShutdownConstants()
 
 

@@ -13,8 +13,8 @@ import numpy as np
 
 from src.ai.eou.detector import EndOfUtteranceDetector
 
-from .audio import degrade_via_8k
-from .ru_corpus import SAMPLE_RATE, manifest_path
+from ._audio import degrade_via_8k
+from ._corpus import SAMPLE_RATE, manifest_path
 
 VOICES = {
     "george": "JBFqnCBsd6RMkjVDRZzb",

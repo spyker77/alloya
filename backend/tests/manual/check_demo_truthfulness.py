@@ -14,9 +14,8 @@ from src.infrastructure.db import db_context
 from src.services.call import CallService
 from src.services.demo import ensure_demo_assistant
 
-from ._conversation_spec import API_BASE_URL
-from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, get_auth_headers
-from .check_kb_depth import Turn, run_scripted_call
+from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, get_auth_headers
+from ._scripted_call import Turn, run_scripted_call
 
 TURN_TIMEOUT_SECONDS = 40
 EMPTY_TURN_RETRIES = 3

@@ -1,6 +1,5 @@
 import argparse
 import asyncio
-import contextlib
 import json
 import math
 import random
@@ -36,18 +35,12 @@ from src.infrastructure.openrouter import build_openrouter_model
 from src.infrastructure.yandex import get_yandex_vector_store_client
 from src.utils.time_utils import current_business_time
 
-from ._conversation_spec import (
-    API_BASE_URL,
-    APP_SUBPROTOCOL,
-    KB_SALON_PROMPT,
-    TOKEN_SUBPROTOCOL_PREFIX,
-    Expect,
-    Scenario,
-    _kb_config,
-    _setup_assistant,
-)
-from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
-from .eval_voice import GREETING_TIMEOUT, RESPONSE_TIMEOUT, _stream_audio, _synth, _to_pcm24
+from ._conversation_spec import KB_SALON_PROMPT, Expect, Scenario, _kb_config, _setup_assistant
+from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
+from ._web_call import caller_clip, web_call
+
+VOICE_VAD_SETTLE_S = 1.5
+VOICE_TAIL_S = 2.0
 
 
 def realtime_system_prompt() -> str:
@@ -422,58 +415,31 @@ def _err(q: KBQuestion, msg: str, t0: float) -> dict:
 # This is the only arm that can reproduce the prod skip: the web-call surfaces tool_call, so file_search
 # firing IS observable here (unlike raw text mode). Needs a CURRENT backend + a KB-attached assistant.
 async def run_voice(token: str, assistant_id: str, q: KBQuestion) -> dict:
-
-    ws_url = f"{API_BASE_URL.replace('http', 'ws', 1)}/api/playground/web-call?assistant_id={assistant_id}"
-    subs = [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", APP_SUBPROTOCOL]
-    st = {"answer": "", "searched": False, "first": None, "error": None, "ask": None, "answer_at": None}
-    greeted, answered = asyncio.Event(), asyncio.Event()
     t0 = time.monotonic()
     try:
-        async with websockets.connect(ws_url, subprotocols=subs, max_size=None) as ws:
-
-            async def rx() -> None:
-                async for raw in ws:
-                    m = json.loads(raw)
-                    ty = m.get("type")
-                    if ty == "transcript" and m.get("speaker") == "assistant":
-                        if st["ask"] is None:
-                            greeted.set()
-                        else:
-                            st["answer"] += " " + m.get("text", "")
-                            st["answer_at"] = st["answer_at"] or time.monotonic()
-                            answered.set()
-                    elif ty == "audio" and st["ask"] is not None and st["first"] is None:
-                        st["first"] = time.monotonic() - st["ask"]
-                    elif ty == "tool_call" and m.get("name") == FILE_SEARCH_TOOL_NAME and st["ask"] is not None:
-                        st["searched"] = True  # the actual skip signal — invisible in raw text mode
-                    elif ty in ("error", "call_ended"):
-                        st["error"] = m.get("message") if ty == "error" else st["error"]
-                        return
-
-            recv = asyncio.create_task(rx())
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(greeted.wait(), timeout=GREETING_TIMEOUT)
-            await asyncio.sleep(1.5)  # let the greeting finish + server VAD enable
-            st["ask"] = time.monotonic()
-            await _stream_audio(ws, _to_pcm24(_synth(q.text)))
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(answered.wait(), timeout=RESPONSE_TIMEOUT)
-            await asyncio.sleep(2.0)  # collect the trailing answer transcript
-            recv.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await recv
+        async with web_call(token, assistant_id) as call:
+            await call.wait_greeting(settle_s=VOICE_VAD_SETTLE_S)
+            ask = time.monotonic()
+            await call.speak(caller_clip(q.text))
+            await call.wait_reply(ask)
+            await asyncio.sleep(VOICE_TAIL_S)
+            await call.end()
     except Exception as e:
         return _err(q, str(e)[:120], t0)
-    if st["error"]:
-        return _err(q, st["error"], t0)
-    rec = _rec(q, st["answer"], searched=st["searched"], grounded=None, first_token=st["first"], t0=st["ask"] or t0)
-    if st["answer_at"] and st["ask"]:
-        rec["total"] = round(st["answer_at"] - st["ask"], 2)  # felt latency: ask → answer, not incl. trailing wait
+    if call.error:
+        return _err(q, call.error, t0)
+    replies = call.assistant_transcripts(ask)
+    answer = " ".join(reply.get("text", "") for reply in replies)
+    searched = FILE_SEARCH_TOOL_NAME in call.tool_names(ask)
+    first_audio = call.first_audio_after(ask)
+    first = first_audio - ask if first_audio is not None else None
+    rec = _rec(q, answer, searched=searched, grounded=None, first_token=first, t0=ask)
+    if replies:
+        rec["total"] = round(replies[0]["at"] - ask, 2)  # felt latency: ask → answer, not incl. trailing wait
     return rec
 
 
 async def _create_kb_store(client, kb_text: str) -> str:
-    # Mirror the prod KB backend (knowledge_backends.py): upload → create store → attach+poll to index.
     file = await client.files.create(file=("kb.md", kb_text.encode(), "text/markdown"), purpose="assistants")
     store = await client.vector_stores.create(name="rag-ab-eval")
     await client.vector_stores.files.create_and_poll(vector_store_id=store.id, file_id=file.id)

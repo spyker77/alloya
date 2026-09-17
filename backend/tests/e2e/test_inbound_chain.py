@@ -3,13 +3,20 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
-import httpx2
 import orjson
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tests.e2e.caller import speaking_caller
-from tests.e2e.fake_vendor import INTROSPECTION_PORT, KNOWN_CUSTOMER_ID, RECEIVED_PATH
+from tests.e2e.conftest import (
+    CALLED,
+    FAKE_YANDEX_CONTROL,
+    forget_vendor_orders,
+    post_shape,
+    vendor_orders,
+)
+from tests.e2e.fake_vendor import KNOWN_CUSTOMER_ID
+from tests.e2e.seed import seed_writing_assistant
 
 from src.enums.telephony import SpeakerEnum
 from src.infrastructure.db import engine
@@ -20,8 +27,8 @@ logger = logging.getLogger(__name__)
 
 pytestmark = [pytest.mark.e2e, pytest.mark.chain]
 
-VENDOR_INTROSPECTION_URL = f"http://fake-vendor:{INTROSPECTION_PORT}{RECEIVED_PATH}"
 
+CHAIN_TAPE = Path(__file__).parent / "stack" / "chain_tape.json"
 TAPE = orjson.loads((Path(__file__).parent / "stack" / "chain_tape.json").read_bytes())
 LOOKUP, WRITE = TAPE
 LOOKUP_NAME, WRITE_NAME = LOOKUP["name"], WRITE["name"]
@@ -41,13 +48,6 @@ class ChainRun:
         return sum(1 for speaker, _ in self.timeline[:index] if speaker == SpeakerEnum.CALLER)
 
 
-async def _vendor_orders() -> list[dict]:
-    async with httpx2.AsyncClient(timeout=10) as http:
-        response = await http.get(VENDOR_INTROSPECTION_URL)
-        response.raise_for_status()
-        return response.json()["orders"]
-
-
 async def _timeline(workspace_id) -> list[tuple[SpeakerEnum, str]]:
     async with AsyncSession(engine, expire_on_commit=False) as db:
         rows = await db.execute(
@@ -60,7 +60,17 @@ async def _timeline(workspace_id) -> list[tuple[SpeakerEnum, str]]:
 
 
 @pytest.fixture(scope="module")
-async def chain_run(writing_workspace, dial_and_await_room) -> ChainRun:
+async def chain_run(dial_and_await_room) -> ChainRun:
+    writing_workspace = await seed_writing_assistant(CALLED)
+    await forget_vendor_orders()
+    await post_shape(FAKE_YANDEX_CONTROL, {"script": "orders", "tool_calls": CHAIN_TAPE.read_text()})
+    try:
+        yield await _chain_run(writing_workspace, dial_and_await_room)
+    finally:
+        await post_shape(FAKE_YANDEX_CONTROL, {})
+
+
+async def _chain_run(writing_workspace, dial_and_await_room) -> ChainRun:
     caller_room = "e2e-chain"
     assert await dial_and_await_room(room=caller_room)
 
@@ -73,7 +83,7 @@ async def chain_run(writing_workspace, dial_and_await_room) -> ChainRun:
                 break
             await asyncio.sleep(1)
 
-    orders = await _vendor_orders()
+    orders = await vendor_orders()
     logger.warning("chain run timeline: %s", timeline)
     logger.warning("chain run vendor orders: %s", orders)
     return ChainRun(timeline, orders)

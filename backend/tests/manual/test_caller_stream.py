@@ -6,9 +6,11 @@ from unittest.mock import AsyncMock
 
 import numpy as np
 import pytest
+from tests.manual import _caller_bridge as bridge
+from tests.manual import _web_call as web_call
 from tests.manual import check_data_capture as capture
 from tests.manual import check_turn_taking as tapes
-from tests.manual import probe_realtime_caller as bridge
+from tests.manual import probe_realtime_caller as probe
 from tests.manual._caller_stream import (
     FRAME_BYTES,
     MAX_BUFFER_BYTES,
@@ -20,6 +22,17 @@ from tests.manual._caller_stream import (
     live_session_start,
     live_transcript_events,
 )
+from tests.manual._turn_scores import grade
+
+LIVE = bridge.OpenAICaller(CallerModel.LIVE, "medium", ())
+
+
+def connect_pair(monkeypatch, assistant, caller_socket):
+    monkeypatch.setattr(
+        web_call.websockets,
+        "connect",
+        lambda url, **_kwargs: assistant if "/api/playground/" in url else caller_socket,
+    )
 
 
 @pytest.mark.parametrize("scenario_name", ["actor", "think_pause", "clip_hesitant_open_verb"])
@@ -41,12 +54,12 @@ def test_pause_scorers_require_an_answer_without_mistaking_acoustic_silence_for_
 ):
     marks = {"a0.speech_start": 0.2, "a0.gap_start": 1.0, "a0.gap_end": 2.0, "a0.speech_end": 3.0}
     if scenario_name == "actor":
-        scenario = next(case for case in bridge.BEAT_SCENARIOS if case.name == "think_pause")
-        metric, value = scenario.stresses, bridge._score_beat(scenario.stresses, events, marks)
+        scenario = next(case for case in probe.BEAT_SCENARIOS if case.name == "think_pause")
+        metric, value = scenario.stresses, probe._score_beat(scenario.stresses, events, marks)
     else:
         tape = next(case for case in tapes.TAPES if case.label == scenario_name)
         metric, value = tapes._score(tape, events, marks, [])
-    assert tapes._verdict(metric, value) == (clip_expected if scenario_name == "clip_hesitant_open_verb" else expected)
+    assert grade(metric, value) == (clip_expected if scenario_name == "clip_hesitant_open_verb" else expected)
 
 
 def test_pause_text_scoring_requires_a_reply_and_rejects_an_unheard_interim_answer():
@@ -57,15 +70,15 @@ def test_pause_text_scoring_requires_a_reply_and_rejects_an_unheard_interim_answ
         ([], [(1.5, "assistant", "Уточните услугу")], "FAIL"),
         ([(4.0, "audio")], [(4.0, "assistant", "Маникюр стоит 1500 рублей")], "PASS"),
     ]:
-        assert tapes._verdict(*tapes._score(tape, events, marks, texts)) == expected
+        assert grade(*tapes._score(tape, events, marks, texts)) == expected
 
 
 def test_each_actor_beat_has_a_shared_tape_verdict():
     marks = {"a0.speech_end": 3.0, "a0.gap_start": 1.0, "a0.gap_end": 2.0, "a0.barge_start": 3.5}
     events = [(4.0, "audio"), (4.2, "audio"), (4.1, "user_on")]
-    for scenario in bridge.BEAT_SCENARIOS:
-        value = bridge._score_beat(scenario.stresses, events, marks)
-        verdict = tapes._verdict(scenario.stresses, value)
+    for scenario in probe.BEAT_SCENARIOS:
+        value = probe._score_beat(scenario.stresses, events, marks)
+        verdict = grade(scenario.stresses, value)
         assert verdict == "PASS", scenario.name
 
 
@@ -165,7 +178,7 @@ class Socket:
 
 @pytest.mark.parametrize("terminal", [None, {"type": "session.closed", "usage": {"seconds": 0}}])
 async def test_live_smoke_uses_selected_protocol_and_requires_terminal_usage(monkeypatch, terminal):
-    monkeypatch.setattr(bridge.CONFIG, "OPENAI_API_KEY", "fixture")
+    monkeypatch.setattr(probe.CONFIG, "OPENAI_API_KEY", "fixture")
     socket = Socket([{"type": "session.started"}, terminal])
     urls = []
 
@@ -173,11 +186,11 @@ async def test_live_smoke_uses_selected_protocol_and_requires_terminal_usage(mon
         urls.append(url)
         return socket
 
-    monkeypatch.setattr(bridge.websockets, "connect", connect)
-    assert await bridge._smoke("medium", CallerModel.LIVE) == (0 if terminal else 1)
-    assert urls == [bridge.LIVE_WS_URL]
+    monkeypatch.setattr(probe.websockets, "connect", connect)
+    assert await probe._smoke("medium", CallerModel.LIVE) == (0 if terminal else 1)
+    assert urls == [probe.LIVE_WS_URL]
     assert socket.sent == [
-        live_session_start("Ты синтетический клиент для проверки связи", bridge.CALLER_VOICE),
+        live_session_start("Ты синтетический клиент для проверки связи", probe.CALLER_VOICE),
         {"type": "session.close"},
     ]
 
@@ -213,26 +226,11 @@ async def test_live_bridge_streams_before_any_done_event_listens_while_speaking_
 
     assistant.on_send = receive_audio
     caller.on_send = caller_receive
-    monkeypatch.setattr(
-        bridge.websockets,
-        "connect",
-        lambda url, **_kwargs: assistant if "/playground/" in url else caller,
-    )
-    monkeypatch.setattr(bridge, "_wait_quiet", AsyncMock(return_value=True))
+    connect_pair(monkeypatch, assistant, caller)
+    monkeypatch.setattr(bridge, "wait_quiet", AsyncMock(return_value=True))
     existing = asyncio.all_tasks()
     run = await asyncio.wait_for(
-        bridge._bridge(
-            {"Authorization": "Bearer fixture"},
-            "qa",
-            "Клиент",
-            "medium",
-            "free",
-            [],
-            True,
-            12,
-            [],
-            CallerModel.LIVE,
-        ),
+        bridge.bridge_run({"Authorization": "Bearer fixture"}, "qa", "Клиент", LIVE, [], True, 12),
         4,
     )
     assert run.error is None
@@ -266,25 +264,10 @@ async def test_live_close_without_final_usage_is_incomplete_and_does_not_leak_ta
             caller.messages.put_nowait(close_frame)
 
     caller.on_send = close
-    monkeypatch.setattr(
-        bridge.websockets,
-        "connect",
-        lambda url, **_kwargs: assistant if "/playground/" in url else caller,
-    )
+    connect_pair(monkeypatch, assistant, caller)
     monkeypatch.setattr(bridge, "LIVE_CLOSE_TIMEOUT", 0.01)
     existing = asyncio.all_tasks()
-    run = await bridge._bridge(
-        {"Authorization": "Bearer fixture"},
-        "qa",
-        "Клиент",
-        "medium",
-        "free",
-        [],
-        False,
-        None,
-        [],
-        CallerModel.LIVE,
-    )
+    run = await bridge.bridge_run({"Authorization": "Bearer fixture"}, "qa", "Клиент", LIVE, [], False, None)
     assert not asyncio.all_tasks() - existing
     if close_frame:
         assert run.error is None
@@ -305,25 +288,10 @@ async def test_cancellation_during_live_finalization_still_drains_children(monke
             closing.set()
 
     caller.on_send = close
-    monkeypatch.setattr(
-        bridge.websockets,
-        "connect",
-        lambda url, **_kwargs: assistant if "/playground/" in url else caller,
-    )
+    connect_pair(monkeypatch, assistant, caller)
     existing = asyncio.all_tasks()
     task = asyncio.create_task(
-        bridge._bridge(
-            {"Authorization": "Bearer fixture"},
-            "qa",
-            "Клиент",
-            "medium",
-            "free",
-            [],
-            False,
-            None,
-            [],
-            CallerModel.LIVE,
-        )
+        bridge.bridge_run({"Authorization": "Bearer fixture"}, "qa", "Клиент", LIVE, [], False, None)
     )
     await asyncio.wait_for(closing.wait(), 2)
     task.cancel()
@@ -335,9 +303,11 @@ async def test_cancellation_during_live_finalization_still_drains_children(monke
 async def test_live_rejects_beat_or_tool_contracts_before_connecting(monkeypatch):
     connect = AsyncMock()
     monkeypatch.setattr(bridge.websockets, "connect", connect)
-    for mode, tools in [("beat", []), ("free", [bridge.HANG_UP_TOOL])]:
+    monkeypatch.setattr(web_call.websockets, "connect", connect)
+    armed = bridge.OpenAICaller(CallerModel.LIVE, "medium", (bridge.HANG_UP_TOOL,))
+    for leg, beats in [(LIVE, [bridge.Ask("скажи привет")]), (armed, []), (bridge.GeminiCaller(), [bridge.Ask("x")])]:
         with pytest.raises(ValueError):
-            await bridge._bridge({}, "qa", "Клиент", "medium", mode, [], False, None, tools, CallerModel.LIVE)
+            await bridge.bridge_run({}, "qa", "Клиент", leg, beats, False, None)
     connect.assert_not_called()
 
 

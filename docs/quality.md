@@ -6,7 +6,7 @@ The compact working guide is [AGENTS.md](../AGENTS.md). Read the relevant contra
 
 - Lint + format: **`make backend-fix`** then **`make backend-lint`**, from the repo **root** — `cd backend && ruff …` diverges on isort and CI rejects it.
 - Tests: **`make backend-test`** (full suite in the compose stack; coverage `fail-under = 80`). "Suite green" ≠ CI green — also run the check-form lint and read the coverage report. Narrow a run with **`PYTEST_ARGS='tests/handlers -q' make backend-test`** — a filtered run trips the coverage gate and exits non-zero, so read the pass/fail line, not the exit code.
-- e2e (real backend + dispatcher + LiveKit, fake Yandex, no PSTN): **`make e2e-telephony`**, **`e2e-recording`**, **`e2e-handoff`**, **`e2e-transfer`**, **`e2e-escalate`**, **`e2e-reroute`**, plus `e2e-write`, `e2e-stall`, `e2e-barge`, `e2e-webstall`, `e2e-webbarge`, `e2e-acksilent`, `e2e-playback`, `e2e-chain`, `e2e-live`, `e2e-medialoss` — the full fake-stack set is the `E2E_MATRIX_SUITES` list in the Makefile, which `make e2e-matrix` walks. Since 2026-09-16 the matrix is ten stacks: telephony, medialoss, transfer, write, chain and recording keep their own, and three combined stacks run the rest because every test shapes the fake provider, classifier and SpeechKit per call over `POST /shape`: `make e2e-faults` (stall, ack-then-silent, web stall, knowledge race, barge, playback, cancellation, empty completion), `make e2e-journeys` (handoff, escalation, reroute, live events, manual turn, web turns and barge) and `make e2e-carrier` (echo, talk-over, monologue, reply echo); `e2e-replyecho-noaec` stays alone because it changes the bridge. On a shared stack no call may outlive its test (an autouse teardown deletes lingering LiveKit rooms) and seeds claim the shared number per test. None of them run in CI today — `ci.yml` runs lint, backend-test, frontend, helm and a Trivy security scan only; e2e is a local/manual gate run by hand before a release.
+- e2e (real backend + dispatcher + LiveKit, fake Yandex, no PSTN): **`make e2e-telephony`**, **`e2e-recording`**, **`e2e-handoff`**, **`e2e-transfer`**, **`e2e-escalate`**, **`e2e-reroute`**, plus `e2e-write`, `e2e-stall`, `e2e-barge`, `e2e-webstall`, `e2e-webbarge`, `e2e-acksilent`, `e2e-playback`, `e2e-chain`, `e2e-live`, `e2e-medialoss` — the pre-release gate is `make e2e-matrix`: since 2026-09-17 it is two stacks, `make e2e-all` with every fake-provider suite on one stack (each test shapes the fake provider, classifier and SpeechKit per call over `POST /shape`, the write and chain journeys included) and `e2e-replyecho-noaec` for the app-level echo-cancellation switch; the single-suite targets remain for focused runs.
 - Build handlers in tests via **`tests/handlers/_factories.py`** (`make_call_handler` / `make_web_handler`), never `object.__new__` + hand-assigned fields — that pattern makes every new handler field break dozens of tests at once. Override only what the test asserts on.
 - Message/wire lifecycle tests use **`tests/conftest.py:lifecycle_leg`**. It closes admission, stops producers and drains admitted work before database rollback. Its single test connection serializes session contexts; this is not database-concurrency evidence. Races between database transactions still need independent connections and committed fixtures. Await transcript publication before asserting wire history, without making audio playback wait for it.
 - **`make vitals`** bundles the cheap always-relevant live gates (extractor probe + classifier floors + 2 data-capture calls, ~1$; `CALLER=gemini` when OpenAI credits are dry) — run it after any prompt/control-plane change and before a prod push. The compose backend does **not** hot-reload: `docker compose restart backend` before any live harness run, or you measure stale code.
@@ -263,6 +263,88 @@ open. The separate demo-truthfulness bank passed 7/8: the owner-notification ans
 Final candidate gates and environment cleanup are recorded in the ignored result report. No new
 physical PSTN/device run or independent reviewer was used in this pass.
 
+### The manual harness layer: one web-call driver, one bridge, one judge — 2026-09-17
+
+A duplication scan of the manual tree (72 modules) found little literal copy-paste (13 near-duplicate function
+pairs in 400) but three structural repeats: the scripted web-call driver written eight times (792 lines), 17
+harness-to-harness imports with `eval_voice.py` acting as the audio library for eight modules, and three LLM
+judges on two model constants. The user approved the four-step plan and it shipped.
+
+- **One driver.** `backend/tests/manual/_web_call.py:WebCall` owns the connection, the receiver tape (every
+  frame with a monotonic stamp, audio as byte counts), per-harness hooks, the PCM and silence primitives,
+  SpeechKit caller synthesis and predicate waits. The waits poll on `asyncio.sleep`, deliberately, so the
+  fake-clock self-tests keep working. The eight drivers became loops of a few lines on it; the KB-depth
+  driver's reply and answer stamps live in `backend/tests/manual/_scripted_call.py:ReplyClock`, a hook.
+- **Layering inverted.** Entry points now import only `_` modules: `_turn_scores.py`, `_action_scenarios.py`,
+  `_team_scenarios.py`, `_provider_socket.py`, `_caller_actor.py`, `_provider_facts.py`,
+  `smart_turn/_audio.py`, `smart_turn/_corpus.py`, and `reception_scenarios.py` renamed. The rule is a lint
+  tripwire (`backend/scripts/detect_harness_imports.py`, in `make backend-lint`): 17 violations before, 0 after.
+- **One bridge.** `backend/tests/manual/_caller_bridge.py:bridge_run` carries the OpenAI realtime, GPT-Live and
+  Gemini Live callers behind two adapters (`OpenAICaller`, `GeminiCaller`); the 720 lines of the two bridges
+  became one 800-line module including both adapters, with the assistant leg on the driver. The self-tests
+  that pinned each bridge's termination, pacing, usage and cleanup behaviour now run against the merged one.
+- **One judge.** `backend/tests/manual/_judge.py` on `JUDGE_MODEL` for quality, rubric and goal verdicts;
+  `_rubric.py` and the two ad-hoc agents are gone. Rubric and goal verdicts moved from the Yandex default
+  agent model to the pinned judge; `JUDGE_VERSION` stays `v3` because the quality prompt and schema did not
+  change.
+- **Retirements.** `probe_prod_window` is `probe_concurrency --window`; `check_web_call` is the driver's
+  liveness smoke; `_gemini_caller.py` and `_rubric.py` are deleted. 74 → 72 non-test modules, 13 → 20 shared.
+
+One trap worth recording: with two modules importing the same `websockets` module object, patching
+`connect` on each module attribute is one patch, not two; the bridge self-tests dispatch by URL instead.
+
+Gate on the final tree: `make backend-test` 9 547 passed, 1 xfailed; lint clean. Live smokes on the dev stack, one
+scenario each: fifteen harnesses green end to end (`check_web_call`, `probe_action_ux`, `check_kb_depth`,
+`check_rag_ab --voice`, `bench_call_load`, both `check_team_collaboration` sets, `check_team_robustness`,
+`probe_realtime_caller --smoke` and `--suite behavior`, `check_data_capture --caller gemini`,
+`check_realtime_conformance gaps vad-at-open`, `eval_bystander`, `probe_yandex_endpointing --inject`,
+`synthesize_caller_actor --list`). Four ended red on their own verdicts with the evidence fully recorded, which is
+the tooling working: `eval_voice price_quote` (the judge passed «полторы тысячи», the digit phrase check did not,
+the documented voice misfire), `check_blocked_action` (the model never called its tool in two attempts),
+`check_turn_taking response_latency` (1 822 ms, WARN by the tape's own threshold) and
+`check_demo_truthfulness --full-handler --only latency` (the demo assistant answered «практически мгновенно» — a
+real fabrication on the latency probe, to fix in the demo configuration). `check_integration_depth` refuses to
+run without the fake-YCLIENTS `.env` override, as documented. `check_write_chain` reported 3/3 chain scenarios
+answered in narrated text instead of a function call on the raw provider socket; the harness's audio path is
+byte-identical to before the move, so this is a provider-side observation to re-run before acting on it.
+
+### One stack for the whole matrix, the scorer registry and the merged suites — 2026-09-17
+
+The user asked whether the e2e and manual trees had been pushed far enough; they had not: the matrix still
+booted ten stacks, the carrier suite slept through literal seconds, and four manual harnesses re-implemented
+one scorer. Executed in the agreed order.
+
+- **One stack.** `make e2e-all` selects the union of every fake-provider marker on one stack; `make e2e-matrix`
+  is that plus `e2e-replyecho-noaec`, the only app-level switch. The write and chain suites used to receive
+  their tool tapes from the Makefile environment; their module fixtures now post the tape per call and seed
+  and claim the shared number right before dialing — the first single-stack run showed a session-scoped seed
+  losing the number to later claimants (`unknown tool 'retailcrm_create_order'`). Every per-suite target is a
+  pure marker selection, the fakes start from code-level baselines (`SessionShape()`, `ClassifierShape()`,
+  `SpeechkitShape()`) instead of reading environment, `compose.test.yml` carries no per-suite variables, and
+  the routing suites declare their classifier (`action="route"`, `target_index=SPECIALIST_ROSTER_INDEX`).
+- **Timing.** `--durations=25` on the runner made the cost visible: the slowest tests were waiting on the
+  product's idle timing (check-in at 20 s, hangup at 30 s). `SILENCE_TIMEOUT_SECONDS` is configuration
+  (`backend/src/config.py:Config`, default 30, floor 18 so the check-in lead stays reachable) and the test
+  stack runs 20. The matrix went from 1 221 s to 956 s wall on one stack (46 tests), and the shorter timeout
+  exposed two waits written in literal seconds: the reply-echo silent window (12 s, which now contained the
+  check-in) and the escalate test's 35 s silent heartbeat wait, which the loopback operator leg's own silence
+  watchdog ended before the test hung the operator up (`participant does not exist`). The window now derives
+  from `LIMITS`/`TIMEOUTS` and the escalated conversation keeps talking in bursts. The third failure class was
+  the fake vendor's order book shared across the stack (the chain suite's order counted as a write), closed
+  with a per-module `forget_vendor_orders`.
+- **Scorer registry.** `backend/tests/manual/_conversation_runner.py` holds the runner, checks, Wilson interval
+  and reporting once; `backend/tests/manual/check_team_collaboration.py` registers scenario sets
+  (`--set team|reception`) and `backend/tests/manual/_reception_scenarios.py` carries the 42 reception scenarios
+  that four retired harnesses (hard calls, warmth, pragmatics, reply discipline) used to own;
+  `check_core_bank.py` passes `--set` through. 52 → 48 harness files.
+- **Merges.** `backend/tests/e2e/test_carrier_leg.py` (echo, talk-over, monologue, reply echo; markers and the
+  strict xfail kept) and `backend/tests/e2e/test_provider_shapes.py` (web shapes and telephony faults).
+  Journeys stay one file per journey: each seeds a different workspace shape and a merge would only share a
+  filename.
+
+Gate on the final tree, 2026-09-17: `make backend-test` 9 527 passed, `make e2e-all` 46 passed and the one
+strict xfail in 962 s wall, `make e2e-replyecho-noaec` 2 passed in 115 s; no test stack left behind.
+
 ### Dark cards drew their top edge twice — 2026-09-17
 
 Founder observation, Firefox and Chrome, any zoom: every dark-mode card showed a second border along its
@@ -295,7 +377,7 @@ The open item from 2026-09-15 said the telephony leg's echo cancellation and noi
 endpoint model's verdict on the open-verb fragment from 0.73 to 0.978, and that per-leg rungs or
 pre-suppression scoring would wait for PSTN evidence. The leg is our own processing, so it was replicated
 offline first: `tune.py` now has channel conditions that push every clip through the production chain at
-8 kHz (`audio.py:through_carrier_leg`: the AEC3 canceller against a silent far end, the level-2 suppressor,
+8 kHz (`_audio.py:through_carrier_leg`: the AEC3 canceller against a silent far end, the level-2 suppressor,
 the handler's resampler), with `via-leg-none`, `via-leg-aec` and `via-leg-ns` isolating each stage.
 
 The single clip reproduces exactly (the fragment «Мы занимаемся…» at the 360 ms lead): clean 0.716, via the
@@ -436,7 +518,7 @@ superseded turn (1 reconnect in 48 candidate calls, 0 in 32 baseline calls, same
 Gates on the shipped default: `make backend-test` 9 523 passed (two engine tests that had hand-pinned «unsure» at
 0.8 now derive it from the last configured rung), `make e2e-faults` 8, `make e2e-journeys` 10, `make e2e-carrier` 6
 passed with the echo-leg clip still the one strict xfail; the Gemini-voiced hesitation clips in
-`test_inbound_monologue.py` pass under the three-rung ladder.
+`test_carrier_leg.py` pass under the three-rung ladder.
 
 ### The turn budget: six stamps per caller turn — 2026-09-17
 
@@ -597,11 +679,10 @@ default scenario set is `context_pickup`, `clarify_then_route`, `post_handoff_no
 (`backend/tests/manual/test_check_core_bank.py`); the bank itself is a paid run on the dev stack.
 
 Journeys merged where the per-call shapes made the modules identical: the two telephony quiet-provider
-tests are one parametrized journey (`backend/tests/e2e/test_inbound_provider_faults.py`, silent and
-ack-then-silent, markers kept so `make e2e-stall` and `make e2e-acksilent` still select them) and the
-web stall test joined the two measured completion shapes as one data-driven journey
-(`backend/tests/e2e/test_web_provider_shapes.py`, `webstall` and `shapes` markers kept). `make e2e-faults`
-runs the same eight journeys.
+tests are one parametrized journey (silent and ack-then-silent, markers kept so `make e2e-stall` and
+`make e2e-acksilent` still select them) and the web stall test joined the two measured completion shapes
+as one data-driven journey (`webstall` and `shapes` markers kept); since 2026-09-17 both live in
+`backend/tests/e2e/test_provider_shapes.py`. `make e2e-faults` runs the same eight journeys.
 
 ### Review of the consolidation steps before step 5 — 2026-09-16
 
@@ -805,7 +886,7 @@ quality verdict: 30 synthetic web calls on one dev stack.
 
 ### Team probes, the cancellation cascade and the ambiguity guard — 2026-09-16
 
-The live half of TE-52 ran on the dev stack after the dead-turn work: `check_team_collaboration.py:SCENARIOS`
+The live half of TE-52 ran on the dev stack after the dead-turn work: `_team_scenarios.py:SCENARIOS`
 (nine scenarios × 3, Gemini caller) and the `deep_multi_shift` case of `check_team_robustness.py` × 3 on
 the tree before the cancellation re-drive, then `probe_mcp_team.py:main` (`--suite team`) × 2 on the
 re-drive tree. Collaboration: eight scenarios 3/3 (`context_pickup`, `wrong_specialist_correction`,
@@ -888,7 +969,7 @@ Instruments: `backend/tests/manual/check_turn_taking.py` (now with `--speed` for
 tempo and two `Clip` tapes that replay the director's actor recordings and score their internal
 pauses), the offline detector scored at every pause of those recordings, and a new e2e case that
 drives both clips through the real endpointer on the echoing carrier leg
-(`test_inbound_monologue.py:test_a_directed_caller_clip_is_not_cut_into_half_replies`). Production
+(`test_carrier_leg.py:test_a_directed_caller_clip_is_not_cut_into_half_replies`). Production
 could not be the instrument: 21 calls in 60 days and none through the turn engine (prod runs v1.41.0,
 older than it). 20 live web calls: think-pause tapes (0.6 s and 1.3 s gaps) at 0.75/1.0/1.25 tempo ×2,
 both clips ×2, barge-in and the pause-text tape — **0/12 audible interruptions inside the pauses,

@@ -97,7 +97,7 @@ scores materially worse than this table implies.
 ## Contents
 
 - `audio.py` — ffmpeg decode / 8k-telephony / noise helpers.
-- `ru_corpus.py` — the **self-labelling Russian corpus**: TTS a full line, get word timestamps from STT, cut
+- `ru_corpus.py` (the builder CLI; the corpus functions live in `_corpus.py`) — the **self-labelling Russian corpus**: TTS a full line, get word timestamps from STT, cut
   at boundaries whose label is not in doubt. No human, no VAD and no judge touches a label.
 - `yandex_eou.py` — scores SpeechKit's OWN `eou_classifier` on the same clips.
 - `el_variants.py` — validates that an ElevenLabs voice change preserves what the EOU model reads: measured

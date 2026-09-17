@@ -43,7 +43,6 @@
 # "reconfirm" a stale verdict against a model we no longer run, which is worse than having no probe at all.
 
 import argparse
-import array
 import asyncio
 import base64
 import contextlib
@@ -52,59 +51,28 @@ import time
 import orjson
 import websockets
 
-from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
 from src.config import CONFIG
 from src.handlers.call_helpers.constants import CALL_VAD_SILENCE_MS
-from src.handlers.call_helpers.provider import connect_realtime_ws
-from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
 from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum, parse_completion
 from src.handlers.call_helpers.response_output import ends_mid_sentence
-from src.handlers.call_helpers.session import build_yandex_session_update
 from src.handlers.call_helpers.turn_engine import TruncateResponse, truncate_command
 from src.infrastructure.speechkit import TTS_INJECTED_TIMEOUT_SECONDS, synthesize_injected_line
-from src.utils.time_utils import utcnow
+
+from ._provider_socket import (
+    CHUNK_MS,
+    RATE,
+    Event,
+    open_session,
+    production_prompt,
+    recv_loop,
+    send,
+    server_vad,
+    stream,
+    trim_trailing_silence,
+)
 
 UTTERANCE = "Здравствуйте, подскажите, пожалуйста, во сколько вы сегодня работаете?"
-RATE = 24000
-CHUNK_MS = 40
-Event = tuple[float, str, dict]
-STALL_RETRY_MS = 1500  # a manual turn that has produced nothing by now is not merely slow; --stall-retry-ms tunes it
-
-
-def _vad(silence_ms: int) -> dict:
-    return {"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": silence_ms}
-
-
-def _trim_trailing_silence(pcm: bytes, thresh: int = 600, keep_ms: int = 40) -> bytes:
-    a = array.array("h")
-    a.frombytes(pcm)
-    last = next((i for i in range(len(a) - 1, -1, -1) if abs(a[i]) > thresh), len(a) - 1)
-    return a[: min(last + int(RATE * keep_ms / 1000), len(a))].tobytes()
-
-
-async def _send(ws, obj) -> None:
-    await ws.send(orjson.dumps(obj).decode())
-
-
-async def _recv_loop(ws, t0: float, events: list[Event], stop: asyncio.Event) -> None:
-    while not stop.is_set():
-        try:
-            raw = await asyncio.wait_for(ws.recv(), timeout=0.2)
-        except TimeoutError:
-            continue
-        except websockets.ConnectionClosed as e:
-            events.append((time.monotonic() - t0, f"!!CLOSED code={e.code}", {}))
-            return
-        ev = orjson.loads(raw)
-        events.append((time.monotonic() - t0, ev.get("type", "?"), ev))
-
-
-async def _stream(ws, pcm: bytes) -> float:
-    step = int(RATE * 2 * CHUNK_MS / 1000)
-    for i in range(0, len(pcm), step):
-        await _send(ws, {"type": "input_audio_buffer.append", "audio": base64.b64encode(pcm[i : i + step]).decode()})
-        await asyncio.sleep(CHUNK_MS / 1000)
-    return time.monotonic()
+STALL_RETRY_MS = 1500
 
 
 async def _first_after(events: list[Event], substr: str, after: float, timeout: float) -> float | None:
@@ -117,47 +85,14 @@ async def _first_after(events: list[Event], substr: str, after: float, timeout: 
     return None
 
 
-def _production_prompt() -> str:
-    return assemble_system_prompt(
-        user_prompt=(
-            "Ты — администратор стоматологической клиники «Практика» на Ленинском проспекте 45. "
-            "Работаем ежедневно с 9:00 до 21:00. Записываем на приём, консультируем по услугам и ценам."
-        ),
-        has_knowledge_base=True,
-        can_transfer_to_human=True,
-        can_schedule_callback=True,
-        mode=PromptModeEnum.VOICE,
-        voice="marina",
-        team_members=[{"name": "Ольга", "specialty": "ортодонтия"}],
-        now=utcnow(),
-    )
-
-
-async def _open(silence_ms: int | None, realistic: bool = False):
-    url, headers = YandexRealtimeProvider().connection_params(CONFIG.REALTIME_MODEL)
-    ws = await connect_realtime_ws(url, headers)
-    await _send(
-        ws,
-        build_yandex_session_update(
-            voice="marina",
-            amplua="neutral",
-            system_message=_production_prompt() if realistic else "Ты дружелюбный ассистент. Отвечай кратко.",
-            tools=[],
-            turn_detection=None if silence_ms is None else _vad(silence_ms),
-            arm_turn_detection=True,
-        ),
-    )
-    return ws
-
-
 async def _endpoint_gap(pcm: bytes, silence_ms: int) -> tuple[float | None, bool, bool]:
     events: list[Event] = []
-    ws = await _open(silence_ms)
+    ws = await open_session(silence_ms)
     t0 = time.monotonic()
     stop = asyncio.Event()
-    recv = asyncio.create_task(_recv_loop(ws, t0, events, stop))
+    recv = asyncio.create_task(recv_loop(ws, t0, events, stop))
     await asyncio.sleep(0.5)
-    end = await _stream(ws, pcm) - t0
+    end = await stream(ws, pcm) - t0
     stopped = await _first_after(events, "speech_stopped", end, 4.0)
     stop.set()
     await recv
@@ -172,29 +107,29 @@ async def _pump_silence(ws, seconds: float) -> None:
     frame = base64.b64encode(b"\x00" * int(RATE * 2 * CHUNK_MS / 1000)).decode()
     for _ in range(int(seconds * 1000 / CHUNK_MS)):
         with contextlib.suppress(Exception):
-            await _send(ws, {"type": "input_audio_buffer.append", "audio": frame})
+            await send(ws, {"type": "input_audio_buffer.append", "audio": frame})
         await asyncio.sleep(CHUNK_MS / 1000)
 
 
 async def _adaptive_gap(pcm: bytes, base_ms: int, drop_ms: int, drop_after: float) -> tuple[float | None, float | None]:
     events: list[Event] = []
-    ws = await _open(base_ms)
+    ws = await open_session(base_ms)
     t0 = time.monotonic()
     stop = asyncio.Event()
-    recv = asyncio.create_task(_recv_loop(ws, t0, events, stop))
+    recv = asyncio.create_task(recv_loop(ws, t0, events, stop))
     await asyncio.sleep(0.5)
 
-    end = await _stream(ws, pcm) - t0
+    end = await stream(ws, pcm) - t0
     pump = asyncio.create_task(_pump_silence(ws, drop_after + 3.0))
     await asyncio.sleep(drop_after)  # let real trailing silence accumulate, then shrink the window under it
-    await _send(ws, {"type": "session.update", "session": {"audio": {"input": {"turn_detection": _vad(drop_ms)}}}})
+    await send(ws, {"type": "session.update", "session": {"audio": {"input": {"turn_detection": server_vad(drop_ms)}}}})
     await asyncio.sleep(3.0)
     first = next((dt - end for dt, ev, _ in events if "speech_stopped" in ev and dt > end), None)
     pump.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await pump
 
-    end2 = await _stream(ws, pcm) - t0  # a second utterance, same session: does the VAD ever recover?
+    end2 = await stream(ws, pcm) - t0  # a second utterance, same session: does the VAD ever recover?
     pump2 = asyncio.create_task(_pump_silence(ws, 3.0))
     await asyncio.sleep(3.0)
     second = next((dt - end2 for dt, ev, _ in events if "speech_stopped" in ev and dt > end2), None)
@@ -211,12 +146,12 @@ async def _adaptive_gap(pcm: bytes, base_ms: int, drop_ms: int, drop_after: floa
 
 async def _felt_latency(pcm: bytes, window_ms: int) -> tuple[float | None, float | None]:
     events: list[Event] = []
-    ws = await _open(window_ms)
+    ws = await open_session(window_ms)
     t0 = time.monotonic()
     stop = asyncio.Event()
-    recv = asyncio.create_task(_recv_loop(ws, t0, events, stop))
+    recv = asyncio.create_task(recv_loop(ws, t0, events, stop))
     await asyncio.sleep(0.5)
-    end = await _stream(ws, pcm) - t0
+    end = await stream(ws, pcm) - t0
     pump = asyncio.create_task(_pump_silence(ws, 6.0))
     await asyncio.sleep(6.0)
 
@@ -240,11 +175,11 @@ async def _stream_with_update(ws, pcm: bytes, drop_ms: int, lead_ms: int) -> flo
     fired = False
     for i in range(0, len(pcm), step):
         if fire_at is not None and not fired and i >= fire_at:
-            await _send(
-                ws, {"type": "session.update", "session": {"audio": {"input": {"turn_detection": _vad(drop_ms)}}}}
+            await send(
+                ws, {"type": "session.update", "session": {"audio": {"input": {"turn_detection": server_vad(drop_ms)}}}}
             )
             fired = True
-        await _send(ws, {"type": "input_audio_buffer.append", "audio": base64.b64encode(pcm[i : i + step]).decode()})
+        await send(ws, {"type": "input_audio_buffer.append", "audio": base64.b64encode(pcm[i : i + step]).decode()})
         await asyncio.sleep(CHUNK_MS / 1000)
     return time.monotonic()
 
@@ -256,24 +191,26 @@ async def _presilence_gap(
     lead_ms: int | None,
 ) -> tuple[float | None, float | None]:
     events: list[Event] = []
-    ws = await _open(base_ms)
+    ws = await open_session(base_ms)
     t0 = time.monotonic()
     stop = asyncio.Event()
-    recv = asyncio.create_task(_recv_loop(ws, t0, events, stop))
+    recv = asyncio.create_task(recv_loop(ws, t0, events, stop))
     await asyncio.sleep(0.5)
 
     end = await _stream_with_update(ws, pcm, drop_ms, lead_ms) - t0
     pump = asyncio.create_task(_pump_silence(ws, 5.0))
     if lead_ms is not None and lead_ms <= 0:  # fire INTO the trailing silence — lead_ms=0 is the instant of the stop
         await asyncio.sleep(-lead_ms / 1000)
-        await _send(ws, {"type": "session.update", "session": {"audio": {"input": {"turn_detection": _vad(drop_ms)}}}})
+        await send(
+            ws, {"type": "session.update", "session": {"audio": {"input": {"turn_detection": server_vad(drop_ms)}}}}
+        )
     await asyncio.sleep(3.5)
     first = next((dt - end for dt, ev, _ in events if "speech_stopped" in ev and dt > end), None)
     pump.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await pump
 
-    end2 = await _stream(ws, pcm) - t0  # a second utterance, same session: did the VAD survive?
+    end2 = await stream(ws, pcm) - t0  # a second utterance, same session: did the VAD survive?
     pump2 = asyncio.create_task(_pump_silence(ws, 3.5))
     await asyncio.sleep(3.5)
     second = next((dt - end2 for dt, ev, _ in events if "speech_stopped" in ev and dt > end2), None)
@@ -290,24 +227,24 @@ async def _presilence_gap(
 
 async def _between_turns_gap(pcm: bytes, base_ms: int, drop_ms: int) -> tuple[float | None, float | None]:
     events: list[Event] = []
-    ws = await _open(base_ms)
+    ws = await open_session(base_ms)
     t0 = time.monotonic()
     stop = asyncio.Event()
-    recv = asyncio.create_task(_recv_loop(ws, t0, events, stop))
+    recv = asyncio.create_task(recv_loop(ws, t0, events, stop))
     await asyncio.sleep(0.5)
 
-    end = await _stream(ws, pcm) - t0
+    end = await stream(ws, pcm) - t0
     pump = asyncio.create_task(_pump_silence(ws, 4.0))
     stopped = await _first_after(events, "speech_stopped", end, 4.0)
     first = (stopped - end) if stopped else None
     await asyncio.sleep(0.8)  # turn is CLOSED and the line is idle — the tier-2 moment
-    await _send(ws, {"type": "session.update", "session": {"audio": {"input": {"turn_detection": _vad(drop_ms)}}}})
+    await send(ws, {"type": "session.update", "session": {"audio": {"input": {"turn_detection": server_vad(drop_ms)}}}})
     await asyncio.sleep(0.5)
     pump.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await pump
 
-    end2 = await _stream(ws, pcm) - t0
+    end2 = await stream(ws, pcm) - t0
     pump2 = asyncio.create_task(_pump_silence(ws, 3.5))
     await asyncio.sleep(3.5)
     second = next((dt - end2 for dt, ev, _ in events if "speech_stopped" in ev and dt > end2), None)
@@ -330,7 +267,7 @@ async def run_b4(leads: list[int], repeats: int) -> None:
         sample_rate=RATE,
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
-    pcm = _trim_trailing_silence(raw)
+    pcm = trim_trailing_silence(raw)
     print(f"model={CONFIG.REALTIME_MODEL}  leads={leads}ms  repeats={repeats}")
     print("\nB4: HOW CLOSE to the end of speech can we re-arm the window before the VAD wedges?")
     print("B3 proved that changing it INSIDE the trailing silence voids the turn and wedges the session. That kills a")
@@ -404,7 +341,7 @@ async def sweep_windows(windows: list[int], repeats: int) -> None:
         sample_rate=RATE,
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
-    pcm = _trim_trailing_silence(raw)
+    pcm = trim_trailing_silence(raw)
     print(f"model={CONFIG.REALTIME_MODEL}  windows={windows}  repeats={repeats}")
     print("\nFelt latency vs VAD window — the price of the CALL_VAD_SILENCE_MS constant (constants.py).")
     print("Fresh session per row (changing the window mid-turn corrupts the VAD — see B3 below).\n")
@@ -425,7 +362,7 @@ async def main() -> None:
         sample_rate=RATE,
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
-    pcm = _trim_trailing_silence(raw)
+    pcm = trim_trailing_silence(raw)
     print(f"synth ~{len(raw) / (RATE * 2):.1f}s -> trimmed ~{len(pcm) / (RATE * 2):.1f}s of RU speech PCM")
 
     # ---- B2: does silence_duration_ms actually move the endpoint? Two fresh sessions. ----
@@ -444,13 +381,13 @@ async def main() -> None:
     # ---- B1: is a mid-call session.update to turn_detection accepted without destabilizing? ----
     print("\n=== B1: mid-call session.update(turn_detection) accepted? ===")
     events: list[Event] = []
-    ws = await _open(700)
+    ws = await open_session(700)
     t0 = time.monotonic()
     stop = asyncio.Event()
-    recv = asyncio.create_task(_recv_loop(ws, t0, events, stop))
+    recv = asyncio.create_task(recv_loop(ws, t0, events, stop))
     await asyncio.sleep(0.5)
     mark = time.monotonic() - t0
-    await _send(ws, {"type": "session.update", "session": {"audio": {"input": {"turn_detection": _vad(200)}}}})
+    await send(ws, {"type": "session.update", "session": {"audio": {"input": {"turn_detection": server_vad(200)}}}})
     updated = await _first_after(events, "session.updated", mark, 4.0)
     b1 = updated is not None and not any("CLOSED" in ev or "error" in ev for _, ev, _ in events)
     print(f"   session.updated={'YES' if updated else 'NO'}  => mid-call change accepted: {b1}")
@@ -475,13 +412,13 @@ async def main() -> None:
     # (so a ~100ms turn can ONLY be the manual commit, never the 3000ms auto-commit). ----
     print("\n=== A: input_audio_buffer.commit at speech-end, FRESH session window=3000ms ===")
     evA: list[Event] = []
-    wsA = await _open(3000)
+    wsA = await open_session(3000)
     t0a = time.monotonic()
     stopA = asyncio.Event()
-    recvA = asyncio.create_task(_recv_loop(wsA, t0a, evA, stopA))
+    recvA = asyncio.create_task(recv_loop(wsA, t0a, evA, stopA))
     await asyncio.sleep(0.5)
-    endA = await _stream(wsA, pcm) - t0a
-    await _send(wsA, {"type": "input_audio_buffer.commit"})
+    endA = await stream(wsA, pcm) - t0a
+    await send(wsA, {"type": "input_audio_buffer.commit"})
     fired = await _first_after(evA, "speech_stopped", endA, 4.5)
     closedA = any("CLOSED" in ev for _, ev, _ in evA)
     a_early = fired is not None and (fired - endA) < 1.0  # << 3000ms auto-commit => the commit did it
@@ -513,12 +450,12 @@ async def _withhold_gap(
     withhold_s: float,
 ) -> tuple[float | None, float | None, bool, bool]:
     events: list[Event] = []
-    ws = await _open(silence_ms)
+    ws = await open_session(silence_ms)
     t0 = time.monotonic()
     stop = asyncio.Event()
-    recv = asyncio.create_task(_recv_loop(ws, t0, events, stop))
+    recv = asyncio.create_task(recv_loop(ws, t0, events, stop))
     await asyncio.sleep(0.5)
-    end = await _stream(ws, pcm) - t0
+    end = await stream(ws, pcm) - t0
     during = await _first_after(events, "speech_stopped", end, withhold_s)  # doubles as the withhold delay
     resume = time.monotonic() - t0
     pump = asyncio.create_task(_pump_silence(ws, 3.0))
@@ -537,15 +474,15 @@ async def _withhold_gap(
 
 async def _burst_gap(pcm: bytes, silence_ms: int, burst_ms: int) -> tuple[float | None, bool, bool]:
     events: list[Event] = []
-    ws = await _open(silence_ms)
+    ws = await open_session(silence_ms)
     t0 = time.monotonic()
     stop = asyncio.Event()
-    recv = asyncio.create_task(_recv_loop(ws, t0, events, stop))
+    recv = asyncio.create_task(recv_loop(ws, t0, events, stop))
     await asyncio.sleep(0.5)
-    end = await _stream(ws, pcm) - t0
+    end = await stream(ws, pcm) - t0
     frame = base64.b64encode(b"\x00" * int(RATE * 2 * CHUNK_MS / 1000)).decode()
     for _ in range(int(burst_ms / CHUNK_MS)):  # no sleep between frames — that IS the experiment
-        await _send(ws, {"type": "input_audio_buffer.append", "audio": frame})
+        await send(ws, {"type": "input_audio_buffer.append", "audio": frame})
     stopped = await _first_after(events, "speech_stopped", end, 4.0)
     stop.set()
     await recv
@@ -565,7 +502,7 @@ async def run_b56(repeats: int, window_ms: int = 900) -> None:
         sample_rate=RATE,
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
-    pcm = _trim_trailing_silence(raw)
+    pcm = trim_trailing_silence(raw)
     print(f"synth ~{len(raw) / (RATE * 2):.1f}s -> trimmed ~{len(pcm) / (RATE * 2):.1f}s;  window={window_ms}ms")
     print("\nA and B manipulate YANDEX CONFIG (commit event, silence_duration_ms). B5/B6 manipulate the APPEND")
     print("STREAM instead — no session.update at all, so the 'value change inside the endpoint window' wedge")
@@ -600,7 +537,7 @@ async def run_b56(repeats: int, window_ms: int = 900) -> None:
 
 async def _inject_probe(pcm: bytes, code_word: str) -> tuple[bool, str, bool]:
     events: list[str] = []
-    ws = await _open(700)
+    ws = await open_session(700)
     stop = asyncio.Event()
 
     async def recv_all() -> None:
@@ -614,7 +551,7 @@ async def _inject_probe(pcm: bytes, code_word: str) -> tuple[bool, str, bool]:
 
     task = asyncio.create_task(recv_all())
     await asyncio.sleep(0.5)
-    await _send(
+    await send(
         ws,
         {
             "type": "conversation.item.create",
@@ -628,7 +565,7 @@ async def _inject_probe(pcm: bytes, code_word: str) -> tuple[bool, str, bool]:
         },
     )
     await asyncio.sleep(0.4)
-    await _stream(ws, pcm)  # "повтори кодовое слово"
+    await stream(ws, pcm)  # "повтори кодовое слово"
     await _pump_silence(ws, 7.0)
     stop.set()
     await task
@@ -724,12 +661,12 @@ async def _manual_turn(
     await_commit: bool,
     anchor: str,
 ) -> dict:
-    since = await _stream(ws, pcm) - t0
-    await _send(ws, {"type": "input_audio_buffer.commit"})
+    since = await stream(ws, pcm) - t0
+    await send(ws, {"type": "input_audio_buffer.commit"})
     if await_commit:
         # Costs the LAZY ack (~2.2s) — the create is what forces the flush, so waiting for it is a trap.
         await _first_after(events, "input_audio_buffer.committed", since, timeout=3.0)
-    await _send(ws, {"type": "response.create"})
+    await send(ws, {"type": "response.create"})
 
     # A stall still emits response.created, so "created" is not itself the stall signal — but anchoring the
     # re-ask to it takes the commit-ack jitter out of the budget, which buys a tighter threshold for free.
@@ -740,7 +677,7 @@ async def _manual_turn(
         base = since
     retried = await _first_after(events, "audio.delta", base, timeout=retry_ms / 1000) is None
     if retried:
-        await _send(ws, {"type": "response.create"})
+        await send(ws, {"type": "response.create"})
     row = await _measure_reply(ws, events, since, keep_mic_open=False)
     row["retried"] = retried
     row["replies"] = _completed_replies(events, since)
@@ -756,7 +693,7 @@ async def _vad_turn(
     await_commit: bool,
     anchor: str,
 ) -> dict:
-    since = await _stream(ws, pcm) - t0
+    since = await stream(ws, pcm) - t0
     row = await _measure_reply(ws, events, since, keep_mic_open=True)
     row["retried"] = False
     row["replies"] = _completed_replies(events, since)
@@ -772,11 +709,11 @@ async def _run_session(
     anchor: str = "commit",
     realistic: bool = False,
 ) -> tuple[list[dict], bool, bool]:
-    ws = await _open(silence_ms, realistic)
+    ws = await open_session(silence_ms, realistic)
     events: list[Event] = []
     stop = asyncio.Event()
     t0 = time.monotonic()
-    recv = asyncio.create_task(_recv_loop(ws, t0, events, stop))
+    recv = asyncio.create_task(recv_loop(ws, t0, events, stop))
     await asyncio.sleep(0.6)
 
     # Everything below is meaningless if the server substituted its own default, so read back what it echoed.
@@ -823,10 +760,10 @@ async def run_manual(
         sample_rate=RATE,
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
-    pcm = _trim_trailing_silence(raw)
+    pcm = trim_trailing_silence(raw)
     print(
         f"utterance ~{len(pcm) / (RATE * 2):.1f}s, trailing silence trimmed;  "
-        f"prompt={'PRODUCTION ' + str(len(_production_prompt())) + ' chars' if realistic else 'toy'}\n"
+        f"prompt={'PRODUCTION ' + str(len(production_prompt())) + ' chars' if realistic else 'toy'}\n"
     )
 
     async def arm(label: str, silence_ms: int | None) -> tuple[list[dict], list[bool], list[bool]]:
@@ -916,11 +853,11 @@ def _done_status(events: list[Event], since: float) -> str | None:
 
 
 async def _cancel_session(pcm: bytes, wedge_first: bool) -> dict:
-    ws = await _open(None)
+    ws = await open_session(None)
     events: list[Event] = []
     stop = asyncio.Event()
     t0 = time.monotonic()
-    recv = asyncio.create_task(_recv_loop(ws, t0, events, stop))
+    recv = asyncio.create_task(recv_loop(ws, t0, events, stop))
     await asyncio.sleep(0.6)
     row = {
         "answered_before_cancel": False,
@@ -934,9 +871,9 @@ async def _cancel_session(pcm: bytes, wedge_first: bool) -> dict:
     }
 
     try:
-        since1 = await _stream(ws, pcm) - t0
-        await _send(ws, {"type": "input_audio_buffer.commit"})
-        await _send(ws, {"type": "response.create"})
+        since1 = await stream(ws, pcm) - t0
+        await send(ws, {"type": "input_audio_buffer.commit"})
+        await send(ws, {"type": "response.create"})
 
         if wedge_first:
             await _pump_silence(ws, 1.2)
@@ -947,7 +884,7 @@ async def _cancel_session(pcm: bytes, wedge_first: bool) -> dict:
         row["answered_before_cancel"] = audio1 is not None
 
         t_cancel = time.monotonic() - t0
-        await _send(ws, {"type": "response.cancel"})
+        await send(ws, {"type": "response.cancel"})
         row["acked"] = await _first_after(events, "response.done", t_cancel, timeout=5.0) is not None
         await asyncio.sleep(0.6)
         row["status"] = _done_status(events, t_cancel)
@@ -955,9 +892,9 @@ async def _cancel_session(pcm: bytes, wedge_first: bool) -> dict:
         errored = [p for dt, e, p in events if dt > t_cancel and e == "error"]
         row["error"] = orjson.dumps(errored[0]).decode()[:400] if errored else ""
 
-        since2 = await _stream(ws, pcm) - t0
-        await _send(ws, {"type": "input_audio_buffer.commit"})
-        await _send(ws, {"type": "response.create"})
+        since2 = await stream(ws, pcm) - t0
+        await send(ws, {"type": "input_audio_buffer.commit"})
+        await send(ws, {"type": "response.create"})
         audio2 = await _first_after(events, "audio.delta", since2, timeout=15.0)
         row["recovered"] = audio2 is not None
         row["next_turn_latency"] = None if audio2 is None else audio2 - since2
@@ -984,8 +921,8 @@ async def run_retry_sweep(repeats: int, turns: int, configs: list[tuple[str, int
         sample_rate=RATE,
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
-    pcm = _trim_trailing_silence(raw)
-    prompt_chars = len(_production_prompt()) if realistic else 0
+    pcm = trim_trailing_silence(raw)
+    prompt_chars = len(production_prompt()) if realistic else 0
     print(
         f"utterance ~{len(pcm) / (RATE * 2):.1f}s;  {repeats} sessions x {turns} turns per config;  "
         f"prompt={'PRODUCTION ' + str(prompt_chars) + ' chars' if realistic else 'toy'}\n"
@@ -1048,7 +985,7 @@ async def run_cancel(repeats: int) -> None:
         sample_rate=RATE,
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
-    pcm = _trim_trailing_silence(raw)
+    pcm = trim_trailing_silence(raw)
     print(f"utterance ~{len(pcm) / (RATE * 2):.1f}s\n")
 
     async def arm(label: str, wedge_first: bool) -> list[dict]:
@@ -1105,11 +1042,11 @@ def _live_item_id(events: list[Event], since: float) -> str | None:
 
 
 async def _bargein_session(pcm: bytes, truncate: bool) -> dict:
-    ws = await _open(None)
+    ws = await open_session(None)
     events: list[Event] = []
     stop = asyncio.Event()
     t0 = time.monotonic()
-    recv = asyncio.create_task(_recv_loop(ws, t0, events, stop))
+    recv = asyncio.create_task(recv_loop(ws, t0, events, stop))
     await asyncio.sleep(0.6)
     row = {
         "reply_started": False,
@@ -1121,9 +1058,9 @@ async def _bargein_session(pcm: bytes, truncate: bool) -> dict:
     }
 
     try:
-        since1 = await _stream(ws, pcm) - t0
-        await _send(ws, {"type": "input_audio_buffer.commit"})
-        await _send(ws, {"type": "response.create"})
+        since1 = await stream(ws, pcm) - t0
+        await send(ws, {"type": "input_audio_buffer.commit"})
+        await send(ws, {"type": "response.create"})
         audio1 = await _first_after(events, "audio.delta", since1, timeout=15.0)
         row["reply_started"] = audio1 is not None
         await asyncio.sleep(0.35)  # the caller lets it start, then talks over it
@@ -1132,13 +1069,13 @@ async def _bargein_session(pcm: bytes, truncate: bool) -> dict:
             item_id = _live_item_id(events, since1)
             if item_id:
                 heard_ms = int((time.monotonic() - t0 - (audio1 or since1)) * 1000)
-                await _send(ws, truncate_command(TruncateResponse(item_id=item_id, audio_end_ms=heard_ms)))
+                await send(ws, truncate_command(TruncateResponse(item_id=item_id, audio_end_ms=heard_ms)))
                 row["truncated"] = True
 
         cut = time.monotonic() - t0
-        since2 = await _stream(ws, pcm) - t0
-        await _send(ws, {"type": "input_audio_buffer.commit"})
-        await _send(ws, {"type": "response.create"})
+        since2 = await stream(ws, pcm) - t0
+        await send(ws, {"type": "input_audio_buffer.commit"})
+        await send(ws, {"type": "response.create"})
         audio2 = await _first_after(events, "audio.delta", since2, timeout=15.0)
         row["recovered"] = audio2 is not None
         row["next_turn_latency"] = None if audio2 is None else audio2 - since2
@@ -1157,11 +1094,11 @@ async def _bargein_session(pcm: bytes, truncate: bool) -> dict:
 
 
 async def _soak_session(pcm: bytes, turns: int, barge_every: int, retry_ms: int) -> dict:
-    ws = await _open(None)
+    ws = await open_session(None)
     events: list[Event] = []
     stop = asyncio.Event()
     t0 = time.monotonic()
-    recv = asyncio.create_task(_recv_loop(ws, t0, events, stop))
+    recv = asyncio.create_task(recv_loop(ws, t0, events, stop))
     await asyncio.sleep(0.6)
 
     rows: list[dict] = []
@@ -1169,20 +1106,20 @@ async def _soak_session(pcm: bytes, turns: int, barge_every: int, retry_ms: int)
     try:
         for turn in range(1, turns + 1):
             barge = barge_every > 0 and turn % barge_every == 0
-            since = await _stream(ws, pcm) - t0
-            await _send(ws, {"type": "input_audio_buffer.commit"})
-            await _send(ws, {"type": "response.create"})
+            since = await stream(ws, pcm) - t0
+            await send(ws, {"type": "input_audio_buffer.commit"})
+            await send(ws, {"type": "response.create"})
             audio = await _first_after(events, "audio.delta", since, timeout=retry_ms / 1000)
             retried = audio is None
             if retried:
-                await _send(ws, {"type": "response.create"})
+                await send(ws, {"type": "response.create"})
                 audio = await _first_after(events, "audio.delta", since, timeout=15.0)
 
             if barge and audio is not None:
                 await asyncio.sleep(0.35)
                 if item_id := _live_item_id(events, since):
                     heard = int((time.monotonic() - t0 - audio) * 1000)
-                    await _send(ws, truncate_command(TruncateResponse(item_id=item_id, audio_end_ms=heard)))
+                    await send(ws, truncate_command(TruncateResponse(item_id=item_id, audio_end_ms=heard)))
             elif audio is not None:
                 await _first_after(events, "response.done", audio, timeout=15.0)
 
@@ -1229,7 +1166,7 @@ async def run_soak(turns: int, barge_every: int, retry_ms: int) -> None:
         sample_rate=RATE,
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
-    pcm = _trim_trailing_silence(raw)
+    pcm = trim_trailing_silence(raw)
     print(f"\n=== SOAK: {turns} manual turns, barge-in every {barge_every}, re-ask at {retry_ms}ms ===")
     result = await _soak_session(pcm, turns, barge_every, retry_ms)
 
@@ -1268,7 +1205,7 @@ async def run_bargein(repeats: int) -> None:
         sample_rate=RATE,
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
-    pcm = _trim_trailing_silence(raw)
+    pcm = trim_trailing_silence(raw)
     print(f"utterance ~{len(pcm) / (RATE * 2):.1f}s\n")
 
     async def arm(label: str, truncate: bool) -> list[dict]:
@@ -1315,7 +1252,7 @@ async def run_inject(repeats: int) -> None:
         sample_rate=RATE,
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
-    pcm = _trim_trailing_silence(raw)
+    pcm = trim_trailing_silence(raw)
     print("\n=== INJECT: does a silent conversation.item.create reach the model? ===")
     print("   inject a code word as a user-role text item, then ASK for it back in speech")
     hits = 0

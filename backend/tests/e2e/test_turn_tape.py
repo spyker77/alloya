@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from tests.e2e import test_inbound_monologue as monologue
+from tests.e2e import test_carrier_leg as carrier
 from tests.e2e.audio import attenuate, mix, rms, speech_like_pcm
 from tests.e2e.conftest import _assistant_transcripts
 from tests.e2e.turn_tape import AUDIBLE_RMS, audio_runs, first_audible_at, longest_run_from
@@ -71,7 +71,7 @@ async def test_call_transcripts_do_not_include_other_calls_in_the_workspace(db_s
 
 
 @pytest.mark.parametrize("audible", [True, False])
-@pytest.mark.parametrize("fixture_id", ["monologue", *monologue.DIRECTED_CLIPS])
+@pytest.mark.parametrize("fixture_id", ["monologue", *carrier.DIRECTED_CLIPS])
 async def test_monologue_scenarios_require_delivered_answer_audio(monkeypatch, fixture_id, audible):
     now = 100.0
 
@@ -89,11 +89,11 @@ async def test_monologue_scenarios_require_delivered_answer_audio(monkeypatch, f
     async def speaking(*args, **kwargs):
         yield SimpleNamespace(pcm=send_pcm, line=line)
 
-    monkeypatch.setattr(monologue, "speaking_participant", speaking)
-    monkeypatch.setattr(monologue, "time", SimpleNamespace(monotonic=lambda: now))
-    monkeypatch.setattr(monologue, "asyncio", SimpleNamespace(sleep=AsyncMock()))
-    monkeypatch.setattr(monologue, "decode_to_pcm", lambda _: b"")
-    monkeypatch.setattr(monologue, "caller_monologue", lambda: b"")
+    monkeypatch.setattr(carrier, "speaking_participant", speaking)
+    monkeypatch.setattr(carrier, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(carrier, "asyncio", SimpleNamespace(sleep=AsyncMock()))
+    monkeypatch.setattr(carrier, "decode_to_pcm", lambda _: b"")
+    monkeypatch.setattr(carrier, "caller_monologue", lambda: b"")
     call = SimpleNamespace(
         cost_details={
             "caller_audio": {"transcripts": 1},
@@ -113,11 +113,9 @@ async def test_monologue_scenarios_require_delivered_answer_audio(monkeypatch, f
     )
     with nullcontext() if audible else pytest.raises(AssertionError, match="without answer audio"):
         if fixture_id == "monologue":
-            await (
-                monologue.test_a_hesitant_monologue_on_an_echoing_line_is_one_turn_answered_once_and_never_talked_over(
-                    *args
-                )
+            await carrier.test_a_hesitant_monologue_on_an_echoing_line_is_one_turn_answered_once_and_never_talked_over(
+                *args
             )
         else:
-            await monologue.test_a_directed_caller_clip_is_not_cut_into_half_replies(fixture_id, *args)
+            await carrier.test_a_directed_caller_clip_is_not_cut_into_half_replies(fixture_id, *args)
     assert all(call.args == ("isolated-control", "room") for call in args[2].await_args_list)

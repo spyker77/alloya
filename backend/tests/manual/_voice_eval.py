@@ -13,11 +13,12 @@ from src.config import CONFIG
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, resample_pcm16, ulaw2lin
 from src.infrastructure.speechkit import TTS_PREVIEW_TIMEOUT_SECONDS, get_ai_studio
 
+from ._web_call import TTS_RATE, synth
+
 SYNTH_V1 = "v1"
 SYNTH_V3 = "v3"
 SYNTH_BACKEND = os.environ.get("VOICE_EVAL_SYNTH", SYNTH_V1)
 
-TTS_URL = "https://tts.api.cloud.yandex.net/speech/v1/tts:synthesize"
 STT_URL = "https://stt.api.cloud.yandex.net/speech/v1/stt:recognize"
 RATE = 8000  # telephony G.711
 RT_RATE = 24000  # Yandex realtime input/output PCM
@@ -117,31 +118,13 @@ def _rms(x: np.ndarray) -> float:
     return float(np.sqrt(np.mean(x.astype(np.float64) ** 2) + 1e-9))
 
 
-async def synth8k(text: str, voice: str, client: httpx2.Client) -> np.ndarray:
+async def synth8k(text: str, voice: str) -> np.ndarray:
     if SYNTH_BACKEND == SYNTH_V3:
         sk = get_ai_studio().speechkit
         tts = sk.text_to_speech(voice=voice, audio_format=sk.AudioFormat.PCM16(RATE), loudness_normalization="lufs")
         result = await tts.run(text, timeout=TTS_PREVIEW_TIMEOUT_SECONDS)
         return np.frombuffer(result.data, dtype=np.int16)
-    return _synth8k(text, voice, client)
-
-
-def _synth8k(text: str, voice: str, client: httpx2.Client) -> np.ndarray:
-    r = client.post(
-        TTS_URL,
-        headers={"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"},
-        data={
-            "text": text,
-            "lang": "ru-RU",
-            "voice": voice,
-            "format": "lpcm",
-            "sampleRateHertz": "48000",
-            "folderId": CONFIG.YANDEX_FOLDER_ID,
-        },
-        timeout=60,
-    )
-    r.raise_for_status()
-    return np.frombuffer(resample_pcm16(r.content, 48000, RATE), dtype=np.int16)
+    return np.frombuffer(resample_pcm16(synth(text, voice=voice), TTS_RATE, RATE), dtype=np.int16)
 
 
 def _pink(n: int, seed: int) -> np.ndarray:

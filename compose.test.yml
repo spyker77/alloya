@@ -105,12 +105,6 @@ services:
     profiles: ["e2e"]
     environment:
       OPENAI_API_KEY: fake-not-used # the fake imports the app's caller-facing lines; nothing here ever calls OpenAI
-      FAKE_YANDEX_SCRIPT: ${FAKE_YANDEX_SCRIPT:-} # "1" (set by `make e2e-handoff`) voices a caller routing intent
-      FAKE_YANDEX_TOOL_CALLS: ${FAKE_YANDEX_TOOL_CALLS:-}
-      FAKE_YANDEX_FAULT: ${FAKE_YANDEX_FAULT:-} # "silent" (make e2e-stall) never answers a response.create
-      FAKE_YANDEX_BARGE: ${FAKE_YANDEX_BARGE:-} # "1" (make e2e-barge) cuts the caller in mid-response
-      FAKE_YANDEX_AUDIO_MS: ${FAKE_YANDEX_AUDIO_MS:-} # ms of audio per response (make e2e-playback); default 60
-      FAKE_YANDEX_AUDIO: ${FAKE_YANDEX_AUDIO:-silence} # "speech" (make e2e-replyecho) voices replies so a carrier's echo carries them back
       FAKE_SPOKEN_LEDGER: /app/output/fake-spoken.jsonl # what fake-speechkit synthesized (shared through the ./backend bind mount), so a clip's echo transcribes as our words
     volumes:
       - ./backend:/app
@@ -124,19 +118,12 @@ services:
   fake-classifier:
     <<: *backend
     profiles: ["e2e"]
-    environment:
-      FAKE_CLASSIFIER_ACTION: ${FAKE_CLASSIFIER_ACTION:-route} # make e2e-escalate overrides this to escalate
-      FAKE_CLASSIFIER_TARGET_INDEX: "1" # the seeded team has one specialist → #1 in the roster
-      FAKE_CLASSIFIER_TARGET_SEQUENCE: ${FAKE_CLASSIFIER_TARGET_SEQUENCE:-}
-      FAKE_CLASSIFIER_CONFIDENCE: "0.95"
     command: ["python", "-m", "tests.e2e.fake_classifier", "9102", "0.0.0.0"]
 
   fake-speechkit:
     <<: *backend
     profiles: ["e2e"]
     environment:
-      FAKE_SPEECHKIT_CHUNKS: ${FAKE_SPEECHKIT_CHUNKS:-3} # 640-byte frames per synthesis
-      FAKE_SPEECHKIT_AUDIO: ${FAKE_SPEECHKIT_AUDIO:-silence} # "speech" (make e2e-echo) synthesizes voiced audio a VAD hears
       FAKE_SPOKEN_LEDGER: /app/output/fake-spoken.jsonl
     volumes:
       - ./backend:/app
@@ -203,6 +190,7 @@ services:
     env_file: .env.test
     environment:
       EOU_MODEL_PATH: ${E2E_EOU_MODEL_PATH:-/usr/local/share/alloya/smart-turn-v3.2.onnx}
+      SILENCE_TIMEOUT_SECONDS: "20"
       FAKE_KNOWLEDGE_DIR: /app/output/fake-knowledge
       DOMAIN: app:8000
       SSL_CERT_FILE: /app/tests/e2e/stack/tls/trust.pem
@@ -281,5 +269,6 @@ services:
       LIVEKIT_SIP_OUTBOUND_TRUNK_NAME: e2e-loopback
       E2E_SELECT: ${E2E_SELECT:-e2e and telephony}
       RECORD_LIVE_TAPE: ${RECORD_LIVE_TAPE:-}
+      SILENCE_TIMEOUT_SECONDS: "20"
       FAKE_KNOWLEDGE_DIR: /app/output/fake-knowledge
     command: ["./scripts/start_e2e_tests.sh"]

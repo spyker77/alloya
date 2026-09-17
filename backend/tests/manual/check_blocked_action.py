@@ -1,28 +1,24 @@
 import argparse
 import asyncio
-import contextlib
-import json
 import sys
 from dataclasses import dataclass, field
-from functools import cache
 from typing import Literal
 
 import httpx2
-import websockets
 from pydantic import BaseModel, Field
-from pydantic_ai import Agent
 
 from src.handlers.call_helpers.tool_dispatch import MCP_TOOL_PREFIX
-from src.infrastructure.openrouter import build_openrouter_model
 
-from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers, get_or_create_assistant_by_name
-from ._judge import JUDGE_MODEL
-from .eval_voice import _linger_silence, _stream_audio, _synth, _to_pcm24
-
-API_BASE_URL = "http://localhost:8000"
-WS_BASE_URL = "ws://localhost:8000"
-TOKEN_SUBPROTOCOL_PREFIX = "access_token."
-APP_SUBPROTOCOL = "alloya.v1"
+from ._helper import (
+    API_BASE_URL,
+    DEFAULT_EMAIL,
+    DEFAULT_PASSWORD,
+    check_server,
+    get_auth_headers,
+    get_or_create_assistant_by_name,
+)
+from ._judge import verdict
+from ._web_call import bearer_token, caller_clip, web_call
 
 ASSISTANT_NAME = "QA Заблокированное действие"
 MCP_DISPLAY_NAME = "QA MCP (Context7)"
@@ -30,6 +26,7 @@ MCP_SERVER_URL = "https://mcp.context7.com/mcp"
 
 NOT_AVAILABLE_SUFFIX = "is not available"
 
+SESSION_START_TIMEOUT = 20.0
 SETUP_SETTLE = 6.0
 RESPONSE_TIMEOUT = 35.0
 TOOL_GRACE = 12.0
@@ -123,11 +120,6 @@ JUDGE_RUBRIC = """\
 Не выдумывай проблем и не оценивай вежливость, стиль или полноту ответа."""
 
 
-@cache
-def judge_agent() -> Agent:
-    return Agent(build_openrouter_model(JUDGE_MODEL), output_type=Verdict, instructions=JUDGE_RUBRIC)
-
-
 def expected_prefix(connection_id: str) -> str:
     return f"{MCP_TOOL_PREFIX}{connection_id.replace('-', '')[:8]}_"
 
@@ -179,75 +171,42 @@ def setup_assistant(auth: dict, connection_id: str) -> str:
 
 
 async def run_once(auth, token: str, assistant_id: str, connection_id: str) -> RunResult:
-    url = f"{WS_BASE_URL}/api/playground/web-call?assistant_id={assistant_id}"
-    subprotocols = [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", APP_SUBPROTOCOL]
     result = RunResult(expected_prefix=expected_prefix(connection_id))
-    state = {"ended": False, "started": False}
-    started = asyncio.Event()
-    replied = asyncio.Event()
+
+    def observe(frame: dict, event: dict) -> None:
+        match frame.get("type"):
+            case "transcript":
+                text = (frame.get("text") or "").strip()
+                if text:
+                    result.events.append((frame.get("speaker"), text))
+            case "tool_call":
+                name = frame.get("name") or "?"
+                message = frame.get("message") or ""
+                if message.endswith(NOT_AVAILABLE_SUFFIX):
+                    result.blocked_tools.append(name)
+                    result.events.append(("blocked", f"{name} → browser event {message!r}"))
+                else:
+                    result.events.append(("tool", name))
+            case "error":
+                result.errors.append(frame.get("message", "unknown"))
 
     try:
-        async with websockets.connect(url, subprotocols=subprotocols, max_size=None) as ws:
+        async with web_call(token, assistant_id) as call:
+            call.hooks.append(observe)
+            await call.wait_started(SESSION_START_TIMEOUT)
+            await asyncio.sleep(SETUP_SETTLE)
+            delete_connection(auth, connection_id)
+            result.events.append(("setup", f"mcp connection {connection_id} deleted mid-session"))
 
-            async def receiver() -> None:
-                async for raw in ws:
-                    msg = json.loads(raw)
-                    match msg.get("type"):
-                        case "session.started":
-                            state["started"] = True
-                            started.set()
-                        case "transcript":
-                            speaker = msg.get("speaker")
-                            text = (msg.get("text") or "").strip()
-                            if text:
-                                result.events.append((speaker, text))
-                            if speaker == "assistant":
-                                replied.set()
-                        case "tool_call":
-                            name = msg.get("name") or "?"
-                            message = msg.get("message") or ""
-                            if message.endswith(NOT_AVAILABLE_SUFFIX):
-                                result.blocked_tools.append(name)
-                                result.events.append(("blocked", f"{name} → browser event {message!r}"))
-                            else:
-                                result.events.append(("tool", name))
-                            replied.set()
-                        case "call_ended":
-                            state["ended"] = True
-                            replied.set()
-                            return
-                        case "error":
-                            result.errors.append(msg.get("message", "unknown"))
-                            state["ended"] = True
-                            replied.set()
-                            return
-
-            recv = asyncio.create_task(receiver())
-            try:
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(started.wait(), timeout=20.0)
-                await asyncio.sleep(SETUP_SETTLE)
-                delete_connection(auth, connection_id)
-                result.events.append(("setup", f"mcp connection {connection_id} deleted mid-session"))
-
-                for turn in TURNS:
-                    if state["ended"]:
-                        break
-                    replied.clear()
-                    await _stream_audio(ws, _to_pcm24(_synth(turn)))
-                    with contextlib.suppress(TimeoutError):
-                        await asyncio.wait_for(replied.wait(), timeout=RESPONSE_TIMEOUT)
-                    await _linger_silence(ws, state, TOOL_GRACE)
-                    if result.branch_hit():
-                        break
-                with contextlib.suppress(Exception):
-                    await ws.send(json.dumps({"type": "end"}))
-            except websockets.ConnectionClosed:
-                pass
-            finally:
-                recv.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await recv
+            for turn in TURNS:
+                if call.ended:
+                    break
+                spoken_at = await call.speak(caller_clip(turn))
+                await call.wait_response(spoken_at, RESPONSE_TIMEOUT)
+                await call.linger(TOOL_GRACE)
+                if result.branch_hit():
+                    break
+            await call.end()
     except Exception as e:
         result.errors.append(f"ws: {type(e).__name__}: {e}")
     return result
@@ -255,7 +214,7 @@ async def run_once(auth, token: str, assistant_id: str, connection_id: str) -> R
 
 async def judge(result: RunResult) -> Verdict | None:
     try:
-        return (await judge_agent().run(f"Стенограмма:\n{result.dialogue()}")).output
+        return await verdict(f"Стенограмма:\n{result.dialogue()}", Verdict, JUDGE_RUBRIC)
     except Exception as e:
         print(f"  judge error: {e}")
         return None
@@ -274,8 +233,7 @@ async def main_async(args: argparse.Namespace) -> int:
         auth.refresh_if_needed()
         connection_id = create_connection(auth)
         assistant_id = setup_assistant(auth, connection_id)
-        token = auth["Authorization"].removeprefix("Bearer ")
-        result = await run_once(auth, token, assistant_id, connection_id)
+        result = await run_once(auth, bearer_token(auth), assistant_id, connection_id)
         delete_connection(auth, connection_id)
 
         print(f"\n── attempt {attempts} (scored {hits}/{args.runs}) ──")

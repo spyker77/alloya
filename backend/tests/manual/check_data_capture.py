@@ -10,21 +10,20 @@ from zoneinfo import ZoneInfo
 from src.config import CONFIG
 from src.handlers.call_helpers.compensation import CompensationEnum
 
-from ._caller_stream import CallerModel
-from ._conversation_spec import API_BASE_URL, SALON_PROMPT, Expect, Scenario, _salon_config, _setup_assistant
-from ._gemini_caller import GEMINI_CALLER_MODEL, gemini_bridge_run
-from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
-from .probe_realtime_caller import (
+from ._caller_bridge import (
     FREE_PREAMBLE,
     FREE_PREAMBLE_NO_HANGUP,
-    HANG_UP_TOOL,
+    GEMINI_CALLER_MODEL,
     BridgeRun,
-    _bridge_run,
-    _judge_goal,
-    _preflight,
     add_caller_cost,
+    bridge_run,
+    caller_leg,
     format_caller_cost,
+    preflight,
 )
+from ._conversation_spec import SALON_PROMPT, Expect, Scenario, _salon_config, _setup_assistant
+from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
+from ._judge import judge_goal
 
 CALLBACK_CALLER_RULES = (
     " Ты ХОЧЕШЬ, чтобы звонок оформили: на вопрос о времени повторяй время из своей задачи, не меняй его; "
@@ -394,7 +393,7 @@ async def score_case(case: Case, run: BridgeRun, now: datetime) -> list[str]:
     if case.expect_digits is not None and case.expect_digits not in spoken_digit_string(run.conv.assistant_text):
         problems.append(f"readback: {case.expect_digits} not heard in the assistant's speech")
     if case.judge_goal is not None:
-        verdict = await _judge_goal(case.judge_goal, run.conv.dialogue)
+        verdict = await judge_goal(case.judge_goal, run.conv.dialogue)
         if not verdict.passed:
             problems.append(f"judge: {verdict.reason}")
     return problems
@@ -412,20 +411,8 @@ async def run_bridge_for(
 ) -> BridgeRun:
     preamble = FREE_PREAMBLE_NO_HANGUP if caller == "live" else FREE_PREAMBLE
     instructions = f"{preamble}\n\nТвоя цель в этом звонке: {case.goal}"
-    if caller == "gemini":
-        return await gemini_bridge_run(auth, assistant_id, instructions, caller_model, telephony, snr_db)
-    return await _bridge_run(
-        auth,
-        assistant_id,
-        instructions,
-        eagerness,
-        "free",
-        [],
-        telephony,
-        snr_db,
-        [] if caller == "live" else [HANG_UP_TOOL],
-        CallerModel.LIVE if caller == "live" else CallerModel.REALTIME,
-    )
+    leg = caller_leg(caller, caller_model, eagerness, caller != "live")
+    return await bridge_run(auth, assistant_id, instructions, leg, [], telephony, snr_db)
 
 
 async def main_async(
@@ -439,7 +426,7 @@ async def main_async(
     snr_db: float | None,
 ) -> int:
     if caller in {"openai", "live"}:
-        _preflight()
+        preflight()
     elif not CONFIG.GOOGLE_API_KEY:
         sys.exit("GOOGLE_API_KEY is empty — the gemini caller needs it.")
     check_server(API_BASE_URL)

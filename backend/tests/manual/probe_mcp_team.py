@@ -6,18 +6,14 @@ import httpx2
 
 from src.handlers.call_helpers.tool_dispatch import MCP_TOOL_PREFIX
 
-from ._caller_stream import CallerModel
-from ._conversation_spec import API_BASE_URL
-from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, AuthHeaders, check_server, get_auth_headers
-from .probe_realtime_caller import FREE_PREAMBLE, HANG_UP_TOOL, BridgeRun, _bridge_run, format_caller_cost
+from ._caller_bridge import FREE_PREAMBLE, BridgeRun, OpenAICaller, bridge_run, format_caller_cost
+from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, AuthHeaders, check_server, get_auth_headers
 
 BITRIX_SERVER = "Bitrix24 Docs MCP"
 DEEPWIKI_SERVER = "DeepWiki"
 BITRIX_ASSISTANT = "QA Битрикс-эксперт"
 DEEPWIKI_ASSISTANT = "QA DeepWiki-эксперт"
 TEAM_NAME = "QA Команда MCP"
-
-# One tool per server, so a fired name identifies WHICH server answered.
 BITRIX_TOOL = "bitrix-search"
 DEEPWIKI_TOOL = "ask_question"
 
@@ -65,18 +61,8 @@ def _require_server(servers: dict[str, dict], wanted: str) -> dict:
 
 async def _call(auth: AuthHeaders, assistant_id: str, persona: str) -> BridgeRun:
     auth.refresh_if_needed()
-    return await _bridge_run(
-        auth,
-        assistant_id,
-        f"{FREE_PREAMBLE}\n\nТвоя цель в этом звонке: {persona}",
-        "medium",
-        "free",
-        [],
-        False,
-        None,
-        [HANG_UP_TOOL],
-        CallerModel.REALTIME,
-    )
+    instructions = f"{FREE_PREAMBLE}\n\nТвоя цель в этом звонке: {persona}"
+    return await bridge_run(auth, assistant_id, instructions, OpenAICaller(), [], False, None)
 
 
 def _report(label: str, run: BridgeRun) -> None:

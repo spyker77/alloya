@@ -32,6 +32,9 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 logger = logging.getLogger("probe_concurrency")
 
 QUESTION = "здравствуйте, скажите, пожалуйста, до скольки вы сегодня работаете"
+PLATFORM_INBOUND_TRUNK_NAME = "exolve-inbound"
+LOOPBACK_RANGES = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+WINDOW_HOLD_SECONDS = 45
 
 
 def _parse_args() -> argparse.Namespace:
@@ -51,7 +54,61 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--concurrency", type=int, default=10)
     parser.add_argument("--caller", default="+70000000002")
     parser.add_argument("--hold-seconds", type=int, default=40)
+    parser.add_argument(
+        "--window",
+        action="store_true",
+        help="maintenance window: widen the platform inbound trunk to admit the loopback INVITE, probe, restore it exactly; refuses while any room is live",
+    )
     return parser.parse_args()
+
+
+async def _platform_trunk() -> api.SIPInboundTrunkInfo:
+    lk = livekit_api()
+    try:
+        trunks = await lk.sip.list_inbound_trunk(api.ListSIPInboundTrunkRequest())
+    finally:
+        await lk.aclose()
+    trunk = next((t for t in trunks.items if t.name == PLATFORM_INBOUND_TRUNK_NAME), None)
+    if trunk is None:
+        raise SystemExit(f"no inbound trunk named {PLATFORM_INBOUND_TRUNK_NAME!r}")
+    return trunk
+
+
+async def _live_rooms() -> list[str]:
+    lk = livekit_api()
+    try:
+        rooms = await lk.room.list_rooms(api.ListRoomsRequest())
+    finally:
+        await lk.aclose()
+    return [r.name for r in rooms.rooms]
+
+
+async def _set_allowed(trunk_id: str, allowed: list[str]) -> list[str]:
+    lk = livekit_api()
+    try:
+        updated = await lk.sip.update_sip_inbound_trunk_fields(trunk_id, allowed_addresses=allowed)
+    finally:
+        await lk.aclose()
+    return list(updated.allowed_addresses)
+
+
+async def _run_in_window(args: argparse.Namespace) -> int:
+    live = await _live_rooms()
+    if live:
+        raise SystemExit(f"refusing to touch the trunk: {len(live)} room(s) live: {live}")
+    trunk = await _platform_trunk()
+    original = list(trunk.allowed_addresses)
+    logger.warning(f"window OPEN: trunk {trunk.sip_trunk_id} allowed={original} → +{LOOPBACK_RANGES}")
+    widened = await _set_allowed(trunk.sip_trunk_id, original + LOOPBACK_RANGES)
+    logger.info(f"trunk now allows {widened}")
+    try:
+        return await _run(argparse.Namespace(**{**vars(args), "hold_seconds": WINDOW_HOLD_SECONDS, "window": False}))
+    finally:
+        restored = await _set_allowed(trunk.sip_trunk_id, original)
+        if restored == original:
+            logger.warning(f"window CLOSED: trunk restored to {restored}")
+        else:
+            logger.error(f"RESTORE MISMATCH: trunk allows {restored}, expected {original} — fix by hand now")
 
 
 async def _dial(trunk_id: str, called: str, caller: str, room: str) -> None:
@@ -200,5 +257,10 @@ async def _run(args: argparse.Namespace) -> int:
         logger.info(f"probe trunk {trunk_id} deleted")
 
 
+def main() -> int:
+    args = _parse_args()
+    return asyncio.run(_run_in_window(args) if args.window else _run(args))
+
+
 if __name__ == "__main__":
-    sys.exit(asyncio.run(_run(_parse_args())))
+    sys.exit(main())

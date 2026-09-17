@@ -32,18 +32,11 @@ class SpeechkitShape:
     audio: str = "silence"
 
     @classmethod
-    def from_env(cls) -> "SpeechkitShape":
-        return cls(
-            chunks=int(os.environ.get("FAKE_SPEECHKIT_CHUNKS", "") or DEFAULT_CHUNKS),
-            audio=os.environ.get("FAKE_SPEECHKIT_AUDIO", "silence"),
-        ).validated()
-
-    @classmethod
     def parse(cls, payload: dict) -> "SpeechkitShape":
         unknown = set(payload) - set(cls.__dataclass_fields__)
         if unknown:
             raise ValueError(f"unknown shape fields: {sorted(unknown)}")
-        merged = {**asdict(cls.from_env()), **payload}
+        merged = {**asdict(cls()), **payload}
         return cls(chunks=int(merged["chunks"]), audio=str(merged["audio"])).validated()
 
     def validated(self) -> "SpeechkitShape":
@@ -57,7 +50,7 @@ class SpeechkitShape:
         return asdict(self)
 
 
-EXPECTED_AUDIO = SILENT_FRAME * SpeechkitShape.from_env().chunks
+EXPECTED_AUDIO = SILENT_FRAME * SpeechkitShape().chunks
 RETRY_AUDIO_CHUNKS = tuple(value.to_bytes(2, "little") * 160 for value in (1000, 2000, 3000))
 DEFAULT_SAMPLE_RATE = 8000
 
@@ -84,7 +77,7 @@ def synthesized_chunks(request: tts_pb2.UtteranceSynthesisRequest, shape: Speech
 class FakeSynthesizer(tts_service_pb2_grpc.SynthesizerServicer):
     def __init__(self, shape: SpeechkitShape | None = None) -> None:
         self.requests: list[tts_pb2.UtteranceSynthesisRequest] = []
-        self.shape = shape or SpeechkitShape.from_env()
+        self.shape = shape or SpeechkitShape()
 
     def configure(self, shape: SpeechkitShape) -> None:
         self.shape = shape

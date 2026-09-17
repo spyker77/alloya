@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 from tests.e2e.caller import speaking_caller
-from tests.e2e.seed import SPECIALIST_NAME
+from tests.e2e.seed import SPECIALIST_NAME, SPECIALIST_ROSTER_INDEX
 
 pytestmark = [pytest.mark.e2e, pytest.mark.manualhandoff]
 
@@ -18,7 +18,7 @@ async def test_our_own_endpointing_carries_a_caller_all_the_way_through_a_handof
     classifier_shape,
 ):
     await provider_shape(script="1")
-    await classifier_shape(action="route")
+    await classifier_shape(action="route", target_index=SPECIALIST_ROSTER_INDEX)
     caller_room = "e2e-manual-handoff"
     room = await dial_and_await_room(room=caller_room)
     assert room

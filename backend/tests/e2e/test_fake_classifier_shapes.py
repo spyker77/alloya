@@ -24,8 +24,7 @@ OUTPUT_TOOL_CALL = {
 }
 
 
-def test_shape_parsing_merges_env_defaults_and_rejects_unknown_fields(monkeypatch):
-    monkeypatch.setenv("FAKE_CLASSIFIER_ACTION", "stay")
+def test_shape_parsing_merges_the_baseline_and_rejects_unknown_fields():
     shape = ClassifierShape.parse({"action": "escalate", "target_sequence": ["1", 0]})
     assert shape.action == "escalate"
     assert shape.target_sequence == (1, 0)
@@ -40,8 +39,7 @@ async def _decide(client: AsyncClient) -> dict:
     return orjson.loads(resp.json()["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"])
 
 
-async def test_the_control_endpoint_reshapes_decisions_and_resets_the_sequence(monkeypatch):
-    monkeypatch.delenv("FAKE_CLASSIFIER_TARGET_SEQUENCE", raising=False)
+async def test_the_control_endpoint_reshapes_decisions_and_resets_the_sequence():
     transport = ASGITransport(app=build_app(action="route", target_sequence=[1, 0]))
     async with AsyncClient(transport=transport, base_url="http://fake") as client:
         assert (await _decide(client))["target_index"] == 1

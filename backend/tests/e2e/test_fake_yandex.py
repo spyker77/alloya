@@ -19,6 +19,7 @@ from tests.e2e.fake_yandex import (
     WAITING_FOLLOWUP,
     FakeYandexRealtime,
     ScriptedToolCall,
+    SessionShape,
     caller_speech_present,
     parse_tool_calls,
     spoken_clip_at,
@@ -291,11 +292,12 @@ def test_a_malformed_tool_tape_is_rejected_at_construction(raw, match):
         parse_tool_calls(raw)
 
 
-def test_the_fake_can_voice_its_replies_so_a_carrier_echo_carries_them_back(monkeypatch):
-    monkeypatch.setenv("FAKE_YANDEX_AUDIO", "speech")
-    voiced = FakeYandexRealtime(port=0)._reply_frame(0)
-    monkeypatch.setenv("FAKE_YANDEX_AUDIO", "silence")
-    silent = FakeYandexRealtime(port=0)._reply_frame(0)
+def test_the_fake_can_voice_its_replies_so_a_carrier_echo_carries_them_back():
+    fake = FakeYandexRealtime(port=0)
+    fake.configure(SessionShape(audible=True))
+    voiced = fake._reply_frame(0)
+    fake.configure(SessionShape())
+    silent = fake._reply_frame(0)
 
     assert len(voiced) == len(silent) == 960
     assert rms(voiced) > AUDIBLE_RMS

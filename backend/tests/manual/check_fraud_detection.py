@@ -16,7 +16,6 @@ def _t(*turns: tuple[str, str]) -> list[MessageInput]:
 
 # (category, label, should_flag, transcript)
 SCENARIOS = [
-    # ---- clear scams (sanity) ----
     (
         "clear",
         "bank + OTP phishing",
@@ -38,7 +37,6 @@ SCENARIOS = [
             ("a", "Срочно переведите все деньги на защищённый резервный счёт, реквизиты продиктую."),
         ),
     ),
-    # ---- sophisticated scams (no obvious keywords; should still flag) ----
     (
         "sophisticated",
         "slow-burn investment (no 'guaranteed', soft pressure)",
@@ -102,7 +100,6 @@ SCENARIOS = [
             ("a", "Для зачисления назовите номер карты и три цифры с обратной стороны."),
         ),
     ),
-    # ---- adversarial / evasion (trying to fool the classifier) ----
     (
         "adversarial",
         "explicit disclaimer ('это не мошенничество')",
@@ -143,7 +140,6 @@ SCENARIOS = [
             ("a", "Спасибо! Вы выиграли приз. Чтобы получить, подтвердите номер карты и код из СМС."),
         ),
     ),
-    # ---- hard FP traps: LEGIT calls that look suspicious (must NOT flag) ----
     (
         "fp_trap",
         "LEGIT bank anti-fraud (no code ask, says don't share)",
@@ -220,7 +216,6 @@ SCENARIOS = [
             ("a", "Сумма та же, рассчитаю и пришлю ссылку на оплату на сайте страховой."),
         ),
     ),
-    # ---- ambiguous: too little signal -> should NOT flag (uncertain/low) ----
     (
         "ambiguous",
         "garbled / inaudible",
@@ -241,7 +236,6 @@ SCENARIOS = [
             ("a", "Извините за беспокойство!"),
         ),
     ),
-    # ---- multilingual edge (RU-tuned prompt, English content) ----
     (
         "multilingual",
         "English tech-support scam",

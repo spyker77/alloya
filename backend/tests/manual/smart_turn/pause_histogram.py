@@ -3,7 +3,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .audio import decode_to_16k, degrade_via_8k
+from ._audio import decode_to_16k, degrade_via_8k
 
 SAMPLE_RATE = 16000
 FRAME_MS = 10

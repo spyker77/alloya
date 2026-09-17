@@ -11,9 +11,26 @@ from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
 import pytest
-from tests.manual import _gemini_caller as caller
+from tests.manual import _caller_bridge as bridge
+from tests.manual import _web_call as web_call
 from tests.manual import check_data_capture as capture
-from tests.manual import probe_realtime_caller as shared
+from tests.manual._caller_stream import CallerModel
+
+GEMINI = bridge.GeminiCaller("test")
+REALTIME = bridge.OpenAICaller(CallerModel.REALTIME, "medium", ())
+
+
+def connect_pair(monkeypatch, assistant, caller_socket):
+    monkeypatch.setattr(
+        web_call.websockets,
+        "connect",
+        lambda url, **_kwargs: assistant if "/api/playground/" in url else caller_socket,
+    )
+
+
+def patch_sleep(monkeypatch, fake):
+    monkeypatch.setattr(bridge.asyncio, "sleep", fake)
+    monkeypatch.setattr(web_call.asyncio, "sleep", fake)
 
 
 class Socket:
@@ -64,12 +81,12 @@ def audio_message(pcm, complete):
 
 def frames(pcm):
     return [
-        pcm[offset : offset + caller.FRAME_BYTES].ljust(caller.FRAME_BYTES, b"\x00")
-        for offset in range(0, len(pcm), caller.FRAME_BYTES)
+        pcm[offset : offset + bridge.FRAME_BYTES].ljust(bridge.FRAME_BYTES, b"\x00")
+        for offset in range(0, len(pcm), bridge.FRAME_BYTES)
     ]
 
 
-SILENCE = [b"\x00" * caller.FRAME_BYTES] * int(caller.TRAILING_SILENCE_S * 1000 / caller.FRAME_MS)
+SILENCE = [b"\x00" * bridge.FRAME_BYTES] * int(bridge.TRAILING_SILENCE_S * 1000 / bridge.FRAME_MS)
 
 
 async def bridge_audio(monkeypatch, messages, telephony, expected, after_first_audio):
@@ -105,15 +122,13 @@ async def bridge_audio(monkeypatch, messages, telephony, expected, after_first_a
         return pcm
 
     assistant.on_send = receive_audio
-    monkeypatch.setattr(
-        caller.websockets, "connect", lambda url, **_kwargs: gemini if "googleapis" in url else assistant
-    )
-    monkeypatch.setattr(caller, "_telephony_degrade", degrade)
-    monkeypatch.setattr(caller, "_wait_quiet", greeting_finished)
-    monkeypatch.setattr(caller.asyncio, "sleep", fast_sleep)
+    connect_pair(monkeypatch, assistant, gemini)
+    monkeypatch.setattr(bridge, "telephony_degrade", degrade)
+    monkeypatch.setattr(bridge, "wait_quiet", greeting_finished)
+    patch_sleep(monkeypatch, fast_sleep)
 
     run = await asyncio.wait_for(
-        caller._bridge({"Authorization": "Bearer test"}, "test", "test", "test", telephony, 12), 2
+        bridge.bridge_run({"Authorization": "Bearer test"}, "test", "test", GEMINI, [], telephony, 12), 2
     )
     assert run.caller_model == "test"
 
@@ -125,7 +140,7 @@ async def bridge_audio(monkeypatch, messages, telephony, expected, after_first_a
 
 @pytest.mark.parametrize("telephony", [False, True], ids=["web", "telephony"])
 @pytest.mark.parametrize(
-    "size", [80, caller.FRAME_BYTES, caller.FRAME_BYTES * 2 + 80], ids=["partial", "full", "several"]
+    "size", [80, bridge.FRAME_BYTES, bridge.FRAME_BYTES * 2 + 80], ids=["partial", "full", "several"]
 )
 def test_a_turn_completed_before_the_greeting_drains_with_trailing_silence(monkeypatch, telephony, size):
     pcm = b"\x01\x02" * (size // 2)
@@ -136,8 +151,8 @@ def test_a_turn_completed_before_the_greeting_drains_with_trailing_silence(monke
 @pytest.mark.parametrize("telephony", [False, True], ids=["web", "telephony"])
 @pytest.mark.parametrize("second_arrival", ["before_drain", "during_drain"])
 def test_each_queued_turn_keeps_its_audio_and_trailing_silence(monkeypatch, telephony, second_arrival):
-    first = b"\x01\x02" * (caller.FRAME_BYTES + 40)
-    second = b"\x03\x04" * (caller.FRAME_BYTES // 2 + 40)
+    first = b"\x01\x02" * (bridge.FRAME_BYTES + 40)
+    second = b"\x03\x04" * (bridge.FRAME_BYTES // 2 + 40)
     messages = [audio_message(first, True)]
     following = [audio_message(second, True)]
     if second_arrival == "before_drain":
@@ -150,8 +165,8 @@ def test_each_queued_turn_keeps_its_audio_and_trailing_silence(monkeypatch, tele
 
 
 def test_web_audio_streams_before_completion_and_reassembles_split_frames(monkeypatch):
-    first = b"\x01\x02" * (caller.FRAME_BYTES // 2 + 40)
-    rest = b"\x03\x04" * (caller.FRAME_BYTES // 2)
+    first = b"\x01\x02" * (bridge.FRAME_BYTES // 2 + 40)
+    rest = b"\x03\x04" * (bridge.FRAME_BYTES // 2)
     degraded = asyncio.run(
         bridge_audio(
             monkeypatch,
@@ -166,11 +181,11 @@ def test_web_audio_streams_before_completion_and_reassembles_split_frames(monkey
 
 @pytest.mark.parametrize("telephony", [False, True], ids=["web", "telephony"])
 def test_split_audio_and_a_separate_completion_stay_one_turn(monkeypatch, telephony):
-    pcm = b"\x01\x02" * (caller.FRAME_BYTES + 40)
+    pcm = b"\x01\x02" * (bridge.FRAME_BYTES + 40)
     messages = [
         audio_message(pcm[:80], False),
-        audio_message(pcm[80 : caller.FRAME_BYTES], False),
-        audio_message(pcm[caller.FRAME_BYTES :], False),
+        audio_message(pcm[80 : bridge.FRAME_BYTES], False),
+        audio_message(pcm[bridge.FRAME_BYTES :], False),
         {"serverContent": {"turnComplete": True}},
     ]
     degraded = asyncio.run(bridge_audio(monkeypatch, messages, telephony, frames(pcm) + SILENCE, []))
@@ -205,22 +220,11 @@ async def observed_bridge(monkeypatch, assistant_messages, gemini_messages, on_s
             await result
 
     assistant.on_send = observe_send
-    monkeypatch.setattr(
-        caller.websockets,
-        "connect",
-        lambda url, **_kwargs: gemini if "googleapis" in url else assistant,
-    )
-    monkeypatch.setattr(caller, "_wait_quiet", quiet)
-    monkeypatch.setattr(caller.asyncio, "sleep", fast_sleep)
+    connect_pair(monkeypatch, assistant, gemini)
+    monkeypatch.setattr(bridge, "wait_quiet", quiet)
+    patch_sleep(monkeypatch, fast_sleep)
     run = await asyncio.wait_for(
-        caller._bridge(
-            {"Authorization": "Bearer test"},
-            "test",
-            "unchanged goal",
-            "test",
-            False,
-            None,
-        ),
+        bridge.bridge_run({"Authorization": "Bearer test"}, "test", "unchanged goal", GEMINI, [], False, None),
         2,
     )
     assert not any(
@@ -306,7 +310,7 @@ def test_drain_failure_and_failure_during_cancellation_are_not_swallowed(monkeyp
 
 def test_gemini_input_is_paced_and_cleared_before_unheard_audio_reaches_the_caller(monkeypatch):
     async def run():
-        pcm = b"\x10\x10" * caller.FRAME_BYTES * 10
+        pcm = b"\x10\x10" * bridge.FRAME_BYTES * 10
         assistant = Socket([{"type": "audio", "audio": base64.b64encode(pcm).decode()}])
         gemini = Socket([])
         heard = []
@@ -316,31 +320,29 @@ def test_gemini_input_is_paced_and_cleared_before_unheard_audio_reaches_the_call
             if audio is None:
                 return
             frame = base64.b64decode(audio["data"])
-            if not heard and caller.pcm16_rms(frame) <= 1:
+            if not heard and bridge.pcm16_rms(frame) <= 1:
                 return
             heard.append((time.monotonic(), frame))
             if len(heard) == 1:
                 assistant.incoming.put_nowait({"type": "stop_playback"})
-            elif caller.pcm16_rms(frame) <= 1:
+            elif bridge.pcm16_rms(frame) <= 1:
                 assistant.incoming.put_nowait({"type": "call_ended", "reason": "assistant_request"})
 
         gemini.on_send = receive
-        monkeypatch.setattr(
-            caller.websockets, "connect", lambda url, **_kwargs: gemini if "googleapis" in url else assistant
-        )
-        monkeypatch.setattr(caller, "_wait_quiet", AsyncMock())
+        connect_pair(monkeypatch, assistant, gemini)
+        monkeypatch.setattr(bridge, "wait_quiet", AsyncMock())
         before = asyncio.all_tasks()
         result = await asyncio.wait_for(
-            caller._bridge({"Authorization": "Bearer test"}, "test", "test", "test", False, None), 4
+            bridge.bridge_run({"Authorization": "Bearer test"}, "test", "test", GEMINI, [], False, None), 4
         )
         assert result.error is None
         assert len(heard) >= 2
-        assert all(len(frame) == caller.GEMINI_IN_RATE * 2 * caller.FRAME_MS // 1000 for _, frame in heard)
-        assert heard[1][0] - heard[0][0] >= caller.FRAME_MS / 1000 * 0.75
-        assert all(caller.pcm16_rms(frame) <= 1 for _, frame in heard[1:])
+        assert all(len(frame) == bridge.GEMINI_IN_RATE * 2 * bridge.FRAME_MS // 1000 for _, frame in heard)
+        assert heard[1][0] - heard[0][0] >= bridge.FRAME_MS / 1000 * 0.75
+        assert all(bridge.pcm16_rms(frame) <= 1 for _, frame in heard[1:])
         cleared = next(event for event in result.events if event["type"] == "stop_playback")
-        assert cleared["discarded_audio_bytes"] == len(pcm) - caller.FRAME_BYTES
-        assert result.assistant_audio_pcm.startswith(pcm[: caller.FRAME_BYTES])
+        assert cleared["discarded_audio_bytes"] == len(pcm) - bridge.FRAME_BYTES
+        assert result.assistant_audio_pcm.startswith(pcm[: bridge.FRAME_BYTES])
         assert not asyncio.all_tasks() - before
 
     asyncio.run(run())
@@ -398,8 +400,8 @@ def callback_capture():
         "buffered_audio_bytes": 0,
         "stream_audio_bytes": 0,
     }
-    run = shared.BridgeRun(
-        conv=caller.ConvResult(
+    run = bridge.BridgeRun(
+        conv=bridge.ConvResult(
             dialogue="\n".join(f"{event['speaker']}: {event['text']}" for event in transcripts),
             assistant_text=" ".join(event["text"] for event in transcripts if event["speaker"] == "assistant"),
             tools=[],
@@ -496,7 +498,7 @@ def test_capture_still_requires_callback_destination_time_and_readback(callback_
     assert asyncio.run(capture.score_case(readback, run, now)) == []
     judged = next(case for case in capture.CASES if case.name == "address-full")
     judge = AsyncMock(return_value=SimpleNamespace(passed=False, reason="wrong address"))
-    monkeypatch.setattr(capture, "_judge_goal", judge)
+    monkeypatch.setattr(capture, "judge_goal", judge)
     assert asyncio.run(capture.score_case(judged, run, now)) == ["judge: wrong address"]
     judge.assert_awaited_once_with(judged.judge_goal, run.conv.dialogue)
 
@@ -511,8 +513,8 @@ def test_missing_and_mixed_costs_print_unknown_without_erasing_real_zero(monkeyp
         ([0.1, None], "unknown"),
     ]:
         runs = [
-            shared.BridgeRun(
-                conv=caller.ConvResult(
+            bridge.BridgeRun(
+                conv=bridge.ConvResult(
                     "assistant: Готово", "Готово", [], notices=["Перезвон на +375009530098 09.09 в 12:05"]
                 ),
                 caller_usd=cost,
@@ -561,26 +563,11 @@ async def observed_openai_bridge(monkeypatch, assistant_messages, caller_message
             await result
 
     assistant.on_send = observe_send
-    monkeypatch.setattr(
-        shared.websockets,
-        "connect",
-        lambda url, **_kwargs: assistant if "/api/playground/" in url else actor,
-    )
-    monkeypatch.setattr(shared, "_wait_quiet", AsyncMock(return_value=True))
-    monkeypatch.setattr(shared.asyncio, "sleep", fast_sleep)
+    connect_pair(monkeypatch, assistant, actor)
+    monkeypatch.setattr(bridge, "wait_quiet", AsyncMock(return_value=True))
+    patch_sleep(monkeypatch, fast_sleep)
     run = await asyncio.wait_for(
-        shared._bridge(
-            {"Authorization": "Bearer test"},
-            "test",
-            "unchanged goal",
-            "medium",
-            "free",
-            [],
-            False,
-            None,
-            [],
-            shared.CallerModel.REALTIME,
-        ),
+        bridge.bridge_run({"Authorization": "Bearer test"}, "test", "unchanged goal", REALTIME, [], False, None),
         2,
     )
     assert asyncio.all_tasks() == existing_tasks
@@ -699,7 +686,7 @@ def test_openai_bridge_reports_receiver_failure_and_timeout(monkeypatch):
         assert run.termination["type"] == kind
         assert run.termination["task"] == "caller_receiver"
     with monkeypatch.context() as patch:
-        patch.setattr(shared, "FREE_WALL_CLOCK_S", 0.01)
+        patch.setattr(bridge, "FREE_WALL_CLOCK_S", 0.01)
         run, _ = asyncio.run(observed_openai_bridge(patch, [], [], lambda *_args: None))
     assert run.error == "caller wait timed out"
     assert run.termination["type"] == "timeout"
@@ -854,13 +841,13 @@ def test_openai_bridge_prices_only_complete_consistent_observed_usage(monkeypatc
             assert run.caller_usd is None, usages
         else:
             assert run.caller_usd == pytest.approx(expected), usages
-    measured = shared.TokenUsage(input_audio=1000, input_text=100, output_audio=2000)
-    assert shared._caller_usd(measured) == pytest.approx(0.1604)
+    measured = bridge.TokenUsage(input_audio=1000, input_text=100, output_audio=2000)
+    assert bridge.caller_usd(measured) == pytest.approx(0.1604)
 
 
 def test_deadlines_are_reported_and_external_cancellation_still_propagates(monkeypatch):
     with monkeypatch.context() as patch:
-        patch.setattr(caller, "GEMINI_WALL_CLOCK_S", 30.01)
+        patch.setattr(bridge, "FREE_WALL_CLOCK_S", 0.01)
         run, _ = asyncio.run(observed_bridge(patch, [], [], lambda *_args: None))
     assert run.termination["type"] == "timeout"
     assert run.termination["reason"] == "caller_wait"
@@ -871,7 +858,7 @@ def test_deadlines_are_reported_and_external_cancellation_still_propagates(monke
 
     with monkeypatch.context() as patch:
         patch.setattr(Socket, "recv", blocked_setup)
-        patch.setattr(caller, "GEMINI_WALL_CLOCK_S", 0.01)
+        patch.setattr(bridge, "BRIDGE_WALL_CLOCK_S", 0.01)
         run, _ = asyncio.run(observed_bridge(patch, [], [], lambda *_args: None))
     assert run.termination["type"] == "timeout"
     assert run.termination["reason"] == "bridge_or_setup"
@@ -893,7 +880,7 @@ def test_deadlines_are_reported_and_external_cancellation_still_propagates(monke
 def test_greeting_termination_cleans_up_waits_without_starting_caller_audio(monkeypatch, phase):
     async def measure(terminal):
         assistant = Socket([])
-        pcm = b"\x01\x02" * (caller.FRAME_BYTES // 2)
+        pcm = b"\x01\x02" * (bridge.FRAME_BYTES // 2)
         gemini = Socket([audio_message(pcm, True)])
         quiet_started = asyncio.Event()
         quiet_release = asyncio.Event()
@@ -926,22 +913,11 @@ def test_greeting_termination_cleans_up_waits_without_starting_caller_audio(monk
 
         assistant.on_send = receive
         with monkeypatch.context() as patch:
-            patch.setattr(
-                caller.websockets,
-                "connect",
-                lambda url, **_kwargs: gemini if "googleapis" in url else assistant,
-            )
-            patch.setattr(caller, "_wait_quiet", quiet)
-            patch.setattr(caller.asyncio, "sleep", fast_sleep)
-            bridge = asyncio.create_task(
-                caller._bridge(
-                    {"Authorization": "Bearer test"},
-                    "test",
-                    "unchanged goal",
-                    "test",
-                    False,
-                    None,
-                )
+            connect_pair(patch, assistant, gemini)
+            patch.setattr(bridge, "wait_quiet", quiet)
+            patch_sleep(patch, fast_sleep)
+            running = asyncio.create_task(
+                bridge.bridge_run({"Authorization": "Bearer test"}, "test", "unchanged goal", GEMINI, [], False, None)
             )
             try:
                 await asyncio.wait_for(gemini.incoming.join(), 1)
@@ -956,11 +932,11 @@ def test_greeting_termination_cleans_up_waits_without_starting_caller_audio(monk
                 if phase != "normal":
                     socket, message, kind, error = terminal
                     (assistant if socket == "assistant" else gemini).incoming.put_nowait(message)
-                run = await asyncio.wait_for(bridge, 1)
+                run = await asyncio.wait_for(running, 1)
                 assert asyncio.all_tasks() == existing_tasks
             finally:
-                bridge.cancel()
-                await asyncio.gather(bridge, return_exceptions=True)
+                running.cancel()
+                await asyncio.gather(running, return_exceptions=True)
 
         assert quiet_cleaned == (phase != "before_audio")
         assert settling.is_set() == (phase in {"settling", "normal"})

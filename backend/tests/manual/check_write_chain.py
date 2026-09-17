@@ -19,7 +19,7 @@ from src.integrations import registry
 from src.integrations.base import IntegrationOutcome
 from src.utils.time_utils import utcnow
 
-from .eval_voice import _synth, _to_pcm24
+from ._web_call import caller_clip
 
 URL = f"wss://ai.api.cloud.yandex.net/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{CONFIG.REALTIME_MODEL}/latest"
 HEADERS = {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
@@ -169,7 +169,7 @@ def _session_update() -> dict:
 async def _speak(ws, text: str) -> None:
     # The caller reaches the in-call decider as AUDIO. Driven by text items the same session answers in narrated
     # prose instead of structured function_call items, so a text harness measures a different model behaviour.
-    pcm = _to_pcm24(_synth(text))
+    pcm = caller_clip(text)
     for offset in range(0, len(pcm), FRAME_BYTES):
         chunk = base64.b64encode(pcm[offset : offset + FRAME_BYTES]).decode()
         await ws.send(orjson.dumps({"type": "input_audio_buffer.append", "audio": chunk}).decode())

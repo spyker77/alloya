@@ -56,3 +56,10 @@ def test_eou_rung_thresholds_must_be_probabilities():
     assert _config(EOU_RUNG_THRESHOLDS=(0.81,)).EOU_RUNG_THRESHOLDS == (0.81,)
     assert _config(EOU_RUNG_THRESHOLDS=(0.81, 0.9)).EOU_RUNG_THRESHOLDS == (0.81, 0.9)
     assert _config(EOU_RUNG_THRESHOLDS=(0.81, 0.81, 0.81)).EOU_RUNG_THRESHOLDS == (0.81, 0.81, 0.81)
+
+
+def test_the_silence_timeout_defaults_to_thirty_seconds_and_keeps_the_check_in_reachable():
+    assert _config().SILENCE_TIMEOUT_SECONDS == 30
+    assert _config(SILENCE_TIMEOUT_SECONDS=20).SILENCE_TIMEOUT_SECONDS == 20
+    with pytest.raises(ValidationError):
+        _config(SILENCE_TIMEOUT_SECONDS=17)

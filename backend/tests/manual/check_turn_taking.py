@@ -1,9 +1,6 @@
 import argparse
 import asyncio
 import base64
-import contextlib
-import itertools
-import json
 import subprocess
 import sys
 import time
@@ -11,31 +8,42 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import websockets
-
-from ._conversation_spec import (
-    API_BASE_URL,
-    APP_SUBPROTOCOL,
-    PRICE_LIST_MD,
-    TOKEN_SUBPROTOCOL_PREFIX,
-    Expect,
-    Scenario,
-    _kb_config,
-    _setup_assistant,
+from ._conversation_spec import PRICE_LIST_MD, Expect, Scenario, _kb_config, _setup_assistant
+from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
+from ._turn_scores import (
+    VERDICT_SEVERITY,
+    audio_after,
+    grade,
+    latency_series,
+    replied,
+    rescued_turns,
+    score_barge_overlap,
+    score_injected_barge,
+    score_kb_reply_latency,
+    score_pause_audible,
+    score_pause_text_committed,
+    score_response_latency,
+    timeline,
 )
-from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
-from .eval_voice import (
+from ._web_call import (
     CALLER_SPEED,
     FRAME_BYTES,
     FRAME_MS,
     PCM_RATE,
-    _to_pcm24,
-    synth_at_speed,
+    WebCall,
+    audio_frame,
+    bearer_token,
+    caller_clip,
+    frame_peak,
+    leading_silence_seconds,
     trailing_silence_seconds,
+    web_call,
 )
 
 GREETING_TIMEOUT = 35.0
 RESPONSE_TIMEOUT = 35.0
+QUIET_S = 1.5
+VAD_SETTLE_S = 1.0
 TRAILING_SILENCE_S = 1.2  # trailing caller silence that lets server-VAD close a turn
 BARGE_OBSERVE_S = 4.0  # how long to watch the agent after the caller cuts in
 BARGE_MIN_AUDIBLE_S = 1.5  # skip short clips (the KB filler) — cut into one long enough to still be playing
@@ -51,7 +59,6 @@ FLAT_TURN_KEYS = {
 }
 
 
-# ── the tape grammar (a caller turn is one of these acts) ───────────────────────────────────────────
 @dataclass
 class Say:
     text: str
@@ -212,150 +219,12 @@ TAPES: list[Tape] = [
 ]
 
 
-# ── pure metrics over the recorded timeline: rec = [(monotonic_t, kind)] ─────────────────────────────
-def _audio_after(rec: list[tuple[float, str]], since: float) -> list[float]:
-    return sorted(t for t, k in rec if k == "audio" and t >= since)
-
-
-def _first(rec: list[tuple[float, str]], kind: str, since: float) -> float | None:
-    xs = [t for t, k in rec if k == kind and t >= since]
-    return min(xs) if xs else None
-
-
-def score_response_latency(rec: list[tuple[float, str]], speech_end: float) -> int | None:
-    first = _first(rec, "audio", speech_end)
-    return None if first is None else round((first - speech_end) * 1000)
-
-
-def latency_series(rec: list[tuple[float, str]], marks: dict) -> list[int]:
-    ends = sorted((v, k) for k, v in marks.items() if k.endswith(".speech_end"))
-    injected_at = {t for t, k in rec if k == "^injected"}
-    model_audio = sorted(t for t, k in rec if k == "audio" and t not in injected_at)
-    out = []
-    for i, (speech_end, _) in enumerate(ends):
-        ceiling = ends[i + 1][0] if i + 1 < len(ends) else float("inf")
-        first = next((t for t in model_audio if speech_end <= t < ceiling), None)
-        if first is not None:
-            out.append(round((first - speech_end) * 1000))
-    return out
-
-
-def rescued_turns(rec: list[tuple[float, str]], marks: dict) -> int:
-    ends = sorted((v, k) for k, v in marks.items() if k.endswith(".speech_end"))
-    injected_at = {t for t, k in rec if k == "^injected"}
-    n = 0
-    for i, (speech_end, _) in enumerate(ends):
-        ceiling = ends[i + 1][0] if i + 1 < len(ends) else float("inf")
-        window = [(t, t in injected_at) for t, k in rec if k == "audio" and speech_end <= t < ceiling]
-        if window and all(inj for _, inj in window):
-            n += 1
-    return n
-
-
-def score_early_response(rec: list[tuple[float, str]], speech_start: float, speech_end: float) -> int | None:
-    xs = [t for t, k in rec if k == "audio" and speech_start <= t < speech_end]
-    return None if not xs else round((speech_end - min(xs)) * 1000)  # ms the assistant spoke BEFORE the caller finished
-
-
-def _first_drop(rec: list[tuple[float, str]], since: float) -> float | None:
-    drops = [t for t in (_first(rec, "user_on", since), _first(rec, "queue_drop", since)) if t is not None]
-    return min(drops) if drops else None
-
-
-def score_barge_overlap(rec: list[tuple[float, str]], barge_start: float, audible_until: float) -> int | None:
-    if audible_until <= barge_start:
-        return None  # already quiet at the cut-in — nothing was interrupted
-    stopped = _first_drop(rec, barge_start)  # the browser drops its queued audio on this broadcast
-    end = audible_until if stopped is None else min(stopped, audible_until)
-    return round(max(0.0, end - barge_start) * 1000)
-
-
-def score_injected_barge(rec: list[tuple[float, str]], barge_start: float) -> int | None:
-    after = sorted(t for t, k in rec if k == "^injected" and t >= barge_start)
-    if not after:
-        return None
-    clip_end = after[0]  # end of THIS clip's run: a later clip (the farewell) is not what we cut into
-    for t in after[1:]:
-        if t - clip_end > 1.0:
-            break
-        clip_end = t
-    stopped = _first_drop(rec, barge_start)  # the browser drops the queue here, whichever comes first
-    end = clip_end if stopped is None else min(stopped, clip_end)
-    return round(max(0.0, end - barge_start) * 1000), ("audio-stop" if end == clip_end else "guard-drop")
-
-
-def score_pause_audible(rec: list[tuple[float, str]], gap_start: float, speech_end: float) -> bool | None:
-    if any(gap_start <= t <= speech_end + 0.25 for t, k in rec if k == "audio"):
-        return True
-    return False if _audio_after(rec, speech_end) else None
-
-
-def score_pause_text_committed(texts: list[tuple[float, str, str]], gap_start: float, speech_end: float) -> bool:
-    return any(gap_start <= t <= speech_end + 0.25 and who == "assistant" and txt.strip() for t, who, txt in texts)
-
-
-def score_kb_reply_latency(rec: list[tuple[float, str]], after_t: float) -> int | None:
-    times = [after_t, *sorted(t for t, k in rec if k == "audio" and t > after_t)]
-    if len(times) < 2:
-        return None
-    return round(max(b - a for a, b in itertools.pairwise(times)) * 1000)
-
-
-def _caller_turn_end(marks: dict[str, float]) -> float:
-    return max((v for k, v in marks.items() if k.endswith((".speech_end", ".barge_start"))), default=0.0)
-
-
-def replied(rec: list[tuple[float, str]], marks: dict[str, float]) -> bool:
-    return bool(_audio_after(rec, _caller_turn_end(marks)))
-
-
-def timeline(rec: list[tuple[float, str]], marks: dict[str, float]) -> str:
-    events = sorted(rec + [(t, f"«{name}»") for name, t in marks.items()])
-    if not events:
-        return "    (nothing recorded)"
-    base = events[0][0]
-    rows = []
-    for kind, group in itertools.groupby(events, key=lambda e: e[1]):
-        ts = [t - base for t, _ in group]
-        span = f"{ts[0]:6.2f}s" if len(ts) == 1 else f"{ts[0]:6.2f}s → {ts[-1]:6.2f}s  ×{len(ts)}"
-        rows.append(f"    {span:<28}{kind}")
-    return "\n".join(rows)
-
-
-VERDICT_SEVERITY = {"PASS": 0, "n/a": 0, "EARLY": 1, "NO-OVERLAP": 1, "WARN": 1, "FAIL": 2, "ERROR": 2, "NO-REPLY": 2}
-
-
-def _verdict(metric: str, value) -> str:
-    if value is None:
-        return "NO-REPLY" if metric in {"pause_audible_interruption", "pause_text_committed"} else "n/a"
-    if metric == "response_latency_series":
-        # Grade the WORST turn in the run: a distribution whose tail fails is a failing conversation,
-        # and a mean would let one dead turn hide behind seven fast ones.
-        return "n/a" if not value else _verdict("response_latency_ms", max(value))
-    if metric in {"pause_audible_interruption", "pause_text_committed"}:
-        return "FAIL" if value else "PASS"
-    if metric == "response_latency_ms" and value < 0:
-        return "EARLY"  # eagerness/barge — assistant beat the caller to the end, not a latency verdict
-    if metric == "backchannel_kept_talking_ms":
-        return "PASS" if value >= 1500 else "WARN" if value >= 600 else "FAIL"
-    if metric == "barge_in_overlap_ms" and value < 0:
-        return "NO-OVERLAP"
-    ok, warn = {
-        "response_latency_ms": (1500, 3000),
-        "barge_in_overlap_ms": (900, 1800),
-        "injected_barge_overlap_ms": (900, 1800),
-        "kb_reply_latency_ms": (2500, 3500),
-    }[metric]
-    return "PASS" if value < ok else "WARN" if value < warn else "FAIL"
-
-
-# ── driver (reuses eval_voice's SpeechKit synth; audio plumbing split so gaps are controllable) ──────
 _synth_cache: dict[tuple[str, float], bytes] = {}
 
 
 def _pcm(text: str, speed: float) -> bytes:
     if (text, speed) not in _synth_cache:
-        _synth_cache[(text, speed)] = _to_pcm24(synth_at_speed(text, speed))
+        _synth_cache[(text, speed)] = caller_clip(text, speed)
     return _synth_cache[(text, speed)]
 
 
@@ -381,18 +250,11 @@ def _decode_clip(path: Path) -> bytes:
     return proc.stdout
 
 
-def _frame_is_loud(block: bytes) -> bool:
-    return (
-        max(
-            (abs(int.from_bytes(block[j : j + 2], "little", signed=True)) for j in range(0, len(block) - 1, 2)),
-            default=0,
-        )
-        > 500
-    )
+LOUD_PEAK = 500
 
 
 def internal_gaps(pcm: bytes) -> list[tuple[float, float]]:
-    loud = [_frame_is_loud(pcm[i : i + FRAME_BYTES]) for i in range(0, len(pcm), FRAME_BYTES)]
+    loud = [frame_peak(pcm[i : i + FRAME_BYTES]) > LOUD_PEAK for i in range(0, len(pcm), FRAME_BYTES)]
     if True not in loud:
         return []
     first, last = loud.index(True), len(loud) - 1 - loud[::-1].index(True)
@@ -460,18 +322,6 @@ def _corpus_pause_tape(partial_path: Path, gap_s: float) -> Tape:
     )
 
 
-def leading_silence_seconds(pcm: bytes) -> float:
-    for i in range(0, len(pcm), FRAME_BYTES):
-        block = pcm[i : i + FRAME_BYTES]
-        peak = max(
-            (abs(int.from_bytes(block[j : j + 2], "little", signed=True)) for j in range(0, len(block) - 1, 2)),
-            default=0,
-        )
-        if peak > 500:
-            return i / FRAME_BYTES * FRAME_MS / 1000
-    return 0.0  # all silence — no onset to find
-
-
 def attenuate(pcm: bytes, gain: float) -> bytes:
     # Scale PCM16 to simulate echo return loss: a real line sends our own voice back at reduced level.
     out = bytearray(len(pcm))
@@ -479,27 +329,6 @@ def attenuate(pcm: bytes, gain: float) -> bytes:
         v = int(int.from_bytes(pcm[i : i + 2], "little", signed=True) * gain)
         out[i : i + 2] = max(-32768, min(32767, v)).to_bytes(2, "little", signed=True)
     return bytes(out)
-
-
-send_lock = asyncio.Lock()  # the echo mirror and the caller script both write to the same socket
-
-
-async def _send_audio(ws, b64: str) -> None:
-    async with send_lock:
-        await ws.send(json.dumps({"type": "audio", "audio": b64}))
-
-
-async def _send_pcm(ws, pcm: bytes) -> None:
-    for i in range(0, len(pcm), FRAME_BYTES):
-        await _send_audio(ws, base64.b64encode(pcm[i : i + FRAME_BYTES]).decode())
-        await asyncio.sleep(FRAME_MS / 1000)
-
-
-async def _send_silence(ws, seconds: float) -> None:
-    frame = base64.b64encode(b"\x00" * FRAME_BYTES).decode()
-    for _ in range(int(seconds * 1000 / FRAME_MS)):
-        await _send_audio(ws, frame)
-        await asyncio.sleep(FRAME_MS / 1000)
 
 
 class Playback:
@@ -523,19 +352,22 @@ class Playback:
 async def _wait_reply_done(rec: list, play: Playback, since: float, quiet_s: float, timeout: float) -> bool:
     start = time.monotonic()
     while time.monotonic() - start < timeout:
-        if _audio_after(rec, since) and play.quiet_for() >= quiet_s:
+        if audio_after(rec, since) and play.quiet_for() >= quiet_s:
             return True
         await asyncio.sleep(0.1)
     return False
 
 
+async def _wait_audio(call: WebCall, since: float, timeout: float) -> bool:
+    return await call.wait_until(lambda c: c.first_audio_after(since) is not None, timeout)
+
+
 async def _run_act(
-    ws,
+    call: WebCall,
     act,
     idx: int,
     rec: list,
     marks: dict,
-    speaking: asyncio.Event,
     play: Playback,
     speed: float,
 ) -> None:
@@ -554,33 +386,32 @@ async def _run_act(
             f"  · clip {act.path.name}: {len(pcm) / FRAME_BYTES * FRAME_MS / 1000:.1f}s, pauses {[(round(a, 2), round(b, 2)) for a, b in gaps]}",
             file=sys.stderr,
         )
-        await _send_pcm(ws, pcm)
-        marks[f"a{idx}.speech_end"] = time.monotonic() - trailing_silence_seconds(pcm)
-        await _send_silence(ws, TRAILING_SILENCE_S)
-        await _wait_reply_done(rec, play, marks[f"a{idx}.speech_end"], 1.5, RESPONSE_TIMEOUT)
+        sent_at = await call.send_pcm(pcm)
+        marks[f"a{idx}.speech_end"] = sent_at - trailing_silence_seconds(pcm)
+        await call.send_silence(TRAILING_SILENCE_S)
+        await _wait_reply_done(rec, play, marks[f"a{idx}.speech_end"], QUIET_S, RESPONSE_TIMEOUT)
     elif isinstance(act, Say):
-        await _send_pcm(ws, prerendered["text"])
-        # The clip ends in ~0.3s of synthesized silence; the caller's voice stopped before that.
-        marks[f"a{idx}.speech_end"] = time.monotonic() - trailing_silence_seconds(prerendered["text"])
-        await _send_silence(ws, TRAILING_SILENCE_S)
-        await _wait_reply_done(rec, play, marks[f"a{idx}.speech_end"], 1.5, RESPONSE_TIMEOUT)
+        sent_at = await call.send_pcm(prerendered["text"])
+        marks[f"a{idx}.speech_end"] = sent_at - trailing_silence_seconds(prerendered["text"])
+        await call.send_silence(TRAILING_SILENCE_S)
+        await _wait_reply_done(rec, play, marks[f"a{idx}.speech_end"], QUIET_S, RESPONSE_TIMEOUT)
     elif isinstance(act, (ThinkPause, PcmThinkPause)):
         first = act.first_pcm if isinstance(act, PcmThinkPause) else prerendered["first"]
         rest = act.rest_pcm if isinstance(act, PcmThinkPause) else prerendered["rest"]
-        await _send_pcm(ws, first)
+        sent_at = await call.send_pcm(first)
         pad = trailing_silence_seconds(first) + leading_silence_seconds(rest)
-        marks[f"a{idx}.gap_start"] = time.monotonic() - trailing_silence_seconds(first)
-        await _send_silence(ws, max(0.0, act.gap_s - pad))
+        marks[f"a{idx}.gap_start"] = sent_at - trailing_silence_seconds(first)
+        await call.send_silence(max(0.0, act.gap_s - pad))
         marks[f"a{idx}.gap_end"] = marks[f"a{idx}.gap_start"] + act.gap_s
-        await _send_pcm(ws, rest)
-        marks[f"a{idx}.speech_end"] = time.monotonic() - trailing_silence_seconds(rest)
-        await _send_silence(ws, TRAILING_SILENCE_S)
-        await _wait_reply_done(rec, play, marks[f"a{idx}.speech_end"], 1.5, RESPONSE_TIMEOUT)
+        sent_at = await call.send_pcm(rest)
+        marks[f"a{idx}.speech_end"] = sent_at - trailing_silence_seconds(rest)
+        await call.send_silence(TRAILING_SILENCE_S)
+        await _wait_reply_done(rec, play, marks[f"a{idx}.speech_end"], QUIET_S, RESPONSE_TIMEOUT)
     elif isinstance(act, NudgeBarge):
         interrupt = prerendered["interrupt"]
         deadline = time.monotonic() + NUDGE_WAIT_S
         while time.monotonic() < deadline and play.injected_quiet_for() >= 0:
-            await _send_silence(ws, 0.2)  # real silence on the wire, so the server's idle ladder actually runs
+            await call.send_silence(0.2)
         remaining = -play.injected_quiet_for()
         if remaining <= 0:
             print("  · the check-in never played — nothing injected to cut into", file=sys.stderr)
@@ -589,15 +420,14 @@ async def _run_act(
         await asyncio.sleep(into)
         marks[f"a{idx}.barge_start"] = time.monotonic() + leading_silence_seconds(interrupt)
         marks[f"a{idx}.audible_until"] = play.audible_until
-        await _send_pcm(ws, interrupt)
-        await _send_silence(ws, 0.4)
+        await call.send_pcm(interrupt)
+        await call.send_silence(0.4)
         await asyncio.sleep(BARGE_OBSERVE_S)
     elif isinstance(act, BargeIn):
-        speaking.clear()
-        await _send_pcm(ws, prerendered["trigger"])
-        await _send_silence(ws, TRAILING_SILENCE_S)
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(speaking.wait(), timeout=RESPONSE_TIMEOUT)  # agent begins its long answer
+        answer_since = time.monotonic()
+        await call.send_pcm(prerendered["trigger"])
+        await call.send_silence(TRAILING_SILENCE_S)
+        await _wait_audio(call, answer_since, RESPONSE_TIMEOUT)
         deadline = time.monotonic() + RESPONSE_TIMEOUT
         playing = play.injected_quiet_for if act.into_injected else play.quiet_for
         while time.monotonic() < deadline and -playing() < BARGE_MIN_AUDIBLE_S:
@@ -611,9 +441,9 @@ async def _run_act(
         await asyncio.sleep(into)
         interrupt = prerendered["interrupt"]
         marks[f"a{idx}.barge_start"] = time.monotonic() + leading_silence_seconds(interrupt)
-        marks[f"a{idx}.audible_until"] = play.audible_until  # past barge_start ⇒ genuinely mid-sentence to cut into
-        await _send_pcm(ws, interrupt)
-        await _send_silence(ws, 0.4)
+        marks[f"a{idx}.audible_until"] = play.audible_until
+        await call.send_pcm(interrupt)
+        await call.send_silence(0.4)
         await asyncio.sleep(BARGE_OBSERVE_S)
 
 
@@ -625,84 +455,61 @@ async def _drive(
     api_base_url: str,
     speed: float,
 ) -> tuple[list, dict, list, dict]:
-    ws_url = f"{api_base_url.replace('http', 'ws', 1)}/api/playground/web-call?assistant_id={assistant_id}"
-    subprotocols = [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", APP_SUBPROTOCOL]
     rec: list[tuple[float, str]] = []
     texts: list[tuple[float, str, str]] = []
     marks: dict[str, float] = {}
     state = {"ended": False, "error": None}
-    echo_tasks: set[asyncio.Task] = set()  # hold refs: a fire-and-forget task can be collected mid-send
-    speaking = asyncio.Event()
+    echo_tasks: set[asyncio.Task] = set()
     play = Playback()
 
-    async with websockets.connect(ws_url, subprotocols=subprotocols, max_size=None) as ws:
+    def observe(frame: dict, event: dict) -> None:
+        at = event["at"]
+        match frame.get("type"):
+            case "audio":
+                injected = bool(frame.get("injected"))
+                raw = base64.b64decode(frame.get("audio", ""))
+                if echo_gain > 0:
+                    echo = asyncio.create_task(call.send(audio_frame(attenuate(raw, echo_gain))))
+                    echo_tasks.add(echo)
+                    echo.add_done_callback(echo_tasks.discard)
+                rec.append((at, "audio"))
+                if injected:
+                    rec.append((at, "^injected"))
+                play.add(len(raw), injected)
+            case "user_speaking":
+                rec.append((at, "user_on" if frame.get("speaking") else "user_off"))
+            case "stop_playback":
+                rec.append((at, "queue_drop"))
+            case "transcript":
+                who = frame.get("speaker", "")
+                rec.append((at, f"{who}_text"))
+                texts.append((at, who, frame.get("text", "")))
+            case "tool_call":
+                rec.append((at, "tool_call"))
+                if frame.get("name") == "end_call":
+                    state["ended"] = True
+            case "handoff":
+                rec.append((at, "handoff"))
+            case "call_ended":
+                rec.append((at, "call_ended"))
+                state["ended"] = True
+                for key in FLAT_TURN_KEYS.values():
+                    state[key] = frame.get(key)
+                state["turn_latency"] = frame.get("turn_latency")
+            case "error":
+                state["error"] = frame.get("message")
+                rec.append((at, "error"))
 
-        async def receiver() -> None:
-            async for raw in ws:
-                m = json.loads(raw)
-                match m.get("type"):
-                    case "audio":
-                        injected = bool(m.get("injected"))
-                        if echo_gain > 0:  # simulate the leg sending our own voice back at us
-                            raw = base64.b64decode(m.get("audio", ""))
-                            back = base64.b64encode(attenuate(raw, echo_gain)).decode()
-                            echo = asyncio.create_task(_send_audio(ws, back))
-                            echo_tasks.add(echo)
-                            echo.add_done_callback(echo_tasks.discard)
-                        frame_at = time.monotonic()  # ONE stamp: the injected marker must be joinable to its frame
-                        rec.append((frame_at, "audio"))
-                        if injected:
-                            rec.append((frame_at, "^injected"))  # control-plane clip, not model audio
-                        play.add(len(base64.b64decode(m.get("audio", ""))), injected)
-                        speaking.set()
-                    case "user_speaking":
-                        rec.append((time.monotonic(), "user_on" if m.get("speaking") else "user_off"))
-                    case "stop_playback":
-                        rec.append((time.monotonic(), "queue_drop"))
-                    case "transcript":
-                        at, who = time.monotonic(), m.get("speaker", "")
-                        rec.append((at, f"{who}_text"))
-                        texts.append((at, who, m.get("text", "")))
-                    case "tool_call":
-                        rec.append((time.monotonic(), "tool_call"))
-                        if m.get("name") == "end_call":
-                            state["ended"] = True
-                    case "handoff":
-                        rec.append((time.monotonic(), "handoff"))
-                    case "call_ended":
-                        rec.append((time.monotonic(), "call_ended"))
-                        state["ended"] = True
-                        for key in (
-                            "caller_turns",
-                            "caller_turn_rungs",
-                            "caller_eou_scores",
-                            "caller_resumed_after_commit",
-                        ):
-                            state[key] = m.get(key)
-                        state["turn_latency"] = m.get("turn_latency")
-                        return
-                    case "error":
-                        state["error"] = m.get("message")
-                        rec.append((time.monotonic(), "error"))
-                        return
-
-        recv = asyncio.create_task(receiver())
-        try:
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(speaking.wait(), timeout=GREETING_TIMEOUT)  # greeting audio
-            await _wait_reply_done(rec, play, 0.0, 1.5, GREETING_TIMEOUT)  # let the greeting finish playing
-            await asyncio.sleep(1.0)  # VAD settle after the greeting
-            for i, act in enumerate(tape.acts):
-                if state["ended"]:
-                    break
-                await _run_act(ws, act, i, rec, marks, speaking, play, speed)
-            with contextlib.suppress(Exception):
-                await ws.send(json.dumps({"type": "end"}))
-            await asyncio.sleep(0.3)
-        finally:
-            recv.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await recv
+    async with web_call(token, assistant_id, api_base_url) as call:
+        call.hooks.append(observe)
+        await _wait_audio(call, 0.0, GREETING_TIMEOUT)
+        await _wait_reply_done(rec, play, 0.0, QUIET_S, GREETING_TIMEOUT)
+        await asyncio.sleep(VAD_SETTLE_S)
+        for i, act in enumerate(tape.acts):
+            if state["ended"] or call.ended:
+                break
+            await _run_act(call, act, i, rec, marks, play, speed)
+        await call.end()
     return rec, marks, texts, state
 
 
@@ -752,7 +559,7 @@ async def _run(
 ) -> int:
     check_server(api_base_url)
     auth = get_auth_headers(api_base_url, DEFAULT_EMAIL, DEFAULT_PASSWORD)
-    token = auth["Authorization"].split(" ", 1)[1]
+    token = bearer_token(auth)
     if not assistant_id:
         setup = Scenario(
             name="turn-taking", persona="", expect=Expect(), config=_kb_config(), knowledge_md=PRICE_LIST_MD
@@ -784,7 +591,7 @@ async def _run(
             since = marks.get("a0.speech_start", 0.0)
             replies = [txt for at, who, txt in texts if who == "assistant" and at >= since and txt.strip()]
             print(f"  · assistant replied: {replies}", file=sys.stderr)
-        verdict = "ERROR" if st["error"] else _verdict(metric, value)
+        verdict = "ERROR" if st["error"] else grade(metric, value)
         if verdict == "n/a" and not replied(rec, marks):
             verdict = "NO-REPLY"
         elif verdict == "n/a" and any(k.endswith(".audible_until") for k in marks):
@@ -854,51 +661,12 @@ def _selftest() -> int:
     assert internal_gaps(paused_turn) == [(5 * FRAME_MS / 1000, 20 * FRAME_MS / 1000)]
     assert internal_gaps(loud * 10) == []
     assert internal_gaps(quiet * 10) == []
-    assert score_pause_audible([(0.3, "audio")], 0.2, 1.0) is True
-    assert score_pause_audible([(1.5, "audio")], 0.2, 1.0) is False
-    assert score_barge_overlap([(1.9, "user_on")], 0.4, 5.0) == 1500
-    assert score_barge_overlap([], 0.4, 5.0) == 4600  # never told to stop → heard to the end of the buffer
-    assert score_barge_overlap([(1.9, "user_on")], 0.4, 0.2) is None  # already quiet → nothing interrupted
-    assert score_injected_barge([(t / 10, "^injected") for t in range(0, 26)], 0.4)[0] == 2100
-    assert score_injected_barge([(0.5, "^injected"), (2.5, "^injected"), (1.2, "user_on")], 0.4)[0] == 100
-    assert score_injected_barge([(0.1, "^injected")], 0.4) is None  # nothing playing → unmeasurable, not a pass
-    assert score_injected_barge([(0.5, "^injected"), (2.5, "^injected"), (1.2, "queue_drop")], 0.4)[0] == 100
-    assert score_barge_overlap([(1.9, "queue_drop")], 0.4, 5.0) == 1500
     quiet_then_loud = bytes(FRAME_BYTES * 3) + (b"\x00\x40" * (FRAME_BYTES // 2))
     assert abs(leading_silence_seconds(quiet_then_loud) - 3 * FRAME_MS / 1000) < 1e-9
-    assert leading_silence_seconds(bytes(FRAME_BYTES * 4)) == 0.0  # all silence → no onset to find
+    assert leading_silence_seconds(bytes(FRAME_BYTES * 4)) == 0.0
     loud_then_quiet = (b"\x00\x40" * (FRAME_BYTES // 2)) + bytes(FRAME_BYTES * 2)
     assert abs(trailing_silence_seconds(loud_then_quiet) - 2 * FRAME_MS / 1000) < 1e-9
     assert trailing_silence_seconds(bytes(FRAME_BYTES * 4)) == 0.0
-    assert score_response_latency([(3.0, "audio")], 2.0) == 1000  # 1s felt delay
-    two_turns = {"a0.speech_end": 0.5, "a1.speech_end": 5.0}
-    assert latency_series([(1.0, "audio"), (5.5, "audio")], two_turns) == [500, 500]
-    assert latency_series([(5.5, "audio")], two_turns) == [500]  # a DEAD turn must not bank the next turn's audio
-    assert latency_series([(6.0, "audio"), (1.2, "audio")], {"a0.speech_end": 1.0}) == [200]  # rec order-independent
-    assert latency_series([], two_turns) == []
-    inj = [(1.0, "audio"), (1.0, "^injected"), (5.5, "audio")]
-    assert latency_series(inj, two_turns) == [500]  # the rescue clip is NOT an answer
-    assert rescued_turns(inj, two_turns) == 1
-    assert rescued_turns([(1.0, "audio"), (5.5, "audio")], two_turns) == 0
-    assert score_response_latency([], 2.0) is None
-    assert score_pause_audible([(1.5, "audio")], 1.0, 3.0) is True
-    assert score_pause_audible([(5.0, "audio")], 1.0, 3.0) is False
-    assert score_pause_audible([(0.5, "audio")], 1.0, 3.0) is None
-    assert score_pause_audible([(1.5, "user_off"), (5.0, "audio")], 1.0, 3.0) is False
-    assert score_kb_reply_latency([(1.0, "audio"), (1.2, "tool_call"), (4.0, "audio")], 1.2) == 2800
-    assert score_kb_reply_latency([], 1.2) is None  # no reply at all is a different failure, not latency
-    assert replied([(3.0, "audio")], {"a0.speech_end": 2.0}) is True
-    assert replied([(1.0, "audio")], {"a0.speech_end": 2.0}) is False  # only the greeting; nothing after the caller
-    assert replied([(3.0, "audio")], {"a0.barge_start": 2.0}) is True  # barge tapes anchor on the cut-in instead
-    assert _verdict("response_latency_ms", 3500) == "FAIL"
-    assert _verdict("pause_audible_interruption", True) == "FAIL"
-    assert _verdict("pause_audible_interruption", None) == "NO-REPLY"
-    assert _verdict("barge_in_overlap_ms", 600) == "PASS"
-    assert _verdict("barge_in_overlap_ms", -200) == "NO-OVERLAP"
-    assert _verdict("response_latency_ms", -200) == "EARLY"
-    for m, v in [("response_latency_ms", 500), ("response_latency_ms", -1), ("response_latency_ms", None)]:
-        assert _verdict(m, v) in VERDICT_SEVERITY
-    assert {"NO-OVERLAP", "EARLY", "NO-REPLY", "ERROR"} <= VERDICT_SEVERITY.keys()
     print("selftest OK")
     return 0
 

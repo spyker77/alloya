@@ -3,15 +3,22 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
-import httpx2
 import orjson
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tests.e2e.caller import BETWEEN_TURNS_SECONDS, speaking_caller
-from tests.e2e.conftest import CALLER
-from tests.e2e.fake_vendor import HANG_FIRST_NAME, INTROSPECTION_PORT, RECEIVED_PATH
+from tests.e2e.conftest import (
+    CALLED,
+    CALLER,
+    FAKE_YANDEX_CONTROL,
+    forget_vendor_orders,
+    post_shape,
+    vendor_orders,
+)
+from tests.e2e.fake_vendor import HANG_FIRST_NAME
 from tests.e2e.fake_yandex import ORDER_TURNS
+from tests.e2e.seed import seed_writing_assistant
 
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.messages import TOOL_RESULT_PREVIEW_LIMIT
@@ -30,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 pytestmark = [pytest.mark.e2e, pytest.mark.write]
 
-VENDOR_INTROSPECTION_URL = f"http://fake-vendor:{INTROSPECTION_PORT}{RECEIVED_PATH}"
+WRITE_TAPE = Path(__file__).parent / "stack" / "write_tape.json"
 ORDER_CREATED = ORDER_CREATED_MESSAGE
 
 TAPE = orjson.loads((Path(__file__).parent / "stack" / "write_tape.json").read_bytes())
@@ -58,13 +65,6 @@ class WriteRun:
 
     def orders_named(self, first_name: str) -> list[dict]:
         return [order for order in self.orders if order.get("firstName") == first_name]
-
-
-async def _vendor_orders() -> list[dict]:
-    async with httpx2.AsyncClient(timeout=10) as http:
-        response = await http.get(VENDOR_INTROSPECTION_URL)
-        response.raise_for_status()
-        return response.json()["orders"]
 
 
 async def _timeline(workspace_id) -> list[tuple[SpeakerEnum, str]]:
@@ -104,7 +104,17 @@ async def _await_settled(workspace_id) -> list[tuple[SpeakerEnum, str]]:
 
 
 @pytest.fixture(scope="module")
-async def write_run(writing_workspace, dial_and_await_room) -> WriteRun:
+async def write_run(dial_and_await_room) -> WriteRun:
+    writing_workspace = await seed_writing_assistant(CALLED)
+    await forget_vendor_orders()
+    await post_shape(FAKE_YANDEX_CONTROL, {"script": "orders", "tool_calls": WRITE_TAPE.read_text()})
+    try:
+        yield await _write_run(writing_workspace, dial_and_await_room)
+    finally:
+        await post_shape(FAKE_YANDEX_CONTROL, {})
+
+
+async def _write_run(writing_workspace, dial_and_await_room) -> WriteRun:
     caller_room = "e2e-write"
     assert await dial_and_await_room(room=caller_room)
 
@@ -122,7 +132,7 @@ async def write_run(writing_workspace, dial_and_await_room) -> WriteRun:
                 break
             await asyncio.sleep(1)
 
-    orders = await _vendor_orders()
+    orders = await vendor_orders()
     logger.warning("write run timeline: %s", timeline)
     logger.warning("write run vendor orders: %s", orders)
     return WriteRun(timeline, orders)

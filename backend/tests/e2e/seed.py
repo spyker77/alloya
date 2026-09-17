@@ -230,6 +230,9 @@ class SeededTeam:
     specialist_id: UUID
 
 
+SPECIALIST_ROSTER_INDEX = 1
+
+
 async def seed_inbound_team(number: str) -> SeededTeam:
     async with AsyncSession(engine, expire_on_commit=False) as db:
         workspace = await _seed_workspace_with_billing(db)

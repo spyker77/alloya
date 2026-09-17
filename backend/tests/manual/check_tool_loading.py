@@ -17,7 +17,6 @@ import numpy as np
 import orjson
 from tests.handlers._factories import make_assistant_config, make_web_handler
 from tests.manual._caller_stream import FRAME_BYTES, FRAME_MS, MAX_BUFFER_BYTES, PCM_RATE
-from tests.manual._conversation_spec import fold_transcript_events
 from tests.manual._tool_loading import (
     ACCOUNT_NAMES,
     Interruption,
@@ -29,6 +28,7 @@ from tests.manual._tool_loading import (
     loading_cases,
     score_loading,
 )
+from tests.manual._web_call import fold_transcript_events
 
 from src.ai.models import DEFAULT_AGENT_MODEL, MODEL_REGISTRY, Unit, price_usage, serialize_units
 from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt

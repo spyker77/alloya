@@ -1,36 +1,22 @@
 import argparse
 import asyncio
-import base64
-import contextlib
-import json
 import statistics
 import sys
 import time
-
-import websockets
 
 from src.config import CONFIG
 from src.enums.assistant import YandexVoiceEnum
 from src.infrastructure.speechkit import TTS_ANSWER_TIMEOUT_SECONDS, synthesize_injected_line
 
-from ._conversation_spec import (
-    API_BASE_URL,
-    APP_SUBPROTOCOL,
-    TOKEN_SUBPROTOCOL_PREFIX,
-    Expect,
-    Scenario,
-    _salon_config,
-    _setup_assistant,
-)
-from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
+from ._conversation_spec import Expect, Scenario, _salon_config, _setup_assistant
+from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
+from ._web_call import PCM_RATE, WebCall, bearer_token, web_call
 
-PCM_RATE = 24000
-FRAME_MS = 40
-FRAME_BYTES = int(PCM_RATE * 2 * FRAME_MS / 1000)
 TRAILING_SILENCE_S = 1.2
 GREETING_TIMEOUT = 40.0
 REPLY_TIMEOUT = 30.0
 QUIET_S = 1.5
+END_TIMEOUT = 10.0
 CALLER_VOICE = YandexVoiceEnum.ALENA.value
 
 QUESTIONS = [
@@ -52,101 +38,40 @@ async def synth_clips(questions: list[str]) -> list[bytes]:
 
 class SessionRun:
     def __init__(self) -> None:
-        self.audio_times: list[float] = []
         self.greeting_ms: int | None = None
         self.reply_ms: list[int] = []
         self.error: str | None = None
         self.ended_payload: dict = {}
 
 
+def quiet(call: WebCall) -> bool:
+    last = call.last_audio_at()
+    return last is not None and time.monotonic() - last >= QUIET_S
+
+
 async def drive_session(auth, assistant_id: str, clips: list[bytes], turns: int, gap_s: float) -> SessionRun:
     run = SessionRun()
-    token = auth["Authorization"].removeprefix("Bearer ")
-    url = f"{API_BASE_URL.replace('http', 'ws', 1)}/api/playground/web-call?assistant_id={assistant_id}"
-    started = time.monotonic()
-
-    async with websockets.connect(
-        url,
-        subprotocols=[f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", APP_SUBPROTOCOL],
-        max_size=None,
-    ) as ws:
-
-        async def recv() -> None:
-            async for raw in ws:
-                m = json.loads(raw)
-                t = time.monotonic()
-                match m.get("type"):
-                    case "audio":
-                        run.audio_times.append(t)
-                    case "error":
-                        run.error = m.get("message")
-                        return
-                    case "call_ended":
-                        run.ended_payload = m
-                        return
-
-        async def last_audio() -> float:
-            return run.audio_times[-1] if run.audio_times else 0.0
-
-        async def wait_quiet(timeout: float) -> bool:
-            deadline = time.monotonic() + timeout
-            while time.monotonic() < deadline:
-                last = await last_audio()
-                if last and time.monotonic() - last >= QUIET_S:
-                    return True
-                await asyncio.sleep(0.1)
-            return False
-
-        async def stream(pcm: bytes) -> float:
-            for i in range(0, len(pcm), FRAME_BYTES):
-                await ws.send(
-                    json.dumps(
-                        {
-                            "type": "audio",
-                            "audio": base64.b64encode(pcm[i : i + FRAME_BYTES]).decode(),
-                        }
-                    )
-                )
-                await asyncio.sleep(FRAME_MS / 1000)
-            silence = base64.b64encode(b"\x00" * FRAME_BYTES).decode()
-            end = time.monotonic()
-            for _ in range(int(TRAILING_SILENCE_S * 1000 / FRAME_MS)):
-                await ws.send(json.dumps({"type": "audio", "audio": silence}))
-                await asyncio.sleep(FRAME_MS / 1000)
-            return end
-
-        recv_task = asyncio.create_task(recv())
-        try:
-            await wait_quiet(GREETING_TIMEOUT)
-            if run.audio_times:
-                run.greeting_ms = int((run.audio_times[0] - started) * 1000)
-            for turn in range(turns):
-                if run.error:
-                    break
-                clip = clips[turn % len(clips)]
-                speech_end = await stream(clip)
-                first_after = None
-                deadline = time.monotonic() + REPLY_TIMEOUT
-                while time.monotonic() < deadline:
-                    first_after = next((t for t in run.audio_times if t > speech_end), None)
-                    if first_after is not None:
-                        break
-                    await asyncio.sleep(0.05)
-                if first_after is None:
-                    run.reply_ms.append(-1)
-                else:
-                    run.reply_ms.append(int((first_after - speech_end) * 1000))
-                    await wait_quiet(REPLY_TIMEOUT)
-                if gap_s:
-                    await asyncio.sleep(gap_s)
-            with contextlib.suppress(Exception):
-                await ws.send(json.dumps({"type": "end"}))
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(recv_task, timeout=10.0)
-        finally:
-            recv_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await recv_task
+    async with web_call(bearer_token(auth), assistant_id) as call:
+        await call.wait_until(quiet, GREETING_TIMEOUT)
+        first_audio = call.first_audio_after(0.0)
+        if first_audio is not None:
+            run.greeting_ms = int((first_audio - call.started) * 1000)
+        for turn in range(turns):
+            if call.error:
+                break
+            speech_end = await call.send_pcm(clips[turn % len(clips)])
+            await call.send_silence(TRAILING_SILENCE_S)
+            replied = await call.wait_audio_after(speech_end, REPLY_TIMEOUT)
+            if not replied:
+                run.reply_ms.append(-1)
+            else:
+                run.reply_ms.append(int((call.first_audio_after(speech_end) - speech_end) * 1000))
+                await call.wait_until(quiet, REPLY_TIMEOUT)
+            if gap_s:
+                await asyncio.sleep(gap_s)
+        await call.end(END_TIMEOUT)
+    run.error = call.error
+    run.ended_payload = call.ended_frame or {}
     return run
 
 

@@ -1345,18 +1345,18 @@ async def test_the_bundle_refills_at_the_boundary_the_renewal_bought_never_befor
 async def test_subscription_fixture_keeps_a_previous_month_cycle_live_on_the_first_day(
     create_subscription,
 ):
-    september_first = datetime(2026, 9, 1, 12, tzinfo=UTC)
-    period_start = datetime(2026, 8, 15, 12, tzinfo=UTC)
-    with time_machine.travel(september_first, tick=False):
+    first_of_next_month = add_months(1, datetime.now(UTC).replace(day=1, hour=12, minute=0, second=0, microsecond=0), 1)
+    period_start = add_months(15, first_of_next_month, -1)
+    with time_machine.travel(first_of_next_month, tick=False):
         sub = await create_subscription(
             current_period_start=period_start,
-            current_period_end=datetime(2026, 9, 15, 12, tzinfo=UTC),
+            current_period_end=add_months(15, period_start, 1),
         )
         sub.cycle_bundle_seconds_used = 123
 
     assert sub.billing_anchor_day == period_start.day
     assert sub.usage_cycle_start == period_start
-    assert bundle_seconds_used(sub, september_first) == 123
+    assert bundle_seconds_used(sub, first_of_next_month) == 123
 
 
 async def test_prepaying_renewal_preserves_usage_until_the_actual_boundary(

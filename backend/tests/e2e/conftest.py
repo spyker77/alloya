@@ -11,6 +11,7 @@ from livekit import api
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from tests._transcript import echo_pairs
+from tests.e2e.fake_vendor import INTROSPECTION_PORT, RECEIVED_PATH
 from tests.e2e.seed import (
     WEB_CALLER_PASSWORD,
     seed_dashboard_user,
@@ -19,7 +20,6 @@ from tests.e2e.seed import (
     seed_inbound_team,
     seed_recording_assistant,
     seed_web_caller,
-    seed_writing_assistant,
 )
 
 from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, SipTransportEnum, SpeakerEnum
@@ -60,11 +60,6 @@ async def seeded_team():
 @pytest.fixture
 async def seeded_recording_workspace():
     return await seed_recording_assistant(CALLED)
-
-
-@pytest.fixture(scope="session")
-async def writing_workspace():
-    return await seed_writing_assistant(CALLED)
 
 
 @pytest.fixture
@@ -133,13 +128,26 @@ def calls_with_caller_speech():
 FAKE_YANDEX_CONTROL = "http://fake-yandex:9102"
 FAKE_CLASSIFIER_CONTROL = "http://fake-classifier:9102"
 FAKE_SPEECHKIT_CONTROL = "http://fake-speechkit:9104"
+FAKE_VENDOR_RECEIVED = f"http://fake-vendor:{INTROSPECTION_PORT}{RECEIVED_PATH}"
 
 
-async def _post_shape(base_url: str, shape: dict) -> dict:
+async def post_shape(base_url: str, shape: dict) -> dict:
     async with httpx2.AsyncClient(timeout=10.0) as client:
         resp = await client.post(f"{base_url}/shape", json=shape)
         resp.raise_for_status()
         return resp.json()
+
+
+async def vendor_orders() -> list[dict]:
+    async with httpx2.AsyncClient(timeout=10.0) as client:
+        resp = await client.get(FAKE_VENDOR_RECEIVED)
+        resp.raise_for_status()
+        return resp.json()["orders"]
+
+
+async def forget_vendor_orders() -> None:
+    async with httpx2.AsyncClient(timeout=10.0) as client:
+        (await client.delete(FAKE_VENDOR_RECEIVED)).raise_for_status()
 
 
 @pytest.fixture
@@ -176,7 +184,7 @@ async def _no_call_outlives_its_test():
 @pytest.fixture
 async def provider_shape():
     async def _apply(**shape) -> dict:
-        return await _post_shape(FAKE_YANDEX_CONTROL, shape)
+        return await post_shape(FAKE_YANDEX_CONTROL, shape)
 
     yield _apply
     await _apply()
@@ -185,7 +193,7 @@ async def provider_shape():
 @pytest.fixture
 async def classifier_shape():
     async def _apply(**shape) -> dict:
-        return await _post_shape(FAKE_CLASSIFIER_CONTROL, shape)
+        return await post_shape(FAKE_CLASSIFIER_CONTROL, shape)
 
     yield _apply
     await _apply()
@@ -194,7 +202,7 @@ async def classifier_shape():
 @pytest.fixture
 async def speechkit_shape():
     async def _apply(**shape) -> dict:
-        return await _post_shape(FAKE_SPEECHKIT_CONTROL, shape)
+        return await post_shape(FAKE_SPEECHKIT_CONTROL, shape)
 
     yield _apply
     await _apply()

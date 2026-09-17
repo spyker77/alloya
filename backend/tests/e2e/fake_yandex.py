@@ -97,22 +97,11 @@ class SessionShape:
     audible: bool = False
 
     @classmethod
-    def from_env(cls) -> "SessionShape":
-        return cls(
-            fault=os.environ.get("FAKE_YANDEX_FAULT", ""),
-            script=os.environ.get("FAKE_YANDEX_SCRIPT", ""),
-            tool_calls=os.environ.get("FAKE_YANDEX_TOOL_CALLS", ""),
-            barge=os.environ.get("FAKE_YANDEX_BARGE", "") == "1",
-            audio_ms=int(os.environ.get("FAKE_YANDEX_AUDIO_MS", "") or DEFAULT_AUDIO_MS),
-            audible=os.environ.get("FAKE_YANDEX_AUDIO", "silence") == "speech",
-        ).validated()
-
-    @classmethod
     def parse(cls, payload: dict) -> "SessionShape":
         unknown = set(payload) - set(cls.__dataclass_fields__)
         if unknown:
             raise ValueError(f"unknown shape fields: {sorted(unknown)}")
-        merged = {**asdict(cls.from_env()), **payload}
+        merged = {**asdict(cls()), **payload}
         if merged["fault_count"] is not None:
             merged["fault_count"] = int(merged["fault_count"])
         merged["audio_ms"] = int(merged["audio_ms"])
@@ -207,7 +196,7 @@ class FakeYandexRealtime:
         self.saw_input_audio = False
         self.connections = 0
         self._server: websockets.Server | None = None
-        shape = SessionShape.from_env()
+        shape = SessionShape()
         overrides = {key: value for key, value in (("fault", fault), ("script", script)) if value}
         if overrides:
             shape = SessionShape.parse({**shape.as_dict(), **overrides})

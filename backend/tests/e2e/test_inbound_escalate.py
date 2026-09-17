@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 
 import pytest
 from livekit import api
@@ -30,7 +31,9 @@ OPERATOR = ESCALATE_OPERATOR
 OPERATOR_IDENTITY = f"transfer-{OPERATOR}"  # LiveKitControlClient.transfer_call names the leg it dials in
 OPERATOR_HANGUP_GRACE_SECONDS = 60.0
 SPEAKING_IDENTITY = "operator-voice"
+CONVERSATION_SECONDS = HEARTBEAT_INTERVAL_SECONDS + 5
 SPEECH_SECONDS = 6.0
+PAUSE_SECONDS = 4.0
 SPEECH_HZ = 1777
 
 
@@ -68,9 +71,10 @@ async def test_escalated_call_survives_and_bills_the_whole_conversation(
         SPEAKING_IDENTITY,
     ) as say:
         assert await await_participant(call_room, SPEAKING_IDENTITY)
-        await say(SPEECH_SECONDS, SPEECH_HZ)
-
-    await asyncio.sleep(HEARTBEAT_INTERVAL_SECONDS + 5)
+        conversation_over = time.monotonic() + CONVERSATION_SECONDS
+        while time.monotonic() < conversation_over:
+            await say(SPEECH_SECONDS, SPEECH_HZ)
+            await asyncio.sleep(PAUSE_SECONDS)
 
     after = await _session_heartbeat(live.id)
     assert after > before

@@ -7,6 +7,7 @@ matrix_cmd = uv run --project backend python backend/scripts/check_behaviour_mat
 voice_cmd = uv run --project backend python backend/scripts/detect_caller_facing_jargon.py
 error_copy_cmd = uv run --project backend python backend/scripts/detect_http_error_copy.py
 docstring_cmd = uv run --project backend python backend/scripts/detect_private_docstrings.py
+harness_cmd = uv run --project backend python backend/scripts/detect_harness_imports.py
 shell_cmd = bash -n deploy/livekit/*.sh
 dc       = docker compose
 
@@ -21,10 +22,14 @@ e2e_log      = $${TMPDIR:-/tmp}/alloya-e2e-$$$$.log
 # The one list of fake-stack e2e suites. E2E stays OUT of `make all` and CI by product decision
 # (developer velocity + credits). Run the affected target locally when a change touches its risk surface;
 # use `make e2e-matrix` for cross-cutting telephony/media changes or a release whose delta warrants it.
-E2E_MATRIX_SUITES = e2e-telephony e2e-medialoss e2e-transfer e2e-write e2e-chain e2e-recording \
-                    e2e-faults e2e-journeys e2e-carrier e2e-replyecho-noaec
-# Single-suite targets (e2e-stall, e2e-handoff, e2e-echo, ...) stay for focused runs; the matrix walks the
-# per-call-configured stacks above, where each test shapes the fake provider, classifier and SpeechKit itself.
+# One stack runs every fake-provider suite: each test shapes the fake provider, classifier and SpeechKit per call,
+# so only the app-level echo-cancellation switch still needs a stack of its own (e2e-replyecho-noaec).
+E2E_MATRIX_SELECT = e2e and (telephony or medialoss or transfer or write or chain or recording \
+                    or shapes or stall or webstall or acksilent or kbrace or barge or playback \
+                    or handoff or escalate or reroute or liveevents or manualturn or manualhandoff or webturns or webbarge \
+                    or echo or echotalk or monologue or replyecho)
+E2E_MATRIX_STACKS = e2e-all e2e-replyecho-noaec
+# Single-suite targets (e2e-stall, e2e-handoff, e2e-echo, ...) stay for focused runs.
 # Suites held out of the matrix: they bill real vendor spend.
 E2E_SPEND_SUITES = e2e-kb-grounding e2e-concurrency
 
@@ -71,6 +76,7 @@ backend-lint:  ## Ruff format check + lint check + model-facing language check
 	$(voice_cmd)
 	$(error_copy_cmd)
 	$(docstring_cmd)
+	$(harness_cmd)
 	$(matrix_cmd)
 	$(shell_cmd)
 
@@ -146,7 +152,7 @@ e2e-telephony:  ## Full telephony e2e: real backend+dispatcher+livekit, fake Yan
 	$(e2e-run)
 
 e2e-handoff:  ## Team-handoff e2e: caller routing intent → fake classifier ROUTE → real mid-call swap. Needs Docker.
-	FAKE_YANDEX_SCRIPT=1 E2E_SELECT="e2e and handoff" $(e2e-run)
+	E2E_SELECT="e2e and handoff" $(e2e-run)
 
 e2e-recording:  ## Recording e2e on its OWN stack: full ~31s call → mp3 → S3 → billed duration. Needs Docker.
 	E2E_SELECT="e2e and recording" $(e2e-run)
@@ -166,42 +172,40 @@ e2e-medialoss:  ## Kill the media bridge under a live caller: the call must reco
 	E2E_SELECT="e2e and medialoss" $(e2e-run)
 
 e2e-escalate:  ## Real inbound call escalated to a human: nothing hangs up, the operator leg is recorded. Needs Docker.
-	FAKE_YANDEX_SCRIPT=1 FAKE_CLASSIFIER_ACTION=escalate E2E_SELECT="e2e and escalate" $(e2e-run)
+	E2E_SELECT="e2e and escalate" $(e2e-run)
 
 e2e-reroute:  ## Two-turn caller tape: routes once, then a waiting caller must NOT be routed again. Needs Docker.
-	FAKE_YANDEX_SCRIPT=waiting FAKE_CLASSIFIER_TARGET_SEQUENCE=1,0 E2E_SELECT="e2e and reroute" $(e2e-run)
+	E2E_SELECT="e2e and reroute" $(e2e-run)
 
 e2e-write:  ## Write-safety e2e: real writes hit a real (fake) vendor over TLS — dedupe, cap, read-back, unknown outcome.
-	FAKE_YANDEX_SCRIPT=orders FAKE_CLASSIFIER_ACTION=stay \
-	FAKE_YANDEX_TOOL_CALLS="$$(cat backend/tests/e2e/stack/write_tape.json)" \
 	E2E_SELECT="e2e and write" $(e2e-run)
 
 e2e-stall:  ## Stalled-provider e2e: caller speaks, model answers nothing → watchdog re-drives, reconnects, then ends.
 	E2E_SELECT="e2e and stall" $(e2e-run)
 
 e2e-barge:  ## Barge-in e2e: caller interrupts a streaming answer; the transcript must record it as CUT.
-	FAKE_YANDEX_SCRIPT=1 FAKE_YANDEX_BARGE=1 E2E_SELECT="e2e and barge" $(e2e-run)
+	E2E_SELECT="e2e and barge" $(e2e-run)
 
 e2e-live:  ## Live-event conformance: a REAL inbound call watched on the dashboard socket — proves Мониторинг is fed. Set RECORD_LIVE_TAPE=1 to re-record the tape the frontend replays.
-	FAKE_YANDEX_SCRIPT=1 E2E_SELECT="e2e and liveevents" $(e2e-run)
+	E2E_SELECT="e2e and liveevents" $(e2e-run)
 
 e2e-webstall:  ## Web-leg stall e2e: drives the real /web-call socket against a provider that answers nothing.
 	E2E_SELECT="e2e and webstall" $(e2e-run)
 
 e2e-kbrace:  ## Knowledge race e2e: the provider narrates a search instead of answering; the caller must hear the KB answer within the dead-air budget.
-	FAKE_YANDEX_FAULT=narrated_search FAKE_YANDEX_SCRIPT="сколько стоит окрашивание в один тон" E2E_SELECT="e2e and kbrace" $(e2e-run)
+	E2E_SELECT="e2e and kbrace" $(e2e-run)
 
 e2e-webturns:  ## Web-leg conversation on real decoded caller audio: a wordless commit during our answer earns no second answer. One caller utterance, one answer — what e2e-monologue proves on the carrier leg, and nothing proved on web until a live call answered twice.
-	FAKE_YANDEX_SCRIPT=wordless FAKE_YANDEX_AUDIO=speech E2E_SELECT="e2e and webturns" $(e2e-run)
+	E2E_SELECT="e2e and webturns" $(e2e-run)
 
 e2e-webbarge:  ## Web-leg barge-in over an INJECTED clip on the shipped manual engine: the caller's voice must stop our check-in within a second.
-	FAKE_SPEECHKIT_CHUNKS=300 E2E_SELECT="e2e and webbarge" $(e2e-run)
+	E2E_SELECT="e2e and webbarge" $(e2e-run)
 
 e2e-acksilent:  ## Ack-then-silent e2e: provider acknowledges the turn then dies; the caller must still be carried.
 	E2E_SELECT="e2e and acksilent" $(e2e-run)
 
 e2e-playback:  ## Playback-clock e2e: a LONG answer must not trip the idle check-in while the carrier is still playing it.
-	FAKE_YANDEX_AUDIO_MS=30000 E2E_SELECT="e2e and playback" $(e2e-run)
+	E2E_SELECT="e2e and playback" $(e2e-run)
 
 e2e-faults:  ## Provider-shape e2e on ONE stack: every test configures the fake provider per call (POST /shape) — stall, ack-then-silent, narrated search, barge, playback, cancellation on turn_detected and empty completion.
 	E2E_SELECT="e2e and (shapes or stall or webstall or acksilent or kbrace or barge or playback)" $(e2e-run)
@@ -217,45 +221,38 @@ e2e-clean:  ## Remove any orphaned test/e2e stacks (a SIGKILL cannot run the tea
 		echo "removing $$p"; $(dc) -p $$p -f compose.test.yml $(E2E_LIVE_FILE) --profile e2e down -v --remove-orphans; done
 	@echo "no orphaned alloya test stacks remain"
 
-e2e-matrix:  ## Every fake-stack e2e suite, sequentially. The pre-release gate: red suites rotted unseen for weeks because nothing ran them.
-	@test -n "$(strip $(E2E_MATRIX_SUITES))" || { echo "E2E_MATRIX_SUITES is empty" >&2; exit 1; }
-	@failed=""; for t in $(E2E_MATRIX_SUITES); do echo "=== $$t"; $(MAKE) $$t || failed="$$failed $$t"; done; \
-	if [ -n "$$failed" ]; then echo "FAILED suites:$$failed" >&2; exit 1; fi; \
+e2e-all:  ## Every fake-provider e2e suite on ONE stack (the matrix minus the no-AEC variant).
+	E2E_SELECT="$(E2E_MATRIX_SELECT)" $(e2e-run)
+
+e2e-matrix:  ## The pre-release gate: one shared stack for every fake-provider suite, then the no-AEC reply-echo stack.
+	@failed=""; for t in $(E2E_MATRIX_STACKS); do echo "=== $$t"; $(MAKE) $$t || failed="$$failed $$t"; done; \
+	if [ -n "$$failed" ]; then echo "FAILED stacks:$$failed" >&2; exit 1; fi; \
 	echo "every e2e suite passed"
 
 e2e-chain:  ## Tool-chain e2e: one caller turn, lookup -> our follow-up turn -> the write lands at the vendor.
-	FAKE_YANDEX_SCRIPT=orders FAKE_CLASSIFIER_ACTION=stay \
-	FAKE_YANDEX_TOOL_CALLS="$$(cat backend/tests/e2e/stack/chain_tape.json)" \
 	E2E_SELECT="e2e and chain" $(e2e-run)
 
 e2e-manualturn:  ## Manual-turn e2e: real caller audio into the room -> bridge APM -> our endpointer -> commit -> answer.
-	FAKE_YANDEX_SCRIPT=orders \
 	E2E_SELECT="e2e and manualturn" $(e2e-run)
 
 e2e-echo:  ## Carrier-echo e2e: the caller's line mirrors our check-in back at 6 dB loss and the provider hears our own words; the clip must play through and we must never answer ourselves.
-	FAKE_YANDEX_SCRIPT=echo FAKE_YANDEX_AUDIO=speech FAKE_YANDEX_AUDIO_MS=1500 FAKE_SPEECHKIT_CHUNKS=300 FAKE_SPEECHKIT_AUDIO=speech \
 	E2E_SELECT="e2e and echo" $(e2e-run)
 
 e2e-echotalk:  ## Carrier talk-over e2e: a caller speaks over our check-in on the echoing line; what they said must still be committed and answered.
-	FAKE_YANDEX_SCRIPT=orders FAKE_YANDEX_AUDIO=speech FAKE_YANDEX_AUDIO_MS=1500 FAKE_SPEECHKIT_CHUNKS=300 FAKE_SPEECHKIT_AUDIO=speech \
 	E2E_SELECT="e2e and echotalk" $(e2e-run)
 
 e2e-monologue:  ## Monologue e2e: a caller hesitates through a 21 s request on the echoing carrier leg; it must stay ONE turn, be answered once, and we must never talk over them.
-	FAKE_YANDEX_SCRIPT=orders FAKE_YANDEX_AUDIO=speech FAKE_YANDEX_AUDIO_MS=1500 FAKE_SPEECHKIT_CHUNKS=20 FAKE_SPEECHKIT_AUDIO=speech \
 	E2E_SELECT="e2e and monologue" $(e2e-run)
 
 e2e-replyecho:  ## Reply-echo e2e: the fake model voices its replies on the echoing carrier leg; a silent caller must yield no caller turn and one utterance exactly one — the assistant never answers its own echo.
-	FAKE_YANDEX_SCRIPT=orders FAKE_YANDEX_AUDIO=speech FAKE_YANDEX_AUDIO_MS=1500 \
 	E2E_SELECT="e2e and replyecho" $(e2e-run)
 
 e2e-replyecho-noaec:  ## Reply-echo e2e with the bridge canceller OFF: proves the engine alone never answers our own echo (onsets inside our playout are provisional, confirmed only by a transcript that is not our words).
-	FAKE_YANDEX_SCRIPT=orders FAKE_YANDEX_AUDIO=speech FAKE_YANDEX_AUDIO_MS=1500 E2E_ECHO_CANCELLATION=false \
-	E2E_SELECT="e2e and replyecho" $(e2e-run)
+	E2E_ECHO_CANCELLATION=false E2E_SELECT="e2e and replyecho" $(e2e-run)
 
 
 
 e2e-manualhandoff:  ## Manual-turn routing e2e: real caller audio -> our endpointer -> classifier ROUTE -> specialist.
-	FAKE_YANDEX_SCRIPT=1 FAKE_CLASSIFIER_ACTION=route \
 	E2E_SELECT="e2e and manualhandoff" $(e2e-run)
 
 # === Frontend ===

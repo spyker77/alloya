@@ -49,6 +49,16 @@ class QualityAssessment(BaseModel):
     )
 
 
+class RubricVerdict(BaseModel):
+    passes: bool = Field(description="Ответ ассистента удовлетворяет критерию?")
+    why: str = Field(default="", description="Очень кратко, до 120 символов")
+
+
+class GoalVerdict(BaseModel):
+    passed: bool
+    reason: str
+
+
 INSTRUCTIONS = """\
 Ты — редактор русских текстов с чувством естественности речи и типографики. \
 Тебя позвали оценить фрагмент, сгенерированный языковой моделью в продакшене \
@@ -102,7 +112,7 @@ INSTRUCTIONS = """\
 {context_block}
 """
 
-_KIND_HINTS: dict[JudgeKind, str] = {
+KIND_HINTS: dict[JudgeKind, str] = {
     "guideline": (
         "поведенческая рекомендация ассистенту (императив, 20–200 символов); "
         "проверь, что это применимая на следующем звонке инструкция."
@@ -113,10 +123,26 @@ _KIND_HINTS: dict[JudgeKind, str] = {
     ),
 }
 
+RUBRIC_INSTRUCTIONS = """\
+Ты — строгий проверяющий. Тебе дают вопрос клиента, ответ голосового ассистента и КРИТЕРИЙ.
+Реши, удовлетворяет ли ответ критерию по СМЫСЛУ, а не по совпадению слов.
+Русский язык склоняет и переставляет слова — «нет отдельной скидки», «скидки… нет» и «не предусмотрена»
+означают одно и то же. Не требуй дословных формулировок.
+Если ассистент промолчал, ушёл от ответа или назвал факт, которого нет в критерии, — это провал.
+"""
+
 
 @cache
-def quality_judge() -> Agent:
-    return Agent(build_openrouter_model(JUDGE_MODEL), output_type=NativeOutput(QualityAssessment))
+def judge_agent(output_type: type[BaseModel], instructions: str = "") -> Agent:
+    return Agent(
+        build_openrouter_model(JUDGE_MODEL),
+        output_type=NativeOutput(output_type),
+        instructions=instructions or None,
+    )
+
+
+async def verdict(prompt: str, output_type: type[BaseModel], instructions: str = "") -> BaseModel:
+    return (await judge_agent(output_type, instructions).run(prompt)).output
 
 
 async def judge(text: str, kind: JudgeKind, transcript: str | None) -> QualityAssessment:
@@ -124,13 +150,21 @@ async def judge(text: str, kind: JudgeKind, transcript: str | None) -> QualityAs
         context_block = f"- Транскрипт звонка для проверки регистра:\n{transcript}"
     else:
         context_block = "- Транскрипт не предоставлен — категория register_mismatch неприменима."
-    prompt = INSTRUCTIONS.format(
-        kind_hint=_KIND_HINTS[kind],
-        text=text,
-        context_block=context_block,
+    prompt = INSTRUCTIONS.format(kind_hint=KIND_HINTS[kind], text=text, context_block=context_block)
+    return await verdict(prompt, QualityAssessment)
+
+
+async def judge_rubric(question: str, answer: str, rubric: str) -> RubricVerdict:
+    prompt = f"Вопрос клиента: {question}\n\nОтвет ассистента: {answer}\n\nКритерий: {rubric}"
+    return await verdict(prompt, RubricVerdict, RUBRIC_INSTRUCTIONS)
+
+
+async def judge_goal(goal: str, dialogue: str) -> GoalVerdict:
+    prompt = (
+        f"Критерий успеха (об АССИСТЕНТЕ): {goal}\n\nСтенограмма звонка:\n{dialogue}\n\n"
+        "Выполнил ли ассистент этот критерий? Оценивай ТОЛЬКО ассистента, не клиента."
     )
-    result = await quality_judge().run(prompt)
-    return result.output
+    return await verdict(prompt, GoalVerdict)
 
 
 def format_assessment(a: QualityAssessment) -> str:

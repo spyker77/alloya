@@ -9,10 +9,9 @@ from zoneinfo import ZoneInfo
 
 import httpx2
 
-from ._conversation_spec import API_BASE_URL
 from ._fake_yclients import COMPANY_ID, FAKE_PORT, serve_fake
-from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, get_auth_headers, get_or_create_assistant_by_name
-from .check_kb_depth import Turn, run_scripted_call
+from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, get_auth_headers, get_or_create_assistant_by_name
+from ._scripted_call import Turn, run_scripted_call
 
 FAKE_FROM_BACKEND = f"http://host.docker.internal:{FAKE_PORT}"
 FAKE_FROM_HOST = f"http://127.0.0.1:{FAKE_PORT}"

@@ -7,11 +7,11 @@ from src.handlers.call_helpers.audio_echo import FRAME_MS, EchoCanceller
 from src.handlers.call_helpers.constants import AUDIO
 from src.handlers.call_helpers.pcm_audio import resample_pcm16
 
-_RNG = np.random.default_rng(1234)
+RNG = np.random.default_rng(1234)
 LEG_FRAME_BYTES = AUDIO.SAMPLE_RATE * FRAME_MS // 1000 * 2
 
 
-def _ffmpeg(pcm_s16le: bytes, in_rate: int, out_rate: int) -> bytes:
+def ffmpeg(pcm_s16le: bytes, in_rate: int, out_rate: int) -> bytes:
     cmd = [
         "ffmpeg",
         "-nostdin",
@@ -54,18 +54,18 @@ def decode_to_16k(audio_bytes: bytes) -> np.ndarray:
     return np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
 
 
-def _s16(a: np.ndarray) -> bytes:
+def s16(a: np.ndarray) -> bytes:
     return (np.clip(a, -1.0, 1.0) * 32767.0).astype(np.int16).tobytes()
 
 
 def degrade_via_8k(a16k: np.ndarray) -> np.ndarray:
-    p16 = _ffmpeg(_ffmpeg(_s16(a16k), 16000, 8000), 8000, 16000)
+    p16 = ffmpeg(ffmpeg(s16(a16k), 16000, 8000), 8000, 16000)
     return np.frombuffer(p16, dtype=np.int16).astype(np.float32) / 32768.0
 
 
 def add_noise(a16k: np.ndarray, snr_db: float) -> np.ndarray:
     sig_pow = float(np.mean(a16k**2)) + 1e-12
-    noise = _RNG.standard_normal(len(a16k)).astype(np.float32)
+    noise = RNG.standard_normal(len(a16k)).astype(np.float32)
     cmd = [
         "ffmpeg",
         "-nostdin",
@@ -87,7 +87,7 @@ def add_noise(a16k: np.ndarray, snr_db: float) -> np.ndarray:
     ]
     filtered = subprocess.run(
         cmd,
-        input=_s16(noise / (np.abs(noise).max() + 1e-9)),
+        input=s16(noise / (np.abs(noise).max() + 1e-9)),
         stdout=subprocess.PIPE,
         check=True,
     ).stdout
@@ -98,7 +98,7 @@ def add_noise(a16k: np.ndarray, snr_db: float) -> np.ndarray:
 
 
 def through_carrier_leg(a16k: np.ndarray, echo_cancel: bool, suppress: bool) -> np.ndarray:
-    pcm8k = _ffmpeg(_s16(a16k), 16000, AUDIO.SAMPLE_RATE)
+    pcm8k = ffmpeg(s16(a16k), 16000, AUDIO.SAMPLE_RATE)
     canceller = EchoCanceller(AUDIO.SAMPLE_RATE) if echo_cancel else None
     suppressor = build_noise_suppressor() if suppress else None
     far_silence = b"\x00" * LEG_FRAME_BYTES

@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 from tests.e2e.caller import speaking_caller
-from tests.e2e.seed import SPECIALIST_NAME
+from tests.e2e.seed import SPECIALIST_NAME, SPECIALIST_ROSTER_INDEX
 
 from src.handlers.call_helpers.lines import IDLE_REENGAGE_LINE
 
@@ -28,8 +28,10 @@ async def test_a_speaking_caller_is_handed_off_to_the_specialist(
     dial_and_await_room,
     workspace_messages,
     provider_shape,
+    classifier_shape,
 ):
     await provider_shape(script="1")
+    await classifier_shape(action="route", target_index=SPECIALIST_ROSTER_INDEX)
     caller_room = "e2e-handoff"
     room = await dial_and_await_room(room=caller_room)
     assert room
@@ -51,8 +53,10 @@ async def test_the_specialist_checks_in_when_the_caller_goes_quiet_after_the_han
     dial_and_await_room,
     workspace_messages,
     provider_shape,
+    classifier_shape,
 ):
     await provider_shape(script="1")
+    await classifier_shape(action="route", target_index=SPECIALIST_ROSTER_INDEX)
     caller_room = "e2e-idle-handoff"
     room = await dial_and_await_room(room=caller_room)
     assert room

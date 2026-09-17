@@ -8,8 +8,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 import httpx
-from tests.manual.smart_turn import ru_corpus
-from tests.manual.synthesize_caller_actor import Actor, source_rate, synthesize
+from tests.manual._caller_actor import Actor, source_rate, synthesize
+from tests.manual.smart_turn import _corpus as corpus
 
 from src.config import CONFIG
 
@@ -17,7 +17,7 @@ GEMINI = "gemini"
 OPENAI = "openai"
 DEFAULT_MODELS = {GEMINI: "gemini-3.1-flash-tts-preview", OPENAI: "gpt-4o-mini-tts"}
 DEFAULT_VOICES = {GEMINI: ("Kore", "Charon"), OPENAI: ("coral", "ash")}
-CORPORA = {"fluent": ru_corpus.UTTERANCES, "disfluent": ru_corpus.DISFLUENT_UTTERANCES}
+CORPORA = {"fluent": corpus.UTTERANCES, "disfluent": corpus.DISFLUENT_UTTERANCES}
 GEMINI_PACE_SECONDS = 6.5
 GEMINI_QUOTA_WAIT_SECONDS = 65.0
 OPENAI_SPEECH_URL = "https://api.openai.com/v1/audio/speech"
@@ -54,7 +54,7 @@ def write_wav_16k(payload: bytes, source_args: list[str], target: Path) -> None:
             "-i",
             "pipe:0",
             "-ar",
-            str(ru_corpus.SAMPLE_RATE),
+            str(corpus.SAMPLE_RATE),
             "-ac",
             "1",
             str(target),
@@ -145,7 +145,7 @@ def synthesize_corpus(
 
 async def label_corpora(root: Path, engine: str) -> None:
     for name in CORPORA:
-        clips = await ru_corpus.build_or_load(root / f"{engine}-corpus-{name}", root / f"{engine}-audio" / name)
+        clips = await corpus.build_or_load(root / f"{engine}-corpus-{name}", root / f"{engine}-audio" / name)
         complete = sum(1 for _, label in clips if label)
         print(f"{engine}-corpus-{name}: {len(clips)} clips, {complete} complete", flush=True)
 

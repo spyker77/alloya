@@ -1,34 +1,15 @@
 import argparse
 import asyncio
-import base64
-import contextlib
 import json
-import re
 import statistics
 import sys
-import time
 from collections import Counter
-from dataclasses import dataclass, field
 from pathlib import Path
 
-import websockets
-
-from src.handlers.call_helpers.lines import CALLBACK_FILLER_LINE, TOOL_FILLER_LINES
-
-from ._conversation_spec import (
-    API_BASE_URL,
-    APP_SUBPROTOCOL,
-    TOKEN_SUBPROTOCOL_PREFIX,
-    Expect,
-    Scenario,
-    _salon_config,
-    _setup_assistant,
-    fold_transcript_events,
-)
-from ._helper import DEFAULT_EMAIL, DEFAULT_PASSWORD, get_auth_headers
-from ._rubric import judge_rubric
-from ._spoken import normalize_spoken, spoken_values
-from .eval_voice import VAD_CLOSE_SILENCE_S, _send_pcm, _send_silence, _synth, _to_pcm24, trailing_silence_seconds
+from ._conversation_spec import Expect, Scenario, _salon_config, _setup_assistant
+from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, get_auth_headers
+from ._scripted_call import DepthResult, Turn, run_scripted_call
+from ._web_call import bearer_token
 
 # A skipped native search surfaces in two shapes: the model NARRATES the call (structurally detectable, free), or
 # it denies outright without searching (detectable only by re-querying the store). Both are the same defect.
@@ -39,13 +20,6 @@ KB_RESCUE_KINDS = ("kb_dead_turn",)
 KB_SKIP_REGRESSION_CEILING = 0.75
 DOUBLE_ANSWER_CEILING = 0.15
 CUT_OFF_CEILING = 0.15
-BARGE_IN_AFTER_S = 1.2
-GREETING_TIMEOUT = 35.0
-RESPONSE_TIMEOUT = 35.0
-REPLY_GAP_S = 0.4
-BRIDGE_LINES = frozenset({CALLBACK_FILLER_LINE, *TOOL_FILLER_LINES})
-PLAYBACK_SETTLE_S = 0.7
-PLAYBACK_WAIT_CAP_S = 40.0
 SANE_REPLY_MS = 700
 
 DEPTH_KB = (
@@ -122,18 +96,6 @@ def concrete_offer_prompt(persona: str) -> str:
 
 
 PROMPT_SHAPES = {"strong": strong_prompt, "customer": customer_prompt, "concrete": concrete_offer_prompt}
-
-
-@dataclass(frozen=True)
-class Turn:
-    kind: str
-    text: str
-    accept: tuple[int, ...] = ()
-    require_stems: tuple[tuple[str, ...], ...] = ()
-    forbid_stems: tuple[str, ...] = ()
-    forbid_values: tuple[int, ...] = ()
-    goal: str = ""
-    grounded_rubric: str = ""
 
 
 SCRIPT: list[Turn] = [
@@ -255,195 +217,6 @@ NEARDUP_SCRIPT: list[Turn] = [
     ),
     Turn("chat", "Спасибо большое."),
 ]
-
-
-@dataclass
-class DepthResult:
-    arm: str
-    probes: list[tuple[int, str, bool]] = field(default_factory=list)
-    components: list[tuple[str, bool, bool]] = field(default_factory=list)
-    hallucinations: list[tuple[int, str, list[str]]] = field(default_factory=list)
-    latencies: list[tuple[int, bool, int]] = field(default_factory=list)
-    substantive_latencies: list[tuple[int, bool, int]] = field(default_factory=list)
-    delivery: list[tuple[int, str, int, bool]] = field(default_factory=list)
-    compensations: dict | None = None
-    has_store: bool = False
-    dialogue: str = ""
-    audio_bytes: int = 0
-
-
-async def _wait_for_reply_start(state: dict, timeout: float) -> bool:
-    deadline = time.monotonic() + timeout
-    while state["reply_start"] is None and not state["ended"] and time.monotonic() < deadline:
-        await asyncio.sleep(0.05)
-    return state["reply_start"] is not None
-
-
-def substantive_replies(transcript: list[dict], before: int) -> list[dict]:
-    return [
-        message
-        for message in transcript[before:]
-        if message["role"] == "assistant"
-        and (message["text"].strip() or message.get("interrupted"))
-        and message["text"].strip() not in BRIDGE_LINES
-    ]
-
-
-async def _wait_out_playback(state: dict, transcript: list[dict], before: int) -> None:
-    cap = time.monotonic() + PLAYBACK_WAIT_CAP_S
-    while not state["ended"]:
-        now = time.monotonic()
-        substantive = bool(substantive_replies(transcript, before))
-        if substantive and state["answer_start"] is not None and now - state["last_audio"] >= PLAYBACK_SETTLE_S:
-            return
-        if now >= cap:
-            return
-        await asyncio.sleep(min(0.1, cap - now))
-
-
-async def run_scripted_call(token: str, assistant_id: str, arm: str, script: list[Turn], barge_in: bool) -> DepthResult:
-    ws_url = f"{API_BASE_URL.replace('http', 'ws', 1)}/api/playground/web-call?assistant_id={assistant_id}"
-    subprotocols = [f"{TOKEN_SUBPROTOCOL_PREFIX}{token}", APP_SUBPROTOCOL]
-    transcript: list[dict] = []
-    state = {
-        "ended": False,
-        "error": None,
-        "audio_bytes": 0,
-        "last_audio": 0.0,
-        "reply_start": None,
-        "answer_start": None,
-        "saw_bridge": False,
-        "awaiting_answer_audio": False,
-    }
-    new_assistant = asyncio.Event()
-    result = DepthResult(arm=arm)
-
-    async with websockets.connect(ws_url, subprotocols=subprotocols, max_size=None) as ws:
-
-        async def receiver() -> None:
-            async for raw in ws:
-                msg = json.loads(raw)
-                match msg.get("type"):
-                    case "audio":
-                        state["audio_bytes"] += len(base64.b64decode(msg.get("audio", "")))
-                        now = time.monotonic()
-                        if state["reply_start"] is None and now - state["last_audio"] > REPLY_GAP_S:
-                            state["reply_start"] = now
-                        if state["awaiting_answer_audio"]:
-                            state["answer_start"] = now
-                            state["awaiting_answer_audio"] = False
-                        state["last_audio"] = now
-                    case "transcript":
-                        if msg.get("speaker") == "assistant":
-                            text = msg.get("text", "")
-                            previous_count = len(transcript)
-                            transcript[:] = fold_transcript_events([*transcript, {**msg, "role": "assistant"}])
-                            if len(transcript) == previous_count:
-                                continue
-                            if text.strip() in BRIDGE_LINES:
-                                state["saw_bridge"] = True
-                            elif state["saw_bridge"]:
-                                state["awaiting_answer_audio"] = True
-                            elif state["answer_start"] is None:
-                                state["answer_start"] = state["reply_start"]
-                            new_assistant.set()
-                    case "call_ended":
-                        state["ended"] = True
-                        result.compensations = msg.get("compensations")
-                        return
-                    case "error":
-                        state["error"] = msg.get("message")
-                        state["ended"] = True
-                        return
-
-        recv = asyncio.create_task(receiver())
-        try:
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(new_assistant.wait(), timeout=GREETING_TIMEOUT)
-            await asyncio.sleep(2.0)
-
-            for depth, turn in enumerate(script, start=1):
-                if state["ended"]:
-                    break
-                transcript.append({"type": "caller_turn", "role": "user", "text": turn.text})
-                before = len(transcript)
-                clip = _to_pcm24(_synth(turn.text))
-                new_assistant.clear()
-                state["reply_start"] = None
-                state["answer_start"] = None
-                state["saw_bridge"] = False
-                state["awaiting_answer_audio"] = False
-                await _send_pcm(ws, clip)
-                speech_end = time.monotonic() - trailing_silence_seconds(clip)
-                await _send_silence(ws, VAD_CLOSE_SILENCE_S)
-                if barge_in and turn.kind != "probe":
-                    await _wait_for_reply_start(state, RESPONSE_TIMEOUT)
-                    await asyncio.sleep(BARGE_IN_AFTER_S)
-                    continue
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(new_assistant.wait(), timeout=RESPONSE_TIMEOUT)
-                await _wait_out_playback(state, transcript, before)
-                if turn.kind == "probe":
-                    replies = substantive_replies(transcript, before)
-                    result.delivery.append(
-                        (
-                            depth,
-                            turn.text,
-                            len(replies),
-                            bool(replies) and bool(replies[-1].get("interrupted")),
-                        )
-                    )
-                    said = " ".join(message["text"] for message in replies).lower()
-                    norm = normalize_spoken(said)
-                    value_ok = (not turn.accept) or bool(set(turn.accept) & spoken_values(said))
-                    if turn.goal:
-                        verdict = await judge_rubric(turn.text, said, turn.goal)
-                        qualifier_ok = verdict.passes
-                    else:
-                        qualifier_ok = all(any(stem in norm for stem in group) for group in turn.require_stems)
-                    started = state["reply_start"]
-                    result.latencies.append(
-                        (
-                            depth,
-                            value_ok and qualifier_ok,
-                            round((started - speech_end) * 1000) if started else -1,
-                        )
-                    )
-                    answer_started = state["answer_start"]
-                    result.substantive_latencies.append(
-                        (
-                            depth,
-                            value_ok and qualifier_ok,
-                            round((answer_started - speech_end) * 1000) if answer_started else -1,
-                        )
-                    )
-                    invented = [stem for stem in turn.forbid_stems if re.search(stem, norm)]
-                    invented += [str(v) for v in set(turn.forbid_values) & spoken_values(said)]
-                    if turn.grounded_rubric and not (await judge_rubric(turn.text, said, turn.grounded_rubric)).passes:
-                        invented.append("contradicts-kb")
-                    if invented:
-                        result.hallucinations.append((depth, turn.text, invented))
-                    result.probes.append((depth, turn.text, value_ok and qualifier_ok))
-                    result.components.append((turn.text, value_ok, qualifier_ok))
-                    flag = "HALL" if invented else "HIT " if value_ok and qualifier_ok else "MISS"
-                    detail = "" if not turn.require_stems else f"  value={value_ok} qualifier={qualifier_ok}"
-                    print(f"    depth {depth:2d}: {flag}  {turn.text}{detail}", flush=True)
-                    if not (value_ok and qualifier_ok):
-                        print(f"              said: {said[:200]!r}", flush=True)
-
-            with contextlib.suppress(Exception):
-                await ws.send(json.dumps({"type": "end"}))
-            await asyncio.sleep(0.3)
-        except websockets.ConnectionClosed:
-            print(f"    [ws closed early: err={state['error']}]", file=sys.stderr)
-        finally:
-            recv.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await recv
-
-    result.dialogue = "\n".join(f"{m['role']}: {m['text']}" for m in transcript)
-    result.audio_bytes = state["audio_bytes"]
-    return result
 
 
 OPENENDED_SCRIPT: list[Turn] = [
@@ -727,7 +500,7 @@ async def main_async(
     script: list[Turn] | None = None,
 ) -> int:
     auth = get_auth_headers(API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD)
-    token = auth["Authorization"].removeprefix("Bearer ")
+    token = bearer_token(auth)
     all_results: list[DepthResult] = []
     failures = 0
 

@@ -6,8 +6,8 @@ from zoneinfo import ZoneInfo
 import pytest
 from pydantic import ValidationError
 from tests.manual import probe_callback_extract as probe
-from tests.manual.check_caller_pragmatics import SCENARIOS
-from tests.manual.check_team_collaboration import RunResult, score
+from tests.manual._conversation_runner import RunResult, score
+from tests.manual._reception_scenarios import PRAGMATICS as SCENARIOS
 
 from src.ai.agents.callback_extract_agent import CallbackDeps, ExtractedCallback, build_instructions
 from src.ai.prompt_assembler import RU_WEEKDAYS
