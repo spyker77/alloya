@@ -1,6 +1,8 @@
 import ast
 import importlib
 import pkgutil
+from collections import Counter
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -24,6 +26,7 @@ def ancestors(name: str) -> list[str]:
     return [".".join(parts[:i]) for i in range(1, len(parts))]
 
 
+@cache
 def import_graph() -> dict[str, set[str]]:
     graph: dict[str, set[str]] = {}
     for pkg in PACKAGES:
@@ -46,30 +49,80 @@ def import_graph() -> dict[str, set[str]]:
     return graph
 
 
-def find_cycles() -> list[tuple[str, ...]]:
-    graph = import_graph()
+def strongly_connected(graph: dict[str, set[str]]) -> dict[str, int]:
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    component: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    counter = 0
+    groups = 0
+    for root in sorted(graph):
+        if root in index:
+            continue
+        work: list[tuple[str, list[str]]] = [(root, sorted(graph[root]))]
+        index[root] = low[root] = counter
+        counter += 1
+        stack.append(root)
+        on_stack.add(root)
+        while work:
+            node, pending = work[-1]
+            if pending:
+                dep = pending.pop()
+                if dep not in index:
+                    index[dep] = low[dep] = counter
+                    counter += 1
+                    stack.append(dep)
+                    on_stack.add(dep)
+                    work.append((dep, sorted(graph[dep])))
+                elif dep in on_stack:
+                    low[node] = min(low[node], index[dep])
+                continue
+            work.pop()
+            if work:
+                low[work[-1][0]] = min(low[work[-1][0]], low[node])
+            if low[node] == index[node]:
+                while True:
+                    member = stack.pop()
+                    on_stack.discard(member)
+                    component[member] = groups
+                    if member == node:
+                        break
+                groups += 1
+    return component
+
+
+def cycles_in(graph: dict[str, set[str]]) -> list[tuple[str, ...]]:
+    component = strongly_connected(graph)
+    sizes = Counter(component.values())
     found: list[tuple[str, ...]] = []
     seen: set[frozenset[str]] = set()
 
-    def walk(node: str, stack: list[str], visiting: set[str]) -> None:
+    def walk(node: str, stack: list[str], visiting: set[str], group: int) -> None:
         if node in visiting:
             cycle = tuple(stack[stack.index(node) :])
             if frozenset(cycle) not in seen:
                 seen.add(frozenset(cycle))
                 found.append(cycle)
             return
-        if node not in graph:
-            return
         visiting.add(node)
         stack.append(node)
         for dep in sorted(graph[node]):
-            walk(dep, stack, visiting)
+            if component[dep] == group:
+                walk(dep, stack, visiting, group)
         stack.pop()
         visiting.discard(node)
 
     for start in sorted(graph):
-        walk(start, [], set())
+        group = component[start]
+        if sizes[group] > 1 or start in graph[start]:
+            walk(start, [], set(), group)
     return found
+
+
+@cache
+def find_cycles() -> list[tuple[str, ...]]:
+    return cycles_in(import_graph())
 
 
 def test_the_graph_sees_the_whole_backend():
@@ -77,6 +130,33 @@ def test_the_graph_sees_the_whole_backend():
 
     assert len(graph) > 300
     assert "src.services.partner" in graph
+
+
+SYNTHETIC_GRAPH = {
+    "pair.one": {"pair.two", "chain.head"},
+    "pair.two": {"pair.one", "chain.head"},
+    "chain.head": {"chain.tail"},
+    "chain.tail": {"chain.head"},
+    "self.only": {"self.only"},
+    "acyclic.caller": {"acyclic.callee"},
+    "acyclic.callee": set(),
+    "nested.top": {"nested.middle"},
+    "nested.middle": {"nested.top", "nested.bottom"},
+    "nested.bottom": {"nested.top"},
+}
+SYNTHETIC_CYCLES = [
+    {"pair.one", "pair.two"},
+    {"chain.head", "chain.tail"},
+    {"self.only"},
+    {"nested.top", "nested.middle"},
+    {"nested.top", "nested.middle", "nested.bottom"},
+]
+
+
+def test_the_cycle_search_finds_every_simple_cycle_and_nothing_else():
+    found = cycles_in(SYNTHETIC_GRAPH)
+
+    assert sorted(sorted(cycle) for cycle in found) == sorted(sorted(cycle) for cycle in SYNTHETIC_CYCLES)
 
 
 KNOWN_CYCLIC_SERVICES = frozenset({"src.services.dial"})

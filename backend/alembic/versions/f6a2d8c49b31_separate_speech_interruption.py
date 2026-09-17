@@ -1,3 +1,11 @@
+"""Separate speech interruption from content
+
+Revision ID: f6a2d8c49b31
+Revises: c8f2a6d91b40
+Create Date: 2026-09-13 17:15:44.000000
+
+"""
+
 import sqlalchemy as sa
 
 from alembic import op

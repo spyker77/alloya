@@ -334,6 +334,7 @@ PLAN_COUNTS = text(
 PLAN_CACHE_FLIP_AFTER = 6
 
 
+@pytest.mark.cold_database
 async def test_repeated_search_never_flips_to_a_generic_plan(db_session, test_user, corpus):
     for _ in range(PLAN_CACHE_FLIP_AFTER + 2):
         await _search(db_session, test_user.workspace_id, "возврат")
@@ -343,6 +344,7 @@ async def test_repeated_search_never_flips_to_a_generic_plan(db_session, test_us
     assert plans.generic == 0
 
 
+@pytest.mark.cold_database
 async def test_search_past_its_deadline_raises_clean_and_leaves_the_session_usable(
     db_session,
     test_user,

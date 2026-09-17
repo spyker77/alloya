@@ -7,6 +7,8 @@ export default defineConfig({
 	test: {
 		include: ['tests/**/*.{test,spec}.{js,ts}'],
 		environment: 'jsdom',
+		pool: 'threads',
+		fsModuleCache: !process.env.CI,
 		setupFiles: ['tests/setup.ts'],
 		coverage: {
 			provider: 'v8',

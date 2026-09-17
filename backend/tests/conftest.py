@@ -25,7 +25,7 @@ from pydantic_ai.models.function import FunctionModel
 from redis.asyncio import Redis
 from redis.asyncio.lock import Lock
 from scripts.check_test_environment import UnsafeTestEnvironment, require_test_environment
-from sqlalchemy import Sequence, delete, func, select
+from sqlalchemy import Sequence, delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 from sqlalchemy.schema import CreateSchema, DropSchema
@@ -78,7 +78,7 @@ from src.handlers.call_helpers.events import EventDispatcher, OpenAIEventDispatc
 from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tools import CallToolsExecutor
-from src.infrastructure.db import async_session_maker, engine, get_db
+from src.infrastructure.db import CONNECT_ARGS, async_session_maker, engine, get_db
 from src.infrastructure.payments.factory import create_card_provider, create_payment_provider, create_wire_provider
 from src.infrastructure.payments.tbank_business import TBankBusinessProvider
 from src.infrastructure.payments.tochka_business import TochkaBusinessProvider
@@ -329,9 +329,25 @@ async def setup_plan_catalog():
     await reconcile_plan_catalog()
 
 
+COLD_DATABASE_MARKER = "cold_database"
+
+
+@asynccontextmanager
+async def _connection_source(request):
+    if request.node.get_closest_marker(COLD_DATABASE_MARKER) is None:
+        yield engine
+        return
+    cold_engine = create_async_engine(CONFIG.DATABASE_URL, poolclass=NullPool, connect_args=CONNECT_ARGS)
+    install_bind_typing(cold_engine)
+    try:
+        yield cold_engine
+    finally:
+        await cold_engine.dispose()
+
+
 @pytest.fixture
-async def db_connection():
-    async with engine.connect() as connection:
+async def db_connection(request):
+    async with _connection_source(request) as source, source.connect() as connection:
         await connection.begin()
         try:
             yield connection
@@ -415,23 +431,56 @@ class CommittedBillingWorld:
             return list(result.scalars().all())
 
 
+COMMITTED_SCHEMA_DDL_LOCK = select(func.pg_advisory_xact_lock(func.hashtext("committed_billing_schema_ddl")))
+PAYMENT_REFERENCE_SEQUENCE = Sequence("payment_order_reference_seq", start=1_000_000_000_000)
+
+
+def committed_schema_name() -> str:
+    return f"billing_{os.environ.get('PYTEST_XDIST_WORKER', 'master')}"
+
+
+async def empty_committed_schema(admin_engine, schema: str) -> None:
+    tables = ", ".join(f'"{schema}"."{table.name}"' for table in Base.metadata.sorted_tables)
+    async with admin_engine.begin() as connection:
+        await connection.execute(text(f"TRUNCATE TABLE {tables} RESTART IDENTITY CASCADE"))
+        await connection.execute(text(f'ALTER SEQUENCE "{schema}"."{PAYMENT_REFERENCE_SEQUENCE.name}" RESTART'))
+
+
+@pytest.fixture(scope="session")
+async def committed_billing_schema():
+    schema = committed_schema_name()
+    admin_engine = create_async_engine(
+        CONFIG.DATABASE_URL,
+        poolclass=NullPool,
+        connect_args=CONNECT_ARGS | {"server_settings": {"search_path": schema}},
+    )
+    install_bind_typing(admin_engine)
+    try:
+        async with admin_engine.begin() as connection:
+            await connection.execute(COMMITTED_SCHEMA_DDL_LOCK)
+            await connection.execute(DropSchema(schema, cascade=True, if_exists=True))
+            await connection.execute(CreateSchema(schema))
+            await connection.run_sync(Base.metadata.create_all)
+            await connection.run_sync(PAYMENT_REFERENCE_SEQUENCE.create)
+        yield schema, admin_engine
+    finally:
+        async with admin_engine.begin() as connection:
+            await connection.execute(COMMITTED_SCHEMA_DDL_LOCK)
+            await connection.execute(DropSchema(schema, cascade=True, if_exists=True))
+        await admin_engine.dispose()
+
+
 @pytest.fixture
-async def committed_billing_database(_override_db, monkeypatch, request):
-    schema = f"billing_{uuid4().hex}"
-    schema_ddl_lock = select(func.pg_advisory_xact_lock(func.hashtext("committed_billing_schema_ddl")))
+async def committed_billing_database(_override_db, monkeypatch, request, committed_billing_schema):
+    schema, admin_engine = committed_billing_schema
     isolated_engine = create_async_engine(
         CONFIG.DATABASE_URL,
-        connect_args={"server_settings": {"search_path": schema}},
+        connect_args=CONNECT_ARGS | {"server_settings": {"search_path": schema}},
         **getattr(request, "param", {"poolclass": NullPool}),
     )
     install_bind_typing(isolated_engine)
     previous_bind = async_session_maker.kw["bind"]
     try:
-        async with isolated_engine.begin() as connection:
-            await connection.execute(schema_ddl_lock)
-            await connection.execute(CreateSchema(schema))
-            await connection.run_sync(Base.metadata.create_all)
-            await connection.run_sync(Sequence("payment_order_reference_seq", start=1_000_000_000_000).create)
         async_session_maker.configure(bind=isolated_engine)
         monkeypatch.setattr("src.infrastructure.db.async_session_maker", async_session_maker)
         monkeypatch.delitem(app.dependency_overrides, get_db)
@@ -439,9 +488,7 @@ async def committed_billing_database(_override_db, monkeypatch, request):
     finally:
         async_session_maker.configure(bind=previous_bind)
         await isolated_engine.dispose()
-        async with engine.begin() as connection:
-            await connection.execute(schema_ddl_lock)
-            await connection.execute(DropSchema(schema, cascade=True))
+        await empty_committed_schema(admin_engine, schema)
 
 
 @pytest.fixture
@@ -1984,13 +2031,14 @@ async def active_session_for(db, call_id):
 
 @pytest.fixture(autouse=True)
 async def _money_specification_holds(request, db_session):
-    before = set((await db_session.execute(select(Subscription.id))).scalars().all())
+    scored = (
+        MONEY_TEST_AREAS.match(request.node.nodeid) is not None
+        and request.node.get_closest_marker("breaks_money_specification") is None
+        and request.node.nodeid not in UNTRIAGED_MONEY_SPECIFICATION_DEBT
+    )
+    before = set((await db_session.execute(select(Subscription.id))).scalars().all()) if scored else set()
     yield
-    if not MONEY_TEST_AREAS.match(request.node.nodeid):
-        return
-    if request.node.get_closest_marker("breaks_money_specification") is not None:
-        return
-    if request.node.nodeid in UNTRIAGED_MONEY_SPECIFICATION_DEBT:
+    if not scored:
         return
     rows = (await db_session.execute(select(Subscription.id, Subscription.workspace_id))).all()
     workspace_ids = sorted({row.workspace_id for row in rows if row.id not in before})

@@ -94,6 +94,7 @@ pythonpath = "."
 testpaths = ["tests"]
 markers = [
     "breaks_money_specification: the test constructs a money state the production paths never produce; give the reason",
+    "cold_database: the test measures behaviour that only a connection with no prepared statements shows (query planning time, per-connection plan counters); it gets its own unpooled connection",
     "e2e: full-stack telephony e2e needing Docker (livekit-server+sip); excluded by default, run via `make e2e-*`",
     "telephony: the baseline e2e subset (no special fakes/env); run via `make e2e-telephony`",
     "handoff: e2e subset that also needs the scripted caller + fake classifier; run via `make e2e-handoff`",
@@ -125,6 +126,7 @@ markers = [
 ]
 addopts = [
     "-n=auto",
+    "--dist=worksteal",
     "-m=not e2e",
     "--cov=src",
     "--cov-branch",

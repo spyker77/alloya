@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import orjson
+import pytest
 from sqlalchemy import select
 
 from src.enums.live import WhisperDeliveryStatusEnum
@@ -28,6 +29,27 @@ async def until(predicate, timeout: float = 20.0) -> bool:
         if outcome or loop.time() >= deadline:
             return bool(outcome)
         await asyncio.sleep(0.02)
+
+
+def client_fields(line: str) -> dict[str, str]:
+    return dict(part.split("=", 1) for part in line.split() if "=" in part)
+
+
+async def kill_own_pubsub_clients() -> int:
+    killed = 0
+    async with redis_context() as redis:
+        database = client_fields(await redis.execute_command("CLIENT", "INFO"))["db"]
+        listing = await redis.execute_command("CLIENT", "LIST", "TYPE", "pubsub")
+        for line in listing.splitlines():
+            client = client_fields(line)
+            if client["db"] == database:
+                killed += await redis.execute_command("CLIENT", "KILL", "ID", client["id"])
+    return killed
+
+
+@pytest.fixture
+def brief_whisper_deadline(monkeypatch):
+    monkeypatch.setattr(LiveConnectionManager, "WHISPER_DELIVERY_TIMEOUT", 0.2)
 
 
 def whisper_handler(call):
@@ -92,7 +114,7 @@ async def test_whisper_reaches_only_the_addressed_call(live_manager, create_call
     assert handler_b.state.messages == []
 
 
-async def test_whisper_stops_when_the_call_ends(live_manager, create_call):
+async def test_whisper_stops_when_the_call_ends(live_manager, create_call, brief_whisper_deadline):
     call = await create_call(status=CallStatusEnum.PROCESSING)
     handler = whisper_handler(call)
     handler.live_manager = live_manager
@@ -115,7 +137,7 @@ async def test_whisper_stops_when_the_call_ends(live_manager, create_call):
     assert await injected_texts(handler) == []
 
 
-async def test_whisper_stops_when_the_call_enters_monitor_mode(live_manager, create_call):
+async def test_whisper_stops_when_the_call_enters_monitor_mode(live_manager, create_call, brief_whisper_deadline):
     call = await create_call(status=CallStatusEnum.PROCESSING)
     handler = whisper_handler(call)
     handler.live_manager = live_manager
@@ -136,7 +158,11 @@ async def test_whisper_stops_when_the_call_enters_monitor_mode(live_manager, cre
     assert await stored_messages(call.id) == []
 
 
-async def test_whisper_delivery_resumes_after_valkey_drops_the_subscriber(live_manager, create_call):
+async def test_whisper_delivery_resumes_after_valkey_drops_the_subscriber(
+    live_manager,
+    create_call,
+    brief_whisper_deadline,
+):
     call = await create_call(status=CallStatusEnum.PROCESSING)
     handler = whisper_handler(call)
     handler.live_manager = live_manager
@@ -146,8 +172,7 @@ async def test_whisper_delivery_resumes_after_valkey_drops_the_subscriber(live_m
     assert before.status is WhisperDeliveryStatusEnum.DELIVERED
     assert await until(lambda: len(handler.state.messages) == 1)
 
-    async with redis_context() as redis:
-        killed = await redis.execute_command("CLIENT", "KILL", "TYPE", "pubsub")
+    killed = await kill_own_pubsub_clients()
     assert killed >= 1
 
     assert await until(lambda: live_manager._sub_redis is None, timeout=5.0)
@@ -168,8 +193,7 @@ async def test_whisper_delivery_resumes_after_valkey_drops_the_subscriber(live_m
     assert await stored_messages(call.id) == ["До обрыва", "После обрыва"]
 
 
-async def test_a_stuck_listener_does_not_deafen_the_other_calls(live_manager):
-    live_manager.WHISPER_DELIVERY_TIMEOUT = 0.2
+async def test_a_stuck_listener_does_not_deafen_the_other_calls(live_manager, brief_whisper_deadline):
     stuck_entered = asyncio.Event()
     stuck_id, healthy_id = uuid4(), uuid4()
     workspace_id = uuid4()

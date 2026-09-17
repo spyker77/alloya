@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
+import pytest
 from scripts.check_test_environment import (
     UnsafeTestEnvironment,
     check_test_environment,
@@ -199,45 +200,6 @@ class TestEnvironmentGuard(TestCase):
                 ):
                     require_test_environment()
 
-    def test_direct_pytest_guards_before_collection_and_fixture_execution(self):
-        test_environment = {
-            "OPENAI_API_KEY": "test-no-network",
-            "YANDEX_API_KEY": "test-no-network",
-            "YANDEX_FOLDER_ID": "test-folder",
-        }
-        for target in (Path(__file__).resolve(), BACKEND / "tests/e2e/test_inbound_signalling.py"):
-            for overrides in BOOTSTRAP_OVERRIDES:
-                with self.subTest(target=target, overrides=overrides):
-                    result = subprocess.run(
-                        [
-                            sys.executable,
-                            "-c",
-                            PYTEST_BOOTSTRAP,
-                            "-c",
-                            os.devnull,
-                            "--confcutdir",
-                            str(BACKEND / "tests"),
-                            "--collect-only",
-                            str(target),
-                        ],
-                        cwd=BACKEND,
-                        env=process_environment(test_environment | SAFE_ENVIRONMENT | overrides),
-                        capture_output=True,
-                        text=True,
-                        timeout=30,
-                    )
-                    output = result.stdout + result.stderr
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertNotIn("NETWORK_BOUNDARY_REACHED", output)
-                    self.assertNotIn("private-secret", output)
-                    if overrides:
-                        self.assertEqual(result.returncode, 4, output)
-                        self.assertIn("Test isolation guard refused configuration", output)
-                        self.assertNotIn("SESSION_START_BOUNDARY_REACHED", output)
-                    else:
-                        self.assertIn("SESSION_START_BOUNDARY_REACHED", output)
-                        self.assertNotIn("Test isolation guard refused configuration", output)
-
     def test_scripts_guard_before_waiting_migrating_or_running_pytest(self):
         with TemporaryDirectory() as directory:
             backend = Path(directory) / "backend"
@@ -282,3 +244,46 @@ class TestEnvironmentGuard(TestCase):
                             self.assertIn("wait-for-it.sh db-test:5432", output)
                             self.assertIn("alembic upgrade head", output)
                             self.assertIn("PYTEST_EXIT=0", output)
+
+
+GUARD_TARGETS = (Path(__file__).resolve(), BACKEND / "tests/e2e/test_inbound_signalling.py")
+GUARD_ENVIRONMENT = {
+    "OPENAI_API_KEY": "test-no-network",
+    "YANDEX_API_KEY": "test-no-network",
+    "YANDEX_FOLDER_ID": "test-folder",
+}
+
+
+@pytest.mark.parametrize("overrides", BOOTSTRAP_OVERRIDES, ids=["safe", "development-database"])
+@pytest.mark.parametrize("target", GUARD_TARGETS, ids=["unit-suite", "e2e-suite"])
+def test_direct_pytest_guards_before_collection_and_fixture_execution(target, overrides):
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            PYTEST_BOOTSTRAP,
+            "-c",
+            os.devnull,
+            "--confcutdir",
+            str(BACKEND / "tests"),
+            "--collect-only",
+            str(target),
+        ],
+        cwd=BACKEND,
+        env=process_environment(GUARD_ENVIRONMENT | SAFE_ENVIRONMENT | overrides),
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    output = result.stdout + result.stderr
+
+    assert result.returncode != 0
+    assert "NETWORK_BOUNDARY_REACHED" not in output
+    assert "private-secret" not in output
+    if overrides:
+        assert result.returncode == 4
+        assert "Test isolation guard refused configuration" in output
+        assert "SESSION_START_BOUNDARY_REACHED" not in output
+    else:
+        assert "SESSION_START_BOUNDARY_REACHED" in output
+        assert "Test isolation guard refused configuration" not in output

@@ -263,6 +263,109 @@ open. The separate demo-truthfulness bank passed 7/8: the owner-notification ans
 Final candidate gates and environment cleanup are recorded in the ignored result report. No new
 physical PSTN/device run or independent reviewer was used in this pass.
 
+### The unit suite was paying for its fixtures, not its 9 547 tests — 2026-09-17
+
+The step that runs `make backend-test` took 18 minutes on the CI runner, and the founder asked whether almost
+10 000 tests was the cause. It was not. Profiled with every test's duration recorded, the real test work is
+about 400 CPU-seconds and barely moves with parallelism; everything above it was fixture cost. The count is
+proportionate: 9 547 cases from 5 649 distinct test functions, so parametrisation multiplies by only 1.7, and
+88% of cases finish under 50 ms. Deleting tests would have bought nothing.
+
+Four things were paying rent, each measured on the whole suite under a 4-core constraint that reproduces the
+runner's contention:
+
+- **A Postgres schema per test.** `committed_billing_database` created a uniquely named schema, ran
+  `create_all` over 42 tables with 595 columns and 136 indexes, then dropped it, with both DDL halves behind
+  one advisory lock shared by every xdist worker. The same 32 cases in `test_payment_reconciler.py` cost 3.4 s
+  of fixture time serially and 24.9 s under 16 workers, because each worker queued for that lock. The schema is
+  now created once per worker (`backend/tests/conftest.py:committed_billing_schema`, named from
+  `PYTEST_XDIST_WORKER`) and emptied in teardown with one `TRUNCATE ... RESTART IDENTITY CASCADE` plus a
+  sequence restart. Teardown, not setup, so a test that leaks a lock fails in its own teardown.
+- **A new database connection per test.** Under `ENVIRONMENT=test` the engine was pinned to `NullPool`, so
+  every one of the 9 547 tests opened a TCP connection and made Postgres fork a backend. That was the flat
+  20 ms of setup every case paid. Tests and session fixtures share one event loop here, verified by probe, so
+  pooling is safe — and the fix is a deletion rather than a test-only pool geometry. That branch does not only
+  configure pytest: the same engine serves the FastAPI app and the dispatcher inside the e2e stack, which run
+  from `.env.test`, and the first version of this change capped those two at five connections behind a
+  five-second queue timeout, a starvation trap for `make e2e-concurrency`. No test holds more than three
+  sessions at once, so the application's own pool of ten never queues for them either. Four runs of the whole
+  suite put the deletion inside the noise of the hand-tuned arm — 62.9 s and 69.4 s at `pool_size=1` with
+  pre-ping off, 65.6 s with pre-ping restored, 64.3 s and 64.9 s with no branch at all, 9 552 green every time
+  — so the tree ships one engine configuration for every environment and none of it is test-shaped. Sampled
+  every second through a whole run, sixteen workers peak at 24 client backends; retention follows each worker's
+  own high-water mark rather than `pool_size`, which is why the figure barely moved from the 23 measured at
+  `pool_size=1`. `db-test` now starts with `max_connections=400` so a larger machine cannot walk into
+  Postgres's default hundred. Every test engine also connects through the same `CONNECT_ARGS` the application
+  engine uses (`backend/src/infrastructure/db.py`), so the command timeout and the TLS setting cannot drift
+  between the suite and production.
+- **Three tests that depend on a cold connection.** Two search-deadline tests trip a 1 ms `statement_timeout`,
+  which a warm connection beats because the statement is already prepared, and one reads per-connection plan
+  counters from `pg_prepared_statements`. They now carry `@pytest.mark.cold_database` and get their own
+  unpooled connection. Their assertions were not weakened; the marker states the dependency the tests always
+  had.
+- **Work repeated for its own sake.** `test_imports.py` re-parsed all 470 source files on every call, now
+  cached, and the money-invariant fixture took a subscription snapshot before all 9 547 tests when only the
+  money-area ones read it. `--dist=worksteal` replaced the default chunking, worth a further 3%.
+
+Then the tail, the part that does not shrink with cores:
+
+- **The import-cycle guard spent 15 s in a naive walk.** `find_cycles` explored the whole 408-module graph from
+  every start node, deduplicating only afterwards. Cycles exist only inside strongly connected components, so
+  the walk is now restricted to the component of its start node, with the component map computed once by an
+  iterative Tarjan pass. Identical output, verified: the same 13 cycles and the same single intruder,
+  `src.services.dial`. Building the graph was never the problem at 0.3 s; the walk went from 15.08 s to 0.30 s.
+  The search is a pure `cycles_in(graph)` so it can be proven on a graph whose answer is known by hand — a
+  self-loop, two components joined by a bridge, and two overlapping cycles inside one component. Of five
+  mutations tried against that graph, the three that change the output are caught; the two that survive
+  (dropping the component restriction, and the classic `low` for `index` slip on a back edge) can only widen
+  the walk, never lose or invent a cycle.
+- **Two whisper tests waited out a ten-second delivery deadline.** They publish a whisper that no listener can
+  receive, so they sat through `WHISPER_DELIVERY_TIMEOUT + 2`. A sibling test in the same file already shortened
+  the deadline, but on the instance, while `publish_whisper` reads it off the class. A fixture patches the class
+  attribute for all three, and each dropped from 12.3 s to 2.4 s. The property is unchanged: a whisper for an
+  ended or monitoring call is still not delivered.
+- **The isolation guard's subprocesses ran serially inside one test.** Four pytest subprocesses, two targets by
+  two configurations, took 25 s on one worker. It is now parametrised, so the workers spread it and each case
+  reports its own verdict. Same assertions, critical path 25 s to 7 s.
+
+One latent flake surfaced while measuring and is fixed. `test_whisper_delivery_resumes_after_valkey_drops_the_subscriber`
+killed pubsub clients with `CLIENT KILL TYPE pubsub`, which is server-wide and therefore not confined to the
+worker's own Redis database, so it could drop a concurrent test's subscriber on another worker. It observably
+did: a sibling test failed with a delivery timeout when the two landed together. The kill now selects only the
+clients on this worker's database, by id. Three consecutive runs of that file are green.
+
+| Tree, whole suite, 4-core constraint | CPU-seconds | setup | teardown | wall |
+| --- | --- | --- | --- | --- |
+| Before | 1 234 | 546 | 210 | 311 s |
+| Schema per worker | 691 | 232 | 40 | 215 s |
+| Pooled connections and the small wins | 480 | 60 | 28 | 163 s |
+| The wall-clock tail | | | | 143 s |
+
+On a 16-core machine the suite went from 119 s to 63 s. Two findings worth keeping. Turning off `fsync`,
+`synchronous_commit` and `full_page_writes` on the test database bought 22% before the fixture work and
+nothing at all after it, so the test stack keeps production's durability settings. And the pool sweep was not
+monotonic: two kept connections per worker measured 19% *slower* than no pool at 16 workers while faster at 4,
+which is what made a hand-picked test geometry look necessary. It was not — the application's own pool matches
+the best arm, and the sweep's real finding is that only the absence of a pool cost anything.
+
+Projected onto the runner, whose cores measure about 3.5 times slower than this machine, the step moves from
+18 minutes to roughly 8.5. Two matrix shards would now reach five minutes, where this morning's estimate needed
+five.
+
+The frontend suite got the same treatment and needed almost none of it. Its 4 371 tests run in 17.3 s, and only
+9% of that is test execution: 52% is Vite transform and 26% is jsdom setup, so there was no fixture pathology to
+find. Two config lines carried it anyway. `pool: 'threads'` instead of the default forks took it to 13.0 s, and
+Vitest 5's `fsModuleCache` takes a rerun to 8.5 s. That cache is deliberately local-only: CI installs
+`node_modules` fresh, so writing a cache it will never read cost CI 21%, while a developer rerunning the suite
+gets a third of the wall back. What is left is jsdom, at 37% of the remaining time, and only about 50 of the 114
+files avoid the DOM; annotating them all would buy under two seconds and leave a rule nobody will remember, so
+it was left alone.
+
+Guarded by `backend/tests/test_committed_schema.py`, proven red by disabling the cleaner: four tables stayed
+populated and the assertion failed. The cycle search has its own guard in `backend/tests/test_imports.py`,
+proven red by the mutations above. Gates on the final tree: backend 9 552 passed and 1 xfailed on two
+consecutive runs, frontend 4 371 passed, `make lint` clean.
+
 ### The manual harness layer: one web-call driver, one bridge, one judge — 2026-09-17
 
 A duplication scan of the manual tree (72 modules) found little literal copy-paste (13 near-duplicate function

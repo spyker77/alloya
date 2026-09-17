@@ -32,6 +32,7 @@ services:
   db-test:
     image: postgres:18-alpine
     env_file: .env.test
+    command: ["postgres", "-c", "max_connections=400"]
     tmpfs:
       - /var/lib/postgresql
     healthcheck:

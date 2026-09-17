@@ -1,4 +1,4 @@
-"""Preserve prepaid terms and message action outcomes.
+"""Preserve prepaid terms and message action outcomes
 
 Revision ID: c8f2a6d91b40
 Revises: a4c9e2b71f38

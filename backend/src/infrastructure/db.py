@@ -3,35 +3,24 @@ from contextlib import asynccontextmanager
 
 from sqlalchemy import Result, Select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import NullPool
 
 from src.config import CONFIG
-from src.enums.common import EnvironmentEnum
 
 DB_COMMAND_TIMEOUT_SECONDS = 30
 
-engine_kwargs = {
-    "echo": False,
-    "pool_pre_ping": True,
-    "pool_size": 10,
-    "max_overflow": 20,
-    "pool_timeout": 5,
-}
+CONNECT_ARGS: dict = {"command_timeout": DB_COMMAND_TIMEOUT_SECONDS}
+if CONFIG.DATABASE_SSL:
+    CONNECT_ARGS["ssl"] = CONFIG.DATABASE_SSL
 
-if CONFIG.ENVIRONMENT == EnvironmentEnum.TEST:
-    engine_kwargs["poolclass"] = NullPool
-    for key in ["pool_size", "max_overflow", "pool_timeout"]:
-        engine_kwargs.pop(key, None)
-
-
-def _connect_args() -> dict:
-    args: dict = {"command_timeout": DB_COMMAND_TIMEOUT_SECONDS}
-    if CONFIG.DATABASE_SSL:
-        args["ssl"] = CONFIG.DATABASE_SSL
-    return {"connect_args": args}
-
-
-engine = create_async_engine(CONFIG.DATABASE_URL, **engine_kwargs, **_connect_args())
+engine = create_async_engine(
+    CONFIG.DATABASE_URL,
+    echo=False,
+    pool_pre_ping=True,
+    pool_size=10,
+    max_overflow=20,
+    pool_timeout=5,
+    connect_args=CONNECT_ARGS,
+)
 async_session_maker = async_sessionmaker(engine, autoflush=False, expire_on_commit=False)
 
 

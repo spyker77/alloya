@@ -1386,6 +1386,7 @@ async def test_list_calls_search_returns_match_over_http(test_client, auth_heade
     assert all(item["match"] is None for item in browse["items"])
 
 
+@pytest.mark.cold_database
 async def test_search_past_its_deadline_is_not_a_status_the_client_retries(
     test_client,
     auth_headers,
