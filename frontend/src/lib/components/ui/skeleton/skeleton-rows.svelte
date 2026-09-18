@@ -15,7 +15,7 @@
 {#snippet line()}
 	<div class="flex items-start gap-3">
 		{#if flat}
-			<div class="skeleton-shimmer h-9 w-9 shrink-0 rounded-lg"></div>
+			<div class="skeleton-shimmer h-9 w-9 shrink-0 rounded-full"></div>
 		{/if}
 		<div class="min-w-0 flex-1 space-y-2">
 			<div class="skeleton-shimmer h-5 w-40 max-w-full rounded-sm"></div>

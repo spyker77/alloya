@@ -719,9 +719,7 @@ describe('billing overview readiness', () => {
 			});
 			const dashboard = show(RunwayCard, { runway, pending: false, blocked: !admitted, blockedKey });
 			if (seconds > 0) {
-				expect(dashboard.textContent).toContain(
-					m.dashboard_runway_minutes_value({ minutes: formatNumber(seconds / 60) })
-				);
+				expect(dashboard.textContent).toContain(formatNumber(seconds / 60));
 				expect(dashboard.textContent).not.toContain(m.dashboard_runway_past_due_balance());
 			} else {
 				expect(dashboard.textContent).toContain(m.dashboard_runway_title_balance());

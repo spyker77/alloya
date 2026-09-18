@@ -213,7 +213,7 @@
 					<button
 						type="button"
 						onclick={() => (createdApiKey = null)}
-						class="text-muted-foreground hover:text-foreground inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md pointer-coarse:h-11 pointer-coarse:w-11"
+						class="text-muted-foreground hover:text-foreground inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full pointer-coarse:h-11 pointer-coarse:w-11"
 						aria-label={m.common_close()}
 					>
 						<X class="h-4 w-4" />

@@ -35,7 +35,7 @@
 			: {
 					title: runway.kind === 'trial' ? m.dashboard_runway_title_trial() : m.dashboard_runway_title_minutes(),
 					icon: runway.kind === 'trial' ? Hourglass : Gauge,
-					value: m.dashboard_runway_minutes_value({ minutes: formatNumber(runway.remainingMinutes) }),
+					value: formatNumber(runway.remainingMinutes),
 					bar: runway.includedMinutes > 0 && !blocked
 				};
 
@@ -89,7 +89,7 @@
 			<CardTitle class="text-sm font-medium">
 				<span class="skeleton-shimmer block h-5 w-24 rounded-sm" aria-hidden="true"></span>
 			</CardTitle>
-			<span class="skeleton-shimmer block h-4 w-4 rounded-sm" aria-hidden="true"></span>
+			<span class="skeleton-shimmer block h-4 w-4 rounded-full" aria-hidden="true"></span>
 		</CardHeader>
 		<CardContent class="flex items-end justify-between gap-4">
 			<div class="min-w-0 flex-1">

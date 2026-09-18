@@ -37,5 +37,9 @@
 	bind:this={el}
 	bind:value
 	aria-invalid={invalid || undefined}
-	class={cn(inputVariants({ size: 'textarea', invalid }), autoResize && 'max-h-[50vh] overflow-y-auto', className)}
+	class={cn(
+		inputVariants({ size: 'textarea', shape: 'rect', invalid }),
+		autoResize && 'max-h-[50vh] overflow-y-auto',
+		className
+	)}
 	{...restProps}></textarea>

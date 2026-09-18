@@ -92,8 +92,6 @@
 		return analyticsMap.get(assistantId);
 	}
 
-	const assistantById = $derived(new Map(assistants.map((a) => [a.id, a])));
-
 	let pageSize = $state(DEFAULT_PAGE_SIZE);
 	let hasAssistants = $state(false);
 	$effect.pre(() => {
@@ -221,19 +219,11 @@
 	{/if}
 
 	{#snippet leaderboardLink(entry: AssistantLeaderboardEntry)}
-		{@const a = assistantById.get(entry.assistant_id)}
 		<a
 			href="/dashboard/assistants/{entry.assistant_id}"
-			class="text-muted-foreground hover:text-primary flex items-center gap-1.5 truncate text-xs transition-colors"
+			class="text-muted-foreground hover:text-primary block truncate text-xs transition-colors"
 		>
-			<Avatar
-				id={entry.assistant_id}
-				name={a?.name ?? entry.assistant_name}
-				avatarUrl={a?.avatar_url}
-				size="xs"
-				class="h-4 w-4 ring-0 ring-offset-0"
-			/>
-			<span class="truncate">{entry.assistant_name}</span>
+			{entry.assistant_name}
 		</a>
 	{/snippet}
 
@@ -358,7 +348,7 @@
 		<EmptyState icon={User} title={m.assistants_noassistants()} description={m.assistants_noassistantsdescription()}>
 			<div class="mx-auto mt-6 grid max-w-sm gap-3 text-left">
 				<div class="bg-muted/50 flex items-start gap-3 rounded-xl p-3">
-					<div class="bg-primary/10 text-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
+					<div class="bg-primary/10 text-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-full">
 						<Mic class="h-4 w-4" />
 					</div>
 					<div>
@@ -367,7 +357,7 @@
 					</div>
 				</div>
 				<div class="bg-muted/50 flex items-start gap-3 rounded-xl p-3">
-					<div class="bg-primary/10 text-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
+					<div class="bg-primary/10 text-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-full">
 						<Globe class="h-4 w-4" />
 					</div>
 					<div>
@@ -376,7 +366,7 @@
 					</div>
 				</div>
 				<div class="bg-muted/50 flex items-start gap-3 rounded-xl p-3">
-					<div class="bg-primary/10 text-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
+					<div class="bg-primary/10 text-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-full">
 						<MessageSquare class="h-4 w-4" />
 					</div>
 					<div>

@@ -45,12 +45,11 @@
 	}> | null = $state(null);
 
 	interface Props {
-		compact?: boolean;
 		class?: string;
 		context?: string;
 	}
 
-	let { compact = false, class: className, context }: Props = $props();
+	let { class: className, context }: Props = $props();
 
 	let instanceId = $state('');
 	let faxNumber = $state('');
@@ -339,39 +338,35 @@
 			e.preventDefault();
 			handleSubmit();
 		}}
-		class={cn('flex w-full gap-3', compact ? 'flex-row' : 'flex-col sm:flex-row')}
+		class="w-full"
 	>
 		<HoneypotField id="demo-call-fax-{instanceId}" bind:value={faxNumber} />
-		<div class="flex-1">
-			<label for="test-call-phone-{instanceId}" class="sr-only">{m.website_testcall_phonelabel()}</label>
+		<label for="test-call-phone-{instanceId}" class="sr-only">{m.website_testcall_phonelabel()}</label>
+		<div
+			class={cn(
+				'border-input bg-background focus-within:border-primary focus-within:ring-primary/20 flex w-full items-center rounded-full border shadow-[var(--shadow-inset)] transition-colors focus-within:ring-2 [&_input]:focus-visible:ring-0 [&_input]:focus-visible:ring-offset-0',
+				'h-14 pr-1.5 pl-1.5'
+			)}
+		>
 			<PhoneInput
 				id="test-call-phone-{instanceId}"
 				bind:value={phoneNumber}
 				placeholder={m.common_phone_placeholder()}
 				enterkeyhint="send"
-				wrapperClass={cn('text-base', compact && 'text-sm')}
-				class={cn(
-					'h-12 rounded-xl py-3 pr-4 shadow-[var(--shadow-inset)]',
-					'focus-visible:border-primary focus-visible:ring-primary/20',
-					compact && 'h-11'
-				)}
+				shape="bare"
+				wrapperClass="min-w-0 flex-1 text-base"
+				class="h-full pl-15"
 			>
 				{#snippet leadingIcon()}
 					<Phone class="h-4.5 w-4.5" />
 				{/snippet}
 			</PhoneInput>
+			<Button type="submit" variant="default" size="default" class="shrink-0" disabled={!isPhoneValid}>
+				{m.website_testcall_submit()}
+			</Button>
 		</div>
-		<Button
-			type="submit"
-			variant="default"
-			size={compact ? 'default' : 'lg'}
-			class={cn('shrink-0', !compact && 'px-8')}
-			disabled={!isPhoneValid}
-		>
-			{m.website_testcall_submit()}
-		</Button>
 	</form>
-	<p class={cn('text-muted-foreground mt-2', compact ? 'text-xs' : 'text-sm')}>
+	<p class="text-muted-foreground mt-2 text-sm">
 		{m.website_testcall_consent()}
 	</p>
 </div>

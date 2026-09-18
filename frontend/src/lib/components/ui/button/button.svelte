@@ -1,9 +1,9 @@
 <script lang="ts" module>
-	import { tv, type VariantProps } from 'tailwind-variants';
+	import { variants, type VariantProps } from '$lib/components/ui/variants';
 	import type { HTMLAnchorAttributes, HTMLButtonAttributes } from 'svelte/elements';
 
-	export const buttonVariants = tv({
-		base: 'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-medium ring-offset-background transition-colors duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 cursor-pointer touch-manipulation select-none',
+	export const buttonVariants = variants({
+		base: 'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full text-sm font-medium ring-offset-background transition-colors duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 cursor-pointer touch-manipulation select-none',
 		variants: {
 			variant: {
 				default: 'btn-default bg-primary text-primary-foreground border border-primary',
@@ -14,9 +14,9 @@
 				link: 'text-primary underline-offset-4 hover:underline'
 			},
 			size: {
-				default: 'h-11 px-4 py-2.5',
-				sm: 'h-10 rounded-lg px-3 pointer-coarse:h-11',
-				lg: 'h-12 rounded-lg px-6',
+				default: 'h-11 px-5 py-2.5',
+				sm: 'h-10 px-4 pointer-coarse:h-11',
+				lg: 'h-12 px-7',
 				icon: 'h-11 w-11'
 			}
 		},

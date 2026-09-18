@@ -3,7 +3,6 @@
 # rebuild triggers when local-only files change.
 
 # Local node_modules — Docker builds its own from package-lock.json.
-node_modules
 **/node_modules
 
 # SvelteKit / Vite / build artefacts (the build runs inside the image).
@@ -24,7 +23,7 @@ coverage
 scripts/marketing-screenshots/node_modules
 
 # Editor / OS noise.
-.DS_Store
+**/.DS_Store
 .vscode
 .idea
 .claude

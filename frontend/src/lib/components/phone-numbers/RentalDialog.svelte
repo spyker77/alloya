@@ -281,7 +281,7 @@
 						type="button"
 						onclick={refreshNumbers}
 						disabled={isSubmitting || isLoadingNumbers || !regionId}
-						class="text-muted-foreground hover:bg-muted inline-flex min-h-8 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:opacity-50 pointer-coarse:min-h-11"
+						class="text-muted-foreground hover:bg-muted inline-flex min-h-8 items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50 pointer-coarse:min-h-11"
 						aria-label={m.settings_phonerental_refresh()}
 						title={m.settings_phonerental_refresh()}
 					>
@@ -305,7 +305,7 @@
 								type="button"
 								onclick={() => (selectedCode = n.id)}
 								disabled={isSubmitting}
-								class="flex w-full items-center justify-between gap-3 rounded-md border px-3 py-2 text-left transition-colors disabled:opacity-50 {isSelected
+								class="flex w-full items-center justify-between gap-3 rounded-full border px-4 py-2 text-left transition-colors disabled:opacity-50 {isSelected
 									? 'border-primary bg-primary/5'
 									: 'hover:bg-muted border-transparent'}"
 							>

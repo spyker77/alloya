@@ -175,7 +175,7 @@
 
 						<div class={cn('flex justify-center', reverse && 'lg:order-first')}>
 							<div
-								class="glass-frosted border-surface-border relative flex aspect-square w-full max-w-sm items-center justify-center rounded-3xl border"
+								class="surface-frosted border-surface-border relative flex aspect-square w-full max-w-sm items-center justify-center rounded-3xl border"
 							>
 								<div class="bg-primary/10 absolute inset-0 rounded-3xl"></div>
 								<div class="relative flex flex-col items-center gap-4">
@@ -224,10 +224,10 @@
 				<a
 					href={`/solutions/${other.slug}`}
 					data-pressable
-					class="glass border-surface-border group hover:shadow-soft-sm duration-slow flex items-center gap-4 rounded-xl border p-5 transition-[transform,box-shadow] hover:-translate-y-0.5"
+					class="surface border-surface-border group hover:shadow-soft-sm duration-slow flex items-center gap-4 rounded-xl border p-5 transition-[transform,box-shadow] hover:-translate-y-0.5"
 				>
 					<div
-						class={cn('flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-white', other.colorClass)}
+						class={cn('flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-white', other.colorClass)}
 					>
 						<other.icon class="h-6 w-6" aria-hidden="true" />
 					</div>

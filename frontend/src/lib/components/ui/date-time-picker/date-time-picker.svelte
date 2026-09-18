@@ -124,14 +124,14 @@
 					<DatePicker.Header class="flex items-center justify-between pb-3">
 						<DatePicker.PrevButton
 							data-pressable
-							class="hover:bg-muted inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md transition-colors"
+							class="hover:bg-muted inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-colors"
 						>
 							<ChevronLeft class="h-4 w-4" />
 						</DatePicker.PrevButton>
 						<DatePicker.Heading class="text-sm font-medium" />
 						<DatePicker.NextButton
 							data-pressable
-							class="hover:bg-muted inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md transition-colors"
+							class="hover:bg-muted inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-colors"
 						>
 							<ChevronRight class="h-4 w-4" />
 						</DatePicker.NextButton>
@@ -155,7 +155,7 @@
 											<DatePicker.Cell {date} month={month.value} class="relative p-0 text-center text-sm">
 												<DatePicker.Day
 													class={cn(
-														'duration-fast relative inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent text-sm font-normal transition-colors',
+														'duration-fast relative inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-transparent bg-transparent text-sm font-normal transition-colors',
 														'hover:bg-muted',
 														'data-[selected]:bg-primary data-[selected]:text-primary-foreground data-[selected]:font-medium',
 														'data-[disabled]:text-muted-foreground/30 data-[disabled]:pointer-events-none',

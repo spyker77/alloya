@@ -21,7 +21,7 @@
 </script>
 
 <div class={cn('w-full', className)}>
-	<div class="glass-frosted border-surface-border rounded-2xl border p-6 sm:p-8">
+	<div class="surface-frosted border-surface-border rounded-2xl border p-6 sm:p-8">
 		<div class="grid grid-cols-1 gap-6 md:grid-cols-3 md:gap-8">
 			{#each stats as stat, i (i)}
 				<div class="text-center">

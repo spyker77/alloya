@@ -680,7 +680,6 @@ export const dashboard_suspendedphones_topup = (): string => 'Пополнить
 export const dashboard_runway_title_minutes = (): string => 'Минуты';
 export const dashboard_runway_title_trial = (): string => 'Пробные минуты';
 export const dashboard_runway_title_balance = (): string => 'Баланс';
-export const dashboard_runway_minutes_value = (p: { minutes: string }): string => `${p.minutes} мин`;
 export const dashboard_runway_ok = (): string => 'Можно звонить';
 export const dashboard_runway_low = (): string => 'Минуты заканчиваются';
 export const dashboard_runway_on_balance = (): string => 'Звонки оплачиваются с баланса';

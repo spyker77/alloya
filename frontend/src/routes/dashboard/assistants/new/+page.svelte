@@ -202,7 +202,7 @@
 							: 'border-input hover:border-primary/50'}"
 					>
 						<div
-							class="mb-3 flex h-10 w-10 items-center justify-center rounded-lg {selectedRole === role.role
+							class="mb-3 flex h-10 w-10 items-center justify-center rounded-full {selectedRole === role.role
 								? 'bg-primary text-primary-foreground'
 								: 'bg-muted text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary'}"
 						>

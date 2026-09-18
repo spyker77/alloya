@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { cn } from '$lib/utils';
-	import { inputVariants } from '$lib/components/ui/control-variants';
+	import { inputVariants, type InputVariantProps } from '$lib/components/ui/control-variants';
 	import type { Snippet } from 'svelte';
 	import type { HTMLInputAttributes } from 'svelte/elements';
 
@@ -8,6 +8,7 @@
 		class?: string;
 		value?: string | number | null;
 		invalid?: boolean;
+		shape?: InputVariantProps['shape'];
 		leftAdornment?: Snippet;
 		rightAdornment?: Snippet;
 		wrapperClass?: string;
@@ -19,6 +20,7 @@
 		value = $bindable(''),
 		type = 'text',
 		invalid = false,
+		shape = 'pill',
 		leftAdornment,
 		rightAdornment,
 		...restProps
@@ -26,7 +28,7 @@
 
 	const hasAdornment = $derived(!!leftAdornment || !!rightAdornment);
 	const shellClass = $derived(
-		cn(inputVariants({ invalid }), 'file:border-0 file:bg-transparent file:text-sm file:font-medium')
+		cn(inputVariants({ invalid, shape }), 'file:border-0 file:bg-transparent file:text-sm file:font-medium')
 	);
 </script>
 
@@ -39,21 +41,21 @@
 			class={cn(
 				shellClass,
 				'peer text-[length:inherit] leading-[inherit]',
-				leftAdornment && 'pl-10',
-				rightAdornment && 'pr-10',
+				leftAdornment && 'pl-11',
+				rightAdornment && 'pr-11',
 				className
 			)}
 			{...restProps}
 		/>
 		{#if leftAdornment}
 			<span
-				class="peer-placeholder-shown:text-muted-foreground pointer-events-none absolute top-1/2 left-3 flex -translate-y-1/2 items-center peer-disabled:opacity-50"
+				class="peer-placeholder-shown:text-muted-foreground pointer-events-none absolute top-1/2 left-4 flex -translate-y-1/2 items-center peer-disabled:opacity-50"
 			>
 				{@render leftAdornment()}
 			</span>
 		{/if}
 		{#if rightAdornment}
-			<span class="absolute top-1/2 right-3 flex -translate-y-1/2 items-center peer-disabled:opacity-50">
+			<span class="absolute top-1/2 right-4 flex -translate-y-1/2 items-center peer-disabled:opacity-50">
 				{@render rightAdornment()}
 			</span>
 		{/if}

@@ -22,7 +22,7 @@
 
 <Section pad="bottom">
 	<div class="website-container">
-		<div class="glass border-surface-border shadow-soft-lg mx-auto max-w-3xl rounded-3xl border p-8 sm:p-12">
+		<div class="surface border-surface-border shadow-soft-lg mx-auto max-w-3xl rounded-3xl border p-8 sm:p-12">
 			<p class="text-muted-foreground text-base leading-relaxed sm:text-lg">
 				{m.website_about_mission_description()}
 			</p>
@@ -80,7 +80,7 @@
 <Section>
 	<div class="website-container">
 		<div
-			class="glass border-surface-border shadow-soft-lg mx-auto flex max-w-3xl flex-col items-center gap-6 rounded-3xl border p-8 text-center sm:p-12"
+			class="surface border-surface-border shadow-soft-lg mx-auto flex max-w-3xl flex-col items-center gap-6 rounded-3xl border p-8 text-center sm:p-12"
 		>
 			<div class="bg-primary/10 flex h-16 w-16 items-center justify-center rounded-2xl">
 				<MapPin class="text-primary h-8 w-8" aria-hidden="true" />

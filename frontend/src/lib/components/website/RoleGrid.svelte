@@ -17,7 +17,7 @@
 		{@const msgs = websiteRoleMessages(role.i18nKey)}
 		<TileCard href={`/assistants/${role.slug}`} label={msgs?.name() ?? role.slug} description={msgs?.tagline()}>
 			{#snippet tile()}
-				<div class={cn('flex h-12 w-12 items-center justify-center rounded-xl text-white', role.colorClass)}>
+				<div class={cn('flex h-12 w-12 items-center justify-center rounded-full text-white', role.colorClass)}>
 					<role.icon class="h-6 w-6" aria-hidden="true" />
 				</div>
 			{/snippet}

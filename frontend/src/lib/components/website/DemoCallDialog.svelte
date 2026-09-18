@@ -109,7 +109,7 @@
 			<button
 				type="button"
 				onclick={handleReset}
-				class="text-muted-foreground hover:bg-muted hover:text-foreground absolute top-0 right-0 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
+				class="text-muted-foreground hover:bg-muted hover:text-foreground absolute top-0 right-0 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
 			>
 				<X class="h-4 w-4" />
 				<span class="sr-only">{m.common_close()}</span>
@@ -166,7 +166,7 @@
 					<button
 						type="button"
 						onclick={handleReset}
-						class="text-muted-foreground hover:bg-muted hover:text-foreground -mr-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
+						class="text-muted-foreground hover:bg-muted hover:text-foreground -mr-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
 					>
 						<X class="h-4 w-4" />
 						<span class="sr-only">{m.common_close()}</span>
@@ -243,7 +243,7 @@
 			<button
 				type="button"
 				onclick={handleReset}
-				class="text-muted-foreground hover:bg-muted hover:text-foreground absolute top-0 right-0 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
+				class="text-muted-foreground hover:bg-muted hover:text-foreground absolute top-0 right-0 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
 			>
 				<X class="h-4 w-4" />
 				<span class="sr-only">{m.common_close()}</span>

@@ -124,7 +124,7 @@
 						class="group card-interactive border-input hover:border-primary/50 relative flex flex-col items-start rounded-lg border p-4 text-left disabled:cursor-not-allowed disabled:opacity-60"
 					>
 						<div
-							class="bg-muted text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary mb-3 flex h-10 w-10 items-center justify-center rounded-lg"
+							class="bg-muted text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary mb-3 flex h-10 w-10 items-center justify-center rounded-full"
 						>
 							{#if applyingId === template.id}
 								<Spinner class="h-5 w-5" />

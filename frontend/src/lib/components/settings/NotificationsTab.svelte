@@ -200,8 +200,8 @@
 							<div class="flex min-w-0 items-start gap-3">
 								<div
 									class={comingSoon
-										? 'bg-muted text-muted-foreground flex h-9 w-9 shrink-0 items-center justify-center rounded-lg grayscale'
-										: 'bg-muted text-muted-foreground flex h-9 w-9 shrink-0 items-center justify-center rounded-lg'}
+										? 'bg-muted text-muted-foreground flex h-9 w-9 shrink-0 items-center justify-center rounded-full grayscale'
+										: 'bg-muted text-muted-foreground flex h-9 w-9 shrink-0 items-center justify-center rounded-full'}
 								>
 									<Icon class="h-4 w-4" />
 								</div>

@@ -17,7 +17,7 @@
 
 <div
 	class={cn(
-		'glass-frosted border-surface-border shadow-soft card-interactive overflow-hidden rounded-2xl border p-6 sm:p-8',
+		'surface-frosted border-surface-border shadow-soft card-interactive overflow-hidden rounded-2xl border p-6 sm:p-8',
 		className
 	)}
 >

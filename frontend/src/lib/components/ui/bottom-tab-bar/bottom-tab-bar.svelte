@@ -169,10 +169,10 @@
 						href={child.href}
 						aria-current={page.url.pathname === child.href ? 'page' : undefined}
 						role="menuitem"
-						class="hover:bg-muted active:bg-muted flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors"
+						class="hover:bg-muted active:bg-muted flex items-center gap-3 rounded-full px-3 py-2.5 transition-colors"
 						onclick={() => (openChildrenIndex = -1)}
 					>
-						<div class={cn('flex h-7 w-7 shrink-0 items-center justify-center rounded-md', child.colorClass)}>
+						<div class={cn('flex h-7 w-7 shrink-0 items-center justify-center rounded-full', child.colorClass)}>
 							<child.icon class="h-3.5 w-3.5 text-white" aria-hidden="true" />
 						</div>
 						<div class="min-w-0 flex-1">
@@ -186,13 +186,13 @@
 					<button
 						type="button"
 						role="menuitem"
-						class="hover:bg-muted active:bg-muted flex w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 transition-colors"
+						class="hover:bg-muted active:bg-muted flex w-full cursor-pointer items-center gap-3 rounded-full px-3 py-2.5 transition-colors"
 						onclick={() => {
 							openChildrenIndex = -1;
 							child.action!();
 						}}
 					>
-						<div class={cn('flex h-7 w-7 shrink-0 items-center justify-center rounded-md', child.colorClass)}>
+						<div class={cn('flex h-7 w-7 shrink-0 items-center justify-center rounded-full', child.colorClass)}>
 							<child.icon class="h-3.5 w-3.5 text-white" aria-hidden="true" />
 						</div>
 						<div class="min-w-0 flex-1 text-left">
@@ -233,7 +233,7 @@
 		>
 			{#if indicatorReady && activeIndex >= 0}
 				<div
-					class="bg-muted ease-spring duration-fast pointer-events-none absolute top-1 rounded-[calc(var(--radius-xl)-4px)] transition-[left,width]"
+					class="bg-muted ease-spring duration-fast pointer-events-none absolute top-1 rounded-full transition-[left,width]"
 					style:left="{indicatorLeft}px"
 					style:width="{indicatorWidth}px"
 					style:height="{indicatorHeight}px"

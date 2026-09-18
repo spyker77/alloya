@@ -93,7 +93,7 @@
 							value={opt.label}
 							keywords={opt.keywords}
 							onSelect={() => choose(opt.value)}
-							class="data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-2 rounded-sm px-2 py-2 text-sm transition-colors"
+							class="data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-2 rounded-full px-2 py-2 text-sm transition-colors"
 						>
 							<Check class={cn('h-4 w-4 shrink-0', opt.value === value ? 'opacity-100' : 'opacity-0')} />
 							<span class="truncate">{opt.label}</span>

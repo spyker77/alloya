@@ -1,5 +1,4 @@
 @import '@fontsource-variable/onest';
-@import '@fontsource-variable/unbounded';
 @import '@fontsource-variable/jetbrains-mono';
 @import 'tailwindcss';
 
@@ -438,18 +437,26 @@
 	   Border radius — semantic scale, intent-driven.
 	   Each tier maps to one class of UI element. Don't mix tiers within a role.
 
-	   sm (6px)   — tiny details: kbd shortcuts, code chips, status pills, dots
-	   md (8px)   — small surfaces: avatars, compact tiles, secondary badges
-	   lg (12px)  — interactive controls + their dropdowns: Button, Input, Select, hover tiles
+	   full       — EVERY control and every selectable item: Button, Input, Select,
+	                nav and menu rows, chips, switches, icon buttons, avatars, badges.
+	                If a person can click it or pick it, it is a pill or a circle.
+	   sm (6px)   — tiny details: kbd shortcuts, code chips, dots, skeleton slivers
+	   md (8px)   — small non-interactive surfaces: checkbox, inline notices, code blocks
+	   lg (12px)  — inner panels nested inside a card: audio player body, QR panel, logo tiles
 	   xl (16px)  — standalone floating chrome: Dialog, command palette, popover panel, default Card
-	   2xl (20px) — marketing cards: FeatureCard, role icons, PlatformFeature
-	   3xl (24px) — showcase cards: mission, about-this-role, calculators
-	   full       — circles and pills
+	   2xl (20px) — marketing cards: FeatureCard, chat bubbles, PlatformFeature
+	   3xl (24px) — showcase cards: mission, about-this-role, calculators, drop zones
+
+	   Content keeps its own shape: third-party logos stay squircles rather than
+	   being clipped into circles, and chart marks are never pills.
+	   Multi-line entry (textarea) is a surface, not a control — it takes `lg`.
 
 	   `--radius-2xl` and `--radius-3xl` are defined explicitly (Tailwind's
 	   default for 2xl is 1rem = same as our xl, which collided 60 + 36
 	   callsites into visually-identical output). Self-document the scale here
 	   so the rest of the codebase can rely on the steps actually stepping.
+	   The rect tiers describe SURFACES only; controls left this scale when the
+	   pill language landed, so a rect radius on something clickable is a bug.
 	   ───────────────────────────────────────────────────────────────────────── */
 	--radius-sm: 0.375rem; /*  6px */
 	--radius-md: 0.5rem; /*  8px */
@@ -961,6 +968,23 @@ html {
 	@apply bg-card/60;
 	-webkit-backdrop-filter: blur(var(--blur-lg));
 	backdrop-filter: blur(var(--blur-lg));
+}
+
+/* Opaque tiers — the same fill as `glass`/`glass-frosted` with no backdrop blur.
+   Use these whenever the surface sits on a FLAT background, which is almost every
+   card below the fold: the brand orb is the `decoration` of `HeroSection`, and that
+   section is `overflow-hidden`, so nothing after the hero has anything to bleed
+   through. Blurring a flat colour returns the same colour, so `glass` there costs a
+   full compositor capture + blur every frame of a scroll and renders identically.
+   Keep `glass` for surfaces that genuinely pass over moving content: the sticky
+   header, dialogs, popovers, the command palette, the bottom tab bar, chart
+   tooltips, and cards laid over the orb or a gradient. */
+@utility surface {
+	@apply bg-card/80;
+}
+
+@utility surface-frosted {
+	@apply bg-card/60;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════

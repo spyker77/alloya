@@ -136,7 +136,7 @@
 				</div>
 			</div>
 
-			<div class="glass border-border/30 shadow-soft rounded-2xl border p-6 sm:p-8">
+			<div class="surface border-border/30 shadow-soft rounded-2xl border p-6 sm:p-8">
 				{#if submitted}
 					<div class="flex flex-col items-center justify-center py-12 text-center" role="status" aria-live="polite">
 						<CircleCheck class="text-primary mb-4 h-12 w-12" aria-hidden="true" />

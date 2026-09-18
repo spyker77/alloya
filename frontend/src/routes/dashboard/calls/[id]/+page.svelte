@@ -849,7 +849,7 @@
 				<CardHeader class="pb-4">
 					<div class="flex items-start justify-between">
 						<div class="flex items-center gap-3">
-							<div class="skeleton-shimmer h-10 w-10 rounded-xl"></div>
+							<div class="skeleton-shimmer h-10 w-10 rounded-full"></div>
 							<div>
 								<div class="skeleton-shimmer mb-2 h-5 w-32 rounded-sm"></div>
 								<div class="skeleton-shimmer h-4 w-24 rounded-sm"></div>
@@ -897,7 +897,7 @@
 						<div class="flex flex-wrap items-start justify-between gap-2">
 							<div class="flex items-center gap-3">
 								<div
-									class="flex h-10 w-10 items-center justify-center rounded-xl {call.direction ===
+									class="flex h-10 w-10 items-center justify-center rounded-full {call.direction ===
 									CallDirection.OUTGOING
 										? 'bg-success-muted'
 										: 'bg-info-muted'}"
@@ -976,7 +976,7 @@
 										{#each configTimeline as segment, i (i)}
 											<button
 												type="button"
-												class="hover:bg-muted focus-visible:ring-ring -mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-md p-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none pointer-coarse:min-h-11"
+												class="hover:bg-muted focus-visible:ring-ring -mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-full p-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none pointer-coarse:min-h-11"
 												onclick={() => openConfig(segment.name, segment.config)}
 											>
 												<Avatar id={segment.assistant_id || String(i)} name={segment.name || '?'} size="md" />
@@ -1002,7 +1002,7 @@
 									{@const entryConfig = call.assistant_config}
 									<button
 										type="button"
-										class="hover:bg-muted focus-visible:ring-ring -mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-md p-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none pointer-coarse:min-h-11"
+										class="hover:bg-muted focus-visible:ring-ring -mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-full p-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none pointer-coarse:min-h-11"
 										onclick={() => openConfig(entryConfig.name, entryConfig)}
 									>
 										{#if assistant}

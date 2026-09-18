@@ -100,7 +100,7 @@
 		<div bind:this={navContainerEl} class="relative hidden items-center gap-1 lg:flex">
 			{#if indicatorReady && activeNavIndex >= 0}
 				<div
-					class="bg-muted ease-spring duration-fast pointer-events-none absolute inset-y-0 rounded-lg transition-[left,width]"
+					class="bg-muted ease-spring duration-fast pointer-events-none absolute inset-y-0 rounded-full transition-[left,width]"
 					style:left="{indicatorLeft}px"
 					style:width="{indicatorWidth}px"
 				></div>
@@ -112,7 +112,7 @@
 				aria-current={isActive('/platform') ? 'page' : undefined}
 				data-pressable
 				class={cn(
-					'relative rounded-lg px-4 py-2 text-sm font-medium transition-colors',
+					'relative rounded-full px-4 py-2 text-sm font-medium transition-colors',
 					isActive('/platform') ? 'text-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
 				)}
 			>
@@ -125,7 +125,7 @@
 					data-pressable
 					aria-current={isActivePrefix('/solutions') ? 'page' : undefined}
 					class={cn(
-						'relative flex cursor-pointer items-center gap-1 rounded-lg px-4 py-2 text-sm font-medium transition-colors',
+						'relative flex cursor-pointer items-center gap-1 rounded-full px-4 py-2 text-sm font-medium transition-colors',
 						isActivePrefix('/solutions')
 							? 'text-foreground'
 							: 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
@@ -159,11 +159,11 @@
 										aria-current={isActive(entry.href) ? 'page' : undefined}
 										onclick={() => (isSolutionsOpen = false)}
 										data-pressable
-										class="hover:bg-muted flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors"
+										class="hover:bg-muted flex items-center gap-3 rounded-full px-3 py-2.5 transition-colors"
 									>
 										<div
 											class={cn(
-												'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white',
+												'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white',
 												entry.colorClass
 											)}
 										>
@@ -187,7 +187,7 @@
 					data-pressable
 					aria-current={isActivePrefix('/assistants') ? 'page' : undefined}
 					class={cn(
-						'relative flex cursor-pointer items-center gap-1 rounded-lg px-4 py-2 text-sm font-medium transition-colors',
+						'relative flex cursor-pointer items-center gap-1 rounded-full px-4 py-2 text-sm font-medium transition-colors',
 						isActivePrefix('/assistants')
 							? 'text-foreground'
 							: 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
@@ -213,11 +213,11 @@
 									aria-current={isActive(`/assistants/${role.slug}`) ? 'page' : undefined}
 									onclick={() => (isAssistantsOpen = false)}
 									data-pressable
-									class="hover:bg-muted flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors"
+									class="hover:bg-muted flex items-center gap-3 rounded-full px-3 py-2.5 transition-colors"
 								>
 									<div
 										class={cn(
-											'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white',
+											'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white',
 											role.colorClass
 										)}
 									>
@@ -240,7 +240,7 @@
 				aria-current={isActive('/pricing') ? 'page' : undefined}
 				data-pressable
 				class={cn(
-					'relative rounded-lg px-4 py-2 text-sm font-medium transition-colors',
+					'relative rounded-full px-4 py-2 text-sm font-medium transition-colors',
 					isActive('/pricing') ? 'text-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
 				)}
 			>
@@ -252,7 +252,7 @@
 			<button
 				type="button"
 				onclick={() => theme.toggle()}
-				class="text-muted-foreground hover:text-foreground hover:bg-muted flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-lg p-2 transition-colors"
+				class="text-muted-foreground hover:text-foreground hover:bg-muted flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full p-2 transition-colors"
 				aria-label={theme.resolved === 'dark' ? m.nav_lightmode() : m.nav_darkmode()}
 				data-pressable
 			>

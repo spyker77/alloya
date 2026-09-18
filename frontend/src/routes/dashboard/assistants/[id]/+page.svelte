@@ -478,19 +478,19 @@
 							<div class="grid gap-4 @2xl:grid-cols-2">
 								<div class="space-y-2">
 									<div class="skeleton-shimmer h-4 w-16 rounded-sm"></div>
-									<div class="skeleton-shimmer h-10 w-full rounded-sm"></div>
+									<div class="skeleton-shimmer h-10 w-full rounded-full"></div>
 								</div>
 								<div class="space-y-2">
 									<div class="skeleton-shimmer h-4 w-20 rounded-sm"></div>
-									<div class="skeleton-shimmer h-10 w-full rounded-sm"></div>
+									<div class="skeleton-shimmer h-10 w-full rounded-full"></div>
 								</div>
 							</div>
 						</CardContent>
 					</Card>
 				{/each}
 				<div class="flex gap-4">
-					<div class="skeleton-shimmer h-10 w-32 rounded-sm"></div>
-					<div class="skeleton-shimmer h-10 w-24 rounded-sm"></div>
+					<div class="skeleton-shimmer h-10 w-32 rounded-full"></div>
+					<div class="skeleton-shimmer h-10 w-24 rounded-full"></div>
 				</div>
 			</div>
 		{:else if assistant}

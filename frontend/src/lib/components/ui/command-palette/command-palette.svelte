@@ -161,7 +161,7 @@
 					<button
 						type="button"
 						onclick={() => (open = false)}
-						class="text-muted-foreground hover:text-foreground shrink-0 rounded-md px-2 py-1 text-xs font-medium pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-fine:sm:hidden"
+						class="text-muted-foreground hover:text-foreground shrink-0 rounded-full px-2 py-1 text-xs font-medium pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-fine:sm:hidden"
 					>
 						{m.commandpalette_footer_close()}
 					</button>
@@ -188,7 +188,7 @@
 									keywords={item.keywords}
 									onSelect={() => handleSelect(item)}
 									aria-current={isCurrentDestination(item.href) ? 'page' : undefined}
-									class="data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-3 rounded-lg px-2 py-3 text-sm transition-colors sm:py-2.5 pointer-coarse:min-h-11"
+									class="data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-3 rounded-full px-2 py-3 text-sm transition-colors sm:py-2.5 pointer-coarse:min-h-11"
 								>
 									{#if item.icon}
 										<item.icon class="text-muted-foreground h-4 w-4 shrink-0" />
@@ -211,7 +211,7 @@
 										value={resolveLabel(item)}
 										keywords={item.keywords}
 										onSelect={() => handleSelect(item)}
-										class="group data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2.5 text-sm transition-colors pointer-coarse:min-h-11"
+										class="group data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-3 rounded-full px-2 py-2.5 text-sm transition-colors pointer-coarse:min-h-11"
 									>
 										{#if item.icon}
 											<item.icon class="text-muted-foreground h-4 w-4 shrink-0" />
@@ -243,7 +243,7 @@
 										value={resolveLabel(item)}
 										keywords={item.keywords}
 										onSelect={() => handleSelect(item)}
-										class="data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-3 rounded-lg px-2 py-3 text-sm transition-colors sm:py-2.5 pointer-coarse:min-h-11"
+										class="data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-3 rounded-full px-2 py-3 text-sm transition-colors sm:py-2.5 pointer-coarse:min-h-11"
 									>
 										{#if item.icon}
 											<item.icon class="text-muted-foreground h-4 w-4 shrink-0" />
@@ -271,7 +271,7 @@
 									value={resolveLabel(item)}
 									keywords={item.keywords}
 									onSelect={() => handleSelect(item)}
-									class="data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-3 rounded-lg px-2 py-3 text-sm transition-colors sm:py-2.5 pointer-coarse:min-h-11"
+									class="data-[selected]:bg-muted data-[selected]:text-foreground flex cursor-pointer items-center gap-3 rounded-full px-2 py-3 text-sm transition-colors sm:py-2.5 pointer-coarse:min-h-11"
 								>
 									{#if item.icon}
 										<item.icon class="text-muted-foreground h-4 w-4 shrink-0" />

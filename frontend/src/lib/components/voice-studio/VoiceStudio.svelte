@@ -95,7 +95,7 @@
 					placeholder={m.assistants_voicestudio_phraseplaceholder()}
 					{disabled}
 					aria-label={m.assistants_voicestudio_phraselabel()}
-					class="text-foreground/85 placeholder:text-muted-foreground/50 hover:bg-muted/40 focus:bg-muted/20 resize-none rounded-xl border-0 bg-transparent px-8 py-1.5 text-center text-base leading-relaxed shadow-none transition-colors focus-visible:ring-0"
+					class="text-foreground/85 placeholder:text-muted-foreground/50 hover:bg-muted/40 focus:bg-muted/20 resize-none border-0 bg-transparent px-8 py-1.5 text-center text-base leading-relaxed shadow-none transition-colors focus-visible:ring-0"
 				/>
 				<Pencil
 					class="text-muted-foreground/40 group-hover:text-muted-foreground/70 pointer-events-none absolute top-2 right-2.5 h-3.5 w-3.5 transition-colors"
@@ -117,7 +117,7 @@
 						{disabled}
 						aria-pressed={active}
 						class={cn(
-							'card-interactive flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm disabled:opacity-60',
+							'card-interactive flex items-center gap-2 rounded-full border px-3 py-2 text-left text-sm disabled:opacity-60',
 							active ? 'border-primary bg-primary/10 text-primary shadow-soft' : 'border-border hover:bg-muted/60'
 						)}
 					>
@@ -146,7 +146,7 @@
 					{disabled}
 					aria-pressed={active}
 					class={cn(
-						'card-interactive rounded-lg border px-3 py-2 text-sm disabled:opacity-60',
+						'card-interactive rounded-full border px-3 py-2 text-sm disabled:opacity-60',
 						active ? 'border-primary bg-primary/10 text-primary shadow-soft' : 'border-border hover:bg-muted/60'
 					)}
 				>

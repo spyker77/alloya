@@ -32,7 +32,7 @@
 	{#if showFallback}
 		<TileCard href="/solutions/call-forwarding#codes" label={m.website_forwarding_ops_any()}>
 			{#snippet tile()}
-				<div class="bg-muted flex h-12 w-12 items-center justify-center rounded-xl">
+				<div class="bg-muted flex h-12 w-12 items-center justify-center rounded-full">
 					<Ellipsis class="text-muted-foreground h-6 w-6" aria-hidden="true" />
 				</div>
 			{/snippet}

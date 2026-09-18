@@ -40,7 +40,7 @@ Dockerfile*
 CLAUDE.md
 
 # OS
-.DS_Store
+**/.DS_Store
 
 # Caches & Logs
 .cache/

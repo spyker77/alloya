@@ -191,7 +191,7 @@
 	<div class="relative grid gap-1" style:grid-template-rows="repeat({items.length}, 1fr)">
 		{#if activeIndex >= 0}
 			<div
-				class="bg-sidebar-accent ease-spring duration-fast pointer-events-none absolute inset-x-0 rounded-lg transition-[top]"
+				class="bg-sidebar-accent ease-spring duration-fast pointer-events-none absolute inset-x-0 rounded-full transition-[top]"
 				style:height="calc((100% - {(items.length - 1) * 4}px) / {items.length})"
 				style:top="calc({activeIndex} * ((100% - {(items.length - 1) * 4}px) / {items.length} + 4px))"
 			></div>
@@ -205,7 +205,7 @@
 				aria-current={isActive ? 'page' : undefined}
 				data-pressable
 				class={cn(
-					'relative flex touch-manipulation items-center rounded-lg px-3 py-2.5 text-sm font-medium transition-colors',
+					'relative flex touch-manipulation items-center rounded-full px-4 py-2.5 text-sm font-medium transition-colors',
 					isActive
 						? 'text-sidebar-accent-foreground'
 						: 'text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent'
@@ -257,7 +257,7 @@
 					<button
 						type="button"
 						onclick={toggleSidebar}
-						class="text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
+						class="text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
 						aria-label={isSidebarCollapsed ? m.nav_expandsidebar() : m.nav_collapsesidebar()}
 						aria-keyshortcuts={sidebarShortcutAria}
 						title={`${isSidebarCollapsed ? m.nav_expandsidebar() : m.nav_collapsesidebar()} · ${modifierKey}B`}
@@ -304,7 +304,7 @@
 						type="button"
 						onclick={openCommandPalette}
 						class={cn(
-							'text-sidebar-foreground/40 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground flex w-full cursor-pointer items-center rounded-lg px-3 py-2.5 text-sm transition-colors',
+							'text-sidebar-foreground/40 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground flex w-full cursor-pointer items-center rounded-full px-4 py-2.5 text-sm transition-colors',
 							!isSidebarCollapsed && 'ring-sidebar-border ring-1'
 						)}
 						title={m.commandpalette_hint()}
@@ -349,7 +349,7 @@
 					<button
 						type="button"
 						onclick={toggleTheme}
-						class="text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent flex w-full cursor-pointer touch-manipulation items-center rounded-lg px-3 py-2.5 text-sm font-medium transition-colors"
+						class="text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent flex w-full cursor-pointer touch-manipulation items-center rounded-full px-4 py-2.5 text-sm font-medium transition-colors"
 						data-pressable
 						title={theme.resolved === 'dark' ? m.nav_lightmode() : m.nav_darkmode()}
 					>
@@ -368,7 +368,7 @@
 						href={accountItem.href}
 						aria-current={page.url.pathname.startsWith(accountItem.href) ? 'page' : undefined}
 						data-sveltekit-preload-data="hover"
-						class="text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent flex w-full cursor-pointer touch-manipulation items-center rounded-lg px-3 py-2.5 text-sm font-medium transition-colors"
+						class="text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent flex w-full cursor-pointer touch-manipulation items-center rounded-full px-4 py-2.5 text-sm font-medium transition-colors"
 						data-pressable
 						title={m.nav_account()}
 					>

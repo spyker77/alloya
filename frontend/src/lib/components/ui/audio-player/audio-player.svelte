@@ -316,7 +316,7 @@
 						type="button"
 						onclick={cycleSpeed}
 						disabled={!isLoaded}
-						class="flex h-8 min-w-[3rem] cursor-pointer items-center justify-center rounded-md px-1.5 font-mono text-xs font-medium tabular-nums transition-colors disabled:pointer-events-none disabled:opacity-40 {playbackRate !==
+						class="flex h-8 min-w-[3rem] cursor-pointer items-center justify-center rounded-full px-2.5 font-mono text-xs font-medium tabular-nums transition-colors disabled:pointer-events-none disabled:opacity-40 {playbackRate !==
 						1
 							? 'bg-primary/10 text-primary'
 							: 'text-muted-foreground hover:text-foreground hover:bg-muted'}"

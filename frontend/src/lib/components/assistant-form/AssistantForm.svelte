@@ -510,7 +510,7 @@
 							{@const switchId = `kb-toggle-${item.id}`}
 							{@const isChecked = selectedKnowledgeDocIds.includes(item.id)}
 							<div
-								class="hover:bg-muted/50 flex items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors"
+								class="hover:bg-muted/50 flex items-center justify-between gap-3 rounded-full px-3 py-1.5 transition-colors"
 							>
 								<label for={switchId} class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
 									<FileText class="text-info-700 h-4 w-4 shrink-0" />
@@ -626,7 +626,7 @@
 								{#each sortedIntegrationConnections as connection (connection.id)}
 									{@const switchId = `integration-toggle-${connection.id}`}
 									<div
-										class="hover:bg-muted/50 flex items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors"
+										class="hover:bg-muted/50 flex items-center justify-between gap-3 rounded-full px-3 py-1.5 transition-colors"
 									>
 										<label for={switchId} class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
 											<Plug class="text-primary h-4 w-4 shrink-0" />
@@ -692,7 +692,7 @@
 								{#each availableMcpConnections as connection (connection.id)}
 									{@const switchId = `mcp-toggle-${connection.id}`}
 									<div
-										class="hover:bg-muted/50 flex items-center justify-between gap-3 rounded-md px-2 py-1.5 transition-colors"
+										class="hover:bg-muted/50 flex items-center justify-between gap-3 rounded-full px-3 py-1.5 transition-colors"
 									>
 										<label for={switchId} class="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
 											<Server class="text-primary h-4 w-4 shrink-0" />

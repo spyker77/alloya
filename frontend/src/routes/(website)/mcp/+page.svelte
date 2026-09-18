@@ -129,7 +129,7 @@
 
 <Section pad="bottom">
 	<div class="website-container">
-		<div class="glass border-surface-border shadow-soft-lg mx-auto max-w-3xl rounded-3xl border p-8 sm:p-12">
+		<div class="surface border-surface-border shadow-soft-lg mx-auto max-w-3xl rounded-3xl border p-8 sm:p-12">
 			<p class="text-muted-foreground text-base leading-relaxed sm:text-lg">{m.website_mcp_intro()}</p>
 		</div>
 	</div>
@@ -157,7 +157,7 @@
 			<p class="text-muted-foreground mb-6 text-center text-base leading-relaxed">{m.website_mcp_connect_desc()}</p>
 
 			<TabNavigation tabs={configTabs} activeTab={activeConfig} onTabChange={(id) => (activeConfig = id)} />
-			<div class="glass border-surface-border shadow-soft-lg mt-4 rounded-3xl border p-6 sm:p-8">
+			<div class="surface border-surface-border shadow-soft-lg mt-4 rounded-3xl border p-6 sm:p-8">
 				<div class="mb-3 flex items-center justify-between gap-3">
 					<span class="text-muted-foreground min-w-0 truncate font-mono text-xs">{active.hint}</span>
 					<CopyButton text={active.code} showLabel class="shrink-0" />
@@ -165,7 +165,7 @@
 				<pre class="text-foreground overflow-x-auto text-sm leading-relaxed"><code>{active.code}</code></pre>
 			</div>
 
-			<div class="glass border-surface-border shadow-soft mt-6 rounded-3xl border p-6 sm:p-8">
+			<div class="surface border-surface-border shadow-soft mt-6 rounded-3xl border p-6 sm:p-8">
 				<div class="flex items-start gap-4">
 					<div class="bg-primary/10 flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl">
 						<Terminal class="text-primary h-6 w-6" aria-hidden="true" />
@@ -197,7 +197,7 @@
 			{#each integrations as it (it.slug)}
 				<a
 					href={`/mcp/${it.slug}`}
-					class="glass border-surface-border shadow-soft hover:shadow-soft-lg group card-interactive flex items-center justify-between gap-4 rounded-3xl border p-6"
+					class="surface border-surface-border shadow-soft hover:shadow-soft-lg group card-interactive flex items-center justify-between gap-4 rounded-3xl border p-6"
 				>
 					<div>
 						<h3 class="text-foreground text-lg font-semibold">{it.name}</h3>

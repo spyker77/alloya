@@ -1,7 +1,7 @@
 <script lang="ts" module>
-	import { tv, type VariantProps } from 'tailwind-variants';
+	import { variants, type VariantProps } from '$lib/components/ui/variants';
 
-	export const badgeVariants = tv({
+	export const badgeVariants = variants({
 		base: 'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2',
 		variants: {
 			variant: {

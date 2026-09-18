@@ -77,6 +77,141 @@ than trusting a stale row.
 
 Moved from `backend/tests/BEHAVIOUR_MATRIX.md` on 2026-09-14: the matrix keeps scenario contracts and their instruments; this log keeps dated results. Each entry describes the source and instrument revision it measured, not the current tree. Newest first.
 
+### The pill language, and what the blur was actually costing — 2026-09-18
+
+The founder asked whether ollama.com and elevenlabs.io had something transferable, and named pill buttons.
+Measured rather than guessed: both sites put every control at `border-radius: 9999px`, run controls at
+`font-weight: 400`, set their h1 at weight 500 and 300, and keep **no saturated colour in the chrome at all**.
+Three of those we already matched (tracking −0.025em, leading 1.0, container radii 8–16px); the pills were the
+fourth lever, not the first. That ordering matters and is recorded here because it will come up again: type
+weight (ours is 800) and colour area move the feeling far more than corner radius does.
+
+The conversion itself is in `docs/conventions.md` as a rule. What is worth keeping is the **corrections**, each
+of which came from looking at the running page instead of reasoning about it:
+
+- **A width-ratio rule for pills was wrong.** Invented after the command palette's 462×40 rows looked like they
+  would stretch, then refuted on the assistant form: four fields at 630×44 (14.3:1) are pills and read fine.
+  The distinction is not width but border — an *outlined* wide capsule stretches, a *filled* highlight does not,
+  which is why the palette's selected row looks right as a pill.
+- **A prose-vs-token distinction for inputs was wrong.** Greeting and consent fields were given a rect shape on
+  the theory that a sentence in a capsule reads badly; the same page had two pill fields of identical geometry
+  whose own placeholders are sentences. The exception made one page contradict itself and was removed. Only
+  textarea keeps the rect, because it is a surface.
+- **A blanket square→circle sweep clipped brand marks.** It turned carrier logos (`<img object-contain>`) into
+  circles, cutting the corners of the artwork. Content keeps its own shape; only chrome became circular.
+
+**The blur audit.** `glass` is `bg-card/80` + `blur(16px)`. On `/pricing` that was **16 elements covering 2.16
+viewports**, and the backdrop behind the largest card measured `oklch(0.13 0.005 325)` on the wrapper, on
+`body` and on `html`, with zero canvases on the page — flat colour, so the blur produced identical pixels for a
+full compositor capture and blur on every frame of a scroll. 30 surfaces moved to a new `surface` tier across
+21 files. The structural test that makes this decidable is in the conventions entry.
+
+**Scope, because it was asked:** the blur work is website-only and that is not an omission. The shared `Card`
+primitive has no `backdrop-filter` at all, the only dashboard file containing `glass` is the kitchen-sink
+gallery, and every blur reaching the dashboard comes from floating chrome. Measured: `/pricing` 16 blurred
+elements, assistant detail **2**.
+
+**Bundle audit** (uncompressed first, because that is parse time on a weak phone; gzip second, because that is
+the wire):
+
+| route | chunks | raw | gzip |
+| --- | --- | --- | --- |
+| `/dashboard` | 64 | 597 KB | 193 KB |
+| `/dashboard/calls` | 79 | 789 KB | 242 KB |
+| `/dashboard/settings` | 103 | 958 KB | 293 KB |
+
+Route splitting already works and should not be re-litigated: libphonenumber (152 KB), `@internationalized/date`
+(89 KB), marked+dompurify (70 KB) and a 128 KB image library are all route-scoped, and `+page.ts` fetches five
+endpoints in one `Promise.all` with no waterfall. `tailwind-merge` **is** in the baseline at 225 KB raw /
+61 KB gzipped and **stays** — `cn()` is used in 83 files to resolve real class conflicts, and both removing it
+and trimming its class-group table trade silent styling regressions for bytes. `tailwind-variants` was removed
+(4 call sites, none using slots or compoundVariants, every caller already wrapping in its own `cn()`), replaced
+by a 20-line local `variants.ts`: **−39 KB raw / −12 KB gzipped on every page**.
+
+★A claim made here mid-audit was false and is recorded so the method is not repeated: tailwind-merge was
+reported as bundled twice, on the evidence that `conflictingClassGroups` appeared 2× in the chunk. One authentic
+copy of the library contains that string **8×** — minification inlines and renames, so occurrence counting
+cannot detect duplication at all. There was one copy throughout. The control should have been run first.
+
+**Two real defects found while measuring.** `.DS_Store` files were shipping as static assets because
+`.dockerignore` listed `.DS_Store`, and a bare Docker pattern matches **only the context root** — the nested
+`static/.DS_Store` and `static/images/.DS_Store` sailed through into the image. Both `.dockerignore` files now
+carry `**/.DS_Store`, matching the `node_modules` / `**/node_modules` pair already three lines above. And the
+`Минуты` card read `Минуты / 3 000 мин`, with the unit in the title and again in the value; the sibling
+`Баланс / 772,00 ₽` shows the rule, since that title does not name its currency.
+
+**Measurement caveats, since they cost time.** The Browser pane stops firing `requestAnimationFrame` the moment
+it is hidden, which silently turns a frame benchmark into a 1 s stall and a black screenshot; anchor a bench
+with a screenshot in the same batch. And a programmatic `scrollBy` bypasses the input pipeline, so it cannot
+reproduce trackpad momentum scrolling — both pages measured a clean 60 fps that way while the founder was
+seeing lag, which is why the structural finding, not the frame trace, is what this entry records.
+
+Gates: `svelte-check` 0 errors across 5 408 files, 4 370 frontend tests, production build inside bundle budgets,
+`make lint` clean.
+
+### The orb was the frame budget, and /pricing never was — 2026-09-18
+
+The founder asked for sustained 120 fps and pointed at `/pricing` and a dashboard assistant page. Three attempts
+to measure inside a browser returned `framesInOneSecond: 0`. The cause is structural, not incidental:
+**Chrome pauses `requestAnimationFrame` in any tab that is not the foreground tab of a focused window**, and that
+covers both the in-app Browser pane and an MCP-driven Chrome tab, which lives in its own background tab group.
+No amount of re-arming a recorder fixes this; the instrument has to move out of the browser. The measurements
+below come from headless Chromium (`playwright` 1.63.0, already a dev dependency) driven by CDP
+`Input.synthesizeScrollGesture`, where the page is genuinely visible.
+
+Two traps were hit and are worth recording, because both produced confident wrong answers first:
+
+- **`--disable-frame-rate-limit` manufactures long tasks.** With the limiter off, rAF callbacks chain with no
+  yield, so any page owning a rAF loop reports continuous ~61 ms `longtask` entries. The homepage showed 80 in
+  5 idle seconds and `/pricing` zero — which looked like a homepage defect and was partly an artifact of the flag.
+  The discriminator is `long-animation-frame`: 19 long tasks with **zero** LoAF entries means no rendering frame
+  exceeded 50 ms, i.e. the tasks are not in the render path. Re-run with the limiter **on** before concluding.
+- **A single-run A/B is still worthless when it reproduces.** Forcing `background-image: none` on every element
+  made `/pricing` reproducibly *slower* (p90 17.5 ms against 7.1 ms, five runs, spread 0.1 ms). Tight repetition
+  is not evidence of relevance: that condition is an artificial one nobody ships, and it was dropped rather than
+  explained.
+
+The negative control is the useful part of the blur work: forcing `backdrop-filter: none` changed `/pricing` by
+nothing (92 % against 95 % of frames under 8.33 ms), confirming the earlier removal left nothing behind.
+
+**`/pricing` was never the problem.** With the vsync limiter on, idle and scroll both sit at p50 16.7 ms, p99
+17.8 ms, worst 21.9 ms, **zero** long tasks. The page the founder named as laggy has no measurable main-thread
+or paint cost; whatever was felt there is not reproducible in this instrument.
+
+The homepage was. `VoiceOrb` already gated correctly on `IntersectionObserver` and `visibilitychange`, so it
+stopped when scrolled away — but while in view it rendered a 2 880×1 800 (5.2 MP) fragment shader evaluating
+three `fbm()` calls, twelve `snoise()` each, per pixel per frame. Two defects, both in
+`frontend/src/lib/components/ui/voice-orb/VoiceOrb.svelte`:
+
+- **DPR 2 bought nothing.** The orb is entirely low-frequency — every edge is a `smoothstep` over 0.55 units, so
+  there is nothing for supersampling to resolve. `ORB_MAX_DPR = 1` cuts 5.2 MP to 1.3 MP. Verified visually at
+  `deviceScaleFactor: 2` with the orb rendered at 1× and CSS-upscaled: no pixelation, banding or blockiness, and
+  DOM text is unaffected because it never went through the canvas.
+- **Reduced motion still paid full price.** `uReduced` forces `t = 0` in the shader and `amp` decays to 0, so the
+  output is pixel-identical every frame — and it was re-rendered 60 times a second regardless (61.4 ms against
+  60.9 ms per frame, i.e. no saving at all). `draw()` is now split out of `loop()`; under reduced motion the
+  component renders once and on resize/theme change, and never schedules the loop.
+
+Measured on the homepage, software rasterization, before → after: idle **61.6 ms → 16.7 ms** per frame
+(16 fps → the 60 fps vsync cap) with long tasks **82 → 0**; scroll p99 **67.7 ms → 27.6 ms**, worst
+**78.0 ms → 33.4 ms**, long tasks **18 → 0**. Free-running, p99 **62.4 ms → 16.4 ms**, worst
+**67.2 ms → 22.5 ms**, 95 % of frames under 8.33 ms.
+
+Three limits on all of this. Headless Chromium reports
+`ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device …))` — **software WebGL, no GPU**, so the absolute frame costs
+are a weak-device or blocklisted-driver proxy and are **not** the founder's machine; the ratios are the claim,
+not the milliseconds. Headless vsync caps at 60 Hz, so **120 fps was never observed** — it is inferred from
+per-frame cost below the 8.33 ms budget. And the dashboard assistant page the founder also named is **not
+covered**: the production preview (`node build/index.js`, port 4174) serves no API, so that route has no data
+and was not measured. Gates after the change: `svelte-check` 0 errors over 5 409 files, 114 test files /
+4 370 tests passed, `npm run lint` clean across all eight detectors, client JS 1 724.1 KB against a 2 500 KB
+budget.
+
+One process note: the first post-fix measurement showed `canvas=300x150` and frame times identical to
+`/pricing`, which read as a successful optimization and was actually the adapter-node server still holding the
+pre-rebuild manifest and 404-ing every new chunk hash. **Restart `node build/index.js` after every `npm run
+build`**; a stale server produces a page that measures beautifully because it never rendered.
+
 ### Manual sequencing holdouts — 2026-09-16
 
 Follow-up on `236041acb4ca71a6e6c3157b7e425e06409e41ca`, with production source unchanged:

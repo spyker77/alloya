@@ -1,5 +1,6 @@
 <script lang="ts">
 	import AloeHandsetIcon from './AloeHandsetIcon.svelte';
+	import Wordmark from './Wordmark.svelte';
 	import { cn } from '$lib/utils';
 
 	interface Props {
@@ -25,7 +26,7 @@
 		</div>
 		{#if showText}
 			<div class="mb-2">
-				<span class="font-display text-primary text-3xl font-bold tracking-tight">аллоя</span>
+				<Wordmark class="text-primary text-3xl" />
 			</div>
 		{/if}
 	{/snippet}
@@ -49,7 +50,7 @@
 			<AloeHandsetIcon class="h-5 w-5 text-white" />
 		</div>
 		{#if showText}
-			<span class="font-display text-primary text-lg font-bold">аллоя</span>
+			<Wordmark class="text-primary text-lg" />
 		{/if}
 	{/snippet}
 

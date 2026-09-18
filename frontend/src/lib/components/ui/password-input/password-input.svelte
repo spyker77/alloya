@@ -41,7 +41,7 @@
 			{disabled}
 			aria-label={visible ? m.auth_hidepassword() : m.auth_showpassword()}
 			aria-pressed={visible}
-			class="text-muted-foreground hover:text-foreground pointer-events-auto -mr-2 flex h-11 w-11 items-center justify-center rounded-lg transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+			class="text-muted-foreground hover:text-foreground pointer-events-auto -mr-2 flex h-11 w-11 items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
 		>
 			{#if visible}
 				<EyeOff class="h-4 w-4" />

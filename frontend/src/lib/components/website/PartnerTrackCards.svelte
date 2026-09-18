@@ -40,7 +40,7 @@
 		{@const copy = TIER_COPY[tier.key]}
 		<div
 			class={cn(
-				'glass shadow-soft-lg duration-slow relative flex flex-col rounded-2xl p-6 text-left transition-[box-shadow,border-color,opacity] sm:p-8',
+				'surface shadow-soft-lg duration-slow relative flex flex-col rounded-2xl p-6 text-left transition-[box-shadow,border-color,opacity] sm:p-8',
 				tier.featured ? 'glow-border' : 'border-surface-border border'
 			)}
 		>

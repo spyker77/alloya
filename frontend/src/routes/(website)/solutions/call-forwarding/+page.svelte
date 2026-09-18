@@ -110,7 +110,7 @@
 			{#snippet subtitle()}{m.website_forwarding_codes_subtitle()}{/snippet}
 		</SectionHeading>
 
-		<div class="glass-frosted border-surface-border shadow-soft mx-auto mt-12 max-w-2xl rounded-2xl border p-6">
+		<div class="surface-frosted border-surface-border shadow-soft mx-auto mt-12 max-w-2xl rounded-2xl border p-6">
 			<div class="flex flex-col gap-4 sm:hidden">
 				{#each FORWARDING_CODES as row (row.mode)}
 					<div class="border-border/50 not-first:border-t not-first:pt-4">
@@ -122,7 +122,7 @@
 									onclick={() => copyCode(code)}
 									data-pressable
 									aria-label={`${label}: ${m.website_forwarding_copy_code()}`}
-									class="hover:bg-muted focus-visible:ring-ring flex min-h-11 w-full items-center justify-between gap-3 rounded-md px-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none"
+									class="hover:bg-muted focus-visible:ring-ring flex min-h-11 w-full items-center justify-between gap-3 rounded-full px-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none"
 								>
 									<span class="text-muted-foreground shrink-0 text-xs">{label}</span>
 									<span class="flex items-center gap-2 font-mono text-sm">
@@ -161,7 +161,7 @@
 											onclick={() => copyCode(code)}
 											data-pressable
 											aria-label={m.website_forwarding_copy_code()}
-											class="hover:bg-muted focus-visible:ring-ring inline-flex min-h-11 items-center gap-1.5 rounded-md px-1.5 font-mono text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none sm:text-sm"
+											class="hover:bg-muted focus-visible:ring-ring inline-flex min-h-11 items-center gap-1.5 rounded-full px-1.5 font-mono text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none sm:text-sm"
 										>
 											{code}
 											{#if copyFeedback.isCopied(code)}

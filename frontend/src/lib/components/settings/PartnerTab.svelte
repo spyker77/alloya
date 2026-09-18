@@ -506,7 +506,7 @@
 				<div class="skeleton-shimmer mt-2 h-4 w-80 max-w-full rounded-sm"></div>
 			</CardHeader>
 			<CardContent>
-				<div class="skeleton-shimmer h-11 w-full rounded-md"></div>
+				<div class="skeleton-shimmer h-11 w-full rounded-full"></div>
 			</CardContent>
 		</Card>
 

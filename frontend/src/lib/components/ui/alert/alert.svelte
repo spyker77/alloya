@@ -1,7 +1,7 @@
 <script lang="ts" module>
-	import { tv, type VariantProps } from 'tailwind-variants';
+	import { variants, type VariantProps } from '$lib/components/ui/variants';
 
-	export const alertVariants = tv({
+	export const alertVariants = variants({
 		base: 'text-foreground/80 rounded-xl p-3 text-sm',
 		variants: {
 			variant: {

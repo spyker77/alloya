@@ -17,6 +17,9 @@
 	let wrapper: HTMLDivElement | undefined = $state();
 	let webglOk = $state(true);
 
+	const ORB_FRAME_MS = 1000 / 60;
+	const ORB_MAX_DPR = 1;
+
 	const VERT = /* glsl */ `
 		attribute vec2 position;
 		attribute vec2 uv;
@@ -163,7 +166,7 @@
 		try {
 			renderer = new Renderer({
 				canvas,
-				dpr: Math.min(window.devicePixelRatio || 1, 2),
+				dpr: Math.min(window.devicePixelRatio || 1, ORB_MAX_DPR),
 				alpha: true,
 				antialias: false
 			});
@@ -195,37 +198,14 @@
 
 		const mesh = new Mesh(gl, { geometry, program });
 
-		const resize = () => {
-			if (!wrapper) return;
-			const { width, height } = wrapper.getBoundingClientRect();
-			renderer.setSize(width, height);
-			program.uniforms.uResolution.value.set(width, height);
-		};
-		resize();
-
-		const ro = new ResizeObserver(resize);
-		ro.observe(wrapper);
-
-		const themeObserver = new MutationObserver(() => {
-			colors = readBrandColors();
-			const p = program.uniforms.uPrimary.value as Vec3;
-			const a = program.uniforms.uAccent.value as Vec3;
-			p.set(colors.primary[0], colors.primary[1], colors.primary[2]);
-			a.set(colors.accent[0], colors.accent[1], colors.accent[2]);
-		});
-		themeObserver.observe(document.documentElement, {
-			attributes: true,
-			attributeFilter: ['class']
-		});
-
 		let raf = 0;
 		const start = performance.now();
 		let amp = 0;
 		let inView = true;
 		let tabVisible = !document.hidden;
+		let lastDraw = 0;
 
-		const loop = (now: number) => {
-			raf = requestAnimationFrame(loop);
+		const draw = (now: number) => {
 			const t = (now - start) / 1000;
 			const baseline = reduceMotion ? 0 : 0.1 + 0.1 * Math.sin(t * 2.5);
 			const gate = reduceMotion ? 0 : Math.max(0, Math.sin(t * 0.9) * Math.sin(t * 1.3) * 2.0);
@@ -238,8 +218,45 @@
 			renderer.render({ scene: mesh });
 		};
 
+		const resize = () => {
+			if (!wrapper) return;
+			const { width, height } = wrapper.getBoundingClientRect();
+			renderer.setSize(width, height);
+			program.uniforms.uResolution.value.set(width, height);
+			if (reduceMotion) draw(performance.now());
+		};
+		resize();
+
+		const ro = new ResizeObserver(resize);
+		ro.observe(wrapper);
+
+		const themeObserver = new MutationObserver(() => {
+			colors = readBrandColors();
+			const p = program.uniforms.uPrimary.value as Vec3;
+			const a = program.uniforms.uAccent.value as Vec3;
+			p.set(colors.primary[0], colors.primary[1], colors.primary[2]);
+			a.set(colors.accent[0], colors.accent[1], colors.accent[2]);
+			if (reduceMotion) draw(performance.now());
+		});
+		themeObserver.observe(document.documentElement, {
+			attributes: true,
+			attributeFilter: ['class']
+		});
+
+		const loop = (now: number) => {
+			raf = requestAnimationFrame(loop);
+			if (now - lastDraw < ORB_FRAME_MS) return;
+			lastDraw = now;
+			draw(now);
+		};
+
 		const start_ = () => {
-			if (tabVisible && inView && !raf) raf = requestAnimationFrame(loop);
+			if (!tabVisible || !inView) return;
+			if (reduceMotion) {
+				draw(performance.now());
+				return;
+			}
+			if (!raf) raf = requestAnimationFrame(loop);
 		};
 		const stop_ = () => {
 			if (raf) {
@@ -248,7 +265,7 @@
 			}
 		};
 
-		raf = requestAnimationFrame(loop);
+		start_();
 
 		const onVis = () => {
 			tabVisible = !document.hidden;

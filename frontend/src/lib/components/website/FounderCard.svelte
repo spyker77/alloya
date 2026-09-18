@@ -18,7 +18,7 @@
 
 <div
 	class={cn(
-		'glass-frosted border-surface-border card-interactive group relative overflow-hidden rounded-2xl border',
+		'surface-frosted border-surface-border card-interactive group relative overflow-hidden rounded-2xl border',
 		className
 	)}
 >
