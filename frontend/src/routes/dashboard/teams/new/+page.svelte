@@ -17,9 +17,9 @@
 		ShoppingCart,
 		Stethoscope,
 		Users,
-		Wrench,
-		type Icon as IconType
+		Wrench
 	} from '@lucide/svelte';
+	import type { IconComponent } from '$lib/types';
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import PageHeader from '$lib/components/ui/page-header/page-header.svelte';
 	import { Button } from '$lib/components/ui/button';
@@ -47,7 +47,7 @@
 	}));
 	onMount(() => unsavedTracker.capture());
 
-	const TEMPLATE_ICONS: Record<string, typeof IconType> = {
+	const TEMPLATE_ICONS: Record<string, IconComponent> = {
 		stethoscope: Stethoscope,
 		wrench: Wrench,
 		'building-2': Building2,

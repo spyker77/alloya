@@ -267,7 +267,7 @@ frontend-generate:  ## Generate openapi-ts SDK from frontend/openapi.json
 	cd frontend && npm run generate:api
 
 frontend-relock:  ## Regenerate package-lock.json inside a clean Node container
-	cd frontend && docker run --rm -v "$$PWD":/app -w /app node:24.20.0-alpine npm install --package-lock-only
+	cd frontend && docker run --rm -v "$$PWD":/app -w /app node:24.21.0-alpine npm install --package-lock-only
 
 frontend-dev:  ## Vite dev server
 	cd frontend && npm run dev
