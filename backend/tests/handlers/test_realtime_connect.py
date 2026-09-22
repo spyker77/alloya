@@ -10,6 +10,7 @@ from src.handlers.call_helpers.constants import REALTIME_WS
 from src.handlers.call_helpers.provider import (
     connect_realtime_ws,
     is_recoverable_provider_error,
+    is_transient_server_error,
     recoverable_error_should_reprompt,
 )
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
@@ -119,6 +120,32 @@ def test_observed_benign_grammars_are_recoverable(message):
 @pytest.mark.parametrize("error", [{"message": "internal server error"}, {}, {"code": "boom"}])
 def test_unknown_errors_stay_fatal(error):
     assert is_recoverable_provider_error(error) is False
+
+
+def test_transient_server_errors_use_structured_identity_or_the_observed_status_grammar():
+    for error in (
+        {"type": "server_error", "code": "internal_error", "message": "Internal error. (request id: observed)"},
+        {"type": "server_error", "code": "internal_error", "message": "Внутренняя ошибка"},
+        {"type": "server_error", "code": "internal_error"},
+        {"type": "server_error", "message": "Runtime error: 503: null", "code": None},
+        {"message": "Runtime error: 502: upstream unavailable"},
+        {"type": "server_error", "message": "504: timeout"},
+    ):
+        assert is_transient_server_error(error), error
+        assert not is_recoverable_provider_error(error), error
+    for error in (
+        None,
+        {},
+        "Internal error",
+        {"message": "Internal error. (request id: observed)"},
+        {"type": "invalid_request_error", "code": "internal_error"},
+        {"type": "server_error", "code": "unknown_error"},
+        {"type": "server_error", "message": "INVALID_ARGUMENT: Empty text, request_id=ai-rt-503"},
+        {"type": "server_error", "message": "Runtime error: 400: invalid argument"},
+        {"type": "invalid_request_error", "message": "Unknown parameter: session.tools"},
+        {"type": "authentication_error", "message": "401: unauthorized"},
+    ):
+        assert not is_transient_server_error(error), error
 
 
 @pytest.mark.parametrize(

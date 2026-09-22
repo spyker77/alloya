@@ -191,6 +191,17 @@ async def provider_shape():
 
 
 @pytest.fixture
+def provider_status():
+    async def fetch() -> dict:
+        async with httpx2.AsyncClient(timeout=10.0) as client:
+            response = await client.get(f"{FAKE_YANDEX_CONTROL}/shape")
+            response.raise_for_status()
+            return response.json()
+
+    return fetch
+
+
+@pytest.fixture
 async def classifier_shape():
     async def _apply(**shape) -> dict:
         return await post_shape(FAKE_CLASSIFIER_CONTROL, shape)

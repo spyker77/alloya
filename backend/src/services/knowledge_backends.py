@@ -33,10 +33,12 @@ ALREADY_INDEXED_MESSAGE = "already indexed or being indexed"
 SEARCH_SNIPPET_BUDGET = 6000
 SEARCH_TERM_MIN_LENGTH = 3
 MARKDOWN_NOISE_RE = re.compile(r"\*+|`+|^#{1,6}\s+|^[-•]\s+", re.MULTILINE)
+MARKDOWN_AUTOLINK_RE = re.compile(r"<(https?://[^\s<>]+)>")
 
 
 def strip_spoken_markdown(text: str) -> str:
-    cleaned = MARKDOWN_NOISE_RE.sub("", text)
+    cleaned = MARKDOWN_AUTOLINK_RE.sub(r"\1", text)
+    cleaned = MARKDOWN_NOISE_RE.sub("", cleaned)
     cleaned = re.sub(r"\s*\n+\s*", " ", cleaned)
     return heal_excision_seam(cleaned).strip()
 
@@ -190,6 +192,7 @@ class VectorStoreBackend:
         prompt = kb_synth_prompt(history, query)
         text = ""
         input_tokens = output_tokens = 0
+        completed = False
         try:
             async with asyncio.timeout(KB_ANSWER_DEADLINE):
                 stream = await self.client.responses.create(
@@ -207,20 +210,26 @@ class VectorStoreBackend:
                     max_output_tokens=KB_ANSWER_MAX_TOKENS,
                     stream=True,
                 )
-                async for event in stream:
-                    kind = getattr(event, "type", "") or ""
-                    if kind == "response.output_text.delta":
-                        text += getattr(event, "delta", "") or ""
-                    elif kind in {"response.completed", "response.incomplete"}:
+                async with stream:
+                    async for event in stream:
+                        kind = getattr(event, "type", "") or ""
                         usage = getattr(getattr(event, "response", None), "usage", None)
-                        input_tokens = int(getattr(usage, "input_tokens", 0) or 0)
-                        output_tokens = int(getattr(usage, "output_tokens", 0) or 0)
-                    elif kind in {"response.failed", "response.error", "error"}:
-                        logger.warning(f"KB answer error for {query!r}: {getattr(event, 'error', None)}")
-                        return KbAnswer(None, input_tokens, output_tokens)
+                        if usage is not None:
+                            input_tokens = int(getattr(usage, "input_tokens", 0) or 0)
+                            output_tokens = int(getattr(usage, "output_tokens", 0) or 0)
+                        if kind == "response.output_text.delta":
+                            text += getattr(event, "delta", "") or ""
+                        elif kind == "response.completed":
+                            completed = True
+                            break
+                        elif kind in {"response.incomplete", "response.failed", "response.error", "error"}:
+                            logger.warning(f"KB answer did not complete: {kind}")
+                            break
         except Exception:
             logger.exception(f"KB answer failed for {query!r}")
-            return KbAnswer(None)
+            return KbAnswer(None, input_tokens, output_tokens)
+        if not completed:
+            return KbAnswer(None, input_tokens, output_tokens)
         found = clean_spoken_kb_answer(text)
         if text.strip() and not found:
             logger.warning("KB answer rejected non-speech output")

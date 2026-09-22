@@ -60,6 +60,38 @@ async def test_telegram_webhook_acks_non_start_messages(test_client, configured_
     assert response.status_code == 200
 
 
+async def test_telegram_enrollment_ignores_group_edited_and_malformed_updates(
+    test_client,
+    db_session,
+    test_user,
+    configured_telegram,
+):
+    service = NotificationService(db_session)
+    enrollment = await service.start_enrollment(test_user.user.id, NotificationChannelKindEnum.TELEGRAM)
+    token = enrollment.deep_link.split("start=")[1]
+    message = {"chat": {"id": 123, "type": "private"}, "text": f"/start {token}"}
+    for update in (
+        [],
+        {"message": []},
+        {"message": {**message, "chat": None}},
+        {"message": {**message, "chat": {"id": -123, "type": "group"}}},
+        {"message": {**message, "chat": {"id": True, "type": "private"}}},
+        {"message": {**message, "text": {"untrusted": token}}},
+        {"edited_message": message},
+    ):
+        response = await test_client.post(
+            "/webhook/notifications/telegram",
+            json=update,
+            headers={"X-Telegram-Bot-Api-Secret-Token": "telegram-webhook-secret"},
+        )
+        assert response.status_code == 200
+        binding = next(
+            b for b in await service.list_for_user(test_user.user.id) if b.kind is NotificationChannelKindEnum.TELEGRAM
+        )
+        assert binding.status is NotificationChannelStatusEnum.PENDING
+        assert binding.destination == ""
+
+
 async def test_max_webhook_rejects_missing_header(test_client, configured_max):
     response = await test_client.post("/webhook/notifications/max", json={})
     assert response.status_code == 403

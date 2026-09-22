@@ -110,6 +110,7 @@ async def _complete_native_answer(leg, monkeypatch, response_id):
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("prepared_first", [True, False], ids=["prepared", "pending"])
+@pytest.mark.usefixtures("withdrawn_callback")
 async def test_callback_confirmation_does_not_consume_the_narrated_kb_answer(make_leg, monkeypatch, prepared_first):
     ready = asyncio.Event()
     leg, backend, started, confirmed = _settlement_leg(make_leg, monkeypatch, ready, True)
@@ -174,6 +175,7 @@ async def test_a_compensated_kb_answer_is_not_redriven_by_native_completion(make
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.usefixtures("withdrawn_callback")
 async def test_native_answer_and_callback_confirmation_do_not_recover_again(make_leg, monkeypatch):
     ready = asyncio.Event()
     leg, backend, started, _ = _settlement_leg(make_leg, monkeypatch, ready, True)

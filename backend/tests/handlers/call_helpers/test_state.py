@@ -290,7 +290,9 @@ def test_mark_speech_stopped_captures_pending():
     tracker = TurnLatencyTracker()
     tracker.mark_speech_stopped(100.2)
 
-    assert tracker._pending_speech_stop == 100.2
+    assert tracker.to_summary()["turn_count"] == 1
+    assert tracker.to_summary()["unanswered"] == 1
+    assert tracker.turns[0].speech_stopped_at == 100.2
 
 
 def test_single_turn_measurement():
@@ -330,7 +332,7 @@ def test_pending_consumed_after_audio_delta():
     tracker.mark_speech_stopped(1.1)
     tracker.mark_first_audio(1.4, HeardSourceEnum.PROVIDER)
 
-    assert tracker._pending_speech_stop is None
+    assert tracker.to_summary()["unanswered"] == 0
 
 
 def test_multiple_turns_accumulate():

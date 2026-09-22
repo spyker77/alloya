@@ -4,14 +4,23 @@ import struct
 
 SAMPLE_RATE = 8000
 FRAME_MS = 20
+VOICE_BASE_HZ = 120
+INJECTED_VOICE_HZ = 700
+REPLY_VOICE_HZ = 1100
+VOICE_TONE_GAIN = 0.6
 
 
-def speech_like_pcm(ms: int, sample_rate: int = SAMPLE_RATE) -> bytes:
+def speech_like_pcm(ms: int, sample_rate: int, upper_tone_hz: int) -> bytes:
     out = bytearray()
     for i in range(int(sample_rate * ms / 1000)):
         t = i / sample_rate
         envelope = 0.5 * (1 + math.sin(2 * math.pi * 5 * t))
-        sample = 6000 * envelope * (math.sin(2 * math.pi * 120 * t) + 0.6 * math.sin(2 * math.pi * 700 * t)) / 2
+        sample = (
+            6000
+            * envelope
+            * (math.sin(2 * math.pi * VOICE_BASE_HZ * t) + VOICE_TONE_GAIN * math.sin(2 * math.pi * upper_tone_hz * t))
+            / 2
+        )
         out += struct.pack("<h", max(-32768, min(32767, int(sample))))
     return bytes(out)
 

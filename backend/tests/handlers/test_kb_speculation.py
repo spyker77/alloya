@@ -7,8 +7,10 @@ from unittest.mock import AsyncMock, patch
 
 import orjson
 import pytest
+from pydantic_ai.usage import RunUsage
 from tests.handlers._factories import DrivenClock, make_web_handler
 
+from src.ai.agents.kb_answer_agent import KbAnswerKindEnum, KbAnswerVerdict
 from src.enums.telephony import SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.constants import CallTimeouts
@@ -47,6 +49,13 @@ ANSWER = "Балаяж стоит шесть тысяч рублей и зани
 async def _drain(rounds: int = 30) -> None:
     for _ in range(rounds):
         await asyncio.sleep(0)
+
+
+def _generation(text: str) -> control_plane_module.KbGeneration:
+    async def allowed() -> bool:
+        return True
+
+    return control_plane_module.KbGeneration(KbAnswer(text), 100, asyncio.create_task(allowed()))
 
 
 def _start_turn(handler) -> tuple[int, float]:
@@ -90,7 +99,7 @@ async def test_a_knowledge_hit_prepares_a_grounded_answer_while_the_model_thinks
 
     backend.answer.assert_awaited_once()
     assert prepared is not None
-    assert prepared[0][0].text == ANSWER
+    assert prepared[0].answer.text == ANSWER
     assert prepared[1].data == b"\x00\x00"
     assert _spoken(handler) == []
 
@@ -247,8 +256,9 @@ async def test_only_one_off_band_answer_reaches_the_caller_per_turn(kb_web_handl
         with caplog.at_level(logging.WARNING, logger=COMPENSATION_LOGGER):
             second = await handler._cp_deliver_off_band_answer(
                 handler.provider_ws,
+                (handler._cp_tool_generation(), turn),
                 QUERY,
-                (KbAnswer(ANSWER), 100, turn),
+                _generation(ANSWER),
                 b"\x00\x00",
                 "recovered",
             )
@@ -297,7 +307,7 @@ async def test_speculative_answer_settlement_tracks_audio_delivery(kb_web_handle
         prepared = handler._cp_kb_speculation.result()
         assert prepared is not None and prepared[1].data == pcm
         backend.answer.assert_awaited_once()
-        handler._cp_synthesize_line.assert_awaited_once_with(ANSWER)
+        handler._cp_synthesize_line.assert_awaited_once_with(ANSWER, handler.assistant_config)
         handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
         handler.clock.on_wait = advance_caller
 
@@ -364,8 +374,68 @@ async def test_a_bounded_wait_does_not_discard_preparation_that_recovery_can_ado
         await _drain()
 
     assert delivered is False
-    assert handler._cp_kb_speculation.result()[0][0].text == ANSWER
+    assert handler._cp_kb_speculation.result()[0].answer.text == ANSWER
     assert _spoken(handler) == []
+
+
+async def test_a_rejected_verdict_stops_the_prepared_answer_at_delivery(kb_web_handler, monkeypatch, caplog):
+    monkeypatch.setattr(
+        control_plane_module.kb_answer_agent,
+        "run",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                output=KbAnswerVerdict(kind=KbAnswerKindEnum.UNCONFIRMED_ACTION),
+                usage=RunUsage(),
+            )
+        ),
+    )
+    with kb_web_handler(answer=ANSWER) as (handler, _):
+        _start_turn(handler)
+        await _drain()
+        handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
+        with caplog.at_level(logging.WARNING, logger=COMPENSATION_LOGGER):
+            await handler._cp_settle_response_debt()
+        await _drain()
+
+    assert _spoken(handler) == []
+    handler._cp_synthesize_line.assert_awaited_once()
+    assert [m for m in _compensations(caplog) if "recovery_rejected" in m]
+
+
+async def test_the_verdict_runs_alongside_synthesis_not_before_it(kb_web_handler, monkeypatch):
+    synthesis_started = asyncio.Event()
+
+    async def review(*args, **kwargs):
+        await asyncio.wait_for(synthesis_started.wait(), 1.0)
+        return SimpleNamespace(output=KbAnswerVerdict(kind=KbAnswerKindEnum.INFORMATION), usage=RunUsage())
+
+    async def synthesize(text, config):
+        synthesis_started.set()
+        return SynthesizedSpeech(b"\x00\x00", ())
+
+    monkeypatch.setattr(control_plane_module.kb_answer_agent, "run", review)
+    with kb_web_handler(answer=ANSWER) as (handler, _):
+        handler._cp_synthesize_line = synthesize
+        _start_turn(handler)
+        await _drain()
+        handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
+        await handler._cp_settle_response_debt()
+
+    assert _spoken(handler) == [ANSWER]
+
+
+async def test_a_delivered_speculation_leaves_its_stages_on_the_tape(kb_web_handler):
+    with kb_web_handler(answer=ANSWER) as (handler, _):
+        _start_turn(handler)
+        await _drain()
+        handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
+        await handler._cp_settle_response_debt()
+
+    stages = [entry["stage"] for entry in handler.tape.stages()]
+    assert stages[:3] == ["search_started", "search_done", "generation_done"]
+    assert sorted(stages[3:5]) == ["synthesis_done", "verdict_done"]
+    assert stages[5:] == ["rescue_playback"]
+    assert _spoken(handler) == [ANSWER]
 
 
 def test_the_rescue_ladder_runs_fastest_remedy_first():
@@ -383,8 +453,9 @@ async def test_a_correction_may_still_speak_after_the_model_answered_the_turn_it
 
         delivered = await handler._cp_deliver_off_band_answer(
             handler.provider_ws,
+            (handler._cp_tool_generation(), turn),
             QUERY,
-            (KbAnswer(ANSWER), 100, turn),
+            _generation(ANSWER),
             b"\x00\x00",
             "recovered",
         )

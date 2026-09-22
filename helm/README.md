@@ -168,6 +168,57 @@ users request fresh recovery links. Acceptance/rejection logs omit subjects,
 bodies and raw provider error messages. An unverified domain, paused account or
 missing credentials is a failed submission, never success.
 
+### Telegram notifications
+
+Configure `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` and `TELEGRAM_WEBHOOK_SECRET`
+through the existing secret/config values. Use separate bots per environment;
+one bot can have only one webhook. Do not register it from pod startup.
+Provider contract: [Telegram setWebhook / getWebhookInfo](https://core.telegram.org/bots/api#setwebhook).
+
+From an authorized environment with those credentials loaded:
+
+```sh
+uv run --directory backend python -m scripts.configure_telegram --base-url https://alloya.ru
+uv run --directory backend python -m scripts.configure_telegram --base-url https://alloya.ru --apply
+```
+
+The first command is read-only; the second registers the authenticated endpoint after
+checking the bot identity and unsigned/signed no-op requests. It refuses to
+replace another URL and preserves pending updates. Never copy a token into a
+command-line URL, log or support ticket.
+
+After registration, create a fresh connection in notification settings and press
+Start in the private bot chat. Check the active binding and then a real notification
+sent by the production worker. Check `getWebhookInfo` for pending updates/errors.
+API acceptance is not device receipt; an active binding proves only enrollment.
+Test outbound HTTPS to `api.telegram.org:443` from backend and worker, not only a
+laptop. If connections time out before TLS, resolve cluster/provider egress;
+do not compensate with longer enrollment TTLs or an unapproved public proxy.
+
+When the production network cannot reach Telegram reliably, set
+`secrets.telegramProxyUrl` (`TELEGRAM_PROXY_URL`) to an operator-controlled
+HTTP(S) CONNECT proxy. Empty means direct; the Telegram client ignores ambient
+`HTTP_PROXY`/`HTTPS_PROXY` settings. This setting applies to the bot client only,
+including the provisioning script, not to voice providers or incoming webhooks.
+No additional Python dependency or Bot API server is needed.
+
+The proxy must authenticate clients, allow only `CONNECT api.telegram.org:443`
+and deny other destinations. Use HTTPS for a publicly reachable proxy; plaintext
+HTTP is appropriate only inside a protected private network/tunnel. Keep Telegram
+certificate verification enabled and do not terminate its TLS on the relay.
+Do not put bot credentials on that host or retain notification payloads there.
+Review the location/data flow before enabling a foreign route: encrypted transit
+does not establish compliance of the existing Telegram notification payloads.
+
+Verify the route from both production backend and worker: `getMe`, webhook status,
+then one synthetic notification to the operator's enrolled chat and confirmation
+of receipt. Also verify bad proxy credentials and a forbidden destination fail
+closed. No automatic direct fallback or message retry is added; a timeout after
+submission cannot safely establish that Telegram did not deliver the message.
+Activation requires the client release as well as the secret; changing the secret
+alone does not add proxy support to older images. Keep the setting in the GitHub
+production values so the next Helm release does not silently remove it.
+
 ### Adding a new secret field
 
 1. Add the key to `secrets-prod.example.yaml` (and your real `secrets-prod.yaml`).

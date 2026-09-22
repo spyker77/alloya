@@ -42,7 +42,7 @@ from src.handlers.call_helpers.lines import GOODBYE_LINE, IDLE_FAREWELL_LINE, ID
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.persistence import persist_call_record, terminal_guarded_value
 from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider, get_realtime_provider
-from src.handlers.call_helpers.response_output import TurnVerdictEnum
+from src.handlers.call_helpers.response_output import ResponsePurposeEnum, TurnVerdictEnum
 from src.handlers.call_helpers.state import (
     CallState,
     Handover,
@@ -670,7 +670,11 @@ async def test_control_escalate_announces_before_transfer(control_handler):
     await handler._apply_escalate_decision()
 
     # The model is told nothing about transfers, so the control plane must announce it — never a silent yank.
-    handler._cp_play_reengagement.assert_awaited_once_with(control_plane_module.ESCALATE_LINE, HeardSourceEnum.NOTICE)
+    handler._cp_play_reengagement.assert_awaited_once_with(
+        control_plane_module.ESCALATE_LINE,
+        HeardSourceEnum.NOTICE,
+        ResponsePurposeEnum.CONTROL,
+    )
     handler._cp_apply_escalate.assert_awaited_once()
 
 
@@ -697,7 +701,11 @@ async def test_control_end_hangs_up_directly_with_a_clean_goodbye(control_handle
 
     await handler._apply_control_decision(ControlOutcome(ControlAction.END, None, None))
 
-    handler._cp_play_reengagement.assert_awaited_once_with(GOODBYE_LINE, HeardSourceEnum.NOTICE)
+    handler._cp_play_reengagement.assert_awaited_once_with(
+        GOODBYE_LINE,
+        HeardSourceEnum.NOTICE,
+        ResponsePurposeEnum.CONTROL,
+    )
     handler._cp_apply_end.assert_awaited_once()
 
 
@@ -1188,7 +1196,11 @@ async def test_idle_reengage_single_checkin():
 
     await handler._maybe_idle_reengage(elapsed_silence=20, silence_timeout=30)  # >= T-LEAD (20) → the check-in
 
-    handler._cp_play_reengagement.assert_awaited_once_with(IDLE_REENGAGE_LINE, HeardSourceEnum.CHECK_IN)
+    handler._cp_play_reengagement.assert_awaited_once_with(
+        IDLE_REENGAGE_LINE,
+        HeardSourceEnum.CHECK_IN,
+        ResponsePurposeEnum.CONTROL,
+    )
     assert handler._idle_reengaged is True
 
 
@@ -1210,7 +1222,11 @@ async def test_idle_reengage_fires_once_then_stops():
     await handler._maybe_idle_reengage(25, 30)  # already fired → no second nudge
     await handler._maybe_idle_reengage(28, 30)
 
-    handler._cp_play_reengagement.assert_awaited_once_with(IDLE_REENGAGE_LINE, HeardSourceEnum.CHECK_IN)
+    handler._cp_play_reengagement.assert_awaited_once_with(
+        IDLE_REENGAGE_LINE,
+        HeardSourceEnum.CHECK_IN,
+        ResponsePurposeEnum.CONTROL,
+    )
     assert handler._idle_reengaged is True
 
 
@@ -1375,8 +1391,8 @@ async def test_silence_monitor_nudges_then_hangs_up_if_unanswered(monkeypatch):
     await handler._silence_monitor_loop()
 
     assert handler._cp_play_reengagement.await_args_list == [
-        call(IDLE_REENGAGE_LINE, HeardSourceEnum.CHECK_IN),
-        call(IDLE_FAREWELL_LINE, HeardSourceEnum.NOTICE),
+        call(IDLE_REENGAGE_LINE, HeardSourceEnum.CHECK_IN, ResponsePurposeEnum.CONTROL),
+        call(IDLE_FAREWELL_LINE, HeardSourceEnum.NOTICE, ResponsePurposeEnum.CONTROL),
     ]
     handler.request_hangup.assert_awaited_once_with()
     assert handler.hangup_state.silence_timeout is True
@@ -2258,7 +2274,11 @@ async def test_telephony_reconnect_resumes_without_regreeting(monkeypatch):
 
     await handler._cp_reconnect_session()
 
-    handler._cp_play_reengagement.assert_awaited_once_with(RECONNECT_BRIDGE_LINE, HeardSourceEnum.FILLER)
+    handler._cp_play_reengagement.assert_awaited_once_with(
+        RECONNECT_BRIDGE_LINE,
+        HeardSourceEnum.FILLER,
+        ResponsePurposeEnum.CONTROL,
+    )
     assert (
         handler.debt.reconnects == 1 and handler._reconnect_requested is False and handler.debt.empty_text_streak == 0
     )
@@ -2639,7 +2659,7 @@ async def test_an_injected_line_is_stamped_where_it_was_actually_spoken(monkeypa
     handler._cp_persist_audio_history = AsyncMock(side_effect=persist)
 
     try:
-        await handler._cp_play_reengagement(IDLE_REENGAGE_LINE, HeardSourceEnum.CHECK_IN)
+        await handler._cp_play_reengagement(IDLE_REENGAGE_LINE, HeardSourceEnum.CHECK_IN, ResponsePurposeEnum.CONTROL)
     finally:
         await handler._cp_drain_history()
         await handler._cp_drain_costs()

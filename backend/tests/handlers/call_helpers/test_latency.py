@@ -1,130 +1,39 @@
+from unittest.mock import AsyncMock
+
 import pytest
+from tests.handlers._parity import TEAM_LEG_IDS, TEAM_LEGS, ParityLeg
+from tests.handlers._replay import _lifecycle_audio, _lifecycle_event
 
 from src.handlers.call_helpers.constants import CALL_VAD_SILENCE_MS
-from src.handlers.call_helpers.latency import CallLatencyObserver
 from src.handlers.call_helpers.state import HeardSourceEnum, TurnLatencyTracker
+from src.infrastructure.speechkit import SynthesizedSpeech
 
 
-def _make_tracker_and_observer() -> tuple[TurnLatencyTracker, CallLatencyObserver]:
-    tracker = TurnLatencyTracker()
-    return tracker, CallLatencyObserver(tracker, call_id="test-call")
+@pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
+@pytest.mark.parametrize("held", [False, True])
+async def test_latency_tracks_delivery_once_after_a_routing_hold(make_leg, held, lifecycle_leg):
+    leg = await lifecycle_leg(make_leg)
+    h = leg.h
+    await _lifecycle_event(leg, {"type": "input_audio_buffer.speech_stopped"})
+    response_id = "resp_01K5NS5R1Z9YXT54QW8Q9K95R3"
+    await _lifecycle_event(leg, {"type": "response.created", "response": {"id": response_id}})
+    h.turn.routing_pending = held
+    h.clock.advance(0.3)
+    await _lifecycle_event(leg, _lifecycle_audio(response_id))
+    if held:
+        assert h.state.turn_latency.to_summary()["unanswered"] == 1
+        h.clock.advance(0.5)
+        h.turn.routing_pending = False
+        assert await h._cp_release_patience_now()
+    h.clock.advance(0.1)
+    await _lifecycle_event(leg, _lifecycle_audio(response_id))
 
-
-async def test_speech_stopped_marks_speech_stopped():
-    tracker, observer = _make_tracker_and_observer()
-    await observer.on_openai_event("input_audio_buffer.speech_stopped", {}, 100.2)
-
-    assert tracker._pending_speech_stop == 100.2
-
-
-async def test_audio_delta_records_perceived_latency():
-    tracker, observer = _make_tracker_and_observer()
-    await observer.on_openai_event("input_audio_buffer.speech_stopped", {}, 1.2)
-    await observer.on_openai_event("response.output_audio.delta", {"item_id": "item_001", "delta": "base64..."}, 1.5)
-
-    assert len(tracker.turns) == 1
-    assert tracker.turns[0].turn_index == 0
-    assert tracker.turns[0].inference_ms == pytest.approx(300.0, abs=0.1)  # speech_stopped → first audio
-    assert tracker.turns[0].first_audio_source is HeardSourceEnum.PROVIDER
-    assert tracker.turns[0].answer_source is HeardSourceEnum.PROVIDER
-
-
-async def test_first_delta_gating_same_item_id():
-    tracker, observer = _make_tracker_and_observer()
-    await observer.on_openai_event("input_audio_buffer.speech_stopped", {}, 1.2)
-    await observer.on_openai_event("response.output_audio.delta", {"item_id": "item_001"}, 1.5)
-    # Second delta with same item_id.
-    await observer.on_openai_event("response.output_audio.delta", {"item_id": "item_001"}, 1.6)
-
-    assert len(tracker.turns) == 1  # still just 1 turn
-
-
-async def test_first_delta_gating_new_item_id():
-    tracker, observer = _make_tracker_and_observer()
-    # Turn 0.
-    await observer.on_openai_event("input_audio_buffer.speech_stopped", {}, 1.2)
-    await observer.on_openai_event("response.output_audio.delta", {"item_id": "item_001"}, 1.5)
-
-    # Turn 1.
-    await observer.on_openai_event("input_audio_buffer.speech_stopped", {}, 2.1)
-    await observer.on_openai_event("response.output_audio.delta", {"item_id": "item_002"}, 2.4)
-
-    assert len(tracker.turns) == 2
-    assert tracker.turns[0].turn_index == 0
-    assert tracker.turns[1].turn_index == 1
-
-
-async def test_audio_delta_without_speech_stop_is_skipped():
-    tracker, observer = _make_tracker_and_observer()
-    await observer.on_openai_event("response.output_audio.delta", {"item_id": "item_001"}, 1.5)
-
-    assert len(tracker.turns) == 0  # no paired speech_stopped → not a caller-response turn
-
-
-async def test_greeting_then_real_turn_excludes_greeting():
-    tracker, observer = _make_tracker_and_observer()
-    await observer.on_openai_event("response.output_audio.delta", {"item_id": "greeting"}, 0.02)  # skipped
-    await observer.on_openai_event("input_audio_buffer.speech_stopped", {}, 1.02)
-    await observer.on_openai_event("response.output_audio.delta", {"item_id": "turn_1"}, 1.34)
-
-    assert len(tracker.turns) == 1
-    assert tracker.turns[0].inference_ms == pytest.approx(320.0, abs=1.0)
-
-
-async def test_observer_ignores_unknown_openai_events():
-    tracker, observer = _make_tracker_and_observer()
-    await observer.on_openai_event("session.created", {}, 1.0)
-    await observer.on_openai_event("response.done", {}, 2.0)
-    await observer.on_openai_event("error", {}, 3.0)
-
-    assert tracker._pending_speech_stop is None
-    assert len(tracker.turns) == 0
-
-
-async def test_audio_delta_without_item_id_ignored():
-    tracker, observer = _make_tracker_and_observer()
-    await observer.on_openai_event("input_audio_buffer.speech_stopped", {}, 1.2)
-    await observer.on_openai_event("response.output_audio.delta", {"delta": "base64..."}, 1.5)
-
-    assert len(tracker.turns) == 0  # no item_id, so no measurement
-
-
-async def test_full_multi_turn_flow():
-    tracker, observer = _make_tracker_and_observer()
-    # Turn 0: short response.
-    await observer.on_openai_event("input_audio_buffer.speech_stopped", {}, 10.03)
-    await observer.on_openai_event("response.output_audio.delta", {"item_id": "resp_0"}, 10.5)
-
-    # Turn 1: with tool call (longer gap).
-    await observer.on_openai_event("input_audio_buffer.speech_stopped", {}, 15.03)
-    await observer.on_openai_event("response.output_audio.delta", {"item_id": "resp_1"}, 16.5)
-
-    assert len(tracker.turns) == 2
-    assert tracker.turns[0].inference_ms < tracker.turns[1].inference_ms  # longer inference on turn 2
-
-
-async def test_felt_is_inference_plus_the_configured_silence_window():
-    tracker, observer = _make_tracker_and_observer()
-
-    await observer.on_openai_event("input_audio_buffer.speech_stopped", {}, 102.46)
-    await observer.on_openai_event("response.output_audio.delta", {"item_id": "a"}, 102.76)
-
-    turn = tracker.turns[-1]
-    assert turn.inference_ms == pytest.approx(300.0, abs=0.1)
-    assert turn.felt_ms == pytest.approx(300.0 + CALL_VAD_SILENCE_MS, abs=0.1)
-    summary = tracker.to_summary()
-    assert summary["felt"]["median"] == turn.felt_ms
-    assert "eou_delay" not in summary
-
-
-async def test_felt_never_dips_below_inference():
-    tracker, observer = _make_tracker_and_observer()
-
-    await observer.on_openai_event("input_audio_buffer.speech_stopped", {"audio_end_ms": 1520}, 10.0)
-    await observer.on_openai_event("response.output_audio.delta", {"item_id": "a"}, 10.2)
-
-    turn = tracker.turns[-1]
-    assert turn.felt_ms > turn.inference_ms
+    summary = h.state.turn_latency.to_summary()
+    latency = 800.0 if held else 300.0
+    assert summary["turn_count"] == 1
+    assert summary["unanswered"] == 0
+    assert summary["inference"]["values_ms"] == [latency]
+    assert summary["felt"]["values_ms"] == [latency + CALL_VAD_SILENCE_MS]
 
 
 def test_a_filler_is_the_first_heard_audio_but_the_provider_is_the_answer():
@@ -232,3 +141,62 @@ def test_summary_keeps_its_full_shape_without_turns():
         "sources": {"first_audio": {}, "answer": {}},
         "turns": [],
     }
+
+
+@pytest.mark.parametrize("next_answer", [False, True])
+def test_silent_turns_remain_in_the_summary(next_answer):
+    tracker = TurnLatencyTracker()
+    tracker.mark_speech_stopped(1.0)
+    if next_answer:
+        tracker.mark_speech_stopped(5.0)
+        tracker.mark_first_audio(5.8, HeardSourceEnum.PROVIDER)
+
+    summary = tracker.to_summary()
+    assert summary["turn_count"] == 1 + next_answer
+    assert summary["unanswered"] == 1
+    assert summary["first_audio"]["values_ms"] == ([800.0] if next_answer else [])
+    assert summary["inference"]["values_ms"] == ([800.0] if next_answer else [])
+    assert summary["turns"][0] == {
+        "speech_stopped_at_ms": 1000,
+        "first_audio_at_ms": None,
+        "first_audio_source": None,
+        "answer_at_ms": None,
+        "answer_source": None,
+    }
+
+
+@pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
+@pytest.mark.parametrize("delivery", ["held", "rejected", "injected-rejected"])
+async def test_unheard_audio_cannot_answer_a_latency_turn(make_leg, delivery, lifecycle_leg):
+    team_leg = await lifecycle_leg(make_leg)
+    h = team_leg.h
+    leg = ParityLeg(team_leg.name, h)
+    await _lifecycle_event(team_leg, {"type": "input_audio_buffer.speech_stopped"})
+    if delivery == "injected-rejected":
+        h._cp_send_audio_chunk = AsyncMock(return_value=False)
+        assert not await h._cp_play_pcm(
+            SynthesizedSpeech(b"\x00\x10" * 480, ()),
+            h._cp_audio_rate,
+            "Стоимость 3200 рублей",
+            None,
+            HeardSourceEnum.OFF_BAND_ANSWER,
+        )
+    else:
+        response_id = "resp_01K5NS5R1Z9YXT54QW8Q9K95R2"
+        await _lifecycle_event(team_leg, {"type": "response.created", "response": {"id": response_id}})
+        if delivery == "held":
+            h.turn.routing_pending = True
+        elif leg.name == "web":
+            h.send_to_browser = AsyncMock(return_value=False)
+        else:
+            h.telephony.send_audio = AsyncMock(return_value=False)
+        await _lifecycle_event(team_leg, _lifecycle_audio(response_id))
+
+    summary = h.state.turn_summary()["turn_latency"]
+    assert summary["turn_count"] == 1
+    assert summary["unanswered"] == 1
+    assert summary["first_audio"]["values_ms"] == []
+    assert summary["inference"]["values_ms"] == []
+    assert not h.turn.audio_forwarded
+    if delivery == "held":
+        assert not leg.audio_bytes()

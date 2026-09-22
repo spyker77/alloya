@@ -17,6 +17,12 @@ class CallbackDestinationEnum(StrEnum):
     UNCHANGED = "unchanged"
 
 
+class CallbackRequestEnum(StrEnum):
+    ABSENT = "absent"
+    ACTIVE = "active"
+    WITHDRAWN = "withdrawn"
+
+
 REGION_CARRIERS: dict[CountryCodeEnum, TelephonyCarrierEnum] = {CountryCodeEnum.RU: TelephonyCarrierEnum.EXOLVE}
 
 DEFAULT_TELEPHONY_PROVIDER = TelephonyProviderEnum.LIVEKIT

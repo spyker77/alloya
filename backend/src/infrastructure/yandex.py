@@ -4,6 +4,7 @@ from functools import cache
 import httpx2
 from openai import AsyncOpenAI
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
+from pydantic_ai.profiles import InlineDefsJsonSchemaTransformer
 from pydantic_ai.providers.openai import OpenAIProvider
 
 from src.ai.models import DEFAULT_AGENT_MODEL
@@ -47,4 +48,8 @@ def build_default_agent_model() -> OpenAIChatModel:
             settings=OpenAIChatModelSettings(openai_reasoning_effort="none"),
             provider=get_timeweb_provider(),
         )
-    return OpenAIChatModel(f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{model}/latest", provider=get_yandex_provider())
+    return OpenAIChatModel(
+        f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{model}/latest",
+        provider=get_yandex_provider(),
+        profile={"json_schema_transformer": InlineDefsJsonSchemaTransformer},
+    )

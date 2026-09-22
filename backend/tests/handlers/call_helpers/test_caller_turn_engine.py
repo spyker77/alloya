@@ -18,6 +18,7 @@ from src.handlers.call_helpers.caller_turn_engine import (
     ProvisionalTurnLapsed,
     ReplyKindEnum,
     RequestReply,
+    ResetCallerVoiceSource,
     ScoreEndpoint,
     StopSelfSpeech,
 )
@@ -32,7 +33,6 @@ from src.handlers.call_helpers.constants import (
     MANUAL_REASK_AFTER_MS,
     MANUAL_RESUME_AFTER_COMMIT_MS,
     MANUAL_SPECULATIVE_SILENCE_MS,
-    MANUAL_SPEECH_ONSET_MS,
     eou_rung_thresholds,
 )
 
@@ -215,9 +215,10 @@ def test_a_caller_who_keeps_talking_over_our_clip_barges_in_and_keeps_their_firs
     clock = FakeClock()
     e = engine(clock)
     e.self_speech_started()
-    echo = [bytes([9, 0]) * 160 for _ in range(3)]
+    echo = [bytes([9, 0]) * 160 for _ in range(20)]
+    quiet = [bytes([8, 0]) * 160 for _ in range(13)]
     debounce = [bytes([1 + i, 0]) * 160 for i in range(3)]
-    for frame in (*echo, *debounce):
+    for frame in (*echo, *quiet, *debounce):
         clock.advance_ms(20)
         e.caller_audio(frame, RATE)
 
@@ -233,7 +234,7 @@ def test_a_caller_who_keeps_talking_over_our_clip_barges_in_and_keeps_their_firs
     assert started == []
     assert kinds(emitted) == [StopSelfSpeech, NotifyCallerSpeaking, ForwardCallerAudio]
     assert take(emitted, NotifyCallerSpeaking)[0].speaking is True
-    assert take(emitted, ForwardCallerAudio)[0].frames == (*debounce, *spoken)
+    assert take(emitted, ForwardCallerAudio)[0].frames == (*quiet, *debounce, *spoken)
     assert len(spoken) * 20 == MANUAL_BARGE_IN_MIN_VOICE_MS
     assert e.state is CallerTurnState.SPEAKING
 
@@ -276,21 +277,44 @@ def test_a_barge_right_after_we_cut_the_caller_off_is_blamed_on_that_commit():
     assert resumed.reason is EndpointReasonEnum.MODEL
 
 
-def test_our_clip_ending_first_still_discards_what_the_caller_started_to_say():
-    clock = FakeClock()
-    e = engine(clock)
-    e.self_speech_started()
-    e.caller_audio(FRAME, RATE)
-    e.voice_started()
-    clock.advance_ms(100)
-    e.caller_audio(FRAME, RATE)
-
-    resumed = e.self_speech_finished()
-    after = e.caller_audio(FRAME, RATE)
-
-    assert resumed == []
-    assert take(after, ForwardCallerAudio)[0].frames == (FRAME,)
-    assert e.state is CallerTurnState.LISTENING
+def test_playback_ending_preserves_pending_speech_without_admitting_an_interruption():
+    for finish_first, onset_started, native_first in product((False, True), repeat=3):
+        clock = FakeClock()
+        e = engine(clock)
+        e.self_speech_started()
+        e.playout_started()
+        frames = [bytes([index, 0]) * 160 for index in range(1, 9)]
+        emitted = []
+        for frame in frames[:2]:
+            emitted.extend(e.caller_audio(frame, RATE))
+        if onset_started:
+            emitted.extend(e.voice_started())
+            e.self_speech_started()
+            e.playout_started()
+        first, last = (
+            (e.playout_finished, e.self_speech_finished)
+            if native_first
+            else (e.self_speech_finished, e.playout_finished)
+        )
+        assert first() == []
+        assert e.state is CallerTurnState.SELF_SPEAKING
+        if finish_first:
+            emitted.extend(last())
+        emitted.extend(e.caller_audio(frames[2], RATE))
+        if not finish_first:
+            emitted.extend(last())
+        if not onset_started:
+            emitted.extend(e.voice_started())
+        for frame in frames[3:]:
+            emitted.extend(e.caller_audio(frame, RATE))
+        assert tuple(frame for intent in take(emitted, ForwardCallerAudio) for frame in intent.frames) == tuple(frames)
+        assert take(emitted, StopSelfSpeech) == []
+        assert take(emitted, NotifyCallerSpeaking) == [NotifyCallerSpeaking(True)]
+        assert e.state is CallerTurnState.SPEAKING
+        score = take(e.voice_ended(), ScoreEndpoint)[0]
+        assert score.frames == tuple(frames)
+        committed = e.endpoint_scored(score.score_id, True, 0.99)
+        assert len(take(committed, CommitCallerTurn)) == len(take(committed, RequestReply)) == 1
 
 
 def test_a_barge_after_a_capped_turn_restarts_the_score_ladder_at_rung_zero(monkeypatch):
@@ -540,7 +564,7 @@ def test_audio_during_our_clip_is_discarded_but_continuing_speech_starts_cleanly
 
 
 def test_a_caller_who_stays_silent_through_our_clip_never_replays_the_echo():
-    e = engine()
+    e = engine(echo_free_input=False)
     e.self_speech_started()
     e.caller_audio(FRAME, RATE)
 
@@ -917,13 +941,18 @@ def test_a_reply_is_requested_exactly_once_per_turn_and_never_for_an_unconfirmed
 
 
 @pytest.mark.parametrize("echo_free", [True, False])
-def test_provider_audio_is_only_ever_emitted_by_the_ingest_path(echo_free):
+def test_forwarded_audio_was_received_and_is_never_replayed_twice(echo_free):
     def check(sequence, echo_free):
         e = engine(echo_free_input=echo_free)
+        received = forwarded = 0
 
         for name in sequence:
+            received += name == "audio"
             emitted = EVENTS[name](e) or []
-            if name != "audio":
+            audio = take(emitted, ForwardCallerAudio)
+            forwarded += sum(len(intent.frames) for intent in audio)
+            assert forwarded <= received
+            if name not in {"audio", "self_speech_finished", "playout_finished"}:
                 assert take(emitted, ForwardCallerAudio) == []
 
     assert violations(check, echo_free) == []
@@ -993,13 +1022,14 @@ def test_an_onset_inside_our_playout_on_a_carrier_leg_is_provisional_and_cuts_no
     e = engine(clock, echo_free_input=False)
     e.playout_started()
     assert e.state is CallerTurnState.SELF_SPEAKING
-    for _ in range(5):
-        assert e.caller_audio(FRAME, RATE) == []
+    frames = [bytes([index, 0]) * 160 for index in range(1, 21)]
+    for frame in frames:
+        assert e.caller_audio(frame, RATE) == []
 
     assert e.voice_started() == []
     assert e.state is CallerTurnState.SPEAKING
     forwarded = take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0]
-    assert len(forwarded.frames) <= 1 + MANUAL_SPEECH_ONSET_MS // 20 + 1
+    assert forwarded.frames == (*frames[-16:], FRAME)
     clock.advance_ms(MANUAL_BARGE_IN_MIN_VOICE_MS)
     e.caller_audio(FRAME, RATE)
     e.silence_began()
@@ -1175,7 +1205,7 @@ def test_a_clip_that_ends_while_the_line_still_plays_our_backlog_stays_parked_un
     e.playout_started()
     assert e.self_speech_finished() == []
     assert e.state is CallerTurnState.SELF_SPEAKING
-    assert e.playout_finished() == []
+    assert e.playout_finished() == [ResetCallerVoiceSource()]
     assert e.state is CallerTurnState.LISTENING
 
 
@@ -1239,7 +1269,7 @@ def test_the_end_of_our_playout_frees_the_engine_even_while_an_echo_turn_awaits_
     _speak_a_turn(e, clock)
     assert e.provisional_pending
 
-    assert e.playout_finished() == []
+    assert e.playout_finished() == [ResetCallerVoiceSource()]
 
     assert e.state is CallerTurnState.LISTENING
     assert e.provisional_pending

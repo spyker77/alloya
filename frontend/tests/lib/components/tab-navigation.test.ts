@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount, type ComponentProps } from 'svelte';
 import { fromStore, writable } from 'svelte/store';
 import TabNavigation from '$lib/components/ui/tab-navigation/tab-navigation.svelte';
+import SegmentedControl from '$lib/components/ui/segmented-control/segmented-control.svelte';
 
 type Props = ComponentProps<typeof TabNavigation>;
 
@@ -27,6 +28,7 @@ const widths: Record<string, number> = {
 let viewportWidth: number;
 const observers = new Set<GeometryResizeObserver>();
 const mounted: Record<string, unknown>[] = [];
+const nativeScrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
 
 class GeometryResizeObserver implements ResizeObserver {
 	private targets = new Map<Element, DOMRect | undefined>();
@@ -56,11 +58,15 @@ class GeometryResizeObserver implements ResizeObserver {
 }
 
 function triggers(list: Element) {
-	return [...list.querySelectorAll<HTMLElement>('[role="tab"]')];
+	return [...list.querySelectorAll<HTMLElement>('[role="tab"], [role="radio"]')];
+}
+
+function tabId(tab: HTMLElement) {
+	return tab.dataset.value ?? tabs.find(({ label }) => label === tab.getAttribute('aria-label'))!.id;
 }
 
 function tabWidth(tab: HTMLElement) {
-	return widths[tab.dataset.value!];
+	return widths[tabId(tab)];
 }
 
 async function settle() {
@@ -72,7 +78,7 @@ async function settle() {
 	await tick();
 }
 
-function show(overrides: Partial<Props> = {}) {
+function show(kind: 'tabs' | 'segments', overrides: Partial<Props> = {}) {
 	const target = document.createElement('div');
 	const focusTarget = document.createElement('input');
 	document.body.append(focusTarget, target);
@@ -81,23 +87,40 @@ function show(overrides: Partial<Props> = {}) {
 	document.documentElement.scrollTop = 720;
 	const visibleState = fromStore(writable(overrides.tabs ?? tabs));
 	const activeState = fromStore(writable(overrides.activeTab ?? 'billing'));
-	const component = mount(TabNavigation, {
-		target,
-		props: {
-			get tabs() {
-				return visibleState.current;
-			},
-			get activeTab() {
-				return activeState.current;
-			},
-			onTabChange: (activeTab) => {
-				activeState.current = activeTab;
-			}
-		},
-		intro: false
-	});
+	const component =
+		kind === 'tabs'
+			? mount(TabNavigation, {
+					target,
+					props: {
+						get tabs() {
+							return visibleState.current;
+						},
+						get activeTab() {
+							return activeState.current;
+						},
+						onTabChange: (activeTab) => {
+							activeState.current = activeTab;
+						}
+					},
+					intro: false
+				})
+			: mount(SegmentedControl, {
+					target,
+					props: {
+						get segments() {
+							return visibleState.current.filter((tab) => !tab.hidden);
+						},
+						get value() {
+							return activeState.current;
+						},
+						onchange: (value) => {
+							activeState.current = value;
+						}
+					},
+					intro: false
+				});
 	mounted.push(component);
-	const list = target.querySelector<HTMLElement>('[role="tablist"]')!;
+	const list = target.querySelector<HTMLElement>('[role="tablist"], [role="radiogroup"]')!;
 	Object.defineProperties(list, {
 		clientWidth: { get: () => viewportWidth },
 		scrollWidth: { get: () => triggers(list).reduce((width, tab) => width + tabWidth(tab) + 4, -4) }
@@ -126,8 +149,8 @@ function show(overrides: Partial<Props> = {}) {
 }
 
 function expectSelectedVisible(list: HTMLElement, id: string) {
-	const selected = list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-	expect(selected?.dataset.value).toBe(id);
+	const selected = list.querySelector<HTMLElement>('[aria-selected="true"], [aria-checked="true"]');
+	expect(selected && tabId(selected)).toBe(id);
 	const bounds = selected!.getBoundingClientRect();
 	const viewport = list.getBoundingClientRect();
 	expect(bounds.left).toBeGreaterThanOrEqual(viewport.left);
@@ -139,9 +162,19 @@ beforeEach(() => {
 	vi.useFakeTimers();
 	vi.stubGlobal('ResizeObserver', GeometryResizeObserver);
 	vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+	Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+		configurable: true,
+		value: () => {
+			document.documentElement.scrollTop = 0;
+		}
+	});
 	vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-		if (this.getAttribute('role') === 'tab') {
-			const list = this.closest<HTMLElement>('[role="tablist"]')!;
+		if (this.classList.contains('w-max')) {
+			const list = this.closest<HTMLElement>('[role="radiogroup"]')!;
+			return new DOMRect(0, -220, Math.max(viewportWidth, list.scrollWidth), 44);
+		}
+		if (['tab', 'radio'].includes(this.getAttribute('role') ?? '')) {
+			const list = this.closest<HTMLElement>('[role="tablist"], [role="radiogroup"]')!;
 			const siblings = triggers(list);
 			const left = siblings.slice(0, siblings.indexOf(this)).reduce((x, tab) => x + tabWidth(tab) + 4, 0);
 			return new DOMRect(left - list.scrollLeft, -220, tabWidth(this), 44);
@@ -157,11 +190,21 @@ afterEach(async () => {
 	observers.clear();
 	vi.unstubAllGlobals();
 	vi.useRealTimers();
+	if (nativeScrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', nativeScrollIntoView);
+	else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
 });
 
-describe('TabNavigation selected tab visibility', () => {
+describe.each(['tabs', 'segments'] as const)('%s selected control visibility', (kind) => {
+	it('does not move a below-the-fold page when the selection already fits horizontally', async () => {
+		const view = show(kind, { activeTab: 'account' });
+		await settle();
+		expectSelectedVisible(view.list, 'account');
+		expect(view.scrollTo).not.toHaveBeenCalled();
+		view.expectPageUnchanged();
+	});
+
 	it('reveals the selected tab when permissions make it visible after mount', async () => {
-		const view = show({ tabs: tabs.map((tab, index) => ({ ...tab, hidden: index >= 3 })) });
+		const view = show(kind, { tabs: tabs.map((tab, index) => ({ ...tab, hidden: index >= 3 })) });
 		await settle();
 		expect(triggers(view.list)).toHaveLength(3);
 		expect(view.list.querySelector('[aria-selected="true"]')).toBeNull();
@@ -174,15 +217,17 @@ describe('TabNavigation selected tab visibility', () => {
 		view.expectPageUnchanged();
 	});
 
-	it('reveals the same selected tab when desktop shrinks to mobile', async () => {
-		viewportWidth = 1100;
-		const view = show();
+	it.each([1100, 800])('reveals the same selected tab when %ipx shrinks to mobile', async (width) => {
+		viewportWidth = width;
+		const view = show(kind);
 		await settle();
 		expectSelectedVisible(view.list, 'billing');
 		expect(view.scrollTo).not.toHaveBeenCalled();
 
 		viewportWidth = 390;
-		expect(view.list.querySelector('[aria-selected="true"]')!.getBoundingClientRect().right).toBe(632);
+		expect(
+			view.list.querySelector('[aria-selected="true"], [aria-checked="true"]')!.getBoundingClientRect().right
+		).toBe(632);
 		await settle();
 		expectSelectedVisible(view.list, 'billing');
 		view.expectPageUnchanged();
@@ -198,7 +243,7 @@ describe('TabNavigation selected tab visibility', () => {
 			const matchMedia = window.matchMedia;
 			vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({ ...matchMedia(query), matches: reduced }));
 			vi.spyOn(document, 'hidden', 'get').mockReturnValue(hidden);
-			const view = show();
+			const view = show(kind);
 			await settle();
 			expectSelectedVisible(view.list, 'billing');
 			expect(view.scrollTo).toHaveBeenLastCalledWith({ left: 388.5, behavior });
@@ -207,7 +252,7 @@ describe('TabNavigation selected tab visibility', () => {
 	);
 
 	it('leaves manual horizontal scrolling alone until the selection changes', async () => {
-		const view = show();
+		const view = show(kind);
 		await settle();
 		expectSelectedVisible(view.list, 'billing');
 		view.scrollTo.mockClear();

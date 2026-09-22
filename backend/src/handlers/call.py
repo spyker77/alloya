@@ -50,7 +50,6 @@ from src.handlers.call_helpers.control_plane import WHISPER_PREFIX, ControlPlane
 from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.handover_transcript import HandoverTranscriber
-from src.handlers.call_helpers.latency import CallLatencyObserver
 from src.handlers.call_helpers.lifecycle import CallLifecycleManager
 from src.handlers.call_helpers.lines import PROVIDER_STALLED_LINE
 from src.handlers.call_helpers.messages import (
@@ -65,7 +64,7 @@ from src.handlers.call_helpers.persistence import persist_call_record
 from src.handlers.call_helpers.provider import connect_realtime_ws
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
 from src.handlers.call_helpers.response_lifecycle import ResponseCompletion
-from src.handlers.call_helpers.response_output import ResponseOrigin
+from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
 from src.handlers.call_helpers.session import TELEPHONY_AUDIO_FORMAT, TELEPHONY_BYTES_PER_MS, build_opening_line
 from src.handlers.call_helpers.state import (
     CallState,
@@ -211,8 +210,6 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self._setup_event_handlers()
 
     def _setup_event_handlers(self) -> None:
-        self._latency_observer = CallLatencyObserver(self.state.turn_latency, call_id=self.call_id)
-        self.openai_dispatcher.add_observer(self._latency_observer.on_openai_event)
 
         self.openai_dispatcher.register(
             "conversation.item.input_audio_transcription.completed", self._handle_transcription
@@ -1113,6 +1110,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         return counterparty_number(call.direction, call.called_number, call.outgoing_number)
 
     async def _cp_on_reopen_failure(self) -> None:
+        self.hangup_state.provider_error = True
         await self.finalize_call_once()
 
     async def _cp_send_audio_chunk(self, pcm: bytes, rate: int) -> bool:
@@ -1416,6 +1414,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             "usage": serialize_units(self.tokens.to_units()),
             "wallclock_seconds": round(wallclock_seconds, 2),
             **self.state.turn_summary(),
+            "stages": self.tape.stages(),
             "concurrency": self.state.concurrency,
             "caller_audio": {
                 "frames": self.telephony.frames_received,
@@ -1557,7 +1556,11 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
         if self.state.call_start_time is not None:
             with contextlib.suppress(Exception):
-                await self._cp_play_reengagement(PROVIDER_STALLED_LINE, HeardSourceEnum.NOTICE)
+                await self._cp_play_reengagement(
+                    PROVIDER_STALLED_LINE,
+                    HeardSourceEnum.NOTICE,
+                    ResponsePurposeEnum.CONTROL,
+                )
 
         self.state.finalized = True
         self.tasks.cancel_all()

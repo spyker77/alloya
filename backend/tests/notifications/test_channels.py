@@ -90,6 +90,7 @@ async def test_telegram_send_raises_when_token_missing(monkeypatch):
 
 async def test_telegram_send_calls_bot_api(monkeypatch):
     monkeypatch.setattr("src.config.CONFIG.TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setattr("src.config.CONFIG.TELEGRAM_PROXY_URL", "https://egress.example:8443")
 
     seen: dict = {}
 
@@ -100,8 +101,9 @@ async def test_telegram_send_calls_bot_api(monkeypatch):
 
     real_init = TelegramBotClient.__init__
 
-    def patched_init(self, bot_token, timeout=8.0, transport=None):
-        real_init(self, bot_token, timeout=timeout, transport=httpx2.MockTransport(handler))
+    def patched_init(self, bot_token, proxy_url):
+        assert proxy_url == "https://egress.example:8443"
+        real_init(self, bot_token, "", transport=httpx2.MockTransport(handler))
 
     monkeypatch.setattr(TelegramBotClient, "__init__", patched_init)
 

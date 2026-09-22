@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
+	import * as mShared from '$lib/i18n/messages-shared';
 	import { faqItems } from '$lib/i18n/lookups-website';
 
 	import { page } from '$app/state';
@@ -121,7 +122,8 @@
 									type="button"
 									onclick={() => copyCode(code)}
 									data-pressable
-									aria-label={`${label}: ${m.website_forwarding_copy_code()}`}
+									aria-label={mShared.common_copy()}
+									title={mShared.common_copy()}
 									class="hover:bg-muted focus-visible:ring-ring flex min-h-11 w-full items-center justify-between gap-3 rounded-full px-2 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none"
 								>
 									<span class="text-muted-foreground shrink-0 text-xs">{label}</span>
@@ -160,7 +162,8 @@
 											type="button"
 											onclick={() => copyCode(code)}
 											data-pressable
-											aria-label={m.website_forwarding_copy_code()}
+											aria-label={mShared.common_copy()}
+											title={mShared.common_copy()}
 											class="hover:bg-muted focus-visible:ring-ring inline-flex min-h-11 items-center gap-1.5 rounded-full px-1.5 font-mono text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none sm:text-sm"
 										>
 											{code}

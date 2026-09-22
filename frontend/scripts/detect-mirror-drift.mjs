@@ -149,6 +149,12 @@ const MIRRORS = [
 			one(ts('src/lib/components/ui/avatar/helpers.ts'), /AVATAR_MAX_BYTES = ([\d *]+?);/, 'AVATAR_MAX_BYTES').trim()
 	},
 	{
+		name: 'call-result email recipient cap',
+		backend: () =>
+			Number(one(py('src/schemas/assistant.py'), /MAX_TRANSCRIPT_EMAIL_RECIPIENTS = (\d+)/, 'recipient cap')),
+		frontend: () => Number(one(ts('src/lib/constants.ts'), /MAX_TRANSCRIPT_EMAIL_RECIPIENTS = (\d+);/, 'recipient cap'))
+	},
+	{
 		name: 'public tariff prices and minute terms',
 		backend: () =>
 			all(seq(py('src/services/plan_catalog.py'), 'PLAN_CATALOG:', 'PLAN_CATALOG'), /PlanSpec\(([\s\S]*?)\n\s*\),/g)

@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import orjson
 import pytest
+from scripts.review_evaluation import extract_replay
 from tests.handlers import _replay
 from tests.handlers._replay import (
     _EMPTY_RESPONSE,
@@ -28,17 +29,18 @@ from tests.handlers._tool_catalog import offer_integrations
 
 from src.ai.agents.control_agent import ControlAction
 from src.ai.control import ControlOutcome
-from src.enums.telephony import SpeakerEnum
+from src.enums.telephony import EndCallReasonEnum, SpeakerEnum
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.caller_turn_engine import CallerTurnState, ScoreEndpoint
-from src.handlers.call_helpers.constants import TIMEOUTS
+from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.provider import is_recoverable_provider_error
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
+from src.handlers.call_helpers.response_output import ResponsePurposeEnum
 from src.handlers.call_helpers.state import HeardSourceEnum
 from src.infrastructure.speechkit import SynthesizedSpeech
 from src.integrations.base import IntegrationOutcome
-from src.integrations.yclients.tools import FIND_AVAILABLE_SLOTS
+from src.integrations.yclients.tools import BOOK_APPOINTMENT, FIND_AVAILABLE_SLOTS
 from src.schemas.call import ActionOutcome, AssistantConfig, TeammateRef
 from src.services.knowledge_backends import KbAnswer
 
@@ -144,17 +146,26 @@ def _load_capture(name: str) -> list[dict]:
     return orjson.loads(path.read_bytes())["events"]
 
 
-async def test_web_replay_real_captured_yandex_session():
-    events = _load_capture("yandex_capture_bargein.json")
-    h = _web_handler(YandexRealtimeProvider())  # real Yandex frames MUST replay through the Yandex adapter
-    tape = _Tape(events)
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+async def test_replay_real_captured_yandex_session(tmp_path, leg):
+    original = Path(__file__).parent / "fixtures" / "yandex_capture_bargein.json"
+    events = _load_capture(original.name)
+    capture = tmp_path / "replay.json"
+    extract_replay(original, capture, 0, len(events), None)
+    captured = orjson.loads(capture.read_bytes())["events"]
+    assert captured == events
+    h = _web_handler(YandexRealtimeProvider()) if leg == "web" else _telephony_handler()
+    tape = _Tape(captured)
     h.provider_ws = tape
-
-    await h.send_to_browser_from_openai()
-
-    sent = [c.args[0] for c in h.send_to_browser.call_args_list]
-    assert any(m.get("type") == "audio" for m in sent)
-    assert sum(1 for m in sent if m.get("type") == "transcript") >= 2
+    if leg == "web":
+        await h.send_to_browser_from_openai()
+        sent = [c.args[0] for c in h.send_to_browser.call_args_list]
+        assert any(m.get("type") == "audio" for m in sent)
+        assert sum(1 for m in sent if m.get("type") == "transcript") >= 2
+    else:
+        await h.receive_from_provider()
+        assert h.telephony.send_audio.await_count > 0
+        assert _replay._telephony_spoken(h)
     assert tape.truncates()
 
 
@@ -185,6 +196,18 @@ async def test_telephony_replay_normalizes_forwards_and_discards_bargein_tail():
 
 _ERR_EMPTY_TEXT = {"type": "error", "error": {"code": "INVALID_ARGUMENT", "message": "Empty text"}}  # benign flake
 _ERR_FATAL = {"type": "error", "error": {"code": "INTERNAL", "message": "boom"}}  # unrecognised → must end the call
+
+PROVIDER_INTERNAL_ERROR = {
+    "type": "error",
+    "event_id": "78e3fcb9-168e-4249-897e-932bfe51b344",
+    "error": {
+        "message": "Internal error. (request id: 289b35bc-a094-4649-af78-f7467fa474bf)",
+        "type": "server_error",
+        "code": "internal_error",
+        "event_id": "78e3fcb9-168e-4249-897e-932bfe51b344",
+        "param": None,
+    },
+}
 
 
 async def test_telephony_survives_provider_drop_mid_stream():
@@ -595,23 +618,146 @@ async def test_a_reprompt_is_owed_exactly_when_the_last_real_caller_turn_went_un
 
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])
-async def test_a_provider_5xx_costs_a_reconnect_not_the_callers_call(leg: str):
-    h, _chunk, _texts = _delivery_leg(leg)
-    tape = _Tape(
+@pytest.mark.parametrize(
+    "error",
+    [
+        PROVIDER_INTERNAL_ERROR,
+        {"type": "error", "error": {"message": "Runtime error: 503: null", "type": "server_error", "code": None}},
+    ],
+    ids=["structured-internal", "legacy-503"],
+)
+async def test_transient_provider_reconnect_preserves_context_and_write_receipts(
+    leg,
+    error,
+    assistant_config_factory,
+    monkeypatch,
+):
+    h, _chunk, texts = _delivery_leg(leg)
+    h.realtime = YandexRealtimeProvider()
+    h.assistant_config = assistant_config_factory(enabled_integration_connection_ids=[uuid4()])
+    h.system_message = "Отвечай только по подтверждённым данным филиала"
+    dispatcher = h._cp_tool_dispatcher
+    dispatcher.ctx = replace(dispatcher.ctx, assistant_config=h.assistant_config, test_mode=False)
+    monkeypatch.setattr(dispatcher, "check_knowledge", AsyncMock(return_value=False))
+    monkeypatch.setattr(dispatcher, "_integration_tool_definitions", AsyncMock(return_value=[BOOK_APPOINTMENT]))
+    monkeypatch.setattr(dispatcher, "_mcp_tool_definitions", AsyncMock(return_value=[]))
+    readback = "Анна, телефон 000 123 45 67, первое мая в 11:00. Всё верно?"
+    h.state.messages.extend(
         [
-            {
-                "type": "error",
-                "error": {"message": "Runtime error: 503: null", "type": "server_error", "code": None},
-            }
+            MessageInput(speaker=SpeakerEnum.CALLER, content="Я из компании Север, нужна запись для Анны"),
+            MessageBuilder.assistant_message(readback),
+            MessageInput(speaker=SpeakerEnum.CALLER, content="Да, и подскажите адрес филиала"),
         ]
     )
-    h.provider_ws = tape
+    h._cp_caller_turns = 1
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    old = _Tape([error])
+    h.provider_ws = old
+    await h._cp_push_active_config()
+    arguments = {"service_id": 42, "datetime": "2027-05-01T11:00:00", "phone": "+70001234567", "fullname": "Анна"}
+    bookings = []
+    outcome = IntegrationOutcome.written("Запись сохранена", "appointment-73")
 
-    async for raw in tape:
-        await h._cp_dispatch_provider_event(raw)
+    async def book(**kwargs):
+        bookings.append((kwargs["workspace_id"], kwargs["enabled_connection_ids"], kwargs["arguments"]))
+        return outcome
 
-    assert h._reconnect_requested is True
-    assert h.state.finalized is False  # the caller is still on the line
+    monkeypatch.setattr("src.handlers.call_helpers.tool_dispatch.dispatch_integration_tool", book)
+    assert (
+        await dispatcher.execute_integration_tool(
+            BOOK_APPOINTMENT.name,
+            arguments,
+            dispatcher.generation,
+            lambda: h.provider_ws is old,
+        )
+        == outcome
+    )
+    history = [message.content for message in h.state.messages]
+    ledger = dispatcher.ledger
+    answer = "Наш филиал находится на Садовой улице, дом десять."
+    fresh = _recovery_tape(_PCM24, answer)
+    connect = AsyncMock(return_value=fresh)
+    monkeypatch.setattr(control_plane_module, "connect_realtime_ws", connect)
+
+    await h._cp_pump_provider()
+    await h._cp_await_tail()
+    await h._cp_drain_history()
+
+    connect.assert_awaited_once()
+    assert h.provider_ws is fresh and old.state.name == "CLOSED"
+    assert not h.state.finalized and not h._reconnect_requested
+    config = next(event["session"] for event in fresh.sent if event["type"] == "session.update")
+    assert h.system_message in config["instructions"]
+    restored = [
+        event["item"]["content"][0]["text"] for event in fresh.sent if event["type"] == "conversation.item.create"
+    ]
+    restored_history = "\n".join(restored)
+    positions = [restored_history.index(message) for message in history]
+    assert positions == sorted(positions)
+    assert sum(event["type"] == "response.create" for event in fresh.sent) == 1
+    assert texts(h) == [readback, answer]
+    assert _delivered_audio_count(leg, h) == 1
+    dispatcher = h._cp_tool_dispatcher
+    assert dispatcher.ledger is ledger
+    assert (
+        await dispatcher.execute_integration_tool(
+            BOOK_APPOINTMENT.name,
+            arguments,
+            dispatcher.generation,
+            lambda: h.provider_ws is fresh,
+        )
+        == outcome
+    )
+    assert bookings == [
+        (
+            h.assistant_config.workspace_id,
+            h.assistant_config.enabled_integration_connection_ids,
+            arguments,
+        )
+    ]
+    assert ledger.writes == 1 and not ledger.pending
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+@pytest.mark.parametrize("failure", ["budget", "connect", "configure"])
+async def test_transient_provider_recovery_ends_when_unavailable(leg, failure, monkeypatch):
+    h, _chunk, _texts = _delivery_leg(leg)
+    h.realtime = YandexRealtimeProvider()
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    h.provider_ws = _Tape([PROVIDER_INTERNAL_ERROR])
+    fresh = _Tape([])
+    connect = AsyncMock(return_value=fresh)
+    monkeypatch.setattr(control_plane_module, "connect_realtime_ws", connect)
+    if failure == "budget":
+        connect.side_effect = [_Tape([PROVIDER_INTERNAL_ERROR]) for _ in range(LIMITS.MAX_CONSECUTIVE_RECONNECTS)]
+    elif failure == "connect":
+        connect.side_effect = OSError("provider unavailable")
+    else:
+        monkeypatch.setattr(fresh, "send", AsyncMock(side_effect=ConnectionError("config rejected")))
+
+    await h._cp_pump_provider()
+
+    attempts = LIMITS.MAX_CONSECUTIVE_RECONNECTS if failure == "budget" else 1
+    assert connect.await_count == attempts
+    assert h.debt.reconnects == attempts
+    assert not h._reconnect_requested
+    assert _delivered_audio_count(leg, h) == 0
+    if failure != "budget":
+        assert h.provider_ws is None
+    if failure == "configure":
+        assert fresh.state.name == "CLOSED"
+    if leg == "web":
+        assert h.state.finalized
+        frames = [call.args[0] for call in h.send_to_browser.await_args_list]
+        assert sum(frame["type"] == ("error" if failure == "budget" else "call_ended") for frame in frames) == 1
+        if failure != "budget":
+            assert next(frame for frame in frames if frame["type"] == "call_ended")["reason"] == "reconnect_failed"
+    elif failure == "budget":
+        assert h.hangup_state.provider_error and h.hangup_state.requested
+    else:
+        h.finalize_call_once.assert_awaited_once()
+    if leg == "telephony":
+        assert h._determine_end_call_reason() == EndCallReasonEnum.ERROR
 
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])
@@ -1752,7 +1898,10 @@ async def test_an_overlapping_injected_line_trips_the_invariant_counter():
         "src.handlers.call_helpers.control_plane.synthesize_timed_line",
         side_effect=RuntimeError("synth down"),
     ):
-        assert await h._cp_play_reengagement("Секунду, уточняю.", HeardSourceEnum.NOTICE) is False
+        assert (
+            await h._cp_play_reengagement("Секунду, уточняю.", HeardSourceEnum.NOTICE, ResponsePurposeEnum.CONTROL)
+            is False
+        )
     assert dict(h._cp_compensations) == {"invariant_overlapping_injection": 1}
 
     clean, _, _ = _delivery_leg("web")
@@ -1760,7 +1909,10 @@ async def test_an_overlapping_injected_line_trips_the_invariant_counter():
         "src.handlers.call_helpers.control_plane.synthesize_timed_line",
         side_effect=RuntimeError("synth down"),
     ):
-        assert await clean._cp_play_reengagement("Секунду, уточняю.", HeardSourceEnum.NOTICE) is False
+        assert (
+            await clean._cp_play_reengagement("Секунду, уточняю.", HeardSourceEnum.NOTICE, ResponsePurposeEnum.CONTROL)
+            is False
+        )
     assert clean._cp_compensations is None
 
 

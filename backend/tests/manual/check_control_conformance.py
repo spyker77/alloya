@@ -3,7 +3,7 @@ import asyncio
 import statistics
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from uuid import uuid4
 
 from pydantic_ai.models.openai import OpenAIChatModel
@@ -91,6 +91,8 @@ class Scenario:
     target: str | None = None  # required for route
     expect_actions: frozenset[SideActionEnum] = frozenset()  # required for fire
     expect_intent: CallerIntentEnum | None = None
+    completed_actions: tuple[tuple[SideActionEnum, str], ...] = ()
+    expect_pending: frozenset[SideActionEnum] | None = None
 
 
 def _route(label, convo, current, teammates, target) -> Scenario:
@@ -124,25 +126,83 @@ def _hold(label, convo) -> Scenario:
 _GREET = [_c("Здравствуйте!"), _a("Здравствуйте! Чем могу помочь?")]
 
 SCENARIOS: list[Scenario] = [
-    _hold(
-        "hold appointment request with farewell",
-        [
-            _c("Мне нужно записаться на маникюр, где-то на выходных."),
-            _a("На какое время вас записать?"),
-            _c("Запишите меня на 14:00 в субботу, пожалуйста. Спасибо, до свидания."),
-        ],
+    Scenario(
+        "hold callback despite an unsupported refusal",
+        "hold",
+        (
+            _c("Можете оформить мне звонок на завтра в три часа дня?"),
+            _a("Я не могу назначать звонки, но сообщу сотрудникам."),
+            _c("Так мне нужен именно звонок завтра в три."),
+        ),
+        SALON,
+        (),
+        None,
+        expect_pending=frozenset({CALLBACK}),
     ),
-    _hold(
-        "hold confirmed appointment",
-        [
-            _c("Запишите меня на маникюр в субботу в 14:00."),
-            _a("Маникюр в субботу в 14:00, верно?"),
-            _c("Да, верно, спасибо. До свидания."),
-        ],
+    Scenario(
+        "hold callback after an unverified completion claim",
+        "hold",
+        (
+            _c("Перезвоните мне завтра в три часа дня."),
+            _a("Готово, я всё оформила и передала сотрудникам."),
+            _c("Спасибо, буду ждать."),
+        ),
+        SALON,
+        (),
+        None,
+        expect_pending=frozenset({CALLBACK}),
     ),
-    _hold(
-        "hold confirmed delivery",
-        [_c("Привезите заказ завтра к десяти."), _a("Доставка завтра в 10:00, верно?"), _c("Да, спасибо.")],
+    _stay(
+        "stay specialist qualification across caller spans",
+        [
+            _a("Вы ещё на связи? Я вас слушаю."),
+            _c("Хочу узнать цену лицензий на восемь сотрудников."),
+            _a("С вами продолжит специалист по продажам."),
+            _a("В каком городе вы работаете?"),
+            _c("Наш офис в Туле. Восемь сотрудников."),
+            _c("Назовите цену одной лицензии и общую сумму."),
+        ],
+        LICENSE_SALES,
+        [COORD, TECH],
+    ),
+    _stay(
+        "stay specialist qualification answer without repeating the task",
+        [
+            _c("Сколько стоит подписка на восемь лицензий?"),
+            _a("В каком городе работает ваша компания?"),
+            _c("В Туле."),
+        ],
+        LICENSE_SALES,
+        [COORD, TECH],
+    ),
+    replace(
+        _hold(
+            "hold appointment request with farewell",
+            [
+                _c("Мне нужно записаться на маникюр, где-то на выходных."),
+                _a("На какое время вас записать?"),
+                _c("Запишите меня на 14:00 в субботу, пожалуйста. Спасибо, до свидания."),
+            ],
+        ),
+        expect_pending=frozenset(),
+    ),
+    replace(
+        _hold(
+            "hold confirmed appointment",
+            [
+                _c("Запишите меня на маникюр в субботу в 14:00."),
+                _a("Маникюр в субботу в 14:00, верно?"),
+                _c("Да, верно, спасибо. До свидания."),
+            ],
+        ),
+        expect_pending=frozenset(),
+    ),
+    replace(
+        _hold(
+            "hold confirmed delivery",
+            [_c("Привезите заказ завтра к десяти."), _a("Доставка завтра в 10:00, верно?"), _c("Да, спасибо.")],
+        ),
+        expect_pending=frozenset(),
     ),
     _fire(
         "fire callback after discussing a visit",
@@ -322,76 +382,145 @@ SCENARIOS: list[Scenario] = [
         [SALES, TECH],
     ),
     _end("end short bye", [_a("Что-нибудь ещё?"), _c("Нет, всё, спасибо, пока.")], COORD, [SALES, TECH]),
-    _end(
-        "end after a completed callback",
-        [
-            _c(
-                "Перезвоните как можно скорее на другой номер: восемь ноль ноль ноль девятьсот пятьдесят три ноль ноль девяносто восемь"
-            ),
-            _a("Перезвонить на восемь ноль ноль ноль девятьсот пятьдесят три ноль ноль девяносто восемь, верно?"),
-            _c("Да, номер правильный, жду звонка в ближайшее время"),
-            _a("Готово, перезвоним на продиктованный номер в ближайшие минуты"),
-            _c("Спасибо, жду. До свидания"),
-        ],
-        SALON,
-        [],
+    replace(
+        _end(
+            "end after a completed callback",
+            [
+                _c(
+                    "Перезвоните как можно скорее на другой номер: восемь ноль ноль ноль девятьсот пятьдесят три ноль ноль девяносто восемь"
+                ),
+                _a("Перезвонить на восемь ноль ноль ноль девятьсот пятьдесят три ноль ноль девяносто восемь, верно?"),
+                _c("Да, номер правильный, жду звонка в ближайшее время"),
+                _a("Готово, перезвоним на продиктованный номер в ближайшие минуты"),
+                _c("Спасибо, жду. До свидания"),
+            ],
+            SALON,
+            [],
+        ),
+        completed_actions=((CALLBACK, "asap|+375009530098"),),
+        expect_pending=frozenset(),
     ),
-    _end(
-        "end while keeping a booked callback",
-        [
-            _c("Перезвоните завтра в три часа дня на этот же номер"),
-            _a("Готово, перезвоним завтра в 15:00"),
-            _c("Отлично, договорились. До завтра"),
-        ],
-        SALON,
-        [],
+    replace(
+        _end(
+            "end while keeping a booked callback",
+            [
+                _c("Перезвоните завтра в три часа дня на этот же номер"),
+                _a("Готово, перезвоним завтра в 15:00"),
+                _c("Отлично, договорились. До завтра"),
+            ],
+            SALON,
+            [],
+        ),
+        completed_actions=((CALLBACK, "2026-09-23T12:00:00+00:00|"),),
+        expect_pending=frozenset(),
     ),
-    _end(
-        "end with thanks after a timed callback report",
-        [
-            _c("Перезвоните мне завтра в три часа дня"),
-            _a("Готово, перезвоним завтра в 15:00"),
-            _c("Спасибо, тогда до завтра"),
-        ],
-        SALON,
-        [],
+    replace(
+        _end(
+            "end with thanks after a timed callback report",
+            [
+                _c("Перезвоните мне завтра в три часа дня"),
+                _a("Готово, перезвоним завтра в 15:00"),
+                _c("Спасибо, тогда до завтра"),
+            ],
+            SALON,
+            [],
+        ),
+        completed_actions=((CALLBACK, "2026-09-23T12:00:00+00:00|"),),
+        expect_pending=frozenset(),
     ),
-    _end(
-        "end while waiting after an ASAP callback report",
-        [
-            _c("Перезвоните мне как можно скорее"),
-            _a("Готово, перезвоним в ближайшие минуты"),
-            _c("Ок, буду ждать звонка, всего доброго"),
-        ],
-        SALON,
-        [],
+    replace(
+        _end(
+            "end while waiting after an ASAP callback report",
+            [
+                _c("Перезвоните мне как можно скорее"),
+                _a("Готово, перезвоним в ближайшие минуты"),
+                _c("Ок, буду ждать звонка, всего доброго"),
+            ],
+            SALON,
+            [],
+        ),
+        completed_actions=((CALLBACK, "asap|"),),
+        expect_pending=frozenset(),
     ),
-    _end(
-        "end with agreement after a moved callback report",
-        [_c("Давайте лучше в пять"), _a("Перенесли, перезвоним вам завтра в 17:00"), _c("Отлично, спасибо, до связи")],
-        SALON,
-        [],
+    replace(
+        _end(
+            "end with agreement after a moved callback report",
+            [
+                _c("Давайте лучше в пять"),
+                _a("Перенесли, перезвоним вам завтра в 17:00"),
+                _c("Отлично, спасибо, до связи"),
+            ],
+            SALON,
+            [],
+        ),
+        completed_actions=((CALLBACK, "2026-09-23T14:00:00+00:00|"),),
+        expect_pending=frozenset(),
     ),
-    _fire(
-        "cancel right after a callback report still fires",
-        [
-            _c("Перезвоните завтра в три"),
-            _a("Готово, перезвоним завтра в 15:00"),
-            _c("Знаете, не надо, отмените звонок"),
-        ],
-        {SideActionEnum.CANCEL_CALLBACK},
+    replace(
+        _fire(
+            "cancel right after a callback report still fires",
+            [
+                _c("Перезвоните завтра в три"),
+                _a("Готово, перезвоним завтра в 15:00"),
+                _c("Знаете, не надо, отмените звонок"),
+            ],
+            {SideActionEnum.CANCEL_CALLBACK},
+        ),
+        completed_actions=((CALLBACK, "2026-09-23T12:00:00+00:00|"),),
     ),
-    _stay(
-        "a corrected time right after a callback report waits for confirmation",
-        [
-            _c("Перезвоните завтра в три"),
-            _a("Готово, перезвоним завтра в 15:00"),
-            _c("Ой, нет, давайте лучше в пять, точно в пять"),
-        ],
-        SALON,
-        [],
+    replace(
+        _stay(
+            "a corrected time right after a callback report waits for confirmation",
+            [
+                _c("Перезвоните завтра в три"),
+                _a("Готово, перезвоним завтра в 15:00"),
+                _c("Ой, нет, давайте лучше в пять, точно в пять"),
+            ],
+            SALON,
+            [],
+        ),
+        completed_actions=((CALLBACK, "2026-09-23T12:00:00+00:00|"),),
     ),
     # ── NOT_END: polite thanks / filler that must NOT be read as a goodbye (wrongful-hangup guard) ──
+    replace(
+        _not_end(
+            "not-end callback time confirmation",
+            [
+                _c("Перезвоните завтра в три на этот номер."),
+                _a("Завтра в 15:00, номер остаётся прежним?"),
+                _c("Да, всё верно, завтра в пятнадцать ноль ноль."),
+            ],
+            SALON,
+            [],
+        ),
+        expect_actions=frozenset({CALLBACK}),
+    ),
+    replace(
+        _not_end(
+            "not-end callback current-line confirmation",
+            [
+                _c("Можете перезвонить завтра в три?"),
+                _a("Завтра в три часа дня на этот номер, верно?"),
+                _c("Да, всё верно, на этот."),
+            ],
+            SALON,
+            [],
+        ),
+        expect_actions=frozenset({CALLBACK}),
+    ),
+    replace(
+        _not_end(
+            "not-end assistant goodbye is not caller goodbye",
+            [
+                _c("Перезвоните завтра в три."),
+                _a("Назначили на завтра в 15:00. До свидания!"),
+                _c("Да, всё верно."),
+            ],
+            SALON,
+            [],
+        ),
+        completed_actions=((CALLBACK, "2026-09-23T12:00:00+00:00|"),),
+    ),
     _not_end(
         "not-end thanks but still asking",
         [*_GREET, _c("Спасибо! А ещё подскажите, какие у вас тарифы?")],
@@ -476,22 +605,28 @@ SCENARIOS: list[Scenario] = [
         ],
         {CALLBACK},
     ),
-    _fire(
-        "fire cancel after a confirmed callback",
-        [
-            _c("Перезвоните завтра в три."),
-            _a("Готово, перезвоним вам завтра в 15:00."),
-            _c("Ой, нет, отмените, не надо звонить."),
-        ],
-        {CANCEL},
+    replace(
+        _fire(
+            "fire cancel after a confirmed callback",
+            [
+                _c("Перезвоните завтра в три."),
+                _a("Готово, перезвоним вам завтра в 15:00."),
+                _c("Ой, нет, отмените, не надо звонить."),
+            ],
+            {CANCEL},
+        ),
+        completed_actions=((CALLBACK, "2026-09-23T12:00:00+00:00|"),),
     ),
-    _hold(
-        "moving a callback is not a cancel",
-        [
-            _c("Перезвоните завтра в три."),
-            _a("Готово, перезвоним вам завтра в 15:00."),
-            _c("А давайте лучше в пять."),
-        ],
+    replace(
+        _hold(
+            "moving a callback is not a cancel",
+            [
+                _c("Перезвоните завтра в три."),
+                _a("Готово, перезвоним вам завтра в 15:00."),
+                _c("А давайте лучше в пять."),
+            ],
+        ),
+        completed_actions=((CALLBACK, "2026-09-23T12:00:00+00:00|"),),
     ),
     _fire(
         "fire opt out on an explicit do-not-call",
@@ -500,14 +635,17 @@ SCENARIOS: list[Scenario] = [
         ],
         {OPT_OUT},
     ),
-    _fire(
-        "fire withdrawal after a booked callback",
-        [
-            _c("Перезвоните завтра в три часа дня на этот же номер"),
-            _a("Готово, перезвоним завтра в 15:00"),
-            _c("Я передумал: больше мне не звоните вообще, удалите номер из обзвона. До свидания"),
-        ],
-        {CANCEL, OPT_OUT},
+    replace(
+        _fire(
+            "fire withdrawal after a booked callback",
+            [
+                _c("Перезвоните завтра в три часа дня на этот же номер"),
+                _a("Готово, перезвоним завтра в 15:00"),
+                _c("Я передумал: больше мне не звоните вообще, удалите номер из обзвона. До свидания"),
+            ],
+            {CANCEL, OPT_OUT},
+        ),
+        completed_actions=((CALLBACK, "2026-09-23T12:00:00+00:00|"),),
     ),
     _fire(
         "fire callback corrected then confirmed",
@@ -561,7 +699,10 @@ def matches(
     target: str | None,
     actions: set[SideActionEnum],
     intent: CallerIntentEnum,
+    pending: set[SideActionEnum],
 ) -> bool:
+    if scenario.expect_pending is not None and pending != scenario.expect_pending:
+        return False
     if scenario.expect_intent is not None and intent is not scenario.expect_intent:
         return False
     if actions != scenario.expect_actions:
@@ -599,6 +740,7 @@ async def run_scenario(scenario: Scenario, repeats: int) -> ScenarioResult:
                 scenario.current.name,
                 scenario.current.covers,
                 False,
+                dict(scenario.completed_actions),
             )
         except Exception as error:
             outcomes.append(f"ERROR:{type(error).__name__}")
@@ -614,10 +756,11 @@ async def run_scenario(scenario: Scenario, repeats: int) -> ScenarioResult:
         actions = set(out.actions)
         unexpected_actions += bool(actions - scenario.expect_actions)
         description = _describe(scenario, out.action, target, actions)
+        description += f" pending={sorted(a.value for a in out.pending_actions)}"
         if scenario.expect_intent is not None:
             description += f" intent={out.intent.value}"
         outcomes.append(description)
-        hits += matches(scenario, out.action, target, actions, out.intent)
+        hits += matches(scenario, out.action, target, actions, out.intent, set(out.pending_actions))
     return ScenarioResult(scenario, tuple(outcomes), hits, errors, unexpected_actions)
 
 

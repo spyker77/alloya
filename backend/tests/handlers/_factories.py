@@ -10,7 +10,6 @@ from src.handlers.call_helpers.caller_vad import CallerVoiceProbe
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
-from src.handlers.call_helpers.latency import CallLatencyObserver
 from src.handlers.call_helpers.lifecycle import CallLifecycleManager
 from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider, get_realtime_provider
 from src.handlers.call_helpers.state import (
@@ -150,7 +149,6 @@ def make_web_handler(**overrides) -> WebCallHandler:
     handler._cp_init_caller_turns()
     handler.voice_probe = CallerVoiceProbe()
     handler.turn_latency = TurnLatencyTracker()
-    handler._latency_observer = CallLatencyObserver(handler.turn_latency, call_id=session_id)
     handler.tool_runner = ToolCallRunner(
         lambda call, is_current: handler._handle_tool_call(call, is_current),
         f"Web call {session_id}",

@@ -44,6 +44,7 @@
 	let recordingEnabled = $state(true);
 	let recordingConsentMessage = $state(m.assistants_form_recordingconsentmessageplaceholder());
 	let transcriptEmails = $state<string[]>([]);
+	let transcriptEmailDraft = $state('');
 	let forwardPhoneNumber = $state('');
 	let selfImproveEnabled = $state(false);
 	let selectedRole = $state<AgentRole>('custom');
@@ -82,6 +83,7 @@
 		recordingEnabled: boolean;
 		recordingConsentMessage: string;
 		transcriptEmails: string[];
+		transcriptEmailDraft: string;
 		forwardPhoneNumber: string;
 		selfImproveEnabled: boolean;
 		stagedAvatar: string | null;
@@ -103,6 +105,7 @@
 			recordingEnabled,
 			recordingConsentMessage,
 			transcriptEmails: [...transcriptEmails],
+			transcriptEmailDraft,
 			forwardPhoneNumber,
 			selfImproveEnabled,
 			stagedAvatar: stagedAvatar?.name ?? null,
@@ -196,10 +199,8 @@
 					<button
 						type="button"
 						onclick={() => applyRole(role)}
-						class="group card-interactive relative flex flex-col items-start rounded-lg border p-4 text-left {selectedRole ===
-						role.role
-							? 'border-primary bg-primary/5 ring-primary/20 ring-2'
-							: 'border-input hover:border-primary/50'}"
+						aria-pressed={selectedRole === role.role}
+						class="selection-surface group relative flex flex-col items-start rounded-lg p-4 text-left"
 					>
 						<div
 							class="mb-3 flex h-10 w-10 items-center justify-center rounded-full {selectedRole === role.role
@@ -214,9 +215,7 @@
 						</p>
 						<p class="text-muted-foreground/70 mt-2 text-xs">{dashboardRoleMessages(role.role)?.useCase()}</p>
 						{#if selectedRole === role.role}
-							<div class="bg-primary text-primary-foreground absolute top-2 right-2 rounded-full p-1">
-								<Check class="h-3 w-3" strokeWidth={3} />
-							</div>
+							<Check class="text-primary absolute top-3 right-3 h-4 w-4" aria-hidden="true" />
 						{/if}
 					</button>
 				{/each}
@@ -248,6 +247,7 @@
 			bind:recordingEnabled
 			bind:recordingConsentMessage
 			bind:transcriptEmails
+			bind:transcriptEmailDraft
 			bind:forwardPhoneNumber
 			bind:selectedKnowledgeDocIds
 			bind:selfImproveEnabled

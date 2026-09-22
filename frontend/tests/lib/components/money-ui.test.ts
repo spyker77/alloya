@@ -19,6 +19,10 @@ import BillingTab from '$lib/components/settings/BillingTab.svelte';
 import BillingStatusBanner from '$lib/components/settings/billing/BillingStatusBanner.svelte';
 import PaymentHistoryCard from '$lib/components/settings/billing/PaymentHistoryCard.svelte';
 import ChangePlanDialog from '$lib/components/settings/billing/ChangePlanDialog.svelte';
+import PlanPickerList from '$lib/components/settings/billing/PlanPickerList.svelte';
+import PricingTierCards from '$lib/components/website/PricingTierCards.svelte';
+import PartnerTrackCards from '$lib/components/website/PartnerTrackCards.svelte';
+import PartnerEarningsProjector from '$lib/components/website/PartnerEarningsProjector.svelte';
 import PartnerTab from '$lib/components/settings/PartnerTab.svelte';
 import BalanceCard from '$lib/components/settings/billing/BalanceCard.svelte';
 import TopupDialog from '$lib/components/settings/billing/TopupDialog.svelte';
@@ -1026,6 +1030,67 @@ describe('payment history', () => {
 });
 
 describe('archived tariff change', () => {
+	it('selects invoice tariffs with native radios without changing the subscription', async () => {
+		vi.mocked(api.listPlans).mockResolvedValue([
+			{ ...plan, id: 'one', is_active: true },
+			{ ...plan, id: 'two', is_active: true }
+		]);
+		const target = show(PlanPickerList, { open: true, selectedPlanId: 'one' });
+		await vi.waitFor(() => expect(target.querySelectorAll('input[type="radio"]')).toHaveLength(2));
+		const radios = [...target.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+		expect(radios.map((radio) => radio.checked)).toEqual([true, false]);
+		expect(radios[0].name).toBe(radios[1].name);
+		expect(radios[0].labels?.[0].textContent).toContain(plan.name);
+		radios[1].click();
+		flushSync();
+		expect(radios.map((radio) => radio.checked)).toEqual([false, true]);
+		expect(api.changePlan).not.toHaveBeenCalled();
+		expect(api.subscribe).not.toHaveBeenCalled();
+	});
+
+	it('reserves coloured card outlines for the current contract, not website emphasis', async () => {
+		const website = show(PricingTierCards, {});
+		const cards = [...website.querySelectorAll('.surface')];
+		expect(cards).toHaveLength(3);
+		for (const card of cards) {
+			expect(card.classList.contains('border-surface-border')).toBe(true);
+			expect(card.classList.contains('border-primary/40')).toBe(false);
+		}
+		const actions = [...website.querySelectorAll('a[href="/register"]')];
+		expect(actions).toHaveLength(3);
+		expect(actions.map((action) => action.classList.contains('btn-default'))).toEqual([false, true, false]);
+		const tracks = show(PartnerTrackCards, {});
+		const projector = show(PartnerEarningsProjector, {});
+		for (const target of [tracks, projector]) {
+			const headings = [...target.querySelectorAll('h3')];
+			expect(headings).toHaveLength(3);
+			for (const heading of headings) {
+				const card = heading.closest('.border');
+				expect(card?.classList.contains('border-surface-border')).toBe(true);
+				expect(card?.classList.contains('border-primary/40')).toBe(false);
+			}
+		}
+		expect(projector.querySelectorAll('p.text-primary')).toHaveLength(1);
+
+		vi.mocked(api.listPlans).mockResolvedValue([plan, { ...plan, id: 'sale-plan', tier: 'sprout', is_active: true }]);
+		show(ChangePlanDialog, {
+			open: true,
+			currentPlan: plan,
+			scheduledChange: null,
+			subscriptionStatus: 'active',
+			cancelAtPeriodEnd: false,
+			canChangePlan: true,
+			cardProvider: 'cloudpayments',
+			onChanged: vi.fn()
+		});
+		await vi.waitFor(() => expect(document.querySelectorAll('[role="dialog"] .surface')).toHaveLength(2));
+		const [current, available] = document.querySelectorAll('[role="dialog"] .surface');
+		expect(current.classList.contains('border-primary/40')).toBe(true);
+		expect(current.textContent).toContain(m.settings_changeplan_current());
+		expect(current.querySelector('button')?.disabled).toBe(true);
+		expect(available.classList.contains('border-surface-border')).toBe(true);
+	});
+
 	it.each(['RUB', 'BYN', 'KZT'] as const)(
 		'shows the exact %s monthly price before choosing a tariff',
 		async (currency) => {

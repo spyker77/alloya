@@ -1,5 +1,27 @@
+import array
+import math
+
+from tests.e2e.audio import SAMPLE_RATE, VOICE_TONE_GAIN
+
 AUDIBLE_RMS = 500.0
+MARKER_RMS_FLOOR = AUDIBLE_RMS * VOICE_TONE_GAIN / math.hypot(1, VOICE_TONE_GAIN)
 RUN_GAP_S = 0.25
+
+
+def tone_levels(heard: list[tuple[float, bytes]], hz: int) -> list[tuple[float, float]]:
+    coefficient = 2 * math.cos(2 * math.pi * hz / SAMPLE_RATE)
+    levels = []
+    for at, pcm in heard:
+        samples = array.array("h")
+        samples.frombytes(pcm)
+        previous = before = 0.0
+        for sample in samples:
+            current = sample + coefficient * previous - before
+            before, previous = previous, current
+        power = previous**2 + before**2 - coefficient * previous * before
+        level = math.sqrt(2 * max(power, 0.0)) / len(samples) if samples else 0.0
+        levels.append((at, level))
+    return levels
 
 
 def audio_runs(

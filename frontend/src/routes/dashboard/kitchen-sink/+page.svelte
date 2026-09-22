@@ -3,6 +3,8 @@
 	import { Alert, alertVariants, type AlertVariant } from '$lib/components/ui/alert';
 	import { Badge, badgeVariants, type BadgeVariant } from '$lib/components/ui/badge';
 	import { CopyButton } from '$lib/components/ui/copy-button';
+	import { CodeBlock } from '$lib/components/ui/code-block';
+	import { MCP_CLIENT_CONFIGS, MCP_INTEGRATIONS } from '$lib/data/mcp-integrations';
 	import { Button, buttonVariants, type ButtonSize, type ButtonVariant } from '$lib/components/ui/button';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { ChatBubble } from '$lib/components/ui/chat-bubble';
@@ -58,6 +60,7 @@
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { ThemeIcon, ThemeLabel } from '$lib/components/ui/theme';
 	import { Tooltip } from '$lib/components/ui/tooltip';
+	import TierCard from '$lib/components/website/TierCard.svelte';
 	import { STATUS_VARIANTS, StatusBadge, statusVariant } from '$lib/components/ui/status-badge';
 	import {
 		ArrowRight,
@@ -111,11 +114,16 @@
 	let layoutDialogOpen = $state(false);
 	let dialogDraft = $state('Позвонить после 15:00');
 	let selectValue = $state('a');
+	let selectionVoice = $state('Марина');
+	let selectionRole = $state('Продажи');
+	let selectionMember = $state(true);
 	let searchSelectValue = $state('');
 	let checkboxOn = $state(true);
 	let spendLimitOn = $state(true);
 	let consentRowOn = $state(false);
 	let callPurposeDemo = $state('informing');
+	let learningFilter = $state('all');
+	let attestationPeriod = $state('week');
 	let consentFootnoteOn = $state(false);
 	let checkboxOff = $state(false);
 	let switchOn = $state(true);
@@ -298,7 +306,83 @@
 		</div>
 	</section>
 
-	<section class="space-y-4">
+	<section id="selection-controls" class="space-y-4">
+		<h2 class="text-xl font-semibold">Selection surfaces</h2>
+		<p class="text-muted-foreground text-sm">
+			Border + tint + indicator mark selection. The outer ring marks keyboard focus only; content cards keep their panel
+			shape, compact choices stay pill-shaped.
+		</p>
+		<Card>
+			<CardContent class="grid gap-6 p-6 md:grid-cols-2">
+				<div class="space-y-3">
+					<h3 class="font-medium">Compact choices</h3>
+					<div class="flex flex-wrap gap-2">
+						{#each ['Марина', 'Александр', 'Недоступен'] as voice (voice)}
+							<button
+								type="button"
+								class="selection-surface flex items-center gap-2 rounded-full px-3 py-2 text-sm"
+								aria-pressed={selectionVoice === voice}
+								disabled={voice === 'Недоступен'}
+								onclick={() => (selectionVoice = voice)}
+							>
+								{voice}
+								<Check class="text-primary h-4 w-4 {selectionVoice === voice ? '' : 'invisible'}" aria-hidden="true" />
+							</button>
+						{/each}
+					</div>
+				</div>
+				<div class="space-y-3">
+					<h3 class="font-medium">Compound member row</h3>
+					<div class="selection-surface flex min-w-0 items-center gap-1 rounded-lg pr-1">
+						<button
+							type="button"
+							aria-pressed={selectionMember}
+							onclick={() => (selectionMember = !selectionMember)}
+							class="flex min-w-0 flex-1 items-center gap-3 rounded-[inherit] p-3 text-left focus-visible:outline-none pointer-coarse:min-h-11"
+						>
+							<Avatar name="Анна" seed="selection-member" size="sm" />
+							<span class="min-w-0 flex-1">
+								<span class="block truncate text-sm font-medium">Анна</span>
+								<span class="text-muted-foreground block truncate text-xs">Поддержка клиентов</span>
+							</span>
+							{#if selectionMember}<Check class="text-primary h-4 w-4 shrink-0" aria-hidden="true" />{/if}
+						</button>
+						<Button variant="ghost" size="icon" href="/dashboard/assistants" aria-label="Перейти к ассистентам">
+							<ArrowRight />
+						</Button>
+					</div>
+				</div>
+				<div class="space-y-3">
+					<h3 class="font-medium">Native radio cards</h3>
+					<div class="space-y-2" role="radiogroup" aria-label="Роль ассистента — пример">
+						{#each ['Продажи', 'Поддержка'] as role (role)}
+							<label class="selection-surface flex cursor-pointer items-center justify-between gap-3 rounded-lg p-4">
+								<input class="sr-only" type="radio" name="selection-role" value={role} bind:group={selectionRole} />
+								<span>{role}</span>
+								{#if selectionRole === role}<Check class="text-primary h-4 w-4 shrink-0" aria-hidden="true" />{/if}
+							</label>
+						{/each}
+					</div>
+				</div>
+				<div class="space-y-3">
+					<h3 class="font-medium">Current tariff · status, not a choice</h3>
+					<TierCard
+						tierKey="sprout"
+						price={9900}
+						currency="RUB"
+						includedMinutes={1000}
+						overageRatePerMinute={12}
+						highlighted
+					>
+						{#snippet badge()}<Badge variant="outline">Текущий тариф</Badge>{/snippet}
+						{#snippet action()}<Button variant="outline" disabled class="w-full">Подключён</Button>{/snippet}
+					</TierCard>
+				</div>
+			</CardContent>
+		</Card>
+	</section>
+
+	<section id="copy-button" class="space-y-4">
 		<h2 class="text-xl font-semibold">Copy button</h2>
 		<Card>
 			<CardContent class="flex flex-wrap items-center gap-6 p-6">
@@ -324,6 +408,45 @@
 		<p class="text-muted-foreground text-sm">
 			Копирование подтверждается на самой кнопке — галочка на 2 секунды, без тоста. Тост остаётся только для ошибки.
 			Поведение живёт в createCopyFeedback: повторный клик перезапускает таймер, а не копит их.
+		</p>
+	</section>
+
+	<section id="code-block" class="space-y-4">
+		<h2 class="text-xl font-semibold">Code blocks</h2>
+		<p class="text-muted-foreground text-sm">
+			На мыши копирование появляется при наведении или фокусе внутри блока. На сенсорном устройстве и после копирования
+			кнопка остаётся видимой. Длинные строки прокручиваются без переноса. Компактные команды — без отдельной подложки.
+		</p>
+		<div class="grid min-w-0 gap-4 lg:grid-cols-2">
+			{#each MCP_CLIENT_CONFIGS as config (config.id)}
+				<CodeBlock code={config.code} language={config.language} label={config.hint} variant="block" />
+			{/each}
+			{#each MCP_INTEGRATIONS as integration (integration.slug)}
+				<CodeBlock
+					code={integration.configCode}
+					language={integration.configLanguage}
+					label={integration.configHint}
+					variant="block"
+				/>
+			{/each}
+		</div>
+		<Card>
+			<CardContent class="space-y-4 p-6">
+				<CodeBlock code="npx @modelcontextprotocol/inspector" language="bash" label="MCP Inspector" variant="inline" />
+				<div class="flex min-w-0 items-center gap-2">
+					<code class="min-w-0 flex-1 font-mono text-sm break-all">**21*+70001234567#</code>
+					<CopyButton text="**21*+70001234567#" title="Скопировать код переадресации" variant="ghost" size="icon" />
+				</div>
+				<div class="flex min-w-0 items-center gap-2">
+					<code class="bg-background/60 min-w-0 flex-1 rounded-md px-3 py-2 font-mono text-sm break-all"
+						>alloya_example_not_a_real_key</code
+					>
+					<CopyButton text="alloya_example_not_a_real_key" title="Скопировать ключ" variant="ghost" size="icon" />
+				</div>
+			</CardContent>
+		</Card>
+		<p class="text-muted-foreground text-sm">
+			Коды переадресации, ключи и платёжные ссылки — без подсветки. Их кнопки копирования видны всегда.
 		</p>
 	</section>
 
@@ -492,7 +615,8 @@
 		<h2 class="text-xl font-semibold">Section header: one title block, one control slot</h2>
 		<p class="text-muted-foreground text-sm">
 			Every tab that pairs a title with a filter renders this primitive, so sibling tabs keep the same geometry: the
-			text block wraps first, the control keeps its width on desktop and scrolls on narrow screens.
+			text block wraps first, the control keeps its width on desktop and scrolls on narrow screens. Selection and
+			resizing reveal only the horizontal control; this below-the-fold example must not move the page or keyboard focus.
 		</p>
 		<div class="@container space-y-6 rounded-lg border p-4">
 			<SectionHeader title="История обучения" description="Правила, которые ассистент вывел из звонков.">
@@ -502,8 +626,8 @@
 						{ id: 'active', label: `${m.assistants_learning_status_active()} · 8` },
 						{ id: 'reverted', label: `${m.assistants_learning_status_reverted()} · 14` }
 					]}
-					value="all"
-					onchange={() => {}}
+					value={learningFilter}
+					onchange={(id) => (learningFilter = id)}
 				/>
 			</SectionHeader>
 			<SectionHeader
@@ -515,8 +639,8 @@
 						{ id: 'week', label: 'Неделя' },
 						{ id: 'month', label: 'Месяц' }
 					]}
-					value="week"
-					onchange={() => {}}
+					value={attestationPeriod}
+					onchange={(id) => (attestationPeriod = id)}
 				/>
 			</SectionHeader>
 		</div>
@@ -543,7 +667,7 @@
 	<section class="space-y-4">
 		<h2 class="text-xl font-semibold">Form controls, filled and failing</h2>
 		<Card>
-			<CardContent class="grid gap-6 p-6 lg:grid-cols-2">
+			<CardContent class="grid grid-cols-1 gap-6 p-6 lg:grid-cols-2">
 				<Field label="Название компании" required hint="Как ассистент представляется клиентам">
 					{#snippet control(props)}
 						<Input {...props} bind:value={inputValue} />
@@ -596,13 +720,19 @@
 				</Field>
 				<Field label="Получатели отчёта">
 					{#snippet control(props)}
-						<EmailListInput {...props} {emails} onchange={(next) => (emails = next)} placeholder="team@alloya.ru" />
+						<EmailListInput
+							{...props}
+							{emails}
+							onchange={(next) => (emails = next)}
+							placeholder="team@alloya.ru"
+							helpText="Добавьте несколько адресов. Длинные адреса переносятся внутри плашки."
+						/>
 					{/snippet}
 				</Field>
 			</CardContent>
 		</Card>
 		<Card>
-			<CardContent class="grid gap-6 p-6 lg:grid-cols-2">
+			<CardContent class="grid grid-cols-1 gap-6 p-6 lg:grid-cols-2">
 				<div class="space-y-3">
 					<div class="flex items-center gap-2">
 						<Checkbox bind:checked={checkboxOn} aria-label="Включено" />
@@ -621,6 +751,7 @@
 						<Slider bind:value={sliderValue} min={0} max={100} ariaLabel="Громкость" class="flex-1" />
 						<span class="text-muted-foreground w-8 text-right text-xs tabular-nums">{sliderValue}</span>
 					</div>
+					<Slider value={50} min={0} max={100} disabled ariaLabel="Громкость — недоступно" />
 				</div>
 				<div class="space-y-3">
 					<SwitchRow
@@ -881,10 +1012,10 @@
 						</Table.Row>
 					</Table.Header>
 					<Table.Body>
-						<Table.Row>
-							<Table.Cell>+7 999 123-45-67</Table.Cell>
-							<Table.Cell><StatusBadge kind="call" status="completed" /></Table.Cell>
-							<Table.Cell class="tabular-nums">03:12</Table.Cell>
+						<Table.Row class="table-row-interactive">
+							<Table.LinkCell href="/dashboard/calls" primary>+7 999 123-45-67</Table.LinkCell>
+							<Table.LinkCell href="/dashboard/calls"><StatusBadge kind="call" status="completed" /></Table.LinkCell>
+							<Table.LinkCell href="/dashboard/calls" class="tabular-nums">03:12</Table.LinkCell>
 						</Table.Row>
 						<Table.Row>
 							<Table.Cell>+7 999 765-43-21</Table.Cell>

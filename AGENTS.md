@@ -5,15 +5,17 @@ alloya is a Russian voice-AI SaaS for SMBs. Founder-led and bootstrapped: favor 
 ## Start here
 
 1. Inspect `git status` and current symbols before trusting a review, ticket or matrix. Preserve staged/unstaged work; do not stage, reset or overwrite another contributor's changes.
-2. Read the relevant reference below before changing that area. This compact guide holds working rules; the references retain rationale and dated measurements.
+2. Read the complete relevant sections below before changing that area, following cross-boundary links. Do not preload unrelated references or the checkpoint archive. This guide holds working rules; references retain contracts and rationale.
 3. Enumerate affected states, event orderings, callers and persistence boundaries. Fix the concept through its existing owner, not one failing instance.
 4. Plan verification before editing. Production deployment and destructive provider operations require explicit authorization.
 5. Keep this guide compact. Detailed contracts belong in references, scenarios in matrices and run results in ignored output artifacts.
 
 | Work | Read first |
 | --- | --- |
-| Voice, tools, teams, knowledge, learning, identity, infrastructure | Relevant [architecture contracts](docs/architecture.md); [behavior matrix](backend/tests/BEHAVIOUR_MATRIX.md) for caller behavior |
-| Money, numbers, partners | [BILLING.md](backend/BILLING.md), [money matrix](backend/tests/MONEY_MATRIX.md), financial contracts in [architecture](docs/architecture.md) |
+| Voice, teams, ASR, playback | Relevant [voice contracts](docs/voice.md) and [behavior matrix](backend/tests/BEHAVIOUR_MATRIX.md) rows |
+| Tools, MCP, knowledge, learning | Relevant [action/evidence contracts](docs/actions.md) and behavior-matrix rows |
+| Identity, infrastructure, storage, jobs | Relevant [platform contracts](docs/platform.md) |
+| Money, numbers, partners | [BILLING.md](backend/BILLING.md), [money matrix](backend/tests/MONEY_MATRIX.md), [financial mutation owners](docs/platform.md#financial-and-dial-mutations) |
 | UI, copy, components | [Conventions](docs/conventions.md), existing components/kitchen sink, [frontend guide](frontend/README.md) |
 | Fixtures, harnesses, quality claims | [Quality procedure](docs/quality.md), [E2E guide](backend/tests/e2e/README.md), [manual harness guide](backend/tests/manual/README.md) |
 | Reconsidering product/provider choices | Relevant [settled decision](docs/decisions.md), [provider facts](backend/tests/manual/PROVIDER_FACTS.md) |

@@ -24,6 +24,7 @@ from src.models.assistant import Assistant as AssistantModel
 from src.models.assistant_guideline import AssistantGuideline
 from src.models.integration import IntegrationConnection
 from src.models.mcp import McpConnection
+from src.schemas.assistant import MAX_TRANSCRIPT_EMAIL_RECIPIENTS
 from src.services.assistant import MAX_AVATAR_SIZE, AssistantService
 
 
@@ -268,6 +269,42 @@ async def test_create_assistant(test_client, auth_headers, assistant_payload):
     assert result["voice"] == data["voice"]
     assert result["first_message"] == "Hello!"
     assert result["first_message_mode"] == "assistant-speaks-first"
+
+
+async def test_transcript_recipients_round_trip_and_reject_invalid_batches(
+    test_client,
+    auth_headers,
+    assistant_payload,
+    db_session,
+    assistant_update_provider_mocks,
+):
+    recipients = ["reception@example.com", "manager@example.com"]
+    data = assistant_payload(transcript_email_recipients=[" reception@EXAMPLE.com ", recipients[1], recipients[0]])
+    created = await test_client.post("/assistants", json=data, headers=auth_headers)
+    assert created.status_code == 201
+    assistant_id = created.json()["id"]
+    assert created.json()["transcript_email_recipients"] == recipients
+    url = f"/assistants/{assistant_id}"
+
+    too_many = [f"recipient-{index}@example.com" for index in range(MAX_TRANSCRIPT_EMAIL_RECIPIENTS + 1)]
+    for invalid in ([recipients[0], "not-an-address"], ["first@example.com,second@example.com"], None, too_many):
+        update = await test_client.patch(url, json={"transcript_email_recipients": invalid}, headers=auth_headers)
+        assert update.status_code == 422
+        data["transcript_email_recipients"] = invalid
+        assert (await test_client.post("/assistants", json=data, headers=auth_headers)).status_code == 422
+        saved = await test_client.get(url, headers=auth_headers)
+        assert saved.json()["transcript_email_recipients"] == recipients
+
+    for next_recipients in (too_many[:-1], [recipients[1]], []):
+        update = await test_client.patch(
+            url,
+            json={"transcript_email_recipients": next_recipients},
+            headers=auth_headers,
+        )
+        assert update.status_code == 200
+        db_session.expire_all()
+        saved = await test_client.get(url, headers=auth_headers)
+        assert saved.json()["transcript_email_recipients"] == next_recipients
 
 
 async def test_create_assistant_duplicate_name(test_client, auth_headers, create_assistant):

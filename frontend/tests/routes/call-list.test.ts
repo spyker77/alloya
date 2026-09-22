@@ -227,7 +227,10 @@ it('refreshes metadata and rows once after each call mutation', async () => {
 		)!;
 		expect(button).toBeDefined();
 		button.click();
-		await vi.waitFor(() => expect(target.querySelector('tr[tabindex="0"]')?.textContent).toContain(finalLabel));
+		await vi.waitFor(() => expect(target.querySelector('tbody tr')?.textContent).toContain(finalLabel));
+		expect(vi.mocked(goto).mock.calls.every(([href]) => new URL(href, page.url).pathname === '/dashboard/calls')).toBe(
+			true
+		);
 		expect(action).toHaveBeenLastCalledWith({ path: { call_id: call.id }, throwOnError: true });
 		expect(invalidate).toHaveBeenLastCalledWith('alloya:calls-metadata');
 		expect(api.listCalls).toHaveBeenCalledTimes(rowCount + 1);
@@ -285,7 +288,7 @@ it('keeps real card and table links, reserving origin state for ordinary same-ta
 	});
 	const href = '/dashboard/calls/call?t=1000';
 	const links = [...target.querySelectorAll<HTMLAnchorElement>(`a[href="${href}"]`)];
-	expect(links).toHaveLength(2);
+	expect(links).toHaveLength(9);
 	for (const link of links) {
 		for (const init of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
 			const event = new MouseEvent('click', { bubbles: true, cancelable: true, ...init });
@@ -301,8 +304,12 @@ it('keeps real card and table links, reserving origin state for ordinary same-ta
 		});
 		vi.mocked(goto).mockClear();
 	}
-	const row = target.querySelector<HTMLElement>('tr[tabindex="0"]')!;
-	row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+	const row = target.querySelector<HTMLElement>('tbody tr')!;
+	expect(row.getAttribute('role')).toBeNull();
+	expect(row.hasAttribute('tabindex')).toBe(false);
+	const primary = row.querySelectorAll<HTMLAnchorElement>('a[tabindex="0"]');
+	expect(primary).toHaveLength(1);
+	primary[0].click();
 	expect(goto).toHaveBeenCalledTimes(1);
 });
 

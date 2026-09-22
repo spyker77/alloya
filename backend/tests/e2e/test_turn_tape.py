@@ -4,16 +4,42 @@ from unittest.mock import AsyncMock
 
 import pytest
 from tests.e2e import test_carrier_leg as carrier
-from tests.e2e.audio import attenuate, mix, rms, speech_like_pcm
+from tests.e2e.audio import (
+    FRAME_MS,
+    INJECTED_VOICE_HZ,
+    REPLY_VOICE_HZ,
+    SAMPLE_RATE,
+    attenuate,
+    mix,
+    rms,
+    speech_like_pcm,
+)
 from tests.e2e.conftest import _assistant_transcripts
-from tests.e2e.turn_tape import AUDIBLE_RMS, audio_runs, first_audible_at, longest_run_from
+from tests.e2e.turn_tape import (
+    AUDIBLE_RMS,
+    MARKER_RMS_FLOOR,
+    audio_runs,
+    first_audible_at,
+    longest_run_from,
+    tone_levels,
+)
 
 from src.enums.telephony import SpeakerEnum
+from src.handlers.call_helpers.pcm_audio import lin2ulaw, ulaw2lin
 from src.models import Message
 
 
 def _frames(start: float, seconds: float, level: float, step: float = 0.02) -> list[tuple[float, float]]:
     return [(start + i * step, level) for i in range(int(seconds / step))]
+
+
+def _audio_frames(start: float, seconds: float, tone: int) -> list[tuple[float, bytes]]:
+    pcm = ulaw2lin(lin2ulaw(speech_like_pcm(round(seconds * 1000), SAMPLE_RATE, tone)))
+    size = SAMPLE_RATE * FRAME_MS // 1000 * 2
+    return [
+        (start + index * FRAME_MS / 1000, pcm[offset : offset + size])
+        for index, offset in enumerate(range(0, len(pcm), size))
+    ]
 
 
 def test_a_clip_that_plays_to_the_end_is_one_long_run():
@@ -43,13 +69,114 @@ def test_runs_before_the_window_are_ignored():
     assert round(longest_run_from(heard, since=9.0), 1) == 1.0
 
 
+def test_carrier_tones_separate_adjacent_clips_after_codec_without_a_silence_gap():
+    heard = _audio_frames(0.0, 3.0, INJECTED_VOICE_HZ) + _audio_frames(3.0, 1.5, REPLY_VOICE_HZ)
+    assert len(audio_runs([(at, rms(pcm)) for at, pcm in heard])) == 1
+    for tone, expected in ((INJECTED_VOICE_HZ, (0.0, 2.98)), (REPLY_VOICE_HZ, (3.0, 4.48))):
+        runs = audio_runs(tone_levels(heard, tone), floor=MARKER_RMS_FLOOR)
+        assert len(runs) == 1
+        assert runs[0] == pytest.approx(expected, abs=0.04)
+    assert tone_levels([(0.0, b""), (1.0, b"\x00" * 320)], REPLY_VOICE_HZ) == [(0.0, 0.0), (1.0, 0.0)]
+
+
+@pytest.mark.parametrize(
+    "fault", [None, "adjacent_answer", "raw_onset", "no_answer_audio", "notice_only", "talks_over", "lost_continuation"]
+)
+async def test_carrier_talkover_checks_confirmation_and_the_complete_heard_journey(monkeypatch, fault):
+    now = 100.0
+    sends = 0
+    followup = "".join(carrier.FOLLOWUP_ANSWER_CHUNKS[0])
+
+    async def advance(seconds):
+        nonlocal now
+        now += seconds
+
+    async def pcm(*args, **kwargs):
+        nonlocal now, sends
+        sends += 1
+        now += 4.0
+
+    heard_pcm = _audio_frames(110.0, 5.9 if fault == "adjacent_answer" else 2.7, INJECTED_VOICE_HZ)
+    if fault != "no_answer_audio":
+        answer_at = 113.0 if fault == "talks_over" else 115.9 if fault == "adjacent_answer" else 116.0
+        heard_pcm += _audio_frames(
+            answer_at,
+            12.0 if fault == "notice_only" else 1.5,
+            INJECTED_VOICE_HZ if fault == "notice_only" else REPLY_VOICE_HZ,
+        )
+    line = SimpleNamespace(
+        heard=[(at, rms(pcm)) for at, pcm in heard_pcm],
+        heard_pcm=heard_pcm,
+        describe=lambda: "confirmed early segment, then continuation",
+    )
+
+    @asynccontextmanager
+    async def speaking(*args, **kwargs):
+        yield SimpleNamespace(pcm=pcm, line=line)
+
+    async def settled(*args):
+        nonlocal now
+        now = 110.0
+        return now
+
+    transcripts = [
+        {"at": 108.0, "text": carrier.ORDER_TURNS[0], "caller": True},
+        {"at": 113.5 if fault == "raw_onset" else 112.65, "text": carrier.ORDER_TURNS[1], "caller": True},
+        {"at": 115.8, "text": carrier.ORDER_TURNS[2], "caller": True},
+    ]
+    if fault == "adjacent_answer":
+        transcripts[1]["at"] = 115.85
+        transcripts[2]["at"] = 115.87
+    messages = [*carrier.ORDER_TURNS[:3], followup]
+    if fault == "lost_continuation":
+        messages.remove(carrier.ORDER_TURNS[2])
+    monkeypatch.setattr(carrier, "speaking_participant", speaking)
+    monkeypatch.setattr(carrier, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(carrier, "asyncio", SimpleNamespace(sleep=advance))
+    monkeypatch.setattr(carrier, "caller_phrase", lambda: b"\x00" * (carrier.SAMPLE_RATE * 7))
+    monkeypatch.setattr(carrier, "line_settled", settled)
+    monkeypatch.setattr(carrier, "check_in_started", AsyncMock(return_value=110.0))
+    with nullcontext() if fault in (None, "adjacent_answer") else pytest.raises(AssertionError):
+        await carrier.test_a_caller_who_talks_over_the_check_in_on_the_carrier_is_still_answered(
+            "workspace",
+            AsyncMock(return_value="room"),
+            AsyncMock(side_effect=[[carrier.ANSWER], [carrier.ANSWER, followup]]),
+            AsyncMock(return_value=messages),
+            AsyncMock(return_value=SimpleNamespace(cost_details={"caller_turns": {"model": 3}})),
+            AsyncMock(),
+            AsyncMock(),
+            AsyncMock(return_value={"transcripts": transcripts}),
+        )
+    assert sends == 2
+
+
+@pytest.mark.parametrize("answer_delay", [None, 0.3, 1.6])
+async def test_carrier_warmup_waits_for_its_answer_audio_before_waiting_for_the_check_in(monkeypatch, answer_delay):
+    now = 100.0
+    heard = _frames(90.0, 1.0, 1000.0)
+    line = SimpleNamespace(heard=heard, describe=lambda: "controlled carrier audio")
+
+    async def advance(seconds):
+        nonlocal now
+        now += seconds
+        if answer_delay is not None and now >= 100.0 + answer_delay and first_audible_at(heard, 100.0) is None:
+            heard.extend(_frames(100.0 + answer_delay, 1.0, 1000.0))
+
+    monkeypatch.setattr(carrier, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(carrier, "asyncio", SimpleNamespace(sleep=advance))
+    with nullcontext() if answer_delay is not None else pytest.raises(AssertionError, match="answer audio"):
+        settled_at = await carrier.line_settled(line, 100.0)
+        assert settled_at >= 100.0 + answer_delay + 1.0 + 1.4
+
+
 def test_the_synthetic_voice_is_audible_and_silence_is_not():
-    assert rms(speech_like_pcm(200)) > AUDIBLE_RMS
+    for tone in (INJECTED_VOICE_HZ, REPLY_VOICE_HZ):
+        assert rms(speech_like_pcm(200, SAMPLE_RATE, tone)) > AUDIBLE_RMS
     assert rms(b"\x00" * 320) == 0.0
 
 
 def test_echo_arithmetic_keeps_the_signal_inside_int16():
-    loud = speech_like_pcm(40)
+    loud = speech_like_pcm(40, SAMPLE_RATE, REPLY_VOICE_HZ)
 
     assert rms(attenuate(loud, 0.5)) < rms(loud)
     assert len(mix(loud, attenuate(loud, 0.5))) == len(loud)

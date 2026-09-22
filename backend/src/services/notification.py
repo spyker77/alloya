@@ -4,7 +4,8 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, status
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import CONFIG
@@ -18,6 +19,7 @@ from src.models.push_subscription import PushSubscription
 from src.models.user_notification_channel import UserNotificationChannel
 from src.notifications.base import VerificationStartResult
 from src.notifications.registry import CHANNELS
+from src.schemas.notification import NotificationBindingResponse
 from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -34,9 +36,13 @@ DEEP_LINK_TEMPLATES: dict[NotificationChannelKindEnum, str] = {
 
 def _bot_username_for(kind: NotificationChannelKindEnum) -> str:
     if kind is NotificationChannelKindEnum.TELEGRAM:
-        return CONFIG.TELEGRAM_BOT_USERNAME.lstrip("@")
+        return (
+            CONFIG.TELEGRAM_BOT_USERNAME.strip().lstrip("@")
+            if CONFIG.TELEGRAM_BOT_TOKEN and CONFIG.TELEGRAM_WEBHOOK_SECRET
+            else ""
+        )
     if kind is NotificationChannelKindEnum.MAX:
-        return CONFIG.MAX_BOT_USERNAME.lstrip("@")
+        return CONFIG.MAX_BOT_USERNAME.strip().lstrip("@") if CONFIG.MAX_BOT_TOKEN and CONFIG.MAX_WEBHOOK_SECRET else ""
     raise ValueError(f"No bot username configured for {kind.value}")
 
 
@@ -44,13 +50,23 @@ class NotificationService:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
-    async def list_for_user(self, user_id: UUID) -> list[UserNotificationChannel]:
+    async def list_for_user(self, user_id: UUID) -> list[NotificationBindingResponse]:
         result = await self.db.execute(
             select(UserNotificationChannel)
             .where(UserNotificationChannel.user_id == user_id)
             .order_by(UserNotificationChannel.kind)
+            .execution_options(populate_existing=True)
         )
-        return list(result.scalars().all())
+        now = utcnow()
+        bindings = []
+        for row in result.scalars():
+            binding = NotificationBindingResponse.model_validate(row)
+            if row.status is NotificationChannelStatusEnum.PENDING and (
+                row.enrollment_token_expires_at is None or row.enrollment_token_expires_at <= now
+            ):
+                binding.status = NotificationChannelStatusEnum.EXPIRED
+            bindings.append(binding)
+        return bindings
 
     async def start_enrollment(self, user_id: UUID, kind: NotificationChannelKindEnum) -> VerificationStartResult:
         spec = CHANNELS.get(kind)
@@ -72,26 +88,22 @@ class NotificationService:
                 detail="notification_bot_not_configured",
             )
 
-        existing = await self._get_binding(user_id, kind)
         token = secrets.token_urlsafe(ENROLLMENT_TOKEN_BYTES)
         expires_at = utcnow() + ENROLLMENT_TOKEN_TTL
-
-        if existing is None:
-            existing = UserNotificationChannel(
-                user_id=user_id,
-                kind=kind,
-                status=NotificationChannelStatusEnum.PENDING,
-                destination="",
-                enrollment_token=token,
-                enrollment_token_expires_at=expires_at,
-            )
-            self.db.add(existing)
-        else:
-            existing.status = NotificationChannelStatusEnum.PENDING
-            existing.enrollment_token = token
-            existing.enrollment_token_expires_at = expires_at
-            existing.last_error = None
-
+        values = {
+            "status": NotificationChannelStatusEnum.PENDING,
+            "destination": "",
+            "enrollment_token": token,
+            "enrollment_token_expires_at": expires_at,
+            "verified_at": None,
+            "last_error": None,
+            "updated_at": utcnow(),
+        }
+        await self.db.execute(
+            pg_insert(UserNotificationChannel)
+            .values(user_id=user_id, kind=kind, **values)
+            .on_conflict_do_update(constraint="uq_user_notification_channels_user_kind", set_=values)
+        )
         await self.db.commit()
 
         deep_link = DEEP_LINK_TEMPLATES[kind].format(username=bot_username, token=token)
@@ -110,26 +122,30 @@ class NotificationService:
         if not token or not destination:
             return None
 
+        now = utcnow()
         result = await self.db.execute(
-            select(UserNotificationChannel).where(
+            update(UserNotificationChannel)
+            .where(
                 UserNotificationChannel.kind == kind,
                 UserNotificationChannel.enrollment_token == token,
+                UserNotificationChannel.status == NotificationChannelStatusEnum.PENDING,
+                UserNotificationChannel.enrollment_token_expires_at > now,
             )
+            .values(
+                destination=destination,
+                status=NotificationChannelStatusEnum.ACTIVE,
+                verified_at=now,
+                enrollment_token=None,
+                enrollment_token_expires_at=None,
+                last_error=None,
+            )
+            .returning(UserNotificationChannel)
+            .execution_options(populate_existing=True)
         )
         binding = result.scalar_one_or_none()
+        await self.db.commit()
         if binding is None:
             return None
-
-        if binding.enrollment_token_expires_at is None or binding.enrollment_token_expires_at < utcnow():
-            return None
-
-        binding.destination = destination
-        binding.status = NotificationChannelStatusEnum.ACTIVE
-        binding.verified_at = utcnow()
-        binding.enrollment_token = None
-        binding.enrollment_token_expires_at = None
-        binding.last_error = None
-        await self.db.commit()
 
         logger.info(
             f"notification_enrollment_complete: user={binding.user_id} kind={kind.value}",
@@ -229,10 +245,12 @@ class NotificationService:
 
     async def _get_binding(self, user_id: UUID, kind: NotificationChannelKindEnum) -> UserNotificationChannel | None:
         result = await self.db.execute(
-            select(UserNotificationChannel).where(
+            select(UserNotificationChannel)
+            .where(
                 UserNotificationChannel.user_id == user_id,
                 UserNotificationChannel.kind == kind,
             )
+            .execution_options(populate_existing=True)
         )
         return result.scalar_one_or_none()
 

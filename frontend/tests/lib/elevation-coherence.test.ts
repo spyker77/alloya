@@ -15,8 +15,7 @@ const EDGE_TOKENS = [
 	'border-primary',
 	'border-destructive',
 	'border-muted',
-	'border-white',
-	'glow-border'
+	'border-white'
 ];
 const SURFACE = new RegExp(`(?:^|[\\s'"\`(])(?:[a-z-]+:)*(${SURFACE_TOKENS.join('|')})(?=$|[\\s'"\`),])`);
 const EDGE = new RegExp(`(?:^|[\\s'"\`(])(?:[a-z-]+:)*(${EDGE_TOKENS.join('|')})(?=$|[\\s'"\`),/])`);

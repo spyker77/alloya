@@ -61,10 +61,30 @@ def test_the_hand_uploaded_demo_kb_does_not_claim_unready_integrations():
     unready = [spec.provider.value for spec in all_providers() if not spec.ready]
     assert unready
 
-    claimed = [name for name in ("уже доступн", "уже работа", "подключите прямо сейчас") if name in text.lower()]
+    crm = text.split("### Интеграции с CRM:", 1)[1].split("\n### ", 1)[0].lower()
+    claimed = [name for name in ("уже доступн", "уже работа", "подключите прямо сейчас") if name in crm]
 
     assert claimed == []
     assert "на подходе" in text
+
+
+def test_the_demo_kb_explains_both_mcp_directions_and_the_openclaw_first_outcome():
+    text = DEMO_KB.read_text(encoding="utf-8")
+    assert "Ваш агент → аллоя" in text
+    assert "Ассистент аллои → ваша система" in text
+    assert "https://alloya.ru/mcp/openclaw" in text
+    assert "openclaw mcp probe alloya" in text
+    assert "API-ключи" in text
+    assert "голосовой ассистент аллои" in text
+    assert "никому не звонит" in text
+
+
+def test_the_demo_kb_does_not_exempt_customers_from_personal_data_obligations():
+    text = DEMO_KB.read_text(encoding="utf-8")
+    assert "регистрация в Роскомнадзоре клиенту не нужны" not in text
+    assert "не освобождает" in text
+    assert "абсолютной гарантии отсутствия" in text
+    assert "Никакой настройки безопасности" not in text
 
 
 PROVIDER_KB_MARKERS = {

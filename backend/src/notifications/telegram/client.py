@@ -16,12 +16,26 @@ class TelegramBotClient:
     def __init__(
         self,
         bot_token: str,
+        proxy_url: str,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         if not bot_token:
             raise NotificationConfigError("Telegram bot token is required")
+        try:
+            proxy = httpx2.Proxy(proxy_url) if proxy_url else None
+        except ValueError, httpx2.InvalidURL:
+            raise NotificationConfigError("Invalid Telegram proxy address") from None
+        if proxy is not None and (
+            proxy.url.scheme not in ("http", "https")
+            or not proxy.url.host
+            or proxy.url.path != "/"
+            or proxy.url.query
+            or proxy.url.fragment
+        ):
+            raise NotificationConfigError("Telegram proxy must be an HTTP(S) origin")
         self._bot_token = bot_token
+        self._proxy = proxy
         self._timeout = timeout
         self._transport = transport
 
@@ -32,10 +46,15 @@ class TelegramBotClient:
     async def _call(self, method: str, payload: dict[str, Any] | None = None) -> Any:
         url = f"{self.base_url}/{method}"
         try:
-            async with httpx2.AsyncClient(timeout=self._timeout, transport=self._transport) as http:
+            async with httpx2.AsyncClient(
+                timeout=self._timeout,
+                transport=self._transport,
+                proxy=self._proxy,
+                trust_env=False,
+            ) as http:
                 response = await http.post(url, json=payload or {})
         except httpx2.HTTPError as e:
-            raise NotificationDeliveryError(f"Telegram network failure for {method}: {e}") from e
+            raise NotificationDeliveryError(f"Telegram network failure for {method}: {type(e).__name__}") from None
 
         return self._handle_response(method, response)
 
@@ -70,6 +89,20 @@ class TelegramBotClient:
         if not isinstance(result, dict):
             raise NotificationConfigError("Telegram getMe returned unexpected payload")
         return result
+
+    async def get_webhook_info(self) -> dict[str, Any]:
+        result = await self._call("getWebhookInfo")
+        if not isinstance(result, dict):
+            raise NotificationConfigError("Telegram getWebhookInfo returned unexpected payload")
+        return result
+
+    async def set_webhook(self, url: str, secret_token: str) -> None:
+        result = await self._call(
+            "setWebhook",
+            {"url": url, "secret_token": secret_token, "allowed_updates": ["message"], "drop_pending_updates": False},
+        )
+        if result is not True:
+            raise NotificationConfigError("Telegram setWebhook did not confirm registration")
 
     async def send_message(
         self,

@@ -3,6 +3,8 @@ import json
 import pytest
 from tests.manual import check_call_kpis as kpis
 
+from src.handlers.call_helpers.state import HeardSourceEnum, TurnLatencyTracker
+
 OLD_SHAPE = {
     "type": "call_ended",
     "compensations": {"dead_turn_reprompt": 1, "response_owed_reconnect": 1},
@@ -64,6 +66,22 @@ def test_empty_bank_summary_has_no_percentiles():
     assert summary["calls"] == 0
     assert summary["felt_ms"] == {"p50": None, "p90": None, "max": None}
     assert summary["compensation_call_shares"] == {}
+
+
+def test_summary_preserves_silent_turns_from_the_runtime_tracker():
+    tracker = TurnLatencyTracker()
+    tracker.mark_speech_stopped(1.0)
+    tracker.mark_speech_stopped(5.0)
+    tracker.mark_first_audio(5.8, HeardSourceEnum.PROVIDER)
+    record = {"compensations": {}, "turn_latency": tracker.to_summary()}
+
+    call = kpis.score_call(record, "runtime")
+    summary = kpis.summarize([call])
+
+    assert call["turn_count"] == 2
+    assert summary["answered_turns"] == 1
+    assert summary["unanswered_turns"] == 1
+    assert summary["first_audio_ms"] == {"p50": 800.0, "p90": 800.0}
 
 
 @pytest.mark.parametrize(("share", "expected"), [(0.5, 20), (0.9, 40), (1.0, 40)])
@@ -245,6 +263,15 @@ def test_the_turn_budget_reads_every_slice_from_the_tape_and_the_heard_stamps():
             "provider_audio_ms": 600,
             "answer_tail_ms": 0,
             "felt_ms": 1400,
+            "search_ms": None,
+            "generation_ms": None,
+            "verdict_ms": None,
+            "synthesis_ms": None,
+            "rescue_wait_ms": None,
+            "rescue_lead_ms": None,
+            "announce_ms": None,
+            "swap_ms": None,
+            "destination_ms": None,
             "eou_scoring_ms": [40],
             "eou_probabilities": [0.995],
         },
@@ -257,6 +284,15 @@ def test_the_turn_budget_reads_every_slice_from_the_tape_and_the_heard_stamps():
             "provider_audio_ms": None,
             "answer_tail_ms": 1200,
             "felt_ms": 2100,
+            "search_ms": None,
+            "generation_ms": None,
+            "verdict_ms": None,
+            "synthesis_ms": None,
+            "rescue_wait_ms": None,
+            "rescue_lead_ms": None,
+            "announce_ms": None,
+            "swap_ms": None,
+            "destination_ms": None,
             "eou_scoring_ms": [38, 42],
             "eou_probabilities": [0.5, 0.97],
         },
@@ -317,3 +353,111 @@ def test_commits_recorded_before_the_stamps_yield_no_budget_rows():
     tape = [{"kind": "commit", "at_ms": 900, "caller_turn": 1, "reason": "model", "provisional": False}]
 
     assert kpis.turn_budget(tape, []) == []
+
+
+def _stage(at_ms: int, stage: str, caller_turn: int = 1) -> dict:
+    return {"kind": "stage", "at_ms": at_ms, "caller_turn": caller_turn, "stage": stage}
+
+
+def test_the_budget_splits_the_answer_tail_into_rescue_and_handoff_slices():
+    tape = [
+        {
+            "kind": "commit",
+            "at_ms": 1050,
+            "caller_turn": 1,
+            "reason": "model",
+            "provisional": False,
+            "vad_closed_at_ms": 1000,
+        },
+        {"kind": "request", "at_ms": 1200, "caller_turn": 1},
+        _stage(1300, "search_started"),
+        _stage(1700, "search_done"),
+        _stage(3200, "generation_done"),
+        _stage(3600, "synthesis_done"),
+        _stage(3650, "verdict_done"),
+        _stage(4100, "rescue_playback"),
+        {
+            "kind": "commit",
+            "at_ms": 9050,
+            "caller_turn": 2,
+            "reason": "model",
+            "provisional": False,
+            "vad_closed_at_ms": 9000,
+        },
+        _stage(9600, "announcement_started", 2),
+        _stage(11600, "announcement_done", 2),
+        _stage(12100, "swap_done", 3),
+        _stage(12150, "destination_requested", 3),
+    ]
+    turns = [
+        {
+            "speech_stopped_at_ms": 1000,
+            "first_audio_at_ms": 2000,
+            "first_audio_source": "filler",
+            "answer_at_ms": 4100,
+            "answer_source": "off_band_answer",
+        },
+        {
+            "speech_stopped_at_ms": 9000,
+            "first_audio_at_ms": 9600,
+            "first_audio_source": "route_announcement",
+            "answer_at_ms": 13400,
+            "answer_source": "provider",
+        },
+    ]
+
+    rows = kpis.turn_budget(tape, turns)
+
+    rescue = {
+        name: rows[0][name]
+        for name in ("search_ms", "generation_ms", "verdict_ms", "synthesis_ms", "rescue_wait_ms", "rescue_lead_ms")
+    }
+    assert rescue == {
+        "search_ms": 400,
+        "generation_ms": 1500,
+        "verdict_ms": 450,
+        "synthesis_ms": 400,
+        "rescue_wait_ms": 450,
+        "rescue_lead_ms": 3100,
+    }
+    assert {name: rows[0][name] for name in ("announce_ms", "swap_ms", "destination_ms")} == {
+        "announce_ms": None,
+        "swap_ms": None,
+        "destination_ms": None,
+    }
+    handoff = {name: rows[1][name] for name in ("announce_ms", "swap_ms", "destination_ms", "felt_ms")}
+    assert handoff == {"announce_ms": 2000, "swap_ms": 500, "destination_ms": 1300, "felt_ms": 4400}
+    assert rows[1]["search_ms"] is None
+
+
+def test_production_records_decompose_from_heard_stamps_and_stages_without_the_tape():
+    record = {
+        "compensations": {},
+        "turn_latency": {
+            "turn_count": 1,
+            "unanswered": 0,
+            "felt": {"values_ms": [3100.0]},
+            "first_audio": {"values_ms": [1000.0]},
+            "turns": [
+                {
+                    "speech_stopped_at_ms": 1000,
+                    "first_audio_at_ms": 2000,
+                    "first_audio_source": "filler",
+                    "answer_at_ms": 4100,
+                    "answer_source": "off_band_answer",
+                }
+            ],
+        },
+        "stages": [
+            _stage(1300, "search_started"),
+            _stage(1700, "search_done"),
+            _stage(3200, "generation_done"),
+            _stage(4100, "rescue_playback"),
+        ],
+    }
+
+    budget = kpis.score_call(record, "prod")["budget"]
+
+    assert [(row["search_ms"], row["generation_ms"], row["rescue_lead_ms"], row["felt_ms"]) for row in budget] == [
+        (400, 1500, 3100, 3100)
+    ]

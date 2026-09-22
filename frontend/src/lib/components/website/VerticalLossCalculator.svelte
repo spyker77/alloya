@@ -1,34 +1,23 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
 	import { formatCostMajor, formatNumber } from '$lib/utils';
-	import { LOSS, computeMonthlyLoss, paybackClients } from '$lib/data/loss-calculator';
-	import type { IndustryVertical } from '$lib/data/industry-verticals';
+	import { LOSS, computeMonthlyLoss, paybackClients, type VerticalLossConfig } from '$lib/data/loss-calculator';
 	import Slider from '$lib/components/ui/slider/slider.svelte';
 	import Section from './Section.svelte';
 	import SectionHeading from './SectionHeading.svelte';
-	import { countUp } from '$lib/utils/count-up.svelte';
+	import AnimatedNumber from './AnimatedNumber.svelte';
 
 	interface Props {
-		vertical: Pick<IndustryVertical, 'lossCalc'>;
+		config: VerticalLossConfig;
 	}
 
-	let { vertical }: Props = $props();
-
-	const cfg = $derived(vertical.lossCalc);
-	let missedPerMonth = $state(0);
-	let avgCheck = $state(0);
-
-	$effect.pre(() => {
-		missedPerMonth = cfg.missedPerMonth.default;
-		avgCheck = cfg.avgCheck.default;
-	});
+	let { config: cfg }: Props = $props();
+	let missedPerMonth = $derived(cfg.missedPerMonth.default);
+	let avgCheck = $derived(cfg.avgCheck.default);
 
 	const loss = $derived(computeMonthlyLoss(missedPerMonth, avgCheck, cfg.bookingShare));
 	const payback = $derived(paybackClients(avgCheck));
 	const sharePct = $derived(Math.round(cfg.bookingShare * 100));
-	const lossLow = countUp(() => loss.low);
-	const lossHigh = countUp(() => loss.high);
-	const paybackAnim = countUp(() => payback);
 	const fmt = formatNumber;
 	const fmtRub = (v: number) => formatCostMajor(v, 'RUB', 0);
 </script>
@@ -40,13 +29,13 @@
 			{#snippet subtitle()}{m.website_losscalc_subtitle()}{/snippet}
 		</SectionHeading>
 
-		<div class="surface border-surface-border shadow-soft-lg mx-auto max-w-2xl rounded-3xl border p-8 sm:p-12">
-			<div class="grid grid-cols-1 gap-8 sm:grid-cols-2">
+		<div
+			class="surface border-surface-border shadow-soft-lg @container mx-auto max-w-2xl rounded-3xl border p-6 sm:p-8"
+		>
+			<div class="grid grid-cols-1 gap-8 @md:grid-cols-2">
 				<div>
 					<div class="mb-4 text-center">
-						<span
-							class="text-foreground inline-block min-w-[3ch] text-3xl font-extrabold tracking-tight tabular-nums sm:text-4xl"
-						>
+						<span class="text-foreground text-3xl font-extrabold tracking-tight tabular-nums @md:text-4xl">
 							{missedPerMonth}
 						</span>
 						<p class="text-muted-foreground mt-1 text-sm font-medium">{m.website_losscalc_missed_label()}</p>
@@ -66,9 +55,7 @@
 
 				<div>
 					<div class="mb-4 text-center">
-						<span
-							class="text-foreground inline-block min-w-[8ch] text-3xl font-extrabold tracking-tight tabular-nums sm:text-4xl"
-						>
+						<span class="text-foreground text-3xl font-extrabold tracking-tight tabular-nums @md:text-4xl">
 							{fmtRub(avgCheck)}
 						</span>
 						<p class="text-muted-foreground mt-1 text-sm font-medium">{m.website_losscalc_check_label()}</p>
@@ -91,25 +78,30 @@
 			<div aria-live="polite" aria-atomic="true">
 				<div class="mt-10 text-center">
 					<p class="text-muted-foreground text-sm font-medium">{m.website_losscalc_loss_label()}</p>
-					<p class="text-foreground mt-2 text-2xl font-extrabold tracking-tight tabular-nums sm:text-3xl">
-						{fmt(lossLow.value)} – {fmt(lossHigh.value)}
+					<p
+						class="text-foreground mt-2 flex flex-wrap justify-center gap-x-2 text-2xl font-extrabold tracking-tight tabular-nums @md:text-3xl"
+					>
+						<span class="whitespace-nowrap"><AnimatedNumber value={loss.low} format={fmt} /></span>
+						<span class="whitespace-nowrap">– <AnimatedNumber value={loss.high} format={fmt} /></span>
 					</p>
 					<p class="text-muted-foreground mt-1 text-xs">{m.website_losscalc_per_month()}</p>
 				</div>
 
 				<div class="my-8 flex items-center gap-3">
 					<div class="border-border flex-1 border-t"></div>
-					<span class="text-muted-foreground shrink-0 text-sm font-medium">
+					<span class="text-muted-foreground text-center text-sm font-medium">
 						{m.website_losscalc_anchor_prefix()}
-						<span class="text-foreground tabular-nums">{fmtRub(LOSS.ANCHOR_PRICE)} / мес</span>
+						<span class="text-foreground whitespace-nowrap tabular-nums"
+							>{fmtRub(LOSS.ANCHOR_PRICE)} {m.website_pricing_calc_per_month()}</span
+						>
 					</span>
 					<div class="border-border flex-1 border-t"></div>
 				</div>
 
 				<div class="text-center">
 					<p class="text-muted-foreground text-sm font-medium">{m.website_losscalc_payback_lead()}</p>
-					<p class="text-primary mt-1 text-2xl font-extrabold tracking-tight tabular-nums sm:text-3xl">
-						{paybackAnim.value}
+					<p class="text-primary mt-1 text-2xl font-extrabold tracking-tight tabular-nums @md:text-3xl">
+						{payback}
 					</p>
 					<p class="text-foreground mt-1 text-sm font-medium">
 						{m.website_losscalc_payback_unit({ clients: payback })}
@@ -119,7 +111,7 @@
 		</div>
 
 		<p class="text-muted-foreground mx-auto mt-8 max-w-xl text-center text-sm">
-			{m.website_losscalc_footer({ sharePct })}
+			{m.website_losscalc_footer({ sharePct, lowerByPct: Math.round((1 - LOSS.BAND_LOW) * 100) })}
 		</p>
 	</div>
 </Section>

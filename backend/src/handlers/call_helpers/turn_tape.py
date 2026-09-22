@@ -14,6 +14,21 @@ class TapeEventEnum(StrEnum):
     RESPONSE = "response"
     TRANSCRIPT = "transcript"
     REJECT = "reject"
+    STAGE = "stage"
+
+
+class TurnStageEnum(StrEnum):
+    SEARCH_STARTED = "search_started"
+    SEARCH_DONE = "search_done"
+    GENERATION_DONE = "generation_done"
+    VERDICT_DONE = "verdict_done"
+    SYNTHESIS_DONE = "synthesis_done"
+    RESCUE_PLAYBACK = "rescue_playback"
+    ANNOUNCEMENT_STARTED = "announcement_started"
+    ANNOUNCEMENT_DONE = "announcement_done"
+    SWAP_DONE = "swap_done"
+    DESTINATION_PREPARED = "destination_prepared"
+    DESTINATION_REQUESTED = "destination_requested"
 
 
 @dataclass(slots=True)
@@ -94,5 +109,11 @@ class TurnTape:
     def note_reject(self, at: float, caller_turn: int, raw: str) -> None:
         self._note(TapeEventEnum.REJECT, at, caller_turn, {"raw": raw})
 
+    def note_stage(self, at: float, caller_turn: int, stage: TurnStageEnum) -> None:
+        self._note(TapeEventEnum.STAGE, at, caller_turn, {"stage": stage.value})
+
     def to_list(self) -> list[dict]:
         return list(self.entries)
+
+    def stages(self) -> list[dict]:
+        return [entry for entry in self.entries if entry["kind"] == TapeEventEnum.STAGE.value]

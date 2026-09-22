@@ -83,6 +83,7 @@
 		"isomorphic-dompurify": "4.1.0",
 		"libphonenumber-js": "1.13.13",
 		"ogl": "1.0.11",
-		"qrcode": "1.5.4"
+		"qrcode": "1.5.4",
+		"refractor": "5.0.0"
 	}
 }

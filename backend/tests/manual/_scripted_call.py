@@ -1,10 +1,11 @@
 import asyncio
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from src.handlers.call_helpers.lines import CALLBACK_FILLER_LINE, TOOL_FILLER_LINES
 
+from ._conversation_runner import turn_settled
 from ._judge import judge_rubric
 from ._spoken import normalize_spoken, spoken_values
 from ._web_call import (
@@ -20,8 +21,7 @@ from ._web_call import (
 BARGE_IN_AFTER_S = 1.2
 REPLY_GAP_S = 0.4
 BRIDGE_LINES = frozenset({CALLBACK_FILLER_LINE, *TOOL_FILLER_LINES})
-PLAYBACK_SETTLE_S = 0.7
-PLAYBACK_WAIT_CAP_S = 40.0
+PLAYBACK_WAIT_CAP_S = 120.0
 
 
 @dataclass(frozen=True)
@@ -45,6 +45,9 @@ class DepthResult:
     latencies: list[tuple[int, bool, int]] = field(default_factory=list)
     substantive_latencies: list[tuple[int, bool, int]] = field(default_factory=list)
     delivery: list[tuple[int, str, int, bool]] = field(default_factory=list)
+    answers: list[tuple[int, str]] = field(default_factory=list)
+    events: list[dict] = field(default_factory=list)
+    error: str | None = None
     compensations: dict | None = None
     has_store: bool = False
     dialogue: str = ""
@@ -55,14 +58,16 @@ class DepthResult:
 class ReplyClock:
     transcript: list[dict]
     before: int = 0
+    events_before: int = 0
     last_audio: float = 0.0
     reply_start: float | None = None
     answer_start: float | None = None
     saw_bridge: bool = False
     awaiting_answer_audio: bool = False
 
-    def begin_turn(self, before: int) -> None:
+    def begin_turn(self, before: int, events_before: int) -> None:
         self.before = before
+        self.events_before = events_before
         self.reply_start = None
         self.answer_start = None
         self.saw_bridge = False
@@ -74,12 +79,20 @@ class ReplyClock:
     def replied(self) -> bool:
         return len(self.transcript) > self.before
 
-    def settled(self) -> bool:
-        substantive = bool(substantive_replies(self.transcript, self.before))
-        return substantive and self.answer_start is not None and time.monotonic() - self.last_audio >= PLAYBACK_SETTLE_S
+    def settled(self, events: list[dict], now: float) -> bool:
+        return bool(substantive_replies(self.transcript, self.before)) and turn_settled(
+            events[self.events_before :], now
+        )
 
     def observe(self, frame: dict, event: dict) -> None:
         match frame.get("type"):
+            case "stop_playback" | "user_speaking" if frame.get("type") == "stop_playback" or frame.get("speaking"):
+                self.reply_start = self.answer_start = None
+                self.saw_bridge = self.awaiting_answer_audio = False
+                self.last_audio = 0.0
+            case "handoff":
+                self.answer_start = None
+                self.saw_bridge = self.awaiting_answer_audio = True
             case "audio":
                 now = event["at"]
                 if self.reply_start is None and now - self.last_audio > REPLY_GAP_S:
@@ -92,13 +105,17 @@ class ReplyClock:
                 text = frame.get("text", "")
                 previous_count = len(self.transcript)
                 self.transcript[:] = fold_transcript_events([*self.transcript, {**frame, "role": "assistant"}])
-                if len(self.transcript) == previous_count:
+                sequence = frame.get("sequence")
+                if sequence is not None:
+                    current = any(message.get("sequence") == sequence for message in self.transcript[self.before :])
+                else:
+                    current = len(self.transcript) != previous_count
+                if not current or not text.strip():
                     return
                 if text.strip() in BRIDGE_LINES:
-                    self.saw_bridge = True
-                elif self.saw_bridge:
-                    self.awaiting_answer_audio = True
-                elif self.answer_start is None:
+                    self.saw_bridge = self.awaiting_answer_audio = True
+                    self.answer_start = None
+                elif self.answer_start is None and not self.saw_bridge:
                     self.answer_start = self.reply_start
 
 
@@ -116,17 +133,27 @@ async def run_scripted_call(token: str, assistant_id: str, arm: str, script: lis
     transcript: list[dict] = []
     clock = ReplyClock(transcript)
     result = DepthResult(arm=arm)
+    pending_probes = []
 
     async with web_call(token, assistant_id) as call:
         call.hooks.append(clock.observe)
         await call.wait_greeting(GREETING_TIMEOUT)
+        greeted = await call.wait_until(
+            lambda c: turn_settled(c.events, time.monotonic()) and c.playback_drained(time.monotonic()),
+            GREETING_TIMEOUT,
+        )
+        if not greeted and not call.ended:
+            result.error = "greeting playback did not settle within QA budget"
         for depth, turn in enumerate(script, start=1):
             if call.ended:
+                result.error = f"call ended before planned turn {depth}"
+                break
+            if result.error:
                 break
             transcript.append({"type": "caller_turn", "role": "user", "text": turn.text})
             before = len(transcript)
             clip = caller_clip(turn.text)
-            clock.begin_turn(before)
+            clock.begin_turn(before, len(call.events))
             sent_at = await call.send_pcm(clip)
             speech_end = sent_at - trailing_silence_seconds(clip)
             await call.send_silence(VAD_CLOSE_SILENCE_S)
@@ -134,15 +161,25 @@ async def run_scripted_call(token: str, assistant_id: str, arm: str, script: lis
                 await call.wait_until(lambda c: clock.reply_started(), RESPONSE_TIMEOUT)
                 await asyncio.sleep(BARGE_IN_AFTER_S)
                 continue
-            await call.wait_until(lambda c: clock.replied(), RESPONSE_TIMEOUT)
-            await call.wait_until(lambda c: clock.settled(), PLAYBACK_WAIT_CAP_S)
+            replied = await call.wait_until(lambda c: clock.replied(), RESPONSE_TIMEOUT)
+            settled = await call.wait_until(
+                lambda c: clock.settled(c.events, time.monotonic()) and c.playback_drained(time.monotonic()),
+                PLAYBACK_WAIT_CAP_S,
+            )
             if turn.kind == "probe":
-                await score_probe(result, depth, turn, transcript, before, clock, speech_end)
+                pending_probes.append((depth, turn, before, len(transcript), replace(clock), speech_end))
+            if not replied or not settled:
+                result.error = f"turn {depth}: {'playback did not settle' if replied else 'no reply'} within QA budget"
+                break
         await call.end()
 
     result.compensations = (call.ended_frame or {}).get("compensations")
+    result.events = call.events
+    result.error = call.error or result.error
     result.dialogue = "\n".join(f"{m['role']}: {m['text']}" for m in transcript)
     result.audio_bytes = call.audio_bytes
+    for depth, turn, before, stop, turn_clock, speech_end in pending_probes:
+        await score_probe(result, depth, turn, transcript[:stop], before, turn_clock, speech_end)
     return result
 
 
@@ -158,6 +195,7 @@ async def score_probe(
     replies = substantive_replies(transcript, before)
     result.delivery.append((depth, turn.text, len(replies), bool(replies) and bool(replies[-1].get("interrupted"))))
     said = " ".join(message["text"] for message in replies).lower()
+    result.answers.append((depth, said))
     norm = normalize_spoken(said)
     value_ok = (not turn.accept) or bool(set(turn.accept) & spoken_values(said))
     if turn.goal:
@@ -165,10 +203,22 @@ async def score_probe(
     else:
         qualifier_ok = all(any(stem in norm for stem in group) for group in turn.require_stems)
     started = clock.reply_start
-    result.latencies.append((depth, value_ok and qualifier_ok, round((started - speech_end) * 1000) if started else -1))
+    result.latencies.append(
+        (
+            depth,
+            value_ok and qualifier_ok,
+            round((started - speech_end) * 1000) if started is not None and started >= speech_end else -1,
+        )
+    )
     answer_started = clock.answer_start
     result.substantive_latencies.append(
-        (depth, value_ok and qualifier_ok, round((answer_started - speech_end) * 1000) if answer_started else -1)
+        (
+            depth,
+            value_ok and qualifier_ok,
+            round((answer_started - speech_end) * 1000)
+            if answer_started is not None and answer_started >= speech_end
+            else -1,
+        )
     )
     invented = [stem for stem in turn.forbid_stems if re.search(stem, norm)]
     invented += [str(v) for v in set(turn.forbid_values) & spoken_values(said)]

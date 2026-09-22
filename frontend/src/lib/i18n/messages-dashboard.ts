@@ -133,10 +133,11 @@ export const assistants_form_systempromptplaceholder = (): string =>
 export const assistants_form_transcriptemailduplicate = (): string => 'Этот адрес уже добавлен';
 export const assistants_form_transcriptemailhelp = (): string => 'Можно указать нескольких получателей.';
 export const assistants_form_transcriptemailinvalid = (): string => 'Введите корректный адрес электронной почты';
+export const assistants_form_transcriptemaillimit = (p: { count: number }): string =>
+	`Можно добавить не больше ${p.count} получателей`;
 export const assistants_form_transcriptemailplaceholder = (): string => 'email@example.com';
 export const assistants_form_transcriptemails = (): string => 'Отправка результатов звонка';
-export const assistants_form_transcriptemailsdesc = (): string =>
-	'Отправлять расшифровки и резюме звонков этим получателям по почте после каждого звонка.';
+export const assistants_form_transcriptemailsdesc = (): string => 'Итог и расшифровка телефонных звонков — на почту.';
 export const assistants_form_transferenable = (): string => 'Разрешить перевод звонка на человека';
 export const assistants_form_transfertool = (): string => 'Перевод звонка';
 export const assistants_form_voice = (): string => 'Голос';
@@ -1190,6 +1191,10 @@ export const settings_notifications_status_active = (): string => 'Активн�
 export const settings_notifications_status_disabled = (): string => 'Не подключено';
 export const settings_notifications_status_error = (): string => 'Ошибка';
 export const settings_notifications_status_pending = (): string => 'Ждём подтверждения';
+export const settings_notifications_status_expired = (): string => 'Ссылка истекла';
+export const settings_notifications_reconnect = (): string => 'Подключить снова';
+export const settings_notifications_continue = (): string => 'Продолжить';
+export const settings_notifications_check_failed = (): string => 'Не удалось проверить подключение';
 export const settings_notifications_title = (): string => 'Личные каналы уведомлений';
 export const settings_overagerate = (): string => 'Стоимость дополнительной минуты';
 export const settings_passwordupdated = (): string => 'Пароль обновлён';

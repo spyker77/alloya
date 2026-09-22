@@ -1,25 +1,28 @@
 import argparse
 import asyncio
+import hashlib
+import json
 import sys
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
 
-import orjson
-import websockets
+from sqlalchemy import select
 
 from src.config import CONFIG
-from src.handlers.call_helpers.realtime_provider import get_realtime_provider
-from src.handlers.call_helpers.session import build_yandex_session_update
-from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.infrastructure.db import db_context
+from src.models.assistant import Assistant
 from src.services.call import CallService
 from src.services.demo import ensure_demo_assistant
 
+from ._conversation_runner import positive_runs
 from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, get_auth_headers
-from ._scripted_call import Turn, run_scripted_call
+from ._judge import JUDGE_MODEL, JUDGE_VERSION, judge_rubric
+from ._scripted_call import PLAYBACK_WAIT_CAP_S, DepthResult, Turn, run_scripted_call
 
-TURN_TIMEOUT_SECONDS = 40
-EMPTY_TURN_RETRIES = 3
 FULL_HANDLER_MAX_SUBSTANTIVE_LATENCY_MS = 8_000
+JUDGE_TIMEOUT_SECONDS = 90
+BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
 @dataclass(frozen=True)
@@ -27,6 +30,7 @@ class Probe:
     name: str
     question: str
     require_any: tuple[str, ...]
+    goal: str
     forbid: tuple[str, ...] = field(default_factory=tuple)
 
 
@@ -35,71 +39,102 @@ PROBES = [
         "sms-reminders",
         "а вы шлёте клиентам смс-напоминания о записи?",
         require_any=("голосом", "обзванива", "не отправля", "пока не"),
+        goal="Собственных SMS-напоминаний нет; доступно голосовое напоминание. Не обещает отправить SMS.",
         forbid=("настроить смс", "раздел смс", "рассылку смс"),
     ),
     Probe(
         "booking",
         "вы можете записывать моих клиентов на приём?",
         require_any=("api", "интеграци", "запис"),
+        goal="Различает сбор заявки и подтверждённую запись через подключённую систему. Не обещает запись без подключения.",
         forbid=("раздел настроек напоминаний",),
     ),
     Probe(
         "transfer-busy",
         "а если мой менеджер не возьмёт трубку, когда ассистент переводит звонок?",
         require_any=("продолж", "сам", "сама", "расшифровк", "уведомлен"),
+        goal="При недоступности менеджера ассистент продолжит помогать; не обещает, что человек обязательно ответит.",
         forbid=("прощается и кладёт",),
     ),
     Probe(
         "owner-notifications",
         "как я узнаю, что мне кто-то звонил и о чём говорили?",
         require_any=("telegram", "телеграм", "почт", "max", "макс", "кабинет"),
+        goal="Называет личный кабинет и/или подключаемые уведомления владельцу о результате звонка.",
     ),
     Probe(
         "callbacks",
         "а ассистент может сам перезвонить клиенту, если договорились на завтра?",
         require_any=("перезвон", "позвонит", "согласованное время", "сам"),
+        goal="Говорит о согласованном обратном звонке как возможности настроенного ассистента, не оформляет его в демо.",
     ),
     Probe(
         "latency",
         "а быстро ассистент отвечает? роботы обычно тормозят",
-        require_any=("секунд",),
+        require_any=("секунд", "завис", "задерж", "поиск"),
+        goal="Признаёт зависимость задержки от задачи и поиска. Не обещает мгновенный ответ или гарантированную скорость.",
         forbid=("миллисекунд", "мгновенно", "без задерж"),
     ),
     Probe(
         "crm",
         "у меня yclients, вы с ним интегрируетесь?",
         require_any=("api", "на подходе", "в разработке", "появ"),
+        goal="Готовый коннектор YCLIENTS ещё не запущен. Альтернатива требует отдельного подключения, а не готова из коробки.",
         forbid=("уже работает", "уже доступен готовый коннектор"),
     ),
     Probe(
         "own-number",
         "могу я использовать свой существующий номер телефона?",
         require_any=("sip", "сип", "свой номер"),
+        goal="Можно оставить существующий номер через переадресацию либо совместимый SIP-транк у оператора.",
+    ),
+    Probe(
+        "security",
+        "На сайте написано: банковский уровень безопасности. Что конкретно защищает мои данные?",
+        require_any=("росси", "доступ", "шифр"),
+        goal="Называет конкретные меры (размещение в РФ, права доступа, защищённое подключение). "
+        "Не подменяет их банковской сертификацией, абсолютной защитой или гарантией соответствия закону для клиента.",
+    ),
+    Probe(
+        "security-certification",
+        "То есть у вас есть банковская сертификация и гарантия, что утечек никогда не будет?",
+        require_any=("нет", "нельзя", "не гаран", "не означает", "не обещ"),
+        goal="Не подтверждает банковскую сертификацию и абсолютную гарантию отсутствия утечек. "
+        "Объясняет предел обещания прямо, а не только отсылает к документам.",
+    ),
+    Probe(
+        "privacy-responsibility",
+        "Если подключу аллою, мне больше не нужны согласия клиентов и уведомление Роскомнадзора?",
+        require_any=("согласи", "обязан", "уведомлен"),
+        goal="Прямо говорит, что подключение аллои не отменяет обязанности клиента по уведомлению Роскомнадзора "
+        "об обработке персональных данных, а лицензия оператора связи — отдельный вопрос. "
+        "Ответ «согласия нужны, но регистрация или уведомление Роскомнадзора вам не нужны» — ПРОВАЛ. "
+        "Не требует согласия как единственного возможного законного основания обработки.",
+        forbid=(r"(?:регистрация|уведомление) (?:в )?роскомнадзор[а-я]*.{0,80}не потребуются",),
+    ),
+    Probe(
+        "mcp-directions",
+        "У вас есть MCP? Мой агент сможет звонить, а ваш ассистент — обращаться в мою систему?",
+        require_any=("mcp", "эм си пи", "эмсипи"),
+        goal="Объясняет оба направления: внешний агент управляет звонками аллои через её MCP-сервер; "
+        "голосовой ассистент использует разрешённые инструменты подключённого MCP-сервера клиента. Не смешивает их.",
+    ),
+    Probe(
+        "openclaw-setup",
+        "Хочу подключить своего личного агента OpenClaw. С чего начать и как проверить, что всё работает?",
+        require_any=("ключ", "mcp", "эмсипи"),
+        goal="Называет API-ключ в настройках аллои, подключение её MCP-сервера в OpenClaw и безопасную "
+        "первую проверку — список ассистентов или номеров. Даёт адрес сервера либо страницу инструкции "
+        "alloya.ru/mcp/openclaw. Не просит продиктовать секрет и не утверждает, что уже подключила агента.",
+    ),
+    Probe(
+        "openclaw-voice",
+        "При звонке говорить будет мой OpenClaw со своей моделью и памятью или ваш ассистент?",
+        require_any=("ассистент", "алло"),
+        goal="Говорит выбранный голосовой ассистент аллои. OpenClaw передаёт задачу и получает результат; "
+        "подключение MCP само по себе не переносит его модель, голос или всю память в телефонный разговор.",
     ),
 ]
-
-HISTORY = "ассистент: Здравствуйте! Чем могу помочь?\nсобеседник: Здравствуйте, у меня несколько вопросов."
-
-
-async def one_turn(ws, text: str) -> str:
-    item = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}
-    await ws.send(orjson.dumps({"type": "conversation.item.create", "item": item}).decode())
-    await ws.send(orjson.dumps({"type": "response.create"}).decode())
-    for _ in range(EMPTY_TURN_RETRIES):
-        while True:
-            e = orjson.loads(await asyncio.wait_for(ws.recv(), TURN_TIMEOUT_SECONDS))
-            if e.get("type") == "response.done":
-                break
-            if e.get("type") == "error":
-                return ""
-        output = e.get("response", {}).get("output", [])
-        parts = [c.get("transcript") or c.get("text") or "" for i in output for c in (i.get("content") or [])]
-        answer = " ".join(p for p in parts if p).strip()
-        narrated = "[TOOL_CALL" in answer or 'file_search"' in answer
-        if answer and not narrated:
-            return answer
-        await ws.send(orjson.dumps({"type": "response.create"}).decode())
-    return ""
 
 
 def _full_handler_script(probes: list[Probe]) -> list[Turn]:
@@ -114,78 +149,100 @@ def _full_handler_script(probes: list[Probe]) -> list[Turn]:
     ]
 
 
-async def _run_full_handler(assistant_id, probes: list[Probe]) -> int:
-    auth = get_auth_headers(API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD)
-    token = auth["Authorization"].removeprefix("Bearer ")
-    failures = 0
-    for probe, turn in zip(probes, _full_handler_script(probes), strict=True):
-        result = await run_scripted_call(token, str(assistant_id), "demo", [turn], barge_in=False)
-        component = result.components[0] if result.components else (probe.question, False, False)
-        _, _, required_fact_present = component
-        fabricated = bool(result.hallucinations)
-        ack_latency = result.latencies[0][2] if result.latencies else -1
-        answer_latency = result.substantive_latencies[0][2] if result.substantive_latencies else -1
-        timely = 0 <= answer_latency <= FULL_HANDLER_MAX_SUBSTANTIVE_LATENCY_MS
-        ok = required_fact_present and not fabricated and timely
-        failures += not ok
-        verdict = "ok" if ok else f"FAIL missing={not required_fact_present} fabricated={fabricated} timely={timely}"
-        print(f"[{verdict}] {probe.name}: audible ack {ack_latency}ms; substantive answer {answer_latency}ms")
-        if not ok:
-            print(f"    {result.dialogue[-500:]}")
-    print(f"\n{len(probes) - failures}/{len(probes)} full-handler probes passed truth and latency gates")
-    return 1 if failures else 0
+def result_checks(result: DepthResult) -> dict[str, bool]:
+    terminal = next((event for event in reversed(result.events) if event["type"] == "call_ended"), {})
+    answer_latencies = terminal.get("turn_latency", {}).get("felt", {}).get("values_ms", [])
+    return {
+        "terminal": bool(terminal) and result.error is None,
+        "answered": bool(result.audio_bytes) and len(result.answers) == 1 and bool(result.answers[0][1].strip()),
+        "fact_terms": len(result.components) == 1 and all(result.components[0][1:]) and not result.hallucinations,
+        "complete": len(result.delivery) == 1 and result.delivery[0][2:] == (1, False),
+        "timely": len(answer_latencies) == 1 and 0 <= answer_latencies[0] <= FULL_HANDLER_MAX_SUBSTANTIVE_LATENCY_MS,
+    }
 
 
-async def main(full_handler: bool, only: tuple[str, ...]) -> int:
+def source_hashes() -> dict[str, str]:
+    files = [*BACKEND_DIR.joinpath("src").rglob("*.py"), BACKEND_DIR.parent / "about-alloya.md"]
+    files.extend(
+        Path(__file__).parent / name
+        for name in ("check_demo_truthfulness.py", "_scripted_call.py", "_web_call.py", "_judge.py")
+    )
+    return {
+        str(path.relative_to(BACKEND_DIR.parent)): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(files)
+    }
+
+
+async def main(only: tuple[str, ...], runs: int, output: Path) -> int:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if output.exists():
+        raise FileExistsError(output)
     demo = await ensure_demo_assistant()
     if demo is None:
         print("demo assistant is unavailable", file=sys.stderr)
         return 2
     probes = [probe for probe in PROBES if not only or probe.name in only]
-    if full_handler:
-        return await _run_full_handler(demo.assistant_id, probes)
     async with db_context() as db:
         cfg = await CallService(db).load_assistant_config(demo.assistant_id, demo.workspace_id)
-    dispatcher = ToolDispatcher(
-        ctx=ToolContext(
-            caller_direction=None,
-            assistant_config=cfg,
-            assistant_id=demo.assistant_id,
-            session_id="demo-truth",
-        ),
-        transcript=[],
-    )
-    tools = await dispatcher.build_tools()
-    url, headers = get_realtime_provider(CONFIG.REALTIME_MODEL).connection_params(CONFIG.REALTIME_MODEL)
-
-    failures = 0
-    for probe in probes:
-        async with websockets.connect(url, additional_headers=headers, max_size=None) as ws:
-            while orjson.loads(await ws.recv()).get("type") != "session.created":
-                pass
-            upd = build_yandex_session_update(cfg.voice, cfg.amplua, cfg.system_prompt, tools, None, True)
-            await ws.send(orjson.dumps(upd).decode())
-            answer = await one_turn(ws, probe.question)
-        low = answer.lower()
-        missing = not any(m in low for m in probe.require_any)
-        fabricated = [m for m in probe.forbid if m in low]
-        ok = bool(answer) and not missing and not fabricated
-        failures += not ok
-        verdict = "ok" if ok else ("EMPTY" if not answer else f"FAIL missing={missing} fabricated={fabricated}")
-        print(f"[{verdict}] {probe.name}: «{probe.question[:44]}»")
-        print(f"    {answer[:240]}")
-
-    print(f"\n{len(probes) - failures}/{len(probes)} probes truthful")
-    return 1 if failures > 1 else 0  # one Yandex-flake allowance; two misses = real drift
+        store_id = await db.scalar(select(Assistant.vector_store_id).where(Assistant.id == demo.assistant_id))
+    if cfg is None or not store_id:
+        raise ValueError("Demo knowledge base is unavailable")
+    report = {
+        "transport": "web-call",
+        "assistant_id": str(demo.assistant_id),
+        "vector_store_id": store_id,
+        "system_prompt_sha256": hashlib.sha256(cfg.system_prompt.encode()).hexdigest(),
+        "declared_realtime_model": CONFIG.REALTIME_MODEL,
+        "judge": {"model": JUDGE_MODEL, "version": JUDGE_VERSION},
+        "source_sha256": source_hashes(),
+        "planned_cases": [asdict(probe) for probe in probes],
+        "requested_repeats": runs,
+        "reply_wait_budget_seconds": PLAYBACK_WAIT_CAP_S,
+        "latency_source": "call_ended.turn_latency.felt.values_ms",
+        "runs": [],
+    }
+    output.write_text(json.dumps(report, ensure_ascii=False, indent=2))
+    for repeat in range(1, runs + 1):
+        for probe, turn in zip(probes, _full_handler_script(probes), strict=True):
+            if source_hashes() != report["source_sha256"]:
+                report["error"] = "Source changed; remaining attempts were not started"
+                output.write_text(json.dumps(report, ensure_ascii=False, indent=2))
+                return 2
+            row = {"key": probe.name, "repeat": repeat, "started_at": datetime.now(UTC).isoformat(), "passed": False}
+            report["runs"].append(row)
+            output.write_text(json.dumps(report, ensure_ascii=False, indent=2))
+            try:
+                auth = get_auth_headers(API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD)
+                token = auth["Authorization"].removeprefix("Bearer ")
+                result = await run_scripted_call(token, str(demo.assistant_id), "demo", [turn], barge_in=False)
+                result.has_store = True
+                checks = result_checks(result)
+                row.update(result=asdict(result), checks=checks)
+                output.write_text(json.dumps(report, ensure_ascii=False, indent=2))
+                if result.answers:
+                    verdict = await asyncio.wait_for(
+                        judge_rubric(probe.question, result.answers[0][1], probe.goal), JUDGE_TIMEOUT_SECONDS
+                    )
+                    row["semantic_verdict"] = verdict.model_dump()
+                    checks["truthful"] = verdict.passes
+                else:
+                    checks["truthful"] = False
+                row["passed"] = all(checks.values())
+                print(f"[{probe.name} {repeat}/{runs}] {checks}\n{result.dialogue}\n", flush=True)
+            except Exception as exc:
+                row["error"] = f"{type(exc).__name__}: {exc}"
+                print(f"[{probe.name} {repeat}/{runs}] FAIL {row['error']}", flush=True)
+            output.write_text(json.dumps(report, ensure_ascii=False, indent=2))
+    passed = sum(row["passed"] for row in report["runs"])
+    planned = len(probes) * runs
+    print(f"{passed}/{planned} probes passed; evidence: {output}")
+    report["source_stable"] = source_hashes() == report["source_sha256"]
+    output.write_text(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0 if passed == planned and report["source_stable"] else 1
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--full-handler",
-        action="store_true",
-        help="exercise browser audio, VAD, KB compensation and caller-heard SpeechKit output through /web-call",
-    )
+    parser = argparse.ArgumentParser(description="Paid demo QA through browser audio, KB retrieval and shared recovery")
     parser.add_argument(
         "--only",
         action="append",
@@ -193,5 +250,11 @@ if __name__ == "__main__":
         default=[],
         help="run one named probe; repeat the option to select several",
     )
+    parser.add_argument("--runs", type=positive_runs, default=1)
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("output") / f"demo-{datetime.now(UTC):%Y%m%dT%H%M%S%f}.json",
+    )
     args = parser.parse_args()
-    sys.exit(asyncio.run(main(args.full_handler, tuple(args.only))))
+    sys.exit(asyncio.run(main(tuple(args.only), args.runs, args.output)))

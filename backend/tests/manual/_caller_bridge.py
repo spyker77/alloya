@@ -5,6 +5,8 @@ import json
 import sys
 import time
 import wave
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -29,10 +31,11 @@ from ._caller_stream import (
     live_caller_cost,
     live_session_start,
     live_transcript_events,
+    record_pcm,
 )
 from ._conversation_spec import ConvResult
 from ._helper import API_BASE_URL, AuthHeaders
-from ._web_call import audio_frame, bearer_token, fold_transcript_events, web_call
+from ._web_call import WebCall, audio_frame, bearer_token, fold_transcript_events, web_call
 from .smart_turn._audio import add_noise, degrade_via_8k, ffmpeg, s16
 
 CALLER_VOICE = "cedar"
@@ -115,6 +118,81 @@ class BridgeRun:
     caller_model: str | None = None
     caller_audio_pcm: bytes = b""
     assistant_audio_pcm: bytes = b""
+
+
+@asynccontextmanager
+async def recorded_web_call(
+    token: str,
+    assistant_id: str,
+    run: BridgeRun,
+    playback_budget: float,
+    base_url: str,
+) -> AsyncIterator[WebCall]:
+    player = AudioBuffer(playback_budget)
+    buffers = {"caller": bytearray(), "assistant": bytearray()}
+    began = time.monotonic()
+    run.marks["recording_started"] = began
+
+    def record(direction: str, pcm: bytes, at: float) -> None:
+        offset = record_pcm(buffers[direction], pcm, at - began)
+        run.audio_frames.append(
+            {
+                "direction": direction,
+                "at": at,
+                "bytes": len(pcm),
+                "rms": round(pcm16_rms(pcm), 1),
+                "pending_bytes": len(player.pending) if direction == "assistant" else 0,
+                "recording_offset_bytes": offset,
+            }
+        )
+
+    def observed(frame: dict, event: dict) -> None:
+        if frame.get("type") == "audio":
+            player.append(base64.b64decode(frame["audio"]))
+        elif frame.get("type") == "stop_playback" or (frame.get("type") == "user_speaking" and frame.get("speaking")):
+            run.events.append({"type": "playback_discarded", "at": event["at"], "bytes": player.clear()})
+
+    def sent(frame: dict, event: dict) -> None:
+        if frame.get("type") == "audio":
+            record("caller", base64.b64decode(frame["audio"]), event["at"])
+
+    async def play() -> None:
+        while True:
+            at = time.monotonic()
+            record("assistant", player.frame(at), at)
+            await asyncio.sleep(FRAME_MS / 1000)
+
+    async with web_call(token, assistant_id, base_url) as call:
+        call.playback = player
+        run.events = call.events
+        call.hooks.append(observed)
+        call.send_hooks.append(sent)
+        task = asyncio.create_task(play())
+        try:
+            yield call
+        finally:
+            drain = asyncio.create_task(call.drain_playback(playback_budget))
+            try:
+                await asyncio.wait((drain, task), return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                drain.cancel()
+                task.cancel()
+                results = await asyncio.gather(drain, task, return_exceptions=True)
+                for result in results:
+                    if isinstance(result, Exception):
+                        call.error = call.error or f"recorded playback failed: {type(result).__name__}"
+                run.termination = call.ended_frame
+                run.error = call.error
+                run.caller_audio_pcm = bytes(buffers["caller"])
+                run.assistant_audio_pcm = bytes(buffers["assistant"])
+                run.events.append(
+                    {
+                        "type": "playback_drained",
+                        "at": time.monotonic(),
+                        "bytes": len(player.pending),
+                        "complete": player.drained(time.monotonic()),
+                    }
+                )
 
 
 def format_caller_cost(cost: float | None, digits: int) -> str:
@@ -379,14 +457,37 @@ async def bridge_run(
     caller_done = asyncio.Event()
     caller_ready = asyncio.Event()
     caller_closed = asyncio.Event()
-    assistant_audio = AudioBuffer()
-    streamed_caller = AudioBuffer()
+    assistant_audio = AudioBuffer(BRIDGE_WALL_CLOCK_S)
+    streamed_caller = AudioBuffer(BRIDGE_WALL_CLOCK_S)
     phone_audio = StreamingPhoneAudio(snr_db, PHONE_NOISE_SEED) if telephony and free and not caller.turned else None
     caller_recording = bytearray()
     assistant_recording = bytearray()
+    marks["recording_started"] = time.monotonic()
     children: list[asyncio.Task] = []
     lock_b = asyncio.Lock()
     ws_b = None
+
+    def record_audio(direction: str, pcm: bytes, at: float, pending_bytes: int) -> None:
+        recording = {"caller": caller_recording, "assistant": assistant_recording}[direction]
+        offset = record_pcm(recording, pcm, at - marks["recording_started"])
+        rms = pcm16_rms(pcm)
+        run.audio_frames.append(
+            {
+                "direction": direction,
+                "at": at,
+                "rms": round(rms, 1),
+                "pending_bytes": pending_bytes,
+                "bytes": len(pcm),
+                "recording_offset_bytes": offset,
+            }
+        )
+        if direction == "caller" and rms > AUDIBLE_RMS:
+            rec_c.append((at, "caller_audio"))
+
+    def observe_caller(frame: dict, event: dict) -> None:
+        if frame.get("type") == "audio":
+            pending = len(turn_pcm) + state["stream_audio_bytes"] if caller.turned else len(streamed_caller.pending)
+            record_audio("caller", base64.b64decode(frame["audio"]), event["at"], pending)
 
     def pending_audio() -> dict:
         if caller.turned:
@@ -453,7 +554,11 @@ async def bridge_run(
             case "stop_playback":
                 run.events.append({**frame, "at": t, "discarded_audio_bytes": assistant_audio.clear()})
             case "user_speaking":
-                rec_a.append((t, "user_on" if frame.get("speaking") else "user_off"))
+                speaking = frame.get("speaking")
+                rec_a.append((t, "user_on" if speaking else "user_off"))
+                run.events.append(
+                    {**frame, "at": t, "discarded_audio_bytes": assistant_audio.clear() if speaking else 0}
+                )
             case "transcript":
                 rec_a.append((t, "transcript"))
                 run.transcript_events.append({**frame, "at": t})
@@ -498,7 +603,6 @@ async def bridge_run(
                     if free:
                         streamed_caller.append(pcm)
                     else:
-                        rec_c.append((t, "caller_audio"))
                         caller_pcm.extend(pcm)
                 case "response.output_audio.done":
                     rec_c.append((t, "caller_done"))
@@ -569,17 +673,9 @@ async def bridge_run(
     async def caller_keepalive() -> None:
         deadline = time.monotonic()
         while not state["ended"]:
-            pcm = assistant_audio.frame()
+            pcm = assistant_audio.frame(time.monotonic())
             await send_b(caller.input_frame(pcm))
-            assistant_recording.extend(pcm)
-            run.audio_frames.append(
-                {
-                    "direction": "assistant",
-                    "at": time.monotonic(),
-                    "rms": round(pcm16_rms(pcm), 1),
-                    "pending_bytes": len(assistant_audio.pending),
-                }
-            )
+            record_audio("assistant", pcm, time.monotonic(), len(assistant_audio.pending))
             deadline = max(deadline + FRAME_MS / 1000, time.monotonic())
             await asyncio.sleep(max(0, deadline - time.monotonic()))
 
@@ -609,25 +705,13 @@ async def bridge_run(
         return bytes(caller_pcm)
 
     async def drain_continuous() -> None:
-        output = AudioBuffer()
+        output = AudioBuffer(BRIDGE_WALL_CLOCK_S)
         deadline = time.monotonic()
         while not state["ended"]:
-            pcm = streamed_caller.frame()
+            pcm = streamed_caller.frame(time.monotonic())
             output.append(phone_audio.process(pcm, False) if phone_audio else pcm)
-            frame = output.frame()
+            frame = output.frame(time.monotonic())
             await call.send(audio_frame(frame))
-            caller_recording.extend(frame)
-            at = time.monotonic()
-            if pcm16_rms(frame) > AUDIBLE_RMS:
-                rec_c.append((at, "caller_audio"))
-            run.audio_frames.append(
-                {
-                    "direction": "caller",
-                    "at": at,
-                    "rms": round(pcm16_rms(frame), 1),
-                    "pending_bytes": len(streamed_caller.pending),
-                }
-            )
             deadline = max(deadline + FRAME_MS / 1000, time.monotonic())
             await asyncio.sleep(max(0, deadline - time.monotonic()))
 
@@ -707,6 +791,7 @@ async def bridge_run(
             websockets.connect(url_b, additional_headers=headers_b, max_size=None) as ws_b,
         ):
             call.hooks.append(observe_assistant)
+            call.send_hooks.append(observe_caller)
             await send_b(caller.start_frame(instructions, free))
             if caller.turned:
                 first = json.loads(await asyncio.wait_for(ws_b.recv(), timeout=GEMINI_SETUP_TIMEOUT))
@@ -780,7 +865,6 @@ async def bridge_run(
         terminate({"type": "bridge_failure", "error": f"{type(error).__name__}: {error}"})
 
     if caller.turned:
-        run.assistant_audio_pcm = bytes(assistant_recording)
         if caller_text:
             run.events.append(
                 {
@@ -797,9 +881,9 @@ async def bridge_run(
             run.caller_usd = live_caller_cost(run.caller_events)
             run.transcript_events.extend(live_transcript_events(run.caller_events))
             run.transcript_events.sort(key=lambda event: event["at"])
-        run.overlap_s = score_emission_overlap(rec_a, rec_c)
-        run.caller_audio_pcm = bytes(caller_recording)
-        run.assistant_audio_pcm = bytes(assistant_recording)
+    run.overlap_s = score_emission_overlap(rec_a, rec_c)
+    run.caller_audio_pcm = bytes(caller_recording)
+    run.assistant_audio_pcm = bytes(assistant_recording)
     run.conv = conversation_result(run, tools, tool_args, notices)
     return run
 

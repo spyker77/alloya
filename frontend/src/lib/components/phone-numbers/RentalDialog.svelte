@@ -305,12 +305,15 @@
 								type="button"
 								onclick={() => (selectedCode = n.id)}
 								disabled={isSubmitting}
-								class="flex w-full items-center justify-between gap-3 rounded-full border px-4 py-2 text-left transition-colors disabled:opacity-50 {isSelected
-									? 'border-primary bg-primary/5'
-									: 'hover:bg-muted border-transparent'}"
+								aria-pressed={isSelected}
+								class="selection-surface flex w-full items-center justify-between gap-3 rounded-full px-4 py-2 text-left"
 							>
 								<span class="flex min-w-0 items-center gap-2">
-									<Check class="text-primary h-4 w-4 shrink-0 {isSelected ? '' : 'invisible'}" strokeWidth={2.5} />
+									<Check
+										class="text-primary h-4 w-4 shrink-0 {isSelected ? '' : 'invisible'}"
+										strokeWidth={2.5}
+										aria-hidden="true"
+									/>
 									<span class="truncate font-mono text-sm">{formatRuPhone(n.phone_number)}</span>
 								</span>
 								<span class="text-muted-foreground shrink-0 text-xs tabular-nums">

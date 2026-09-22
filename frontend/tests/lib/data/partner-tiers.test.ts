@@ -35,12 +35,6 @@ describe('PARTNER_TIERS', () => {
 		expect(PARTNER_TIERS[0].threshold).toBe(0);
 	});
 
-	it('marks exactly one tier as featured', () => {
-		const featured = PARTNER_TIERS.filter((t) => t.featured);
-		expect(featured).toHaveLength(1);
-		expect(featured[0].key).toBe('strategist');
-	});
-
 	it('matches Partner Agreement §4 (10/20/30 split, 100k/1M MRR floors)', () => {
 		const consultant = PARTNER_TIERS[0];
 		expect(consultant.share).toBe(0.1);

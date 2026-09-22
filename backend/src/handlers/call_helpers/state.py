@@ -28,9 +28,9 @@ ANSWER_SOURCES = frozenset({HeardSourceEnum.PROVIDER, HeardSourceEnum.OFF_BAND_A
 class TurnLatency:
     turn_index: int
     speech_stopped_at: float
-    first_audio_at: float
-    first_audio_source: HeardSourceEnum
-    first_audio_ms: float
+    first_audio_at: float | None = None
+    first_audio_source: HeardSourceEnum | None = None
+    first_audio_ms: float | None = None
     answer_at: float | None = None
     answer_source: HeardSourceEnum | None = None
     inference_ms: float | None = None
@@ -42,30 +42,22 @@ class TurnLatencyTracker:
     turns: list[TurnLatency] = field(default_factory=list)
     tool_timings: dict[int, dict] = field(default_factory=dict)
     vad_window_ms: float = float(CALL_VAD_SILENCE_MS)
-    _pending_speech_stop: float | None = None
     _awaiting_answer: TurnLatency | None = None
 
     def mark_speech_stopped(self, mono_now: float) -> None:
-        self._pending_speech_stop = mono_now
-        self._awaiting_answer = None
+        turn = TurnLatency(turn_index=len(self.turns), speech_stopped_at=mono_now)
+        self.turns.append(turn)
+        self._awaiting_answer = turn
 
     def mark_first_audio(self, mono_now: float, source: HeardSourceEnum) -> TurnLatency | None:
         turn = self._awaiting_answer
         if turn is None:
-            if self._pending_speech_stop is None:
-                return None
-            speech_stop = self._pending_speech_stop
-            self._pending_speech_stop = None
-            turn = TurnLatency(
-                turn_index=len(self.turns),
-                speech_stopped_at=speech_stop,
-                first_audio_at=mono_now,
-                first_audio_source=source,
-                first_audio_ms=round((mono_now - speech_stop) * 1000.0, 1),
-            )
-            self.turns.append(turn)
+            return None
+        if turn.first_audio_at is None:
+            turn.first_audio_at = mono_now
+            turn.first_audio_source = source
+            turn.first_audio_ms = round((mono_now - turn.speech_stopped_at) * 1000.0, 1)
         if source not in ANSWER_SOURCES:
-            self._awaiting_answer = turn
             return None
         self._awaiting_answer = None
         inference_ms = (mono_now - turn.speech_stopped_at) * 1000.0
@@ -76,7 +68,7 @@ class TurnLatencyTracker:
         return turn
 
     def record_tool_timing(self, timing: dict) -> None:
-        turn_index = len(self.turns)
+        turn_index = self._awaiting_answer.turn_index if self._awaiting_answer is not None else len(self.turns)
         self.tool_timings[turn_index] = timing
 
     @staticmethod
@@ -95,21 +87,22 @@ class TurnLatencyTracker:
 
     def to_summary(self) -> dict:
         answered = [t for t in self.turns if t.inference_ms is not None and t.felt_ms is not None]
+        heard = [t for t in self.turns if t.first_audio_ms is not None]
         base: dict = {
             "turn_count": len(self.turns),
             "unanswered": len(self.turns) - len(answered),
             "inference": self._stats([t.inference_ms for t in answered]) if answered else self._empty_stats(),
             "felt": self._stats([t.felt_ms for t in answered]) if answered else self._empty_stats(),
-            "first_audio": self._stats([t.first_audio_ms for t in self.turns]) if self.turns else self._empty_stats(),
+            "first_audio": self._stats([t.first_audio_ms for t in heard]) if heard else self._empty_stats(),
             "sources": {
-                "first_audio": dict(Counter(str(t.first_audio_source) for t in self.turns)),
+                "first_audio": dict(Counter(str(t.first_audio_source) for t in heard)),
                 "answer": dict(Counter(str(t.answer_source) for t in answered)),
             },
             "turns": [
                 {
                     "speech_stopped_at_ms": int(t.speech_stopped_at * 1000),
-                    "first_audio_at_ms": int(t.first_audio_at * 1000),
-                    "first_audio_source": str(t.first_audio_source),
+                    "first_audio_at_ms": int(t.first_audio_at * 1000) if t.first_audio_at is not None else None,
+                    "first_audio_source": str(t.first_audio_source) if t.first_audio_source is not None else None,
                     "answer_at_ms": int(t.answer_at * 1000) if t.answer_at is not None else None,
                     "answer_source": str(t.answer_source) if t.answer_source is not None else None,
                 }

@@ -1,7 +1,7 @@
 {% macro cta(url, label) -%}
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0;width:100%;table-layout:fixed;">
-    <tr><td align="center" bgcolor="{{ palette.primary_strong }}" style="border-radius:12px;">
-        <a class="cta-button" href="{{ url }}" style="display:block;padding:14px 20px;border:1px solid {{ palette.primary_strong }};border-radius:12px;background:{{ palette.primary_strong }};color:{{ palette.card }};font-size:16px;font-weight:700;line-height:24px;text-decoration:none;text-align:center;">{{ label }}</a>
+    <tr><td align="center" bgcolor="{{ palette.primary_strong }}" style="border-radius:9999px;">
+        <a class="cta-button" href="{{ url }}" style="display:block;padding:14px 20px;border:1px solid {{ palette.primary_strong }};border-radius:9999px;background:{{ palette.primary_strong }};color:{{ palette.card }};font-size:16px;font-weight:700;line-height:24px;text-decoration:none;text-align:center;">{{ label }}</a>
     </td></tr>
 </table>
 {%- endmacro %}
@@ -59,7 +59,7 @@
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
         <tr><td class="outer" align="center" style="padding:32px 16px;background:{{ palette.bg }};">
             <!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
-            <table role="presentation" class="card" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{{ palette.card }}" style="max-width:600px;table-layout:fixed;border:1px solid {{ palette.border }};border-radius:16px;background:{{ palette.card }};box-shadow:0 1px 3px rgba(0,0,0,0.05);">
+            <table role="presentation" class="card" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{{ palette.card }}" style="max-width:600px;table-layout:fixed;border:1px solid transparent;border-radius:16px;background:{{ palette.card }};box-shadow:0 1px 3px rgba(0,0,0,0.05);">
                 <tr><td class="content" style="padding:32px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;font-size:16px;line-height:26px;color:{{ palette.fg }};text-align:left;word-break:break-word;overflow-wrap:anywhere;">
                     <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:28px;">
                         <tr>

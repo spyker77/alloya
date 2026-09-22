@@ -19,13 +19,7 @@
 	import HeroHeading from '$lib/components/website/HeroHeading.svelte';
 	import FaqSection from '$lib/components/website/FaqSection.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
-	const calcVertical = {
-		lossCalc: {
-			missedPerMonth: { min: 10, max: 300, step: 5, default: 60 },
-			avgCheck: { min: 500, max: 50_000, step: 500, default: 3000 },
-			bookingShare: 0.5
-		}
-	};
+	import { MISSED_CALLS_CALCULATOR } from '$lib/data/loss-calculator';
 
 	const FAQ_KEYS = ['keepnumber', 'transfer', 'setup', 'trial'] as const;
 
@@ -115,7 +109,7 @@
 
 <ComparisonSection />
 
-<VerticalLossCalculator vertical={calcVertical} />
+<VerticalLossCalculator config={MISSED_CALLS_CALCULATOR} />
 
 <FaqSection items={faqItems(FAQ_KEYS)} idPrefix="missed-calls-faq" />
 

@@ -27,7 +27,8 @@
 		IntegrationStatus,
 		KNOWLEDGE_ACCEPTED_FILES,
 		KNOWLEDGE_MAX_FILE_SIZE,
-		KNOWLEDGE_MAX_UPLOAD_FILES
+		KNOWLEDGE_MAX_UPLOAD_FILES,
+		MAX_TRANSCRIPT_EMAIL_RECIPIENTS
 	} from '$lib/constants';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -62,6 +63,7 @@
 		recordingEnabled = $bindable(true),
 		recordingConsentMessage = $bindable(''),
 		transcriptEmails = $bindable<string[]>([]),
+		transcriptEmailDraft = $bindable(''),
 		forwardPhoneNumber = $bindable(''),
 		selectedKnowledgeDocIds = $bindable<string[]>([]),
 		selfImproveEnabled = $bindable(false),
@@ -87,6 +89,7 @@
 		recordingEnabled: boolean;
 		recordingConsentMessage: string;
 		transcriptEmails: string[];
+		transcriptEmailDraft?: string;
 		forwardPhoneNumber: string;
 		selectedKnowledgeDocIds: string[];
 		selfImproveEnabled: boolean;
@@ -143,6 +146,7 @@
 	);
 
 	let nameError = $state('');
+	let emailInput: EmailListInput | undefined = $state();
 	let firstMessageError = $state('');
 	let recordingConsentError = $state('');
 	let forwardNumberError = $state('');
@@ -276,6 +280,11 @@
 	}
 
 	export async function validate(): Promise<boolean> {
+		if (transcriptEmailDraft.trim()) {
+			showAdvanced = true;
+			await tick();
+		}
+		const emailsValid = emailInput?.validate() ?? true;
 		nameError = name.trim() ? '' : m.assistants_form_namerequired();
 		firstMessageError = sendFirstMessage && !firstMessage.trim() ? m.assistants_form_firstmessagerequired() : '';
 		recordingConsentError =
@@ -285,7 +294,7 @@
 				? m.assistants_form_forwardnumberrequired()
 				: '';
 
-		const hasError = !!(nameError || firstMessageError || recordingConsentError || forwardNumberError);
+		const hasError = !emailsValid || !!(nameError || firstMessageError || recordingConsentError || forwardNumberError);
 		if (hasError) {
 			await tick();
 			const el = document.querySelector('[aria-invalid="true"]') as HTMLElement;
@@ -579,8 +588,11 @@
 		</CardHeader>
 		<CardContent>
 			<EmailListInput
+				bind:this={emailInput}
 				emails={transcriptEmails}
+				bind:draft={transcriptEmailDraft}
 				onchange={(emails) => (transcriptEmails = emails)}
+				maxEmails={MAX_TRANSCRIPT_EMAIL_RECIPIENTS}
 				placeholder={m.assistants_form_transcriptemailplaceholder()}
 				helpText={m.assistants_form_transcriptemailhelp()}
 				{disabled}

@@ -20,7 +20,24 @@ LADDER_KEYS = (
 )
 PERCENTILES = (0.5, 0.9)
 AMBIGUITY_CONTEXT = 4
-BUDGET_SLICES = ("silence_wait_ms", "spacing_ms", "provider_lead_ms", "provider_audio_ms", "answer_tail_ms", "felt_ms")
+BUDGET_SLICES = (
+    "silence_wait_ms",
+    "spacing_ms",
+    "provider_lead_ms",
+    "provider_audio_ms",
+    "answer_tail_ms",
+    "felt_ms",
+    "search_ms",
+    "generation_ms",
+    "verdict_ms",
+    "synthesis_ms",
+    "rescue_wait_ms",
+    "rescue_lead_ms",
+    "announce_ms",
+    "swap_ms",
+    "destination_ms",
+)
+PREPARED_STAGES = ("verdict_done", "synthesis_done")
 
 
 def percentile(values: list[float], share: float) -> float | None:
@@ -53,6 +70,28 @@ def ambiguity_captures(tape: list[dict], context: int) -> list[list[dict]]:
     return captures
 
 
+def _between(stages: dict[str, int], start: str, end: str) -> int | None:
+    return stages[end] - stages[start] if start in stages and end in stages else None
+
+
+def heard_tape(record: dict, turns: list[dict]) -> list[dict]:
+    tape = list(record.get("turn_tape") or [])
+    if tape or not record.get("stages"):
+        return tape
+    commits = [
+        {
+            "kind": "commit",
+            "at_ms": turn["speech_stopped_at_ms"],
+            "caller_turn": index,
+            "reason": "heard",
+            "provisional": False,
+            "vad_closed_at_ms": turn["speech_stopped_at_ms"],
+        }
+        for index, turn in enumerate(turns, 1)
+    ]
+    return commits + list(record["stages"])
+
+
 def turn_budget(tape: list[dict], turns: list[dict]) -> list[dict]:
     heard_by_stop = {turn["speech_stopped_at_ms"]: turn for turn in turns}
     pending_eou: list[dict] = []
@@ -71,6 +110,7 @@ def turn_budget(tape: list[dict], turns: list[dict]) -> list[dict]:
                     "eou": pending_eou,
                     "request": None,
                     "response": None,
+                    "stages": {},
                 }
             )
             pending_eou = []
@@ -80,12 +120,16 @@ def turn_budget(tape: list[dict], turns: list[dict]) -> list[dict]:
             opened[-1]["request"] = entry
         elif kind == "response" and opened and opened[-1]["request"] is not None and opened[-1]["response"] is None:
             opened[-1]["response"] = entry
+        elif kind == "stage" and opened:
+            opened[-1]["stages"].setdefault(entry["stage"], entry["at_ms"])
     rows: list[dict] = []
     for index, turn in enumerate(opened, 1):
         commit, request, response = turn["commit"], turn["request"], turn["response"]
         heard = heard_by_stop.get(commit["vad_closed_at_ms"])
         first_audio = heard["first_audio_at_ms"] if heard else None
         answer = heard["answer_at_ms"] if heard else None
+        stages = turn["stages"]
+        prepared = max((stages[name] for name in PREPARED_STAGES if name in stages), default=None)
         rows.append(
             {
                 "turn": index,
@@ -98,6 +142,21 @@ def turn_budget(tape: list[dict], turns: list[dict]) -> list[dict]:
                 else None,
                 "answer_tail_ms": answer - first_audio if answer is not None and first_audio is not None else None,
                 "felt_ms": answer - commit["vad_closed_at_ms"] if answer is not None else None,
+                "search_ms": _between(stages, "search_started", "search_done"),
+                "generation_ms": _between(stages, "search_done", "generation_done"),
+                "verdict_ms": _between(stages, "generation_done", "verdict_done"),
+                "synthesis_ms": _between(stages, "generation_done", "synthesis_done"),
+                "rescue_wait_ms": stages["rescue_playback"] - prepared
+                if prepared is not None and "rescue_playback" in stages
+                else None,
+                "rescue_lead_ms": stages["rescue_playback"] - commit["vad_closed_at_ms"]
+                if "rescue_playback" in stages
+                else None,
+                "announce_ms": _between(stages, "announcement_started", "announcement_done"),
+                "swap_ms": _between(stages, "announcement_done", "swap_done"),
+                "destination_ms": answer - stages["swap_done"]
+                if answer is not None and "swap_done" in stages
+                else None,
                 "eou_scoring_ms": [entry["scoring_ms"] for entry in turn["eou"]],
                 "eou_probabilities": [entry["probability"] for entry in turn["eou"]],
             }
@@ -128,7 +187,7 @@ def score_call(record: dict, origin: str) -> dict:
         "ladder_events": sum(compensations.get(key, 0) for key in LADDER_KEYS),
         "caller_turns": dict(record.get("caller_turns") or {}),
         "ambiguity": ambiguity_captures(list(record.get("turn_tape") or []), AMBIGUITY_CONTEXT),
-        "budget": turn_budget(list(record.get("turn_tape") or []), list(latency.get("turns") or [])),
+        "budget": turn_budget(heard_tape(record, list(latency.get("turns") or [])), list(latency.get("turns") or [])),
     }
 
 

@@ -6,8 +6,7 @@
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
 	import { voiceLabel } from '$lib/i18n/lookups-dashboard';
 	import { onMount } from 'svelte';
-	import { goto, replaceState } from '$app/navigation';
-	import { activateOnKey } from '$lib/utils';
+	import { replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { getAssistantsAnalytics, listAssistants } from '$lib/api/generated';
 	import type {
@@ -24,7 +23,7 @@
 	import { Card, CardContent } from '$lib/components/ui/card';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Avatar } from '$lib/components/ui/avatar';
-	import { Table, TableBody, TableCell, TableHeader, TableRow, SortableTableHead } from '$lib/components/ui/table';
+	import { Table, TableBody, TableLinkCell, TableHeader, TableRow, SortableTableHead } from '$lib/components/ui/table';
 	import { Pagination } from '$lib/components/ui/pagination';
 	import { StatCard } from '$lib/components/ui/stat-card';
 	function splitLeadingNumber(formatted: string): [string, string] {
@@ -486,14 +485,9 @@
 								</TableHeader>
 								<TableBody>
 									{#each sortedAssistants as assistant (assistant.id)}
-										<tr
-											class="table-row-interactive cursor-pointer border-b"
-											onclick={() => goto(`/dashboard/assistants/${assistant.id}`)}
-											role="button"
-											tabindex="0"
-											onkeydown={activateOnKey(() => goto(`/dashboard/assistants/${assistant.id}`))}
-										>
-											<TableCell>
+										{@const href = `/dashboard/assistants/${assistant.id}`}
+										<TableRow class="table-row-interactive">
+											<TableLinkCell {href} primary>
 												<div class="flex items-center gap-3">
 													<Avatar id={assistant.id} name={assistant.name} avatarUrl={assistant.avatar_url} size="sm" />
 													<div class="min-w-0">
@@ -503,22 +497,22 @@
 														{/if}
 													</div>
 												</div>
-											</TableCell>
-											<TableCell>
+											</TableLinkCell>
+											<TableLinkCell {href}>
 												<Badge variant="secondary">{voiceLabel(assistant.voice)}</Badge>
-											</TableCell>
-											<TableCell>
+											</TableLinkCell>
+											<TableLinkCell {href}>
 												<span class="text-sm">{getStats(assistant.id)?.total_calls ?? 0}</span>
-											</TableCell>
-											<TableCell>
+											</TableLinkCell>
+											<TableLinkCell {href}>
 												<span class="text-sm"
 													>{formatCostMinor(getStats(assistant.id)?.total_cost, getStats(assistant.id)?.currency)}</span
 												>
-											</TableCell>
-											<TableCell>
+											</TableLinkCell>
+											<TableLinkCell {href}>
 												<span class="text-muted-foreground text-sm">{formatDate(assistant.created_at)}</span>
-											</TableCell>
-										</tr>
+											</TableLinkCell>
+										</TableRow>
 									{/each}
 								</TableBody>
 							</Table>

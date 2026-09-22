@@ -1,6 +1,5 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
-	import { cn } from '$lib/utils';
 	import { CircleCheck } from '@lucide/svelte';
 	import { PARTNER_TIERS } from '$lib/data/partner-tiers';
 
@@ -39,10 +38,7 @@
 	{#each PARTNER_TIERS as tier (tier.key)}
 		{@const copy = TIER_COPY[tier.key]}
 		<div
-			class={cn(
-				'surface shadow-soft-lg duration-slow relative flex flex-col rounded-2xl p-6 text-left transition-[box-shadow,border-color,opacity] sm:p-8',
-				tier.featured ? 'glow-border' : 'border-surface-border border'
-			)}
+			class="surface border-surface-border shadow-soft-lg relative flex flex-col rounded-2xl border p-6 text-left sm:p-8"
 		>
 			<h3 class="text-foreground text-lg font-bold">{copy.name()}</h3>
 			<p class="text-muted-foreground mt-1 text-sm">

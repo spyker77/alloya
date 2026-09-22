@@ -36,6 +36,7 @@
 	{variant}
 	{size}
 	type="button"
+	data-copied={copied}
 	class={className}
 	onclick={() => feedback.copy(text)}
 	title={title ?? idleLabel ?? m.common_copy()}

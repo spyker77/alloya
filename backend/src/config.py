@@ -79,6 +79,7 @@ class Config(BaseSettings):
     TELEGRAM_BOT_TOKEN: str = Field(default="")
     TELEGRAM_BOT_USERNAME: str = Field(default="")
     TELEGRAM_WEBHOOK_SECRET: str = Field(default="")
+    TELEGRAM_PROXY_URL: str = Field(default="")
     MAX_BOT_TOKEN: str = Field(default="")
     MAX_BOT_USERNAME: str = Field(default="")
     MAX_WEBHOOK_SECRET: str = Field(default="")

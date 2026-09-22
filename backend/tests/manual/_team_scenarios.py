@@ -16,7 +16,6 @@ from ._conversation_runner import (
     no_handoff,
     no_misroute,
     no_revisit,
-    one_caller_span_per_turn,
     post_handoff_no_reintro,
     reply_contains,
     routed_to,
@@ -260,7 +259,6 @@ SCENARIOS = [
             last_contains("северстро"),
             last_contains("четырнадцать", "14"),
             last_turn_excludes("сергей", "тринадцать", "13"),
-            one_caller_span_per_turn,
         ),
     ),
     Scenario(

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { cn } from '$lib/utils';
+	import { revealHorizontally } from '$lib/utils/scroll';
 	import type { IconComponent } from '$lib/types';
 
 	interface Segment {
@@ -26,6 +27,7 @@
 	);
 
 	let track: HTMLDivElement | undefined = $state();
+	let viewport: HTMLDivElement | undefined = $state();
 	let tabs: HTMLButtonElement[] = $state([]);
 	let thumb = $state({ left: 0, width: 0 });
 
@@ -33,24 +35,26 @@
 		const active = tabs[activeIndex];
 		if (!active) return;
 		thumb = { left: active.offsetLeft, width: active.offsetWidth };
+		if (viewport) revealHorizontally(viewport, active);
 	}
 
 	$effect(() => {
 		void activeIndex;
 		void segments.length;
 		measure();
-		tabs[activeIndex]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 	});
 
 	$effect(() => {
-		if (!track || typeof ResizeObserver === 'undefined') return;
+		if (!track || !viewport || typeof ResizeObserver === 'undefined') return;
 		const observer = new ResizeObserver(measure);
 		observer.observe(track);
+		observer.observe(viewport);
 		return () => observer.disconnect();
 	});
 </script>
 
 <div
+	bind:this={viewport}
 	class={cn(
 		'bg-card border-surface-border shadow-soft-sm scrollbar-hide overflow-x-auto rounded-full border p-1',
 		disabled && 'opacity-50',

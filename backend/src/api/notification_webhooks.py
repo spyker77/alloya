@@ -18,7 +18,7 @@ def _verify_secret(provided: str | None, expected: str) -> None:
 
 
 def _extract_start_token(text: str | None) -> str | None:
-    if not text:
+    if not isinstance(text, str) or not text:
         return None
     parts = text.strip().split(maxsplit=1)
     if len(parts) != 2:
@@ -38,13 +38,19 @@ async def telegram_webhook(
     _verify_secret(x_telegram_bot_api_secret_token, CONFIG.TELEGRAM_WEBHOOK_SECRET)
 
     update: dict[str, Any] = await request.json()
-    message = update.get("message") or update.get("edited_message") or {}
-    chat = message.get("chat") or {}
+    if not isinstance(update, dict):
+        return
+    message = update.get("message")
+    if not isinstance(message, dict):
+        return
+    chat = message.get("chat")
+    if not isinstance(chat, dict) or chat.get("type") != "private":
+        return
     chat_id = chat.get("id")
     text = message.get("text")
     token = _extract_start_token(text)
 
-    if token is None or chat_id is None:
+    if token is None or type(chat_id) is not int or chat_id <= 0:
         return
 
     binding = await notification_service.complete_enrollment(

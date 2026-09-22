@@ -1,4 +1,5 @@
 import asyncio
+import itertools
 import logging
 import re
 from contextlib import contextmanager
@@ -20,11 +21,12 @@ from tests.handlers._replay import _lifecycle_done, _lifecycle_event
 
 from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.agents.control_agent import CallerIntentEnum
+from src.ai.agents.kb_answer_agent import KbAnswerKindEnum, KbAnswerVerdict
 from src.ai.models import DEFAULT_AGENT_MODEL, REALTIME_TO_CHAT_MODEL, SYNTHESIS_MODEL, Unit
 from src.ai.prompt_assembler import KNOWLEDGE_BASE_HINT, NO_EXTERNAL_WRITES_RULE
 from src.config import CONFIG
 from src.enums.billing import CostCategoryEnum
-from src.enums.telephony import CallbackDestinationEnum, SpeakerEnum, TurnPlacementEnum
+from src.enums.telephony import CallbackDestinationEnum, CallbackRequestEnum, SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers import control_plane
 from src.handlers.call_helpers.compensation import CompensationEnum
 from src.handlers.call_helpers.constants import TIMEOUTS
@@ -39,13 +41,15 @@ from src.handlers.call_helpers.response_output import (
     KB_DENIAL_PATTERN,
     KB_GROUNDED_FACTS_HEADING,
     KB_GROUNDED_RECOVERY_INSTRUCTIONS,
+    ResponseOrigin,
     ResponseOutput,
+    ResponsePurposeEnum,
     TurnVerdictEnum,
     kb_grounded_recovery_command,
 )
 from src.handlers.call_helpers.state import HeardSourceEnum
 from src.infrastructure.speechkit import SynthesizedSpeech
-from src.services.knowledge_backends import KbAnswer
+from src.services.knowledge_backends import KB_ANSWER_DEADLINE, KbAnswer
 
 CONTROL_PLANE = "src.handlers.call_helpers.control_plane"
 COMPENSATION_LOGGER = "src.handlers.call_helpers.compensation"
@@ -114,7 +118,8 @@ async def test_off_band_results_reach_playback_before_drained_accounting(make_le
 
     answer = KbAnswer(FACTS, 123, 45)
     extracted = ExtractedCallback(
-        requested=True,
+        request_turn=0,
+        request_state=CallbackRequestEnum.ACTIVE,
         datetime_iso="2099-01-02T15:00:00",
         destination=CallbackDestinationEnum.CURRENT_LINE,
         notes="Обсудить тариф",
@@ -127,22 +132,36 @@ async def test_off_band_results_reach_playback_before_drained_accounting(make_le
             usage=RunUsage(input_tokens=31, output_tokens=7, cache_read_tokens=5),
         )
     )
+    review = AsyncMock(
+        return_value=SimpleNamespace(
+            output=KbAnswerVerdict(kind=KbAnswerKindEnum.INFORMATION),
+            usage=RunUsage(input_tokens=19, output_tokens=5, cache_read_tokens=3),
+        )
+    )
     monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: backend)
     monkeypatch.setattr(control_plane, "synthesize_timed_line", synth)
     monkeypatch.setattr(control_plane.callback_extract_agent, "run", parse)
+    monkeypatch.setattr(control_plane.kb_answer_agent, "run", review)
     monkeypatch.setattr(control_plane.CostService, "record_chat_completion", record)
     monkeypatch.setattr(control_plane.CostService, "record_cost", record)
     try:
         async with asyncio.timeout(2):
             if seam == "answer":
-                result = await h._cp_generate_off_band_answer(QUERY, h._cp_caller_turns, FACTS)
-                assert result is not None and result[0] is answer and result[2] == h._cp_caller_turns
+                context = control_plane.KbAnswerContext(
+                    h.assistant_config,
+                    h._cp_vector_store_id,
+                    h._build_reconnect_summary(),
+                    QUERY,
+                )
+                result = await h._cp_generate_off_band_answer(context, FACTS)
+                assert result is not None and result.answer is answer
+                assert await result.verdict
                 expected = (CostCategoryEnum.KB_RETRIEVAL, REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL], 123, 45)
                 expected_kwargs = {"file_search_requests": 1}
-                spoken, pcm = result[0].text, RECOVERY_PCM
+                spoken, pcm = result.answer.text, RECOVERY_PCM
                 backend.answer.assert_awaited_once()
             elif seam == "synthesis":
-                speech = await h._cp_synthesize_line(FACTS)
+                speech = await h._cp_synthesize_line(FACTS, h.assistant_config)
                 assert speech.data == RECOVERY_PCM
                 pcm = speech.data
                 expected = (CostCategoryEnum.SPEECH_SYNTHESIS, SYNTHESIS_MODEL, {Unit.SYNTHESIS_REQUEST: 1})
@@ -150,7 +169,14 @@ async def test_off_band_results_reach_playback_before_drained_accounting(make_le
                 spoken = FACTS
                 synth.assert_awaited_once()
             else:
-                result = await h._cp_extract_callback_time("Перезвоните второго января 2099 года в пятнадцать часов")
+                result = await h._cp_extract_callback_time(
+                    [
+                        MessageInput(
+                            speaker=SpeakerEnum.CALLER,
+                            content="Перезвоните второго января 2099 года в пятнадцать часов",
+                        )
+                    ]
+                )
                 assert result is extracted
                 expected = (CostCategoryEnum.TIME_PARSING, DEFAULT_AGENT_MODEL, 31, 7)
                 expected_kwargs = {"cached_tokens": 5}
@@ -163,6 +189,7 @@ async def test_off_band_results_reach_playback_before_drained_accounting(make_le
                 SynthesizedSpeech(pcm, ()),
                 h._cp_caller_turns,
                 HeardSourceEnum.OFF_BAND_ANSWER,
+                ResponsePurposeEnum.ANSWER,
             )
             assert (await leg.assistant_lines()) == [spoken]
             assert leg.audio_bytes() == (lin2ulaw(pcm) if leg.name == "telephony" else pcm)
@@ -172,11 +199,82 @@ async def test_off_band_results_reach_playback_before_drained_accounting(make_le
             assert not drain.done()
             release.set()
             await drain
-        assert recorded == [((h.assistant_config.workspace_id, h._cp_cost_call_id, *expected), expected_kwargs)]
+        expected_records = [((h.assistant_config.workspace_id, h._cp_cost_call_id, *expected), expected_kwargs)]
+        if seam == "answer":
+            expected_records.append(
+                (
+                    (
+                        h.assistant_config.workspace_id,
+                        h._cp_cost_call_id,
+                        CostCategoryEnum.KB_RETRIEVAL,
+                        DEFAULT_AGENT_MODEL,
+                        19,
+                        5,
+                    ),
+                    {"cached_tokens": 3},
+                ),
+            )
+        assert recorded == expected_records
         assert not h._cp_cost_tasks
     finally:
         release.set()
         await h._cp_drain_costs()
+
+
+@pytest.mark.parametrize("make_leg", MEDIA_LEGS, ids=MEDIA_LEG_IDS)
+async def test_recovery_preserves_company_policy_and_earlier_qualification_without_action_authority(
+    make_leg,
+    monkeypatch,
+):
+    leg = _attach_kb(make_leg())
+    h = leg.h
+    policy = "До обсуждения цены выясни тип организации"
+    h.assistant_config.raw_system_prompt = policy
+    h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="Мы юридическое лицо")]
+    for index in range(8):
+        h.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content=f"Уточнение {index}"))
+    backend = SimpleNamespace(answer=AsyncMock())
+    monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: backend)
+    record = AsyncMock()
+    monkeypatch.setattr(control_plane.CostService, "record_chat_completion", record)
+    review = AsyncMock()
+    monkeypatch.setattr(control_plane.kb_answer_agent, "run", review)
+    for kind in KbAnswerKindEnum:
+        answer = KbAnswer(FACTS, 41, 7)
+        backend.answer.return_value = answer
+        review.return_value = SimpleNamespace(
+            output=KbAnswerVerdict(kind=kind), usage=RunUsage(input_tokens=19, output_tokens=5)
+        )
+        context = control_plane.KbAnswerContext(
+            h.assistant_config,
+            h._cp_vector_store_id,
+            h._build_reconnect_summary(),
+            QUERY,
+        )
+        result = await h._cp_generate_off_band_answer(context, FACTS)
+        assert result is not None and result.answer.text == FACTS
+        assert (await result.verdict) is (kind is not KbAnswerKindEnum.UNCONFIRMED_ACTION)
+        assert "Мы юридическое лицо" in backend.answer.call_args.args[2]
+        assert policy in backend.answer.call_args.args[4]
+        assert policy not in review.call_args.args[0]
+        await h._cp_drain_costs()
+    assert h._cp_drain_compensations()["kb_unconfirmed_action"] == 1
+    review.side_effect = TimeoutError()
+    backend.answer.return_value = KbAnswer(FACTS, 41, 7)
+    record.reset_mock()
+    timed_out = await h._cp_generate_off_band_answer(context, FACTS)
+    assert timed_out is not None and (await timed_out.verdict) is False
+    await h._cp_drain_costs()
+    record.assert_awaited_once_with(
+        h.assistant_config.workspace_id,
+        h._cp_cost_call_id,
+        CostCategoryEnum.KB_RETRIEVAL,
+        REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL],
+        41,
+        7,
+        file_search_requests=1,
+    )
+    assert not leg.audio_bytes()
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -240,7 +338,9 @@ async def test_redrive_rechecks_identity_between_context_and_response(make_leg, 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 @pytest.mark.parametrize("boundary", ["unchanged", "caller", "assistant", "socket", "monitoring"])
-@pytest.mark.parametrize("phase", ["narrated", "empty", "suppressed", "denial", "answer", "synthesis", "speculation"])
+@pytest.mark.parametrize(
+    "phase", ["narrated", "empty", "suppressed", "denial", "queued-denial", "answer", "synthesis", "speculation"]
+)
 async def test_kb_recovery_keeps_evidence_with_its_origin(
     make_leg,
     boundary,
@@ -286,7 +386,14 @@ async def test_kb_recovery_keeps_evidence_with_its_origin(
     monkeypatch.setattr(control_plane.CostService, "record_chat_completion", AsyncMock())
     monkeypatch.setattr(control_plane.CostService, "record_cost", AsyncMock())
     ws = h.provider_ws
-    if phase == "suppressed":
+    queued = phase == "queued-denial"
+    if queued:
+        h._cp_tail_lock = asyncio.Lock()
+        await h._cp_tail_lock.acquire()
+        h._cp_spawn_denial_check(QUERY, DENIAL)
+        task = h._cp_denial_task
+        entered.set()
+    elif phase == "suppressed":
         h._cp_kb_prefetch_query = QUERY
         h._cp_kb_prefetch_turn = h._cp_response_turn
         pending = h._cp_replace_suppressed_denial(DENIAL)
@@ -298,7 +405,8 @@ async def test_kb_recovery_keeps_evidence_with_its_origin(
             h._cp_owe_the_caller()
             h._cp_launch_kb_speculation(QUERY)
         pending = h._cp_apply_control_tail(False, False, QUERY, TurnVerdictEnum.NARRATED_SEARCH, "", None)
-    task = asyncio.create_task(pending)
+    if not queued:
+        task = asyncio.create_task(pending)
     try:
         await asyncio.wait_for(entered.wait(), 2)
         if boundary == "caller":
@@ -319,6 +427,9 @@ async def test_kb_recovery_keeps_evidence_with_its_origin(
         answered = h.debt.answered_turn
         sent = ws.send.await_count
         release.set()
+        if queued:
+            h._cp_tail_lock.release()
+            queued = False
         await asyncio.wait_for(task, 2)
         if boundary == "unchanged":
             if phase == "empty":
@@ -344,6 +455,8 @@ async def test_kb_recovery_keeps_evidence_with_its_origin(
         await _assert_lifecycle_history(team_leg, db_session, history)
     finally:
         release.set()
+        if queued:
+            h._cp_tail_lock.release()
         if not task.done():
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
@@ -395,6 +508,29 @@ def _backend(result):
     backend.search = AsyncMock(**result)
     backend.answer = AsyncMock(return_value=KbAnswer(None))
     return backend
+
+
+async def test_a_completed_answer_is_not_discarded_when_generation_used_the_whole_deadline(monkeypatch):
+    stamps = itertools.chain([0.0], itertools.repeat(KB_ANSWER_DEADLINE + 4.0))
+    monkeypatch.setattr(control_plane, "time", SimpleNamespace(monotonic=lambda: next(stamps)))
+    reviews = []
+
+    async def review(*args, **kwargs):
+        reviews.append(args)
+        await asyncio.sleep(0)
+        return SimpleNamespace(output=KbAnswerVerdict(kind=KbAnswerKindEnum.INFORMATION), usage=RunUsage())
+
+    monkeypatch.setattr(control_plane.kb_answer_agent, "run", review)
+    backend = _backend({"return_value": FACTS})
+    backend.answer = AsyncMock(return_value=KbAnswer("Стоимость лицензии — 3 200 рублей в месяц.", 12, 9))
+    with _handler() as handler, patch(f"{CONTROL_PLANE}.get_knowledge_backend", return_value=backend):
+        context = control_plane.KbAnswerContext(handler.assistant_config, STORE_ID, "", QUERY)
+        generated = await handler._cp_generate_off_band_answer(context, FACTS)
+        assert generated is not None and generated.answer.text == "Стоимость лицензии — 3 200 рублей в месяц."
+        assert generated.generation_ms >= int((KB_ANSWER_DEADLINE + 4.0) * 1000)
+        assert await generated.verdict
+
+    assert len(reviews) == 1
 
 
 async def test_narrated_search_is_answered_from_a_server_side_retrieval():
@@ -496,22 +632,134 @@ def test_nothing_heard_yet_means_no_continue_rule_to_confuse_the_model():
     assert FACTS in instructions
 
 
-def test_the_turn_reads_back_only_what_this_turn_actually_spoke():
-    with _handler() as handler:
-        handler.state.messages = [
-            MessageInput(speaker=SpeakerEnum.CALLER, content="сколько стоит"),
-            MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Три тарифа. Росток — 9 900"),
-        ]
-        assert handler._cp_spoken_this_turn() == "Три тарифа. Росток — 9 900"
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_handoff_announcement_is_history_not_specialist_answer_progress(
+    make_leg,
+    lifecycle_leg,
+    db_session,
+    monkeypatch,
+):
+    team_leg = await lifecycle_leg(make_leg)
+    h = team_leg.h
+    leg = ParityLeg(team_leg.name, h)
+    await leg.caller_says(QUERY)
+    caller = h.state.messages[-1]
+    announcement = "С вами продолжит Мария из продаж."
+    assert await h._cp_play_prepared_reengagement(
+        announcement,
+        SynthesizedSpeech(RECOVERY_PCM, ()),
+        h._cp_caller_turns,
+        HeardSourceEnum.ROUTE_ANNOUNCEMENT,
+        ResponsePurposeEnum.CONTROL,
+    )
+    await h._cp_drain_history()
+    spoken = h.state.messages[-1]
+    await _assert_lifecycle_history(
+        team_leg,
+        db_session,
+        [(QUERY, caller.audio_offset_ms, None), (announcement, spoken.audio_offset_ms, None)],
+    )
+    assert leg.audio_bytes()
+    prepare = AsyncMock(return_value=True)
+    native = AsyncMock(return_value=True)
+    monkeypatch.setattr(h, "_cp_deliver_speculation", AsyncMock(return_value=False))
+    monkeypatch.setattr(h, "_cp_kb_snippets", AsyncMock(return_value=FACTS))
+    monkeypatch.setattr(h, "_cp_answer_while_bridging", prepare)
+    monkeypatch.setattr(h, "_cp_send_provider", native)
+    await h._cp_recover_narrated_search(h.provider_ws, QUERY)
 
-        handler.state.messages = [
-            MessageInput(speaker=SpeakerEnum.ASSISTANT, content="ответ прошлого хода"),
-            MessageInput(speaker=SpeakerEnum.CALLER, content="сколько стоит"),
-        ]
-        assert handler._cp_spoken_this_turn() == ""
+    prepare.assert_awaited_once_with(h.provider_ws, QUERY, FACTS)
+    native.assert_not_awaited()
+    assert h._cp_spoken_this_turn() == ""
+    assert h.state.messages[-1].content == announcement
 
-        handler.state.messages = []
-        assert handler._cp_spoken_this_turn() == ""
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("native", [True, False], ids=["native", "off-band"])
+async def test_answer_progress_uses_owned_history_not_the_last_assistant_row(
+    make_leg,
+    native,
+    lifecycle_leg,
+    db_session,
+    monkeypatch,
+):
+    team_leg = await lifecycle_leg(make_leg)
+    h = team_leg.h
+    leg = ParityLeg(team_leg.name, h)
+    await leg.caller_says(QUERY)
+    if native:
+        response_id = "resp_owned_price_01"
+        await _lifecycle_event(leg, {"type": "response.created", "response": {"id": response_id}})
+        await _lifecycle_event(leg, {"type": "response.output_text.delta", "response_id": response_id, "delta": FACTS})
+        await deliver_native_audio(leg, monkeypatch, response_id, RECOVERY_PCM)
+        await _lifecycle_event(leg, _lifecycle_done(response_id, FACTS))
+    else:
+        assert await h._cp_play_prepared_reengagement(
+            FACTS,
+            SynthesizedSpeech(RECOVERY_PCM, ()),
+            h._cp_caller_turns,
+            HeardSourceEnum.OFF_BAND_ANSWER,
+            ResponsePurposeEnum.ANSWER,
+        )
+    await h._cp_drain_history()
+    first = h._cp_answer_origin
+    assert first is not None and first.history is not None
+    assert h._cp_spoken_this_turn() == FACTS
+    assert leg.audio_bytes()
+    h.clock.advance(1)
+    next_ws = AsyncMock()
+    next_ws.state.name = "OPEN"
+    monkeypatch.setattr(control_plane, "connect_realtime_ws", AsyncMock(return_value=next_ws))
+    monkeypatch.setattr(h, "_cp_send_reconnect_config", AsyncMock())
+    monkeypatch.setattr(h, "_cp_synthesize_reengagement", AsyncMock(return_value=SynthesizedSpeech(RECOVERY_PCM, ())))
+    await h._cp_reconnect_session()
+    assert h.provider_ws is next_ws
+    assert h._cp_spoken_this_turn() == FACTS
+    assert await h._cp_play_prepared_reengagement(
+        "Секунду, уточняю.",
+        SynthesizedSpeech(RECOVERY_PCM, ()),
+        h._cp_caller_turns,
+        HeardSourceEnum.FILLER,
+        ResponsePurposeEnum.CONTROL,
+    )
+    assert h._cp_spoken_this_turn() == FACTS
+    assert await h._cp_play_prepared_reengagement(
+        "Включена тысяча минут.",
+        SynthesizedSpeech(RECOVERY_PCM, ()),
+        h._cp_caller_turns,
+        HeardSourceEnum.OFF_BAND_ANSWER,
+        ResponsePurposeEnum.ANSWER,
+    )
+    await h._cp_record_response_history(replace(first.history, content="Росток — 9 900 рублей."), first)
+    assert h._cp_spoken_this_turn() == "Включена тысяча минут."
+    await _assert_lifecycle_history(
+        team_leg, db_session, [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
+    )
+    generation = h._cp_tool_generation()
+    with monkeypatch.context() as scope:
+        scope.setattr(h, "_cp_tool_generation", lambda: generation + 1)
+        assert h._cp_spoken_this_turn() == ""
+    assert h._cp_spoken_this_turn() == "Включена тысяча минут."
+    h._cp_on_caller_turn()
+    assert h._cp_spoken_this_turn() == ""
+    assert await h._cp_play_prepared_reengagement(
+        "Ответ на следующий вопрос.",
+        SynthesizedSpeech(RECOVERY_PCM, ()),
+        h._cp_caller_turns,
+        HeardSourceEnum.OFF_BAND_ANSWER,
+        ResponsePurposeEnum.ANSWER,
+    )
+    delayed = ResponseOrigin(first.generation, first.caller_turn, first.tools, ResponsePurposeEnum.ANSWER)
+    await h._cp_record_response_history(
+        MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Поздно сохранённая услышанная речь."),
+        delayed,
+    )
+    assert h._cp_spoken_this_turn() == "Ответ на следующий вопрос."
+    await _assert_lifecycle_history(
+        team_leg,
+        db_session,
+        [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages],
+    )
 
 
 DENIAL = "Точно не подскажу. Могу помочь с чем-то ещё?"
@@ -863,7 +1111,7 @@ async def test_consecutive_rescues_rotate_the_bridge_line_instead_of_repeating_i
             await released.wait()
             return KbAnswer("Стрижка стоит 2 500 рублей.", 10, 5)
 
-        async def play(text, pcm, turn, source):
+        async def play(text, pcm, turn, source, purpose):
             if text in TOOL_FILLER_LINES:
                 released.set()
             return True
@@ -1219,7 +1467,7 @@ async def test_forced_retrieval_and_answer_tts_run_while_the_lookup_bridge_is_pl
         await release_answer.wait()
         return KbAnswer("Стрижка стоит 2 500 рублей.", 10, 5)
 
-    async def _play(text, pcm, turn, source):
+    async def _play(text, pcm, turn, source, purpose):
         if text in TOOL_FILLER_LINES:
             await asyncio.wait_for(answer_started.wait(), 0.1)
             release_answer.set()
@@ -1344,7 +1592,7 @@ async def test_recovery_adopts_in_flight_preparation_without_repeating_paid_work
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("filler", ["obsolete", "failed", "waiting", "interrupted"])
+@pytest.mark.parametrize("filler", ["obsolete", "failed", "stalled", "waiting", "interrupted"])
 async def test_optional_filler_never_withholds_a_prepared_answer(
     make_leg,
     filler,
@@ -1361,6 +1609,7 @@ async def test_optional_filler_never_withholds_a_prepared_answer(
     await h._cp_commit_caller_turn(QUERY, TurnPlacementEnum.NEW_TURN)
     answer_released = asyncio.Event()
     answer_synthesized = asyncio.Event()
+    filler_cancelled = asyncio.Event()
     filler_pcm = b"\x00\x10" * 480
     send_audio = h._cp_send_audio_chunk
 
@@ -1386,6 +1635,11 @@ async def test_optional_filler_never_withholds_a_prepared_answer(
             return SynthesizedSpeech(filler_pcm, ())
         answer_released.set()
         await answer_synthesized.wait()
+        if filler == "stalled":
+            try:
+                await asyncio.Event().wait()
+            finally:
+                filler_cancelled.set()
         await asyncio.sleep(0)
         return None if filler == "failed" else SynthesizedSpeech(filler_pcm, ())
 
@@ -1408,6 +1662,8 @@ async def test_optional_filler_never_withholds_a_prepared_answer(
         )
         assert leg.audio_bytes() == (expected_pcm if leg.name == "web" else lin2ulaw(expected_pcm))
         assert await leg.assistant_lines() == expected_lines
+        if filler == "stalled":
+            assert filler_cancelled.is_set()
         if filler == "interrupted":
             assert h.state.messages[-1].interrupted
         await _assert_lifecycle_history(
@@ -1447,7 +1703,13 @@ async def test_optional_filler_never_replaces_existing_speech(make_leg, phase, l
     monkeypatch.setattr(control_plane, "synthesize_timed_line", synth)
     monkeypatch.setattr(control_plane.CostService, "record_cost", AsyncMock())
     h._cp_send_audio_chunk = send
-    speech = asyncio.create_task(h._cp_play_reengagement(FACTS, HeardSourceEnum.OFF_BAND_ANSWER))
+    speech = asyncio.create_task(
+        h._cp_play_reengagement(
+            FACTS,
+            HeardSourceEnum.OFF_BAND_ANSWER,
+            ResponsePurposeEnum.ANSWER,
+        )
+    )
     pending = asyncio.create_task(pending_release.wait())
     bridge = None
     try:

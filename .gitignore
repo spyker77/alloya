@@ -73,3 +73,5 @@ frontend/src/lib/api/generated/
 
 # Rendered chart output from `make helm-render-prod`
 rendered/
+
+marketing/direct/output/

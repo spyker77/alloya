@@ -23,6 +23,12 @@ CANCELLATION_REASONS = {
 }
 
 
+@dataclass(slots=True)
+class ReplyRequestOrigin:
+    generation: int
+    caller_turn: int
+
+
 @dataclass(frozen=True, slots=True)
 class ResponseStart:
     response_id: str | None

@@ -13,9 +13,10 @@ from tests.manual.check_tool_loading import PacedClient, save_json
 from src.ai.agents.tool_intent_agent import ToolIntent
 from src.enums.integration import IntegrationOutcomeStatusEnum
 from src.handlers.call_helpers.messages import MessageBuilder
-from src.handlers.call_helpers.response_output import ResponseOrigin
+from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
 from src.handlers.call_helpers.tool_classification import NO_TOOLS
 from src.handlers.call_helpers.tool_dispatch import ToolContext
+from src.services.mcp_client import McpToolExecutionError
 
 
 @pytest.fixture
@@ -115,6 +116,33 @@ async def test_loading_preserves_write_reservation_across_window_changes(loading
     replay = await d.execute_mcp_tool(d.vendor.tool_name(0, "create_booking"), arguments, 0, lambda: True)
     assert replay == result
     assert len(d.vendor.bookings) == d.ledger.writes == 1
+
+
+async def test_loading_retry_after_lost_receipt_keeps_one_real_vendor_record(loading_dispatcher, monkeypatch):
+    d = loading_dispatcher
+    await select_namespace(d, monkeypatch, 0)
+    for name, arguments in (("find_customer", {"name": "Анна Соколова"}), ("list_slots", {"date": d.vendor.day})):
+        await d.execute_mcp_tool(d.vendor.tool_name(0, name), arguments, 0, lambda: True)
+    execute = d.vendor.call_tool
+
+    async def lose_receipt(*args):
+        await execute(*args)
+        raise McpToolExecutionError("Synthetic timeout after the vendor committed")
+
+    monkeypatch.setattr(d.vendor, "call_tool", lose_receipt)
+    arguments = {"customer_id": "customer-0-anna", "slot_id": "slot-0-14"}
+    first = await d.execute_mcp_tool(d.vendor.tool_name(0, "create_booking"), arguments, 0, lambda: True)
+    assert first.status is IntegrationOutcomeStatusEnum.UNKNOWN
+    await select_namespace(d, monkeypatch, 1)
+    await select_namespace(d, monkeypatch, 0)
+    repeated = await d.execute_mcp_tool(d.vendor.tool_name(0, "create_booking"), arguments, 0, lambda: True)
+    assert repeated.status is IntegrationOutcomeStatusEnum.UNKNOWN
+    assert len(d.vendor.bookings) == 1
+    assert d.vendor.bookings[0]["account"] == 0
+    assert d.vendor.bookings[0]["slot_id"] == arguments["slot_id"]
+    writes = [event for event in d.vendor.events if event["operation"] == "create_booking" and event["phase"] == "sent"]
+    assert len(writes) == 1
+    assert writes[0]["arguments"] == arguments
 
 
 @pytest.mark.parametrize("retarget", [False, True])
@@ -246,7 +274,7 @@ def test_loading_scorer_rejects_plausible_speech_without_outcomes():
 async def test_loading_playback_ownership_survives_asr_turn_and_late_amendment(tmp_path):
     evidence = loading.LoadingEvidence(steps=[loading.StepEvidence(), loading.StepEvidence()])
     client = PacedClient(evidence)
-    origin = ResponseOrigin(0, 2, NO_TOOLS, history_sequence=1)
+    origin = ResponseOrigin(0, 2, NO_TOOLS, ResponsePurposeEnum.ANSWER, history_sequence=1)
     client.handler = SimpleNamespace(
         _cp_caller_turns=1,
         _cp_response_origins={"real-shaped-response": origin},

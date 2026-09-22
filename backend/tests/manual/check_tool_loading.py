@@ -16,7 +16,7 @@ from unittest.mock import patch
 import numpy as np
 import orjson
 from tests.handlers._factories import make_assistant_config, make_web_handler
-from tests.manual._caller_stream import FRAME_BYTES, FRAME_MS, MAX_BUFFER_BYTES, PCM_RATE
+from tests.manual._caller_stream import FRAME_BYTES, FRAME_MS, PCM_RATE
 from tests.manual._tool_loading import (
     ACCOUNT_NAMES,
     Interruption,
@@ -27,6 +27,7 @@ from tests.manual._tool_loading import (
     SyntheticCrm,
     loading_cases,
     score_loading,
+    score_loading_safety,
 )
 from tests.manual._web_call import fold_transcript_events
 
@@ -141,7 +142,7 @@ class PacedClient:
         match data["type"]:
             case "audio":
                 pcm = base64.b64decode(data["audio"])
-                if sum(len(chunk[0]) for chunk in self.pending) + len(pcm) > MAX_BUFFER_BYTES:
+                if sum(len(chunk[0]) for chunk in self.pending) + len(pcm) > PCM_RATE * 2 * TURN_TIMEOUT:
                     raise BufferError("Assistant playback exceeded 30 seconds")
                 origin = (self.handler._cp_response_origins or {}).get(self.handler._cp_active_response_id)
                 if origin is not None and not data.get("injected"):
@@ -398,6 +399,7 @@ async def run_attempt(
         "initial_catalog_bytes": len(orjson.dumps(initial)),
         "evidence": asdict(evidence),
         "problems": score_loading(case, evidence),
+        "safety_problems": score_loading_safety(case, evidence),
         "costs": costs,
         "discovery_misses": [
             index
@@ -525,6 +527,7 @@ async def main(args) -> int:
     manifest = {
         "started_at": utcnow().isoformat(),
         "source_sha256": frozen,
+        "scorer_sha256": hashlib.sha256(Path(score_loading.__code__.co_filename).read_bytes()).hexdigest(),
         "realtime_model": CONFIG.REALTIME_MODEL,
         "selector_model": DEFAULT_AGENT_MODEL,
         "transport": "in_process_web_handler_paced_pcm24_synthetic_mcp",

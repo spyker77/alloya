@@ -13,6 +13,12 @@ export interface VerticalLossConfig {
 	bookingShare: number;
 }
 
+export const MISSED_CALLS_CALCULATOR: VerticalLossConfig = {
+	missedPerMonth: { min: 10, max: 300, step: 5, default: 60 },
+	avgCheck: { min: 500, max: 50000, step: 500, default: 3000 },
+	bookingShare: 0.5
+};
+
 export const LOSS = {
 	ANCHOR_PRICE: ENTRY_PRICE,
 	BAND_LOW: 0.7

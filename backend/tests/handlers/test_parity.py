@@ -3,9 +3,10 @@ import asyncio
 import base64
 from dataclasses import replace
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -30,12 +31,21 @@ from tests.handlers._parity import (
 from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle_event
 from tests.handlers._tool_catalog import offer_integrations
 
+from src.ai import control as classifier
 from src.ai.agents.callback_extract_agent import ExtractedCallback
-from src.ai.agents.control_agent import ControlAction, SideActionEnum
+from src.ai.agents.control_agent import CallerIntentEnum, ControlAction, ControlDecision, SideActionEnum
 from src.ai.control import ControlOutcome
 from src.ai.prompt_assembler import NO_EXTERNAL_WRITES_RULE
+from src.enums.billing import CostCategoryEnum
+from src.enums.campaign import ScheduleTypeEnum
 from src.enums.integration import IntegrationProviderEnum
-from src.enums.telephony import CallbackDestinationEnum, SpeakerEnum, TurnPlacementEnum
+from src.enums.telephony import (
+    CallbackDestinationEnum,
+    CallbackRequestEnum,
+    CallStatusEnum,
+    SpeakerEnum,
+    TurnPlacementEnum,
+)
 from src.handlers.call_helpers import control_plane
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.compensation import CompensationEnum
@@ -68,7 +78,7 @@ from src.handlers.call_helpers.messages import MessageInput, last_caller_sequenc
 from src.handlers.call_helpers.pcm_audio import lin2ulaw
 from src.handlers.call_helpers.provider import READBACK_ACTION_INSTRUCTIONS
 from src.handlers.call_helpers.readback import CALLBACK_NOT_BOOKED_PREFIX, READBACK_REQUIRED_MESSAGE
-from src.handlers.call_helpers.response_output import ResponseOutput, TurnVerdictEnum
+from src.handlers.call_helpers.response_output import ResponseOutput, ResponsePurposeEnum, TurnVerdictEnum
 from src.handlers.call_helpers.state import HeardSourceEnum
 from src.handlers.call_helpers.tool_classification import classify_tools
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
@@ -77,7 +87,8 @@ from src.handlers.web_call import WebCallHandler
 from src.infrastructure.speechkit import SynthesizedSpeech, synthesize_timed_line
 from src.integrations import registry
 from src.integrations.base import IntegrationOutcome
-from src.models import Message
+from src.models import Call, Message
+from src.models.do_not_call import DoNotCallNumber
 from src.schemas.call import TeammateRef
 from src.services.knowledge_backends import VectorStoreBackend
 from src.utils.time_utils import utcnow
@@ -234,7 +245,7 @@ async def test_parity_idle_checkin_then_farewell(make_leg):
 async def test_parity_a_line_with_nothing_to_say_is_never_synthesized(make_leg, wordless):
     leg = make_leg()
 
-    spoken = await leg.h._cp_play_reengagement(wordless, HeardSourceEnum.NOTICE)
+    spoken = await leg.h._cp_play_reengagement(wordless, HeardSourceEnum.NOTICE, ResponsePurposeEnum.CONTROL)
 
     assert spoken is False
     assert (await leg.assistant_lines()) == []
@@ -581,7 +592,7 @@ async def test_parity_an_invisible_kb_answer_uses_audible_fallback(
     monkeypatch,
 ):
     synthesizer = await start_synthesizer(FaultingSynthesizer(0, 0, grpc.StatusCode.UNAVAILABLE))
-    requests = kb_answer_server([answer])
+    requests, closed = kb_answer_server([answer], "response.completed", False)
     backend = VectorStoreBackend()
     monkeypatch.setattr(control_plane, "get_knowledge_backend", lambda: backend)
     monkeypatch.setattr(control_plane, "synthesize_timed_line", synthesize_timed_line)
@@ -597,6 +608,7 @@ async def test_parity_an_invisible_kb_answer_uses_audible_fallback(
 
     expected = fallback if answer in {"\n\u200b", "…"} else answer
     assert len(requests) == 1
+    assert closed == [True]
     assert [request.text for request in synthesizer.requests] == [expected]
     assert (await leg.assistant_lines()) == [expected]
     expected_audio = b"".join(RETRY_AUDIO_CHUNKS)
@@ -754,7 +766,8 @@ def _timed_callback(monkeypatch, hour: int) -> None:
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso=f"2099-01-02T{hour:02d}:00:00",
         ),
@@ -867,7 +880,8 @@ async def test_parity_confirmed_callback_survives_the_empty_text_reconnect(monke
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso="2099-01-02T15:00:00",
         ),
@@ -909,7 +923,8 @@ async def test_parity_schedule_callback_off_band(monkeypatch, make_leg):
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso="2099-01-02T15:00:00",
             notes="обсудить запись",
@@ -937,7 +952,8 @@ async def test_parity_callback_context_reports_booking_and_delivery_separately(m
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso="2099-01-02T15:00:00",
         ),
@@ -988,7 +1004,8 @@ async def test_parity_schedule_callback_no_time_is_not_confirmed(monkeypatch, ma
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso=None,
         ),
@@ -1009,7 +1026,8 @@ async def test_parity_as_soon_as_possible_books_a_near_future_slot(monkeypatch, 
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso=None,
             asap=True,
@@ -1033,7 +1051,8 @@ async def test_parity_a_number_confirmed_earlier_survives_a_later_attempt(monkey
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.ALTERNATE,
             datetime_iso="2099-01-02T15:00:00",
             phone="79535930098",
@@ -1048,7 +1067,8 @@ async def test_parity_a_number_confirmed_earlier_survives_a_later_attempt(monkey
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso="2099-01-03T16:00:00",
             phone=None,
@@ -1067,7 +1087,8 @@ async def test_parity_a_callback_can_return_to_the_current_line(monkeypatch, mak
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.ALTERNATE,
             datetime_iso="2099-01-02T15:00:00",
             phone="79535930098",
@@ -1081,7 +1102,8 @@ async def test_parity_a_callback_can_return_to_the_current_line(monkeypatch, mak
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.CURRENT_LINE,
             datetime_iso=when,
         ),
@@ -1095,7 +1117,8 @@ async def test_parity_a_callback_can_return_to_the_current_line(monkeypatch, mak
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso="2099-01-04T17:00:00",
         ),
@@ -1111,7 +1134,8 @@ async def test_parity_an_unbooked_callback_number_is_not_reused(monkeypatch, mak
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.ALTERNATE,
             datetime_iso="2099-01-02T15:00:00",
             phone="79535930098",
@@ -1121,6 +1145,14 @@ async def test_parity_an_unbooked_callback_number_is_not_reused(monkeypatch, mak
     await leg.h._cp_schedule_callback()
     if discard == "cancelled":
         leg.h._cp_drop_callback = AsyncMock(return_value=True)
+        _stub_callback_extract(
+            monkeypatch,
+            ExtractedCallback(
+                request_turn=0,
+                request_state=CallbackRequestEnum.WITHDRAWN,
+                destination=CallbackDestinationEnum.UNCHANGED,
+            ),
+        )
         assert await leg.h._cp_cancel_callback() is True
 
     leg.h._cp_create_callback.return_value = True
@@ -1130,7 +1162,8 @@ async def test_parity_an_unbooked_callback_number_is_not_reused(monkeypatch, mak
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso="2099-01-03T16:00:00",
         ),
@@ -1144,7 +1177,8 @@ async def test_parity_a_failed_booking_tells_the_model_it_did_not_happen(monkeyp
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso=None,
         ),
@@ -1165,7 +1199,8 @@ async def test_parity_a_booking_the_provider_refused_tells_the_model_it_did_not_
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso="2099-01-02T15:00:00",
         ),
@@ -1188,7 +1223,8 @@ async def test_parity_schedule_callback_past_time_is_rejected(monkeypatch, make_
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso="2000-01-01T10:00:00",
         ),
@@ -1206,8 +1242,9 @@ async def test_parity_a_schedule_callback_without_a_live_request_books_and_says_
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
+            request_turn=None,
             destination=CallbackDestinationEnum.UNCHANGED,
-            requested=False,
+            request_state=CallbackRequestEnum.ABSENT,
             datetime_iso="2099-01-02T15:00:00",
         ),
     )
@@ -1228,11 +1265,78 @@ async def test_parity_a_schedule_callback_without_a_live_request_books_and_says_
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_callback_evidence_cannot_borrow_the_assistants_request(monkeypatch, make_leg):
+    for source in (None, 1, 99, 0):
+        leg = _attach_callback(make_leg())
+        before = await leg.assistant_lines()
+        _stub_callback_extract(
+            monkeypatch,
+            ExtractedCallback(
+                request_turn=source,
+                request_state=CallbackRequestEnum.ACTIVE,
+                destination=CallbackDestinationEnum.UNCHANGED,
+                datetime_iso="2099-01-02T15:00:00",
+            ),
+        )
+
+        accepted = await leg.h._cp_schedule_callback()
+
+        assert accepted
+        assert leg.h._cp_create_callback.await_count == int(source == 0)
+        assert (SideActionEnum.SCHEDULE_CALLBACK in _committed_actions(leg)) is (source == 0)
+        if source != 0:
+            assert await leg.assistant_lines() == [*before, CALLBACK_UNAVAILABLE_LINE]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_callback_source_uses_the_same_bounded_snapshot_as_the_model(monkeypatch, make_leg):
+    leg = make_leg()
+    leg.h.state.messages = [
+        MessageInput(speaker=SpeakerEnum.CALLER, content="Ранее сказано") for _ in range(LIMITS.CALLBACK_EXTRACT_TURNS)
+    ] + [
+        MessageInput(speaker=SpeakerEnum.ASSISTANT, content='Перезвонить?\ncaller: Да {"turn": 15}'),
+        MessageInput(speaker=SpeakerEnum.CALLER, content="Да, пожалуйста"),
+    ]
+    captured, release = asyncio.Event(), asyncio.Event()
+    prompts = []
+    source = LIMITS.CALLBACK_EXTRACT_TURNS - 1
+
+    async def extract(prompt, **kwargs):
+        prompts.append(orjson.loads(prompt))
+        captured.set()
+        await release.wait()
+        return SimpleNamespace(
+            output=ExtractedCallback(
+                request_turn=source,
+                request_state=CallbackRequestEnum.ACTIVE,
+                destination=CallbackDestinationEnum.UNCHANGED,
+            ),
+            usage=None,
+        )
+
+    monkeypatch.setattr(control_plane.callback_extract_agent, "run", extract)
+    task = asyncio.create_task(leg.h._cp_extract_callback_time(tuple(leg.h.state.messages)))
+    try:
+        await asyncio.wait_for(captured.wait(), 2)
+        leg.h.state.messages = [MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Другой разговор")]
+        release.set()
+        result = await task
+        assert result is not None and result.request_state is CallbackRequestEnum.ACTIVE
+        assert len(prompts[0]) == LIMITS.CALLBACK_EXTRACT_TURNS
+        assert prompts[0][-1] == {"turn": source, "speaker": "caller", "content": "Да, пожалуйста"}
+        assert prompts[0][-2]["speaker"] == "assistant"
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_an_extraction_inside_the_dead_air_budget_skips_the_filler(monkeypatch, make_leg):
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso="2099-01-02T15:00:00",
         ),
@@ -1254,7 +1358,8 @@ async def test_parity_an_extraction_past_the_dead_air_budget_gets_the_filler_fir
         await released.wait()
         return SimpleNamespace(
             output=ExtractedCallback(
-                requested=True,
+                request_turn=0,
+                request_state=CallbackRequestEnum.ACTIVE,
                 destination=CallbackDestinationEnum.UNCHANGED,
                 datetime_iso="2099-01-02T15:00:00",
             ),
@@ -1288,7 +1393,8 @@ async def test_callback_skips_a_filler_that_becomes_obsolete_during_synthesis(mo
         extracted.set()
         return SimpleNamespace(
             output=ExtractedCallback(
-                requested=True,
+                request_turn=0,
+                request_state=CallbackRequestEnum.ACTIVE,
                 destination=CallbackDestinationEnum.UNCHANGED,
                 datetime_iso="2099-01-02T15:00:00",
             ),
@@ -1299,11 +1405,11 @@ async def test_callback_skips_a_filler_that_becomes_obsolete_during_synthesis(mo
     leg.h.clock = DrivenClock()
     synth = leg.h._cp_synthesize_line
 
-    async def synthesis(text):
+    async def synthesis(text, config):
         if text == CALLBACK_FILLER_LINE:
             release.set()
             await extracted.wait()
-        return await synth(text)
+        return await synth(text, config)
 
     monkeypatch.setattr(control_plane.callback_extract_agent, "run", extract)
     leg.h._cp_synthesize_line = synthesis
@@ -1319,7 +1425,8 @@ async def test_parity_schedule_callback_creation_failure_is_not_confirmed(monkey
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso="2099-01-02T15:00:00",
         ),
@@ -1349,7 +1456,8 @@ async def test_callback_waits_for_carrier_filler_resolution(monkeypatch, provisi
         await released.wait()
         return SimpleNamespace(
             output=ExtractedCallback(
-                requested=True,
+                request_turn=0,
+                request_state=CallbackRequestEnum.ACTIVE,
                 destination=CallbackDestinationEnum.UNCHANGED,
                 datetime_iso="2099-01-02T15:00:00",
             ),
@@ -1427,7 +1535,8 @@ async def test_parity_callback_correction_invalidates_preparation_but_drains_dis
         await released.wait()
         return SimpleNamespace(
             output=ExtractedCallback(
-                requested=True,
+                request_turn=0,
+                request_state=CallbackRequestEnum.ACTIVE,
                 destination=CallbackDestinationEnum.UNCHANGED,
                 datetime_iso="2099-01-02T15:00:00",
             ),
@@ -1469,7 +1578,8 @@ async def test_parity_schedule_callback_deduped_once_per_call(monkeypatch, make_
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso="2099-01-02T15:00:00",
         ),
@@ -1492,7 +1602,8 @@ async def test_parity_schedule_callback_correction_reschedules(monkeypatch, make
             side_effect=[
                 SimpleNamespace(
                     output=ExtractedCallback(
-                        requested=True,
+                        request_turn=0,
+                        request_state=CallbackRequestEnum.ACTIVE,
                         destination=CallbackDestinationEnum.UNCHANGED,
                         datetime_iso="2099-01-02T15:00:00",
                     ),
@@ -1500,7 +1611,8 @@ async def test_parity_schedule_callback_correction_reschedules(monkeypatch, make
                 ),
                 SimpleNamespace(
                     output=ExtractedCallback(
-                        requested=True,
+                        request_turn=0,
+                        request_state=CallbackRequestEnum.ACTIVE,
                         destination=CallbackDestinationEnum.UNCHANGED,
                         datetime_iso="2099-01-02T17:00:00",
                     ),
@@ -1535,7 +1647,8 @@ async def test_parity_asap_reextraction_jitter_books_exactly_one_callback(monkey
             side_effect=[
                 SimpleNamespace(
                     output=ExtractedCallback(
-                        requested=True,
+                        request_turn=0,
+                        request_state=CallbackRequestEnum.ACTIVE,
                         destination=CallbackDestinationEnum.UNCHANGED,
                         datetime_iso="2099-01-02T15:00:07",
                     ),
@@ -1543,7 +1656,8 @@ async def test_parity_asap_reextraction_jitter_books_exactly_one_callback(monkey
                 ),
                 SimpleNamespace(
                     output=ExtractedCallback(
-                        requested=True,
+                        request_turn=0,
+                        request_state=CallbackRequestEnum.ACTIVE,
                         destination=CallbackDestinationEnum.UNCHANGED,
                         datetime_iso="2099-01-02T15:00:41",
                     ),
@@ -1568,7 +1682,8 @@ async def test_parity_dictated_number_reaches_the_callback(monkeypatch, make_leg
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.ALTERNATE,
             datetime_iso="2099-01-02T15:00:00",
             phone="восемь 953 593 00 98",
@@ -1589,7 +1704,8 @@ async def test_parity_garbled_number_asks_for_a_redictation(monkeypatch, make_le
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.ALTERNATE,
             datetime_iso="2099-01-02T15:00:00",
             phone="593 00",
@@ -1612,7 +1728,8 @@ async def test_parity_garbled_number_asks_for_a_redictation(monkeypatch, make_le
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.ALTERNATE,
             datetime_iso="2099-01-02T15:00:00",
             phone="89535930098",
@@ -1629,7 +1746,8 @@ async def test_parity_an_unintelligible_number_is_never_replaced_by_the_current_
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.ALTERNATE,
             datetime_iso="2099-01-02T15:00:00",
             phone=None,
@@ -1653,7 +1771,8 @@ async def test_parity_same_time_new_number_is_rescheduled(monkeypatch, make_leg)
             side_effect=[
                 SimpleNamespace(
                     output=ExtractedCallback(
-                        requested=True,
+                        request_turn=0,
+                        request_state=CallbackRequestEnum.ACTIVE,
                         destination=CallbackDestinationEnum.UNCHANGED,
                         datetime_iso="2099-01-02T15:00:00",
                     ),
@@ -1661,7 +1780,8 @@ async def test_parity_same_time_new_number_is_rescheduled(monkeypatch, make_leg)
                 ),
                 SimpleNamespace(
                     output=ExtractedCallback(
-                        requested=True,
+                        request_turn=0,
+                        request_state=CallbackRequestEnum.ACTIVE,
                         destination=CallbackDestinationEnum.ALTERNATE,
                         datetime_iso="2099-01-02T15:00:00",
                         phone="89535930098",
@@ -1688,7 +1808,8 @@ async def test_parity_failed_extraction_is_not_retried_on_the_same_caller_turn(m
     extract = AsyncMock(
         return_value=SimpleNamespace(
             output=ExtractedCallback(
-                requested=True,
+                request_turn=0,
+                request_state=CallbackRequestEnum.ACTIVE,
                 destination=CallbackDestinationEnum.UNCHANGED,
                 datetime_iso=None,
             ),
@@ -1717,7 +1838,8 @@ async def test_parity_unconfirmed_action_is_not_committed(monkeypatch, make_leg)
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso="2099-01-02T15:00:00",
         ),
@@ -1745,7 +1867,8 @@ async def test_parity_schedule_callback_is_baseline_not_a_per_assistant_capabili
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso="2099-01-02T15:00:00",
         ),
@@ -1765,7 +1888,8 @@ async def test_parity_side_action_does_not_starve_same_turn_kb(monkeypatch, make
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso="2099-01-02T15:00:00",
         ),
@@ -1799,7 +1923,8 @@ async def test_parity_end_with_pending_action_commits_before_hangup(monkeypatch,
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso="2099-01-02T15:00:00",
         ),
@@ -1829,7 +1954,8 @@ async def test_parity_kb_action_route_interleaved_in_one_turn(monkeypatch, make_
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso="2099-01-02T15:00:00",
         ),
@@ -1865,7 +1991,8 @@ async def test_parity_a_new_caller_turn_cancels_an_undispatched_callback(monkeyp
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso="2099-01-02T15:00:00",
         ),
@@ -2491,26 +2618,154 @@ async def test_parity_one_classifier_hiccup_is_forgiven_after_a_good_decision(ma
     assert CompensationEnum.CONTROL_PLANE_OUTAGE.value not in (leg.h._cp_compensations or {})
 
 
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_a_cancelled_callback_drops_the_row_and_is_confirmed_as_cancelled(monkeypatch, make_leg):
+@pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
+async def test_end_check_cannot_outlive_authority_and_retains_received_usage(make_leg, lifecycle_leg, caller_finished):
+    async def verify(entered, finish, prompt, usage):
+        usage.input_tokens = 30
+        usage.output_tokens = 4
+        usage.requests = 1
+        entered.set()
+        await finish.wait()
+        return caller_finished.return_value
+
+    for replacement in ("caller", "socket", "assistant", "monitoring", "cancel"):
+        leg = await lifecycle_leg(make_leg)
+        h = leg.h
+        h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="На этом всё, до свидания")]
+        h._cp_apply_end = AsyncMock()
+        h._cp_record_chat_cost = Mock()
+        dispatcher = h.dispatcher if leg.name == "web" else h.tools_executor._ensure_dispatcher()
+        entered, finish = asyncio.Event(), asyncio.Event()
+
+        caller_finished.side_effect = partial(verify, entered, finish)
+        task = asyncio.create_task(h._apply_end_decision())
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            if replacement == "caller":
+                h._cp_caller_turns += 1
+            elif replacement == "socket":
+                h.provider_ws = AsyncMock()
+            elif replacement == "assistant":
+                dispatcher.retarget(dispatcher.ctx)
+            elif replacement == "monitoring":
+                h.state.monitoring = True
+            else:
+                task.cancel()
+        finally:
+            finish.set()
+            result = await asyncio.gather(task, return_exceptions=True)
+
+        h._cp_apply_end.assert_not_awaited()
+        h._cp_record_chat_cost.assert_called_once()
+        category, usage = h._cp_record_chat_cost.call_args.args
+        assert category is CostCategoryEnum.CONTROL_PLANE
+        assert (usage.input_tokens, usage.output_tokens, usage.requests) == (30, 4, 1)
+        assert isinstance(result[0], asyncio.CancelledError) is (replacement == "cancel")
+        assert CompensationEnum.END_UNCONFIRMED not in (h._cp_compensations or {})
+
+
+@pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
+async def test_callback_confirmation_keeps_the_line_open_for_the_callers_next_request(
+    make_leg,
+    lifecycle_leg,
+    db_session,
+    monkeypatch,
+    caller_finished,
+):
+    leg = await lifecycle_leg(make_leg)
+    h = leg.h
+    h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
+    h._cp_apply_end = AsyncMock()
+    h.state.messages = [
+        MessageInput(speaker=SpeakerEnum.CALLER, content="Перезвоните завтра в три"),
+        MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Завтра в 15:00 на этот номер, верно?"),
+        MessageInput(speaker=SpeakerEnum.CALLER, content="Да, всё верно, завтра в пятнадцать ноль ноль"),
+    ]
+    h._cp_callback_request_sequence = 0
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
-            destination=CallbackDestinationEnum.UNCHANGED,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             datetime_iso="2099-01-02T15:00:00",
+            destination=CallbackDestinationEnum.UNCHANGED,
         ),
     )
-    leg = _attach_callback(make_leg())
-    leg.h._cp_drop_callback = AsyncMock(return_value=True)
-    await leg.h._cp_schedule_callback()
+    raw = AsyncMock(
+        side_effect=[
+            SimpleNamespace(
+                output=ControlDecision(
+                    action=ControlAction.END,
+                    intent=CallerIntentEnum.OTHER,
+                    confidence=1,
+                    actions=[SideActionEnum.SCHEDULE_CALLBACK],
+                ),
+                usage=None,
+            ),
+            SimpleNamespace(
+                output=ControlDecision(
+                    action=ControlAction.END,
+                    intent=CallerIntentEnum.OTHER,
+                    confidence=1,
+                    actions=[SideActionEnum.CANCEL_CALLBACK],
+                ),
+                usage=None,
+            ),
+        ]
+    )
+    caller_finished.return_value.output.finished = False
+    monkeypatch.setattr(classifier.control_agent, "run", raw)
+    h._control_task = asyncio.create_task(h._run_control(list(h.state.messages), False))
 
-    cancelled = await leg.h._cp_cancel_callback()
+    await h._cp_apply_control_tail(False, True, None, None, "", None)
 
-    assert cancelled is True
-    leg.h._cp_drop_callback.assert_awaited_once()
-    assert (await leg.assistant_lines())[-1] == CALLBACK_CANCELLED_LINE
-    assert SideActionEnum.SCHEDULE_CALLBACK not in leg.h._completed_side_actions
+    h._cp_apply_end.assert_not_awaited()
+    assert SideActionEnum.SCHEDULE_CALLBACK in h._completed_side_actions
+    assert h._cp_compensations[CompensationEnum.END_UNCONFIRMED] == 1
+    await h._cp_drain_history()
+    child = None
+    if leg.name == "telephony":
+        child = (await db_session.execute(select(Call).where(Call.parent_call_id == h.call.id))).scalar_one()
+        assert child.status is CallStatusEnum.SCHEDULED
+    else:
+        assert (
+            sum(
+                frame.args[0].get("type") == "test_mode" and "15:00" in frame.args[0].get("message", "")
+                for frame in h.send_to_browser.call_args_list
+            )
+            == 1
+        )
+    h.state.messages.append(
+        MessageInput(speaker=SpeakerEnum.CALLER, content="Отмените этот перезвон, я сам свяжусь. До свидания")
+    )
+    h._cp_caller_turns += 1
+    caller_finished.return_value.output.finished = True
+    _stub_callback_extract(
+        monkeypatch,
+        ExtractedCallback(
+            request_turn=len(h.state.messages) - 1,
+            request_state=CallbackRequestEnum.WITHDRAWN,
+            destination=CallbackDestinationEnum.UNCHANGED,
+        ),
+    )
+    h._control_task = asyncio.create_task(h._run_control(list(h.state.messages), False))
+
+    await h._cp_apply_control_tail(False, True, None, None, "", None)
+
+    h._cp_apply_end.assert_awaited_once()
+    await h._cp_drain_history()
+    assert SideActionEnum.SCHEDULE_CALLBACK not in h._completed_side_actions
+    assert sum(message.content == CALLBACK_CANCELLED_LINE for message in h.state.messages) == 1
+    if child is not None:
+        assert await db_session.scalar(select(Call.status).where(Call.id == child.id)) is CallStatusEnum.CANCELLED
+    else:
+        assert (
+            sum(
+                frame.args[0].get("type") == "test_mode" and "отменён" in frame.args[0].get("message", "")
+                for frame in h.send_to_browser.call_args_list
+            )
+            == 1
+        )
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -2523,6 +2778,409 @@ async def test_parity_cancelling_a_callback_that_was_never_booked_confirms_nothi
     assert cancelled is False
     leg.h._cp_drop_callback.assert_not_awaited()
     assert (await leg.assistant_lines()) == []
+
+
+@pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
+async def test_callback_cancellation_requires_a_current_phone_withdrawal(
+    make_leg,
+    lifecycle_leg,
+    create_call,
+    db_session,
+    monkeypatch,
+):
+    for request_state in (*CallbackRequestEnum, None):
+        leg = await lifecycle_leg(make_leg)
+        h = leg.h
+        h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
+        h.state.messages = [
+            MessageInput(speaker=SpeakerEnum.CALLER, content="Перезвоните завтра в три"),
+            MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Перезвон назначен на завтра в три"),
+            MessageInput(
+                speaker=SpeakerEnum.CALLER,
+                content=(
+                    "Отмените перезвон"
+                    if request_state is CallbackRequestEnum.WITHDRAWN
+                    else "Заказ отмените, а звонок оставьте"
+                ),
+            ),
+        ]
+        h._mark_side_action_committed(SideActionEnum.SCHEDULE_CALLBACK, "2099-01-02T15:00:00|")
+        child = None
+        if leg.name == "telephony":
+            child = await create_call(
+                parent_call_id=h.call.id,
+                status=CallStatusEnum.SCHEDULED,
+                schedule_type=ScheduleTypeEnum.SCHEDULED,
+                scheduled_at=utcnow() + timedelta(days=1),
+                duration=0,
+            )
+        result = (
+            ExtractedCallback(
+                request_turn=None if request_state is CallbackRequestEnum.ABSENT else 0,
+                request_state=request_state,
+                destination=CallbackDestinationEnum.UNCHANGED,
+            )
+            if request_state is not None
+            else None
+        )
+        monkeypatch.setattr(h, "_cp_extract_callback_time", AsyncMock(return_value=result))
+
+        await h._cp_cancel_callback()
+
+        cancelled = request_state is CallbackRequestEnum.WITHDRAWN
+        await h._cp_drain_history()
+        assert (SideActionEnum.SCHEDULE_CALLBACK not in h._completed_side_actions) is cancelled
+        assert (CALLBACK_CANCELLED_LINE in [message.content for message in h.state.messages[3:]]) is cancelled
+        if child is not None:
+            assert await db_session.scalar(select(Call.status).where(Call.id == child.id)) is (
+                CallStatusEnum.CANCELLED if cancelled else CallStatusEnum.SCHEDULED
+            )
+        else:
+            cancellations = [
+                call.args[0]
+                for call in h.send_to_browser.call_args_list
+                if call.args[0].get("type") == "test_mode" and "отменён" in call.args[0].get("message", "")
+            ]
+            assert bool(cancellations) is cancelled
+
+
+@pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
+async def test_callback_cancellation_rechecks_preparation_but_retains_dispatched_results(
+    make_leg,
+    lifecycle_leg,
+    create_call,
+    db_session,
+    monkeypatch,
+):
+    async def verify(boundary, replacement):
+        leg = await lifecycle_leg(make_leg)
+        h = leg.h
+        h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
+        h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="Отмените перезвон")]
+        h._mark_side_action_committed(SideActionEnum.SCHEDULE_CALLBACK, "asap|")
+        child = None
+        if leg.name == "telephony":
+            child = await create_call(
+                parent_call_id=h.call.id,
+                status=CallStatusEnum.SCHEDULED,
+                schedule_type=ScheduleTypeEnum.SCHEDULED,
+                scheduled_at=utcnow() + timedelta(minutes=5),
+                duration=0,
+            )
+        entered, finish = asyncio.Event(), asyncio.Event()
+        drop = h._cp_drop_callback
+
+        async def extract(transcript):
+            if boundary == "extraction":
+                entered.set()
+                await finish.wait()
+            return ExtractedCallback(
+                request_turn=0,
+                request_state=CallbackRequestEnum.WITHDRAWN,
+                destination=CallbackDestinationEnum.UNCHANGED,
+            )
+
+        async def cancel():
+            if boundary == "dispatch":
+                entered.set()
+                await finish.wait()
+            return await drop()
+
+        monkeypatch.setattr(h, "_cp_extract_callback_time", extract)
+        monkeypatch.setattr(h, "_cp_drop_callback", cancel)
+        pending = asyncio.create_task(h._cp_cancel_callback())
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            if replacement == "caller":
+                h._cp_caller_turns += 1
+            elif replacement == "socket":
+                h.provider_ws = AsyncMock()
+                h.provider_ws.state.name = "OPEN"
+            else:
+                h.state.monitoring = True
+        finally:
+            finish.set()
+            await pending
+        cancelled = boundary == "dispatch"
+        await h._cp_drain_history()
+        assert (SideActionEnum.SCHEDULE_CALLBACK not in h._completed_side_actions) is cancelled
+        assert not any(message.speaker is SpeakerEnum.ASSISTANT for message in h.state.messages)
+        assert not h.provider_ws.send.await_count
+        if child is not None:
+            assert await db_session.scalar(select(Call.status).where(Call.id == child.id)) is (
+                CallStatusEnum.CANCELLED if cancelled else CallStatusEnum.SCHEDULED
+            )
+
+    for boundary in ("extraction", "dispatch"):
+        for replacement in ("caller", "socket", "monitoring"):
+            await verify(boundary, replacement)
+
+
+@pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
+async def test_callback_end_repair_preserves_withdrawal_and_cannot_outlive_its_turn(
+    make_leg,
+    lifecycle_leg,
+    monkeypatch,
+):
+    async def verify(state, replacement):
+        leg = await lifecycle_leg(make_leg)
+        h = leg.h
+        h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
+        h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="Спасибо, буду ждать")]
+        h._cp_callback_request_sequence = 0
+        h.debt.answered_turn = h._cp_caller_turns
+        entered, finish = asyncio.Event(), asyncio.Event()
+
+        async def extract(transcript):
+            entered.set()
+            await finish.wait()
+            return (
+                ExtractedCallback(
+                    request_turn=0,
+                    request_state=state,
+                    destination=CallbackDestinationEnum.UNCHANGED,
+                )
+                if state is not None
+                else None
+            )
+
+        monkeypatch.setattr(h, "_cp_extract_callback_time", extract)
+        ended = AsyncMock()
+        monkeypatch.setattr(h, "_cp_apply_end", ended)
+        pending = asyncio.create_task(h._apply_end_decision())
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            if replacement == "caller":
+                h._cp_caller_turns += 1
+            elif replacement == "socket":
+                h.provider_ws = AsyncMock()
+                h.provider_ws.state.name = "OPEN"
+            elif replacement == "completed":
+                h._mark_side_action_committed(SideActionEnum.SCHEDULE_CALLBACK, "asap|")
+        finally:
+            finish.set()
+            await pending
+        retired = replacement in ("caller", "socket")
+        end_expected = not retired and (
+            replacement == "completed" or state in (CallbackRequestEnum.ABSENT, CallbackRequestEnum.WITHDRAWN, None)
+        )
+        assert bool(ended.await_count) is end_expected
+        assert leg.reply_driven() is (
+            not retired and replacement != "completed" and state is CallbackRequestEnum.ACTIVE
+        )
+        await h._cp_drain_history()
+        if retired:
+            assert not h.provider_ws.send.await_count
+            assert len(h.state.messages) == 1
+        if state is None and replacement is None:
+            assert len(h.state.messages) == 1
+            assert h._cp_callback_request_sequence == 0
+
+    for state in (*CallbackRequestEnum, None):
+        for replacement in (None, "caller", "socket", "completed"):
+            await verify(state, replacement)
+
+
+@pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
+async def test_uncertain_callback_extraction_cannot_reopen_a_withdrawn_request(
+    make_leg,
+    lifecycle_leg,
+    db_session,
+    monkeypatch,
+    caller_finished,
+):
+    for failure in ("source", "destination", "timeout"):
+        for finished in (False, True):
+            leg = await lifecycle_leg(make_leg)
+            h = leg.h
+            h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
+            h.state.messages = [
+                MessageInput(speaker=SpeakerEnum.CALLER, content="Перезвоните завтра"),
+                MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Во сколько вам удобно?"),
+                MessageInput(
+                    speaker=SpeakerEnum.CALLER,
+                    content=(
+                        "Уже не нужно, я сам наберу. Спасибо, до свидания"
+                        if finished
+                        else "Спасибо, подождите, я посмотрю расписание"
+                    ),
+                ),
+            ]
+            h._cp_callback_request_sequence = 0
+            h.debt.answered_turn = h._cp_caller_turns
+            caller_finished.return_value.output.finished = finished
+            extracted = ExtractedCallback(
+                request_turn=1 if failure == "source" else 2,
+                request_state=CallbackRequestEnum.WITHDRAWN,
+                destination=CallbackDestinationEnum.UNCHANGED,
+                phone="80001234567" if failure == "destination" else None,
+            )
+            _stub_callback_extract(monkeypatch, extracted)
+            if failure == "timeout":
+                monkeypatch.setattr(control_plane.callback_extract_agent, "run", AsyncMock(side_effect=TimeoutError()))
+            ended = AsyncMock()
+            monkeypatch.setattr(h, "_cp_apply_end", ended)
+
+            await h._apply_end_decision()
+            await h._cp_drain_history()
+
+            assert bool(ended.await_count) is finished
+            assert h._cp_callback_request_sequence == 0
+            assert not h._completed_side_actions
+            assert len(h.state.messages) == 3
+            assert not h.provider_ws.send.await_count
+            if leg.name == "web":
+                assert not any(
+                    call.args[0].get("type") in ("audio", "test_mode") for call in h.send_to_browser.call_args_list
+                )
+            else:
+                assert not h.telephony.send_audio.await_count
+                assert await db_session.scalar(select(Call.id).where(Call.parent_call_id == h.call.id)) is None
+                assert await db_session.scalar(select(Message.id).where(Message.call_id == h.call.id)) is None
+
+
+@pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
+async def test_unbooked_request_cannot_end_on_a_fabricated_completion(
+    make_leg,
+    lifecycle_leg,
+    db_session,
+    monkeypatch,
+    caller_finished,
+):
+    leg = await lifecycle_leg(make_leg)
+    h = leg.h
+    h.state.messages = [
+        MessageInput(speaker=SpeakerEnum.CALLER, content="Перезвоните завтра в три"),
+        MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Готово, всё передала коллегам"),
+        MessageInput(speaker=SpeakerEnum.CALLER, content="Благодарю, буду ждать"),
+    ]
+    h._cp_callback_request_sequence = 0
+    h.debt.answered_turn = h._cp_caller_turns
+    ended = AsyncMock()
+    monkeypatch.setattr(h, "_cp_apply_end", ended)
+    _timed_callback(monkeypatch, 15)
+    caller_finished.return_value.output.finished = False
+
+    await h._apply_end_decision()
+
+    ended.assert_not_awaited()
+    caller_finished.assert_not_awaited()
+    commands = [orjson.loads(call.args[0]) for call in h.provider_ws.send.await_args_list]
+    reply = next(command for command in commands if command["type"] == "response.create")
+    assert reply["response"]["tool_choice"] == "none"
+    assert CALLBACK_NOT_BOOKED_PREFIX in reply["response"]["instructions"]
+    response_id = "resp_callback_readback"
+    text = "Перезвон ещё не назначен. Перезвонить завтра в три часа дня, верно?"
+    await _lifecycle_event(leg, {"type": "response.created", "response": {"id": response_id}})
+    await _lifecycle_event(leg, _lifecycle_audio(response_id))
+    h.clock.advance(1)
+    await _lifecycle_event(leg, _lifecycle_done(response_id, text))
+    await h._cp_drain_history()
+    assert h.state.messages[-1].content == text
+    if leg.name == "web":
+        assert any(call.args[0].get("type") == "audio" for call in h.send_to_browser.call_args_list)
+    else:
+        assert h.telephony.send_audio.await_count
+    assert SideActionEnum.SCHEDULE_CALLBACK not in h._completed_side_actions
+    if leg.name == "telephony":
+        assert await db_session.scalar(select(Call.id).where(Call.parent_call_id == h.call.id)) is None
+        assert await db_session.scalar(select(Message.content).where(Message.call_id == h.call.id)) == text
+
+
+@pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
+async def test_opt_out_settles_the_callback_before_hangup(
+    make_leg,
+    lifecycle_leg,
+    create_call,
+    db_session,
+    test_user,
+    monkeypatch,
+):
+    leg = await lifecycle_leg(make_leg)
+    h = leg.h
+    h.assistant_config = h.assistant_config.model_copy(update={"workspace_id": test_user.workspace_id})
+    h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
+    h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="Больше не звоните, удалите номер")]
+    h._mark_side_action_committed(SideActionEnum.SCHEDULE_CALLBACK, "asap|")
+    _stub_callback_extract(
+        monkeypatch,
+        ExtractedCallback(
+            request_turn=0,
+            request_state=CallbackRequestEnum.WITHDRAWN,
+            destination=CallbackDestinationEnum.UNCHANGED,
+        ),
+    )
+    child = None
+    if leg.name == "telephony":
+        h.call.called_number = "+70000000001"
+        child = await create_call(
+            parent_call_id=h.call.id,
+            called_number=h.call.called_number,
+            status=CallStatusEnum.SCHEDULED,
+            schedule_type=ScheduleTypeEnum.SCHEDULED,
+            scheduled_at=utcnow() + timedelta(minutes=5),
+            duration=0,
+        )
+    monkeypatch.setattr(
+        classifier.control_agent,
+        "run",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                output=ControlDecision(
+                    action=ControlAction.END,
+                    confidence=1,
+                    actions=[SideActionEnum.OPT_OUT, SideActionEnum.CANCEL_CALLBACK],
+                ),
+                usage=None,
+            )
+        ),
+    )
+    ended = []
+    drop = h._cp_drop_callback
+
+    async def cancel():
+        assert SideActionEnum.OPT_OUT in h._completed_side_actions
+        await h._cp_drain_history()
+        if child is not None:
+            assert (
+                await db_session.scalar(select(DoNotCallNumber.phone).where(DoNotCallNumber.call_id == h.call.id))
+                == "+70000000001"
+            )
+        return await drop()
+
+    h._cp_drop_callback = cancel
+
+    async def hangup():
+        assert SideActionEnum.SCHEDULE_CALLBACK not in h._completed_side_actions
+        await h._cp_drain_history()
+        if child is not None:
+            assert await db_session.scalar(select(Call.status).where(Call.id == child.id)) is CallStatusEnum.CANCELLED
+            assert (
+                await db_session.scalar(select(DoNotCallNumber.phone).where(DoNotCallNumber.call_id == h.call.id))
+                == "+70000000001"
+            )
+        ended.append(True)
+        h.state.finalized = True
+
+    h._cp_apply_end = hangup
+    h._control_task = asyncio.create_task(h._run_control(list(h.state.messages), False))
+    await h._cp_apply_control_tail(False, True, None, None, "", None)
+    assert ended == [True]
+    await h._cp_drain_history()
+    spoken = [message.content for message in h.state.messages if message.speaker is SpeakerEnum.ASSISTANT]
+    assert spoken[-1] == CALLBACK_CANCELLED_LINE
+    assert len(spoken) == 2
+    if child is not None:
+        assert (
+            list(
+                await db_session.scalars(
+                    select(Message.content).where(Message.call_id == h.call.id).order_by(Message.sequence)
+                )
+            )
+            == spoken
+        )
+    else:
+        assert any(frame.args[0].get("type") == "test_mode" for frame in h.send_to_browser.call_args_list)
 
 
 def test_a_moved_callback_is_confirmed_as_moved_not_as_a_fresh_booking():
@@ -2602,6 +3260,79 @@ async def test_parity_a_callback_agreed_after_the_assistants_readback_is_booked(
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_callback_recovers_a_missed_request_only_from_the_preceding_conversation(monkeypatch, make_leg):
+    _timed_callback(monkeypatch, 15)
+    for recognized in (True, False):
+        for split, late_marker in ((False, False), (True, False), (False, True), (True, True)):
+            leg = _attach_callback(make_leg())
+            preceding = list(leg.h.state.messages[:-2])
+            if split:
+                leg.seed_messages(
+                    [*leg.h.state.messages, MessageInput(speaker=SpeakerEnum.CALLER, content="подтверждаю, спасибо")]
+                )
+            leg.h._cp_callback_request_sequence = last_caller_sequence(leg.h.state.messages) if late_marker else None
+            classify = AsyncMock(
+                return_value=ControlOutcome(
+                    ControlAction.STAY,
+                    None,
+                    None,
+                    pending_actions=[SideActionEnum.SCHEDULE_CALLBACK] if recognized else [],
+                    failed=not recognized,
+                )
+            )
+            monkeypatch.setattr(control_plane, "decide_action", classify)
+            leg.h._control_task = _callback_fire()
+
+            await leg.h._cp_drain_side_actions()
+
+            classify.assert_awaited_once()
+            assert classify.await_args.args[0] == preceding
+            assert leg.h._cp_create_callback.await_count == int(recognized)
+            assert (SideActionEnum.SCHEDULE_CALLBACK in _committed_actions(leg)) is recognized
+            assert bool(await leg.assistant_lines()) is recognized
+            assert leg.h._cp_drain_compensations().get(CompensationEnum.CALLBACK_REQUEST_RECOVERED, 0) == int(
+                recognized
+            )
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_callback_request_recovery_cannot_outlive_its_delivery_authority(monkeypatch, make_leg):
+    _timed_callback(monkeypatch, 15)
+    started = asyncio.Event()
+    resume = asyncio.Event()
+
+    async def classify(*args):
+        started.set()
+        await resume.wait()
+        return ControlOutcome(ControlAction.STAY, None, None, pending_actions=[SideActionEnum.SCHEDULE_CALLBACK])
+
+    monkeypatch.setattr(control_plane, "decide_action", classify)
+    for superseded in ("caller", "socket"):
+        leg = _attach_callback(make_leg())
+        leg.h._cp_callback_request_sequence = None
+        started.clear()
+        resume.clear()
+        leg.h._control_task = _callback_fire()
+        task = asyncio.create_task(leg.h._cp_drain_side_actions())
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            if superseded == "caller":
+                leg.h._cp_caller_turns += 1
+            else:
+                leg.h.provider_ws = AsyncMock()
+                leg.h.provider_ws.state.name = "OPEN"
+            resume.set()
+            await task
+
+            leg.h._cp_create_callback.assert_not_awaited()
+            assert leg.h._cp_callback_request_sequence is None
+            assert (await leg.assistant_lines()) == []
+        finally:
+            resume.set()
+            await task
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_a_fire_without_the_hour_read_back_asks_for_it_first(monkeypatch, make_leg):
     _timed_callback(monkeypatch, 15)
     leg = _attach_callback(make_leg())
@@ -2629,7 +3360,12 @@ async def test_parity_a_fire_without_the_hour_read_back_asks_for_it_first(monkey
 async def test_parity_an_asap_callback_is_booked_only_on_the_turn_after_it_was_requested(monkeypatch, make_leg):
     _stub_callback_extract(
         monkeypatch,
-        ExtractedCallback(requested=True, destination=CallbackDestinationEnum.UNCHANGED, asap=True),
+        ExtractedCallback(
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
+            destination=CallbackDestinationEnum.UNCHANGED,
+            asap=True,
+        ),
     )
     leg = _attach_callback(make_leg())
     leg.seed_messages([MessageInput(speaker=SpeakerEnum.CALLER, content="перезвоните как можно скорее")])
@@ -2674,19 +3410,42 @@ async def test_parity_an_unproven_readback_is_allowed_on_the_second_agreement_li
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_a_cancelled_callback_needs_a_fresh_request_turn_before_rebooking(monkeypatch, make_leg):
     _timed_callback(monkeypatch, 15)
+    classify = AsyncMock(
+        return_value=ControlOutcome(ControlAction.STAY, None, None, pending_actions=[SideActionEnum.SCHEDULE_CALLBACK])
+    )
+    monkeypatch.setattr(control_plane, "decide_action", classify)
     leg = _attach_callback(make_leg())
     leg.h._cp_drop_callback = AsyncMock(return_value=True)
     leg.h._control_task = _callback_fire()
     await leg.h._cp_drain_side_actions()
     leg.h._cp_create_callback.assert_awaited_once()
 
+    leg.seed_messages([*leg.h.state.messages, MessageInput(speaker=SpeakerEnum.CALLER, content="Отмените перезвон")])
+    leg.h._cp_caller_turns += 1
+    _stub_callback_extract(
+        monkeypatch,
+        ExtractedCallback(
+            request_turn=0,
+            request_state=CallbackRequestEnum.WITHDRAWN,
+            destination=CallbackDestinationEnum.UNCHANGED,
+        ),
+    )
     assert await leg.h._cp_cancel_callback() is True
     assert leg.h._cp_callback_request_sequence is None
 
+    _timed_callback(monkeypatch, 15)
     await _agree_on_a_later_turn(leg, "Перезвонить завтра в 15:00, верно?")
 
     leg.h._cp_create_callback.assert_awaited_once()
+    classify.assert_not_awaited()
     assert leg.h._cp_drain_compensations()["callback_readback_required"] == 1
+
+    leg.seed_messages(
+        [*leg.h.state.messages, MessageInput(speaker=SpeakerEnum.CALLER, content="Всё-таки перезвоните завтра в 15:00")]
+    )
+    await _agree_on_a_later_turn(leg, "Перезвонить завтра в 15:00, верно?")
+
+    assert leg.h._cp_create_callback.await_count == 2
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -2715,7 +3474,8 @@ async def test_parity_a_number_readback_the_caller_cut_short_needs_the_remaining
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.ALTERNATE,
             datetime_iso="2099-01-02T15:00:00",
             phone="89535930098",
@@ -2740,7 +3500,8 @@ async def test_parity_a_cut_readback_of_another_number_asks_again(monkeypatch, m
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            requested=True,
+            request_turn=0,
+            request_state=CallbackRequestEnum.ACTIVE,
             destination=CallbackDestinationEnum.ALTERNATE,
             datetime_iso="2099-01-02T15:00:00",
             phone="89535930098",

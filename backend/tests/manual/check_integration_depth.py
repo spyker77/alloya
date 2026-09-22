@@ -200,6 +200,12 @@ async def run_scenario(
     result = await run_scripted_call(token, assistant_id, name, script, barge_in=False)
     state = await fake_call("GET", "/_fake/state")
     failures: list[str] = []
+    if result.error:
+        failures.append(f"{name}: {result.error}")
+    if [depth for depth, _, _ in result.probes] != [
+        depth for depth, turn in enumerate(script, 1) if turn.kind == "probe"
+    ]:
+        failures.append(f"{name}: missing planned probes")
     if result.compensations is None:
         failures.append(f"{name}: ODOMETER UNREADABLE — no compensations on call_ended (stale backend?)")
     for depth, _question, passed in result.probes:

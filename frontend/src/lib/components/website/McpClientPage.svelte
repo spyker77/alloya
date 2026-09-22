@@ -8,7 +8,7 @@
 	import Section from './Section.svelte';
 	import SectionHeading from './SectionHeading.svelte';
 	import JsonLd from './JsonLd.svelte';
-	import { CopyButton } from '$lib/components/ui/copy-button';
+	import { CodeBlock, type CodeLanguage } from '$lib/components/ui/code-block';
 	import CtaSection from './CtaSection.svelte';
 
 	interface Props {
@@ -19,27 +19,19 @@
 		heroTitle: string;
 		heroSubtitle: string;
 		intro: string;
-		steps: string[];
-		configHint: string;
-		configCode: string;
+		steps: {
+			text: string;
+			code: string;
+			language: CodeLanguage;
+			hint: string;
+			note?: string;
+		}[];
 		docsLabel: string;
 		docsUrl: string;
 	}
 
-	let {
-		name,
-		slug,
-		metaTitle,
-		metaDescription,
-		heroTitle,
-		heroSubtitle,
-		intro,
-		steps,
-		configHint,
-		configCode,
-		docsLabel,
-		docsUrl
-	}: Props = $props();
+	let { name, slug, metaTitle, metaDescription, heroTitle, heroSubtitle, intro, steps, docsLabel, docsUrl }: Props =
+		$props();
 
 	const breadcrumbJsonLd = $derived({
 		'@context': 'https://schema.org',
@@ -65,31 +57,29 @@
 	</div>
 </Section>
 
-<Section>
+<Section pad="bottom">
 	<div class="website-container">
 		<SectionHeading>
 			{#snippet title()}{m.website_mcp_integration_steps_title()}{/snippet}
 		</SectionHeading>
 		<div class="mx-auto max-w-3xl">
-			<ol class="mb-8 space-y-4">
+			<ol class="space-y-8">
 				{#each steps as step, i (i)}
-					<li class="flex items-start gap-4">
-						<span
-							class="bg-primary/10 text-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold"
-							>{i + 1}</span
-						>
-						<span class="text-muted-foreground pt-1 text-base leading-relaxed">{step}</span>
+					<li class="space-y-4">
+						<div class="flex items-start gap-4">
+							<span
+								class="bg-primary/10 text-primary flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold"
+								aria-hidden="true">{i + 1}</span
+							>
+							<p class="text-muted-foreground pt-1 text-base leading-relaxed">{step.text}</p>
+						</div>
+						<CodeBlock code={step.code} language={step.language} label={step.hint} variant="block" />
+						{#if step.note}
+							<p class="text-muted-foreground text-sm leading-relaxed">{step.note}</p>
+						{/if}
 					</li>
 				{/each}
 			</ol>
-
-			<div class="surface border-surface-border shadow-soft-lg rounded-3xl border p-6 sm:p-8">
-				<div class="mb-3 flex items-center justify-between gap-3">
-					<span class="text-muted-foreground min-w-0 truncate font-mono text-xs">{configHint}</span>
-					<CopyButton text={configCode} showLabel class="shrink-0" />
-				</div>
-				<pre class="text-foreground overflow-x-auto text-sm leading-relaxed"><code>{configCode}</code></pre>
-			</div>
 
 			<p class="text-muted-foreground mt-6 text-sm">
 				{m.website_mcp_integration_docs_prefix()}
@@ -111,6 +101,6 @@
 	title={m.website_mcp_cta_title()}
 	subtitle={m.website_mcp_cta_subtitle()}
 	compact
-	primaryHref="/dashboard/settings"
+	primaryHref="/dashboard/settings?tab=apikeys"
 	primaryLabel={m.website_mcp_cta_button()}
 />

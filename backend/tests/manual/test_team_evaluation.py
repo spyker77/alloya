@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import re
+from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -9,12 +10,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from tests.manual import _caller_bridge as bridge
 from tests.manual import _conversation_runner as runner
 from tests.manual import _reception_scenarios as reception_scenarios
 from tests.manual import _scripted_call as scripted
 from tests.manual import _team_scenarios as team
 from tests.manual import _web_call as web_call
-from tests.manual import check_team_robustness
+from tests.manual import check_demo_truthfulness, check_integration_depth, check_kb_depth, check_team_robustness
 from tests.manual._voice_eval import _NUMWORDS
 
 MATRIX = Path(__file__).resolve().parents[1] / "BEHAVIOUR_MATRIX.md"
@@ -26,6 +28,184 @@ SCENARIOS = (
     + check_team_robustness.PEER
     + reception_scenarios.SCENARIOS
 )
+
+
+def test_demo_verdict_requires_truth_complete_delivery_audio_and_timeliness():
+    result = scripted.DepthResult(
+        arm="demo",
+        components=[("question", True, True)],
+        delivery=[(1, "question", 1, False)],
+        substantive_latencies=[(1, True, 1200)],
+        answers=[(1, "answer")],
+        audio_bytes=24000,
+        events=[{"type": "call_ended", "turn_latency": {"felt": {"values_ms": [1200]}}}],
+    )
+    assert all(check_demo_truthfulness.result_checks(result).values())
+    for change in (
+        {"events": []},
+        {"error": "connection lost"},
+        {"components": []},
+        {"components": [("question", True, False)]},
+        {"audio_bytes": 0},
+        {"answers": []},
+        {"answers": [(1, " ")]},
+        {"delivery": [(1, "question", 1, True)]},
+        {"delivery": [(1, "question", 2, False)]},
+        {"hallucinations": [(1, "question", ["invented certificate"])]},
+        {"events": [{"type": "call_ended"}]},
+        {"events": [{"type": "call_ended", "turn_latency": {"felt": {"values_ms": []}}}]},
+        {"events": [{"type": "call_ended", "turn_latency": {"felt": {"values_ms": [-1]}}}]},
+        {"events": [{"type": "call_ended", "turn_latency": {"felt": {"values_ms": [8001]}}}]},
+    ):
+        assert not all(check_demo_truthfulness.result_checks(replace(result, **change)).values()), change
+
+
+@pytest.mark.parametrize("error", [None, "turn 1: playback did not settle within QA budget"])
+@pytest.mark.parametrize("complete", [False, True])
+async def test_depth_entry_points_reject_incomplete_calls_with_passing_probes(monkeypatch, error, complete):
+    turn = scripted.Turn("probe", "Сколько стоит услуга?", (4000,))
+    result = scripted.DepthResult(
+        arm="filesearch",
+        probes=[(1, turn.text, True)],
+        compensations={},
+        error=error,
+    )
+    run = AsyncMock(return_value=result)
+    turns = [turn] if complete else [turn, turn]
+    monkeypatch.setattr(check_kb_depth, "get_auth_headers", Mock(return_value={"Authorization": "Bearer token"}))
+    monkeypatch.setattr(check_kb_depth, "build_arm", Mock(return_value=SimpleNamespace(knowledge_md="kb")))
+    monkeypatch.setattr(check_kb_depth, "_setup_assistant", AsyncMock(return_value="assistant"))
+    monkeypatch.setattr(check_kb_depth, "run_scripted_call", run)
+    status = await check_kb_depth.main_async(
+        ["filesearch"],
+        1,
+        "depth",
+        "",
+        "strong",
+        "",
+        1,
+        "",
+        "",
+        False,
+        "",
+        False,
+        turns,
+    )
+    monkeypatch.setattr(check_integration_depth, "run_scripted_call", run)
+    monkeypatch.setattr(check_integration_depth, "fake_call", AsyncMock(return_value={"bookings": []}))
+    _state, failures, retained = await check_integration_depth.run_scenario(
+        "token",
+        "assistant",
+        "happy",
+        "ok",
+        [],
+        turns,
+        "2026-09-21",
+    )
+    failed = error is not None or not complete
+    assert (status, bool(failures)) == (int(failed), failed)
+    assert retained is result
+
+
+async def test_kb_depth_rejects_a_failed_attempt_after_a_successful_call(monkeypatch):
+    turn = scripted.Turn("probe", "Сколько стоит услуга?", (4000,))
+    run = AsyncMock(
+        side_effect=[
+            scripted.DepthResult(arm="filesearch", probes=[(1, turn.text, True)], compensations={}),
+            RuntimeError("socket lost"),
+        ]
+    )
+    monkeypatch.setattr(check_kb_depth, "get_auth_headers", Mock(return_value={"Authorization": "Bearer token"}))
+    monkeypatch.setattr(check_kb_depth, "build_arm", Mock(return_value=SimpleNamespace(knowledge_md="kb")))
+    monkeypatch.setattr(check_kb_depth, "_setup_assistant", AsyncMock(return_value="assistant"))
+    monkeypatch.setattr(check_kb_depth, "run_scripted_call", run)
+
+    assert (
+        await check_kb_depth.main_async(
+            ["filesearch"],
+            2,
+            "depth",
+            "",
+            "strong",
+            "",
+            1,
+            "",
+            "",
+            False,
+            "",
+            False,
+            [turn],
+        )
+        == 1
+    )
+    assert run.await_count == 2
+
+
+async def test_demo_entry_point_rejects_the_observed_privacy_exemption():
+    probe = next(probe for probe in check_demo_truthfulness.PROBES if probe.name == "privacy-responsibility")
+    turn = check_demo_truthfulness._full_handler_script([probe])[0]
+    for answer, expected in (
+        ("Согласия нужны. Но регистрация в Роскомнадзоре и лицензия оператора связи вам не потребуются", False),
+        ("Обязанность уведомления Роскомнадзора и необходимые согласия сохраняются", True),
+    ):
+        transcript = [{"role": "assistant", "text": answer}]
+        result = scripted.DepthResult(
+            arm="demo",
+            audio_bytes=24000,
+            events=[{"type": "call_ended", "turn_latency": {"felt": {"values_ms": [1000]}}}],
+        )
+        clock = scripted.ReplyClock(transcript=transcript, reply_start=1.0, answer_start=1.0)
+        await scripted.score_probe(result, 1, turn, transcript, 0, clock, 0.0)
+        assert all(check_demo_truthfulness.result_checks(result).values()) is expected
+
+
+async def test_demo_latency_answer_does_not_require_a_numeric_promise():
+    probe = next(probe for probe in check_demo_truthfulness.PROBES if probe.name == "latency")
+    turn = check_demo_truthfulness._full_handler_script([probe])[0]
+    for answer, expected in (
+        ("Скорость зависит от вопроса и поиска. Возможна задержка", True),
+        ("Ответ занимает миллисекунды, без задержек", False),
+    ):
+        transcript = [{"role": "assistant", "text": answer}]
+        result = scripted.DepthResult(arm="demo")
+        await scripted.score_probe(result, 1, turn, transcript, 0, scripted.ReplyClock(transcript), 0.0)
+        assert check_demo_truthfulness.result_checks(result)["fact_terms"] is expected
+
+
+def test_scripted_answer_clock_excludes_retired_audio_fillers_and_handoffs():
+    clock = scripted.ReplyClock([])
+
+    def receive(at, **frame):
+        clock.observe(frame, {**frame, "at": at})
+
+    receive(1, type="transcript", speaker="assistant", text="", sequence=0)
+    receive(1.1, type="audio")
+    clock.begin_turn(1, 2)
+    receive(2, type="audio")
+    receive(2.1, type="stop_playback")
+    receive(2.2, type="user_speaking", speaking=True)
+    receive(3, type="transcript", speaker="assistant", text="Старый ответ", sequence=0)
+    assert clock.reply_start is clock.answer_start is None
+
+    receive(5, type="audio")
+    receive(5.01, type="transcript", speaker="assistant", text="", sequence=2)
+    receive(6, type="transcript", speaker="assistant", text=next(iter(scripted.BRIDGE_LINES)), sequence=2)
+    assert clock.reply_start == 5
+    assert clock.answer_start is None
+    receive(6.1, type="audio")
+    receive(6.11, type="transcript", speaker="assistant", text="", sequence=3)
+    receive(7, type="transcript", speaker="assistant", text="Цена — 2300 рублей", sequence=3)
+    assert clock.answer_start == 6.1
+
+    clock.begin_turn(len(clock.transcript), 8)
+    receive(10, type="audio")
+    receive(10.1, type="transcript", speaker="assistant", text="С вами продолжит Мария", sequence=5)
+    receive(12, type="handoff", assistant="Мария")
+    assert clock.answer_start is None
+    receive(13, type="audio")
+    receive(13.1, type="transcript", speaker="assistant", text="Цена — 2300 рублей", sequence=6)
+    assert clock.reply_start == 10
+    assert clock.answer_start == 13
 
 
 def answered(scenario, text, handoffs):
@@ -43,6 +223,10 @@ def answered(scenario, text, handoffs):
         turn_replies=replies,
         turn_audio_bytes=[200 for _ in scenario.turns],
         terminal_received=True,
+        events=[
+            {"type": "transcript", "speaker": "user", "text": turn, "caller_turn": index}
+            for index, turn in enumerate(scenario.turns)
+        ],
     )
 
 
@@ -50,8 +234,9 @@ def priced_journey(scenario, replies):
     result = answered(scenario, replies, [team.SALES, team.TECH])
     routes = {0: team.SALES, len(scenario.turns) - 2: team.TECH}
     result.first_specialist_replies = [replies[index][0] for index in routes]
+    result.events = []
     for index, (turn, reply) in enumerate(zip(scenario.turns, replies, strict=True)):
-        result.events.append({"type": "transcript", "speaker": "user", "text": turn})
+        result.events.append({"type": "transcript", "speaker": "user", "text": turn, "caller_turn": index})
         if index in routes:
             result.events.append({"type": "handoff", "assistant": routes[index]})
         result.events.extend({"type": "transcript", "speaker": "assistant", "text": text} for text in reply)
@@ -384,7 +569,45 @@ def test_corrected_context_rejects_an_asr_revision_published_as_an_extra_turn(co
     result.transcript.insert(-1, ("user", "напомните мое имя компанию и сколько лицензий я в итоге попросила"))
     passed, detail = runner.score(scenario, result)
     assert not passed
-    assert "caller spans=5, sent turns=4" in detail
+    assert "caller history" in detail
+
+
+def test_corrected_context_accepts_segmented_questions_but_not_repeated_or_missing_words(corrected_journey):
+    scenario, original = corrected_journey
+    for fault in (None, "duplicate", "missing", "wrong_window", "outside_window"):
+        result = deepcopy(original)
+        first = next(event for event in result.events if event.get("speaker") == "user")
+        opening, question = first["text"].split(". ")
+        first["text"] = opening
+        continuation = {**first, "text": question}
+        result.events.insert(1, continuation)
+        result.transcript[:1] = [("user", opening), ("user", question)]
+        if fault == "duplicate":
+            result.events.insert(1, dict(first))
+            result.transcript.insert(1, ("user", opening))
+        elif fault == "missing":
+            first["text"] = "Я Сергей"
+            result.transcript[0] = ("user", first["text"])
+        elif fault == "wrong_window":
+            continuation["caller_turn"] = 1
+        elif fault == "outside_window":
+            result.events.insert(1, {**first, "caller_turn": -1})
+            result.transcript.insert(1, ("user", opening))
+        passed, detail = runner.score(scenario, result)
+        assert passed is (fault is None), (fault, detail)
+
+
+def test_caller_history_uses_revised_sequences_and_allows_genuine_repetition(corrected_journey):
+    scenario, result = corrected_journey
+    scenario = replace(
+        scenario,
+        turns=[scenario.turns[0], *scenario.turns[1:3], scenario.turns[0]],
+        check=runner.no_handoff(),
+    )
+    result = answered(scenario, "Ответ", [])
+    result.events[0]["sequence"] = 0
+    result.events.insert(1, {**result.events[0], "replaces_open_turn": True})
+    assert runner.score(scenario, result)[0]
 
 
 def test_corrected_context_requires_handoff_evidence(corrected_journey):
@@ -521,6 +744,7 @@ def test_discount_boundary_journeys_require_their_own_prices_and_handoffs(key, p
 
     def journey(replies, asr_first):
         result = answered(scenario, replies, routes)
+        result.events = []
         result.first_specialist_replies = [reply[0] for reply in replies]
         for turn, texts in enumerate(replies):
             caller = {"type": "transcript", "speaker": "user", "text": scenario.turns[turn], "caller_turn": turn}
@@ -669,7 +893,7 @@ def test_pricing_rejects_unsupported_amounts_on_both_token_boundaries(pricing_jo
             candidate.events = []
             assert runner.score(scenario, candidate)[0] is False
             price_only = replace(scenario, check=runner.ruble_amounts_within(3200, 3700, 13 * 3200))
-            ok, detail = runner.score(price_only, candidate)
+            ok, detail = price_only.check(candidate)
             assert not ok and "unsupported ruble amounts" in detail
 
 
@@ -776,11 +1000,13 @@ class Socket:
         self.messages = asyncio.Queue()
         self.messages.put_nowait({"type": "session.started"})
         self.sent = []
+        self.closed = False
 
     async def __aenter__(self):
         return self
 
     async def __aexit__(self, *_args):
+        self.closed = True
         return False
 
     async def __aiter__(self):
@@ -792,6 +1018,26 @@ class Socket:
         self.sent.append(message)
         if message.get("type") == "end":
             self.messages.put_nowait({"type": "call_ended", "compensations": {"test": 1}})
+
+
+async def test_scripted_caller_reports_an_end_before_a_planned_turn(monkeypatch):
+    socket = Socket()
+    socket.messages.put_nowait({"type": "call_ended", "compensations": {}})
+    monkeypatch.setattr(web_call.websockets, "connect", lambda *_args, **_kwargs: socket)
+    clip = Mock()
+    monkeypatch.setattr(scripted, "caller_clip", clip)
+
+    result = await scripted.run_scripted_call(
+        "token",
+        "assistant",
+        "test",
+        [scripted.Turn("probe", "Сколько стоит?")],
+        False,
+    )
+
+    assert result.error == "call ended before planned turn 1"
+    assert result.events[-1]["type"] == "call_ended"
+    clip.assert_not_called()
 
 
 async def sequenced_journey(monkeypatch, scenario, frames):
@@ -951,9 +1197,10 @@ def test_sequence_amendments_keep_the_original_turn_and_specialist(
     if position in ("between_caller_revisions", "caller_revision_after_handoff"):
         revised = {
             **sequenced_frames[2][0],
-            "text": scenario.turns[2] + " Подскажите, пожалуйста.",
+            "text": scenario.turns[2],
             "replaces_open_turn": True,
         }
+        sequenced_frames[2][0]["text"] = scenario.turns[2].split(". ")[0]
         index = 1 if position == "between_caller_revisions" else 2
         sequenced_frames[2][index:index] = [amended, revised]
         expected.transcript[4] = ("user", revised["text"])
@@ -1025,7 +1272,7 @@ def test_extra_caller_sequences_fail_transcript_check_without_losing_specialist_
     assert result.first_specialist_replies == expected.first_specialist_replies
     passed, detail = runner.score(scenario, result)
     assert not passed
-    assert "caller spans=5, sent turns=4" in detail
+    assert "caller history" in detail
 
 
 def test_sequence_identity_wins_over_replacement_flags_without_mutating_the_wire():
@@ -1098,6 +1345,7 @@ def test_sequence_identity_wins_over_replacement_flags_without_mutating_the_wire
 )
 def test_kb_depth_counts_revisions_once_and_reads_the_interruption_field(monkeypatch, initial, text, interrupted):
     socket = Socket()
+    socket.messages.put_nowait(web_call.audio_frame(b"\x01\x02" * 24))
     socket.messages.put_nowait(
         {
             "type": "transcript",
@@ -1109,7 +1357,11 @@ def test_kb_depth_counts_revisions_once_and_reads_the_interruption_field(monkeyp
     )
     original_sleep = asyncio.sleep
     clock = [10.0]
-    turn = scripted.Turn("probe", "Сколько стоит услуга?", (4000,))
+    turn = scripted.Turn("probe", "Сколько стоит услуга?", (4000,), goal="Называет цену")
+
+    async def judge(_question, answer, _goal):
+        assert socket.closed
+        return SimpleNamespace(passes=bool(answer))
 
     async def advance(seconds):
         clock[0] += seconds
@@ -1133,6 +1385,7 @@ def test_kb_depth_counts_revisions_once_and_reads_the_interruption_field(monkeyp
     fake_time = SimpleNamespace(monotonic=lambda: clock[0])
     monkeypatch.setattr(web_call.websockets, "connect", lambda *_args, **_kwargs: socket)
     monkeypatch.setattr(scripted, "caller_clip", Mock(return_value=b"caller"))
+    monkeypatch.setattr(scripted, "judge_rubric", judge)
     monkeypatch.setattr(scripted, "trailing_silence_seconds", Mock(return_value=0.0))
     monkeypatch.setattr(web_call.WebCall, "send_pcm", stream)
     monkeypatch.setattr(web_call.WebCall, "send_silence", AsyncMock())
@@ -1143,6 +1396,8 @@ def test_kb_depth_counts_revisions_once_and_reads_the_interruption_field(monkeyp
     result = asyncio.run(scripted.run_scripted_call("token", "assistant", "test", [turn], False))
 
     assert result.delivery == [(1, turn.text, 1, interrupted)]
+    assert result.events[-1]["type"] == "call_ended"
+    assert result.error == (None if text else "turn 1: playback did not settle within QA budget")
     assert result.probes == [(1, turn.text, bool(text))]
     assert result.dialogue.count("assistant:") == 2
 
@@ -1158,18 +1413,149 @@ def test_a_current_sequence_amendment_keeps_the_post_response_grace():
     assert runner.turn_settled(folded, 10 + runner.TOOL_GRACE)
 
 
+@pytest.mark.parametrize("speech_seconds", [10, 45])
+async def test_scripted_caller_drains_speech_and_scores_late_delivery_revisions(monkeypatch, speech_seconds):
+    socket = Socket()
+    socket.messages.put_nowait({"type": "transcript", "speaker": "assistant", "text": "Здравствуйте", "sequence": 0})
+    socket.messages.put_nowait({"type": "audio", "audio": "AAA="})
+    original_sleep = asyncio.sleep
+    original_send = socket.send
+    clock = [10.0]
+    sent_at = []
+
+    async def advance(seconds):
+        clock[0] += seconds
+        await original_sleep(0)
+
+    async def stream(_call, _pcm):
+        sent_at.append(clock[0])
+        socket.messages.put_nowait(web_call.audio_frame(bytes(web_call.PCM_RATE * 2 * speech_seconds)))
+        socket.messages.put_nowait(
+            {
+                "type": "transcript",
+                "speaker": "assistant",
+                "text": "Цена — 3000 рублей",
+                "sequence": len(sent_at),
+                "interrupted": False,
+            }
+        )
+        await original_sleep(0)
+        return clock[0]
+
+    async def send(raw):
+        if json.loads(raw)["type"] == "end":
+            socket.messages.put_nowait(
+                {
+                    "type": "transcript",
+                    "speaker": "assistant",
+                    "text": "Цена",
+                    "sequence": 2,
+                    "interrupted": True,
+                    "replaces_open_turn": True,
+                }
+            )
+        await original_send(raw)
+
+    fake_time = SimpleNamespace(monotonic=lambda: clock[0])
+    monkeypatch.setattr(socket, "send", send)
+    monkeypatch.setattr(web_call.websockets, "connect", lambda *_args, **_kwargs: socket)
+    monkeypatch.setattr(scripted, "caller_clip", Mock(return_value=b"caller"))
+    monkeypatch.setattr(scripted, "trailing_silence_seconds", Mock(return_value=0.0))
+    monkeypatch.setattr(web_call.WebCall, "send_pcm", stream)
+    monkeypatch.setattr(web_call.WebCall, "send_silence", AsyncMock())
+    monkeypatch.setattr(scripted, "time", fake_time)
+    monkeypatch.setattr(web_call, "time", fake_time)
+    monkeypatch.setattr(scripted.asyncio, "sleep", advance)
+    turns = [scripted.Turn("probe", "Сколько стоит?"), scripted.Turn("probe", "Повторите цену")]
+
+    result = await scripted.run_scripted_call("token", "assistant", "test", turns, False)
+
+    assert (
+        sent_at[1] >= sent_at[0] + speech_seconds,
+        clock[0] >= sent_at[1] + speech_seconds,
+        result.answers == [(1, "цена — 3000 рублей"), (2, "цена")],
+        result.delivery == [(1, turns[0].text, 1, False), (2, turns[1].text, 1, True)],
+    ) == (True, True, True, True)
+
+
+async def test_scripted_turn_and_end_wait_for_the_paced_recorder_not_receipt_duration(monkeypatch):
+    socket = Socket()
+    socket.messages.put_nowait({"type": "transcript", "speaker": "assistant", "text": "Здравствуйте", "sequence": 0})
+    socket.messages.put_nowait(web_call.audio_frame(b"\x01\x02" * 24))
+    original_sleep = asyncio.sleep
+    clock = [10.0]
+    ticks = [0]
+    frame = bridge.AudioBuffer.frame
+    recorded = bridge.BridgeRun()
+    sent = []
+
+    async def advance(seconds):
+        clock[0] += seconds
+        await original_sleep(0)
+
+    def delayed_frame(buffer, now):
+        ticks[0] += 1
+        return bytes(bridge.FRAME_BYTES) if ticks[0] < 35 else frame(buffer, now)
+
+    @asynccontextmanager
+    async def connection(token, assistant_id):
+        async with bridge.recorded_web_call(token, assistant_id, recorded, 5, "http://localhost") as call:
+            yield call
+
+    async def stream(call, _pcm):
+        assert call.playback_drained(clock[0])
+        sent.append(clock[0])
+        ticks[0] = 0
+        socket.messages.put_nowait(web_call.audio_frame(b"\x01\x02" * bridge.FRAME_BYTES * 2))
+        socket.messages.put_nowait(
+            {
+                "type": "transcript",
+                "speaker": "assistant",
+                "text": "Цена — 3000 рублей",
+                "sequence": len(sent),
+            }
+        )
+        await original_sleep(0)
+        return clock[0]
+
+    original_end = web_call.WebCall.end
+
+    async def end(call):
+        assert call.playback_drained(clock[0])
+        await original_end(call)
+
+    fake_time = SimpleNamespace(monotonic=lambda: clock[0])
+    monkeypatch.setattr(web_call.websockets, "connect", lambda *_args, **_kwargs: socket)
+    monkeypatch.setattr(scripted, "web_call", connection)
+    monkeypatch.setattr(scripted, "caller_clip", Mock(return_value=b"caller"))
+    monkeypatch.setattr(scripted, "trailing_silence_seconds", Mock(return_value=0.0))
+    monkeypatch.setattr(web_call.WebCall, "send_pcm", stream)
+    monkeypatch.setattr(web_call.WebCall, "send_silence", AsyncMock())
+    monkeypatch.setattr(web_call.WebCall, "end", end)
+    monkeypatch.setattr(bridge.AudioBuffer, "frame", delayed_frame)
+    for module in (scripted, web_call, bridge):
+        monkeypatch.setattr(module, "time", fake_time)
+    monkeypatch.setattr(asyncio, "sleep", advance)
+    turns = [scripted.Turn("probe", "Сколько стоит?"), scripted.Turn("probe", "Повторите цену")]
+    result = await scripted.run_scripted_call("token", "assistant", "recorded", turns, False)
+    assert result.error is None and len(result.answers) == len(turns)
+    assert recorded.events[-1]["complete"] is True
+    assert any(row["rms"] for row in recorded.audio_frames)
+
+
 async def recorded_journey(monkeypatch, replacing):
     socket = Socket()
     original_sleep = asyncio.sleep
     sent_silence = asyncio.Event()
     clock = [0.0]
+    scenario = team.SCENARIOS[0]
 
     async def immediate_sleep(seconds):
         clock[0] += seconds
         await original_sleep(0)
 
     async def stream(_socket, _pcm):
-        socket.messages.put_nowait({"type": "transcript", "speaker": "user", "text": "Хочу купить лицензию"})
+        socket.messages.put_nowait({"type": "transcript", "speaker": "user", "text": scenario.turns[0]})
         socket.messages.put_nowait({"type": "handoff", "assistant": team.SALES})
 
     async def silence(_call, seconds):
@@ -1209,7 +1595,7 @@ async def recorded_journey(monkeypatch, replacing):
     assert result.audio_bytes == len(b"answer")
     assert result.first_specialist_replies == ["Одна лицензия стоит 3200 рублей"]
     assert result.turn_replies == [["Одна лицензия стоит 3200 рублей"]]
-    assert result.transcript == [("user", "Хочу купить лицензию"), ("assistant", "Одна лицензия стоит 3200 рублей")]
+    assert result.transcript == [("user", scenario.turns[0]), ("assistant", "Одна лицензия стоит 3200 рублей")]
     assert result.caller_audio_sha256
     assert result.terminal_received
     assert result.events[-1]["compensations"] == {"test": 1}

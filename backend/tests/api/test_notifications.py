@@ -1,4 +1,12 @@
+from datetime import timedelta
+from uuid import UUID
+
+from sqlalchemy import select
+
+from src.enums.notification import NotificationChannelKindEnum, NotificationChannelStatusEnum
+from src.models.user_notification_channel import UserNotificationChannel
 from src.services.notification import NotificationService
+from src.utils.time_utils import utcnow
 
 
 async def test_list_channel_catalog_unauthenticated(test_client):
@@ -31,6 +39,47 @@ async def test_start_telegram_enrollment_returns_deep_link(test_client, auth_hea
     assert payload["bot_username"] == "alloya_test_bot"
     assert payload["deep_link"].startswith("https://t.me/alloya_test_bot?start=")
     assert payload["expires_in_seconds"] > 0
+
+
+async def test_expired_enrollment_is_visible_and_retry_replaces_only_its_token(
+    test_client,
+    auth_headers,
+    db_session,
+    test_user,
+    configured_telegram,
+    monkeypatch,
+):
+    service = NotificationService(db_session)
+    first = await service.start_enrollment(test_user.user.id, NotificationChannelKindEnum.TELEGRAM)
+    expired_at = utcnow() + timedelta(minutes=16)
+    monkeypatch.setattr("src.services.notification.utcnow", lambda: expired_at)
+
+    response = await test_client.get("/notifications/channels/bindings", headers=auth_headers)
+    binding = next(item for item in response.json()["items"] if item["kind"] == "telegram")
+    assert binding["status"] == "expired"
+    assert "enrollment_token" not in binding
+    stored = (
+        await db_session.execute(
+            select(UserNotificationChannel).where(UserNotificationChannel.id == UUID(binding["id"]))
+        )
+    ).scalar_one()
+    assert stored.status is NotificationChannelStatusEnum.PENDING
+
+    retry = await test_client.post("/notifications/channels/telegram/enroll", headers=auth_headers)
+    assert retry.status_code == 201
+    assert retry.json()["deep_link"] != first.deep_link
+    response = await test_client.get("/notifications/channels/bindings", headers=auth_headers)
+    assert [(item["id"], item["status"]) for item in response.json()["items"] if item["kind"] == "telegram"] == [
+        (binding["id"], "pending")
+    ]
+    assert (
+        await service.complete_enrollment(
+            NotificationChannelKindEnum.TELEGRAM,
+            first.deep_link.split("start=")[1],
+            "999888",
+        )
+        is None
+    )
 
 
 async def test_start_email_enrollment_is_rejected(test_client, auth_headers):

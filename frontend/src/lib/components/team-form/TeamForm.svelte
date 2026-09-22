@@ -91,17 +91,13 @@
 				<div class="grid gap-3 @2xl:grid-cols-2 @4xl:grid-cols-3">
 					{#each assistants as assistant (assistant.id)}
 						{@const selected = memberIds.includes(assistant.id)}
-						<div
-							class="flex min-w-0 items-center gap-1 rounded-lg border pr-1 {selected
-								? 'border-primary bg-primary/5'
-								: 'border-input'}"
-						>
+						<div class="selection-surface flex min-w-0 items-center gap-1 rounded-lg pr-1">
 							<button
 								type="button"
 								onclick={() => toggleMember(assistant.id)}
 								{disabled}
 								aria-pressed={selected}
-								class="hover:bg-muted/50 focus-visible:ring-ring duration-fast flex min-w-0 flex-1 items-center gap-3 rounded-full p-3 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:opacity-50 motion-reduce:transition-none"
+								class="flex min-w-0 flex-1 items-center gap-3 rounded-[inherit] p-3 text-left focus-visible:outline-none disabled:opacity-50 pointer-coarse:min-h-11"
 							>
 								<Avatar name={assistant.name} seed={assistant.id} size="sm" />
 								<div class="min-w-0 flex-1">
@@ -120,7 +116,7 @@
 									{/if}
 								</div>
 								{#if selected}
-									<Check class="text-primary h-4 w-4 shrink-0" />
+									<Check class="text-primary h-4 w-4 shrink-0" aria-hidden="true" />
 								{/if}
 							</button>
 							<Button

@@ -22,9 +22,228 @@ make manual M=<harness> [ARGS="..."]
 Run it after any prompt/control-plane change and before a prod push; it is an instrument, not a CI gate.
 `CALLER=gemini` swaps the data-capture caller when OpenAI credits are dry. The compose backend does NOT
 hot-reload: `docker compose restart backend` before any live run, or you measure stale code.
-Gemini consumes assistant audio through the shared bounded playback buffer at real-time speed and
-honours `stop_playback`. Earlier unpaced runs could let the actor hear words before their playback
-time; keep those failures, but do not compare their interruption timing as an unchanged instrument.
+The shared salon fixture explicitly disables integration/MCP connections; a caller or KB
+evaluation must not inherit unrelated workspace tools. Capability experiments opt in to
+their declared connections. Keep actual exposed tool names in retained provider traces.
+Synthetic callers consume assistant audio through the shared bounded playback buffer at real-time
+speed. Both `stop_playback` and `user_speaking=true` discard unheard audio, matching the browser;
+`user_speaking=false` does not. Earlier unpaced or stop-only runs could let the actor hear words a
+browser caller would not. Retain those failures with that limitation, not as calibrated browser
+playback evidence. Received PCM alone does not establish what was heard.
+
+For scripted recordings, `_caller_bridge.py:recorded_web_call` attaches the same
+paced buffer to `WebCall`. The scripted driver waits for this actual queue and
+its last frame, not only estimated received duration. Terminal frames do not
+discard queued audio; explicit interruption does. Recorder failure or drain
+timeout preserves incomplete artifacts and fails the attempt. This is simulated
+playout, not physical-device playback certification.
+
+Goodbye scenarios must observe `call_ended` with `reason=assistant_request` after
+all planned inputs, with a complete audible reply and drained playback. Give the
+server the existing bounded ending grace before client cleanup; `client_end`,
+missing/unknown reasons and transport errors cannot pass a natural-ending check.
+Ordinary non-ending journeys may still use client cleanup. Rescore retained
+failures separately without overwriting their original artifacts or verdicts.
+
+`check_turn_taking.py:Playback` is a received-audio estimate, not paced browser
+playout reporting. Its queued-duration wait can miss streamed KB audio and later
+cut into an idle check-in instead of the requested answer. Inspect the actual
+overlap and source; a `PASS` for a later clip does not certify the intended
+journey, and `NO-OVERLAP` is missing coverage. Playback-end repairs require explicit
+playout-state events alongside PCM, through handler replay or a paced client.
+
+The caller buffer takes the run's explicit finite playback budget. The scripted
+driver waits for playback and final transcript revisions, up to its 120-second
+measurement bound; exceeding it is a recorded harness error, never permission to
+score received text as a delivered answer or start the next question. This is not
+a product latency target. Its reply clock excludes retired audio and recognizes
+revised filler placeholders and handoffs, but measures receipt rather than device
+playout. Use the server's source-labelled answer timings and paced recordings
+together; negative or unavailable per-probe timing remains unknown.
+
+## Reviewing retained evidence (offline)
+
+`backend/scripts/review_evaluation.py` renders the existing conversation reports or
+a frozen tool-loading directory without providers, database access, a new result
+store or a paid run. From the repository root:
+
+```sh
+uv run --project backend python backend/scripts/review_evaluation.py report \
+  --run baseline=backend/output/baseline.json --run candidate=backend/output/candidate.json \
+  --output backend/output/comparison.html
+uv run --project backend python backend/scripts/review_evaluation.py report \
+  --tool-loading backend/output/tool-loading-run --output backend/output/tool-loading-run/review.html
+```
+
+Conversation inputs are the individual `check_team_collaboration` / robustness
+reports (`planned_cases`, `requested_repeats`, `runs`), not the core-bank aggregate.
+Use matching block files for a core-bank comparison. Both commands refuse to
+overwrite a previous report. Keep the HTML beside the retained artifacts: links
+and audio are relative. Serve only on loopback, with HTTP range support so Chrome
+can seek recordings. Use the installed frontend preview server from the repo root:
+
+```sh
+node frontend/node_modules/vite/bin/vite.js preview backend --outDir output \
+  --host 127.0.0.1 --port 8874 --strictPort
+```
+
+Python's basic `http.server` plays WAV files but does not provide the byte-range
+support needed here. Do not publish private transcripts or raw provider/tool evidence.
+
+The view retains all declared attempts, errors and missing results; successful
+mechanisms are diagnostics, not customer outcomes. Failed checks cannot be offset
+by latency, cost or another success. New tool-loading results expose the existing
+safety checks separately and record their scorer hash. Older artifacts remain
+unchanged: absent safety/timing/cost provenance is unknown, not a retrospective
+pass. Completed-reply timing is paced-player drain time on successful tool-loading
+cases, including speech duration; conversation reports do not measure that boundary.
+Known metered cost subtotals are not complete provider costs. The viewer does not
+rescore calls or certify matching runtime/scorer configuration.
+
+### Automated Russian voice comparison
+
+`bench_voice_amplua` retains its native realtime voice/role compatibility sweep
+(`--suite catalog`). Its `--suite prosody` mode isolates acoustic delivery with
+twelve frozen Russian micro-dialogue contexts and prescribed replies: welcome,
+price, corrected quantity, choice, frustration, reassurance, sensitive refusal,
+unknown action outcome, slow read-back, technical names, light humour and farewell.
+This is contextual reading, not an adaptive conversation or a production release gate.
+
+The matched bank uses Lera friendly (the current demo setting), Lera neutral,
+Marina neutral and Marina friendly separately through native Yandex realtime and
+buffered SpeechKit v3, plus GPT-Live/Marin as a reference, not an assumed winner.
+Realtime providers receive the same frozen spoken cue; SpeechKit receives the
+same reply text and voice/role, but has no dialogue-context instruction input.
+The default two repeats give 216 planned captures. Orders rotate and reverse
+between repeats. Failed or unstarted attempts remain in the denominator; there
+are no replacement retries. SpeechKit retains its production bounded retry policy.
+
+From the repository root, using a **new** output directory and paid-QA authority:
+
+```sh
+uv run --directory backend python -m tests.manual.bench_voice_amplua \
+  --suite prosody --repeats 2 --output output/voice-sound-run
+uv run --directory backend --with praat-parselmouth==0.4.7 \
+  python -m tests.manual.bench_voice_amplua --suite prosody \
+  --phase prepare --output output/voice-sound-run
+uv run --directory backend --with praat-parselmouth==0.4.7 \
+  python -m tests.manual.bench_voice_amplua --suite prosody \
+  --phase controls --output output/voice-sound-run
+uv run --directory backend python -m tests.manual.bench_voice_amplua \
+  --suite prosody --phase assess --output output/voice-sound-run
+uv run --directory backend python -m tests.manual.bench_voice_amplua \
+  --suite prosody --phase summarize --output output/voice-sound-run
+```
+
+Requires FFmpeg and Yandex/OpenAI/Google credentials; Praat is an ephemeral QA
+dependency, not part of the application. `--only brief_price --repeats 1` is a
+nine-arm pilot, not the full bank. Collection snapshots measured source files and
+records model IDs, raw events, audio offsets, configuration and request clocks.
+Keep source frozen during each phase. Evaluations have their own source snapshot
+under `evaluations/<label>`; `--label` defaults to the judge version. A new label
+can evaluate the same retained audio without regenerating voices or overwriting
+failed scores. `--only` also selects assessment cases for instrument pilots. Each
+phase refuses existing outputs; do not delete failures to produce a cleaner result.
+
+Preparation is offline, in a separate process from provider capture. It retains
+native PCM24 and applies a declared 300–3400 Hz bandpass, 8 kHz resampling and G.711
+mu-law roundtrip. That is **controlled codec degradation, not a real PSTN call**.
+Pitch uses the embedded Praat version's raw autocorrelation; F0 range, energy,
+pauses and clipping are diagnostics, not a perceptual naturalness score.
+
+The anonymous audio judge in `_judge.py:judge_audio` hears recordings, not provider
+names or the prescribed transcript. It reports separate expressiveness,
+intelligibility, contextual appropriateness, rhythm and texture ratings, a heard
+transcript and quoted issues linked to exact clip bounds. Each request contains
+**one** PCM WAV with one-second separators and an explicit sample-ID/time table,
+respecting the model's [documented one-audio-file limit](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-1-pro).
+Sample counts/IDs are enforced locally, rather than through dynamically expanded
+provider-schema constraints. Wire errors and malformed responses remain retained
+with their available metering. Requests are bounded to two in flight. Outer silence
+is removed with 250 ms padding
+only for this delivery judgment; originals, internal pauses and latency remain.
+No loudness normalization is applied, so native level remains a confound. Script
+edit distance includes pronunciation/wording and judge-ASR errors: it is **not**
+human-labelled WER. Ratings are ordinal proxies, not a calibrated human preference.
+The judge also [preprocesses audio](https://ai.google.dev/gemini-api/docs/audio#technical-details-about-audio);
+its ratings do not establish lossless, full-band acoustic fidelity.
+
+Controls use identical duplicates in reversed presentation orders, pitch-flattened
+speech, silence, reversed speech and a wrong-context recording. Failed controls
+invalidate the affected interpretation; never substitute pitch range for meaning
+or average away missing speech. The summary also checks identical judged waveforms
+across the real bank; passing the explicit controls alone is insufficient.
+`evaluations/<label>/summary.json` separates distributions, availability, controls,
+duplicate-rating drift and latency. Provider first-audible-packet latency is measured after the
+cue; SpeechKit time is complete-buffer readiness after text submission. Neither
+includes production retrieval, endpointing or device playback. Live metering is a
+known subtotal, not the cost of the entire experiment. No production voice setting
+is changed by this harness.
+
+The 2026-09-21 pilot captured 216/216 recordings, but the grouped audio judge is
+**not calibrated for voice selection**: 405/432 verdicts returned and 102/125
+identical-audio groups had different ratings, despite passing the small explicit
+controls. The 2026-09-22 single-clip calibration also failed: 84 structured verdicts
+from 138 planned slots. After the account refill, two further audio requests
+disconnected; 14 unstarted slots remain. All six development silence controls
+invented speech; unchanged audio received lower texture scores under incompatible
+text context. The original evidence is retained in
+`backend/output/voice-calibration-20260922.oT73yI/RESULTS.md`.
+
+A separate low-thinking pilot isolated blind acoustic scoring from contextual
+appropriateness: 58/58 requests returned, silence abstention passed 10/10 and
+wrong-context detection 6/6. However, flattened pitch was detected in only 1/4
+pairs and rhythm repeats disagreed. This instrument remains unsuitable for voice
+ranking; no new synthesis or production setting changed. Candidate-held-out clips,
+per-axis coverage, usage and limitations are in
+`backend/output/voice-calibration-20260922.oT73yI/REFILL_RESULTS.md`. Do not regenerate
+the full voice bank until the evaluator passes the retained rejection controls.
+No new synthesis or production voice change. Keep this scorer diagnostic, not an
+automatic promotion gate or public ranking; returned scores are not validated scores.
+The v1 corpus also omitted an entrance fact from the slow-readback context while
+prescribing it in the reply. `contextual-readings-v2` corrects that context for
+future captures; never rewrite the frozen v1 manifest. The retained report is
+`backend/output/voice-sound-20260921/RESULTS.md`.
+
+### Native Russian listening comparisons
+
+Use retained recordings from the existing matched scenarios in the [behavior matrix](../BEHAVIOUR_MATRIX.md#natural-conversation-acceptance), not a new caller harness. Synthetic callers expose repeatable failures; they do not establish how native Russian customers feel. Human review is an optional separate evidence layer, not a dependency of the automated iteration pipeline or a replacement for action-safety checks.
+
+Before listening, freeze the question, source/configuration, cases and scoring. Give native listeners neutral A/B audio copies with randomized, counterbalanced order; keep the arm mapping and automated verdicts separate until judgments are recorded. The ordinary offline report is labeled and therefore is **not** a blinded listening interface. Keep pauses, interruptions, unsuccessful attempts and the necessary preceding context; do not trim away the wait being evaluated. Match caller audio/level and describe unavoidable differences, including recognizable voices that may defeat blinding.
+
+Ask which conversation required less effort, preserved the caller's control and reached the correct outcome, with A/B/tie/unassessable and an audio timestamp explaining the choice. Note repeated requests for known facts, unanswered questions, omitted conditions, unnecessary introductions and whether criticism changed the next answer. Evaluate voice pleasantness separately. Required read-back or disclosure is not needless bureaucracy. Listening can flag a false promise but cannot establish a vendor write: verify its receipt/state separately.
+
+Record in the existing run's `RESULTS.md`: case/repeat, audio ranges, presentation order, anonymous reviewer ID, native-language familiarity, task brief, choice, reasons, and arm mapping after unblinding. Report listener count, disagreement, excluded/unassessable recordings and author involvement. The developer/founder recognizing an arm is useful review, not independent blinded evidence. Do not promote a small preference sample into a market-wide claim or let it compensate for a safety failure.
+
+### From a retained failure to a handler replay
+
+Extract an explicit zero-based `[first, stop)` window of **provider** events into
+the existing `{ "events": [...] }` capture format:
+
+```sh
+uv run --project backend python backend/scripts/review_evaluation.py replay \
+  backend/output/provider.json --first 4 --stop 18 \
+  --external-state backend/output/result.json --output backend/output/replay-candidate.json
+```
+
+`--external-state` is optional and accepts a tool-loading result; it retains the
+vendor sequence and resulting bookings/notes, not a fabricated success receipt.
+The extractor preserves response/item IDs and event order, hashes the source and
+refuses stripped audio frames. It does not manufacture missing PCM, clocks,
+classifier decisions, transport acknowledgements or expected outcomes. Review and
+de-identify any capture before committing it; retain the original separately.
+
+Feed the minimized `events` into `tests/handlers/_replay.py:_Tape` through the real
+handler/provider adapter, with the existing `replay_boundaries` or `lifecycle_leg`
+fixture. Keep only the events needed to reproduce the fault, prove red/green on
+both legs where relevant, and assert received audio, retained history or actual
+external state. `_Tape` is ordered delivery, not a timing/acoustic simulator.
+For MCP timeouts, place the failure after the synthetic vendor mutates its state,
+retry through the dispatcher, and assert one record in the correct account and
+an unknown receipt—not merely a call count or a model's confirmation. The existing
+`test_tool_loading.py:test_loading_retry_after_lost_receipt_keeps_one_real_vendor_record`
+is the worked example. A replay candidate is not regression coverage until those
+assertions exist; fresh model and acoustic/PSTN evaluation remain separate.
 
 ## Progressive tool loading (QA only)
 
@@ -124,6 +343,15 @@ including mixed known/unknown totals; explicit metered zero remains zero. Gemini
 metadata is retained without invented rates. OpenAI estimates require consistent
 modality/cache breakdowns and are not full provider bills. Caller goals are unchanged.
 
+Replay evidence must retain the actual caller PCM sent to alloya, including codec
+degradation and silence, for every caller adapter. The two recordings share a
+monotonic origin; frame offsets identify the delivered samples without compressing
+pauses. WAV padding is not transmitted silence: exact wire replay must use each
+frame's timestamp, byte offset and length, not stream the padded file continuously.
+Failed sends are not recorded as delivery. Transcripts alone cannot recover missing
+caller audio or certify that the actor followed its scenario. Review actor fidelity
+and each question's answer window separately from the final goal score.
+
 ## GPT-Live caller experiment
 
 `check_data_capture --caller live` and `probe_realtime_caller --caller-model gpt-live-1
@@ -132,8 +360,11 @@ Both free callers use the same continuous, paced PCM24 bridge. `--telephony` app
 a stateful 24→8→24 kHz G.711 μ-law round trip to caller audio; `--snr` adds seeded
 frame-relative noise before encoding. This is controlled degradation over web-call,
 not PSTN or a calibrated physical noise environment. Assistant output is paced to
-the caller independently, including silence, and `stop_playback` clears unheard audio.
-Each queue is bounded to 30 seconds; overflow fails the run instead of dropping audio.
+the caller independently, including silence; both browser stop signals above clear unheard audio.
+Queues use the caller's explicit finite run budget; overflow fails the run instead
+of dropping audio. The buffered beat director uses PCM resampling through 8 kHz
+and optional band-limited noise, not G.711. These are different acoustic conditions;
+record the actual path when comparing results.
 
 Live starts at `session.started`, retains original transcript fragments and timeline
 intervals, and has no utterance-done event. It therefore does not support the buffered
@@ -214,6 +445,15 @@ Raw frames remain in the report; late amendments cannot become fresh specialist 
 or additional caller turns. Frames without a sequence retain the last-speaker replacement
 fallback. Previously unseen transcript rows and audio still use caller-send windows;
 sequence matching does not infer the origin of an unseen delayed response or prove playback.
+
+The shared scripted scorer compares concatenated caller spans with the actual scripted
+question in each send window, using the existing case/punctuation/Russian-number-normalized
+WER calculation. More than 20% word error fails this content-integrity smoke check;
+missing window identity or disagreement between the folded wire history and transcript
+also fails. Legitimate segmentation and spoken repetition are allowed. The tolerance is
+not a calibrated ASR target or evidence that critical entities survived: scenario-specific
+price, identity, action and handoff checks remain separate hard requirements. Only the
+explicit interruption scenario exempts its interrupted turns from complete-input matching.
 
 The corrected-context journey requires exactly Sales → Support, the configured price
 on the first turn, the error-17 remedy on the third turn and all corrected entities
@@ -343,7 +583,7 @@ writes the provider-evidence table.
 | `probe_callback_extract` | Does the real extractor distinguish callback authorization from visits/deliveries, preserve genuine mixed requests, extract dictated numbers and resolve callback time? Scores authorization first, as the executor does; a rejected request's unused fields are not a booking. Includes the retained production transcript, distractor digits and explicit callback-offer controls. | real model — kopecks |
 | `check_dashboard_numbers` | Recomputes the analytics summary, per-assistant rows and the daily series from raw SQL and compares them with the API. Run after touching analytics, billing cost columns or the call status machine. | dev stack up, seed user |
 | `probe_concurrency` | Dials N simultaneous inbound calls through our own SIP edge (loopback trunk, deleted afterwards) and counts rooms, established sessions and answered turns. `--window` is the maintenance-window form: widens the platform inbound trunk to admit the loopback INVITE, probes, restores the trunk exactly, and refuses to start while any room is live. Works on the e2e stack; on prod the inbound trunk admits only the carrier's address, so use `deploy/probe-concurrency.sh <ctx> <ns>` only after widening it in a maintenance window, or measure with real calls. | LiveKit API + DB of the target stack |
-| `check_demo_truthfulness` | Does the demo assistant answer the questions prospects actually ask (SMS? интеграции? перевод при занятом менеджере? свой номер? скорость?) truthfully — required facts present, known fabrications absent? 8-probe bank against the live demo config + KB; retries narrated turns; ≥7/8 floor (one Yandex flake allowed). `--full-handler` sends the same bank through real browser audio, VAD, shared KB compensation and SpeechKit, and reports caller-heard reply latency; use that arm after KB/control-plane changes. | real Yandex — kopecks |
+| `check_demo_truthfulness` | 14 prospect questions through the actual demo assistant and shared KB/recovery: security, personal-data duties, MCP/OpenClaw, booking, CRM, notifications, callbacks, speed and own number. `--only <name>` is repeatable; `--runs N --output output/<unique>.json` retains all planned/started attempts, answers, ASR/wire events and model verdicts. Truth, complete text/audio and handler answer-timing checks must all pass; no replacement retries or flake allowance. See demo QA notes below. | real Yandex + pinned judge |
 | `probe_kb_synth_brevity` | Does the off-band KB voice compress dense facts (rate tables, tariff grids) to a spoken headline + follow-up offer instead of reading them aloud — grounded, ≤4 sentences, no «Я узнала» narration? Also reports how many answers fit the 6s off-band deadline (informational: dense KBs ride the grounded redrive). | real Yandex (store + synthesis) — kopecks |
 | `probe_stt_post_transfer` | Can SpeechKit transcribe the caller↔operator legs from BYTES (no bucket), with per-channel attribution and word timings? | real SpeechKit — kopecks |
 | `probe_knowledge_contract` | Does `FakeKnowledgeBackend` still behave like the real Yandex vector store? Runs the CI contract against the real service. | real Yandex — kopecks |
@@ -352,7 +592,7 @@ writes the provider-evidence table.
 | `probe_realtime_caller` | Realtime caller plus opt-in GPT-Live free caller driving `/web-call`; controlled beat tests remain Realtime-only. | OpenAI key, synthetic localhost workspace only; paid manual QA |
 | `probe_mcp_team` | MCP tools reaching a team assistant end to end. 2026-09-16: 0/5 on the dev stack — the provider cancels every response (`turn_detected`) before the tool or the route fires; see docs/quality.md. | **blocked**: same |
 | `bench_frame_processing` | The 20 ms audio-frame CPU budget. | free |
-| `bench_voice_amplua` | `VOICE_AMPLUA_COMPATIBILITY` vs the live provider — catches voice-enum rot. | real SpeechKit |
+| `bench_voice_amplua` | Native realtime voice/role compatibility; `--suite prosody` adds the frozen automated Russian delivery bank above. | Yandex; prosody also OpenAI + Google |
 | `sim_unit_economics` | Offline cost coverage, utilization/answer-rate sensitivity and partner-adjusted contribution; explicit BYN/KZT scenarios. | free |
 
 `_provider_facts` is not a harness — it is the writer behind [`PROVIDER_FACTS.md`](PROVIDER_FACTS.md), where the
@@ -365,6 +605,38 @@ This is a direct-provider probe, not handler/PSTN clearance. For the complete br
 `make manual M=check_team_collaboration ARGS="--set reception --only separate_transcript_spans --runs 3 --output output/transcript-spans.json"`.
 Its scorer checks both the caller's separate transcript rows and audible replies; correct answers cannot mask
 accumulated caller history. Earlier-word revision, echo and reconnect orderings remain deterministic dual-handler tests.
+
+### Demo knowledge QA
+
+`check_demo_truthfulness` uses the configured demo assistant, not an empty provider session or a canned answer.
+After changing its prompt, restart the development backend. Upload the current `about-alloya.md` through the
+normal knowledge service, wait for READY and verify the demo's attached provider file before measuring.
+`services/demo.py:ensure_demo_assistant` updates the prompt but does not upload that file; a code deployment
+alone does not refresh the production KB. Preserve previous documents when replacing the attachment.
+
+Run locally with explicit host endpoints:
+
+```sh
+DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5432/alloya \
+REDIS_URL=redis://localhost:6379/0 \
+make manual M=check_demo_truthfulness ARGS="--runs 1 --output output/demo-<unique>.json"
+```
+
+The report pins source/prompt hashes, store, model, cases and wait budget. Archive the indexed document hash
+and provider file ID alongside it. The scripted caller reuses the conversation driver's queued-audio drain
+before continuing, and scores the final canonical revisions inside each captured response window. Earlier
+packet-gap waits could interrupt buffered speech and score the original, unheard text as complete.
+The shared playback measurement bound is separate from the response deadline: inspect
+wire events before calling a blank or unsettled result silence. `call_ended.turn_latency.felt` is the handler's estimated
+end-of-speech → answer-audio timing; it excludes filler but does not measure device/network playout or answer
+completion. Legacy `DepthResult.substantive_latencies` can misattribute delayed transcript revisions and is
+not this gate's timing source.
+
+Review transcripts against the source facts. Calibration on 2026-09-19 found both false positives and false
+negatives from the pinned judge, including a false personal-data exemption it accepted. A narrow regression
+guard rejects that observed wording, not every possible legal misstatement. Keep original failures and manual
+adjudication separate. These synthetic browser-audio calls are not physical-PSTN, native-listener or actual
+OpenClaw-installation certification; product questions do not prove the actions they describe were executed.
 
 ## Unit economics: scenario evidence, not an investor margin claim
 

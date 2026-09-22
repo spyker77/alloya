@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	import { Pencil, Play } from '@lucide/svelte';
+	import { Check, Pencil, Play } from '@lucide/svelte';
 	import { VoiceOrb } from '$lib/components/ui/voice-orb';
 	import { Equalizer } from '$lib/components/ui/equalizer';
 	import { Spinner } from '$lib/components/ui/spinner';
@@ -116,16 +116,15 @@
 						onclick={() => selectVoice(v)}
 						{disabled}
 						aria-pressed={active}
-						class={cn(
-							'card-interactive flex items-center gap-2 rounded-full border px-3 py-2 text-left text-sm disabled:opacity-60',
-							active ? 'border-primary bg-primary/10 text-primary shadow-soft' : 'border-border hover:bg-muted/60'
-						)}
+						class="selection-surface flex min-w-0 items-center gap-2 rounded-full px-3 py-2 text-left text-sm"
 					>
 						<span class="truncate">{voiceLabel(v)}</span>
 						{#if isVoiceLoading(v)}
 							<Spinner size="sm" class="text-primary ml-auto shrink-0" />
 						{:else if isVoiceBusy(v)}
 							<Equalizer class="ml-auto shrink-0" />
+						{:else if active}
+							<Check class="text-primary ml-auto h-4 w-4 shrink-0" aria-hidden="true" />
 						{/if}
 					</button>
 				{/each}
@@ -145,12 +144,10 @@
 					onclick={() => selectAmplua(a)}
 					{disabled}
 					aria-pressed={active}
-					class={cn(
-						'card-interactive rounded-full border px-3 py-2 text-sm disabled:opacity-60',
-						active ? 'border-primary bg-primary/10 text-primary shadow-soft' : 'border-border hover:bg-muted/60'
-					)}
+					class="selection-surface flex items-center gap-2 rounded-full px-3 py-2 text-sm"
 				>
 					{ampluaLabel(a)}
+					<Check class="text-primary h-4 w-4 shrink-0 {active ? '' : 'invisible'}" aria-hidden="true" />
 				</button>
 			{/each}
 		</div>

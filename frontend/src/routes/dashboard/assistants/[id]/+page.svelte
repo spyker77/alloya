@@ -219,6 +219,7 @@
 	let recordingEnabled = $state(true);
 	let recordingConsentMessage = $state('');
 	let transcriptEmails = $state<string[]>([]);
+	let transcriptEmailDraft = $state('');
 	let forwardPhoneNumber = $state('');
 	let selfImproveEnabled = $state(false);
 	let selectedKnowledgeDocIds = $state<string[]>([]);
@@ -242,6 +243,7 @@
 		recordingEnabled: boolean;
 		recordingConsentMessage: string;
 		transcriptEmails: string[];
+		transcriptEmailDraft: string;
 		forwardPhoneNumber: string;
 		selfImproveEnabled: boolean;
 		selectedKnowledgeDocIds: string[];
@@ -262,6 +264,7 @@
 			recordingEnabled,
 			recordingConsentMessage,
 			transcriptEmails: [...transcriptEmails],
+			transcriptEmailDraft,
 			forwardPhoneNumber,
 			selfImproveEnabled,
 			selectedKnowledgeDocIds: [...selectedKnowledgeDocIds],
@@ -289,6 +292,7 @@
 		recordingEnabled = assistantData.recording_enabled ?? true;
 		recordingConsentMessage = assistantData.recording_consent_message || '';
 		transcriptEmails = assistantData.transcript_email_recipients ?? [];
+		transcriptEmailDraft = '';
 		forwardPhoneNumber = assistantData.forward_phone_number || '';
 		selfImproveEnabled = assistantData.self_improve_enabled ?? false;
 		selectedKnowledgeDocIds = (assistantData.knowledge_documents ?? []).map((doc) => doc.id);
@@ -523,6 +527,7 @@
 					bind:recordingEnabled
 					bind:recordingConsentMessage
 					bind:transcriptEmails
+					bind:transcriptEmailDraft
 					bind:forwardPhoneNumber
 					bind:selectedKnowledgeDocIds
 					bind:selfImproveEnabled

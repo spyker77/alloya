@@ -34,6 +34,7 @@
 		Table,
 		TableBody,
 		TableCell,
+		TableLinkCell,
 		TableHead,
 		TableHeader,
 		TableRow,
@@ -127,9 +128,8 @@
 		}
 	};
 
-	function openCall(event: MouseEvent | KeyboardEvent, call: Call) {
+	function openCall(event: MouseEvent, call: Call) {
 		if (!isPlainCallNavigation(event)) return;
-		if (event instanceof KeyboardEvent && event.target !== event.currentTarget) return;
 		event.preventDefault();
 		void navigateToCall(call);
 	}
@@ -740,14 +740,12 @@
 									{#each sortedCalls as call (call.id)}
 										{@const assistant = call.assistant_id ? assistantById.get(call.assistant_id) : undefined}
 										{@const assistantName = assistant?.name ?? call.assistant_name ?? null}
-										<TableRow
-											class="table-row-interactive cursor-pointer"
-											onclick={(event) => openCall(event, call)}
-											role="button"
-											tabindex={0}
-											onkeydown={(event) => openCall(event, call)}
-										>
-											<TableCell>
+										{@const link = {
+											href: callDetailHref(call),
+											onclick: (event: MouseEvent) => openCall(event, call)
+										}}
+										<TableRow class="table-row-interactive">
+											<TableLinkCell {...link}>
 												<div class="flex items-center gap-2">
 													{#if call.direction === CallDirection.OUTGOING}
 														<Send class="text-success-700 h-4 w-4" />
@@ -757,14 +755,9 @@
 														<span>{m.calls_direction_incoming()}</span>
 													{/if}
 												</div>
-											</TableCell>
-											<TableCell>
-												<a
-													href={callDetailHref(call)}
-													onclick={(event) => openCall(event, call)}
-													class="focus-visible:ring-ring rounded-sm font-medium focus-visible:ring-2 focus-visible:outline-none"
-													>{callCounterparty(call)}</a
-												>
+											</TableLinkCell>
+											<TableLinkCell {...link} primary>
+												<span class="font-medium">{callCounterparty(call)}</span>
 												{#if call.match?.snippet}
 													<span class="mt-0.5 block max-w-xs truncate"
 														><span class="text-muted-foreground/70 text-[11px]"
@@ -772,8 +765,8 @@
 														><HighlightedSnippet text={call.match.snippet} /></span
 													>
 												{/if}
-											</TableCell>
-											<TableCell>
+											</TableLinkCell>
+											<TableLinkCell {...link}>
 												{#if assistantName}
 													<div class="flex items-center gap-2">
 														{#if assistant}
@@ -789,13 +782,13 @@
 												{:else}
 													<span class="text-muted-foreground text-sm">—</span>
 												{/if}
-											</TableCell>
-											<TableCell>{formatDuration(call.duration)}</TableCell>
-											<TableCell>{callCostLabel(call.billed_cost, call.currency)}</TableCell>
-											<TableCell>
+											</TableLinkCell>
+											<TableLinkCell {...link}>{formatDuration(call.duration)}</TableLinkCell>
+											<TableLinkCell {...link}>{callCostLabel(call.billed_cost, call.currency)}</TableLinkCell>
+											<TableLinkCell {...link}>
 												<StatusBadge kind="call" status={call.status} />
-											</TableCell>
-											<TableCell>
+											</TableLinkCell>
+											<TableLinkCell {...link}>
 												{#if call.sentiment}
 													<Badge
 														variant={call.sentiment === Sentiment.POSITIVE
@@ -816,10 +809,10 @@
 												{:else}
 													<span class="text-muted-foreground text-sm">—</span>
 												{/if}
-											</TableCell>
-											<TableCell>
+											</TableLinkCell>
+											<TableLinkCell {...link}>
 												<span class="text-muted-foreground text-sm">{formatDate(call.created_at)}</span>
-											</TableCell>
+											</TableLinkCell>
 											{#if hasActionableCall}
 												<TableCell class="text-right">
 													{#if call.status === CallStatus.PROCESSING}

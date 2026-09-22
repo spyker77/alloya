@@ -184,12 +184,13 @@ describe('computeEmployeeCost', () => {
 	});
 
 	it('employee cost exceeds Alloya cost across entire slider range', () => {
-		for (let calls = SLIDER.CALLS_MIN; calls <= SLIDER.CALLS_MAX; calls += 20) {
-			for (let dur = SLIDER.DURATION_MIN; dur <= SLIDER.DURATION_MAX; dur += 2) {
+		for (let calls = SLIDER.CALLS_MIN; calls <= SLIDER.CALLS_MAX; calls += SLIDER.CALLS_STEP) {
+			for (let dur = SLIDER.DURATION_MIN; dur <= SLIDER.DURATION_MAX; dur += SLIDER.DURATION_STEP) {
 				const minutes = computeMonthlyMinutes(calls, dur);
 				const employeeCost = computeEmployeeCost(calls, dur);
 				const { cost: alloyaCost } = findBestTier(minutes);
 				expect(employeeCost).toBeGreaterThan(alloyaCost);
+				expect(alloyaCost).toBe(Math.min(...PRICING_TIERS.map((tier) => computeTierCost(tier, minutes))));
 			}
 		}
 	});

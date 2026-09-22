@@ -9084,9 +9084,11 @@
           },
           "transcript_email_recipients": {
             "items": {
-              "type": "string"
+              "type": "string",
+              "format": "email"
             },
             "type": "array",
+            "maxItems": 200,
             "title": "Transcript Email Recipients",
             "description": "Email addresses to receive call transcript"
           },
@@ -9730,9 +9732,11 @@
           },
           "transcript_email_recipients": {
             "items": {
-              "type": "string"
+              "type": "string",
+              "format": "email"
             },
             "type": "array",
+            "maxItems": 200,
             "title": "Transcript Email Recipients"
           },
           "forward_phone_number": {
@@ -14509,6 +14513,7 @@
         "type": "string",
         "enum": [
           "pending",
+          "expired",
           "active",
           "disabled",
           "error"

@@ -13,7 +13,7 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
-from tests.e2e.audio import speech_like_pcm
+from tests.e2e.audio import INJECTED_VOICE_HZ, speech_like_pcm
 from yandex.cloud.ai.stt.v3 import stt_pb2, stt_service_pb2_grpc
 from yandex.cloud.ai.tts.v3 import tts_pb2, tts_service_pb2_grpc
 
@@ -70,7 +70,7 @@ def synthesized_chunks(request: tts_pb2.UtteranceSynthesisRequest, shape: Speech
         return [SILENT_FRAME] * shape.chunks
     rate = requested_sample_rate(request)
     total_samples = shape.chunks * CHUNK_BYTES // 2
-    voice = speech_like_pcm(total_samples * 1000 // rate + 1, rate)[: total_samples * 2]
+    voice = speech_like_pcm(total_samples * 1000 // rate + 1, rate, INJECTED_VOICE_HZ)[: total_samples * 2]
     return [voice[i : i + CHUNK_BYTES] for i in range(0, len(voice), CHUNK_BYTES)]
 
 

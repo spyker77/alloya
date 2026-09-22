@@ -121,6 +121,7 @@ class CallerLine:
         self._drained = asyncio.Event()
         self._drained.set()
         self.heard: list[tuple[float, float]] = []
+        self.heard_pcm: list[tuple[float, bytes]] = []
         self.echoed_frames = 0
         self.subscribed_at: float | None = None
         self.peak_rms = 0.0
@@ -138,6 +139,7 @@ class CallerLine:
         level = rms(pcm)
         self.peak_rms = max(self.peak_rms, level)
         self.heard.append((now, level))
+        self.heard_pcm.append((now, pcm))
         if self._echo_gain > 0:
             self._echo.append((now + self._echo_delay, attenuate(pcm, self._echo_gain)))
 

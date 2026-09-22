@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; media-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>аллоя · Evaluation evidence</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #f7f6f8; --card: #fff; --text: #202027; --muted: #62616b; --line: #dcdbe1; --bad: #a51d38; --good: #197244; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #18171d; --card: #232229; --text: #f3f1f5; --muted: #b4b0bf; --line: #45414f; --bad: #ff9ead; --good: #82d7ac; } }
+    body:has(#theme-light:checked) { color-scheme: light; --bg: #f7f6f8; --card: #fff; --text: #202027; --muted: #62616b; --line: #dcdbe1; --bad: #a51d38; --good: #197244; }
+    body:has(#theme-dark:checked) { color-scheme: dark; --bg: #18171d; --card: #232229; --text: #f3f1f5; --muted: #b4b0bf; --line: #45414f; --bad: #ff9ead; --good: #82d7ac; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 system-ui, sans-serif; }
+    main { max-width: 1200px; padding: 32px 20px 64px; margin: auto; }
+    h1, h2, h3, p { margin: 0 0 12px; }
+    h1 { font-size: clamp(1.8rem, 4vw, 2.8rem); letter-spacing: -.04em; }
+    h2 { margin-top: 32px; }
+    a { color: inherit; text-underline-offset: 3px; overflow-wrap: anywhere; }
+    a:focus-visible, summary:focus-visible { outline: 3px solid var(--text); outline-offset: 4px; }
+    .muted { color: var(--muted); }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .grid:has(> :only-child) { grid-template-columns: 1fr; }
+    .card { min-width: 0; padding: 20px; border-radius: 16px; background: var(--card); margin-bottom: 16px; }
+    .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; background: var(--bg); font-weight: 600; }
+    .passed { color: var(--good); } .failed, .error { color: var(--bad); }
+    .incomplete, .unstarted { color: var(--muted); }
+    .facts { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; margin: 12px 0; }
+    .facts dt, .facts dd { margin: 0; } .facts dd { font-variant-numeric: tabular-nums; }
+    details { margin-top: 12px; } summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; max-height: 440px; overflow: auto; background: var(--bg); padding: 12px; border-radius: 8px; }
+    .turn { padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+    .turn span { display: block; color: var(--muted); font-size: 13px; }
+    ul { padding-left: 22px; overflow-wrap: anywhere; } nav { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 20px 0; }
+    audio { display: block; width: 100%; margin: 12px 0; }
+    fieldset { display: flex; flex-wrap: wrap; gap: 12px; border: 0; padding: 0; margin: 16px 0; color: var(--muted); }
+    legend { font-size: 13px; } label { display: inline-flex; align-items: center; gap: 4px; }
+    @media (max-width: 719px) { .grid { grid-template-columns: 1fr; } }
+    @media (pointer: coarse) { summary, nav a, label { min-height: 44px; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <p class="muted">аллоя / local QA</p>
+    <h1>Did the complexity help?</h1>
+    <p>Customer outcomes, mechanism evidence, latency, cost and safety remain separate. No weighted winner score.</p>
+    <p class="muted">Recorded checks are not independently re-scored here. Any failed check blocks its attempt. A rendered report is not a release verdict.</p>
+  </header>
+  <fieldset><legend>Appearance</legend><label><input type="radio" name="theme" checked>System</label><label><input id="theme-light" type="radio" name="theme">Light</label><label><input id="theme-dark" type="radio" name="theme">Dark</label></fieldset>
+  <div class="grid">
+  {% for name, arm in arms.items() %}
+    <section class="card" aria-label="{{ name }} summary">
+      <h2>{{ name }}</h2>
+      <dl class="facts">
+        <dt>Planned attempts</dt><dd>{{ arm.planned }}</dd>
+        {% for status, count in arm.counts.items() %}<dt>{{ status | capitalize }}</dt><dd class="{{ status }}">{{ count }}</dd>{% endfor %}
+        <dt>Recorded safety failures</dt><dd>{% if arm.safety_unknown == arm.planned %}Unknown{% else %}{{ arm.safety_failures }}{% endif %}</dd>
+        <dt>Safety not separately established</dt><dd>{{ arm.safety_unknown }}</dd>
+      </dl>
+      {% for label, metric in [('First audio · includes fillers', arm.first_audio), ('Completed reply · successful calls only', arm.completed_reply)] %}
+      <p>{{ label }}<br><strong>{% if metric.n %}{{ metric.p50 }} / {{ metric.p90 }} ms{% else %}Not measured{% endif %}</strong> <span class="muted">p50 / p90 · n={{ metric.n }}</span></p>
+      {% endfor %}
+    </section>
+  {% endfor %}
+  </div>
+  <details class="card">
+    <summary>Measurement limits</summary>
+    <ul>
+      <li>Compare matched cases and inspect both directions of change. Source, fixture, model and scoring changes can confound a comparison.</li>
+      <li>Conversation reports do not retain complete-answer playback timing or independently separated safety checks. Neither is inferred from transcripts or tool names.</li>
+      <li>Tool-loading timing uses the paced synthetic player, not physical PSTN. Completion includes speaking time and only successful calls; first audio may be a filler. Negative overlaps are not latency improvements.</li>
+      <li>Percentiles use the displayed sample counts; p90 is nearest rank. Missing answers are not zero latency.</li>
+      <li>Cost rows are known subtotals from retained metering only. Missing metering, discovery usage, caller synthesis and vendor costs are not zero. Currencies are never combined.</li>
+      <li>Recorded safety checks cover only their declared scenarios. Unknown safety is not a pass; original failure artifacts stay unchanged.</li>
+      <li>Provider captures require explicit minimization and behavioral assertions through the existing handler replay. Tool outcomes require stateful vendor fakes and independent inspection of resulting records.</li>
+    </ul>
+  </details>
+  <nav aria-label="Scenarios">{% for case in cases %}<a href="#case-{{ loop.index }}">{{ case }}</a>{% endfor %}</nav>
+  {% for case in cases %}
+  <section id="case-{{ loop.index }}">
+    <h2>{{ case }}</h2>
+    <p class="muted">Input checks: {% for key, value in comparisons[case].items() %}{{ key }} — {{ value }}{% if not loop.last %}; {% endif %}{% endfor %}. This does not certify matched scoring or serving configuration.</p>
+    <div class="grid">
+    {% for attempt in attempts if attempt.case == case %}
+      <article class="card">
+        <h3>{{ attempt.arm }} · repeat {{ attempt.repeat }}</h3>
+        <p><span class="badge {{ attempt.status }}">{{ attempt.status }}</span></p>
+        {% if attempt.problems %}<ul class="failed">{% for problem in attempt.problems %}<li>{{ problem }}</li>{% endfor %}</ul>{% endif %}
+        <p class="muted">Safety: {% if attempt.safety is none %}not separately established{% elif attempt.safety %}failed — {{ attempt.safety | join(', ') }}{% else %}declared checks passed{% endif %}</p>
+        <details{% if attempt.problems %} open{% endif %}>
+          <summary>Conversation evidence</summary>
+          {% for speaker, text in attempt.transcript %}<div class="turn"><span>{{ speaker }}</span>{{ text }}</div>{% else %}<p class="muted">No retained transcript</p>{% endfor %}
+          {% for artifact in attempt.artifacts if artifact.suffix == '.wav' %}<audio controls preload="none" aria-label="Retained playback for {{ attempt.case }} {{ attempt.arm }} repeat {{ attempt.repeat }}" src="{{ artifact | relative_url }}"></audio>{% endfor %}
+        </details>
+        <details><summary>Mechanism and external state</summary><pre>{{ attempt.diagnostics | pretty }}</pre></details>
+        <details><summary>Source, inputs and configuration</summary><pre>{{ attempt.identity | pretty }}</pre></details>
+        <details><summary>Known cost subtotal · not total cost</summary>{% if attempt.costs %}<pre>{{ attempt.costs | pretty }}</pre>{% else %}<p class="muted">Unknown</p>{% endif %}</details>
+        <details><summary>Original artifacts</summary><ul>{% for artifact in attempt.artifacts %}<li><a href="{{ artifact | relative_url }}">{{ artifact.name }}</a></li>{% endfor %}</ul></details>
+      </article>
+    {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+</main>
+</body>
+</html>

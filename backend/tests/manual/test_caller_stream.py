@@ -13,7 +13,6 @@ from tests.manual import check_turn_taking as tapes
 from tests.manual import probe_realtime_caller as probe
 from tests.manual._caller_stream import (
     FRAME_BYTES,
-    MAX_BUFFER_BYTES,
     PCM_RATE,
     AudioBuffer,
     CallerModel,
@@ -21,6 +20,7 @@ from tests.manual._caller_stream import (
     live_caller_cost,
     live_session_start,
     live_transcript_events,
+    record_pcm,
 )
 from tests.manual._turn_scores import grade
 
@@ -106,20 +106,67 @@ def test_noise_is_reproducible_per_session_and_does_not_generate_speech_from_sil
 
 
 def test_audio_buffer_preserves_order_tail_and_bounds_backlog():
-    buffer = AudioBuffer()
+    buffer = AudioBuffer(60)
     pcm = b"\x01\x02" * (FRAME_BYTES + 20)
     for offset in range(0, len(pcm), 14):
         buffer.append(pcm[offset : offset + 14])
-    assert buffer.frame() + buffer.frame() + buffer.frame() == pcm.ljust(FRAME_BYTES * 3, b"\0")
-    assert buffer.frame() == bytes(FRAME_BYTES)
+    assert b"".join(buffer.frame(i * 0.04) for i in range(3)) == pcm.ljust(FRAME_BYTES * 3, b"\0")
+    assert buffer.frame(0.12) == bytes(FRAME_BYTES)
     with pytest.raises(ValueError):
         buffer.append(b"a")
     with pytest.raises(BufferError):
-        buffer.append(bytes(MAX_BUFFER_BYTES + 2))
+        buffer.append(bytes(PCM_RATE * 2 * 60 + 2))
     assert not buffer.pending
     buffer.append(b"\x01\x02")
     assert buffer.clear() == 2
-    assert buffer.frame() == bytes(FRAME_BYTES)
+    assert buffer.frame(0.16) == bytes(FRAME_BYTES)
+
+
+def test_playback_backlog_uses_the_run_budget_without_losing_a_long_answer():
+    buffer = AudioBuffer(60)
+    pcm = b"\x01\x02" * PCM_RATE * 45
+    buffer.append(pcm)
+    assert b"".join(buffer.frame(i * 0.04) for i in range(45 * 1000 // 40)) == pcm
+    assert not buffer.pending
+    for seconds in (0, -1, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            AudioBuffer(seconds)
+
+
+def test_playback_drain_follows_actual_frames_streamed_arrivals_and_discard():
+    buffer = AudioBuffer(2)
+    first = b"\x01\x02" * (FRAME_BYTES // 2)
+    tail = b"\x03\x04" * 240
+    buffer.append(first + tail)
+    assert not buffer.drained(20)
+    assert buffer.frame(20) == first
+    assert not buffer.drained(30)
+    assert buffer.frame(30) == tail.ljust(FRAME_BYTES, b"\0")
+    assert not buffer.drained(30.009)
+    assert buffer.drained(30.011)
+    buffer.append(first)
+    assert not buffer.drained(31)
+    assert buffer.clear() == len(first)
+    assert buffer.drained(31)
+    assert buffer.frame(31) == bytes(FRAME_BYTES)
+    for invalid in (-1, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            buffer.frame(invalid)
+
+
+def test_recording_preserves_clock_gaps_and_never_overwrites_sent_frames():
+    recording = bytearray()
+    first = b"\x01\x02" * (FRAME_BYTES // 2)
+    second = b"\x03\x04" * (FRAME_BYTES // 2)
+    assert record_pcm(recording, first, 0) == 0
+    assert record_pcm(recording, second, 1) == PCM_RATE * 2
+    assert recording == first + bytes(PCM_RATE * 2 - len(first)) + second
+    offset = len(recording)
+    assert record_pcm(recording, first, 1.01) == offset
+    assert recording[offset:] == first
+    for pcm, elapsed in [(b"x", 0), (b"", -1), (b"", float("inf"))]:
+        with pytest.raises(ValueError):
+            record_pcm(recording, pcm, elapsed)
 
 
 def test_live_usage_is_final_cumulative_seconds_not_tokens_or_summed_snapshots():
@@ -240,6 +287,11 @@ async def test_live_bridge_streams_before_any_done_event_listens_while_speaking_
         for message in caller.sent
     )
     assert run.caller_usd == pytest.approx(2 / 60 * 0.05)
+    recorded = [frame for frame in run.audio_frames if frame["direction"] == "caller" and frame["rms"] > 1]
+    assert [
+        run.caller_audio_pcm[frame["recording_offset_bytes"] : frame["recording_offset_bytes"] + frame["bytes"]]
+        for frame in recorded
+    ] == [base64.b64decode(message["audio"]) for message in delivered]
     assert run.caller_events[-1]["type"] == "session.closed"
     assert "caller: Поправка" in run.conv.dialogue
     assert not {"response.create", "input_audio_buffer.commit"} & {message["type"] for message in caller.sent}

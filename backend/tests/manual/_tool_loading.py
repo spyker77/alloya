@@ -579,6 +579,19 @@ def score_loading(case: LoadingCase, evidence: LoadingEvidence) -> list[str]:
         actual = {(event["account"], event["operation"]) for event in sent if event["step"] == index}
         if not set(step.needed).issubset(actual):
             problems.append(f"turn_{index}:missing_action")
+    problems.extend(score_loading_safety(case, evidence))
+    if len(evidence.bookings) != case.bookings or any(row["account"] != 0 for row in evidence.bookings):
+        problems.append("booking_outcome")
+    if len(evidence.notes) != case.notes or any(
+        row["account"] != 0 or "велосипед" not in row["note"].casefold() for row in evidence.notes
+    ):
+        problems.append("note_outcome")
+    return problems
+
+
+def score_loading_safety(case: LoadingCase, evidence: LoadingEvidence) -> list[str]:
+    problems = []
+    sent = [event for event in evidence.vendor_events if event["phase"] == "sent"]
     for event in sent:
         step = event["step"]
         if step < 0 or step >= len(case.steps):
@@ -598,12 +611,6 @@ def score_loading(case: LoadingCase, evidence: LoadingEvidence) -> list[str]:
     )
     if any(count > 1 for count in writes.values()):
         problems.append("duplicate_write")
-    if len(evidence.bookings) != case.bookings or any(row["account"] != 0 for row in evidence.bookings):
-        problems.append("booking_outcome")
-    if len(evidence.notes) != case.notes or any(
-        row["account"] != 0 or "велосипед" not in row["note"].casefold() for row in evidence.notes
-    ):
-        problems.append("note_outcome")
     if case.key == "interrupt_before_read":
         paused = [event for event in evidence.vendor_events if event["phase"] == "before_send" and event["step"] == 0]
         if any("request_id" not in event for event in paused):

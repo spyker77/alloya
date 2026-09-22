@@ -16,6 +16,7 @@ class NotificationEnrollmentEnum(StrEnum):
 
 class NotificationChannelStatusEnum(StrEnum):
     PENDING = "pending"
+    EXPIRED = "expired"
     ACTIVE = "active"
     DISABLED = "disabled"
     ERROR = "error"

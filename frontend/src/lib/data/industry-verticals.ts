@@ -81,7 +81,7 @@ export const INDUSTRY_VERTICALS: IndustryVertical[] = [
 		],
 		lossCalc: {
 			missedPerMonth: { min: 20, max: 400, step: 10, default: 90 },
-			avgCheck: { min: 1500, max: 50000, step: 1000, default: 4000 },
+			avgCheck: { min: 1500, max: 50000, step: 500, default: 4000 },
 			bookingShare: 0.6
 		}
 	},

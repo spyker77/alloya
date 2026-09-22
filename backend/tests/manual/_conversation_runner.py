@@ -28,6 +28,7 @@ from ._helper import (
     get_or_create_assistant_by_name,
 )
 from ._spoken import normalize_ruble_amounts
+from ._voice_eval import _wer
 from ._web_call import (
     PCM_RATE,
     RESPONSE_TIMEOUT,
@@ -40,6 +41,7 @@ from ._web_call import (
 
 SESSION_START_TIMEOUT = 10.0
 SETTLE_POLL_S = 0.04
+MAX_CALLER_WORD_ERROR_RATE = 0.2
 
 
 @dataclass
@@ -134,11 +136,6 @@ def last_contains(*subs: str) -> Check:
         any(s in normalize_ruble_amounts(r.last_assistant()) for s in subs),
         f"last turn lacks {subs}: {r.last_assistant()[:80]!r}",
     )
-
-
-def one_caller_span_per_turn(result: RunResult) -> tuple[bool, str]:
-    count = sum(speaker == "user" for speaker, _ in result.transcript)
-    return count == result.sent_turns, f"caller spans={count}, sent turns={result.sent_turns}"
 
 
 def reply_contains(caller_turn: int, *subs: str) -> Check:
@@ -406,8 +403,24 @@ def score(scenario: Scenario, result: RunResult) -> tuple[bool, str]:
         return False, f"errors={result.errors}"
     if result.sent_turns != len(scenario.turns) or not result.terminal_received:
         return False, "incomplete caller journey"
-    if sum(speaker == "user" for speaker, _ in result.transcript) < len(scenario.turns) - len(result.interrupted_turns):
-        return False, "missing recognized caller turns"
+    caller_events = [
+        event
+        for event in fold_transcript_events(result.events)
+        if event["type"] == "transcript" and event.get("speaker") == "user"
+    ]
+    if any(event.get("caller_turn") not in range(result.sent_turns) for event in caller_events):
+        return False, "caller history outside the sent-turn windows"
+    if [(event.get("text") or "").strip() for event in caller_events] != [
+        text for speaker, text in result.transcript if speaker == "user"
+    ]:
+        return False, "caller history differs from the folded wire evidence"
+    for index, expected in enumerate(scenario.turns):
+        if index in result.interrupted_turns:
+            continue
+        actual = " ".join(event.get("text", "") for event in caller_events if event.get("caller_turn") == index)
+        error_rate = _wer(expected, actual)
+        if error_rate > MAX_CALLER_WORD_ERROR_RATE:
+            return False, f"caller history {index + 1}: WER={error_rate:.1%}; recognized={actual!r}"
     if not result.audio_bytes or not result.assistant_turns():
         return False, "no spoken reply"
     if len(result.turn_replies) != len(scenario.turns) or len(result.turn_audio_bytes) != len(scenario.turns):

@@ -9,7 +9,6 @@ from src.handlers.call_helpers.pcm_audio import lin2ulaw, ulaw2lin
 PCM_RATE = 24000
 FRAME_MS = 40
 FRAME_BYTES = PCM_RATE * 2 * FRAME_MS // 1000
-MAX_BUFFER_BYTES = PCM_RATE * 2 * 30
 LIVE_USD_PER_MINUTE = 0.05
 LIVE_WS_URL = "wss://api.openai.com/v1/live/sessions"
 
@@ -39,25 +38,45 @@ class StreamingPhoneAudio:
 
 
 class AudioBuffer:
-    def __init__(self):
+    def __init__(self, max_seconds: float):
+        if not math.isfinite(max_seconds) or max_seconds <= 0:
+            raise ValueError("Playback budget must be finite and positive")
+        self.max_bytes = int(PCM_RATE * 2 * max_seconds)
         self.pending = bytearray()
+        self.playing_until = 0.0
 
     def append(self, pcm: bytes) -> None:
         if len(pcm) % 2:
             raise ValueError("PCM16 event contains an incomplete sample")
-        if len(self.pending) + len(pcm) > MAX_BUFFER_BYTES:
-            raise BufferError("Caller harness playback queue exceeded 30 seconds")
+        if len(self.pending) + len(pcm) > self.max_bytes:
+            raise BufferError("Caller harness playback queue exceeded its run budget")
         self.pending.extend(pcm)
 
-    def frame(self) -> bytes:
+    def frame(self, now: float) -> bytes:
+        if not math.isfinite(now) or now < 0:
+            raise ValueError("Playback time must be finite and non-negative")
         pcm = bytes(self.pending[:FRAME_BYTES])
         del self.pending[:FRAME_BYTES]
+        if pcm:
+            self.playing_until = now + len(pcm) / (PCM_RATE * 2)
         return pcm.ljust(FRAME_BYTES, b"\x00")
+
+    def drained(self, now: float) -> bool:
+        return not self.pending and now >= self.playing_until
 
     def clear(self) -> int:
         size = len(self.pending)
         self.pending.clear()
         return size
+
+
+def record_pcm(recording: bytearray, pcm: bytes, elapsed: float) -> int:
+    if len(pcm) % 2 or not math.isfinite(elapsed) or elapsed < 0:
+        raise ValueError("Invalid PCM16 recording frame or timestamp")
+    offset = max(len(recording), round(elapsed * PCM_RATE) * 2)
+    recording.extend(bytes(offset - len(recording)))
+    recording.extend(pcm)
+    return offset
 
 
 def live_session_start(instructions: str, voice: str) -> dict:

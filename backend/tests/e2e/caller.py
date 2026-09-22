@@ -11,11 +11,11 @@ CALLER_SPEECH_MS = 1200
 TRAILING_SILENCE_S = 0.5
 GREETING_SECONDS = 5
 BETWEEN_TURNS_SECONDS = 2
+CALLER_RECORDING = Path(__file__).with_name("caller-phrase.mp3")
 
 
 def caller_speech_pcm(ms: int, sample_rate: int) -> bytes:
-    fixture = Path(__file__).parents[1] / "test-audio.mp3"
-    return decode_to_pcm(fixture.read_bytes(), sample_rate)[: sample_rate * ms // 1000 * 2]
+    return decode_to_pcm(CALLER_RECORDING.read_bytes(), sample_rate)[: sample_rate * ms // 1000 * 2]
 
 
 @asynccontextmanager

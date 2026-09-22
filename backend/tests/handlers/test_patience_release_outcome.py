@@ -6,7 +6,8 @@ from tests.handlers._factories import DrivenClock, make_call_handler, make_web_h
 
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers import control_plane
-from src.handlers.call_helpers.turn_engine import ForwardAudio
+from src.handlers.call_helpers.state import HeardSourceEnum
+from src.handlers.call_helpers.turn_engine import CommitText, ForwardAudio
 
 FRAGMENT = "мне нужно записаться на"
 SECOND_FRAGMENT = "а ещё я хотела спросить про"
@@ -149,14 +150,23 @@ async def test_a_reply_the_caller_talked_over_is_never_committed(factory, monkey
 
 @LEGS
 async def test_released_audio_holds_the_silence_clock_through_playback(factory, quiet):
-    handler = quiet(factory())
+    handler = quiet(factory(clock=DrivenClock()))
     handler._cp_hold_through_playback = Mock()
     handler._emit_audio_frame = AsyncMock(return_value=True)
     handler.send_to_browser = AsyncMock(return_value=True)
+    handler.state.turn_latency.mark_speech_stopped(handler.clock.now())
+    handler.clock.advance(0.25)
+    audio = "AAAAAAAA"
 
-    await handler._deliver_released_audio([ForwardAudio("AAAA")])
+    completed, _ = await handler._deliver_released_audio([ForwardAudio(audio), CommitText(REPLY, None)])
+    await handler._cp_drain_history()
 
+    assert completed
     handler._cp_hold_through_playback.assert_called()
+    assert handler.state.turn_latency.turns[-1].answer_source is HeardSourceEnum.PROVIDER
+    assert handler.state.turn_latency.turns[-1].inference_ms == 250
+    assert handler._cp_spoken_this_turn() == REPLY
+    assert handler._cp_answer_origin.playback.pcm == handler._cp_response_pcm(audio)
 
 
 @LEGS

@@ -6,6 +6,8 @@ import orjson
 from src.handlers.call_helpers.lines import TRANSFER_FAILED_LINE, SpokenLineEnum
 from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.provider import send_tool_response
+from src.handlers.call_helpers.response_output import ResponsePurposeEnum
+from src.handlers.call_helpers.state import HeardSourceEnum
 from src.handlers.call_helpers.tool_classification import NO_TOOLS, ToolClassification, classify_tools
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.integrations.base import IntegrationOutcome
@@ -118,14 +120,20 @@ class CallToolsExecutor:
                     await self.handler.update_call_messages(
                         MessageBuilder.transfer_failed_message("Перевод не выполнен")
                     )
-                    await self.handler._cp_play_reengagement(TRANSFER_FAILED_LINE)
+                    await self.handler._cp_play_reengagement(
+                        TRANSFER_FAILED_LINE,
+                        HeardSourceEnum.NOTICE,
+                        ResponsePurposeEnum.CONTROL,
+                    )
             else:
                 logger.error(f"Call {self.handler.call_id} - Cannot transfer: no call_sid")
                 await self.handler.update_call_messages(
                     MessageBuilder.transfer_failed_message("Перевод недоступен для этого звонка")
                 )
                 await self.handler._cp_play_reengagement(
-                    self.handler._cp_spoken_line(SpokenLineEnum.TRANSFER_UNAVAILABLE)
+                    self.handler._cp_spoken_line(SpokenLineEnum.TRANSFER_UNAVAILABLE),
+                    HeardSourceEnum.NOTICE,
+                    ResponsePurposeEnum.CONTROL,
                 )
 
         except Exception:
@@ -133,7 +141,11 @@ class CallToolsExecutor:
             await self.handler.update_call_messages(
                 MessageBuilder.transfer_failed_message("Не удалось выполнить перевод из-за технической ошибки")
             )
-            await self.handler._cp_play_reengagement(self.handler._cp_spoken_line(SpokenLineEnum.TRANSFER_UNAVAILABLE))
+            await self.handler._cp_play_reengagement(
+                self.handler._cp_spoken_line(SpokenLineEnum.TRANSFER_UNAVAILABLE),
+                HeardSourceEnum.NOTICE,
+                ResponsePurposeEnum.CONTROL,
+            )
 
     async def _send_tool_response(
         self,

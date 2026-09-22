@@ -151,6 +151,9 @@ class CallerTranscription:
         return TurnPlacementEnum.NEW_TURN
 
     def accept(self, raw: str, content: str, source: tuple[str, int] | None) -> None:
+        if self.scope is TranscriptScopeEnum.CUMULATIVE and self.new_speech and raw == content:
+            self.consumed = ""
+            self.cumulative_seen = False
         if source != self.open_source:
             self.close()
         self.cumulative_seen = self.cumulative_seen or raw != content

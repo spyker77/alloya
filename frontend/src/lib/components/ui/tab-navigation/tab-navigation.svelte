@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Tabs } from 'bits-ui';
 	import { cn } from '$lib/utils';
+	import { revealHorizontally } from '$lib/utils/scroll';
 	import type { IconComponent } from '$lib/types';
 
 	interface Tab {
@@ -29,13 +30,7 @@
 		const active = list?.querySelector<HTMLElement>('[data-state="active"]');
 		if (!list || !active) return;
 
-		const listRect = list.getBoundingClientRect();
-		const activeRect = active.getBoundingClientRect();
-		if (activeRect.left >= listRect.left && activeRect.right <= listRect.right) return;
-
-		const instant = document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-		const centered = activeRect.left - listRect.left - (listRect.width - activeRect.width) / 2;
-		list.scrollTo({ left: list.scrollLeft + centered, behavior: instant ? 'auto' : 'smooth' });
+		revealHorizontally(list, active);
 	}
 
 	$effect(() => {

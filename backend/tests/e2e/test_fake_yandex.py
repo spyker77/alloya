@@ -7,7 +7,7 @@ import numpy as np
 import orjson
 import pytest
 import websockets
-from tests.e2e.audio import attenuate, mix, rms, speech_like_pcm
+from tests.e2e.audio import INJECTED_VOICE_HZ, REPLY_VOICE_HZ, attenuate, mix, rms, speech_like_pcm
 from tests.e2e.caller import CALLER_SPEECH_MS, caller_speech_pcm
 from tests.e2e.fake_yandex import (
     ANSWER,
@@ -316,8 +316,10 @@ def _band_noise(ms: int, level: float, seed: int = 1) -> bytes:
 
 
 def test_our_own_synthetic_voice_is_not_caller_speech():
-    assert caller_speech_present(speech_like_pcm(1500, 24000)) is False
-    assert caller_speech_present(attenuate(speech_like_pcm(1500, 24000), 0.5)) is False
+    for tone in (INJECTED_VOICE_HZ, REPLY_VOICE_HZ):
+        voice = speech_like_pcm(1500, 24000, tone)
+        assert caller_speech_present(voice) is False
+        assert caller_speech_present(attenuate(voice, 0.5)) is False
 
 
 def test_phase_continuous_reply_frames_are_not_caller_speech():
@@ -335,7 +337,11 @@ def test_broadband_speech_is_caller_speech_even_over_our_echo():
         assert len(pcm) == rate * CALLER_SPEECH_MS // 1000 * 2
         caller = resample_pcm16(pcm, rate, 24000)
         assert caller_speech_present(caller) is True, rate
-        assert caller_speech_present(mix(attenuate(speech_like_pcm(CALLER_SPEECH_MS, 24000), 0.5), caller)), rate
+        for tone in (INJECTED_VOICE_HZ, REPLY_VOICE_HZ):
+            assert caller_speech_present(mix(attenuate(speech_like_pcm(CALLER_SPEECH_MS, 24000, tone), 0.5), caller)), (
+                rate,
+                tone,
+            )
 
 
 def test_silence_and_faint_residue_are_not_caller_speech():
@@ -378,8 +384,13 @@ async def test_a_commit_of_our_own_echo_transcribes_as_our_words_and_keeps_the_s
     fake.audible = True
     fake._reply_text = "Здравствуйте, чем помочь?"
     fake._reply_audible_until = float("inf")
-    assert await _committed(fake, attenuate(speech_like_pcm(1500, 24000), 0.5)) == ["Здравствуйте, чем помочь?"]
+    assert await _committed(fake, attenuate(speech_like_pcm(1500, 24000, REPLY_VOICE_HZ), 0.5)) == [
+        "Здравствуйте, чем помочь?"
+    ]
     assert fake._script_idx == 0
+    assert [(event["text"], event["caller"]) for event in fake.status()["transcripts"]] == [
+        ("Здравствуйте, чем помочь?", False)
+    ]
 
 
 async def test_a_commit_with_the_caller_talking_over_our_echo_consumes_the_script():
@@ -387,16 +398,21 @@ async def test_a_commit_with_the_caller_talking_over_our_echo_consumes_the_scrip
     fake.audible = True
     fake._reply_text = "Здравствуйте, чем помочь?"
     fake._reply_audible_until = float("inf")
-    heard = mix(attenuate(speech_like_pcm(CALLER_SPEECH_MS, 24000), 0.5), caller_speech_pcm(CALLER_SPEECH_MS, 24000))
+    heard = mix(
+        attenuate(speech_like_pcm(CALLER_SPEECH_MS, 24000, REPLY_VOICE_HZ), 0.5),
+        caller_speech_pcm(CALLER_SPEECH_MS, 24000),
+    )
     assert await _committed(fake, heard) == [fake.scripts[0]]
     assert fake._script_idx == 1
+    assert [(event["text"], event["caller"]) for event in fake.status()["transcripts"]] == [(fake.scripts[0], True)]
+    assert fake.status()["transcripts"][0]["at"] > 0
 
 
 async def test_a_commit_without_caller_speech_never_consumes_the_script():
     inputs = {
         "empty": b"",
         "silence": b"\x00" * 72000,
-        "expired_echo": attenuate(speech_like_pcm(1500, 24000), 0.5),
+        "expired_echo": attenuate(speech_like_pcm(1500, 24000, REPLY_VOICE_HZ), 0.5),
         "faint_residue": _band_noise(1500, 200),
     }
     for name, pcm in inputs.items():

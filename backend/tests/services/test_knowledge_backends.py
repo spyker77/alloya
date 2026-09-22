@@ -294,6 +294,12 @@ def test_plain_speech_survives_the_markdown_strip():
     assert strip_spoken_markdown(text) == text
 
 
+def test_spoken_autolinks_keep_the_exact_address_without_angle_brackets():
+    assert strip_spoken_markdown("Адрес: <https://alloya.ru/mcp>.") == "Адрес: https://alloya.ru/mcp."
+    assert strip_spoken_markdown("<https://example.test/a?q=x&mode=1#docs>") == "https://example.test/a?q=x&mode=1#docs"
+    assert strip_spoken_markdown("x < 3 и y > 2") == "x < 3 и y > 2"
+
+
 @pytest.mark.parametrize(
     "text",
     [
@@ -365,7 +371,7 @@ def test_invisible_formatting_cannot_disguise_protocol_machinery():
     ],
 )
 async def test_answer_validation_preserves_usage_and_search_contract(kb_answer_server, deltas, expected):
-    requests = kb_answer_server(deltas)
+    requests, closed = kb_answer_server(deltas, "response.completed", False)
 
     answer = await VectorStoreBackend().answer("vs-1", "Сколько стоит приём?", "", CONFIG.REALTIME_MODEL, "Правила")
 
@@ -374,3 +380,29 @@ async def test_answer_validation_preserves_usage_and_search_contract(kb_answer_s
     assert len(requests) == 1
     assert requests[0]["tool_choice"] == {"type": "file_search"}
     assert requests[0]["tools"][0]["vector_store_ids"] == ["vs-1"]
+    assert closed == [True]
+
+
+@pytest.mark.parametrize("terminal", ["response.completed", "response.incomplete", "response.failed", None])
+async def test_only_a_completed_managed_answer_can_reach_synthesis(kb_answer_server, terminal):
+    requests, closed = kb_answer_server(["Приём стоит 2300 рублей"], terminal, False)
+
+    answer = await VectorStoreBackend().answer("vs-1", "Сколько стоит?", "", CONFIG.REALTIME_MODEL, "Правила")
+
+    assert answer.text == ("Приём стоит 2300 рублей" if terminal == "response.completed" else None)
+    assert (answer.input_tokens, answer.output_tokens) == ((41, 7) if terminal else (0, 0))
+    assert len(requests) == 1
+    assert closed == [True]
+
+
+@pytest.mark.parametrize("terminal", ["response.completed", None])
+async def test_managed_answer_closes_its_stream_at_completion_or_deadline(kb_answer_server, monkeypatch, terminal):
+    requests, closed = kb_answer_server(["Цена — 2300 рублей"], terminal, True)
+    monkeypatch.setattr("src.services.knowledge_backends.KB_ANSWER_DEADLINE", 1.0)
+
+    answer = await VectorStoreBackend().answer("vs-1", "Сколько стоит?", "", CONFIG.REALTIME_MODEL, "Правила")
+
+    assert answer.text == ("Цена — 2300 рублей" if terminal else None)
+    assert (answer.input_tokens, answer.output_tokens) == ((41, 7) if terminal else (0, 0))
+    assert len(requests) == 1
+    assert closed == [True]

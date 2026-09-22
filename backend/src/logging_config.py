@@ -4,7 +4,8 @@ import sys
 from urllib.parse import parse_qsl
 
 from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
-from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler, LogRecordProcessor
+from opentelemetry.instrumentation.logging.handler import LoggingHandler
+from opentelemetry.sdk._logs import LoggerProvider, LogRecordProcessor
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.resources import Resource
 
@@ -91,7 +92,7 @@ def setup_logging(log_level: str | None = None) -> None:
 def build_otlp_log_handler(processor: LogRecordProcessor) -> LoggingHandler:
     provider = LoggerProvider(resource=Resource.create())
     provider.add_log_record_processor(processor)
-    handler = LoggingHandler(level=logging.NOTSET, logger_provider=provider)
+    handler = LoggingHandler(level=logging.NOTSET, logger_provider=provider, log_code_attributes=True)
     handler.addFilter(ExcludeTelemetryPlumbingFilter())
     return handler
 

@@ -413,6 +413,19 @@ def test_a_new_utterance_after_an_observed_onset_is_not_ambiguous_after_a_two_co
 
     assert not next_turn.ambiguous
     assert next_turn.text == following
+    cursor.accept(following, next_turn.text, ("item_3", 0))
+
+    for item_id, revised in (
+        ("item_3", following + " в месяц"),
+        ("item_4", "Вернёмся к покупке. Напомните цену за девять лицензий в месяц"),
+    ):
+        revision = cursor.reconcile(revised, (item_id, 0))
+        assert not revision.ambiguous
+        assert revision.text == revised
+        assert cursor.placement(revised, (item_id, 0)) is TurnPlacementEnum.OPEN_TURN
+        cursor.accept(revised, revision.text, (item_id, 0))
+
+    assert cursor.reconcile(whole, ("item_2", 0)).text == ""
 
 
 def test_a_reset_without_an_observed_onset_still_asks_for_a_repeat():

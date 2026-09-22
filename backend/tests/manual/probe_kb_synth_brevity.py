@@ -4,15 +4,11 @@ import sys
 import time
 from dataclasses import dataclass
 
-from src.ai.models import REALTIME_TO_CHAT_MODEL
-from src.ai.prompt_assembler import kb_synth_instructions, kb_synth_prompt
+from src.ai.prompt_assembler import kb_synth_instructions
 from src.config import CONFIG
 from src.services.knowledge_backends import (
-    FILE_SEARCH_MAX_RESULTS,
     KB_ANSWER_DEADLINE,
-    KB_ANSWER_MAX_TOKENS,
     VectorStoreBackend,
-    clean_spoken_kb_answer,
 )
 
 WARMUP_QUESTION = "Сколько бесплатных минут даётся после регистрации?"
@@ -73,29 +69,16 @@ async def synth_answer(
     question: str,
     instructions: str,
 ) -> tuple[str, float]:
-    model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL]}/latest"
     started = time.monotonic()
-    stream = await backend.client.responses.create(
-        model=model_uri,
-        instructions=instructions,
-        input=[{"role": "user", "content": kb_synth_prompt(HISTORY, question)}],
-        tools=[{"type": "file_search", "vector_store_ids": [store_id], "max_num_results": FILE_SEARCH_MAX_RESULTS}],
-        tool_choice={"type": "file_search"},
-        max_output_tokens=KB_ANSWER_MAX_TOKENS,
-        stream=True,
-    )
-    text = ""
-    async for event in stream:
-        if (getattr(event, "type", "") or "") == "response.output_text.delta":
-            text += getattr(event, "delta", "") or ""
-    return clean_spoken_kb_answer(text), time.monotonic() - started
+    answer = await backend.answer(store_id, question, HISTORY, CONFIG.REALTIME_MODEL, instructions)
+    return answer.text or "", time.monotonic() - started
 
 
 async def main() -> int:
     backend = VectorStoreBackend()
     store_id = await backend.create_store("probe-kb-synth-brevity")
     file_id = await backend.upload_file("dense.md", DENSE_KB.encode(), "text/markdown")
-    instructions = kb_synth_instructions("Алиса", "приём звонков", "marina", "")
+    instructions = kb_synth_instructions("Алиса", "приём звонков", "marina", "", "")
     failures = 0
     total = 0
     fit_deadline = 0

@@ -32,7 +32,7 @@ async def send(destination: str, payload: NotificationPayload) -> bool:
     if not CONFIG.TELEGRAM_BOT_TOKEN:
         raise NotificationConfigError("TELEGRAM_BOT_TOKEN is not configured")
 
-    client = TelegramBotClient(bot_token=CONFIG.TELEGRAM_BOT_TOKEN)
+    client = TelegramBotClient(bot_token=CONFIG.TELEGRAM_BOT_TOKEN, proxy_url=CONFIG.TELEGRAM_PROXY_URL)
     text = _render_html(payload)
     await client.send_message(chat_id=destination, text=text, parse_mode="HTML")
     return True

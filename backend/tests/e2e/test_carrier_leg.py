@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 from tests.e2e.actors.corpus import ACTORS_BY_ID
+from tests.e2e.audio import INJECTED_VOICE_HZ, REPLY_VOICE_HZ
+from tests.e2e.caller import CALLER_RECORDING
 from tests.e2e.fake_yandex import ANSWER, FOLLOWUP_ANSWER_CHUNKS, ORDER_TURNS
 from tests.e2e.speaking_participant import (
     CARRIER_ECHO_DELAY_MS,
@@ -13,7 +15,14 @@ from tests.e2e.speaking_participant import (
     decode_to_pcm,
     speaking_participant,
 )
-from tests.e2e.turn_tape import AUDIBLE_RMS, audio_runs, first_audible_at, longest_run_from
+from tests.e2e.turn_tape import (
+    AUDIBLE_RMS,
+    MARKER_RMS_FLOOR,
+    audio_runs,
+    first_audible_at,
+    longest_run_from,
+    tone_levels,
+)
 
 from src.config import CONFIG
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
@@ -27,14 +36,14 @@ CLIP_SECONDS = 300 * 640 / 2 / SAMPLE_RATE
 CLIP_SURVIVAL_SHARE = 0.8
 TALK_OVER_AT_S = 2.0
 CONFIRM_LAG_S = 3.0
-CALLER_PHRASE_S = 3.5
+PLAYOUT_SAMPLE_TOLERANCE_S = 0.1
 ECHO_TRAILING_SILENCE_S = 0.5
 ECHO_ANSWER_TIMEOUT_S = 20
+ECHO_REPLY_MS = 1500
 
 
 def caller_phrase() -> bytes:
-    fixture = Path(__file__).parents[1] / "test-audio.mp3"
-    return decode_to_pcm(fixture.read_bytes())[: int(SAMPLE_RATE * CALLER_PHRASE_S) * 2]
+    return decode_to_pcm(CALLER_RECORDING.read_bytes())
 
 
 async def answered(call_assistant_transcripts, workspace_id, call_sid, text: str) -> list[str]:
@@ -47,15 +56,15 @@ async def answered(call_assistant_transcripts, workspace_id, call_sid, text: str
     return seen
 
 
-async def line_settled(line, quiet_for_s: float = 1.5, timeout_s: float = 10.0) -> float:
+async def line_settled(line, since: float, quiet_for_s: float = 1.5, timeout_s: float = 10.0) -> float:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         now = time.monotonic()
-        recent = [t for t, level in line.heard if level >= AUDIBLE_RMS and t >= now - quiet_for_s]
-        if not recent and line.heard:
+        audible = [t for t, level in line.heard if level >= AUDIBLE_RMS and t >= since]
+        if audible and now - max(audible) >= quiet_for_s:
             return now
         await asyncio.sleep(0.1)
-    return time.monotonic()
+    raise AssertionError(f"the warm-up answer audio never settled: {line.describe()}")
 
 
 async def check_in_started(line, since: float) -> float:
@@ -78,7 +87,7 @@ async def test_our_check_in_plays_through_its_own_echo_on_the_carrier(
     provider_shape,
     speechkit_shape,
 ):
-    await provider_shape(script="echo", audible=True, audio_ms=1500)
+    await provider_shape(script="echo", audible=True, audio_ms=ECHO_REPLY_MS)
     await speechkit_shape(chunks=300, audio="speech")
     caller_room = "e2e-echo"
     dispatch_room = await dial_and_await_room(room=caller_room)
@@ -94,11 +103,12 @@ async def test_our_check_in_plays_through_its_own_echo_on_the_carrier(
         echo_delay_ms=CARRIER_ECHO_DELAY_MS,
     ) as say:
         await asyncio.sleep(5)
+        answer_since = time.monotonic()
         await say.pcm(caller_phrase(), trailing_silence_s=ECHO_TRAILING_SILENCE_S)
         seen = await answered(call_assistant_transcripts, seeded_workspace, dispatch_room, ANSWER)
         assert any(ANSWER in transcript for transcript in seen)
         turns_before = len(seen)
-        quiet_from = await line_settled(say.line)
+        quiet_from = await line_settled(say.line, answer_since)
 
         started = await check_in_started(say.line, quiet_from)
         await asyncio.sleep(CLIP_SECONDS + 2)
@@ -125,8 +135,9 @@ async def test_a_caller_who_talks_over_the_check_in_on_the_carrier_is_still_answ
     finalized_call,
     provider_shape,
     speechkit_shape,
+    provider_status,
 ):
-    await provider_shape(script="orders", audible=True, audio_ms=1500)
+    await provider_shape(script="orders", audible=True, audio_ms=ECHO_REPLY_MS)
     await speechkit_shape(chunks=300, audio="speech")
     caller_room = "e2e-echo-talkover"
     dispatch_room = await dial_and_await_room(room=caller_room)
@@ -142,29 +153,59 @@ async def test_a_caller_who_talks_over_the_check_in_on_the_carrier_is_still_answ
         echo_delay_ms=CARRIER_ECHO_DELAY_MS,
     ) as say:
         await asyncio.sleep(5)
+        answer_since = time.monotonic()
         await say.pcm(caller_phrase(), trailing_silence_s=ECHO_TRAILING_SILENCE_S)
         seen = await answered(call_assistant_transcripts, seeded_workspace, dispatch_room, ANSWER)
         assert any(ANSWER in transcript for transcript in seen)
-        quiet_from = await line_settled(say.line)
+        quiet_from = await line_settled(say.line, answer_since)
 
         started = await check_in_started(say.line, quiet_from)
         await asyncio.sleep(TALK_OVER_AT_S)
+        caller_started = time.monotonic()
         await say.pcm(caller_phrase(), trailing_silence_s=ECHO_TRAILING_SILENCE_S)
+        caller_finished = time.monotonic() - ECHO_TRAILING_SILENCE_S
         await asyncio.sleep(CLIP_SECONDS)
-        played = longest_run_from(say.line.heard, started)
+        clips = [
+            (start, end)
+            for start, end in audio_runs(tone_levels(say.line.heard_pcm, INJECTED_VOICE_HZ), floor=MARKER_RMS_FLOOR)
+            if start >= started - PLAYOUT_SAMPLE_TOLERANCE_S
+        ]
+        answers = [
+            (start, end)
+            for start, end in audio_runs(tone_levels(say.line.heard_pcm, REPLY_VOICE_HZ), floor=MARKER_RMS_FLOOR)
+            if start >= started
+        ]
+        assert clips, "check-in audio was not retained"
+        played = clips[0][1] - clips[0][0]
         logger.info(f"talk-over tape: check-in played {played:.1f}s of {CLIP_SECONDS:.0f}s, {say.line.describe()}")
         followup = "".join(FOLLOWUP_ANSWER_CHUNKS[0])
         seen = await answered(call_assistant_transcripts, seeded_workspace, dispatch_room, followup)
         messages = await workspace_messages(seeded_workspace, dispatch_room)
+        provider = await provider_status()
 
-    assert TALK_OVER_AT_S + CALLER_PHRASE_S <= played <= TALK_OVER_AT_S + CALLER_PHRASE_S + CONFIRM_LAG_S
+    caller_transcripts = [event for event in provider["transcripts"] if event["caller"]]
+    confirmations = [event["at"] for event in caller_transcripts if event["at"] >= caller_started]
+    assert confirmations, "no non-echo caller transcript confirmed the interruption"
+    assert confirmations[0] - PLAYOUT_SAMPLE_TOLERANCE_S <= clips[0][1] <= confirmations[0] + CONFIRM_LAG_S
+    assert confirmations[-1] <= caller_finished + CONFIRM_LAG_S
+    assert answers, "the caller received no answer audio"
+    assert answers[0][0] >= caller_finished - PLAYOUT_SAMPLE_TOLERANCE_S, "answer talked over the caller"
+    answer_seconds = ECHO_REPLY_MS / 1000
+    assert (
+        answer_seconds * CLIP_SURVIVAL_SHARE <= answers[0][1] - answers[0][0] <= answer_seconds / CLIP_SURVIVAL_SHARE
+    ), "the configured answer audio was not delivered"
     assert any(ORDER_TURNS[1] in message for message in messages)
     assert any(followup in transcript for transcript in seen)
     caller_index = next(i for i, message in enumerate(messages) if ORDER_TURNS[1] in message)
     assert any(followup in message for message in messages[caller_index + 1 :])
+    caller_rows = [
+        next((i for i, message in enumerate(messages) if event["text"] in message), -1) for event in caller_transcripts
+    ]
+    assert caller_rows and caller_rows[0] >= 0 and caller_rows == sorted(set(caller_rows))
+    assert any(followup in message for message in messages[caller_rows[-1] + 1 :])
 
     call = await finalized_call(seeded_workspace, lambda c: c.call_sid == dispatch_room)
-    assert sum(call.cost_details["caller_turns"].values()) == 2
+    assert sum(call.cost_details["caller_turns"].values()) == len(caller_transcripts)
 
 
 MONOLOGUE_TRAILING_SILENCE_S = 0.8

@@ -17,7 +17,6 @@
 			currency={REGION.DEFAULT_CURRENCY}
 			includedMinutes={tier.includedMinutes}
 			overageRatePerMinute={tier.overageRate}
-			highlighted={tier.popular}
 		>
 			{#snippet action()}
 				<Button href="/register" variant={tier.popular ? 'default' : 'secondary'} size="lg" class="w-full px-8">

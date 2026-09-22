@@ -141,7 +141,7 @@
 	</Section>
 {/if}
 
-<VerticalLossCalculator {vertical} />
+<VerticalLossCalculator config={vertical.lossCalc} />
 
 {#if msgs}
 	<Section ariaLabel={m.website_sections_verticalusecases()}>

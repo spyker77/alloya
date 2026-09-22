@@ -38,7 +38,9 @@
 
 <Section ariaLabel={sectionLabel} class={cn('relative overflow-hidden', className)}>
 	<div class="website-container relative">
-		<div class="glow-border surface shadow-soft-lg mx-auto max-w-2xl rounded-3xl p-8 text-center sm:p-12">
+		<div
+			class="surface border-surface-border shadow-soft-lg mx-auto max-w-2xl rounded-3xl border p-8 text-center sm:p-12"
+		>
 			<h2
 				class={cn(
 					'text-foreground font-bold tracking-tight text-balance',

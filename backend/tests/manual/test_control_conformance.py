@@ -38,6 +38,7 @@ def correct_outcome(scenario):
         action=scenario.expected or conformance.ControlAction.STAY,
         target=target,
         actions=list(scenario.expect_actions),
+        pending_actions=list(scenario.expect_pending or ()),
         usage=RunUsage(input_tokens=100, cache_read_tokens=40, output_tokens=10),
         intent=scenario.expect_intent or conformance.CallerIntentEnum.UNKNOWN,
     )
@@ -97,6 +98,28 @@ def test_one_unrequested_action_fails_even_when_all_category_floors_pass(isolate
     assert error.value.code == 1
 
 
+def test_pending_request_loss_and_narrated_completion_fail_at_scenario_entry(isolated_conformance, monkeypatch):
+    harness = isolated_conformance
+    checked = set()
+    for scenario in harness.SCENARIOS:
+        if scenario.expect_pending is None:
+            continue
+        correct = correct_outcome(scenario)
+        wrong = [] if scenario.expect_pending else [harness.CALLBACK]
+        monkeypatch.setattr(harness, "decide_action", AsyncMock(return_value=replace(correct, pending_actions=wrong)))
+        result = asyncio.run(harness.run_scenario(scenario, 1))
+        assert (result.hits, result.errors) == (0, 0), scenario.label
+        assert harness.decide_action.await_args.args[-1] == dict(scenario.completed_actions)
+        checked.add(scenario.label)
+    assert {
+        "hold callback despite an unsupported refusal",
+        "hold callback after an unverified completion claim",
+        "hold appointment request with farewell",
+        "hold confirmed appointment",
+        "hold confirmed delivery",
+    } <= checked
+
+
 def test_inconclusive_banks_neither_retry_nor_hide_exhausted_attempts(isolated_conformance, monkeypatch, capsys):
     harness = isolated_conformance
     invocations = len(harness.SCENARIOS) * 3
@@ -133,7 +156,7 @@ def test_failed_invocations_remain_ordered_and_cannot_be_scored_as_stay(isolated
     )
     monkeypatch.setattr(harness, "decide_action", decide)
     result = asyncio.run(harness.run_scenario(scenario, 4))
-    assert result.outcomes == ("ERROR:RuntimeError", "ERROR", "ERROR", "stay")
+    assert result.outcomes == ("ERROR:RuntimeError", "ERROR", "ERROR", "stay pending=[]")
     assert (result.hits, result.errors) == (1, 3)
     assert decide.await_count == 4
     assert harness.score([result])["stay"].verdict == harness.INCONCLUSIVE

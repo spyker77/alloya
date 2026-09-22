@@ -13,14 +13,14 @@ import websockets
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
-from tests.e2e.audio import speech_like_pcm
+from tests.e2e.audio import INJECTED_VOICE_HZ, REPLY_VOICE_HZ, VOICE_BASE_HZ, speech_like_pcm
 
 from src.handlers.call_helpers.constants import CALL_VAD_SILENCE_MS
 from src.handlers.call_helpers.lines import IDLE_REENGAGE_LINE
 
 ECHO_WINDOW_S = 2.0
 SPOKEN_LEDGER = os.environ.get("FAKE_SPOKEN_LEDGER", "")
-SYNTHETIC_TONES_HZ = (120.0, 700.0)
+SYNTHETIC_TONES_HZ = (VOICE_BASE_HZ, INJECTED_VOICE_HZ, REPLY_VOICE_HZ)
 TONE_HALF_WIDTH_HZ = 25.0
 CALLER_RMS_FLOOR = 300.0
 BUFFER_CAP_BYTES = 24000 * 2 * 30
@@ -195,6 +195,7 @@ class FakeYandexRealtime:
         self._resp_seq = 0
         self.saw_input_audio = False
         self.connections = 0
+        self._configuration_generation = 0
         self._server: websockets.Server | None = None
         shape = SessionShape()
         overrides = {key: value for key, value in (("fault", fault), ("script", script)) if value}
@@ -203,6 +204,7 @@ class FakeYandexRealtime:
         self.configure(shape, tool_calls)
 
     def configure(self, shape: SessionShape, tool_calls: list[ScriptedToolCall] | None = None) -> None:
+        self._configuration_generation += 1
         self.shape = shape
         self.fault = shape.fault
         self.fault_count = shape.fault_count
@@ -225,6 +227,7 @@ class FakeYandexRealtime:
         self._chain_armed = False
         self._awaiting_tool_result = False  # a real caller does not speak into an open tool call
         self._answered = 0
+        self.transcripts: list[dict] = []
 
     def _take_fault(self, fault: FaultEnum) -> bool:
         if self.fault != fault:
@@ -240,6 +243,7 @@ class FakeYandexRealtime:
             "faulted": self._faulted,
             "answered": self._answered,
             "connections": self.connections,
+            "transcripts": self.transcripts,
         }
 
     async def start(self) -> None:
@@ -307,20 +311,31 @@ class FakeYandexRealtime:
         self._buffer.clear()
         own_words = self._own_words_heard()
         if not caller_speech_present(committed):
-            await _send(ws, {"type": "conversation.item.input_audio_transcription.completed", "transcript": own_words})
+            await self._transcribe(ws, own_words, False)
             return
         if self._script_idx >= len(self.scripts):
             return
         utterance = self.scripts[self._script_idx]
         self._script_idx += 1
-        await _send(ws, {"type": "conversation.item.input_audio_transcription.completed", "transcript": utterance})
+        await self._transcribe(ws, utterance, True)
+
+    async def _transcribe(self, ws, text: str, caller: bool) -> None:
+        self.transcripts.append({"at": time.monotonic(), "text": text, "caller": caller})
+        await _send(ws, {"type": "conversation.item.input_audio_transcription.completed", "transcript": text})
 
     async def _maybe_voice_caller(self, ws) -> None:
         if self._awaiting_tool_result or self._script_idx >= len(self.scripts) or self.fault in CALLER_MUTING_FAULTS:
             return
-        await asyncio.sleep(0.2)  # let the app commit the greeting turn before the caller "speaks"
-        if self.manual_turns:
-            return  # the app owns the turns now: the caller "speaks" only through its commits
+        generation = self._configuration_generation
+        await asyncio.sleep(0.2)
+        if (
+            generation != self._configuration_generation
+            or self.manual_turns
+            or self._awaiting_tool_result
+            or self._script_idx >= len(self.scripts)
+            or self.fault in CALLER_MUTING_FAULTS
+        ):
+            return
         utterance = self.scripts[self._script_idx]
         self._script_idx += 1
         await _send(ws, {"type": "input_audio_buffer.speech_started", "audio_start_ms": 0})
@@ -332,7 +347,7 @@ class FakeYandexRealtime:
             },
         )
         self._buffer_ms = 0.0  # the provider commits here and its counter restarts
-        await _send(ws, {"type": "conversation.item.input_audio_transcription.completed", "transcript": utterance})
+        await self._transcribe(ws, utterance, True)
         await self._respond(ws, True)
 
     def _next_tool_call(self, answering_caller: bool) -> ScriptedToolCall | None:
@@ -421,13 +436,7 @@ class FakeYandexRealtime:
                 await _send(ws, {"type": "input_audio_buffer.speech_started", "audio_start_ms": 0})
                 await asyncio.sleep(0.05)
                 await _send(ws, {"type": "input_audio_buffer.speech_stopped", "audio_end_ms": 0})
-                await _send(
-                    ws,
-                    {
-                        "type": "conversation.item.input_audio_transcription.completed",
-                        "transcript": BARGE_UTTERANCE,
-                    },
-                )
+                await self._transcribe(ws, BARGE_UTTERANCE, True)
         await _send(ws, {"type": "response.output_audio.done", "item_id": item, "response_id": rid})
         await _send(
             ws,
@@ -476,7 +485,7 @@ class FakeYandexRealtime:
         if not self.audible:
             return b"\x00" * 960
         if index == 0:
-            self._reply_audio = speech_like_pcm(max(20, self.audio_ms), 24000)
+            self._reply_audio = speech_like_pcm(max(20, self.audio_ms), 24000, REPLY_VOICE_HZ)
         return self._reply_audio[index * 960 : (index + 1) * 960].ljust(960, b"\x00")
 
     def _answer_chunks(self) -> tuple[str, ...]:

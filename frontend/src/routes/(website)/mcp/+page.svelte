@@ -24,7 +24,7 @@
 	import FeatureCard from '$lib/components/website/FeatureCard.svelte';
 	import FaqSection from '$lib/components/website/FaqSection.svelte';
 	import JsonLd from '$lib/components/website/JsonLd.svelte';
-	import { CopyButton } from '$lib/components/ui/copy-button';
+	import { CodeBlock } from '$lib/components/ui/code-block';
 	import CtaSection from '$lib/components/website/CtaSection.svelte';
 	import { TabNavigation } from '$lib/components/ui/tab-navigation';
 	import { MCP_INTEGRATIONS, MCP_CLIENT_CONFIGS } from '$lib/data/mcp-integrations';
@@ -157,13 +157,8 @@
 			<p class="text-muted-foreground mb-6 text-center text-base leading-relaxed">{m.website_mcp_connect_desc()}</p>
 
 			<TabNavigation tabs={configTabs} activeTab={activeConfig} onTabChange={(id) => (activeConfig = id)} />
-			<div class="surface border-surface-border shadow-soft-lg mt-4 rounded-3xl border p-6 sm:p-8">
-				<div class="mb-3 flex items-center justify-between gap-3">
-					<span class="text-muted-foreground min-w-0 truncate font-mono text-xs">{active.hint}</span>
-					<CopyButton text={active.code} showLabel class="shrink-0" />
-				</div>
-				<pre class="text-foreground overflow-x-auto text-sm leading-relaxed"><code>{active.code}</code></pre>
-			</div>
+			<CodeBlock code={active.code} language={active.language} label={active.hint} variant="block" class="mt-4" />
+			<p class="text-muted-foreground mt-4 text-sm leading-relaxed">{m.website_mcp_access_guidance()}</p>
 
 			<div class="surface border-surface-border shadow-soft mt-6 rounded-3xl border p-6 sm:p-8">
 				<div class="flex items-start gap-4">
@@ -173,13 +168,13 @@
 					<div class="min-w-0 flex-1">
 						<h3 class="text-foreground text-lg font-semibold">{m.website_mcp_inspector_title()}</h3>
 						<p class="text-muted-foreground mt-1 text-sm leading-relaxed">{m.website_mcp_inspector_desc()}</p>
-						<div class="mt-4 flex items-center gap-2">
-							<code
-								class="bg-background/60 text-foreground min-w-0 flex-1 overflow-x-auto rounded-lg px-3 py-2 font-mono text-sm whitespace-nowrap"
-								>{inspectorCmd}</code
-							>
-							<CopyButton text={inspectorCmd} showLabel class="shrink-0" />
-						</div>
+						<CodeBlock
+							code={inspectorCmd}
+							language="bash"
+							label={m.website_mcp_inspector_title()}
+							variant="inline"
+							class="mt-4"
+						/>
 					</div>
 				</div>
 			</div>
@@ -224,6 +219,6 @@
 	title={m.website_mcp_cta_title()}
 	subtitle={m.website_mcp_cta_subtitle()}
 	compact
-	primaryHref="/dashboard/settings"
+	primaryHref="/dashboard/settings?tab=apikeys"
 	primaryLabel={m.website_mcp_cta_button()}
 />

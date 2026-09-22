@@ -22,7 +22,6 @@ from src.handlers.call_helpers.caller_vad import CallerVoiceProbe
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.control_plane import ControlPlaneMixin
-from src.handlers.call_helpers.latency import CallLatencyObserver
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput, TranscriptAction, transcript_action
 from src.handlers.call_helpers.pcm_audio import resample_pcm16
 from src.handlers.call_helpers.provider import connect_realtime_ws, send_tool_response
@@ -87,7 +86,6 @@ class WebCallHandler(ControlPlaneMixin):
         self._cp_init_caller_turns()
         self.voice_probe = CallerVoiceProbe()
         self.turn = TurnEngine(self.clock.now)
-        self._latency_observer = CallLatencyObserver(self.state.turn_latency, call_id=self.session_id)
         self.tools: ToolClassification = NO_TOOLS
         self.tool_runner = ToolCallRunner(
             self._handle_tool_call,
@@ -287,7 +285,6 @@ class WebCallHandler(ControlPlaneMixin):
         if kind != "response.done":
             self.turn.mark_provider_event(kind)
         event_type = response.get("type")
-        await self._latency_observer.on_openai_event(event_type or "", response, self.clock.now())
         match event_type:
             case "error":
                 err = response.get("error", response)
@@ -610,6 +607,7 @@ class WebCallHandler(ControlPlaneMixin):
             "compensations": self._cp_drain_compensations(),
             "tools": self.dispatcher.drain_tool_metrics(),
             "turn_tape": self.tape.to_list(),
+            "stages": self.tape.stages(),
             **self.state.turn_summary(),
         }
 

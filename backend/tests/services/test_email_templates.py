@@ -155,6 +155,12 @@ def test_every_template_renders_with_the_brand_frame(name, monkeypatch):
     assert "Unbounded" not in html and "Onest" not in html
     assert '<html lang="ru"' in html
     assert 'role="presentation"' in html
+    card = re.search(r'<table[^>]+class="card"[^>]+>', html).group(0)
+    assert "border:1px solid transparent" in card
+    for button in re.findall(r'<a class="cta-button"[^>]+>', html):
+        assert "border-radius:9999px" in button
+    for cell in re.findall(r'<td[^>]+>\s*<a class="cta-button"', html):
+        assert "border-radius:9999px" in cell
     if name == "call_details.html":
         assert "Привет" in html
 

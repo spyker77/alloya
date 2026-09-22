@@ -503,6 +503,8 @@ async def main_async(
     token = bearer_token(auth)
     all_results: list[DepthResult] = []
     failures = 0
+    turns = script or FAMILIES[family][1]
+    probe_depths = [depth for depth, turn in enumerate(turns, 1) if turn.kind == "probe"]
 
     for arm in arms:
         scenario = build_arm(arm, family, kb_file, shape, persona, pad, guideline, prompt_file)
@@ -519,11 +521,14 @@ async def main_async(
                     token,
                     assistant_id,
                     arm,
-                    script or FAMILIES[family][1],
+                    turns,
                     barge_in,
                 )
                 call_result.has_store = bool(scenario.knowledge_md or scenario.knowledge_file)
                 all_results.append(call_result)
+                if call_result.error or [depth for depth, _, _ in call_result.probes] != probe_depths:
+                    failures += 1
+                    print(f"    [call incomplete: {call_result.error or 'missing planned probes'}]", file=sys.stderr)
                 if dialogue:
                     print(f"\n----- transcript, call {i + 1} -----\n{call_result.dialogue}\n", flush=True)
             except Exception as exc:
@@ -644,10 +649,11 @@ async def main_async(
         return 1
     for kind, count in sorted(rescues.items()):
         print(f"    {kind}: {count}")
-    turns = len(script or FAMILIES[family][1])
-    caller_turns = turns * len([r for r in all_results if r.compensations is not None and r.has_store])
+    caller_turns = len(turns) * len([r for r in all_results if r.compensations is not None and r.has_store])
     print(f"    native search failed, answer substituted off-band: {kb_skipped} times")
-    print(f"    over {scored} scored KB probes / {caller_turns} caller turns — skips land on unscored turns too,")
+    print(
+        f"    over {scored} scored KB probes / {caller_turns} planned caller turns — skips land on unscored turns too,"
+    )
     print("    so the grounded score can read 100% while the native path fails half the time")
     print(f"    of those, a rescue was attempted: {kb_rescued}")
     if scored and kb_skipped > KB_SKIP_REGRESSION_CEILING * scored:
@@ -675,6 +681,9 @@ async def main_async(
             "those two contracts broke — check _wait_out_playback pacing first, then discard_active liveness.",
             file=sys.stderr,
         )
+        return 1
+    if failures:
+        print(f"\n  INCOMPLETE: {failures}/{len(arms) * repeats} planned calls failed", file=sys.stderr)
         return 1
     return 0
 

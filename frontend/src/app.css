@@ -437,9 +437,8 @@
 	   Border radius — semantic scale, intent-driven.
 	   Each tier maps to one class of UI element. Don't mix tiers within a role.
 
-	   full       — EVERY control and every selectable item: Button, Input, Select,
+	   full       — Button, Input, Select,
 	                nav and menu rows, chips, switches, icon buttons, avatars, badges.
-	                If a person can click it or pick it, it is a pill or a circle.
 	   sm (6px)   — tiny details: kbd shortcuts, code chips, dots, skeleton slivers
 	   md (8px)   — small non-interactive surfaces: checkbox, inline notices, code blocks
 	   lg (12px)  — inner panels nested inside a card: audio player body, QR panel, logo tiles
@@ -455,8 +454,6 @@
 	   default for 2xl is 1rem = same as our xl, which collided 60 + 36
 	   callsites into visually-identical output). Self-document the scale here
 	   so the rest of the codebase can rely on the steps actually stepping.
-	   The rect tiers describe SURFACES only; controls left this scale when the
-	   pill language landed, so a rect radius on something clickable is a bug.
 	   ───────────────────────────────────────────────────────────────────────── */
 	--radius-sm: 0.375rem; /*  6px */
 	--radius-md: 0.5rem; /*  8px */
@@ -987,6 +984,28 @@ html {
 	@apply bg-card/60;
 }
 
+@utility selection-surface {
+	@apply border-input duration-fast border transition-colors disabled:opacity-60 motion-reduce:transition-none pointer-coarse:min-h-11;
+
+	@media (hover: hover) {
+		&:where(:not(:disabled):not(:has(> :disabled))):hover {
+			@apply bg-muted/50;
+		}
+	}
+
+	&[aria-pressed='true'],
+	&[aria-checked='true'],
+	&:has(> [aria-pressed='true']),
+	&:has(> input:checked) {
+		@apply border-primary bg-primary/5;
+	}
+
+	&:focus-visible,
+	&:has(> button[aria-pressed]:focus-visible, > input:focus-visible) {
+		@apply ring-ring ring-offset-background ring-2 ring-offset-2 outline-hidden;
+	}
+}
+
 /* ═══════════════════════════════════════════════════════════════════════════
    Interactive Cards & Rows
    ═══════════════════════════════════════════════════════════════════════════ */
@@ -1266,63 +1285,6 @@ input[type='range'] {
 [data-sonner-toaster] [data-sonner-toast] {
 	-webkit-backdrop-filter: blur(var(--blur-lg));
 	backdrop-filter: blur(var(--blur-lg));
-}
-
-/* ═══════════════════════════════════════════════════════════════════════════
-   Animated Gradient Borders (Linear-style glow cards)
-   ═══════════════════════════════════════════════════════════════════════════
-   A rotating conic gradient border that creates a premium "glow sweep" effect.
-   Apply `.glow-border` to a container with `border-radius`.
-
-   Uses CSS `@property` to animate a custom `--glow-angle` property, rotating
-   the conic gradient directly on the element's background. The `::after`
-   pseudo-element fills the interior to mask it into a border ring. Because
-   the gradient is the element's own background, it follows `border-radius`
-   natively — no `overflow: hidden` hacks needed.
-   ═══════════════════════════════════════════════════════════════════════════ */
-
-@property --glow-angle {
-	syntax: '<angle>';
-	initial-value: 0deg;
-	inherits: false;
-}
-
-@keyframes glow-border-spin {
-	to {
-		--glow-angle: 360deg;
-	}
-}
-
-.glow-border {
-	position: relative;
-	isolation: isolate;
-	background: conic-gradient(
-		from var(--glow-angle),
-		transparent 0%,
-		var(--color-primary) 10%,
-		var(--color-accent) 20%,
-		transparent 30%,
-		transparent 70%,
-		var(--color-accent) 80%,
-		var(--color-primary) 90%,
-		transparent 100%
-	);
-	animation: glow-border-spin 6s linear infinite;
-}
-
-.glow-border::after {
-	content: '';
-	position: absolute;
-	inset: 1.5px;
-	z-index: 1;
-	border-radius: inherit;
-	background: var(--color-card);
-}
-
-/* All direct children must sit above the pseudo-element layer */
-.glow-border > * {
-	position: relative;
-	z-index: 2;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════

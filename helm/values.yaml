@@ -306,6 +306,7 @@ secrets:
   telegramBotToken: ""
   telegramBotUsername: ""
   telegramWebhookSecret: ""
+  telegramProxyUrl: ""
   maxBotToken: ""
   maxBotUsername: ""
   maxWebhookSecret: ""

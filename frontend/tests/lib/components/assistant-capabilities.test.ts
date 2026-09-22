@@ -27,6 +27,7 @@ const result: api.AssistantCapabilities = {
 	max_writes_per_call: 3,
 	max_unclassified_calls_per_call: 12
 };
+const nativeScrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
 let target: HTMLDivElement;
 let component: ReturnType<typeof mount> | undefined;
 function button(label: string) {
@@ -34,6 +35,7 @@ function button(label: string) {
 }
 beforeEach(() => {
 	vi.clearAllMocks();
+	Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
 	vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
 	vi.stubGlobal(
 		'ResizeObserver',
@@ -59,6 +61,8 @@ afterEach(async () => {
 	document.body.replaceChildren();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
+	if (nativeScrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', nativeScrollIntoView);
+	else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
 });
 
 it('checks only on demand and preserves reads, writes, unclassified actions and every issue', async () => {
@@ -161,7 +165,8 @@ it('the form previews saved identity only, retains draft separation and invalida
 		selectedIntegrationConnectionIds: [],
 		selectedMcpConnectionIds: []
 	};
-	component = mount(AssistantForm, { target, props });
+	const form = mount(AssistantForm, { target, props });
+	component = form;
 	flushSync();
 	expect(target.querySelector('label[for="transferEnabled"]')?.textContent).toBe(
 		'Разрешить перевод звонка на человека'
@@ -184,13 +189,14 @@ it('the form previews saved identity only, retains draft separation and invalida
 	for (const [value, error] of [
 		['invalid', m.assistants_form_transcriptemailinvalid()],
 		['reports@example.com', m.assistants_form_transcriptemailduplicate()],
+		['reports@EXAMPLE.com', m.assistants_form_transcriptemailduplicate()],
 		[longEmail, null]
 	] as const) {
 		emailInput.value = value;
 		emailInput.dispatchEvent(new Event('input', { bubbles: true }));
 		emailInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
 		flushSync();
-		expect(target.querySelector('#email-input-error')?.textContent ?? null).toBe(error);
+		expect(target.querySelector('[role="alert"]')?.textContent ?? null).toBe(error);
 	}
 	advanced.click();
 	flushSync();
@@ -213,6 +219,26 @@ it('the form previews saved identity only, retains draft separation and invalida
 	flushSync();
 	expect(target.textContent).not.toContain(longEmail);
 	expect(target.textContent).toContain('reports@example.com');
+	const pending = target.querySelector<HTMLInputElement>('input[type="email"]')!;
+	pending.value = 'manager@example.com';
+	pending.dispatchEvent(new Event('input', { bubbles: true }));
+	flushSync();
+	advanced.click();
+	flushSync();
+	expect(await form.validate()).toBe(true);
+	flushSync();
+	expect(target.textContent).toContain('manager@example.com');
+	expect(target.querySelector<HTMLInputElement>('input[type="email"]')!.value).toBe('');
+	const invalid = target.querySelector<HTMLInputElement>('input[type="email"]')!;
+	invalid.value = 'bad-address';
+	invalid.dispatchEvent(new Event('input', { bubbles: true }));
+	flushSync();
+	expect(await form.validate()).toBe(false);
+	flushSync();
+	expect(invalid.getAttribute('aria-invalid')).toBe('true');
+	invalid.value = '';
+	invalid.dispatchEvent(new Event('input', { bubbles: true }));
+	flushSync();
 	const manage = target.querySelector<HTMLAnchorElement>('a[href="/dashboard/integrations"]');
 	expect(manage?.textContent?.trim()).toBe(m.assistants_form_integrationsmanage());
 	await vi.waitFor(() =>

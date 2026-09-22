@@ -34,6 +34,12 @@ then applies the caller's selection predicate. A completed status alone precedes
 recording, accounting and analysis; it is not the final outcome boundary. Timeout
 fails the wait rather than returning another call or an unsettled result.
 
+Carrier echo journeys also wait for the warm-up answer's observed audio and its end
+before measuring the idle check-in. `test_carrier_leg.py:line_settled` requires audio
+inside that caller-send window; an earlier greeting, transcript persistence or silence
+alone cannot establish it. Missing answer audio fails setup rather than relabelling
+a late answer as the check-in.
+
 ## Every suite, and what it is for
 
 Each single-suite target boots its own stack and selects one suite by marker — a suite is a marker, not a
@@ -89,9 +95,11 @@ One stack runs the whole matrix, so every suite is written as if another suite r
   run caught a 12 s listening window that now contained the check-in and a 35 s silent wait that the loopback
   operator leg's own watchdog ended.
 
-What the fake provider «hears» on a commit: `caller_speech_present` looks at the committed audio — energy outside the fake voices' two tones (120 Hz and 700 Hz) above a floor means a caller spoke. Only that evidence consumes the next scripted caller line. Without caller speech, a recent voiced reply or a clip in `FAKE_SPOKEN_LEDGER` supplies the echoed words; otherwise the transcript is empty. Expiry of `ECHO_WINDOW_S` cannot turn silence or unidentified echo into a caller sentence. Wire controls cover delayed greeting echo followed by real caller audio; the monologue suite requires one opening greeting and one answer. This deterministic stand-in is not a real-STT accuracy measurement.
+What the fake provider «hears» on a commit: `caller_speech_present` looks at the committed audio — energy outside the fake voices' tones (120 Hz base; 700 Hz injected speech or 1100 Hz realtime reply) above a floor means a caller spoke. Only that evidence consumes the next scripted caller line. Without caller speech, a recent voiced reply or a clip in `FAKE_SPOKEN_LEDGER` supplies the echoed words; otherwise the transcript is empty. Expiry of `ECHO_WINDOW_S` cannot turn silence or unidentified echo into a caller sentence. Wire controls cover delayed greeting echo followed by real caller audio; the monologue suite requires one opening greeting and one answer. This deterministic stand-in is not a real-STT accuracy measurement.
 
-`caller.py:caller_speech_pcm` decodes the existing `tests/test-audio.mp3` for short caller turns at the transport's rate; the longer hesitation/echo tapes retain their dedicated recordings. `audio.py:speech_like_pcm` belongs to the fake assistant voices, not the caller. The default suite checks the shared caller recording against the fake ASR discriminator at both 8 kHz and 24 kHz, including mixed assistant echo.
+`caller.py:caller_speech_pcm` decodes the frozen `caller-phrase.mp3` at the transport's rate. Recorded with SpeechKit v1, `filipp`, speed 1.0 on 2026-09-22: «Подскажите стоимость установки системы видеонаблюдения» (4.1055 s after decoding; recognition verified through SpeechKit at 8 kHz). Short transport probes use its opening; carrier talk-over uses the complete phrase. The old storage fixture `tests/test-audio.mp3` is an English whisper/ASMR demo, not a complete Russian caller question. The longer hesitation/echo tapes retain their dedicated recordings. `audio.py:speech_like_pcm` belongs to fake assistant voices, not the caller. Default-suite controls check the caller recording against the fake ASR discriminator at 8 kHz and 24 kHz, including mixed assistant echo.
+
+Carrier talk-over compares the heard check-in end with the fake provider's emitted non-echo transcript timestamp, not the duration of the caller clip. A legitimate confirmed segment can interrupt before the complete question ends. The same test requires every emitted caller segment in ordered persisted history, matching confirmed-turn accounting, and the configured answer audio after caller speech; a later notice cannot substitute for the answer. `speaking_participant.py:CallerLine` retains received PCM and `turn_tape.py:tone_levels` separates the two fake voices even when the answer immediately follows the check-in without silence. Codec and scenario-entry controls protect that measurement. The fake's existing shape introspection exposes transcription evidence on the shared container monotonic clock. `test_turn_tape.py:test_carrier_talkover_checks_confirmation_and_the_complete_heard_journey` rejects raw-onset cuts, missing audio, notice substitution, talking over the continuation and lost caller rows. These are transport/control checks, not real-provider ASR or physical-PSTN certification.
 
 ## Runs in the default suite (no telephony E2E stack)
 

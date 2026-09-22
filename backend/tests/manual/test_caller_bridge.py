@@ -14,7 +14,7 @@ import pytest
 from tests.manual import _caller_bridge as bridge
 from tests.manual import _web_call as web_call
 from tests.manual import check_data_capture as capture
-from tests.manual._caller_stream import CallerModel
+from tests.manual._caller_stream import AudioBuffer, CallerModel
 
 GEMINI = bridge.GeminiCaller("test")
 REALTIME = bridge.OpenAICaller(CallerModel.REALTIME, "medium", ())
@@ -86,6 +86,77 @@ def frames(pcm):
     ]
 
 
+async def test_recorded_web_call_drains_streamed_tail_even_after_terminal_frame(monkeypatch):
+    socket = Socket([{"type": "session.started"}])
+    monkeypatch.setattr(web_call.websockets, "connect", lambda *_args, **_kwargs: socket)
+    run = bridge.BridgeRun()
+    first = b"\x01\x02" * (bridge.FRAME_BYTES // 2)
+    tail = b"\x03\x04" * 240
+    existing = asyncio.all_tasks()
+    async with bridge.recorded_web_call("token", "assistant", run, 1, "http://localhost") as call:
+        assert await call.wait_started(1)
+        socket.incoming.put_nowait(web_call.audio_frame(first))
+        await socket.incoming.join()
+        assert await call.wait_until(lambda _: bool(run.audio_frames), 1)
+        socket.incoming.put_nowait(web_call.audio_frame(tail))
+        socket.incoming.put_nowait({"type": "call_ended", "compensations": {}})
+        assert await call.wait_until(lambda current: current.ended, 1)
+    heard = b"".join(
+        run.assistant_audio_pcm[row["recording_offset_bytes"] : row["recording_offset_bytes"] + row["bytes"]]
+        for row in run.audio_frames
+        if row["direction"] == "assistant" and row["rms"]
+    )
+    assert heard == first + tail.ljust(bridge.FRAME_BYTES, b"\0")
+    assert run.termination["type"] == "call_ended"
+    assert run.error is None
+    assert run.events[-1]["complete"] is True
+    assert not asyncio.all_tasks() - existing
+
+
+@pytest.mark.parametrize("signal", [{"type": "stop_playback"}, {"type": "user_speaking", "speaking": True}])
+async def test_recorder_does_not_recover_audio_discarded_by_interruption(monkeypatch, signal):
+    socket = Socket([{"type": "session.started"}])
+    monkeypatch.setattr(web_call.websockets, "connect", lambda *_args, **_kwargs: socket)
+    run = bridge.BridgeRun()
+    pcm = b"\x01\x02" * bridge.FRAME_BYTES * 4
+    async with bridge.recorded_web_call("token", "assistant", run, 1, "http://localhost") as call:
+        assert await call.wait_started(1)
+        socket.incoming.put_nowait(web_call.audio_frame(pcm))
+        assert await call.wait_until(lambda _: any(row["rms"] for row in run.audio_frames), 1)
+        socket.incoming.put_nowait(signal)
+        await socket.incoming.join()
+    discarded = next(event["bytes"] for event in run.events if event["type"] == "playback_discarded")
+    heard = sum(row["bytes"] for row in run.audio_frames if row["rms"])
+    assert discarded > 0 and heard > 0 and discarded + heard == len(pcm)
+    assert run.events[-1]["complete"] is True
+    assert run.error is None
+
+
+@pytest.mark.parametrize("broken", [False, True], ids=["stalled", "failed"])
+async def test_recorder_failure_is_bounded_and_retains_incomplete_evidence(monkeypatch, broken):
+    socket = Socket([{"type": "session.started"}])
+    monkeypatch.setattr(web_call.websockets, "connect", lambda *_args, **_kwargs: socket)
+
+    def frame(self, now):
+        if broken:
+            raise RuntimeError("recorder failed")
+        return bytes(bridge.FRAME_BYTES)
+
+    monkeypatch.setattr(AudioBuffer, "frame", frame)
+    run = bridge.BridgeRun()
+    existing = asyncio.all_tasks()
+    async with asyncio.timeout(1):
+        async with bridge.recorded_web_call("token", "assistant", run, 0.05, "http://localhost"):
+            socket.incoming.put_nowait(web_call.audio_frame(b"\x01\x02" * 240))
+            await socket.incoming.join()
+    assert run.error == (
+        "recorded playback failed: RuntimeError" if broken else "recorded playback did not drain within QA budget"
+    )
+    assert run.events[-1]["complete"] is False
+    assert run.events[-1]["bytes"] == 480
+    assert not asyncio.all_tasks() - existing
+
+
 SILENCE = [b"\x00" * bridge.FRAME_BYTES] * int(bridge.TRAILING_SILENCE_S * 1000 / bridge.FRAME_MS)
 
 
@@ -135,6 +206,12 @@ async def bridge_audio(monkeypatch, messages, telephony, expected, after_first_a
     assert run.error is None
     assert "caller: Завтра после обеда" in run.conv.dialogue
     assert forwarded == expected
+    recorded = [frame for frame in run.audio_frames if frame["direction"] == "caller"]
+    assert len(recorded) == len(expected)
+    assert [
+        run.caller_audio_pcm[frame["recording_offset_bytes"] : frame["recording_offset_bytes"] + frame["bytes"]]
+        for frame in recorded
+    ] == expected
     return degraded
 
 
@@ -306,10 +383,29 @@ def test_drain_failure_and_failure_during_cancellation_are_not_swallowed(monkeyp
         assert any(event["type"] == "task_failure" and event["task"] == "caller_drain" for event in run.events)
         assert run.termination["type"] == ("caller_hang_up" if during_cleanup else "task_failure")
         assert run.termination["stream_audio_bytes"] > 0
+        assert run.caller_audio_pcm == b""
+
+
+async def test_outgoing_observers_only_record_successful_transport_sends():
+    socket = SimpleNamespace(send=AsyncMock(side_effect=[None, RuntimeError("not sent")]))
+    call = web_call.WebCall(socket)
+    observed = []
+    call.send_hooks.append(lambda frame, event: observed.append((frame, event)))
+    frame = web_call.audio_frame(b"\x01\x02")
+
+    await call.send(frame)
+    with pytest.raises(RuntimeError, match="not sent"):
+        await call.send(frame)
+
+    assert len(observed) == 1
+    assert observed[0][0] == frame
+    assert observed[0][1]["bytes"] == 2
+    assert "audio" not in observed[0][1]
+    assert observed[0][1]["at"] >= call.started
 
 
 def test_gemini_input_is_paced_and_cleared_before_unheard_audio_reaches_the_caller(monkeypatch):
-    async def run():
+    async def run(stop):
         pcm = b"\x10\x10" * bridge.FRAME_BYTES * 10
         assistant = Socket([{"type": "audio", "audio": base64.b64encode(pcm).decode()}])
         gemini = Socket([])
@@ -324,7 +420,9 @@ def test_gemini_input_is_paced_and_cleared_before_unheard_audio_reaches_the_call
                 return
             heard.append((time.monotonic(), frame))
             if len(heard) == 1:
-                assistant.incoming.put_nowait({"type": "stop_playback"})
+                assistant.incoming.put_nowait({"type": "user_speaking", "speaking": False})
+            elif len(heard) == 2:
+                assistant.incoming.put_nowait(stop)
             elif bridge.pcm16_rms(frame) <= 1:
                 assistant.incoming.put_nowait({"type": "call_ended", "reason": "assistant_request"})
 
@@ -336,16 +434,28 @@ def test_gemini_input_is_paced_and_cleared_before_unheard_audio_reaches_the_call
             bridge.bridge_run({"Authorization": "Bearer test"}, "test", "test", GEMINI, [], False, None), 4
         )
         assert result.error is None
-        assert len(heard) >= 2
+        assert len(heard) >= 3
         assert all(len(frame) == bridge.GEMINI_IN_RATE * 2 * bridge.FRAME_MS // 1000 for _, frame in heard)
         assert heard[1][0] - heard[0][0] >= bridge.FRAME_MS / 1000 * 0.75
-        assert all(bridge.pcm16_rms(frame) <= 1 for _, frame in heard[1:])
-        cleared = next(event for event in result.events if event["type"] == "stop_playback")
-        assert cleared["discarded_audio_bytes"] == len(pcm) - bridge.FRAME_BYTES
-        assert result.assistant_audio_pcm.startswith(pcm[: bridge.FRAME_BYTES])
+        assert bridge.pcm16_rms(heard[1][1]) > 1
+        assert all(bridge.pcm16_rms(frame) <= 1 for _, frame in heard[2:])
+        cleared = next(event for event in result.events if all(event.get(key) == value for key, value in stop.items()))
+        assert cleared["discarded_audio_bytes"] == len(pcm) - 2 * bridge.FRAME_BYTES
+        played = [frame for frame in result.audio_frames if frame["direction"] == "assistant" and frame["rms"] > 1]
+        assert len(played) == 2
+        assert (
+            b"".join(
+                result.assistant_audio_pcm[
+                    frame["recording_offset_bytes"] : frame["recording_offset_bytes"] + frame["bytes"]
+                ]
+                for frame in played
+            )
+            == pcm[: 2 * bridge.FRAME_BYTES]
+        )
         assert not asyncio.all_tasks() - before
 
-    asyncio.run(run())
+    for stop in ({"type": "stop_playback"}, {"type": "user_speaking", "speaking": True}):
+        asyncio.run(run(stop))
 
 
 def test_gemini_usage_is_retained_without_inventing_a_price(monkeypatch):
@@ -533,6 +643,9 @@ def test_missing_and_mixed_costs_print_unknown_without_erasing_real_zero(monkeyp
                 return now
 
         async def setup(*_args):
+            scenario = _args[2]
+            assert scenario.config["enabled_integration_connection_ids"] == []
+            assert scenario.config["enabled_mcp_connection_ids"] == []
             return "fixture"
 
         with monkeypatch.context() as patch:

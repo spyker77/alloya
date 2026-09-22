@@ -1,3 +1,6 @@
+import asyncio
+from unittest.mock import AsyncMock
+
 import orjson
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -93,10 +96,56 @@ async def test_configure_resets_call_progress():
     ws = _Socket()
     await fake._respond(ws, True)
     assert fake.status()["answered"] == 1
+    await fake._transcribe(ws, "Вопрос", True)
+    assert fake.status()["transcripts"][-1]["text"] == ws.sent[-1]["transcript"]
     fake.configure(SessionShape.parse({}))
     assert fake.status()["answered"] == 0
     assert fake.status()["faulted"] == 0
     assert fake.scripts == []
+    assert fake.status()["transcripts"] == []
+
+
+@pytest.mark.parametrize("change", ["unchanged", "same_shape", "empty", "consumed", "manual", "tool"])
+async def test_delayed_caller_keeps_its_configuration_and_rechecks_admission(monkeypatch, change):
+    fake = _fake(script="1")
+    ws = _Socket()
+    paused = asyncio.Event()
+    resume = asyncio.Event()
+
+    async def settle(_seconds):
+        paused.set()
+        await resume.wait()
+
+    monkeypatch.setattr(asyncio, "sleep", settle)
+    monkeypatch.setattr(fake, "_respond", AsyncMock())
+    task = asyncio.create_task(fake._maybe_voice_caller(ws))
+    await paused.wait()
+    match change:
+        case "unchanged":
+            pass
+        case "same_shape":
+            fake.configure(fake.shape)
+        case "empty":
+            fake.configure(SessionShape())
+        case "consumed":
+            fake._script_idx = len(fake.scripts)
+        case "manual":
+            fake.manual_turns = True
+        case "tool":
+            fake._awaiting_tool_result = True
+        case _:
+            pytest.fail(change)
+    expected_index = fake._script_idx + int(change == "unchanged")
+    resume.set()
+    await task
+
+    assert fake._script_idx == expected_index
+    if change == "unchanged":
+        assert ws.sent[-1]["transcript"] == fake.scripts[0]
+        fake._respond.assert_awaited_once_with(ws, True)
+    else:
+        assert ws.sent == []
+        fake._respond.assert_not_awaited()
 
 
 async def test_the_control_endpoint_applies_reports_and_rejects_shapes():

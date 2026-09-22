@@ -14,6 +14,7 @@ import websockets
 from src.config import CONFIG
 from src.security.auth import APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX
 
+from ._caller_stream import AudioBuffer
 from ._helper import API_BASE_URL
 
 TTS_URL = "https://tts.api.cloud.yandex.net/speech/v1/tts:synthesize"
@@ -141,6 +142,14 @@ def audio_frame(pcm: bytes) -> dict:
     return {"type": "audio", "audio": base64.b64encode(pcm).decode()}
 
 
+def observed_frame(frame: dict) -> dict:
+    event = {key: value for key, value in frame.items() if key != "audio"}
+    event["at"] = time.monotonic()
+    if frame.get("type") == "audio":
+        event["bytes"] = len(base64.b64decode(frame.get("audio", "")))
+    return event
+
+
 SILENCE_FRAME = audio_frame(b"\x00" * FRAME_BYTES)
 
 
@@ -150,6 +159,7 @@ class WebCall:
     started: float = field(default_factory=time.monotonic)
     events: list[dict] = field(default_factory=list)
     hooks: list[FrameHook] = field(default_factory=list)
+    send_hooks: list[FrameHook] = field(default_factory=list)
     audio_bytes: int = 0
     ended: bool = False
     closed: bool = False
@@ -157,17 +167,15 @@ class WebCall:
     ended_frame: dict | None = None
     send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     done: asyncio.Event = field(default_factory=asyncio.Event)
+    playback: AudioBuffer | None = None
 
     async def receive(self) -> None:
         try:
             async for raw in self.ws:
                 frame = json.loads(raw)
-                event = {key: value for key, value in frame.items() if key != "audio"}
-                event["at"] = time.monotonic()
+                event = observed_frame(frame)
                 if frame.get("type") == "audio":
-                    size = len(base64.b64decode(frame.get("audio", "")))
-                    event["bytes"] = size
-                    self.audio_bytes += size
+                    self.audio_bytes += event["bytes"]
                 self.events.append(event)
                 for hook in self.hooks:
                     hook(frame, event)
@@ -186,6 +194,10 @@ class WebCall:
     async def send(self, frame: dict) -> None:
         async with self.send_lock:
             await self.ws.send(json.dumps(frame))
+            if self.send_hooks:
+                event = observed_frame(frame)
+                for hook in self.send_hooks:
+                    hook(frame, event)
 
     async def send_pcm(self, pcm: bytes) -> float:
         for i in range(0, len(pcm), FRAME_BYTES):
@@ -245,6 +257,19 @@ class WebCall:
         with contextlib.suppress(Exception):
             await self.send({"type": "end"})
         await self.wait_until(lambda call: call.ended, timeout)
+
+    def playback_drained(self, now: float) -> bool:
+        return self.playback is None or self.playback.drained(now)
+
+    async def drain_playback(self, timeout: float) -> bool:
+        try:
+            async with asyncio.timeout(timeout):
+                while not self.playback_drained(time.monotonic()):
+                    await asyncio.sleep(POLL_S)
+        except TimeoutError:
+            self.error = self.error or "recorded playback did not drain within QA budget"
+            return False
+        return True
 
     def has(self, kind: str) -> bool:
         return any(event["type"] == kind for event in self.events)

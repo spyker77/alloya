@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from tests.e2e.audio import speech_like_pcm
+from tests.e2e.audio import INJECTED_VOICE_HZ, speech_like_pcm
 
 from src.config import CONFIG
 from src.handlers.call_helpers.audio_echo import (
@@ -94,7 +94,7 @@ def cancel(far: np.ndarray, near: np.ndarray) -> np.ndarray:
 
 @pytest.mark.parametrize("delay_ms", [120, 300])
 def test_our_own_echo_on_the_carrier_model_is_cancelled_by_twenty_decibels(delay_ms):
-    far = np.frombuffer(speech_like_pcm(4000, RATE), dtype=np.int16)
+    far = np.frombuffer(speech_like_pcm(4000, RATE, INJECTED_VOICE_HZ), dtype=np.int16)
     echo = delayed(far, delay_ms, 0.5)
 
     out = cancel(far, echo)
@@ -104,7 +104,7 @@ def test_our_own_echo_on_the_carrier_model_is_cancelled_by_twenty_decibels(delay
 
 
 def test_the_caller_survives_talking_over_our_echo():
-    far = np.frombuffer(speech_like_pcm(8000, RATE), dtype=np.int16)
+    far = np.frombuffer(speech_like_pcm(8000, RATE, INJECTED_VOICE_HZ), dtype=np.int16)
     rng = np.random.default_rng(7)
     t = np.arange(RATE * 3) / RATE
     burst = (rng.standard_normal(RATE * 3) * 6000 * (0.5 + 0.5 * np.sin(2 * np.pi * 4 * t))).astype(np.int16)

@@ -34,7 +34,7 @@
 <div
 	class={cn(
 		'surface shadow-soft-lg duration-slow @container relative flex min-w-0 flex-col rounded-2xl p-6 text-left transition-[box-shadow,border-color,opacity] sm:p-8',
-		highlighted ? 'glow-border' : 'border-surface-border border'
+		highlighted ? 'border-primary/40 border' : 'border-surface-border border'
 	)}
 >
 	<div class="flex items-start justify-between gap-2">

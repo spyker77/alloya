@@ -9,8 +9,14 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from src import logging_config
+from src.enums.telephony import CallStatusEnum, MessageKindEnum, SpeakerEnum
 from src.infrastructure import email
-from src.taskiq.tasks.email import send_password_reset_email_task, send_verification_email_task
+from src.services.call import CallService
+from src.taskiq.tasks.email import (
+    send_password_reset_email_task,
+    send_transcript_email_task,
+    send_verification_email_task,
+)
 
 
 @pytest.fixture
@@ -219,6 +225,52 @@ async def test_auth_email_task_renders_and_submits_through_the_real_sender(postb
     html = body["Content"]["Simple"]["Body"]["Html"]["Data"]
     assert f'href="{email.CONFIG.PUBLIC_BASE_URL}{link}"' in html
     assert email.CONFIG.PRIVACY_URL in html
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+async def test_call_report_delivers_all_saved_recipients_through_the_real_sender(
+    postbox_server,
+    db_session,
+    test_user,
+    create_assistant,
+    create_call,
+    create_message,
+    accepted,
+):
+    recipients = ["reception@example.com", "manager@example.com"]
+    assistant = await create_assistant(transcript_email_recipients=recipients)
+    config = await CallService(db_session).load_assistant_config(assistant.id, test_user.workspace_id)
+    assert config.transcript_email_recipients == recipients
+    call = await create_call(
+        assistant_id=assistant.id,
+        status=CallStatusEnum.COMPLETED,
+        assistant_config=config.model_dump(mode="json"),
+        summary="Проверка отправки нескольким получателям",
+    )
+    for sequence, kind, content in (
+        (0, MessageKindEnum.SPEECH, "Первая реплика <script>alert('untrusted')</script>"),
+        (1, MessageKindEnum.WHISPER, "PRIVATE_INSTRUCTION"),
+        (2, MessageKindEnum.SPEECH, "Ответ специалиста"),
+    ):
+        await create_message(call.id, speaker=SpeakerEnum.ASSISTANT, kind=kind, content=content, sequence=sequence)
+    await db_session.commit()
+    if not accepted:
+        postbox_server["responses"] = [(400, {"Code": "BadRequestException", "message": "Invalid destination"})]
+
+    result = await send_transcript_email_task(str(call.id), config.transcript_email_recipients)
+
+    assert result["status"] == ("sent" if accepted else "failed")
+    assert len(postbox_server["requests"]) == 1
+    wire = postbox_server["requests"][0]
+    assert wire["body"]["Destination"] == {"BccAddresses": recipients}
+    assert wire["headers"]["Authorization"].startswith("AWS4-HMAC-SHA256 ")
+    html = wire["body"]["Content"]["Simple"]["Body"]["Html"]["Data"]
+    assert "Проверка отправки нескольким получателям" in html
+    assert html.index("Первая реплика") < html.index("Ответ специалиста")
+    assert "&lt;script&gt;" in html and "<script>" not in html
+    assert "PRIVATE_INSTRUCTION" not in html
+    assert email.CONFIG.call_url(call.id) in html
+    assert all(recipient not in html for recipient in recipients)
 
 
 async def test_debug_logging_does_not_expose_auth_email_contents(postbox_server, monkeypatch, capsys):

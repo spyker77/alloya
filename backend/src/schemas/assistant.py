@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Annotated, Any, Self
 from uuid import UUID
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, EmailStr, Field, model_validator
 
 from src.ai.models import voices_for
 from src.config import CONFIG
@@ -103,6 +103,12 @@ def _drop_retired_builtin_tools(value: Any) -> Any:
 
 
 StoredBuiltinTools = Annotated[list[BuiltinToolEnum], BeforeValidator(_drop_retired_builtin_tools)]
+MAX_TRANSCRIPT_EMAIL_RECIPIENTS = 200
+TranscriptEmailRecipients = Annotated[
+    list[EmailStr],
+    Field(max_length=MAX_TRANSCRIPT_EMAIL_RECIPIENTS),
+    AfterValidator(lambda recipients: list(dict.fromkeys(recipients))),
+]
 
 
 class AssistantCreate(BaseModel):
@@ -127,7 +133,7 @@ class AssistantCreate(BaseModel):
         description="Consent message played before the call is recorded",
     )
     role_type: AgentRoleEnum = Field(default=AgentRoleEnum.CUSTOM, description="The role/type of this agent")
-    transcript_email_recipients: list[str] = Field(
+    transcript_email_recipients: TranscriptEmailRecipients = Field(
         default_factory=list, description="Email addresses to receive call transcript"
     )
     forward_phone_number: str | None = Field(
@@ -187,7 +193,7 @@ class AssistantUpdate(BaseModel):
     recording_enabled: bool = None
     recording_consent_message: str | None = None
     role_type: AgentRoleEnum = None
-    transcript_email_recipients: list[str] = None
+    transcript_email_recipients: TranscriptEmailRecipients = None
     forward_phone_number: str | None = Field(None, min_length=8, max_length=16, pattern=E164_PATTERN)
     knowledge_document_ids: list[UUID] | None = None
     self_improve_enabled: bool = None

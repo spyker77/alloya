@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 
-import { LOSS, computeMonthlyLoss, paybackClients } from '$lib/data/loss-calculator';
+import { LOSS, MISSED_CALLS_CALCULATOR, computeMonthlyLoss, paybackClients } from '$lib/data/loss-calculator';
 import { INDUSTRY_VERTICALS } from '$lib/data/industry-verticals';
+
+const calculators = [...INDUSTRY_VERTICALS, { slug: 'missed-calls', lossCalc: MISSED_CALLS_CALCULATOR }];
 
 describe('computeMonthlyLoss', () => {
 	it('computes the central (high) figure as missed × share × check (all monthly)', () => {
@@ -59,13 +61,13 @@ describe('paybackClients', () => {
 
 describe('vertical lossCalc config', () => {
 	it('every vertical defines a loss calculator', () => {
-		for (const v of INDUSTRY_VERTICALS) {
+		for (const v of calculators) {
 			expect(v.lossCalc, v.slug).toBeDefined();
 		}
 	});
 
 	it('slider defaults sit within their own min/max', () => {
-		for (const v of INDUSTRY_VERTICALS) {
+		for (const v of calculators) {
 			const { missedPerMonth: mpw, avgCheck: ac, bookingShare } = v.lossCalc;
 			expect(mpw.default, `${v.slug} missed`).toBeGreaterThanOrEqual(mpw.min);
 			expect(mpw.default, `${v.slug} missed`).toBeLessThanOrEqual(mpw.max);
@@ -76,12 +78,45 @@ describe('vertical lossCalc config', () => {
 		}
 	});
 
+	it('every slider default and endpoint lies on its step grid', () => {
+		for (const { slug, lossCalc } of calculators) {
+			for (const [name, range] of Object.entries({ missed: lossCalc.missedPerMonth, check: lossCalc.avgCheck })) {
+				expect(range.step, `${slug} ${name}`).toBeGreaterThan(0);
+				expect((range.default - range.min) % range.step, `${slug} ${name} default`).toBe(0);
+				expect((range.max - range.min) % range.step, `${slug} ${name} maximum`).toBe(0);
+			}
+		}
+	});
+
 	it('produces a sane non-zero loss range at every vertical default', () => {
-		for (const v of INDUSTRY_VERTICALS) {
+		for (const v of calculators) {
 			const { missedPerMonth, avgCheck, bookingShare } = v.lossCalc;
 			const { low, high } = computeMonthlyLoss(missedPerMonth.default, avgCheck.default, bookingShare);
 			expect(low, v.slug).toBeGreaterThan(0);
 			expect(high, v.slug).toBeGreaterThanOrEqual(low);
 		}
+	});
+
+	it('keeps the full selectable grid finite, ordered and sufficient to cover the tariff in revenue', () => {
+		const invalid: string[] = [];
+		for (const { slug, lossCalc: cfg } of calculators) {
+			for (let check = cfg.avgCheck.min; check <= cfg.avgCheck.max; check += cfg.avgCheck.step) {
+				const clients = paybackClients(check);
+				for (let missed = cfg.missedPerMonth.min; missed <= cfg.missedPerMonth.max; missed += cfg.missedPerMonth.step) {
+					const { low, high } = computeMonthlyLoss(missed, check, cfg.bookingShare);
+					if (
+						!Number.isSafeInteger(low) ||
+						!Number.isSafeInteger(high) ||
+						low <= 0 ||
+						low > high ||
+						clients * check < LOSS.ANCHOR_PRICE ||
+						(clients - 1) * check >= LOSS.ANCHOR_PRICE
+					) {
+						invalid.push(`${slug}: ${missed}, ${check}`);
+					}
+				}
+			}
+		}
+		expect(invalid).toEqual([]);
 	});
 });

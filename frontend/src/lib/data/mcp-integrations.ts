@@ -1,19 +1,28 @@
+import type { CodeLanguage } from '$lib/components/ui/code-block';
+
 export interface McpIntegration {
 	slug: string;
 	name: string;
 	i18nKey: string;
+	envHint: string;
 	configHint: string;
 	configCode: string;
+	configLanguage: CodeLanguage;
+	verifyCommand: string;
 	docsLabel: string;
 	docsUrl: string;
 }
+
+export const MCP_API_KEY_ENV = 'ALLOYA_API_KEY="<ваш ключ>"';
 
 export const MCP_INTEGRATIONS: McpIntegration[] = [
 	{
 		slug: 'openclaw',
 		name: 'OpenClaw',
 		i18nKey: 'openclaw',
+		envHint: '~/.openclaw/.env',
 		configHint: '~/.openclaw/openclaw.json',
+		configLanguage: 'json5',
 		configCode: `{
   mcp: {
     servers: {
@@ -25,6 +34,7 @@ export const MCP_INTEGRATIONS: McpIntegration[] = [
     }
   }
 }`,
+		verifyCommand: 'openclaw mcp probe alloya',
 		docsLabel: 'OpenClaw MCP',
 		docsUrl: 'https://docs.openclaw.ai/cli/mcp'
 	},
@@ -32,12 +42,15 @@ export const MCP_INTEGRATIONS: McpIntegration[] = [
 		slug: 'hermes',
 		name: 'Hermes Agent',
 		i18nKey: 'hermes',
+		envHint: '~/.hermes/.env',
 		configHint: '~/.hermes/config.yaml',
+		configLanguage: 'yaml',
 		configCode: `mcp_servers:
   alloya:
     url: "https://alloya.ru/mcp"
     headers:
-      Authorization: "Bearer <ваш ключ>"`,
+      Authorization: "Bearer \${ALLOYA_API_KEY}"`,
+		verifyCommand: '/reload-mcp',
 		docsLabel: 'Hermes Agent MCP',
 		docsUrl: 'https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp'
 	}
@@ -52,6 +65,7 @@ export interface McpClientConfig {
 	label: string;
 	hint: string;
 	code: string;
+	language: CodeLanguage;
 }
 
 export const MCP_CLIENT_CONFIGS: McpClientConfig[] = [
@@ -59,6 +73,7 @@ export const MCP_CLIENT_CONFIGS: McpClientConfig[] = [
 		id: 'claude-desktop',
 		label: 'Claude Desktop',
 		hint: 'claude_desktop_config.json',
+		language: 'json',
 		code: `{
   "mcpServers": {
     "alloya": {
@@ -72,6 +87,7 @@ export const MCP_CLIENT_CONFIGS: McpClientConfig[] = [
 		id: 'vscode',
 		label: 'VS Code',
 		hint: '.vscode/mcp.json',
+		language: 'json',
 		code: `{
   "servers": {
     "alloya": {
@@ -86,12 +102,14 @@ export const MCP_CLIENT_CONFIGS: McpClientConfig[] = [
 		id: 'gemini-cli',
 		label: 'Gemini CLI',
 		hint: 'Терминал',
+		language: 'bash',
 		code: 'gemini mcp add --transport http --header "Authorization: Bearer <ваш ключ>" alloya https://alloya.ru/mcp'
 	},
 	{
 		id: 'deepseek-harness',
 		label: 'DeepSeek Harness',
 		hint: 'cordis.yml',
+		language: 'yaml',
 		code: `- id: mcp-alloya
   name: '@deepseek-ai/dsh-mcp-client'
   config:

@@ -15,7 +15,7 @@ from tests.handlers._factories import DrivenClock, make_web_handler
 
 from src.ai.agents.control_agent import ControlAction
 from src.ai.control import ControlOutcome
-from src.ai.models import price_usage
+from src.ai.models import DEFAULT_AGENT_MODEL, REALTIME_TO_CHAT_MODEL, price_usage
 from src.ai.prompt_assembler import NO_EXTERNAL_WRITES_RULE
 from src.config import CONFIG, Config
 from src.enums.assistant import FirstMessageModeEnum, YandexAmpluaEnum, YandexVoiceEnum
@@ -37,7 +37,12 @@ from src.handlers.call_helpers.lines import (
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider
 from src.handlers.call_helpers.response_debt import MAX_CANCELLED_REDRIVES
-from src.handlers.call_helpers.response_output import DEAD_TURN_RECOVERY_INSTRUCTIONS, ResponseOrigin, TurnVerdictEnum
+from src.handlers.call_helpers.response_output import (
+    DEAD_TURN_RECOVERY_INSTRUCTIONS,
+    ResponseOrigin,
+    ResponsePurposeEnum,
+    TurnVerdictEnum,
+)
 from src.handlers.call_helpers.session import BROWSER_BYTES_PER_MS
 from src.handlers.call_helpers.state import HeardSourceEnum
 from src.handlers.call_helpers.tool_classification import ToolClassification
@@ -106,7 +111,11 @@ async def test_web_leg_cannot_escalate_so_it_says_so_instead_of_promising_a_tran
 
     await handler._apply_escalate_decision()
     handler._cp_apply_escalate.assert_not_awaited()
-    handler._cp_play_reengagement.assert_awaited_once_with(ESCALATE_UNAVAILABLE_LINE, HeardSourceEnum.NOTICE)
+    handler._cp_play_reengagement.assert_awaited_once_with(
+        ESCALATE_UNAVAILABLE_LINE,
+        HeardSourceEnum.NOTICE,
+        ResponsePurposeEnum.CONTROL,
+    )
 
 
 async def test_dead_turn_reprompts_for_direct_answer():
@@ -194,15 +203,34 @@ async def test_a_spaced_reply_request_is_dropped_when_the_caller_turn_moves_on(m
     assert handler._cp_drain_compensations()["reply_request_superseded"] == 1
 
 
-async def test_a_cancelled_completion_releases_the_input_gate():
-    handler = _make_handler()
-    handler._cp_owe_the_caller()
-    handler.caller_turn.reply_started()
-    assert handler.caller_turn.state is CallerTurnState.AWAITING_REPLY
+async def test_a_cancelled_completion_releases_input_without_discarding_new_speech():
+    for resumed in (False, True):
+        handler = _make_handler()
+        handler._cp_owe_the_caller()
+        response_id = "resp_01K5ZQ7TKY16KYGXX44CAH61Z7"
+        await handler._cp_on_response_created({"type": "response.created", "response": {"id": response_id}})
+        assert handler.caller_turn.state is CallerTurnState.AWAITING_REPLY
+        if resumed:
+            await handler._cp_run_caller_intents(handler.caller_turn.voice_started())
 
-    await _cancelled_by_provider(handler)
+        await handler._handle_response_done({"response": {**CANCELLED_BY_PROVIDER["response"], "id": response_id}})
+        await handler._cp_await_tail()
 
-    assert handler.caller_turn.state is CallerTurnState.LISTENING
+        sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
+        assert sent == ([] if resumed else [{"type": "response.create"}])
+        assert handler.caller_turn.state is (CallerTurnState.SPEAKING if resumed else CallerTurnState.LISTENING)
+        handler.provider_ws.send.reset_mock()
+        pcm = b"\x01\x00" * 480
+        await handler._cp_caller_turns_frame(pcm, 24000)
+        assert handler.provider_ws.send.await_count == 1
+        await handler._cp_run_caller_intents(handler.caller_turn.voice_started())
+        await handler._cp_caller_turns_frame(pcm, 24000)
+        forwarded = b"".join(
+            base64.b64decode(row["audio"])
+            for row in (orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list)
+            if row["type"] == "input_audio_buffer.append"
+        )
+        assert forwarded == pcm * 2
 
 
 async def test_a_cancellation_while_the_caller_really_speaks_is_left_to_their_new_turn():
@@ -365,7 +393,11 @@ async def test_idle_reengage_nudges_within_window_web():
 
     await handler._maybe_idle_reengage(elapsed_silence=20, silence_timeout=30)  # >= the check-in at timeout-LEAD (20)
 
-    handler._cp_play_reengagement.assert_awaited_once_with(IDLE_REENGAGE_LINE, HeardSourceEnum.CHECK_IN)
+    handler._cp_play_reengagement.assert_awaited_once_with(
+        IDLE_REENGAGE_LINE,
+        HeardSourceEnum.CHECK_IN,
+        ResponsePurposeEnum.CONTROL,
+    )
     assert handler._idle_reengaged is True
 
 
@@ -407,7 +439,11 @@ async def test_a_caller_who_went_quiet_after_our_answer_still_gets_the_check_in(
 
     await handler._maybe_idle_reengage(elapsed_silence=20, silence_timeout=30)
 
-    handler._cp_play_reengagement.assert_awaited_once_with(IDLE_REENGAGE_LINE, HeardSourceEnum.CHECK_IN)
+    handler._cp_play_reengagement.assert_awaited_once_with(
+        IDLE_REENGAGE_LINE,
+        HeardSourceEnum.CHECK_IN,
+        ResponsePurposeEnum.CONTROL,
+    )
 
 
 async def test_a_filler_is_never_stacked_on_speech_already_in_flight():
@@ -424,7 +460,11 @@ async def test_a_filler_plays_when_the_line_is_quiet():
     handler._cp_play_reengagement = AsyncMock(return_value=True)
 
     assert await handler._cp_play_filler(RECONNECT_BRIDGE_LINE) is True
-    handler._cp_play_reengagement.assert_awaited_once_with(RECONNECT_BRIDGE_LINE, HeardSourceEnum.FILLER)
+    handler._cp_play_reengagement.assert_awaited_once_with(
+        RECONNECT_BRIDGE_LINE,
+        HeardSourceEnum.FILLER,
+        ResponsePurposeEnum.CONTROL,
+    )
 
 
 async def test_a_line_that_must_be_heard_reaches_playback_even_with_speech_in_flight():
@@ -433,7 +473,10 @@ async def test_a_line_that_must_be_heard_reaches_playback_even_with_speech_in_fl
     handler._cp_play_pcm = AsyncMock(return_value=True)
     handler._cp_speech_in_flight = 1
 
-    assert await handler._cp_play_reengagement(PROVIDER_STALLED_LINE, HeardSourceEnum.NOTICE) is True
+    assert (
+        await handler._cp_play_reengagement(PROVIDER_STALLED_LINE, HeardSourceEnum.NOTICE, ResponsePurposeEnum.CONTROL)
+        is True
+    )
     assert handler._cp_play_pcm.await_args.args[2] == PROVIDER_STALLED_LINE
 
 
@@ -719,7 +762,11 @@ async def test_a_caller_who_speaks_during_synthesis_is_not_talked_over(monkeypat
         amplua=YandexAmpluaEnum.NEUTRAL,
     )
 
-    spoke = await handler._cp_play_reengagement(IDLE_REENGAGE_LINE, HeardSourceEnum.CHECK_IN)
+    spoke = await handler._cp_play_reengagement(
+        IDLE_REENGAGE_LINE,
+        HeardSourceEnum.CHECK_IN,
+        ResponsePurposeEnum.CONTROL,
+    )
 
     assert spoke is False
     handler.send_to_browser.assert_not_awaited()  # not a single chunk went out over the caller
@@ -766,8 +813,8 @@ async def test_web_silence_monitor_nudges_then_ends_if_unanswered(monkeypatch):
     await handler._silence_monitor_loop()
 
     assert handler._cp_play_reengagement.await_args_list == [
-        call(IDLE_REENGAGE_LINE, HeardSourceEnum.CHECK_IN),
-        call(IDLE_FAREWELL_LINE, HeardSourceEnum.NOTICE),
+        call(IDLE_REENGAGE_LINE, HeardSourceEnum.CHECK_IN, ResponsePurposeEnum.CONTROL),
+        call(IDLE_FAREWELL_LINE, HeardSourceEnum.NOTICE, ResponsePurposeEnum.CONTROL),
     ]
     handler._force_end.assert_awaited_once_with("silence_timeout")
 
@@ -1466,6 +1513,7 @@ async def test_end_drains_goodbye_audio_before_call_ended(monkeypatch):
                 "compensations",
                 "eou_rung_thresholds",
                 "reason",
+                "stages",
                 "tools",
                 "turn_latency",
                 "turn_tape",
@@ -1609,6 +1657,7 @@ def test_pending_caller_none_when_assistant_answered_last():
         MessageInput(speaker=SpeakerEnum.CALLER, content="привет"),
         MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
     ]
+    handler._cp_mark_turn_answered(handler._cp_caller_turns)
     assert handler._cp_pending_caller_text() is None
 
 
@@ -1636,7 +1685,13 @@ async def test_a_reconnect_bridge_is_not_stacked_on_a_line_already_in_flight(mon
 async def test_a_denial_replacement_that_loses_the_turn_still_records_the_interrupted_history(caplog):
     handler = _make_handler()
     history = MessageBuilder.assistant_message("К сожалению, у меня нет такой информации")
-    origin = ResponseOrigin(handler._cp_tool_generation(), handler._cp_caller_turns, handler._cp_tools, history=history)
+    origin = ResponseOrigin(
+        handler._cp_tool_generation(),
+        handler._cp_caller_turns,
+        handler._cp_tools,
+        ResponsePurposeEnum.ANSWER,
+        history=history,
+    )
     handler._cp_response_origins = {"resp_denial": origin}
     handler._cp_active_response_id = "resp_denial"
     handler.turn.denial_suppressed = True
@@ -1686,7 +1741,9 @@ async def test_web_reconnect_resumes_without_regreeting(monkeypatch):
 
     await handler._cp_reconnect_session()
 
-    handler._cp_play_reengagement.assert_awaited_once_with(RECONNECT_BRIDGE_LINE, HeardSourceEnum.FILLER)  # gap bridged
+    handler._cp_play_reengagement.assert_awaited_once_with(
+        RECONNECT_BRIDGE_LINE, HeardSourceEnum.FILLER, ResponsePurposeEnum.CONTROL
+    )  # gap bridged
     assert (
         handler.debt.reconnects == 1 and handler._reconnect_requested is False and handler.debt.empty_text_streak == 0
     )
@@ -1878,9 +1935,14 @@ async def test_empty_text_after_file_search_redrives_grounded_facts_when_synthes
     await handler._cp_drain_costs()
 
     assert handled is True
-    assert record_cost.await_count == 2
+    assert record_cost.await_count == 3
     assert all(item.args[2] == CostCategoryEnum.KB_RETRIEVAL for item in record_cost.await_args_list)
-    assert all(item.kwargs["file_search_requests"] == 1 for item in record_cost.await_args_list)
+    assert Counter((item.args[3], tuple(item.kwargs.items())) for item in record_cost.await_args_list) == Counter(
+        {
+            (REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL], (("file_search_requests", 1),)): 2,
+            (DEFAULT_AGENT_MODEL, (("cached_tokens", 0),)): 1,
+        }
+    )
     synthesize.assert_awaited()
     assert handler.debt.empty_text_streak == 0
     assert any(KB_SEEDED_FACT in i for i in _driven_instructions(handler))
@@ -2095,9 +2157,14 @@ async def test_web_kb_dead_turn_redrives_grounded_facts_when_synthesis_fails(mon
     )
     await handler._cp_drain_costs()
 
-    assert record_cost.await_count == 2
+    assert record_cost.await_count == 3
     assert all(item.args[2] == CostCategoryEnum.KB_RETRIEVAL for item in record_cost.await_args_list)
-    assert all(item.kwargs["file_search_requests"] == 1 for item in record_cost.await_args_list)
+    assert Counter((item.args[3], tuple(item.kwargs.items())) for item in record_cost.await_args_list) == Counter(
+        {
+            (REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL], (("file_search_requests", 1),)): 2,
+            (DEFAULT_AGENT_MODEL, (("cached_tokens", 0),)): 1,
+        }
+    )
     synthesize.assert_awaited()
     assert any(KB_SEEDED_FACT in i for i in _driven_instructions(handler))
     assert handler.send_to_browser.call_count == 0
@@ -2200,7 +2267,11 @@ async def test_a_running_tool_gets_a_filler_instead_of_a_competing_response():
 
     sent = [orjson.loads(c.args[0]) for c in handler.provider_ws.send.await_args_list]
     assert not [m for m in sent if m.get("type") == "response.create"]
-    handler._cp_play_reengagement.assert_awaited_once_with(TOOL_FILLER_LINES[0], HeardSourceEnum.FILLER)
+    handler._cp_play_reengagement.assert_awaited_once_with(
+        TOOL_FILLER_LINES[0],
+        HeardSourceEnum.FILLER,
+        ResponsePurposeEnum.CONTROL,
+    )
 
 
 async def test_a_session_that_ignores_the_redrive_is_reconnected():

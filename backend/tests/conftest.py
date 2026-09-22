@@ -22,6 +22,7 @@ from httpx2 import ASGITransport, AsyncClient
 from openai import AsyncOpenAI
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.usage import RunUsage
 from redis.asyncio import Redis
 from redis.asyncio.lock import Lock
 from scripts.check_test_environment import UnsafeTestEnvironment, require_test_environment
@@ -40,7 +41,10 @@ from yandex.cloud.ai.tts.v3 import tts_service_pb2_grpc
 import src.infrastructure.db as db_mod
 import src.infrastructure.redis as redis_mod
 import src.security.password as pw_module
+from src.ai.agents.call_end_agent import CallEnding, call_end_agent
+from src.ai.agents.callback_extract_agent import ExtractedCallback, callback_extract_agent
 from src.ai.agents.control_agent import ControlAction, control_agent
+from src.ai.agents.kb_answer_agent import KbAnswerKindEnum, KbAnswerVerdict, kb_answer_agent
 from src.ai.agents.reflection_agent import ExcerptTurn
 from src.ai.control import ControlOutcome
 from src.ai.tool_definitions import ToolDefinition
@@ -60,6 +64,8 @@ from src.enums.common import CurrencyEnum, WorkspaceRoleEnum
 from src.enums.integration import IntegrationAuthFieldKindEnum, IntegrationAuthTypeEnum, IntegrationProviderEnum
 from src.enums.knowledge import KnowledgeDocumentStatusEnum
 from src.enums.telephony import (
+    CallbackDestinationEnum,
+    CallbackRequestEnum,
     CallDirectionEnum,
     CallSessionStatusEnum,
     CallStatusEnum,
@@ -279,7 +285,29 @@ def _stay_wire(messages, info):
 @pytest.fixture(autouse=True)
 def _control_plane_provider_seams(monkeypatch):
     monkeypatch.setattr(control_agent, "model", FunctionModel(_stay_wire))
+    monkeypatch.setattr(
+        call_end_agent,
+        "run",
+        AsyncMock(return_value=SimpleNamespace(output=CallEnding(finished=True), usage=RunUsage())),
+    )
+    monkeypatch.setattr(
+        kb_answer_agent,
+        "run",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                output=KbAnswerVerdict(kind=KbAnswerKindEnum.INFORMATION),
+                usage=RunUsage(),
+            )
+        ),
+    )
     monkeypatch.setattr(control_plane_module, "transcribe_clip", AsyncMock(return_value=""))
+
+
+@pytest.fixture
+def caller_finished(monkeypatch):
+    verdict = AsyncMock(return_value=SimpleNamespace(output=CallEnding(finished=True), usage=RunUsage()))
+    monkeypatch.setattr(call_end_agent, "run", verdict)
+    return verdict
 
 
 @pytest.fixture(autouse=True)
@@ -1176,19 +1204,27 @@ async def committed_knowledge_document(_override_db, monkeypatch):
 async def kb_answer_server(monkeypatch):
     clients = []
 
-    def start(deltas: list[str]):
+    def start(deltas: list[str], terminal: str | None, keep_open: bool):
         requests = []
+        closed = []
+
+        class ResponseStream(httpx2.AsyncByteStream):
+            async def __aiter__(self):
+                events = [{"type": "response.output_text.delta", "delta": delta} for delta in deltas]
+                if terminal is not None:
+                    events.append({"type": terminal, "response": {"usage": {"input_tokens": 41, "output_tokens": 7}}})
+                yield b"".join(b"data: " + orjson.dumps(event) + b"\n\n" for event in events)
+                if keep_open:
+                    await asyncio.Future()
+
+            async def aclose(self):
+                closed.append(True)
 
         def handle(request):
             if request.url.path.endswith("/search"):
                 return httpx2.Response(200, json={"data": []})
             requests.append(orjson.loads(request.content))
-            events = [{"type": "response.output_text.delta", "delta": delta} for delta in deltas]
-            events.append(
-                {"type": "response.completed", "response": {"usage": {"input_tokens": 41, "output_tokens": 7}}}
-            )
-            content = b"".join(b"data: " + orjson.dumps(event) + b"\n\n" for event in events)
-            return httpx2.Response(200, content=content, headers={"Content-Type": "text/event-stream"})
+            return httpx2.Response(200, stream=ResponseStream(), headers={"Content-Type": "text/event-stream"})
 
         client = AsyncOpenAI(
             api_key="test-key",
@@ -1197,7 +1233,7 @@ async def kb_answer_server(monkeypatch):
         )
         clients.append(client)
         monkeypatch.setattr("src.services.knowledge_backends.get_yandex_vector_store_client", lambda: client)
-        return requests
+        return requests, closed
 
     yield start
     for client in clients:
@@ -2093,6 +2129,22 @@ async def lifecycle_leg(create_call, db_session, monkeypatch):
         yield make
     finally:
         await drain_handlers(handlers)
+
+
+@pytest.fixture
+def withdrawn_callback(monkeypatch):
+    async def withdrawn(prompt, **kwargs):
+        turns = orjson.loads(prompt)
+        result = ExtractedCallback(
+            request_turn=next(row["turn"] for row in reversed(turns) if row["speaker"] == SpeakerEnum.CALLER),
+            request_state=CallbackRequestEnum.WITHDRAWN,
+            destination=CallbackDestinationEnum.UNCHANGED,
+        )
+        return SimpleNamespace(output=result, usage=None)
+
+    extract = AsyncMock(side_effect=withdrawn)
+    monkeypatch.setattr(callback_extract_agent, "run", extract)
+    return extract
 
 
 @pytest.fixture

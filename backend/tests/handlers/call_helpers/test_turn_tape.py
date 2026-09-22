@@ -5,7 +5,7 @@ from tests.handlers._factories import DrivenClock, make_web_handler
 from src.enums.assistant import EndpointReasonEnum
 from src.handlers.call_helpers.caller_turn_engine import CommitCallerTurn, ConfirmCallerTurn
 from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
-from src.handlers.call_helpers.turn_tape import MAX_TAPE_ENTRIES, TapeEventEnum, TurnTape
+from src.handlers.call_helpers.turn_tape import MAX_TAPE_ENTRIES, TapeEventEnum, TurnStageEnum, TurnTape
 
 
 def test_the_tape_records_every_kind_in_order_with_milliseconds():
@@ -19,6 +19,7 @@ def test_the_tape_records_every_kind_in_order_with_milliseconds():
     tape.note_response(2.9, 1, "resp_1")
     tape.note_transcript(2.9, 1, ("item_1", 0), "Сколько стоит", "Сколько стоит", False, False, 0)
     tape.note_reject(3.1, 1, "Сколько стоит")
+    tape.note_stage(3.2, 1, TurnStageEnum.RESCUE_PLAYBACK)
 
     assert [entry["kind"] for entry in tape.to_list()] == [kind.value for kind in TapeEventEnum]
     assert tape.to_list()[1] == {
@@ -97,3 +98,17 @@ async def test_the_web_call_ended_frame_carries_the_tape():
     payload = handler._call_ended_payload("client_end")
 
     assert payload["turn_tape"] == [{"kind": "speech", "at_ms": 500, "caller_turn": 0}]
+
+
+def test_stage_stamps_list_separately_and_carry_no_text():
+    tape = TurnTape()
+
+    tape.note_transcript(1.0, 1, ("item_1", 0), "Сколько стоит", "Сколько стоит", False, False, 0)
+    tape.note_stage(1.5, 1, TurnStageEnum.SEARCH_STARTED)
+    tape.note_stage(2.25, 1, TurnStageEnum.SEARCH_DONE)
+
+    assert tape.stages() == [
+        {"kind": "stage", "at_ms": 1500, "caller_turn": 1, "stage": "search_started"},
+        {"kind": "stage", "at_ms": 2250, "caller_turn": 1, "stage": "search_done"},
+    ]
+    assert all("raw" not in entry for entry in tape.stages())

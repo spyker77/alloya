@@ -5,8 +5,8 @@
 	const m = { ...mShared, ...mDashboard };
 	import { onMount } from 'svelte';
 	import DashboardPageMeta from '$lib/components/DashboardPageMeta.svelte';
-	import { goto, replaceState } from '$app/navigation';
-	import { activateOnKey, applySortDirection } from '$lib/utils';
+	import { replaceState } from '$app/navigation';
+	import { applySortDirection } from '$lib/utils';
 	import { page } from '$app/state';
 	import { listCampaigns } from '$lib/api/generated';
 	import type { CampaignResponse as Campaign, CampaignStatusEnum } from '$lib/api/generated';
@@ -15,7 +15,7 @@
 	import { Label } from '$lib/components/ui/label';
 	import { Select } from '$lib/components/ui/select';
 	import { Card, CardContent } from '$lib/components/ui/card';
-	import { Table, TableBody, TableCell, TableHeader, TableRow, SortableTableHead } from '$lib/components/ui/table';
+	import { Table, TableBody, TableLinkCell, TableHeader, TableRow, SortableTableHead } from '$lib/components/ui/table';
 	import { Pagination } from '$lib/components/ui/pagination';
 	import { StatusBadge } from '$lib/components/ui/status-badge';
 	import { formatDate, parseUTCDate, getErrorMessage, toggleSort, type SortDirection } from '$lib/utils';
@@ -283,34 +283,29 @@
 					</TableHeader>
 					<TableBody>
 						{#each sortedCampaigns as campaign (campaign.id)}
-							<tr
-								class="table-row-interactive cursor-pointer border-b"
-								onclick={() => goto(`/dashboard/campaigns/${campaign.id}`)}
-								role="button"
-								tabindex="0"
-								onkeydown={activateOnKey(() => goto(`/dashboard/campaigns/${campaign.id}`))}
-							>
-								<TableCell>
+							{@const href = `/dashboard/campaigns/${campaign.id}`}
+							<TableRow class="table-row-interactive">
+								<TableLinkCell {href} primary>
 									<div>
 										<span class="font-medium">{campaign.name}</span>
 										{#if campaign.description}
 											<p class="text-muted-foreground line-clamp-1 text-xs">{campaign.description}</p>
 										{/if}
 									</div>
-								</TableCell>
-								<TableCell>{getAssistantName(campaign.assistant_id)}</TableCell>
-								<TableCell>
+								</TableLinkCell>
+								<TableLinkCell {href}>{getAssistantName(campaign.assistant_id)}</TableLinkCell>
+								<TableLinkCell {href}>
 									<span class="text-muted-foreground">
 										{campaign.total_contacts}
 									</span>
-								</TableCell>
-								<TableCell>
+								</TableLinkCell>
+								<TableLinkCell {href}>
 									<StatusBadge kind="campaign" status={campaign.status} />
-								</TableCell>
-								<TableCell>
+								</TableLinkCell>
+								<TableLinkCell {href}>
 									<span class="text-muted-foreground text-sm">{formatDate(campaign.created_at)}</span>
-								</TableCell>
-							</tr>
+								</TableLinkCell>
+							</TableRow>
 						{/each}
 					</TableBody>
 				</Table>

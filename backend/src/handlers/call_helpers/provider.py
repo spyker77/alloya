@@ -33,6 +33,8 @@ def is_recoverable_provider_error(error: Any) -> bool:
 
 
 def is_transient_server_error(error: Any) -> bool:
+    if isinstance(error, dict) and error.get("type") == "server_error" and error.get("code") == "internal_error":
+        return True
     text = _error_text(error)
     if "server_error" not in text and "Runtime error" not in text:
         return isinstance(error, dict) and error.get("type") == "server_error" and _has_transient_status(text)

@@ -19,6 +19,7 @@ from src.ai.tool_call_parsing import (
 )
 from src.handlers.call_helpers.lines import ROUTE_UNAVAILABLE_LINE
 from src.handlers.call_helpers.messages import MessageInput
+from src.handlers.call_helpers.readback import callback_readback_whisper
 from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum, ResponseCompletion
 from src.handlers.call_helpers.speech_playback import SpeechPlayback
 from src.handlers.call_helpers.tool_classification import ToolClassification
@@ -27,11 +28,17 @@ from src.handlers.call_helpers.turn_patience import RU_UNFINISHED_CONJUNCTIONS, 
 logger = logging.getLogger(__name__)
 
 
+class ResponsePurposeEnum(StrEnum):
+    ANSWER = "answer"
+    CONTROL = "control"
+
+
 @dataclass(slots=True)
 class ResponseOrigin:
     generation: int
     caller_turn: int
     tools: ToolClassification
+    purpose: ResponsePurposeEnum
     retired: bool = False
     history: MessageInput | None = None
     history_sequence: int | None = None
@@ -122,6 +129,13 @@ def route_recovery_command() -> dict:
     return {
         "type": "response.create",
         "response": {"tool_choice": "none", "instructions": ROUTE_RECOVERY_INSTRUCTIONS},
+    }
+
+
+def callback_readback_command(values: dict[str, str]) -> dict:
+    return {
+        "type": "response.create",
+        "response": {"tool_choice": "none", "instructions": callback_readback_whisper(values)},
     }
 
 

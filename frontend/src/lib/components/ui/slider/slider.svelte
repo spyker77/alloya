@@ -43,7 +43,11 @@
 	{disabled}
 	{id}
 	onValueChange={handleValueChange}
-	class={cn('relative flex h-10 w-full touch-none items-center select-none', disabled && 'opacity-50', className)}
+	class={cn(
+		'relative flex h-10 w-full min-w-0 touch-none items-center select-none pointer-coarse:h-11',
+		disabled && 'opacity-50',
+		className
+	)}
 >
 	{#snippet children({ thumbs })}
 		<span class="bg-muted relative h-2 w-full grow overflow-hidden rounded-full">
@@ -53,8 +57,8 @@
 			<Slider.Thumb
 				{index}
 				aria-label={ariaLabel}
-				aria-valuetext={formatValue?.(value)}
-				class="ring-offset-background focus-visible:ring-ring shadow-soft block h-5.5 w-5.5 rounded-full bg-white transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:pointer-events-none"
+				aria-valuetext={formatValue?.(value) ?? String(value)}
+				class="border-primary ring-offset-background focus-visible:ring-ring shadow-soft block h-5.5 w-5.5 rounded-full border-2 bg-white transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:pointer-events-none"
 			/>
 		{/each}
 	{/snippet}

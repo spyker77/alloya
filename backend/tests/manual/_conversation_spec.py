@@ -46,6 +46,8 @@ def _salon_config(**overrides) -> dict:
         "first_message_mode": "assistant-speaks-first",
         # Actions are control-plane-owned; this gates only what the realtime model itself may call (BuiltinToolEnum).
         "enabled_builtin_tools": [],
+        "enabled_integration_connection_ids": [],
+        "enabled_mcp_connection_ids": [],
         "recording_enabled": False,
     }
     base.update(overrides)

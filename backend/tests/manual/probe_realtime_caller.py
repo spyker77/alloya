@@ -563,7 +563,7 @@ def main() -> None:
     p.add_argument(
         "--telephony",
         action="store_true",
-        help="Controlled caller-only 8k G.711 degradation, not PSTN. Beat mode needs ffmpeg; free mode streams.",
+        help="Caller-only 8k degradation, not PSTN: free mode streams G.711; beat mode uses PCM resampling via ffmpeg.",
     )
     p.add_argument(
         "--snr", type=float, default=None, help="Telephony-band noise SNR in dB on top of --telephony (e.g. 10)."

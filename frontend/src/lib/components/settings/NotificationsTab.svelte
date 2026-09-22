@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import * as mShared from '$lib/i18n/messages-shared';
 	import { NotificationChannelKind, NotificationChannelStatus, NotificationEnrollment } from '$lib/constants';
 	import * as mDashboard from '$lib/i18n/messages-dashboard';
@@ -26,12 +27,13 @@
 	import { deviceParts } from '$lib/push/platform';
 
 	const initialLoad = createResource(
-		async () => {
+		async (signal) => {
 			void push.loadForSettings();
 			const [catalogRes, bindingsRes] = await Promise.all([
-				listChannelCatalog({ throwOnError: true }),
-				listMyBindings({ throwOnError: true })
+				listChannelCatalog({ throwOnError: true, signal }),
+				listMyBindings({ throwOnError: true, signal })
 			]);
+			if (signal.aborted) return;
 			catalog = catalogRes.items;
 			bindings = bindingsRes.items;
 		},
@@ -42,6 +44,7 @@
 	let bindings = $state<NotificationBinding[]>([]);
 	let busyKind = $state<NotificationChannelKind | null>(null);
 	let enrollments = $state<Record<string, NotificationEnrollmentStartResponse>>({});
+	let disposed = false;
 
 	const pushHint = $derived(
 		!push.state.configured
@@ -62,24 +65,48 @@
 		push: m.notifications_channel_push_name()
 	};
 
-	const refreshLoad = createResource(async () => {
-		const res = await listMyBindings({ throwOnError: true });
-		bindings = res.items;
-		for (const b of res.items) {
-			if (b.status === NotificationChannelStatus.ACTIVE && enrollments[b.kind]) {
-				delete enrollments[b.kind];
-				enrollments = { ...enrollments };
+	const refreshLoad = createResource(
+		async (signal) => {
+			const res = await listMyBindings({ throwOnError: true, signal });
+			if (signal.aborted) return;
+			bindings = res.items;
+			for (const b of res.items) {
+				if (b.status !== NotificationChannelStatus.PENDING && enrollments[b.kind]) {
+					delete enrollments[b.kind];
+					enrollments = { ...enrollments };
+				}
 			}
-		}
+		},
+		{ onError: () => m.settings_notifications_check_failed() }
+	);
+
+	async function refreshBindings(): Promise<void> {
+		if (disposed || busyKind !== null || refreshLoad.isLoading) return;
+		await refreshLoad.run();
+	}
+
+	onDestroy(() => {
+		disposed = true;
+		initialLoad.reset();
+		refreshLoad.reset();
 	});
 
 	$effect(() => {
-		const hasPending = bindings.some((b) => b.status === NotificationChannelStatus.PENDING);
+		const hasPending = catalog.some((entry) => effectiveStatus(entry.kind) === NotificationChannelStatus.PENDING);
 		if (!hasPending) return;
-		const id = setInterval(() => {
-			void refreshLoad.run({ silent: true });
-		}, 5000);
-		return () => clearInterval(id);
+		const refreshVisible = () => {
+			if (document.visibilityState !== 'hidden') void refreshBindings();
+		};
+		const id = setInterval(refreshVisible, 5000);
+		window.addEventListener('focus', refreshVisible);
+		window.addEventListener('online', refreshVisible);
+		document.addEventListener('visibilitychange', refreshVisible);
+		return () => {
+			clearInterval(id);
+			window.removeEventListener('focus', refreshVisible);
+			window.removeEventListener('online', refreshVisible);
+			document.removeEventListener('visibilitychange', refreshVisible);
+		};
 	});
 
 	function bindingFor(kind: NotificationChannelKind): NotificationBinding | undefined {
@@ -87,6 +114,7 @@
 	}
 
 	function effectiveStatus(kind: NotificationChannelKind): NotificationChannelStatus {
+		if (enrollments[kind]) return NotificationChannelStatus.PENDING;
 		const binding = bindingFor(kind);
 		if (binding) return binding.status;
 		if (kind === NotificationChannelKind.EMAIL) return 'active';
@@ -99,6 +127,8 @@
 				return 'success';
 			case NotificationChannelStatus.PENDING:
 				return 'warning';
+			case NotificationChannelStatus.EXPIRED:
+				return 'secondary';
 			case NotificationChannelStatus.ERROR:
 				return 'destructive';
 			default:
@@ -112,6 +142,8 @@
 				return m.settings_notifications_status_active();
 			case NotificationChannelStatus.PENDING:
 				return m.settings_notifications_status_pending();
+			case NotificationChannelStatus.EXPIRED:
+				return m.settings_notifications_status_expired();
 			case NotificationChannelStatus.ERROR:
 				return m.settings_notifications_status_error();
 			default:
@@ -142,32 +174,36 @@
 	}
 
 	async function handleEnroll(kind: NotificationChannelKind) {
+		if (disposed || busyKind !== null) return;
 		busyKind = kind;
+		refreshLoad.reset();
 		try {
 			const result = await startEnrollment({ path: { kind }, throwOnError: true });
 			enrollments = { ...enrollments, [kind]: result };
-			await refreshLoad.run({ silent: true });
 		} catch (err) {
 			console.error('Failed to start enrollment:', err);
 			toast.error(m.settings_notifications_enroll_failed());
 		} finally {
 			busyKind = null;
+			await refreshBindings();
 		}
 	}
 
 	async function handleDisable(kind: NotificationChannelKind) {
+		if (disposed || busyKind !== null) return;
 		busyKind = kind;
+		refreshLoad.reset();
 		try {
 			await disableChannel({ path: { kind }, throwOnError: true });
 			delete enrollments[kind];
 			enrollments = { ...enrollments };
-			await refreshLoad.run({ silent: true });
 			toast.success(m.settings_notifications_disabled_toast());
 		} catch (err) {
 			console.error('Failed to disable channel:', err);
 			toast.error(m.settings_notifications_disable_failed());
 		} finally {
 			busyKind = null;
+			await refreshBindings();
 		}
 	}
 </script>
@@ -240,22 +276,40 @@
 											</Button>
 										{/if}
 									{:else if status === NotificationChannelStatus.ACTIVE}
-										<Button variant="outline" size="sm" onclick={() => handleDisable(entry.kind)} disabled={isBusy}>
+										<Button
+											variant="outline"
+											size="sm"
+											onclick={() => handleDisable(entry.kind)}
+											disabled={busyKind !== null}
+										>
 											{#if isBusy}
 												<Spinner size="sm" class="mr-2" />
 											{/if}
 											{m.settings_notifications_disable()}
 										</Button>
 									{:else if status === NotificationChannelStatus.PENDING}
-										<Button variant="outline" size="sm" onclick={() => handleDisable(entry.kind)} disabled={isBusy}>
+										{#if !enrollment}
+											<Button size="sm" onclick={() => handleEnroll(entry.kind)} disabled={busyKind !== null}>
+												{#if isBusy}<Spinner size="sm" class="mr-2" />{/if}
+												{m.settings_notifications_continue()}
+											</Button>
+										{/if}
+										<Button
+											variant="outline"
+											size="sm"
+											onclick={() => handleDisable(entry.kind)}
+											disabled={busyKind !== null}
+										>
 											{m.common_cancel()}
 										</Button>
 									{:else}
-										<Button size="sm" onclick={() => handleEnroll(entry.kind)} disabled={isBusy}>
+										<Button size="sm" onclick={() => handleEnroll(entry.kind)} disabled={busyKind !== null}>
 											{#if isBusy}
 												<Spinner size="sm" class="mr-2" />
 											{/if}
-											{m.settings_notifications_enroll()}
+											{status === NotificationChannelStatus.EXPIRED
+												? m.settings_notifications_reconnect()
+												: m.settings_notifications_enroll()}
 										</Button>
 									{/if}
 								{/if}
@@ -332,6 +386,9 @@
 					</div>
 				{/each}
 			</div>
+			{#if refreshLoad.error}
+				<LoadError message={refreshLoad.error} onRetry={refreshBindings} />
+			{/if}
 		{/if}
 	</CardContent>
 </Card>

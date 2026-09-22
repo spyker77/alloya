@@ -7,7 +7,7 @@
 	import { toast } from 'svelte-sonner';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { Check } from '@lucide/svelte';
-	import { cn, getErrorMessage } from '$lib/utils';
+	import { getErrorMessage } from '$lib/utils';
 	import { planPriceLabel } from './helpers';
 	import { pricingTierMessages } from '$lib/i18n/lookups-website';
 	import type { PricingTierKey } from '$lib/data/pricing';
@@ -18,6 +18,7 @@
 	}
 
 	let { open, selectedPlanId = $bindable() }: Props = $props();
+	const groupName = $props.id();
 
 	let plans = $state<BillingPlanResponse[]>([]);
 	let isLoadingPlans = $state(false);
@@ -58,24 +59,18 @@
 		<div class="space-y-2" role="radiogroup" aria-label={m.settings_select_plan_title()}>
 			{#each paidPlans as plan (plan.id)}
 				{@const selected = plan.id === selectedPlanId}
-				<button
-					type="button"
-					role="radio"
-					aria-checked={selected}
-					class={cn(
-						'border-border flex w-full items-center justify-between rounded-lg border p-4 text-left transition-colors',
-						selected ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'
-					)}
-					onclick={() => (selectedPlanId = plan.id)}
+				<label
+					class="selection-surface flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg p-4 text-left"
 				>
-					<div>
-						<div class="text-foreground font-semibold">{tierDisplayName(plan)}</div>
-						<div class="text-muted-foreground text-xs">{planPriceLabel(plan)}</div>
-					</div>
+					<input class="sr-only" type="radio" name={groupName} value={plan.id} bind:group={selectedPlanId} />
+					<span class="min-w-0">
+						<span class="text-foreground block font-semibold">{tierDisplayName(plan)}</span>
+						<span class="text-muted-foreground block text-xs">{planPriceLabel(plan)}</span>
+					</span>
 					{#if selected}
-						<Check class="text-primary h-4 w-4" aria-hidden="true" />
+						<Check class="text-primary h-4 w-4 shrink-0" aria-hidden="true" />
 					{/if}
-				</button>
+				</label>
 			{/each}
 		</div>
 	{/if}

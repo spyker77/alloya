@@ -23,6 +23,11 @@ class Reconciled:
 
 
 RECONCILED = {
+    ("ExtractedCallback", "request_turn"): Reconciled(
+        "src.ai.agents.callback_extract_agent:callback_output_valid",
+        "src.handlers.call_helpers.control_plane:ControlPlaneMixin._cp_extract_callback_time",
+        "a missing, out-of-range or non-caller source cannot authorize a callback or its cancellation",
+    ),
     ("ControlDecision", "target_index"): Reconciled(
         "src.ai.control:roster_target",
         "src.ai.control:decide_action",
@@ -125,6 +130,7 @@ UNRECONCILED = {
 UNRECONCILED_BASELINE = {("DedupVerdict", "duplicate_of")}
 
 JUDGEMENTS = {
+    ("CallEnding", "finished"),
     ("ControlDecision", "action"),
     ("ControlDecision", "confidence"),
     ("ControlDecision", "reason"),
@@ -134,7 +140,7 @@ JUDGEMENTS = {
     ("DedupVerdict", "reasoning"),
     ("DerivedSpecialty", "specialty"),
     ("ExtractedCallback", "asap"),
-    ("ExtractedCallback", "requested"),
+    ("ExtractedCallback", "request_state"),
     ("ExtractedCallback", "destination"),
     ("ExtractedCallback", "notes"),
     ("FraudResult", "risk_level"),
@@ -142,6 +148,7 @@ JUDGEMENTS = {
     ("FraudResult", "rationale"),
     ("Guideline", "guideline"),
     ("Guideline", "reason"),
+    ("KbAnswerVerdict", "kind"),
     ("MoodPoint", "score"),
     ("PostCallAnalysis", "summary"),
     ("PostCallAnalysis", "sentiment"),

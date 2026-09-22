@@ -2,6 +2,7 @@ import ast
 import importlib.metadata
 import importlib.util
 import logging
+import warnings
 from pathlib import Path
 
 import pytest
@@ -203,7 +204,8 @@ def test_no_module_rebinds_a_module_level_name_without_using_it():
 
 def test_the_otlp_handler_never_exports_the_exporters_own_failures():
     exporter = InMemoryLogRecordExporter()
-    handler = build_otlp_log_handler(SimpleLogRecordProcessor(exporter))
+    with warnings.catch_warnings(action="error", category=DeprecationWarning):
+        handler = build_otlp_log_handler(SimpleLogRecordProcessor(exporter))
     app_record = logging.LogRecord("src.handlers.call", logging.INFO, __file__, 1, "call started", None, None)
     plumbing = logging.LogRecord(
         "opentelemetry.exporter.otlp.proto.http._log_exporter",
@@ -223,6 +225,10 @@ def test_the_otlp_handler_never_exports_the_exporters_own_failures():
     handler.handle(worker)
 
     assert [log.log_record.body for log in exporter.get_finished_logs()] == ["call started"]
+    exported = exporter.get_finished_logs()[0]
+    assert exported.instrumentation_scope.name == "src.handlers.call"
+    assert exported.log_record.attributes["code.file.path"] == __file__
+    assert exported.log_record.attributes["code.line.number"] == 1
 
 
 @pytest.mark.parametrize(
