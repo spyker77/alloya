@@ -38,6 +38,7 @@ BUDGET_SLICES = (
     "destination_ms",
 )
 PREPARED_STAGES = ("verdict_done", "synthesis_done")
+LAST_ATTEMPT_STAGES = ("announcement_started", "announcement_done")
 
 
 def percentile(values: list[float], share: float) -> float | None:
@@ -121,7 +122,10 @@ def turn_budget(tape: list[dict], turns: list[dict]) -> list[dict]:
         elif kind == "response" and opened and opened[-1]["request"] is not None and opened[-1]["response"] is None:
             opened[-1]["response"] = entry
         elif kind == "stage" and opened:
-            opened[-1]["stages"].setdefault(entry["stage"], entry["at_ms"])
+            if entry["stage"] in LAST_ATTEMPT_STAGES:
+                opened[-1]["stages"][entry["stage"]] = entry["at_ms"]
+            else:
+                opened[-1]["stages"].setdefault(entry["stage"], entry["at_ms"])
     rows: list[dict] = []
     for index, turn in enumerate(opened, 1):
         commit, request, response = turn["commit"], turn["request"], turn["response"]
@@ -235,6 +239,10 @@ def summarize(calls: list[dict]) -> dict:
         if calls
         else {},
         "compensation_totals": dict(sorted(compensation_totals.items())),
+        "answer_verdicts": {
+            "rejected": compensation_totals["kb_unconfirmed_action"],
+            "cut": compensation_totals["kb_answer_cut"],
+        },
     }
 
 
@@ -302,6 +310,8 @@ def print_summary(summary: dict, calls: list[dict]) -> None:
             print(f"  ambiguity: {call['origin']} turn {capture[-1]['caller_turn']}: {trail}")
     for key, share in sorted(summary["compensation_call_shares"].items(), key=lambda item: -item[1]):
         print(f"  {key:36s} calls {share:>5.0%}  total {summary['compensation_totals'][key]}")
+    verdicts = summary["answer_verdicts"]
+    print(f"answer verdicts: rejected {verdicts['rejected']} cut {verdicts['cut']}")
     worst = sorted(calls, key=lambda call: max(call["felt_ms"], default=0), reverse=True)[:5]
     for call in worst:
         print(

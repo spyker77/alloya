@@ -57,6 +57,7 @@ STORE_ID = "vs-test"
 QUERY = "хорошо а сколько это стоит"
 SPECULATED_QUERY = "а сколько минут в тарифе"
 FACTS = "Росток — 9 900 ₽ в месяц, 1 000 минут включено."
+PROMISED = "Росток — 9 900 ₽ в месяц. Оформлю подключение и пришлю договор."
 RECOVERY_PCM = b"\x00\x20" * 480
 
 
@@ -116,7 +117,7 @@ async def test_off_band_results_reach_playback_before_drained_accounting(make_le
         await release.wait()
         recorded.append((args, kwargs))
 
-    answer = KbAnswer(FACTS, 123, 45)
+    answer = KbAnswer(PROMISED, 123, 45)
     extracted = ExtractedCallback(
         request_turn=0,
         request_state=CallbackRequestEnum.ACTIVE,
@@ -240,7 +241,7 @@ async def test_recovery_preserves_company_policy_and_earlier_qualification_witho
     review = AsyncMock()
     monkeypatch.setattr(control_plane.kb_answer_agent, "run", review)
     for kind in KbAnswerKindEnum:
-        answer = KbAnswer(FACTS, 41, 7)
+        answer = KbAnswer(PROMISED, 41, 7)
         backend.answer.return_value = answer
         review.return_value = SimpleNamespace(
             output=KbAnswerVerdict(kind=kind), usage=RunUsage(input_tokens=19, output_tokens=5)
@@ -252,7 +253,7 @@ async def test_recovery_preserves_company_policy_and_earlier_qualification_witho
             QUERY,
         )
         result = await h._cp_generate_off_band_answer(context, FACTS)
-        assert result is not None and result.answer.text == FACTS
+        assert result is not None and result.answer.text == PROMISED
         assert (await result.verdict) is (kind is not KbAnswerKindEnum.UNCONFIRMED_ACTION)
         assert "Мы юридическое лицо" in backend.answer.call_args.args[2]
         assert policy in backend.answer.call_args.args[4]
@@ -260,7 +261,7 @@ async def test_recovery_preserves_company_policy_and_earlier_qualification_witho
         await h._cp_drain_costs()
     assert h._cp_drain_compensations()["kb_unconfirmed_action"] == 1
     review.side_effect = TimeoutError()
-    backend.answer.return_value = KbAnswer(FACTS, 41, 7)
+    backend.answer.return_value = KbAnswer(PROMISED, 41, 7)
     record.reset_mock()
     timed_out = await h._cp_generate_off_band_answer(context, FACTS)
     assert timed_out is not None and (await timed_out.verdict) is False
@@ -522,11 +523,20 @@ async def test_a_completed_answer_is_not_discarded_when_generation_used_the_whol
 
     monkeypatch.setattr(control_plane.kb_answer_agent, "run", review)
     backend = _backend({"return_value": FACTS})
-    backend.answer = AsyncMock(return_value=KbAnswer("Стоимость лицензии — 3 200 рублей в месяц.", 12, 9))
+    backend.answer = AsyncMock(
+        return_value=KbAnswer(
+            "Стоимость лицензии — 3 200 рублей в месяц. Оформлю подключение.",
+            12,
+            9,
+        )
+    )
     with _handler() as handler, patch(f"{CONTROL_PLANE}.get_knowledge_backend", return_value=backend):
         context = control_plane.KbAnswerContext(handler.assistant_config, STORE_ID, "", QUERY)
         generated = await handler._cp_generate_off_band_answer(context, FACTS)
-        assert generated is not None and generated.answer.text == "Стоимость лицензии — 3 200 рублей в месяц."
+        assert (
+            generated is not None
+            and generated.answer.text == "Стоимость лицензии — 3 200 рублей в месяц. Оформлю подключение."
+        )
         assert generated.generation_ms >= int((KB_ANSWER_DEADLINE + 4.0) * 1000)
         assert await generated.verdict
 

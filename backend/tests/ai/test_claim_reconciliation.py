@@ -35,8 +35,8 @@ RECONCILED = {
     ),
     ("ExtractedCallback", "datetime_iso"): Reconciled(
         "src.utils.time_utils:parse_local_future_iso",
-        "src.handlers.call_helpers.control_plane:ControlPlaneMixin._cp_schedule_callback",
-        "a past or unparsable time books nothing",
+        "src.handlers.call_helpers.control_plane:ControlPlaneMixin._cp_callback_terms",
+        "a past or unparsable time books nothing, on the fire path and on the consented hang-up path alike",
     ),
     ("ExtractedCallback", "phone"): Reconciled(
         "src.ai.grounding:digits_the_caller_said",

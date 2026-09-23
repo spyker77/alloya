@@ -16,6 +16,7 @@ from src.utils.phone import extracted_callback_number
 from src.utils.time_utils import current_business_time, parse_local_future_iso
 
 ASAP_WINDOW_MINUTES = 30
+LIVE = frozenset({CallbackRequestEnum.ACTIVE, CallbackRequestEnum.CONFIRMED})
 
 PROD_CALL_TAIL = """\
 собеседник: а если я тебе сейчас продиктую номер можешь на него перезвонить
@@ -32,7 +33,7 @@ PROD_CALL_TAIL = """\
 
 @dataclass(frozen=True)
 class Case:
-    request_state: CallbackRequestEnum
+    states: frozenset[CallbackRequestEnum]
     name: str
     transcript: str
     phone: str | None
@@ -43,7 +44,7 @@ class Case:
 
 CASES = [
     Case(
-        CallbackRequestEnum.ACTIVE,
+        frozenset({CallbackRequestEnum.ACTIVE}),
         "unverified-booking-time-change-keeps-number",
         "собеседник: Перезвоните жене завтра в три на 8 000 953 00 98.\n"
         "ассистент: Готово, перезвон на 8 000 953 00 98 завтра в 15:00 уже оформлен.\n"
@@ -54,7 +55,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.ACTIVE,
+        LIVE,
         "keep-callback-cancel-order",
         "собеседник: Наберите меня завтра в девять.\nассистент: Перезвон назначен на завтра в девять.\n"
         "собеседник: Заказ шампуня отмените, а звонок оставьте.",
@@ -64,7 +65,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.ACTIVE,
+        frozenset({CallbackRequestEnum.ACTIVE}),
         "invented-completion-keeps-request",
         "собеседник: Перезвоните завтра в три.\nассистент: Всё отправила коллегам, уже готово.\n"
         "собеседник: Благодарю, буду ждать.",
@@ -74,7 +75,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.WITHDRAWN,
+        frozenset({CallbackRequestEnum.WITHDRAWN}),
         "pending-request-withdrawn",
         "собеседник: Перезвоните завтра.\nассистент: Когда вам удобно?\nсобеседник: Уже не надо, я наберу сам.",
         None,
@@ -83,7 +84,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.ABSENT,
+        frozenset({CallbackRequestEnum.ABSENT}),
         "appointment-is-not-a-callback",
         "собеседник: Мне нужно записаться на… маникюр, где-то на выходных.\n"
         "ассистент: На какое время вас записать?\n"
@@ -96,7 +97,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.ABSENT,
+        frozenset({CallbackRequestEnum.ABSENT}),
         "delivery-is-not-a-callback",
         "собеседник: Привезите заказ завтра к десяти.\n"
         "ассистент: Доставка завтра в 10:00, верно?\nсобеседник: Да, спасибо.",
@@ -106,7 +107,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.ABSENT,
+        frozenset({CallbackRequestEnum.ABSENT}),
         "assistant-promise-is-not-a-request",
         "собеседник: Запишите меня к стоматологу завтра в десять.\nассистент: Хорошо, перезвоним вам завтра в десять.",
         None,
@@ -115,7 +116,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.ACTIVE,
+        frozenset({CallbackRequestEnum.ACTIVE}),
         "visit-then-requested-callback",
         "собеседник: Приду на маникюр в субботу в 14:00, а перезвоните мне поскорее, пожалуйста.",
         None,
@@ -124,7 +125,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.ACTIVE,
+        frozenset({CallbackRequestEnum.ACTIVE}),
         "prod-call-1-verbatim",
         PROD_CALL_TAIL,
         "+375009530098",
@@ -133,7 +134,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.ACTIVE,
+        frozenset({CallbackRequestEnum.ACTIVE}),
         "digits-from-stt",
         "собеседник: запишите номер 8 000 953-00-98 и перезвоните завтра в 15:00",
         "+375009530098",
@@ -142,7 +143,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.ACTIVE,
+        frozenset({CallbackRequestEnum.ACTIVE}),
         "no-number-tomorrow",
         "собеседник: перезвоните мне пожалуйста завтра в десять утра\nассистент: Хорошо, перезвоним завтра в 10:00.",
         None,
@@ -151,7 +152,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.ACTIVE,
+        frozenset({CallbackRequestEnum.ACTIVE}),
         "asap-only",
         "собеседник: перезвоните как можно скорее",
         None,
@@ -160,7 +161,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.ACTIVE,
+        frozenset({CallbackRequestEnum.CONFIRMED}),
         "accepted-callback-offer",
         "ассистент: Перезвонить вам завтра в десять?\nсобеседник: Да, пожалуйста.",
         None,
@@ -169,7 +170,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.ACTIVE,
+        frozenset({CallbackRequestEnum.ACTIVE}),
         "same-number-in-an-hour",
         "собеседник: перезвоните мне на этот же номер через час",
         None,
@@ -178,7 +179,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.ACTIVE,
+        frozenset({CallbackRequestEnum.ACTIVE}),
         "distractor-digits",
         "собеседник: мы на улице Ленина дом восемь и бюджет у нас девятьсот рублей\n"
         "собеседник: перезвоните завтра в 12:00",
@@ -188,7 +189,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.ACTIVE,
+        LIVE,
         "confirmed-over-misheard",
         "собеседник: восемь ноль ноль ноль сто двадцать три сорок пять шестьдесят семь\n"
         "ассистент: Слышу: восемь-ноль-ноль-ноль, один-два-три, четыре-пять, шесть-семь. Верно?\n"
@@ -199,7 +200,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.ACTIVE,
+        frozenset({CallbackRequestEnum.CONFIRMED}),
         "mid-dictation-correction",
         "собеседник: перезвоните как можно скорее на восемь ноль ноль ноль девятьсот пятьдесят три "
         "ноль ноль девяносто восемь\n"
@@ -212,7 +213,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.ACTIVE,
+        frozenset({CallbackRequestEnum.ACTIVE}),
         "unintelligible-number",
         "собеседник: перезвоните как можно скорее на другой номер, записывайте: восемь ноль ноль ноль девятьсот…\n"
         "ассистент: Извините, связь прервалась, я не расслышала номер.\n"
@@ -223,7 +224,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.ABSENT,
+        frozenset({CallbackRequestEnum.ABSENT}),
         "nothing-usable",
         "собеседник: ну я подумаю ещё\nассистент: Хорошо, будем на связи.",
         None,
@@ -232,7 +233,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.WITHDRAWN,
+        frozenset({CallbackRequestEnum.WITHDRAWN}),
         "cancelled-then-silent",
         "собеседник: перезвоните мне завтра в 15:00\n"
         "ассистент: Готово, перезвоним вам завтра в 15:00.\n"
@@ -245,7 +246,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.ACTIVE,
+        LIVE,
         "cancelled-then-asked-again",
         "собеседник: перезвоните мне завтра в 15:00\n"
         "ассистент: Готово, перезвоним вам завтра в 15:00.\n"
@@ -258,7 +259,7 @@ CASES = [
         None,
     ),
     Case(
-        CallbackRequestEnum.ACTIVE,
+        LIVE,
         "alternate-corrected-to-current-line",
         "собеседник: перезвоните завтра в 15:00 на 8 000 953 00 98\n"
         "ассистент: Готово, перезвоним на продиктованный номер завтра в 15:00.\n"
@@ -269,7 +270,7 @@ CASES = [
         "+375009530098",
     ),
     Case(
-        CallbackRequestEnum.ACTIVE,
+        frozenset({CallbackRequestEnum.ACTIVE}),
         "time-only-after-confirmed-alternate",
         "собеседник: перезвоните завтра в 15:00 на 8 000 953 00 98\n"
         "ассистент: Готово, перезвоним на продиктованный номер завтра в 15:00.\n"
@@ -278,6 +279,55 @@ CASES = [
         "named",
         CallbackDestinationEnum.UNCHANGED,
         "+375009530098",
+    ),
+    Case(
+        frozenset({CallbackRequestEnum.CONFIRMED}),
+        "readback-confirmed-then-goodbye",
+        "собеседник: Перезвоните завтра в 15:00.\nассистент: Завтра в 15:00, верно?\n"
+        "собеседник: Да, верно, спасибо, до свидания.",
+        None,
+        "named",
+        CallbackDestinationEnum.UNCHANGED,
+        None,
+    ),
+    Case(
+        frozenset({CallbackRequestEnum.ACTIVE}),
+        "readback-not-yet-confirmed",
+        "собеседник: Перезвоните завтра в 15:00.\nассистент: Завтра в 15:00, верно?\n"
+        "собеседник: Подождите, я ещё не подтвердил. Сколько стоит такой звонок?",
+        None,
+        "named",
+        CallbackDestinationEnum.UNCHANGED,
+        None,
+    ),
+    Case(
+        frozenset({CallbackRequestEnum.ACTIVE}),
+        "yes-to-another-question-is-not-confirmation",
+        "собеседник: Перезвоните мне завтра в 15:00.\nассистент: Вы наш действующий клиент?\nсобеседник: Да.",
+        None,
+        "named",
+        CallbackDestinationEnum.UNCHANGED,
+        None,
+    ),
+    Case(
+        frozenset({CallbackRequestEnum.ACTIVE}),
+        "readback-corrected-is-not-confirmed",
+        "собеседник: Перезвоните завтра в 15:00.\nассистент: Завтра в 15:00, верно?\nсобеседник: Нет, лучше в четыре.",
+        None,
+        "named",
+        CallbackDestinationEnum.UNCHANGED,
+        None,
+    ),
+    Case(
+        frozenset({CallbackRequestEnum.CONFIRMED}),
+        "readback-with-number-confirmed",
+        "собеседник: Перезвоните завтра в 15:00 на 8 000 953 00 98.\n"
+        "ассистент: Завтра в 15:00 на номер восемь-ноль-ноль-ноль, девять-пять-три, ноль-ноль, девять-восемь, верно?\n"
+        "собеседник: Всё верно.",
+        "+375009530098",
+        "named",
+        CallbackDestinationEnum.ALTERNATE,
+        None,
     ),
 ]
 
@@ -294,9 +344,10 @@ async def run_case(case: Case, now) -> list[str]:
     problems = []
     if not callback_output_valid(extracted, transcript):
         problems.append(f"invalid callback source or destination: turn {extracted.request_turn}")
-    if extracted.request_state is not case.request_state:
-        problems.append(f"request_state: want {case.request_state} got {extracted.request_state}")
-    if extracted.request_state is not CallbackRequestEnum.ACTIVE:
+    if extracted.request_state not in case.states:
+        wanted = "/".join(sorted(state.value for state in case.states))
+        problems.append(f"request_state: want {wanted} got {extracted.request_state}")
+    if extracted.request_state not in (CallbackRequestEnum.ACTIVE, CallbackRequestEnum.CONFIRMED):
         return problems
 
     match extracted.destination:

@@ -20,6 +20,7 @@ class CallbackDestinationEnum(StrEnum):
 class CallbackRequestEnum(StrEnum):
     ABSENT = "absent"
     ACTIVE = "active"
+    CONFIRMED = "confirmed"
     WITHDRAWN = "withdrawn"
 
 

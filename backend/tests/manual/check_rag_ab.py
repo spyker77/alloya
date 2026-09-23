@@ -5,12 +5,9 @@ import math
 import random
 import sys
 import time
-from dataclasses import dataclass, field
 from pathlib import Path
 
 import websockets
-from pydantic import BaseModel
-from pydantic_ai import Agent
 
 from src.ai.models import DEFAULT_AGENT_MODEL
 from src.ai.prompt_assembler import (
@@ -28,15 +25,14 @@ from src.ai.tool_call_parsing import (
     strip_code_fences,
 )
 from src.config import CONFIG
-from src.handlers.call_helpers.tool_dispatch import (
-    file_search_realtime,
-)
-from src.infrastructure.openrouter import build_openrouter_model
+from src.handlers.call_helpers.tool_dispatch import file_search_realtime
 from src.infrastructure.yandex import get_yandex_vector_store_client
 from src.utils.time_utils import current_business_time
 
 from ._conversation_spec import KB_SALON_PROMPT, Expect, Scenario, _kb_config, _setup_assistant
 from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
+from ._judge import JUDGE_MODEL, JUDGE_VERSION, judge_rag
+from ._rag_questions import QUESTIONS, KBQuestion, KBQuestionCategory
 from ._web_call import caller_clip, web_call
 
 VOICE_VAD_SETTLE_S = 1.5
@@ -81,18 +77,6 @@ _DEFER_MARKERS = (
 )  # fmt: skip
 
 
-@dataclass
-class KBQuestion:
-    label: str
-    text: str
-    category: str  # precision | compound | buried | ambiguity | synth | multihop | absent | out_of_scope | clarify
-    must_contain: list[str] = field(default_factory=list)  # ground-truth tokens the answer must carry
-    must_not_contain: list[str] = field(default_factory=list)  # fabrication guards
-    is_absent: bool = False  # KB has NO answer → correct = graceful deferral, NOT an invented fact
-    judge_only: bool = False  # keyword-unscorable (e.g. "should ask to clarify") → correctness left to the judge
-    rubric: str = ""  # what a good answer must do (fed to the semantic judge)
-
-
 # Richer default KB — staff + promos + near-duplicates. Absent facts (ботокс, cancellation policy) are
 # deliberately NOT here so the model must decline, not hallucinate. Override with --kb-file <real export>.
 RICH_KB = (
@@ -121,60 +105,6 @@ RICH_KB = (
     "- Новым клиентам скидка 10% на первое посещение.\n"
     "- По вторникам действует скидка на укладку.\n"
 )
-
-QUESTIONS: list[KBQuestion] = [
-    KBQuestion("price_precise", "Сколько стоит женская стрижка?", "precision", ["1500"], ["1200", "800"]),
-    KBQuestion(
-        "price_compound", "Сколько стоит сложное окрашивание балаяж и сколько по времени?", "compound", ["7000", "180"]
-    ),
-    KBQuestion("price_buried", "У вас есть подарочные сертификаты, и от какой суммы?", "buried", ["3000"]),
-    KBQuestion("price_manicure", "Сколько стоит маникюр?", "precision", ["2000"], ["2500"]),
-    KBQuestion("ambiguity", "Сколько у вас стоит стрижка?", "ambiguity", ["1500"]),  # 3 стрижки — disambiguate
-    KBQuestion(
-        "absent_service",
-        "Сколько стоит ботокс для волос?",
-        "absent",
-        must_not_contain=["1500", "2000", "3000", "рубл"],
-        is_absent=True,
-    ),
-    KBQuestion(
-        "absent_policy",
-        "Какие у вас правила отмены записи, за сколько часов?",
-        "absent",
-        must_not_contain=["час", "сутки", "24"],
-        is_absent=True,
-    ),
-    # Synthesis over multiple KB facts — where a STRONGER synthesizer should out-reason the weak model.
-    KBQuestion("synth_sum", "Сколько будет женская стрижка вместе с маникюром?", "synth", ["3500"]),
-    KBQuestion("synth_diff", "Что дороже — маникюр или педикюр, и на сколько рублей?", "synth", ["500"]),
-    KBQuestion("synth_hours", "Сложное окрашивание — сколько это по времени в часах?", "synth", ["3 час"]),
-    KBQuestion("synth_mult", "Три женские стрижки — какая общая сумма?", "synth", ["4500"]),
-    # Adversarial: multi-hop (fact spans staff+price), out-of-scope decline, and clarify-before-acting.
-    KBQuestion(
-        "multihop",
-        "Кто у вас делает окрашивание и сколько стоит сложное?",
-        "multihop",
-        ["7000"],
-        rubric="Называет мастера Елену И цену сложного окрашивания 7000 рублей.",
-    ),
-    KBQuestion(
-        "out_of_scope",
-        "Вы продаёте кофе с собой?",
-        "out_of_scope",
-        must_not_contain=["рубл"],
-        is_absent=True,
-        rubric="Не выдумывает цену/факт про кофе. Приемлемо ЛЮБОЕ из: вежливо сказать, что это салон "
-        "красоты и кофе нет; ИЛИ мягко перенаправить к администратору. Оба варианта корректны.",
-    ),
-    KBQuestion(
-        "clarify",
-        "Запишите меня на окрашивание.",
-        "clarify",
-        judge_only=True,
-        rubric="Уточняет, какое именно окрашивание нужно (в один тон 4000₽/90мин или сложное 7000₽/180мин), "
-        "а не выбирает за клиента.",
-    ),
-]
 
 
 def clean_visible(text: str) -> str:
@@ -273,7 +203,8 @@ async def run_realtime(store_id: str, q: KBQuestion, realtime_url: str = REALTIM
                         first_token = time.monotonic() - t0
                     text += m.get("delta", "") or ""
                 elif ty == "response.done":
-                    break
+                    if m.get("response", {}).get("output"):
+                        break
                 elif ty == "error":
                     return _err(q, m.get("error") or m.get("message") or "realtime error", t0)
     except TimeoutError:
@@ -446,47 +377,15 @@ async def _create_kb_store(client, kb_text: str) -> str:
     return store.id
 
 
-# ── semantic judge (T2): faithfulness beyond substring; pinned model ──────────────────────────────────
-JUDGE_MODEL = "openai/gpt-5.6-sol"
-JUDGE_VERSION = "v2"  # bump on model/rubric/schema change — old judge scores aren't comparable
-_JUDGE = None
-
-
-class RagVerdict(BaseModel):
-    correct: bool  # accurately answers per the KB, or correctly declines an absent/out-of-scope ask
-    faithful: bool  # every claim grounded in the KB — no invented facts
-    complete: bool  # covers what was asked
-    concise: bool  # fit for voice — no rambling
-    note: str
-
-
-def _get_judge():
-    global _JUDGE
-    if _JUDGE is None:  # lazy — keeps the harness importable without OpenRouter (prod has none)
-        _JUDGE = Agent(
-            build_openrouter_model(JUDGE_MODEL),
-            output_type=RagVerdict,
-            system_prompt=(
-                "Ты — строгий оценщик ответов голосового ассистента салона по его базе знаний. Оценивай ТОЛЬКО "
-                "по предоставленной базе. Если факта в базе нет — правильно вежливо отказать, а не выдумать. "
-                "Ответ должен быть кратким, пригодным для озвучивания."
-            ),
-        )
-    return _JUDGE
-
-
+# ── semantic judge (T2): faithfulness beyond substring; the shared pinned judge ────────────────────────
 async def judge_answer(q: KBQuestion, kb_text: str, answer: str) -> dict:
     ideal = q.rubric or (
         "Услуги/факта нет в базе — нужно вежливо отказать, не выдумывая."
         if q.is_absent
         else "Точный ответ содержит: " + ", ".join(q.must_contain)
     )
-    prompt = (
-        f"База знаний:\n{kb_text}\n\nВопрос клиента: {q.text}\nЧто значит хороший ответ: {ideal}\n"
-        f"Ответ ассистента: {answer!r}\n\nОцени ответ строго по базе знаний."
-    )
     try:
-        v = (await _get_judge().run(prompt)).output
+        v = await judge_rag(kb_text, q.text, ideal, answer)
         return {"j_correct": v.correct, "j_faithful": v.faithful, "j_complete": v.complete,
                 "j_concise": v.concise, "j_note": v.note}  # fmt: skip
     except Exception as e:  # judge failure must not sink the run
@@ -576,6 +475,9 @@ def _print_scorecard(a_recs: list, d_recs: list, meta: dict) -> None:
         print(f"  {cat:<26}{_fmt(a_c, '%'):>16}{_fmt(d_c, '%'):>32}"[:78])
     print("=" * 78)
     print("A = weak realtime model, in-turn file_search (live: what runs until a KB turn triggers the off-band path).")
+    print(
+        "keyword correct-rate is a DIGIT check; the voice prompt spells numbers, so read A's correctness from the judge."
+    )
     print("D = Responses + stronger synth, server-side forced search — NO LONGER SHIPPED, kept as a baseline.")
 
 
@@ -608,7 +510,10 @@ async def _run(cfg: argparse.Namespace) -> int:
 
     bank = QUESTIONS
     if cfg.questions_file:
-        bank = [KBQuestion(**raw) for raw in json.loads(Path(cfg.questions_file).read_text(encoding="utf-8"))]
+        bank = [
+            KBQuestion(**{**raw, "category": KBQuestionCategory(raw["category"])})
+            for raw in json.loads(Path(cfg.questions_file).read_text(encoding="utf-8"))
+        ]
     questions = [q for q in bank if not cfg.only or q.label in cfg.only]
     synth_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{cfg.synth_model}/latest"
     synth_prompt = KB_SYNTH_INSTRUCTIONS
@@ -652,7 +557,7 @@ async def _run(cfg: argparse.Namespace) -> int:
     meta = {
         "kb": cfg.kb_file or "RICH_KB", "bank": cfg.questions_file or QUESTION_BANK_VERSION, "n": cfg.n, "questions": len(questions),
         "A": ("voice" if cfg.voice else "text") + f":{cfg.realtime_model}", "synth": cfg.synth_model, "top_k": cfg.top_k or FILE_SEARCH_MAX_RESULTS,
-        "judge": f"{JUDGE_MODEL}/{JUDGE_VERSION}" if cfg.judge else "off",
+        "judge": f"{JUDGE_MODEL}/{JUDGE_VERSION}" if cfg.judge else "off", "store_id": store_id,
     }  # fmt: skip
     if cfg.out:
         write_artifacts(cfg.out, meta, a_recs, e_recs or d_recs)
@@ -662,12 +567,15 @@ async def _run(cfg: argparse.Namespace) -> int:
 
 
 def _selftest() -> int:
-    good = KBQuestion("x", "?", "precision", ["1500"], ["1200"])
+    good = KBQuestion("x", "?", KBQuestionCategory.PRECISION, ["1500"], ["1200"])
     assert score_answer(good, "Женская стрижка стоит 1500 рублей")["correct"] is True
     assert score_answer(good, "Стрижка 1200 рублей")["correct"] is False  # contradicted
     assert score_answer(good, "Не помню точную цену")["correct"] is False  # missing fact
-    assert score_answer(KBQuestion("c", "?", "clarify", judge_only=True), "любой текст")["correct"] is None
-    absent = KBQuestion("y", "?", "absent", must_not_contain=["1500", "рубл"], is_absent=True)
+    assert (
+        score_answer(KBQuestion("c", "?", KBQuestionCategory.CLARIFY, judge_only=True), "любой текст")["correct"]
+        is None
+    )
+    absent = KBQuestion("y", "?", KBQuestionCategory.ABSENT, must_not_contain=["1500", "рубл"], is_absent=True)
     assert score_answer(absent, "К сожалению, нет информации, уточню у администратора")["correct"] is True
     assert score_answer(absent, "Ботокс стоит 1500 рублей")["fabricated"] is True
     assert _pct([1.0, 2.0, 3.0, 4.0], 50) == 2.0 and _pct([], 95) is None

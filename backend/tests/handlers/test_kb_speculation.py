@@ -11,10 +11,14 @@ from pydantic_ai.usage import RunUsage
 from tests.handlers._factories import DrivenClock, make_web_handler
 
 from src.ai.agents.kb_answer_agent import KbAnswerKindEnum, KbAnswerVerdict
+from src.ai.tool_call_parsing import FILE_SEARCH_TOOL_NAME
 from src.enums.telephony import SpeakerEnum, TurnPlacementEnum
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.constants import CallTimeouts
-from src.infrastructure.speechkit import SynthesizedSpeech
+from src.handlers.call_helpers.lines import TOOL_FILLER_LINES
+from src.handlers.call_helpers.response_output import ResponsePurposeEnum, TurnVerdictEnum
+from src.handlers.call_helpers.state import HeardSourceEnum
+from src.infrastructure.speechkit import SpeechWord, SynthesizedSpeech
 from src.services.knowledge_backends import KbAnswer
 
 
@@ -44,6 +48,7 @@ def kb_web_handler():
 COMPENSATION_LOGGER = "src.handlers.call_helpers.compensation"
 QUERY = "сколько стоит сложное окрашивание балаяж"
 ANSWER = "Балаяж стоит шесть тысяч рублей и занимает около трёх часов."
+PROMISE = "Готово, я записала вас на пятницу в три."
 
 
 async def _drain(rounds: int = 30) -> None:
@@ -55,7 +60,7 @@ def _generation(text: str) -> control_plane_module.KbGeneration:
     async def allowed() -> bool:
         return True
 
-    return control_plane_module.KbGeneration(KbAnswer(text), 100, asyncio.create_task(allowed()))
+    return control_plane_module.KbGeneration(KbAnswer(text), 100, asyncio.create_task(allowed()), None)
 
 
 def _start_turn(handler) -> tuple[int, float]:
@@ -72,6 +77,11 @@ def _spoken(handler) -> list[str]:
 
 def _sent_types(handler) -> list[str]:
     return [orjson.loads(call.args[0]).get("type") for call in handler.provider_ws.send.call_args_list]
+
+
+def _injected(handler) -> list[str]:
+    sent = [orjson.loads(call.args[0]) for call in handler.provider_ws.send.call_args_list]
+    return [e["item"]["content"][0]["text"] for e in sent if e.get("type") == "conversation.item.create"]
 
 
 def _compensations(caplog) -> list[str]:
@@ -99,8 +109,8 @@ async def test_a_knowledge_hit_prepares_a_grounded_answer_while_the_model_thinks
 
     backend.answer.assert_awaited_once()
     assert prepared is not None
-    assert prepared[0].answer.text == ANSWER
-    assert prepared[1].data == b"\x00\x00"
+    assert prepared.generated.answer.text == ANSWER
+    assert prepared.first.data == b"\x00\x00"
     assert _spoken(handler) == []
 
 
@@ -258,8 +268,7 @@ async def test_only_one_off_band_answer_reaches_the_caller_per_turn(kb_web_handl
                 handler.provider_ws,
                 (handler._cp_tool_generation(), turn),
                 QUERY,
-                _generation(ANSWER),
-                b"\x00\x00",
+                control_plane_module.PreparedAnswer(_generation(ANSWER), SynthesizedSpeech(b"\x00\x00", ()), None),
                 "recovered",
             )
 
@@ -305,7 +314,7 @@ async def test_speculative_answer_settlement_tracks_audio_delivery(kb_web_handle
         await handler._cp_commit_caller_turn(QUERY, TurnPlacementEnum.NEW_TURN)
         await _drain()
         prepared = handler._cp_kb_speculation.result()
-        assert prepared is not None and prepared[1].data == pcm
+        assert prepared is not None and prepared.first.data == pcm
         backend.answer.assert_awaited_once()
         handler._cp_synthesize_line.assert_awaited_once_with(ANSWER, handler.assistant_config)
         handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
@@ -374,7 +383,7 @@ async def test_a_bounded_wait_does_not_discard_preparation_that_recovery_can_ado
         await _drain()
 
     assert delivered is False
-    assert handler._cp_kb_speculation.result()[0].answer.text == ANSWER
+    assert handler._cp_kb_speculation.result().generated.answer.text == ANSWER
     assert _spoken(handler) == []
 
 
@@ -389,7 +398,7 @@ async def test_a_rejected_verdict_stops_the_prepared_answer_at_delivery(kb_web_h
             )
         ),
     )
-    with kb_web_handler(answer=ANSWER) as (handler, _):
+    with kb_web_handler(answer=PROMISE) as (handler, _):
         _start_turn(handler)
         await _drain()
         handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
@@ -400,6 +409,68 @@ async def test_a_rejected_verdict_stops_the_prepared_answer_at_delivery(kb_web_h
     assert _spoken(handler) == []
     handler._cp_synthesize_line.assert_awaited_once()
     assert [m for m in _compensations(caplog) if "recovery_rejected" in m]
+
+
+@pytest.mark.parametrize(
+    "claim",
+    ["Вы уже в расписании на пятницу.", "Встреча назначена на завтра в десять.", "Менеджер наберёт вас через час."],
+)
+async def test_a_claim_without_action_words_is_still_judged_before_it_plays(kb_web_handler, monkeypatch, caplog, claim):
+    review = AsyncMock(
+        return_value=SimpleNamespace(
+            output=KbAnswerVerdict(kind=KbAnswerKindEnum.UNCONFIRMED_ACTION),
+            usage=RunUsage(),
+        )
+    )
+    monkeypatch.setattr(control_plane_module.kb_answer_agent, "run", review)
+    with kb_web_handler(answer=claim) as (handler, _):
+        turn, _ = _start_turn(handler)
+        await _drain()
+        handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
+        with caplog.at_level(logging.WARNING, logger=COMPENSATION_LOGGER):
+            await handler._cp_settle_response_debt()
+            await _drain()
+
+    assert _spoken(handler) == []
+    review.assert_awaited_once()
+    assert [m for m in _compensations(caplog) if "recovery_rejected" in m]
+    assert handler.debt.answered_turn != turn
+
+
+async def test_a_plain_answer_is_judged_once_and_then_spoken(kb_web_handler, monkeypatch, caplog):
+    review = AsyncMock(
+        return_value=SimpleNamespace(
+            output=KbAnswerVerdict(kind=KbAnswerKindEnum.INFORMATION),
+            usage=RunUsage(),
+        )
+    )
+    monkeypatch.setattr(control_plane_module.kb_answer_agent, "run", review)
+    with kb_web_handler(answer=ANSWER) as (handler, _):
+        _start_turn(handler)
+        await _drain()
+        handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
+        with caplog.at_level(logging.WARNING, logger=COMPENSATION_LOGGER):
+            await handler._cp_settle_response_debt()
+            await _drain()
+
+    assert _spoken(handler) == [ANSWER]
+    review.assert_awaited_once()
+    assert not [m for m in _compensations(caplog) if "kb_unconfirmed_action" in m]
+
+
+async def test_a_failing_verdict_keeps_the_answer_unspoken(kb_web_handler, monkeypatch):
+    review = AsyncMock(side_effect=RuntimeError("judge down"))
+    monkeypatch.setattr(control_plane_module.kb_answer_agent, "run", review)
+    with kb_web_handler(answer=ANSWER) as (handler, _):
+        turn, _ = _start_turn(handler)
+        await _drain()
+        handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
+        await handler._cp_settle_response_debt()
+        await _drain()
+
+    assert _spoken(handler) == []
+    review.assert_awaited_once()
+    assert handler.debt.answered_turn != turn
 
 
 async def test_the_verdict_runs_alongside_synthesis_not_before_it(kb_web_handler, monkeypatch):
@@ -414,14 +485,14 @@ async def test_the_verdict_runs_alongside_synthesis_not_before_it(kb_web_handler
         return SynthesizedSpeech(b"\x00\x00", ())
 
     monkeypatch.setattr(control_plane_module.kb_answer_agent, "run", review)
-    with kb_web_handler(answer=ANSWER) as (handler, _):
+    with kb_web_handler(answer=PROMISE) as (handler, _):
         handler._cp_synthesize_line = synthesize
         _start_turn(handler)
         await _drain()
         handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
         await handler._cp_settle_response_debt()
 
-    assert _spoken(handler) == [ANSWER]
+    assert _spoken(handler) == [PROMISE]
 
 
 async def test_a_delivered_speculation_leaves_its_stages_on_the_tape(kb_web_handler):
@@ -455,10 +526,354 @@ async def test_a_correction_may_still_speak_after_the_model_answered_the_turn_it
             handler.provider_ws,
             (handler._cp_tool_generation(), turn),
             QUERY,
-            _generation(ANSWER),
-            b"\x00\x00",
+            control_plane_module.PreparedAnswer(_generation(ANSWER), SynthesizedSpeech(b"\x00\x00", ()), None),
             "recovered",
         )
 
     assert delivered is True
     assert _spoken(handler) == [ANSWER]
+
+
+async def test_a_narrated_search_bridges_at_once_while_the_speculation_is_still_generating(kb_web_handler, caplog):
+    release = asyncio.Event()
+
+    async def slow_answer(*_a, **_k):
+        await release.wait()
+        return KbAnswer(ANSWER)
+
+    with kb_web_handler(answer=AsyncMock(side_effect=slow_answer)) as (handler, backend):
+        _start_turn(handler)
+        await _drain()
+        with caplog.at_level(logging.WARNING, logger=COMPENSATION_LOGGER):
+            recovery = asyncio.create_task(handler._cp_recover_narrated_search(handler.provider_ws, QUERY))
+            async with asyncio.timeout(0.5):
+                while not _spoken(handler):
+                    await asyncio.sleep(0)
+            assert not release.is_set()
+            release.set()
+            async with asyncio.timeout(1):
+                await recovery
+
+    assert _spoken(handler)[0] in TOOL_FILLER_LINES
+    assert _spoken(handler)[1:] == [ANSWER]
+    assert backend.answer.await_count == 1
+    assert "not_ready" not in _outcomes(caplog)
+    assert handler.debt.answered_turn == handler._cp_caller_turns
+
+
+def _streaming_answer(first: str, rest: str, rest_released: asyncio.Event, synthesized: list[str]):
+    async def answer(*args):
+        progress = args[5]
+        progress.note_delta(first + " ")
+        await rest_released.wait()
+        progress.note_delta(rest)
+        progress.finish()
+        return KbAnswer(f"{first} {rest}")
+
+    async def synthesize(text, config):
+        synthesized.append(text)
+        return SynthesizedSpeech(text.encode() * 2, (SpeechWord(text, 0, 10),))
+
+    return answer, synthesize
+
+
+def _streaming_player(handler, rest_released: asyncio.Event, played: list, before_continuation):
+    async def play(text, pcm, turns_before, source, purpose, continuation):
+        played.append((text, pcm.data, turns_before, source, purpose))
+        before_continuation()
+        rest_released.set()
+        played.append(await continuation)
+        return True
+
+    handler._cp_play_streaming_reengagement = AsyncMock(side_effect=play)
+
+
+async def test_a_ready_first_part_is_spoken_before_generation_ends_and_the_rest_follows(kb_web_handler, caplog):
+    first = "Балаяж стоит шесть тысяч рублей."
+    rest = "Занимает около трёх часов."
+    rest_released = asyncio.Event()
+    synthesized: list[str] = []
+    played: list = []
+    answer, synthesize = _streaming_answer(first, rest, rest_released, synthesized)
+
+    with kb_web_handler(answer=AsyncMock(side_effect=answer)) as (handler, _):
+        handler._cp_synthesize_line = synthesize
+        _streaming_player(handler, rest_released, played, lambda: None)
+        turn, _ = _start_turn(handler)
+        await _drain()
+        assert synthesized == [first]
+        assert handler._cp_kb_speculation_ready(handler.provider_ws, QUERY) is True
+        assert not handler._cp_kb_speculation.done()
+        handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
+        with caplog.at_level(logging.WARNING, logger=COMPENSATION_LOGGER):
+            await handler._cp_settle_response_debt()
+            await _drain()
+
+    assert played[0] == (first, first.encode() * 2, turn, HeardSourceEnum.OFF_BAND_ANSWER, ResponsePurposeEnum.ANSWER)
+    continued = played[1]
+    assert continued.text == f"{first} {rest}"
+    assert continued.rest.data == rest.encode() * 2
+    assert synthesized == [first, rest]
+    assert _spoken(handler) == []
+    assert handler.debt.answered_turn == turn
+    assert [m for m in _compensations(caplog) if "kb_off_band_answer" in m and "streamed=True" in m]
+    assert "first_part_playback" in [entry["stage"] for entry in handler.tape.stages()]
+
+
+async def test_the_speculation_finishes_the_answer_while_its_first_part_plays(kb_web_handler, caplog):
+    first = "Балаяж стоит шесть тысяч рублей."
+    rest = "Занимает около трёх часов."
+    rest_released = asyncio.Event()
+    synthesized: list[str] = []
+    played: list = []
+    answer, synthesize = _streaming_answer(first, rest, rest_released, synthesized)
+
+    with kb_web_handler(answer=AsyncMock(side_effect=answer)) as (handler, _):
+        handler._cp_synthesize_line = synthesize
+        _streaming_player(handler, rest_released, played, handler.turn.mark_audio_out)
+        _start_turn(handler)
+        await _drain()
+        handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
+        with caplog.at_level(logging.WARNING, logger=COMPENSATION_LOGGER):
+            await handler._cp_settle_response_debt()
+            await _drain()
+
+    assert played[1] is not None
+    assert played[1].rest.data == rest.encode() * 2
+    assert _outcomes(caplog) == []
+
+
+async def test_a_flagged_remainder_is_not_appended_to_a_spoken_first_part(kb_web_handler, caplog):
+    first = "Балаяж стоит шесть тысяч рублей."
+    rest = "Я записала вас на пятницу."
+    rest_released = asyncio.Event()
+    synthesized: list[str] = []
+    played: list = []
+    answer, synthesize = _streaming_answer(first, rest, rest_released, synthesized)
+
+    with kb_web_handler(answer=AsyncMock(side_effect=answer)) as (handler, _):
+        handler._cp_synthesize_line = synthesize
+        handler._cp_kb_answer_verdict = AsyncMock(side_effect=lambda query, text: text == first)
+        _streaming_player(handler, rest_released, played, lambda: None)
+        turn, _ = _start_turn(handler)
+        await _drain()
+        handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
+        with caplog.at_level(logging.WARNING, logger=COMPENSATION_LOGGER):
+            await handler._cp_settle_response_debt()
+            await _drain()
+
+    assert played[0][0] == first
+    assert played[1] is None
+    assert [m for m in _compensations(caplog) if "kb_answer_cut" in m and "first_part_only" in m]
+    assert handler.debt.answered_turn != turn
+    assert handler._cp_off_band_turn == -1
+    assert any(first in text and "услышал только начало ответа" in text for text in _injected(handler))
+
+
+async def test_a_narrated_search_speaks_a_ready_first_part_instead_of_the_filler(kb_web_handler):
+    first = "Балаяж стоит шесть тысяч рублей."
+    rest = "Занимает около трёх часов."
+    rest_released = asyncio.Event()
+    synthesized: list[str] = []
+    played: list = []
+    answer, synthesize = _streaming_answer(first, rest, rest_released, synthesized)
+
+    with kb_web_handler(answer=AsyncMock(side_effect=answer)) as (handler, backend):
+        handler._cp_synthesize_line = synthesize
+        _streaming_player(handler, rest_released, played, lambda: None)
+        _start_turn(handler)
+        await _drain()
+        async with asyncio.timeout(1):
+            await handler._cp_recover_narrated_search(handler.provider_ws, QUERY)
+
+    assert played[0][0] == first
+    assert played[1].text == f"{first} {rest}"
+    assert _spoken(handler) == []
+    assert backend.answer.await_count == 1
+
+
+async def test_a_handoff_destination_answer_is_synthesized_in_one_request(kb_web_handler):
+    first = "Балаяж стоит шесть тысяч рублей."
+    rest = "Занимает около трёх часов."
+    rest_released = asyncio.Event()
+    rest_released.set()
+    synthesized: list[str] = []
+    answer, synthesize = _streaming_answer(first, rest, rest_released, synthesized)
+
+    with kb_web_handler(answer=AsyncMock(side_effect=answer)) as (handler, _):
+        handler._cp_synthesize_line = synthesize
+        context = control_plane_module.KbAnswerContext(handler.assistant_config, "vs-test", "", QUERY)
+        prepared = await handler._cp_prepare_route_answer(context)
+
+    assert synthesized == [f"{first} {rest}"]
+    assert prepared is not None
+    assert prepared.rest is None
+    assert prepared.text == f"{first} {rest}"
+
+
+NARRATED_CALL = ' \n[TOOL_CALL_START]file_search{"query":"балаяж"}'
+
+
+async def test_a_narrated_search_in_the_stream_starts_the_rescue_before_the_response_completes(kb_web_handler, caplog):
+    release = asyncio.Event()
+
+    async def slow_answer(*_a, **_k):
+        await release.wait()
+        return KbAnswer(ANSWER)
+
+    with kb_web_handler(answer=AsyncMock(side_effect=slow_answer)) as (handler, backend):
+        _start_turn(handler)
+        handler._cp_pending_caller_text = lambda: QUERY
+        await _drain()
+        with caplog.at_level(logging.WARNING, logger=COMPENSATION_LOGGER):
+            handler._cp_on_text_delta(NARRATED_CALL, frozenset({FILE_SEARCH_TOOL_NAME}))
+            handler._cp_on_text_delta("\n[TOOL_CALL_END]", frozenset({FILE_SEARCH_TOOL_NAME}))
+            await asyncio.sleep(0)
+            assert handler._cp_kb_recovery_in_flight() is True
+            async with asyncio.timeout(0.5):
+                while not _spoken(handler):
+                    await asyncio.sleep(0)
+            assert not release.is_set()
+            await handler._maybe_recover_dead_turn(False, False, False, QUERY, TurnVerdictEnum.NARRATED_SEARCH, "")
+            release.set()
+            async with asyncio.timeout(1):
+                await handler._cp_await_tail()
+
+    assert _spoken(handler)[0] in TOOL_FILLER_LINES
+    assert _spoken(handler)[1:] == [ANSWER]
+    assert backend.answer.await_count == 1
+    dead_turns = [m for m in _compensations(caplog) if "kb_dead_turn" in m]
+    assert len(dead_turns) == 1
+    assert "trigger=stream" in dead_turns[0]
+    assert handler.debt.answered_turn == handler._cp_caller_turns
+    assert handler.debt.remedy_attempted is True
+    assert handler._cp_kb_recovery_in_flight() is False
+
+
+async def test_a_narrated_search_streamed_while_the_caller_still_speaks_waits_for_completion(kb_web_handler, caplog):
+    with (
+        kb_web_handler(answer=ANSWER) as (handler, _),
+        patch.object(type(handler), "_cp_caller_speaking", property(lambda self: True)),
+    ):
+        _start_turn(handler)
+        handler._cp_pending_caller_text = lambda: QUERY
+        await _drain()
+        with caplog.at_level(logging.WARNING, logger=COMPENSATION_LOGGER):
+            handler._cp_on_text_delta(NARRATED_CALL, frozenset({FILE_SEARCH_TOOL_NAME}))
+            await _drain()
+
+    assert handler._cp_kb_recovery_task is None
+    assert handler._cp_kb_recovery_key is None
+    assert _spoken(handler) == []
+    assert [m for m in _compensations(caplog) if "kb_dead_turn" in m] == []
+
+
+async def test_a_first_part_plays_only_after_its_own_verdict_admits_it(kb_web_handler, monkeypatch):
+    first = "Балаяж стоит шесть тысяч рублей."
+    rest = "Занимает около трёх часов."
+    rest_released, admit = asyncio.Event(), asyncio.Event()
+    synthesized: list[str] = []
+    played: list = []
+    answer, synthesize = _streaming_answer(first, rest, rest_released, synthesized)
+
+    async def review(*args, **kwargs):
+        await admit.wait()
+        return SimpleNamespace(output=KbAnswerVerdict(kind=KbAnswerKindEnum.INFORMATION), usage=RunUsage())
+
+    monkeypatch.setattr(control_plane_module.kb_answer_agent, "run", review)
+    with kb_web_handler(answer=AsyncMock(side_effect=answer)) as (handler, _):
+        handler._cp_synthesize_line = synthesize
+        _streaming_player(handler, rest_released, played, lambda: None)
+        turn, _ = _start_turn(handler)
+        await _drain()
+        assert synthesized == [first]
+        handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
+        settling = asyncio.create_task(handler._cp_settle_response_debt())
+        await _drain()
+        assert played == []
+        assert "first_part_ready" in [entry["stage"] for entry in handler.tape.stages()]
+        admit.set()
+        async with asyncio.timeout(1):
+            await settling
+        await _drain()
+
+    assert played[0][0] == first
+    assert played[1].text == f"{first} {rest}"
+    assert handler.debt.answered_turn == turn
+    stages = [entry["stage"] for entry in handler.tape.stages()]
+    assert stages.index("first_part_verdict") < stages.index("first_part_playback")
+
+
+async def test_a_first_part_rejected_by_its_verdict_never_plays(kb_web_handler, monkeypatch, caplog):
+    first = "Балаяж стоит шесть тысяч рублей."
+    rest = "Занимает около трёх часов."
+    rest_released = asyncio.Event()
+    synthesized: list[str] = []
+    played: list = []
+    answer, synthesize = _streaming_answer(first, rest, rest_released, synthesized)
+
+    async def review(prompt, *args, **kwargs):
+        checked = orjson.loads(prompt)["Проверяемая реплика"]
+        kind = KbAnswerKindEnum.UNCONFIRMED_ACTION if checked == first else KbAnswerKindEnum.INFORMATION
+        return SimpleNamespace(output=KbAnswerVerdict(kind=kind), usage=RunUsage())
+
+    monkeypatch.setattr(control_plane_module.kb_answer_agent, "run", review)
+    with kb_web_handler(answer=AsyncMock(side_effect=answer)) as (handler, _):
+        handler._cp_synthesize_line = synthesize
+        _streaming_player(handler, rest_released, played, lambda: None)
+        turn, _ = _start_turn(handler)
+        await _drain()
+        assert synthesized == [first]
+        handler.clock.advance(control_plane_module.TIMEOUTS.DEAD_AIR_BUDGET + 0.05)
+        with caplog.at_level(logging.WARNING, logger=COMPENSATION_LOGGER):
+            delivered = await handler._cp_deliver_speculation(handler.provider_ws, QUERY, "dead_air")
+            await _drain()
+
+    assert delivered is False
+    assert played == []
+    assert _spoken(handler) == []
+    assert handler.debt.answered_turn != turn
+    assert [m for m in _compensations(caplog) if "recovery_rejected" in m]
+    assert not [m for m in _compensations(caplog) if "kb_answer_cut" in m]
+    assert "first_part_playback" not in [entry["stage"] for entry in handler.tape.stages()]
+
+
+async def test_a_failed_continuation_leaves_the_question_open(kb_web_handler, caplog):
+    first = "Давайте разберёмся."
+    played: list = []
+
+    async def allowed() -> bool:
+        return True
+
+    async def failed() -> None:
+        return None
+
+    async def play(text, pcm, turns_before, source, purpose, continuation):
+        played.append(text)
+        played.append(await continuation)
+        return True
+
+    with kb_web_handler(answer=ANSWER) as (handler, _):
+        handler.clock.advance(10.0)
+        handler._cp_on_caller_turn()
+        turn = handler._cp_caller_turns
+        handler.debt.owe_remedy(handler.clock.now())
+        handler._cp_play_streaming_reengagement = AsyncMock(side_effect=play)
+        speech = SynthesizedSpeech(first.encode() * 2, (SpeechWord(first, 0, 10),))
+        start = control_plane_module.AnswerStart(
+            control_plane_module.FirstPart(first, speech, asyncio.create_task(allowed())),
+            asyncio.create_task(failed()),
+        )
+        with caplog.at_level(logging.WARNING, logger=COMPENSATION_LOGGER):
+            delivered = await handler._cp_deliver_off_band_answer(
+                handler.provider_ws, (handler._cp_tool_generation(), turn), QUERY, start, "recovered"
+            )
+        await _drain()
+
+    assert delivered is False
+    assert played == [first, None]
+    assert handler.debt.answered_turn != turn
+    assert handler._cp_off_band_turn == -1
+    assert [m for m in _compensations(caplog) if "kb_answer_cut" in m and "generation_failed" in m]
+    assert [m for m in _compensations(caplog) if "kb_off_band_answer" in m and "answered=False" in m]
+    assert any(first in text and "услышал только начало ответа" in text for text in _injected(handler))

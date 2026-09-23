@@ -4,6 +4,7 @@ import logging
 import re
 import shutil
 import tempfile
+import time
 import unicodedata
 from collections.abc import Iterable
 from pathlib import Path
@@ -60,6 +61,31 @@ def clean_spoken_kb_answer(text: str) -> str:
     return spoken
 
 
+FIRST_SENTENCE_STREAMING_RE = re.compile(r"^\s*(.+?[.!?…])(?=\s)", re.DOTALL)
+
+
+class KbAnswerProgress:
+    def __init__(self) -> None:
+        self.first_delta_at: float | None = None
+        self.first_sentence: asyncio.Future[str | None] = asyncio.get_running_loop().create_future()
+        self.text = ""
+
+    def note_delta(self, delta: str) -> None:
+        if not delta:
+            return
+        self.text += delta
+        if self.first_delta_at is None:
+            self.first_delta_at = time.monotonic()
+        if not self.first_sentence.done():
+            sentence = FIRST_SENTENCE_STREAMING_RE.match(self.text)
+            if sentence is not None:
+                self.first_sentence.set_result(sentence.group(1))
+
+    def finish(self) -> None:
+        if not self.first_sentence.done():
+            self.first_sentence.set_result(None)
+
+
 FILE_SEARCH_MAX_RESULTS = 8
 KB_ANSWER_DEADLINE = 6.0
 KB_ANSWER_MAX_TOKENS = 500
@@ -109,6 +135,7 @@ class KnowledgeBackend(Protocol):
         history: str,
         realtime_model: str,
         instructions: str,
+        progress: KbAnswerProgress,
     ) -> KbAnswer: ...
 
 
@@ -185,8 +212,10 @@ class VectorStoreBackend:
         history: str,
         realtime_model: str,
         instructions: str,
+        progress: KbAnswerProgress,
     ) -> KbAnswer:
         if not query.strip() or not vector_store_id:
+            progress.finish()
             return KbAnswer(None)
         model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{REALTIME_TO_CHAT_MODEL[realtime_model]}/latest"
         prompt = kb_synth_prompt(history, query)
@@ -218,7 +247,9 @@ class VectorStoreBackend:
                             input_tokens = int(getattr(usage, "input_tokens", 0) or 0)
                             output_tokens = int(getattr(usage, "output_tokens", 0) or 0)
                         if kind == "response.output_text.delta":
-                            text += getattr(event, "delta", "") or ""
+                            delta = getattr(event, "delta", "") or ""
+                            text += delta
+                            progress.note_delta(delta)
                         elif kind == "response.completed":
                             completed = True
                             break
@@ -228,6 +259,8 @@ class VectorStoreBackend:
         except Exception:
             logger.exception(f"KB answer failed for {query!r}")
             return KbAnswer(None, input_tokens, output_tokens)
+        finally:
+            progress.finish()
         if not completed:
             return KbAnswer(None, input_tokens, output_tokens)
         found = clean_spoken_kb_answer(text)
@@ -318,10 +351,14 @@ class FakeKnowledgeBackend:
         history: str,
         realtime_model: str,
         instructions: str,
+        progress: KbAnswerProgress,
     ) -> KbAnswer:
         found = await self.search(vector_store_id, query)
         if not found or KB_DENIAL_PATTERN.search(found):
+            progress.finish()
             return KbAnswer(None)
+        progress.note_delta(found)
+        progress.finish()
         return KbAnswer(found)
 
     async def search(self, vector_store_id: str, query: str) -> str:

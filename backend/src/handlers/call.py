@@ -623,7 +623,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         try:
             delay = HEARTBEAT_INTERVAL_SECONDS
             while not self.state.finalized:
-                await asyncio.sleep(delay)
+                await self.clock.wait(delay)
                 if self.state.finalized:
                     break
                 try:
@@ -1328,6 +1328,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         self.tasks.cancel_all()
         self._cp_cancel_caller_turn_tasks()
         await self._cp_close_provider()
+        await self._cp_settle_consented_callback()
         await self.tool_runner.drain()
         await self._cp_drain_history()
         await self._cp_drain_costs()

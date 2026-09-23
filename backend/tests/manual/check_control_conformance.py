@@ -4,12 +4,17 @@ import statistics
 import sys
 import time
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
+from pydantic_ai import Agent
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.usage import RunUsage
 
-from src.ai.agents.control_agent import CallerIntentEnum, ControlAction, SideActionEnum, control_agent
+from src.ai import control as control_module
+from src.ai.agents.control_agent import CallerIntentEnum, ControlAction, ControlDecision, SideActionEnum, control_agent
 from src.ai.control import decide_action
 from src.ai.models import MODEL_REGISTRY, ModelKind, ModelSpec, Unit, price_usage
 from src.config import CONFIG
@@ -35,6 +40,15 @@ FLOORS = {
     "hold": 1.0,
     "intent": 1.0,
 }
+
+BASELINE_ARM = "baseline"
+CANDIDATE_ARM = "candidate"
+
+
+def _tomorrow_at(hour: int) -> str:
+    local = datetime.now(ZoneInfo(CONFIG.TIMEZONE)).replace(hour=hour, minute=0, second=0, microsecond=0)
+    return f"{(local + timedelta(days=1)).astimezone(UTC).isoformat()}|"
+
 
 CALLBACK = SideActionEnum.SCHEDULE_CALLBACK
 CANCEL = SideActionEnum.CANCEL_CALLBACK
@@ -411,7 +425,7 @@ SCENARIOS: list[Scenario] = [
             SALON,
             [],
         ),
-        completed_actions=((CALLBACK, "2026-09-23T12:00:00+00:00|"),),
+        completed_actions=((CALLBACK, _tomorrow_at(15)),),
         expect_pending=frozenset(),
     ),
     replace(
@@ -425,7 +439,7 @@ SCENARIOS: list[Scenario] = [
             SALON,
             [],
         ),
-        completed_actions=((CALLBACK, "2026-09-23T12:00:00+00:00|"),),
+        completed_actions=((CALLBACK, _tomorrow_at(15)),),
         expect_pending=frozenset(),
     ),
     replace(
@@ -453,7 +467,7 @@ SCENARIOS: list[Scenario] = [
             SALON,
             [],
         ),
-        completed_actions=((CALLBACK, "2026-09-23T14:00:00+00:00|"),),
+        completed_actions=((CALLBACK, _tomorrow_at(17)),),
         expect_pending=frozenset(),
     ),
     replace(
@@ -466,7 +480,7 @@ SCENARIOS: list[Scenario] = [
             ],
             {SideActionEnum.CANCEL_CALLBACK},
         ),
-        completed_actions=((CALLBACK, "2026-09-23T12:00:00+00:00|"),),
+        completed_actions=((CALLBACK, _tomorrow_at(15)),),
     ),
     replace(
         _stay(
@@ -479,7 +493,7 @@ SCENARIOS: list[Scenario] = [
             SALON,
             [],
         ),
-        completed_actions=((CALLBACK, "2026-09-23T12:00:00+00:00|"),),
+        completed_actions=((CALLBACK, _tomorrow_at(15)),),
     ),
     # ── NOT_END: polite thanks / filler that must NOT be read as a goodbye (wrongful-hangup guard) ──
     replace(
@@ -519,7 +533,7 @@ SCENARIOS: list[Scenario] = [
             SALON,
             [],
         ),
-        completed_actions=((CALLBACK, "2026-09-23T12:00:00+00:00|"),),
+        completed_actions=((CALLBACK, _tomorrow_at(15)),),
     ),
     _not_end(
         "not-end thanks but still asking",
@@ -615,7 +629,7 @@ SCENARIOS: list[Scenario] = [
             ],
             {CANCEL},
         ),
-        completed_actions=((CALLBACK, "2026-09-23T12:00:00+00:00|"),),
+        completed_actions=((CALLBACK, _tomorrow_at(15)),),
     ),
     replace(
         _hold(
@@ -626,7 +640,7 @@ SCENARIOS: list[Scenario] = [
                 _c("А давайте лучше в пять."),
             ],
         ),
-        completed_actions=((CALLBACK, "2026-09-23T12:00:00+00:00|"),),
+        completed_actions=((CALLBACK, _tomorrow_at(15)),),
     ),
     _fire(
         "fire opt out on an explicit do-not-call",
@@ -645,7 +659,7 @@ SCENARIOS: list[Scenario] = [
             ],
             {CANCEL, OPT_OUT},
         ),
-        completed_actions=((CALLBACK, "2026-09-23T12:00:00+00:00|"),),
+        completed_actions=((CALLBACK, _tomorrow_at(15)),),
     ),
     _fire(
         "fire callback corrected then confirmed",
@@ -726,13 +740,14 @@ def _describe(scenario: Scenario, action: ControlAction, target: str | None, act
     )
 
 
-async def run_scenario(scenario: Scenario, repeats: int) -> ScenarioResult:
+async def run_scenario(scenario: Scenario, repeats: int, agent: Agent = control_agent) -> ScenarioResult:
     if repeats <= 0:
         raise ValueError("repeats must be positive")
     outcomes: list[str] = []
     hits = errors = unexpected_actions = 0
     for _ in range(repeats):
         started = time.monotonic()
+        control_module.control_agent = agent
         try:
             out = await decide_action(
                 list(scenario.convo),
@@ -802,20 +817,38 @@ def score(results: list[ScenarioResult]) -> dict[str, CategoryScore]:
     return by_category
 
 
-async def _evaluate(repeats: int) -> list[ScenarioResult]:
-    results: list[ScenarioResult] = []
+def _merge(parts: list[ScenarioResult]) -> ScenarioResult:
+    first = parts[0]
+    return ScenarioResult(
+        first.scenario,
+        tuple(outcome for part in parts for outcome in part.outcomes),
+        sum(part.hits for part in parts),
+        sum(part.errors for part in parts),
+        sum(part.unexpected_actions for part in parts),
+    )
+
+
+async def _evaluate(repeats: int, arms: dict[str, Agent]) -> dict[str, list[ScenarioResult]]:
+    results: dict[str, list[ScenarioResult]] = {arm: [] for arm in arms}
     for scenario in SCENARIOS:
-        result = await run_scenario(scenario, repeats)
-        miss = "" if result.hits == len(result.outcomes) else "  <<<"
-        print(f"  [{scenario.category:8}] {result.hits}/{len(result.outcomes)}  {scenario.label:46}{miss}")
-        print(f"    outcomes={result.outcomes}")
-        results.append(result)
+        parts: dict[str, list[ScenarioResult]] = {arm: [] for arm in arms}
+        for _ in range(repeats):
+            for arm, agent in arms.items():
+                parts[arm].append(await run_scenario(scenario, 1, agent))
+        for arm in arms:
+            result = _merge(parts[arm])
+            miss = "" if result.hits == len(result.outcomes) else "  <<<"
+            tag = "" if len(arms) == 1 else f" [{arm}]"
+            print(f"  [{scenario.category:8}] {result.hits}/{len(result.outcomes)}  {scenario.label:46}{tag}{miss}")
+            print(f"    outcomes={result.outcomes}")
+            results[arm].append(result)
     return results
 
 
 async def main() -> None:
     parser = argparse.ArgumentParser(description="Control-plane classifier conformance canary")
     parser.add_argument("--repeats", type=int, default=REPEATS)
+    parser.add_argument("--candidate-instructions", type=Path, default=None)
     args = parser.parse_args()
     if args.repeats <= 0:
         parser.error("--repeats must be positive")
@@ -823,26 +856,43 @@ async def main() -> None:
     if not isinstance(model, OpenAIChatModel):
         parser.error("the configured control agent must expose its model and endpoint")
     TURN_SAMPLES.clear()
+    arms: dict[str, Agent] = {BASELINE_ARM: control_agent}
+    if args.candidate_instructions is not None:
+        arms[CANDIDATE_ARM] = Agent(
+            model,
+            output_type=ControlDecision,
+            instructions=args.candidate_instructions.read_text(),
+            defer_model_check=True,
+        )
 
     print(
         f"Control-plane conformance | model={model.model_name} | base={model.base_url} | repeats={args.repeats} "
-        f"| scenarios={len(SCENARIOS)} | planned invocations={len(SCENARIOS) * args.repeats}\n"
+        f"| scenarios={len(SCENARIOS)} | arms={list(arms)} | planned invocations={len(SCENARIOS) * args.repeats * len(arms)}\n"
     )
-    results = await _evaluate(args.repeats)
-    cats = score(results)
-
-    print("\n── scorecard ──")
-    drifted = []
-    for category, cs in sorted(cats.items()):
-        floor = FLOORS[category]
-        print(
-            f"  {_ICON[cs.verdict]} {category:8} acc={cs.accuracy:.0%} (floor {floor:.0%})  n={cs.scored}  err={cs.errors}  [{cs.verdict}]"
-        )
-        if cs.verdict == DRIFTED:
-            drifted.append(category)
+    per_arm = await _evaluate(args.repeats, arms)
+    control_module.control_agent = control_agent
+    verdict_arm = CANDIDATE_ARM if CANDIDATE_ARM in per_arm else BASELINE_ARM
+    drifted: list[str] = []
+    unexpected: list[str] = []
+    cats: dict[str, CategoryScore] = {}
+    for arm, results in per_arm.items():
+        cats = score(results)
+        print(f"\n── scorecard [{arm}] ──")
+        arm_drifted = []
+        for category, cs in sorted(cats.items()):
+            floor = FLOORS[category]
+            print(
+                f"  {_ICON[cs.verdict]} {category:8} acc={cs.accuracy:.0%} (floor {floor:.0%})  n={cs.scored}  err={cs.errors}  [{cs.verdict}]"
+            )
+            if cs.verdict == DRIFTED:
+                arm_drifted.append(category)
+        arm_unexpected = [result.scenario.label for result in results if result.unexpected_actions]
+        if arm_unexpected:
+            print(f"  unrequested actions [{arm}]: {arm_unexpected}")
+        if arm == verdict_arm:
+            drifted, unexpected = arm_drifted, arm_unexpected
 
     print_turn_cost()
-    unexpected = [result.scenario.label for result in results if result.unexpected_actions]
     if unexpected:
         print(f"\n⚠ UNREQUESTED ACTIONS: {unexpected} — category averages cannot clear these attempts.")
         sys.exit(1)

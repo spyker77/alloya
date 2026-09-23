@@ -10,6 +10,7 @@ from src.config import CONFIG
 from src.services.knowledge_backends import (
     SEARCH_SNIPPET_BUDGET,
     FakeKnowledgeBackend,
+    KbAnswerProgress,
     VectorStoreBackend,
     clean_spoken_kb_answer,
     get_knowledge_backend,
@@ -250,7 +251,14 @@ async def test_answer_never_returns_a_denial_as_though_it_were_an_answer():
     )
     await backend.attach(store, file_id)
 
-    answer = await backend.answer(store, "сколько мастеров работает", "", "yandex-realtime", "Ты ассистент.")
+    answer = await backend.answer(
+        store,
+        "сколько мастеров работает",
+        "",
+        "yandex-realtime",
+        "Ты ассистент.",
+        KbAnswerProgress(),
+    )
 
     assert answer.text is None
 
@@ -261,7 +269,14 @@ async def test_answer_returns_real_content_unchanged():
     file_id = await backend.upload_file("kb.md", "Женская стрижка стоит 1500 рублей.".encode(), "text/markdown")
     await backend.attach(store, file_id)
 
-    answer = await backend.answer(store, "стрижка стоит сколько", "", "yandex-realtime", "Ты ассистент.")
+    answer = await backend.answer(
+        store,
+        "стрижка стоит сколько",
+        "",
+        "yandex-realtime",
+        "Ты ассистент.",
+        KbAnswerProgress(),
+    )
 
     assert answer.text is not None
     assert "1500" in answer.text
@@ -373,7 +388,14 @@ def test_invisible_formatting_cannot_disguise_protocol_machinery():
 async def test_answer_validation_preserves_usage_and_search_contract(kb_answer_server, deltas, expected):
     requests, closed = kb_answer_server(deltas, "response.completed", False)
 
-    answer = await VectorStoreBackend().answer("vs-1", "Сколько стоит приём?", "", CONFIG.REALTIME_MODEL, "Правила")
+    answer = await VectorStoreBackend().answer(
+        "vs-1",
+        "Сколько стоит приём?",
+        "",
+        CONFIG.REALTIME_MODEL,
+        "Правила",
+        KbAnswerProgress(),
+    )
 
     assert answer.text == expected
     assert (answer.input_tokens, answer.output_tokens) == (41, 7)
@@ -387,7 +409,14 @@ async def test_answer_validation_preserves_usage_and_search_contract(kb_answer_s
 async def test_only_a_completed_managed_answer_can_reach_synthesis(kb_answer_server, terminal):
     requests, closed = kb_answer_server(["Приём стоит 2300 рублей"], terminal, False)
 
-    answer = await VectorStoreBackend().answer("vs-1", "Сколько стоит?", "", CONFIG.REALTIME_MODEL, "Правила")
+    answer = await VectorStoreBackend().answer(
+        "vs-1",
+        "Сколько стоит?",
+        "",
+        CONFIG.REALTIME_MODEL,
+        "Правила",
+        KbAnswerProgress(),
+    )
 
     assert answer.text == ("Приём стоит 2300 рублей" if terminal == "response.completed" else None)
     assert (answer.input_tokens, answer.output_tokens) == ((41, 7) if terminal else (0, 0))
@@ -400,9 +429,58 @@ async def test_managed_answer_closes_its_stream_at_completion_or_deadline(kb_ans
     requests, closed = kb_answer_server(["Цена — 2300 рублей"], terminal, True)
     monkeypatch.setattr("src.services.knowledge_backends.KB_ANSWER_DEADLINE", 1.0)
 
-    answer = await VectorStoreBackend().answer("vs-1", "Сколько стоит?", "", CONFIG.REALTIME_MODEL, "Правила")
+    answer = await VectorStoreBackend().answer(
+        "vs-1",
+        "Сколько стоит?",
+        "",
+        CONFIG.REALTIME_MODEL,
+        "Правила",
+        KbAnswerProgress(),
+    )
 
     assert answer.text == ("Цена — 2300 рублей" if terminal else None)
     assert (answer.input_tokens, answer.output_tokens) == ((41, 7) if terminal else (0, 0))
     assert len(requests) == 1
     assert closed == [True]
+
+
+async def test_answer_progress_resolves_the_first_sentence_across_deltas_and_only_once():
+    progress = KbAnswerProgress()
+
+    progress.note_delta("Балаяж стоит шесть")
+    assert not progress.first_sentence.done()
+    progress.note_delta(" тысяч рублей.")
+    assert not progress.first_sentence.done()
+    progress.note_delta(" Занимает три часа.")
+
+    assert progress.first_sentence.result() == "Балаяж стоит шесть тысяч рублей."
+    assert progress.first_delta_at is not None
+    progress.finish()
+    assert progress.first_sentence.result() == "Балаяж стоит шесть тысяч рублей."
+
+
+async def test_answer_progress_without_a_sentence_boundary_finishes_as_none():
+    progress = KbAnswerProgress()
+
+    progress.note_delta("Стоимость 1500 рублей")
+    progress.finish()
+
+    assert progress.first_sentence.result() is None
+
+
+async def test_a_single_sentence_answer_has_no_first_part_when_the_stream_ends():
+    progress = KbAnswerProgress()
+
+    progress.note_delta("Балаяж стоит шесть тысяч рублей.")
+    assert not progress.first_sentence.done()
+    progress.finish()
+
+    assert progress.first_sentence.result() is None
+
+
+async def test_a_decimal_point_does_not_end_the_first_sentence():
+    progress = KbAnswerProgress()
+
+    progress.note_delta("Версия 2.5 выходит в мае. Дальше")
+
+    assert progress.first_sentence.result() == "Версия 2.5 выходит в мае."

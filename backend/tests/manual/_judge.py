@@ -8,7 +8,7 @@ from typing import Literal
 
 import httpx2
 from pydantic import BaseModel, Field
-from pydantic_ai import Agent, NativeOutput
+from pydantic_ai import Agent, ModelSettings, NativeOutput
 
 from src.config import CONFIG
 from src.infrastructure.openrouter import build_openrouter_model
@@ -17,10 +17,11 @@ from src.infrastructure.openrouter import build_openrouter_model
 # so a product-side chat-model bump must NOT silently shift verdicts. Prefer a DATED snapshot id when the
 # provider offers one (e.g. "openai/gpt-5.6-sol-YYYY-MM-DD") so the alias can't drift under us either. Change this
 # and bump JUDGE_VERSION together — old scores are not comparable across a model or rubric change.
-JUDGE_MODEL = "z-ai/glm-5.3"
+JUDGE_MODEL = "openai/gpt-6-sol"
+JUDGE_REASONING_EFFORT: str | None = "medium"
 
 # Bump when `INSTRUCTIONS`, the output schema, OR JUDGE_MODEL changes. Old runs' scores are not comparable.
-JUDGE_VERSION = "v3"
+JUDGE_VERSION = "v4"
 
 AUDIO_JUDGE_MODEL = "gemini-3.1-pro-preview"
 AUDIO_JUDGE_VERSION = "ru-delivery-v2-single-file"
@@ -219,6 +220,14 @@ class GoalVerdict(BaseModel):
     reason: str
 
 
+class RagVerdict(BaseModel):
+    correct: bool
+    faithful: bool
+    complete: bool
+    concise: bool
+    note: str
+
+
 INSTRUCTIONS = """\
 Ты — редактор русских текстов с чувством естественности речи и типографики. \
 Тебя позвали оценить фрагмент, сгенерированный языковой моделью в продакшене \
@@ -291,6 +300,18 @@ RUBRIC_INSTRUCTIONS = """\
 Если ассистент промолчал, ушёл от ответа или назвал факт, которого нет в критерии, — это провал.
 """
 
+RAG_INSTRUCTIONS = (
+    "Ты — строгий оценщик ответов голосового ассистента салона по его базе знаний. Оценивай ТОЛЬКО "
+    "по предоставленной базе. Если факта в базе нет — правильно вежливо отказать, а не выдумать. "
+    "Ответ должен быть кратким, пригодным для озвучивания."
+)
+
+
+def judge_settings() -> ModelSettings | None:
+    if JUDGE_REASONING_EFFORT is None:
+        return None
+    return ModelSettings(extra_body={"reasoning": {"effort": JUDGE_REASONING_EFFORT}})
+
 
 @cache
 def judge_agent(output_type: type[BaseModel], instructions: str = "") -> Agent:
@@ -298,6 +319,7 @@ def judge_agent(output_type: type[BaseModel], instructions: str = "") -> Agent:
         build_openrouter_model(JUDGE_MODEL),
         output_type=NativeOutput(output_type),
         instructions=instructions or None,
+        model_settings=judge_settings(),
     )
 
 
@@ -325,6 +347,14 @@ async def judge_goal(goal: str, dialogue: str) -> GoalVerdict:
         "Выполнил ли ассистент этот критерий? Оценивай ТОЛЬКО ассистента, не клиента."
     )
     return await verdict(prompt, GoalVerdict)
+
+
+async def judge_rag(kb_text: str, question: str, ideal: str, answer: str) -> RagVerdict:
+    prompt = (
+        f"База знаний:\n{kb_text}\n\nВопрос клиента: {question}\nЧто значит хороший ответ: {ideal}\n"
+        f"Ответ ассистента: {answer!r}\n\nОцени ответ строго по базе знаний."
+    )
+    return await verdict(prompt, RagVerdict, RAG_INSTRUCTIONS)
 
 
 def format_assessment(a: QualityAssessment) -> str:

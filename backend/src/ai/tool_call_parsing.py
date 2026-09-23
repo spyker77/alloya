@@ -34,6 +34,7 @@ TOOL_RESULT_BLOCK_RE = re.compile(r"<tool_result>.*?</tool_result>", re.IGNORECA
 LEAK_LABEL = "realtime tool leak"
 NARRATED_TOOL_TAG_RE = re.compile(r"<\s*/?\s*([a-zA-Z][a-zA-Z0-9_]*)\s*/?\s*>")
 NARRATED_QUERY_TAG_RE = re.compile(r"<[^<>]*?\bquery\s*=[^<>]*>", re.IGNORECASE)
+TRUNCATED_CALL_RE = re.compile(r"(?P<name>[A-Za-z_][A-Za-z0-9_.-]*)\s*\{.*$", re.DOTALL)
 
 
 class RecoverableToolError(RuntimeError):
@@ -253,6 +254,13 @@ def _classify_realtime_leak(
     if FILE_SEARCH_TOOL_NAME in known_tool_names and NARRATED_QUERY_TAG_RE.search(text):
         call = InlineToolCall(name=FILE_SEARCH_TOOL_NAME, call_id=f"inline-{uuid4().hex[:12]}", arguments="{}")
         return _clean_visible(NARRATED_QUERY_TAG_RE.sub(" ", text), FILE_SEARCH_TOOL_NAME), call, "narrated_arg_tag"
+
+    if text.count("{") > text.count("}"):
+        truncated = TRUNCATED_CALL_RE.search(text)
+        if truncated is not None and truncated.group("name") in known_tool_names:
+            name = truncated.group("name")
+            call = InlineToolCall(name=name, call_id=f"inline-{uuid4().hex[:12]}", arguments="{}")
+            return _clean_visible(text[: truncated.start()], name), call, "truncated_call"
 
     return text, None, None
 

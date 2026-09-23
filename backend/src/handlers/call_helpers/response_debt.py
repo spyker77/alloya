@@ -149,6 +149,12 @@ class ResponseDebt:
     def settle(self) -> None:
         self.owed_since = 0.0
 
+    def take_narrated_recovery(self, caller_turn: int, now: float) -> None:
+        if self.answered_turn == caller_turn:
+            self.answered_turn = -1
+            self.owe_remedy(now)
+        self.remedy_attempted = True
+
     def take_remedy(self) -> bool:
         if self.remedy_attempted:
             return False
@@ -229,10 +235,7 @@ class ResponseDebt:
         if ctx.kb_query is not None:
             if ctx.off_band_this_turn or ctx.kb_recovery_taken:
                 return CompletionActionEnum.NONE
-            if answered:
-                self.answered_turn = -1
-                self.owe_remedy(ctx.now)
-            self.remedy_attempted = True
+            self.take_narrated_recovery(ctx.caller_turn, ctx.now)
             return CompletionActionEnum.RECOVER_NARRATED_SEARCH
         if answered:
             return CompletionActionEnum.NONE

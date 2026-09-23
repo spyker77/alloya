@@ -25,7 +25,12 @@ from src.handlers.call_helpers import clock as clock_module
 from src.handlers.call_helpers.caller_turn_engine import CallerTurnState, ReplyKindEnum, RequestReply
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
-from src.handlers.call_helpers.control_plane import CONTEXT_PREFIX, NO_REGREET_WHISPER, WHISPER_PREFIX
+from src.handlers.call_helpers.control_plane import (
+    CONTEXT_PREFIX,
+    NO_REGREET_WHISPER,
+    WHISPER_PREFIX,
+    AnswerContinuation,
+)
 from src.handlers.call_helpers.lines import (
     ESCALATE_UNAVAILABLE_LINE,
     IDLE_FAREWELL_LINE,
@@ -49,7 +54,7 @@ from src.handlers.call_helpers.tool_classification import ToolClassification
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tool_runner import ToolCallRunner
 from src.handlers.web_call import WebCallHandler, WebCallState
-from src.infrastructure.speechkit import SynthesizedSpeech
+from src.infrastructure.speechkit import ANSWER_PART_GAP_MS, SpeechWord, SynthesizedSpeech
 from src.models.cost_event import CostEvent
 from src.services.cost_tracking import CostService
 from src.services.knowledge_backends import FakeKnowledgeBackend
@@ -491,6 +496,7 @@ async def test_web_injected_filler_is_heard_first_and_the_off_band_answer_closes
         TOOL_FILLER_LINES[0],
         None,
         HeardSourceEnum.FILLER,
+        None,
     )
     (turn,) = handler.state.turn_latency.turns
     assert turn.first_audio_source is HeardSourceEnum.FILLER
@@ -502,6 +508,7 @@ async def test_web_injected_filler_is_heard_first_and_the_off_band_answer_closes
         "Стоимость 4500 рублей.",
         None,
         HeardSourceEnum.OFF_BAND_ANSWER,
+        None,
     )
     assert turn.answer_source is HeardSourceEnum.OFF_BAND_ANSWER
     assert turn.inference_ms >= turn.first_audio_ms
@@ -517,6 +524,7 @@ async def test_web_injected_audio_is_marked(monkeypatch):
         IDLE_REENGAGE_LINE,
         None,
         HeardSourceEnum.CHECK_IN,
+        None,
     )
 
     audio = [
@@ -588,10 +596,13 @@ async def test_two_clips_never_share_the_wire_or_the_echo_guard():
             IDLE_FAREWELL_LINE,
             None,
             HeardSourceEnum.NOTICE,
+            None,
         )
 
     await asyncio.gather(
-        handler._cp_play_pcm(SynthesizedSpeech(nudge, ()), rate, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN),
+        handler._cp_play_pcm(
+            SynthesizedSpeech(nudge, ()), rate, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN, None
+        ),
         preempt(),
     )
 
@@ -616,14 +627,17 @@ async def test_web_cp_play_pcm_paces_the_clip_and_holds_the_guard():
     rate, seconds = 24000, 2.0
     pcm = bytes(range(256)) * (int(rate * 2 * seconds) // 256)
 
-    await handler._cp_play_pcm(SynthesizedSpeech(pcm, ()), rate, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN)
+    await handler._cp_play_pcm(
+        SynthesizedSpeech(pcm, ()), rate, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN, None
+    )
 
     sent = [base64.b64decode(c.args[0]["audio"]) for c in handler.send_to_browser.await_args_list]
     assert len(sent) > 1
     assert b"".join(sent) == pcm  # every byte, in order
     assert all(guard for _, guard in flags)  # guard up across every chunk and the tail
-    assert flags[-1][0] == pytest.approx(TIMEOUTS.IDLE_ECHO_TAIL + TIMEOUTS.INJECTED_PLAYBACK_LEAD)
-    assert sum(s for s, _ in flags[:-1]) == pytest.approx(seconds - TIMEOUTS.INJECTED_PLAYBACK_LEAD, abs=0.01)
+    assert flags[-1][0] == pytest.approx(TIMEOUTS.IDLE_ECHO_TAIL)
+    assert flags[-2][0] == pytest.approx(TIMEOUTS.INJECTED_PLAYBACK_LEAD)
+    assert sum(s for s, _ in flags[:-2]) == pytest.approx(seconds - TIMEOUTS.INJECTED_PLAYBACK_LEAD, abs=0.01)
     assert handler._idle_nudge_in_flight is False
 
 
@@ -645,6 +659,7 @@ async def test_web_injected_clip_stops_when_the_caller_talks_over_it(monkeypatch
         "длинный ответ из базы знаний",
         None,
         HeardSourceEnum.OFF_BAND_ANSWER,
+        None,
     )
 
     full_clip_chunks = seconds / TIMEOUTS.INJECTED_CHUNK_SECONDS
@@ -670,6 +685,7 @@ async def test_web_injected_clip_stops_when_the_call_finalizes(monkeypatch):
         "длинный ответ из базы знаний",
         None,
         HeardSourceEnum.OFF_BAND_ANSWER,
+        None,
     )
 
     assert handler.send_to_browser.await_count < 10
@@ -692,6 +708,7 @@ async def test_web_injected_clip_stops_once_the_leg_is_hanging_up(monkeypatch):
         "длинный ответ из базы знаний",
         None,
         HeardSourceEnum.OFF_BAND_ANSWER,
+        None,
     )
 
     assert handler._cp_ending is True
@@ -716,7 +733,9 @@ async def test_web_a_real_caller_transcript_aborts_the_clip(monkeypatch):
             )
 
     monkeypatch.setattr("asyncio.sleep", caller_speaks_after_two_chunks)
-    await handler._cp_play_pcm(SynthesizedSpeech(pcm, ()), rate, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN)
+    await handler._cp_play_pcm(
+        SynthesizedSpeech(pcm, ()), rate, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN, None
+    )
 
     assert handler._cp_self_speech_aborted is True
     assert handler.send_to_browser.await_count < 10
@@ -740,7 +759,9 @@ async def test_web_our_own_echo_does_not_abort_the_clip(monkeypatch):
             )
 
     monkeypatch.setattr("asyncio.sleep", echo_after_two_chunks)
-    await handler._cp_play_pcm(SynthesizedSpeech(pcm, ()), rate, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN)
+    await handler._cp_play_pcm(
+        SynthesizedSpeech(pcm, ()), rate, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN, None
+    )
 
     assert handler._cp_self_speech_aborted is False
     assert handler.state.messages == []  # and the echo was not committed as a caller turn
@@ -1932,6 +1953,7 @@ async def test_empty_text_after_file_search_redrives_grounded_facts_when_synthes
     await _seed_kb("vs-1")
 
     handled = await handler._recover_if_recoverable_error({"message": "INVALID_ARGUMENT: Empty text"})
+    await asyncio.gather(*handler._caller_side_tasks, return_exceptions=True)
     await handler._cp_drain_costs()
 
     assert handled is True
@@ -2070,6 +2092,7 @@ async def test_silence_clock_does_not_advance_through_our_own_injected_speech(mo
         "длинный ответ из базы знаний",
         None,
         HeardSourceEnum.OFF_BAND_ANSWER,
+        None,
     )
 
     nudge_at = LIMITS.SILENCE_TIMEOUT - TIMEOUTS.IDLE_REENGAGE_LEAD
@@ -2155,6 +2178,7 @@ async def test_web_kb_dead_turn_redrives_grounded_facts_when_synthesis_fails(mon
         response_text="",
         side_acted=False,
     )
+    await asyncio.gather(*handler._caller_side_tasks, return_exceptions=True)
     await handler._cp_drain_costs()
 
     assert record_cost.await_count == 3
@@ -2426,3 +2450,207 @@ async def test_web_assistant_keeps_distinct_turns_and_turns_across_a_caller_row(
         "расскажи про сервис",
         "Чем могу помочь? Аллоя — это голосовые ассистенты.",
     ]
+
+
+@pytest.mark.parametrize("answer", ["ready", "pending", "none"])
+async def test_web_a_filler_skips_its_echo_tail_only_when_the_answer_it_bridges_is_ready(answer):
+    clock = DrivenClock()
+    handler = _make_handler(clock=clock)
+    handler.send_to_browser = AsyncMock(return_value=True)
+    rate, seconds = 24000, 1.0
+    pcm = bytes(range(256)) * (int(rate * 2 * seconds) // 256)
+    handler._cp_synthesize_reengagement = AsyncMock(return_value=SynthesizedSpeech(pcm, ()))
+    waits: list[float] = []
+
+    async def record(wait_seconds):
+        waits.append(wait_seconds)
+        if answer == "ready" and not pending.done():
+            pending.set_result(None)
+
+    clock.on_wait = record
+    pending = asyncio.get_running_loop().create_future()
+    if answer == "none":
+        played = await handler._cp_play_pcm(
+            SynthesizedSpeech(pcm, ()),
+            rate,
+            TOOL_FILLER_LINES[0],
+            None,
+            HeardSourceEnum.FILLER,
+            None,
+        )
+    else:
+        played = await handler._cp_bridge_the_wait(pending, TOOL_FILLER_LINES[0])
+    if not pending.done():
+        pending.cancel()
+
+    assert played is True
+    sent = [c.args[0] for c in handler.send_to_browser.await_args_list if c.args[0].get("type") == "audio"]
+    assert b"".join(base64.b64decode(frame["audio"]) for frame in sent) == pcm
+    tail = 0.0 if answer == "ready" else TIMEOUTS.IDLE_ECHO_TAIL
+    assert sum(waits) == pytest.approx(seconds + tail, abs=0.01)
+    assert handler._cp_playback_followup is None
+
+
+async def test_web_finalize_settles_a_consented_callback_before_draining(monkeypatch):
+    handler = _make_handler()
+    order: list[str] = []
+    settle = AsyncMock(side_effect=lambda: order.append("settle"))
+    drain = AsyncMock(side_effect=lambda: order.append("drain"))
+    monkeypatch.setattr(handler, "_cp_settle_consented_callback", settle)
+    monkeypatch.setattr(handler, "_cp_drain_history", drain)
+    monkeypatch.setattr(handler, "receive_from_browser", AsyncMock())
+    monkeypatch.setattr(handler, "send_to_browser_from_openai", AsyncMock())
+    monkeypatch.setattr(handler, "initialize_session", AsyncMock())
+    monkeypatch.setattr(handler, "_record_session_cost", AsyncMock())
+    provider = AsyncMock()
+    provider.state.name = "OPEN"
+    monkeypatch.setattr("src.handlers.web_call.connect_realtime_ws", AsyncMock(return_value=provider))
+
+    await handler.handle_session()
+
+    assert order[:2] == ["settle", "drain"]
+    assert handler.state.finalized is True
+
+
+async def test_a_narrated_call_cut_by_the_provider_recovers_instead_of_condemning_the_session():
+    handler = _make_handler()
+    handler.tools = ToolClassification(frozenset({"file_search"}), frozenset(), frozenset())
+    await _run_response_done(
+        handler,
+        [{"content": [{"type": "output_text", "text": ' file_search{"query":"помощь с приложением Северный софт'}]}],
+    )
+
+    assert handler._cp_contaminated_ws is None
+    handler.provider_ws.send.assert_awaited_once()
+    handler._handle_tool_call.assert_not_awaited()
+
+
+def _clip(seconds: float, rate: int, word: str) -> SynthesizedSpeech:
+    pcm = bytes(range(256)) * (int(rate * 2 * seconds) // 256)
+    return SynthesizedSpeech(pcm, (SpeechWord(word, 0, int(seconds * 1000)),))
+
+
+def _streaming_player(release_on_wait):
+    clock = DrivenClock()
+    handler = _make_handler(clock=clock)
+    handler.send_to_browser = AsyncMock(return_value=True)
+    handler._cp_queue_audio_history = MagicMock()
+    clock.on_wait = release_on_wait
+    origin = ResponseOrigin(
+        handler._cp_tool_generation(),
+        handler._cp_caller_turns,
+        handler._cp_tools,
+        ResponsePurposeEnum.ANSWER,
+    )
+    return handler, origin
+
+
+def _sent_audio(handler) -> bytes:
+    return b"".join(base64.b64decode(c.args[0]["audio"]) for c in handler.send_to_browser.await_args_list)
+
+
+async def test_web_a_streamed_answer_appends_the_remainder_behind_the_first_clip():
+    rate = 24000
+    first, rest = _clip(1.0, rate, "Первая."), _clip(0.5, rate, "вторая.")
+    release = asyncio.Event()
+
+    async def continue_answer():
+        await release.wait()
+        return AnswerContinuation("Первая. вторая.", rest)
+
+    async def release_mid_clip(_seconds):
+        if handler.send_to_browser.await_count >= 1:
+            release.set()
+
+    handler, origin = _streaming_player(release_mid_clip)
+    continuation = asyncio.create_task(continue_answer())
+
+    played = await handler._cp_play_pcm(first, rate, "Первая.", origin, HeardSourceEnum.OFF_BAND_ANSWER, continuation)
+
+    gap = bytes(rate * 2 * ANSWER_PART_GAP_MS // 1000)
+    assert played is True
+    assert _sent_audio(handler) == first.data + gap + rest.data
+    stages = [entry["stage"] for entry in handler.tape.stages()]
+    assert "answer_continued" in stages
+    assert "first_clip_drained" not in stages
+    message = handler._cp_queue_audio_history.call_args.args[0]
+    assert message.content == "Первая. вторая."
+    assert message.interrupted is False
+    assert handler._cp_echo_reference[0] == "Первая. вторая."
+
+
+async def test_web_a_late_remainder_still_follows_after_the_first_clip_drains():
+    rate = 24000
+    first, rest = _clip(1.0, rate, "Первая."), _clip(0.5, rate, "вторая.")
+    release = asyncio.Event()
+    polls: list[float] = []
+
+    async def continue_answer():
+        await release.wait()
+        return AnswerContinuation("Первая. вторая.", rest)
+
+    async def release_after_polls(seconds):
+        if seconds == TIMEOUTS.AUDIO_PLAYBACK_POLL_INTERVAL:
+            polls.append(seconds)
+            if len(polls) == 8:
+                release.set()
+
+    handler, origin = _streaming_player(release_after_polls)
+    continuation = asyncio.create_task(continue_answer())
+
+    played = await handler._cp_play_pcm(first, rate, "Первая.", origin, HeardSourceEnum.OFF_BAND_ANSWER, continuation)
+
+    gap = bytes(rate * 2 * ANSWER_PART_GAP_MS // 1000)
+    assert played is True
+    assert _sent_audio(handler) == first.data + gap + rest.data
+    stages = [entry["stage"] for entry in handler.tape.stages()]
+    assert stages.index("first_clip_drained") < stages.index("answer_continued")
+    assert handler._cp_queue_audio_history.call_args.args[0].content == "Первая. вторая."
+
+
+async def test_web_a_dropped_remainder_ends_the_answer_after_the_first_clip():
+    rate = 24000
+    first = _clip(1.0, rate, "Первая.")
+
+    async def continue_answer():
+        return None
+
+    async def no_release(_seconds):
+        return None
+
+    handler, origin = _streaming_player(no_release)
+    continuation = asyncio.create_task(continue_answer())
+
+    played = await handler._cp_play_pcm(first, rate, "Первая.", origin, HeardSourceEnum.OFF_BAND_ANSWER, continuation)
+
+    assert played is True
+    assert _sent_audio(handler) == first.data
+    assert "answer_continued" not in [entry["stage"] for entry in handler.tape.stages()]
+    message = handler._cp_queue_audio_history.call_args.args[0]
+    assert message.content == "Первая."
+    assert message.interrupted is False
+
+
+async def test_web_the_caller_talking_over_the_pause_stops_the_streamed_answer():
+    rate = 24000
+    first, rest = _clip(1.0, rate, "Первая."), _clip(0.5, rate, "вторая.")
+    release = asyncio.Event()
+
+    async def continue_answer():
+        await release.wait()
+        return AnswerContinuation("Первая. вторая.", rest)
+
+    async def caller_speaks_during_the_pause(seconds):
+        if seconds == TIMEOUTS.AUDIO_PLAYBACK_POLL_INTERVAL:
+            handler._cp_on_caller_turn()
+
+    handler, origin = _streaming_player(caller_speaks_during_the_pause)
+    continuation = asyncio.create_task(continue_answer())
+
+    played = await handler._cp_play_pcm(first, rate, "Первая.", origin, HeardSourceEnum.OFF_BAND_ANSWER, continuation)
+    release.set()
+    await continuation
+
+    assert played is False
+    assert _sent_audio(handler) == first.data
+    assert "answer_continued" not in [entry["stage"] for entry in handler.tape.stages()]

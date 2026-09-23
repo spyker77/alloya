@@ -254,3 +254,9 @@ class TokenUsage:
             Unit.INPUT_AUDIO_SECOND: round(self.input_audio_seconds, 2),
             Unit.OUTPUT_AUDIO_SECOND: round(self.output_audio_seconds, 2),
         }
+
+
+def settled_result[T](task: asyncio.Future[T] | None) -> T | None:
+    if task is None or not task.done() or task.cancelled() or task.exception() is not None:
+        return None
+    return task.result()

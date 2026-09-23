@@ -13,7 +13,7 @@ import pytest
 from fastapi.websockets import WebSocketDisconnect
 from sqlalchemy import String, literal, select, update
 from sqlalchemy.orm import undefer
-from tests.handlers._factories import drain_handlers, make_call_handler
+from tests.handlers._factories import DrivenClock, drain_handlers, make_call_handler
 
 from src.ai.agents.control_agent import ControlAction
 from src.ai.control import ControlOutcome
@@ -62,6 +62,7 @@ from src.models.call import Call
 from src.models.cost_event import CostEvent
 from src.models.message import Message
 from src.schemas.call import AssistantConfig, TeammateRef
+from src.services.call_session import HEARTBEAT_INTERVAL_SECONDS, HEARTBEAT_RETRY_SECONDS
 from src.services.live import LiveConnectionManager
 from src.services.telephony_cost import TransferLeg
 from src.utils.time_utils import utcnow
@@ -698,14 +699,21 @@ async def test_control_end_hangs_up_directly_with_a_clean_goodbye(control_handle
     handler.debt.answered_turn = handler._cp_caller_turns - 1
     handler._cp_apply_end = AsyncMock()
     handler._cp_play_reengagement = AsyncMock()
+    goodbye = SynthesizedSpeech(b"\x00\x00" * 200, ())
+    handler._cp_synthesize_reengagement = AsyncMock(return_value=goodbye)
+    handler._cp_play_prepared_reengagement = AsyncMock(return_value=True)
 
     await handler._apply_control_decision(ControlOutcome(ControlAction.END, None, None))
 
-    handler._cp_play_reengagement.assert_awaited_once_with(
+    handler._cp_synthesize_reengagement.assert_awaited_once_with(GOODBYE_LINE)
+    handler._cp_play_prepared_reengagement.assert_awaited_once_with(
         GOODBYE_LINE,
+        goodbye,
+        handler._cp_caller_turns,
         HeardSourceEnum.NOTICE,
         ResponsePurposeEnum.CONTROL,
     )
+    handler._cp_play_reengagement.assert_not_awaited()
     handler._cp_apply_end.assert_awaited_once()
 
 
@@ -1311,6 +1319,7 @@ async def test_telephony_cp_play_pcm_holds_echo_guard_through_tail(monkeypatch):
         IDLE_REENGAGE_LINE,
         None,
         HeardSourceEnum.CHECK_IN,
+        None,
     )
 
     assert all(flag for _, flag in flags)
@@ -1328,7 +1337,7 @@ async def test_telephony_injected_audio_stays_out_of_turn_tracker():
     handler.send_mark = AsyncMock()
 
     await handler._cp_play_pcm(
-        SynthesizedSpeech(b"\x00\x00" * 240, ()), 8000, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN
+        SynthesizedSpeech(b"\x00\x00" * 240, ()), 8000, IDLE_REENGAGE_LINE, None, HeardSourceEnum.CHECK_IN, None
     )  # a real injected nudge playback
 
     assert handler.turn.last_assistant_item is None  # never entered the response tracker
@@ -1408,6 +1417,7 @@ async def test_injected_audio_streams_paced_frames(monkeypatch):
         IDLE_REENGAGE_LINE,
         None,
         HeardSourceEnum.CHECK_IN,
+        None,
     )
 
     assert handler.telephony.send_audio.await_count == 5  # counted where the bytes leave, not at our own method
@@ -1425,6 +1435,7 @@ async def test_injected_audio_aborts_when_call_finalized(monkeypatch):
         IDLE_REENGAGE_LINE,
         None,
         HeardSourceEnum.CHECK_IN,
+        None,
     )
 
     handler.telephony.send_audio.assert_not_awaited()  # a finalize mid-nudge stops the clip immediately
@@ -2339,7 +2350,7 @@ async def test_telephony_reconnect_redrives_pending_despite_persisted_bridge_lin
     handler.realtime = _offline_provider()
     handler.finalize_call_once = AsyncMock()
 
-    async def deliver(pcm, rate, text, origin, source):
+    async def deliver(pcm, rate, text, origin, source, continuation):
         handler._cp_queue_audio_history(handler._cp_injected_message(text), origin)
         return True
 
@@ -2531,6 +2542,7 @@ async def test_silence_clock_does_not_advance_through_our_own_injected_speech_te
         "длинный ответ из базы знаний",
         None,
         HeardSourceEnum.OFF_BAND_ANSWER,
+        None,
     )
 
     for elapsed in (LIMITS.SILENCE_TIMEOUT - TIMEOUTS.IDLE_REENGAGE_LEAD, LIMITS.SILENCE_TIMEOUT):
@@ -2560,6 +2572,7 @@ async def test_telephony_injected_clip_stops_when_the_caller_talks_over_it(monke
         "длинный ответ из базы знаний",
         None,
         HeardSourceEnum.OFF_BAND_ANSWER,
+        None,
     )
 
     full_clip_frames = seconds / 0.02  # the leg emits 20ms frames
@@ -2603,7 +2616,9 @@ async def test_settlement_result_is_persisted_after_it_lands(monkeypatch):
     handler.call.cost_details = {}
 
     monkeypatch.setattr(
-        call_module, "settle_call_usage", AsyncMock(side_effect=lambda *a: order.append("settle") or 1200)
+        call_module,
+        "settle_call_usage",
+        AsyncMock(side_effect=lambda *a: order.append("settle") or 1200),
     )
     monkeypatch.setattr(handler, "_record_realtime_cost", AsyncMock(side_effect=lambda: order.append("realtime")))
     monkeypatch.setattr(handler, "_persist_call_safe", AsyncMock(side_effect=lambda: order.append("persist")))
@@ -2826,25 +2841,28 @@ async def _fake_db_context():
 
 
 async def test_a_failed_heartbeat_is_retried_quickly_instead_of_waiting_a_full_interval(monkeypatch):
-    handler = make_call_handler()
+    clock = DrivenClock()
+    handler = make_call_handler(clock=clock)
     service = _session_service_with([RuntimeError("db down"), RuntimeError("db down"), True, True])
     monkeypatch.setattr("src.handlers.call.db_context", _fake_db_context)
     monkeypatch.setattr("src.handlers.call.CallSessionService", service)
-    monkeypatch.setattr("src.handlers.call.HEARTBEAT_INTERVAL_SECONDS", 0.05)
-    monkeypatch.setattr("src.handlers.call.HEARTBEAT_RETRY_SECONDS", 0.001)
     handler.lifecycle_manager.terminate_call = AsyncMock()
+    waits: list[float] = []
 
-    started = asyncio.get_running_loop().time()
+    async def note_wait(seconds: float) -> None:
+        waits.append(seconds)
+
+    clock.on_wait = note_wait
     loop = asyncio.create_task(handler._session_heartbeat_loop())
     while service.calls < 3:
-        await asyncio.sleep(0.001)
-    recovered_after = asyncio.get_running_loop().time() - started
+        await asyncio.sleep(0)
     handler.state.finalized = True
     loop.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await loop
 
-    assert recovered_after < 0.05 + 0.03
+    assert waits[:3] == [HEARTBEAT_INTERVAL_SECONDS, HEARTBEAT_RETRY_SECONDS, HEARTBEAT_RETRY_SECONDS]
+    assert set(waits[3:]) <= {HEARTBEAT_INTERVAL_SECONDS}
     assert handler.hangup_state.media_lost is False
     handler.lifecycle_manager.terminate_call.assert_not_awaited()
 
@@ -2862,3 +2880,27 @@ async def test_a_lost_lease_ends_the_leg_as_media_lost(monkeypatch):
     assert handler.hangup_state.media_lost is True
     handler.lifecycle_manager.terminate_call.assert_awaited_once()
     handler.lifecycle_manager.close_connections.assert_awaited_once()
+
+
+async def test_telephony_finalize_settles_a_consented_callback_before_draining(create_call, db_session, monkeypatch):
+    call = await create_call(status=CallStatusEnum.PROCESSING, call_sid="CA_consented_callback")
+    await db_session.commit()
+    handler = _make_lifecycle_handler()
+    handler.call = call
+    handler.call_id = str(call.id)
+    handler.tokens = TokenUsage()
+    handler.recorder = None
+    handler.live_manager = None
+    handler.call_session = None
+    handler.assistant_config = SimpleNamespace(teammates=[], recording_enabled=False, transcript_email_recipients=[])
+    handler._run_post_call_analysis = AsyncMock()
+    handler._end_call_session = AsyncMock()
+    handler._broadcast_and_notify = AsyncMock()
+    order: list[str] = []
+    monkeypatch.setattr(handler, "_cp_settle_consented_callback", AsyncMock(side_effect=lambda: order.append("settle")))
+    monkeypatch.setattr(handler, "_cp_drain_history", AsyncMock(side_effect=lambda: order.append("drain")))
+
+    await handler.finalize_call_once()
+
+    assert order[:2] == ["settle", "drain"]
+    assert handler.state.finalized is True

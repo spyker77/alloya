@@ -90,7 +90,7 @@ from src.infrastructure.payments.tbank_business import TBankBusinessProvider
 from src.infrastructure.payments.tochka_business import TochkaBusinessProvider
 from src.infrastructure.rate_limiter import RateLimitConfig
 from src.infrastructure.redis import get_redis, redis_context
-from src.infrastructure.speechkit import close_tts_channels, get_ai_studio
+from src.infrastructure.speechkit import SPOKEN_LINES, close_tts_channels, get_ai_studio
 from src.infrastructure.storage import close_storage, init_storage, save_file
 from src.integrations import registry as integration_registry
 from src.integrations import token_cache
@@ -224,6 +224,13 @@ def _clear_ai_studio_cache():
     get_ai_studio.cache_clear()
     yield
     get_ai_studio.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _clear_spoken_line_cache():
+    SPOKEN_LINES.clear()
+    yield
+    SPOKEN_LINES.clear()
 
 
 @pytest.fixture(autouse=True)

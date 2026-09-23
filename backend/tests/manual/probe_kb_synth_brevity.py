@@ -8,6 +8,7 @@ from src.ai.prompt_assembler import kb_synth_instructions
 from src.config import CONFIG
 from src.services.knowledge_backends import (
     KB_ANSWER_DEADLINE,
+    KbAnswerProgress,
     VectorStoreBackend,
 )
 
@@ -70,7 +71,7 @@ async def synth_answer(
     instructions: str,
 ) -> tuple[str, float]:
     started = time.monotonic()
-    answer = await backend.answer(store_id, question, HISTORY, CONFIG.REALTIME_MODEL, instructions)
+    answer = await backend.answer(store_id, question, HISTORY, CONFIG.REALTIME_MODEL, instructions, KbAnswerProgress())
     return answer.text or "", time.monotonic() - started
 
 

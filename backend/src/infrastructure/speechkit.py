@@ -1,4 +1,5 @@
 import asyncio
+from collections import OrderedDict
 from dataclasses import dataclass
 from functools import cache
 
@@ -45,6 +46,66 @@ class SynthesizedSpeech:
 
     def text_through(self, played_ms: int) -> str:
         return speech_text_through(self.words, played_ms)
+
+
+SPOKEN_LINE_CACHE_BYTES = 64 * 1024 * 1024
+ANSWER_PART_GAP_MS = 200
+PCM16_BYTES = 2
+
+
+def join_speech(
+    first: SynthesizedSpeech,
+    second: SynthesizedSpeech,
+    sample_rate: int,
+    gap_ms: int,
+) -> SynthesizedSpeech:
+    gap = bytes(sample_rate * PCM16_BYTES * gap_ms // 1000)
+    offset_ms = len(first.data) * 1000 // (sample_rate * PCM16_BYTES) + gap_ms
+    words = (
+        *first.words,
+        *(SpeechWord(word.text, word.start_ms + offset_ms, word.end_ms + offset_ms) for word in second.words),
+    )
+    return SynthesizedSpeech(first.data + gap + second.data, words)
+
+
+@dataclass(frozen=True)
+class SpokenLineKey:
+    text: str
+    voice: str
+    role: str
+    sample_rate: int
+
+
+class SpokenLineCache:
+    def __init__(self, budget_bytes: int) -> None:
+        self.budget_bytes = budget_bytes
+        self.size_bytes = 0
+        self._entries: OrderedDict[SpokenLineKey, SynthesizedSpeech] = OrderedDict()
+
+    def get(self, key: SpokenLineKey) -> SynthesizedSpeech | None:
+        speech = self._entries.get(key)
+        if speech is not None:
+            self._entries.move_to_end(key)
+        return speech
+
+    def put(self, key: SpokenLineKey, speech: SynthesizedSpeech) -> None:
+        if len(speech.data) > self.budget_bytes:
+            return
+        previous = self._entries.pop(key, None)
+        if previous is not None:
+            self.size_bytes -= len(previous.data)
+        self._entries[key] = speech
+        self.size_bytes += len(speech.data)
+        while self.size_bytes > self.budget_bytes:
+            _, evicted = self._entries.popitem(last=False)
+            self.size_bytes -= len(evicted.data)
+
+    def clear(self) -> None:
+        self._entries.clear()
+        self.size_bytes = 0
+
+
+SPOKEN_LINES = SpokenLineCache(SPOKEN_LINE_CACHE_BYTES)
 
 
 def speech_text_through(words: tuple[SpeechWord, ...], played_ms: int) -> str:

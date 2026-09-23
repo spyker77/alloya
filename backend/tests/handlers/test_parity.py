@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import grpc
 import orjson
 import pytest
+from pydantic_ai.usage import RunUsage
 from sqlalchemy import select
 from tests.e2e.fake_speechkit import RETRY_AUDIO_CHUNKS, FaultingSynthesizer
 from tests.handlers._factories import DrivenClock
@@ -32,6 +33,7 @@ from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle
 from tests.handlers._tool_catalog import offer_integrations
 
 from src.ai import control as classifier
+from src.ai.agents.call_end_agent import CallEnding
 from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.agents.control_agent import CallerIntentEnum, ControlAction, ControlDecision, SideActionEnum
 from src.ai.control import ControlOutcome
@@ -56,7 +58,12 @@ from src.handlers.call_helpers.constants import (
     MAX_LENGTH_WARNING_LEAD,
     TIMEOUTS,
 )
-from src.handlers.call_helpers.control_plane import CALLBACK_ASAP_LEAD_MINUTES, WHISPER_PREFIX, callback_scheduled_line
+from src.handlers.call_helpers.control_plane import (
+    CALLBACK_ASAP_LEAD_MINUTES,
+    WHISPER_PREFIX,
+    CallbackConsentEnum,
+    callback_scheduled_line,
+)
 from src.handlers.call_helpers.lines import (
     CALLBACK_CANCELLED_LINE,
     CALLBACK_CONFIRM_DICTATED_PREFIX,
@@ -762,12 +769,12 @@ def _injected(leg: ParityLeg) -> list[str]:
     return [e["item"]["content"][0]["text"] for e in sent if e.get("type") == "conversation.item.create"]
 
 
-def _timed_callback(monkeypatch, hour: int) -> None:
+def _timed_callback(monkeypatch, hour: int, state: CallbackRequestEnum, request_turn: int) -> None:
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
-            request_turn=0,
-            request_state=CallbackRequestEnum.ACTIVE,
+            request_turn=request_turn,
+            request_state=state,
             destination=CallbackDestinationEnum.UNCHANGED,
             datetime_iso=f"2099-01-02T{hour:02d}:00:00",
         ),
@@ -933,7 +940,9 @@ async def test_parity_schedule_callback_off_band(monkeypatch, make_leg):
     leg = _attach_callback(make_leg())
 
     leg.h.provider_ws.state.name = "OPEN"
-    ok = await leg.h._cp_schedule_callback()  # control plane detected a callback intent → execute off-band, in-call
+    ok = await leg.h._cp_schedule_callback(
+        CallbackConsentEnum.CLASSIFIED
+    )  # control plane detected a callback intent → execute off-band, in-call
 
     assert ok is True
     leg.h._cp_create_callback.assert_awaited_once()  # the callback was actually created (per-leg seam)
@@ -975,7 +984,7 @@ async def test_parity_callback_context_reports_booking_and_delivery_separately(m
 
     monkeypatch.setattr(leg.h, "_cp_send_audio_chunk", AsyncMock(side_effect=deliver))
 
-    spoken = await leg.h._cp_schedule_callback()
+    spoken = await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
 
     await leg.h._cp_drain_history()
     assert spoken is (playback == "complete")
@@ -995,7 +1004,7 @@ async def test_parity_callback_context_reports_booking_and_delivery_separately(m
     assert whispers[0].endswith(
         control_plane.CALLBACK_TOLD_SUFFIX if spoken else control_plane.CALLBACK_NOT_TOLD_SUFFIX
     )
-    assert await leg.h._cp_schedule_callback() is False
+    assert await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED) is False
     leg.h._cp_create_callback.assert_awaited_once()
 
 
@@ -1012,7 +1021,7 @@ async def test_parity_schedule_callback_no_time_is_not_confirmed(monkeypatch, ma
     )
     leg = _attach_callback(make_leg())
 
-    ok = await leg.h._cp_schedule_callback()
+    ok = await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
 
     assert ok is True  # spoke a truthful terminal line, not a false "scheduled"
     leg.h._cp_create_callback.assert_not_awaited()
@@ -1035,7 +1044,7 @@ async def test_parity_as_soon_as_possible_books_a_near_future_slot(monkeypatch, 
     )
     leg = _attach_callback(make_leg())
 
-    ok = await leg.h._cp_schedule_callback()
+    ok = await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
 
     assert ok is True
     leg.h._cp_create_callback.assert_awaited_once()
@@ -1058,7 +1067,7 @@ async def test_parity_a_number_confirmed_earlier_survives_a_later_attempt(monkey
             phone="79535930098",
         ),
     )
-    assert await leg.h._cp_schedule_callback() is True
+    assert await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED) is True
     assert leg.h._cp_create_callback.await_args.args[2] == "+79535930098"
 
     _read_back(leg, "Перезвонить 03.01 в 16:00 на тот же номер, верно?")
@@ -1075,7 +1084,7 @@ async def test_parity_a_number_confirmed_earlier_survives_a_later_attempt(monkey
         ),
     )
 
-    assert await leg.h._cp_schedule_callback() is True
+    assert await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED) is True
 
     assert leg.h._cp_create_callback.await_args.args[2] == "+79535930098"
 
@@ -1094,7 +1103,7 @@ async def test_parity_a_callback_can_return_to_the_current_line(monkeypatch, mak
             phone="79535930098",
         ),
     )
-    await leg.h._cp_schedule_callback()
+    await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
     assert leg.h._cp_create_callback.await_args.args[2] == "+79535930098"
 
     _read_back(leg, f"Перезвонить в {when[11:16]} на номер, с которого вы звоните, верно?")
@@ -1108,7 +1117,7 @@ async def test_parity_a_callback_can_return_to_the_current_line(monkeypatch, mak
             datetime_iso=when,
         ),
     )
-    assert await leg.h._cp_schedule_callback() is True
+    assert await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED) is True
     assert leg.h._cp_create_callback.await_count == 2
     assert leg.h._cp_create_callback.await_args.args[2] is None
 
@@ -1123,7 +1132,7 @@ async def test_parity_a_callback_can_return_to_the_current_line(monkeypatch, mak
             datetime_iso="2099-01-04T17:00:00",
         ),
     )
-    await leg.h._cp_schedule_callback()
+    await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
     assert leg.h._cp_create_callback.await_args.args[2] is None
 
 
@@ -1142,7 +1151,7 @@ async def test_parity_an_unbooked_callback_number_is_not_reused(monkeypatch, mak
         ),
     )
     leg.h._cp_create_callback.return_value = discard != "refused"
-    await leg.h._cp_schedule_callback()
+    await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
     if discard == "cancelled":
         leg.h._cp_drop_callback = AsyncMock(return_value=True)
         _stub_callback_extract(
@@ -1168,7 +1177,7 @@ async def test_parity_an_unbooked_callback_number_is_not_reused(monkeypatch, mak
             datetime_iso="2099-01-03T16:00:00",
         ),
     )
-    await leg.h._cp_schedule_callback()
+    await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
     assert leg.h._cp_create_callback.await_args.args[2] is None
 
 
@@ -1186,7 +1195,7 @@ async def test_parity_a_failed_booking_tells_the_model_it_did_not_happen(monkeyp
     leg = _attach_callback(make_leg())
     leg.h.provider_ws.state.name = "OPEN"
 
-    assert await leg.h._cp_schedule_callback() is True
+    assert await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED) is True
 
     leg.h._cp_create_callback.assert_not_awaited()
     sent = [orjson.loads(c.args[0]) for c in leg.h.provider_ws.send.await_args_list]
@@ -1209,7 +1218,7 @@ async def test_parity_a_booking_the_provider_refused_tells_the_model_it_did_not_
     leg.h.provider_ws.state.name = "OPEN"
     leg.h._cp_create_callback = AsyncMock(return_value=False)
 
-    assert await leg.h._cp_schedule_callback() is True
+    assert await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED) is True
 
     sent = [orjson.loads(c.args[0]) for c in leg.h.provider_ws.send.await_args_list]
     injected = [e["item"]["content"][0]["text"] for e in sent if e.get("type") == "conversation.item.create"]
@@ -1231,7 +1240,7 @@ async def test_parity_schedule_callback_past_time_is_rejected(monkeypatch, make_
     )  # in the past
     leg = _attach_callback(make_leg())
 
-    ok = await leg.h._cp_schedule_callback()
+    ok = await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
 
     assert ok is True and CALLBACK_UNAVAILABLE_LINE in (await leg.assistant_lines())
     leg.h._cp_create_callback.assert_not_awaited()  # parse_local_future_iso rejects a past datetime before creation
@@ -1256,7 +1265,7 @@ async def test_parity_a_schedule_callback_without_a_live_request_books_and_says_
     ]
     before = await leg.assistant_lines()
 
-    ok = await leg.h._cp_schedule_callback()
+    ok = await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
 
     assert ok is False
     leg.h._cp_create_callback.assert_not_awaited()
@@ -1279,7 +1288,7 @@ async def test_callback_evidence_cannot_borrow_the_assistants_request(monkeypatc
             ),
         )
 
-        accepted = await leg.h._cp_schedule_callback()
+        accepted = await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
 
         assert accepted
         assert leg.h._cp_create_callback.await_count == int(source == 0)
@@ -1343,7 +1352,7 @@ async def test_parity_an_extraction_inside_the_dead_air_budget_skips_the_filler(
     )
     leg = _attach_callback(make_leg())
 
-    ok = await leg.h._cp_schedule_callback()
+    ok = await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
 
     lines = await leg.assistant_lines()
     assert ok is True and CALLBACK_FILLER_LINE not in lines
@@ -1370,7 +1379,7 @@ async def test_parity_an_extraction_past_the_dead_air_budget_gets_the_filler_fir
     leg = _attach_callback(make_leg())
     leg.h.clock = DrivenClock()
 
-    scheduling = asyncio.create_task(leg.h._cp_schedule_callback())
+    scheduling = asyncio.create_task(leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED))
     for _ in range(50):
         await asyncio.sleep(0)
         if CALLBACK_FILLER_LINE in (await leg.assistant_lines()):
@@ -1414,7 +1423,7 @@ async def test_callback_skips_a_filler_that_becomes_obsolete_during_synthesis(mo
     monkeypatch.setattr(control_plane.callback_extract_agent, "run", extract)
     leg.h._cp_synthesize_line = synthesis
     async with asyncio.timeout(2):
-        assert await leg.h._cp_schedule_callback()
+        assert await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
     lines = await leg.assistant_lines()
     assert CALLBACK_FILLER_LINE not in lines
     assert len(lines) == 1 and lines[0].startswith(CALLBACK_CONFIRM_PREFIX)
@@ -1433,7 +1442,7 @@ async def test_parity_schedule_callback_creation_failure_is_not_confirmed(monkey
     )
     leg = _attach_callback(make_leg(), create_ok=False)  # the per-leg create failed
 
-    ok = await leg.h._cp_schedule_callback()
+    ok = await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
 
     assert ok is True  # truthful terminal line, never a false "scheduled"
     lines = await leg.assistant_lines()
@@ -1501,7 +1510,7 @@ async def test_callback_waits_for_carrier_filler_resolution(monkeypatch, provisi
     h.telephony.send_audio.side_effect = send_audio
     h.clock.on_wait = settle
 
-    result = await h._cp_schedule_callback()
+    result = await h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
 
     assert echoed
     lines = await leg.assistant_lines()
@@ -1525,7 +1534,7 @@ async def test_parity_callback_correction_invalidates_preparation_but_drains_dis
     boundary,
     monitoring,
 ):
-    _timed_callback(monkeypatch, 15)
+    _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
     leg = _attach_callback(make_leg())
     entered = asyncio.Event()
     released = asyncio.Event()
@@ -1552,7 +1561,7 @@ async def test_parity_callback_correction_invalidates_preparation_but_drains_dis
         monkeypatch.setattr("src.handlers.call_helpers.control_plane.callback_extract_agent.run", delayed_extract)
     else:
         leg.h._cp_create_callback.side_effect = delayed_booking
-    scheduling = asyncio.create_task(leg.h._cp_schedule_callback())
+    scheduling = asyncio.create_task(leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED))
     try:
         await asyncio.wait_for(entered.wait(), timeout=2)
         if monitoring:
@@ -1586,9 +1595,11 @@ async def test_parity_schedule_callback_deduped_once_per_call(monkeypatch, make_
     )
     leg = _attach_callback(make_leg())
 
-    await leg.h._cp_schedule_callback()
+    await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
     leg.h._cp_create_callback.reset_mock()
-    ok = await leg.h._cp_schedule_callback()  # control re-flags while the request is in view → must not re-create
+    ok = await leg.h._cp_schedule_callback(
+        CallbackConsentEnum.CLASSIFIED
+    )  # control re-flags while the request is in view → must not re-create
 
     assert ok is False
     leg.h._cp_create_callback.assert_not_awaited()
@@ -1623,10 +1634,10 @@ async def test_parity_schedule_callback_correction_reschedules(monkeypatch, make
     )
     leg = _attach_callback(make_leg())
 
-    await leg.h._cp_schedule_callback()  # first confirmed time
+    await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)  # first confirmed time
     _read_back(leg, "Перенести на 17:00, верно?")
     leg.h._cp_caller_turns += 1  # the correction arrives as a NEW caller turn
-    ok = await leg.h._cp_schedule_callback()
+    ok = await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
 
     assert ok is True
     first, second = leg.h._cp_create_callback.await_args_list
@@ -1668,10 +1679,10 @@ async def test_parity_asap_reextraction_jitter_books_exactly_one_callback(monkey
     )
     leg = _attach_callback(make_leg())
 
-    await leg.h._cp_schedule_callback()
+    await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
     leg.h.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content="Да, буду ждать звонка"))
     leg.h._cp_caller_turns += 1
-    ok = await leg.h._cp_schedule_callback()
+    ok = await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
 
     assert ok is False
     leg.h._cp_create_callback.assert_awaited_once()  # sub-minute jitter must not create a second booking
@@ -1691,7 +1702,7 @@ async def test_parity_dictated_number_reaches_the_callback(monkeypatch, make_leg
     )
     leg = _attach_callback(make_leg(), dictated="8 953 593 00 98")
 
-    ok = await leg.h._cp_schedule_callback()
+    ok = await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
 
     assert ok is True
     leg.h._cp_create_callback.assert_awaited_once()
@@ -1713,7 +1724,7 @@ async def test_parity_garbled_number_asks_for_a_redictation(monkeypatch, make_le
     )
     leg = _attach_callback(make_leg(), dictated="8 953 593 00 98")
 
-    ok = await leg.h._cp_schedule_callback()
+    ok = await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
 
     assert ok is True
     leg.h._cp_create_callback.assert_not_awaited()  # never book a number the caller did not actually dictate
@@ -1735,7 +1746,7 @@ async def test_parity_garbled_number_asks_for_a_redictation(monkeypatch, make_le
             phone="89535930098",
         ),
     )
-    ok = await leg.h._cp_schedule_callback()
+    ok = await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
 
     assert ok is True
     assert leg.h._cp_create_callback.await_args.args[2] == "+79535930098"
@@ -1755,7 +1766,7 @@ async def test_parity_an_unintelligible_number_is_never_replaced_by_the_current_
     )
     leg = _attach_callback(make_leg())
 
-    ok = await leg.h._cp_schedule_callback()
+    ok = await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
 
     assert ok is True
     leg.h._cp_create_callback.assert_not_awaited()  # noisy line: asking again beats booking the WRONG number
@@ -1793,11 +1804,11 @@ async def test_parity_same_time_new_number_is_rescheduled(monkeypatch, make_leg)
     )
     leg = _attach_callback(make_leg(), dictated="8 953 593 00 98")
 
-    await leg.h._cp_schedule_callback()
+    await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
     leg.h.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content="Нет, на номер 8 953 593 00 98"))
     _read_back(leg, "Завтра в 15:00 на номер 8 953 593 00 98, верно?")
     leg.h._cp_caller_turns += 1
-    ok = await leg.h._cp_schedule_callback()
+    ok = await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
 
     assert ok is True
     assert leg.h._cp_create_callback.await_count == 2
@@ -1819,8 +1830,8 @@ async def test_parity_failed_extraction_is_not_retried_on_the_same_caller_turn(m
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.callback_extract_agent.run", extract)
     leg = _attach_callback(make_leg())
 
-    await leg.h._cp_schedule_callback()
-    ok = await leg.h._cp_schedule_callback()
+    await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
+    ok = await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
 
     assert ok is False
     assert extract.await_count == 1
@@ -1828,13 +1839,13 @@ async def test_parity_failed_extraction_is_not_retried_on_the_same_caller_turn(m
 
     leg.h.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content="Завтра в 15:00, пожалуйста"))
     leg.h._cp_caller_turns += 1
-    await leg.h._cp_schedule_callback()
+    await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
 
     assert extract.await_count == 2
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_unconfirmed_action_is_not_committed(monkeypatch, make_leg):
+async def test_parity_an_action_the_caller_never_heard_read_back_is_not_committed(monkeypatch, make_leg):
     _stub_callback_extract(
         monkeypatch,
         ExtractedCallback(
@@ -1844,7 +1855,18 @@ async def test_parity_unconfirmed_action_is_not_committed(monkeypatch, make_leg)
             datetime_iso="2099-01-02T15:00:00",
         ),
     )
-    leg = _attach_callback(make_leg())
+    leg = make_leg()
+    leg.h.assistant_config.workspace_id = None
+    leg.seed_messages(
+        [
+            MessageInput(speaker=SpeakerEnum.CALLER, content="перезвоните мне завтра"),
+            MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Во сколько вам удобно?"),
+            MessageInput(speaker=SpeakerEnum.CALLER, content="в три часа дня"),
+        ]
+    )
+    leg.h._cp_callback_request_sequence = 0
+    leg.h._cp_caller_turns += 2
+    leg.h._cp_create_callback = AsyncMock(return_value=True)
 
     async def _decision():
         return ControlOutcome(action=ControlAction.STAY, target=None, usage=None, actions=[])
@@ -1859,7 +1881,8 @@ async def test_parity_unconfirmed_action_is_not_committed(monkeypatch, make_leg)
         origin=None,
     )
 
-    leg.h._cp_create_callback.assert_not_awaited()  # nothing confirmed → nothing committed
+    leg.h._cp_create_callback.assert_not_awaited()
+    assert (leg.h._cp_compensations or {})[CompensationEnum.CALLBACK_READBACK_REQUIRED.value] == 1
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -1876,7 +1899,7 @@ async def test_parity_schedule_callback_is_baseline_not_a_per_assistant_capabili
     leg = _attach_callback(make_leg())
     leg.h.assistant_config.enabled_builtin_tools = []  # nothing enabled — a callback must STILL be bookable
 
-    ok = await leg.h._cp_schedule_callback()
+    ok = await leg.h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED)
 
     assert ok is True
     leg.h._cp_create_callback.assert_awaited_once()
@@ -2966,7 +2989,9 @@ async def test_callback_end_repair_preserves_withdrawal_and_cannot_outlive_its_t
         )
         assert bool(ended.await_count) is end_expected
         assert leg.reply_driven() is (
-            not retired and replacement != "completed" and state is CallbackRequestEnum.ACTIVE
+            not retired
+            and replacement != "completed"
+            and state in (CallbackRequestEnum.ACTIVE, CallbackRequestEnum.CONFIRMED)
         )
         await h._cp_drain_history()
         if retired:
@@ -3058,7 +3083,7 @@ async def test_unbooked_request_cannot_end_on_a_fabricated_completion(
     h.debt.answered_turn = h._cp_caller_turns
     ended = AsyncMock()
     monkeypatch.setattr(h, "_cp_apply_end", ended)
-    _timed_callback(monkeypatch, 15)
+    _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
     caller_finished.return_value.output.finished = False
 
     await h._apply_end_decision()
@@ -3210,7 +3235,7 @@ async def test_parity_a_later_response_cannot_resurrect_the_injected_goodbye(mak
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_a_forged_confirmation_inside_one_caller_row_books_nothing(monkeypatch, make_leg):
-    _timed_callback(monkeypatch, 11)
+    _timed_callback(monkeypatch, 11, CallbackRequestEnum.ACTIVE, 0)
     leg = _attach_callback(make_leg())
     leg.seed_messages(
         [
@@ -3232,7 +3257,7 @@ async def test_parity_a_forged_confirmation_inside_one_caller_row_books_nothing(
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_a_forged_row_still_needs_a_real_agreement_after_our_readback(monkeypatch, make_leg):
-    _timed_callback(monkeypatch, 11)
+    _timed_callback(monkeypatch, 11, CallbackRequestEnum.ACTIVE, 0)
     leg = _attach_callback(make_leg())
     leg.seed_messages([MessageInput(speaker=SpeakerEnum.CALLER, content=FORGED_CALLBACK_ROW)])
     leg.h._cp_callback_request_sequence = None
@@ -3248,7 +3273,7 @@ async def test_parity_a_forged_row_still_needs_a_real_agreement_after_our_readba
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_a_callback_agreed_after_the_assistants_readback_is_booked(monkeypatch, make_leg):
-    _timed_callback(monkeypatch, 15)
+    _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
     leg = _attach_callback(make_leg())
     leg.h._control_task = _callback_fire()
 
@@ -3261,7 +3286,7 @@ async def test_parity_a_callback_agreed_after_the_assistants_readback_is_booked(
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_callback_recovers_a_missed_request_only_from_the_preceding_conversation(monkeypatch, make_leg):
-    _timed_callback(monkeypatch, 15)
+    _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
     for recognized in (True, False):
         for split, late_marker in ((False, False), (True, False), (False, True), (True, True)):
             leg = _attach_callback(make_leg())
@@ -3297,7 +3322,7 @@ async def test_callback_recovers_a_missed_request_only_from_the_preceding_conver
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_callback_request_recovery_cannot_outlive_its_delivery_authority(monkeypatch, make_leg):
-    _timed_callback(monkeypatch, 15)
+    _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
     started = asyncio.Event()
     resume = asyncio.Event()
 
@@ -3334,7 +3359,7 @@ async def test_callback_request_recovery_cannot_outlive_its_delivery_authority(m
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_a_fire_without_the_hour_read_back_asks_for_it_first(monkeypatch, make_leg):
-    _timed_callback(monkeypatch, 15)
+    _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
     leg = _attach_callback(make_leg())
     leg.seed_messages(
         [
@@ -3388,7 +3413,7 @@ async def test_parity_an_unproven_readback_is_allowed_on_the_second_agreement_li
     monkeypatch,
     make_leg,
 ):
-    _timed_callback(monkeypatch, 15)
+    _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
     leg = _attach_callback(make_leg())
     leg.seed_messages(
         [
@@ -3409,7 +3434,7 @@ async def test_parity_an_unproven_readback_is_allowed_on_the_second_agreement_li
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_a_cancelled_callback_needs_a_fresh_request_turn_before_rebooking(monkeypatch, make_leg):
-    _timed_callback(monkeypatch, 15)
+    _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
     classify = AsyncMock(
         return_value=ControlOutcome(ControlAction.STAY, None, None, pending_actions=[SideActionEnum.SCHEDULE_CALLBACK])
     )
@@ -3433,7 +3458,7 @@ async def test_parity_a_cancelled_callback_needs_a_fresh_request_turn_before_reb
     assert await leg.h._cp_cancel_callback() is True
     assert leg.h._cp_callback_request_sequence is None
 
-    _timed_callback(monkeypatch, 15)
+    _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
     await _agree_on_a_later_turn(leg, "Перезвонить завтра в 15:00, верно?")
 
     leg.h._cp_create_callback.assert_awaited_once()
@@ -3532,7 +3557,7 @@ async def test_callback_consent_cannot_advance_on_revisions_of_one_caller_row(
 ):
     leg = await lifecycle_leg(make_leg)
     h = leg.h
-    _timed_callback(monkeypatch, 11)
+    _timed_callback(monkeypatch, 11, CallbackRequestEnum.ACTIVE, 0)
     h._cp_create_callback = AsyncMock(return_value=True)
     h._cp_on_caller_speech()
     for revision, phrase in enumerate(("Для нового офиса", "Для нашего офиса", "Для нашего нового офиса")):
@@ -3558,3 +3583,313 @@ async def test_callback_consent_cannot_advance_on_revisions_of_one_caller_row(
         db_session,
         [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages],
     )
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_the_goodbye_is_synthesized_while_the_end_check_runs(make_leg, caller_finished):
+    leg = make_leg()
+    h = leg.h
+    h.debt.answered_turn = h._cp_caller_turns - 1
+    entered, finish = asyncio.Event(), asyncio.Event()
+    synthesized: list[str] = []
+    original = h._cp_synthesize_reengagement
+
+    async def synthesize(text):
+        synthesized.append(text)
+        return await original(text)
+
+    async def verify(prompt, usage):
+        entered.set()
+        await finish.wait()
+        return SimpleNamespace(output=CallEnding(finished=True), usage=RunUsage())
+
+    h._cp_synthesize_reengagement = synthesize
+    caller_finished.side_effect = verify
+    task = asyncio.create_task(leg.apply_end())
+    await asyncio.wait_for(entered.wait(), 2)
+    async with asyncio.timeout(1):
+        while not synthesized:
+            await asyncio.sleep(0)
+
+    assert synthesized == [GOODBYE_LINE]
+    assert leg.ended() is False
+
+    finish.set()
+    await asyncio.wait_for(task, 2)
+
+    assert leg.ended() is True
+    assert (await leg.assistant_lines()) == [GOODBYE_LINE]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_an_unconfirmed_end_drops_the_prepared_goodbye_unheard(make_leg, caller_finished):
+    leg = make_leg()
+    h = leg.h
+    h.debt.answered_turn = h._cp_caller_turns - 1
+    synthesized: list[str] = []
+    original = h._cp_synthesize_reengagement
+
+    async def synthesize(text):
+        synthesized.append(text)
+        return await original(text)
+
+    async def verify(prompt, usage):
+        await asyncio.sleep(0)
+        return SimpleNamespace(output=CallEnding(finished=False), usage=RunUsage())
+
+    h._cp_synthesize_reengagement = synthesize
+    caller_finished.side_effect = verify
+
+    await leg.apply_end()
+
+    assert synthesized == [GOODBYE_LINE]
+    assert leg.ended() is False
+    assert (await leg.assistant_lines()) == []
+    assert leg.audio_bytes() == b""
+
+
+def _consent_tail(leg, decision: ControlOutcome):
+    async def _decision():
+        return decision
+
+    leg.h._control_task = asyncio.ensure_future(_decision())
+    return leg.h._cp_apply_control_tail(
+        is_greeting=False,
+        produced=True,
+        kb_query=None,
+        verdict=TurnVerdictEnum.COMPLETE,
+        response_text="",
+        origin=None,
+    )
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("classified", ["pending", "nothing"], ids=["left-pending", "unrecognized"])
+async def test_parity_a_consent_turn_after_the_read_back_books_without_a_fire(monkeypatch, make_leg, classified):
+    _timed_callback(monkeypatch, 15, CallbackRequestEnum.CONFIRMED, 2)
+    leg = _attach_callback(make_leg())
+    pending = [SideActionEnum.SCHEDULE_CALLBACK] if classified == "pending" else []
+
+    await _consent_tail(leg, ControlOutcome(ControlAction.STAY, None, None, pending_actions=pending))
+
+    leg.h._cp_create_callback.assert_awaited_once()
+    assert SideActionEnum.SCHEDULE_CALLBACK in _committed_actions(leg)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_consent_turn_with_a_withdrawn_request_books_nothing_and_forgets_it(monkeypatch, make_leg):
+    _stub_callback_extract(
+        monkeypatch,
+        ExtractedCallback(
+            request_turn=0,
+            request_state=CallbackRequestEnum.WITHDRAWN,
+            destination=CallbackDestinationEnum.UNCHANGED,
+        ),
+    )
+    leg = _attach_callback(make_leg())
+
+    await _consent_tail(leg, ControlOutcome(ControlAction.STAY, None, None))
+
+    leg.h._cp_create_callback.assert_not_awaited()
+    assert leg.h._cp_callback_request_sequence is None
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_request_without_a_read_back_is_not_consent(monkeypatch, make_leg):
+    _timed_callback(monkeypatch, 15, CallbackRequestEnum.CONFIRMED, 2)
+    leg = make_leg()
+    leg.h.assistant_config.workspace_id = None
+    leg.seed_messages([MessageInput(speaker=SpeakerEnum.CALLER, content="перезвоните завтра в 15:00")])
+    leg.h._cp_callback_request_sequence = 0
+    leg.h._cp_create_callback = AsyncMock(return_value=True)
+
+    await _consent_tail(leg, ControlOutcome(ControlAction.STAY, None, None))
+    leg.h.state.finalized = True
+    booked = await leg.h._cp_commit_consented_callback()
+
+    assert booked is False
+    leg.h._cp_create_callback.assert_not_awaited()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_caller_hang_up_after_the_read_back_books_the_callback(monkeypatch, make_leg):
+    _timed_callback(monkeypatch, 15, CallbackRequestEnum.CONFIRMED, 2)
+    leg = _attach_callback(make_leg())
+    leg.h.state.finalized = True
+
+    booked = await leg.h._cp_commit_consented_callback()
+
+    assert booked is True
+    leg.h._cp_create_callback.assert_awaited_once()
+    assert SideActionEnum.SCHEDULE_CALLBACK in _committed_actions(leg)
+    assert leg.h._cp_compensations[CompensationEnum.CALLBACK_BOOKED_ON_HANGUP.value] == 1
+    assert await leg.h._cp_commit_consented_callback() is False
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize(
+    "state", [CallbackRequestEnum.WITHDRAWN, CallbackRequestEnum.ABSENT, CallbackRequestEnum.ACTIVE]
+)
+async def test_parity_a_hang_up_without_a_confirmed_request_books_nothing(monkeypatch, make_leg, state):
+    _stub_callback_extract(
+        monkeypatch,
+        ExtractedCallback(request_turn=0, request_state=state, destination=CallbackDestinationEnum.UNCHANGED),
+    )
+    leg = _attach_callback(make_leg())
+    leg.h.state.finalized = True
+
+    assert await leg.h._cp_commit_consented_callback() is False
+    leg.h._cp_create_callback.assert_not_awaited()
+    assert SideActionEnum.SCHEDULE_CALLBACK not in _committed_actions(leg)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_hang_up_never_re_books_or_overrides_an_opt_out(monkeypatch, make_leg):
+    _timed_callback(monkeypatch, 15, CallbackRequestEnum.CONFIRMED, 2)
+    for committed in (SideActionEnum.SCHEDULE_CALLBACK, SideActionEnum.OPT_OUT):
+        leg = _attach_callback(make_leg())
+        leg.h._mark_side_action_committed(committed, "asap|")
+        leg.h.state.finalized = True
+
+        assert await leg.h._cp_commit_consented_callback() is False
+        leg.h._cp_create_callback.assert_not_awaited()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("booked", [False, True], ids=["first-booking", "already-booked"])
+async def test_parity_a_repeated_fire_for_a_committed_booking_re_extracts_silently(monkeypatch, make_leg, booked):
+    extracted = ExtractedCallback(
+        request_turn=0,
+        request_state=CallbackRequestEnum.ACTIVE,
+        destination=CallbackDestinationEnum.UNCHANGED,
+        datetime_iso="2099-01-02T15:00:00",
+    )
+    _stub_callback_extract(monkeypatch, extracted)
+    leg = _attach_callback(make_leg())
+    if booked:
+        leg.h._mark_side_action_committed(
+            SideActionEnum.SCHEDULE_CALLBACK,
+            leg.h._cp_callback_terms(extracted).committed_key,
+        )
+    leg.h._cp_settled_within_dead_air = AsyncMock(return_value=False)
+    leg.h._cp_bridge_the_wait = AsyncMock(return_value=True)
+
+    await _consent_tail(leg, ControlOutcome(ControlAction.STAY, None, None, actions=[SideActionEnum.SCHEDULE_CALLBACK]))
+
+    assert leg.h._cp_bridge_the_wait.await_count == (0 if booked else 1)
+    assert leg.h._cp_create_callback.await_count == (0 if booked else 1)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("intent", [CallerIntentEnum.HOLD, CallerIntentEnum.UNKNOWN], ids=["hold", "plain"])
+async def test_parity_a_read_back_the_caller_has_not_confirmed_books_nothing(monkeypatch, make_leg, intent):
+    _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
+    leg = _attach_callback(make_leg())
+    leg.seed_messages(
+        [
+            *leg.h.state.messages[:-1],
+            MessageInput(
+                speaker=SpeakerEnum.CALLER, content="Подождите, я ещё не подтвердил. Сколько стоит такой звонок?"
+            ),
+        ]
+    )
+    pending = [SideActionEnum.SCHEDULE_CALLBACK] if intent is CallerIntentEnum.HOLD else []
+
+    await _consent_tail(leg, ControlOutcome(ControlAction.STAY, None, None, pending_actions=pending, intent=intent))
+
+    leg.h._cp_create_callback.assert_not_awaited()
+    assert SideActionEnum.SCHEDULE_CALLBACK not in _committed_actions(leg)
+    assert leg.h._cp_callback_request_sequence == 0
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("finalizer", ["awaits", "cancelled"])
+async def test_parity_hang_up_settlement_adopts_a_booking_already_admitted(monkeypatch, make_leg, finalizer):
+    _timed_callback(monkeypatch, 15, CallbackRequestEnum.CONFIRMED, 2)
+    leg = _attach_callback(make_leg())
+    h = leg.h
+    writing, release = asyncio.Event(), asyncio.Event()
+
+    async def slow_create(callback_dt, notes, target_number, rescheduling):
+        writing.set()
+        await release.wait()
+        return True
+
+    h._cp_create_callback = AsyncMock(side_effect=slow_create)
+    booking = asyncio.create_task(h._cp_schedule_callback(CallbackConsentEnum.CLASSIFIED))
+    await asyncio.wait_for(writing.wait(), 2)
+    h.state.finalized = True
+    settlement = asyncio.create_task(h._cp_settle_consented_callback())
+    for _ in range(20):
+        await asyncio.sleep(0)
+    assert not settlement.done()
+    if finalizer == "cancelled":
+        settlement.cancel()
+    release.set()
+    await asyncio.gather(booking, settlement, return_exceptions=True)
+
+    assert h._cp_create_callback.await_count == 1
+    assert SideActionEnum.SCHEDULE_CALLBACK in _committed_actions(leg)
+    assert CompensationEnum.CALLBACK_BOOKED_ON_HANGUP.value not in (h._cp_compensations or {})
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_an_end_after_a_confirmed_read_back_books_the_callback_and_hangs_up(monkeypatch, make_leg):
+    _timed_callback(monkeypatch, 15, CallbackRequestEnum.CONFIRMED, 2)
+    leg = _attach_callback(make_leg())
+    h = leg.h
+    h.clock = DrivenClock()
+    h.debt.answered_turn = h._cp_caller_turns
+    ended = AsyncMock()
+    monkeypatch.setattr(h, "_cp_apply_end", ended)
+
+    await leg.apply_end()
+
+    h._cp_create_callback.assert_awaited_once()
+    assert SideActionEnum.SCHEDULE_CALLBACK in _committed_actions(leg)
+    assert h._cp_compensations[CompensationEnum.CALLBACK_BOOKED_AT_END.value] == 1
+    assert CompensationEnum.CALLBACK_READBACK_REQUIRED.value not in h._cp_compensations
+    ended.assert_awaited_once()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("replacement", ["none", "speech", "turn"])
+async def test_parity_a_caller_who_resumes_during_goodbye_synthesis_is_not_hung_up_on(
+    make_leg,
+    replacement,
+    monkeypatch,
+):
+    leg = make_leg()
+    h = leg.h
+    h.clock = DrivenClock()
+    h.debt.answered_turn = -1
+    leg.seed_messages([MessageInput(speaker=SpeakerEnum.CALLER, content="Спасибо, до свидания")])
+    in_synthesis, release, verified = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    synthesize = h._cp_synthesize_reengagement
+
+    async def slow_synthesis(text):
+        in_synthesis.set()
+        await release.wait()
+        return await synthesize(text)
+
+    async def finished(messages, usage):
+        verified.set()
+        return True
+
+    h._cp_synthesize_reengagement = slow_synthesis
+    monkeypatch.setattr(control_plane, "caller_finished", finished)
+    ending = asyncio.create_task(leg.apply_end())
+    await asyncio.wait_for(asyncio.gather(verified.wait(), in_synthesis.wait()), 2)
+    await asyncio.sleep(0)
+    if replacement == "speech":
+        h._cp_on_caller_speech()
+        h.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content="Стойте, а сколько стоит доставка?"))
+    elif replacement == "turn":
+        h._cp_caller_turns += 1
+    release.set()
+    await asyncio.wait_for(ending, 2)
+
+    assert leg.ended() is (replacement == "none")
+    assert (await leg.assistant_lines()) == ([GOODBYE_LINE] if replacement == "none" else [])
+    cancelled = (h._cp_compensations or {}).get(CompensationEnum.END_CANCELLED_BY_CALLER.value, 0)
+    assert cancelled == (0 if replacement == "none" else 1)

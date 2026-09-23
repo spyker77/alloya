@@ -342,6 +342,17 @@ def test_the_summary_reports_budget_percentiles_over_the_slices_that_exist():
     assert summary["eou_scoring_ms"] == {"p50": 40, "p90": 42}
 
 
+def test_the_summary_reports_the_answer_verdict_counts():
+    call = kpis.score_call(
+        {"compensations": {"kb_unconfirmed_action": 2, "kb_answer_cut": 1}, "turn_latency": {}},
+        "verdicts.json",
+    )
+
+    summary = kpis.summarize([call])
+
+    assert summary["answer_verdicts"] == {"rejected": 2, "cut": 1}
+
+
 def test_a_call_without_a_tape_has_an_empty_budget():
     summary = kpis.summarize([kpis.score_call({"compensations": {}, "turn_latency": {}}, "old.json")])
 
@@ -461,3 +472,41 @@ def test_production_records_decompose_from_heard_stamps_and_stages_without_the_t
     assert [(row["search_ms"], row["generation_ms"], row["rescue_lead_ms"], row["felt_ms"]) for row in budget] == [
         (400, 1500, 3100, 3100)
     ]
+
+
+def test_an_announcement_abandoned_before_it_played_does_not_own_the_handoff_slices():
+    tape = [
+        {
+            "kind": "commit",
+            "at_ms": 1050,
+            "caller_turn": 1,
+            "reason": "model",
+            "provisional": False,
+            "vad_closed_at_ms": 1000,
+        },
+        {"kind": "request", "at_ms": 1200, "caller_turn": 1},
+        _stage(1300, "search_started"),
+        _stage(1600, "search_done"),
+        _stage(1400, "announcement_started"),
+        _stage(1780, "announcement_done"),
+        _stage(2500, "announcement_started"),
+        _stage(7500, "announcement_done"),
+        _stage(7520, "swap_done"),
+        _stage(7650, "destination_requested"),
+    ]
+    turns = [
+        {
+            "speech_stopped_at_ms": 1000,
+            "first_audio_at_ms": 2900,
+            "first_audio_source": "route_announcement",
+            "answer_at_ms": 7700,
+            "answer_source": "off_band_answer",
+        }
+    ]
+
+    (row,) = kpis.turn_budget(tape, turns)
+
+    assert row["announce_ms"] == 5000
+    assert row["swap_ms"] == 20
+    assert row["destination_ms"] == 180
+    assert row["search_ms"] == 300

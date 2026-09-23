@@ -4,7 +4,7 @@ import contextlib
 from dataclasses import replace
 from itertools import product
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 
 import orjson
 import pytest
@@ -1517,7 +1517,7 @@ async def test_handoff_adopts_only_current_target_preparation(make_leg, lifecycl
     assert any(message.content == reply for message in h.state.messages) is delivered
     assert (_routing_audio_bytes(leg) > 0) is delivered
     if delivered:
-        h._cp_synthesize_line.assert_awaited_once_with(reply, target)
+        assert h._cp_synthesize_line.await_args_list.count(call(reply, target)) == 1
         assert h.debt.answered_turn == h._cp_caller_turns
         assert not leg.reply_driven()
     if leg.name == "telephony":
@@ -4072,3 +4072,97 @@ async def test_parity_missing_asr_has_a_bounded_recovery_without_releasing_a_quo
     assert not h.turn.held_deltas and not h.turn.audio_forwarded
     h.provider_ws.close.assert_awaited_once()
     assert not any(m.speaker is SpeakerEnum.ASSISTANT for m in h.state.messages)
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("ready", [True, False], ids=["answer-ready", "answer-pending"])
+async def test_parity_a_ready_destination_answer_skips_the_post_announcement_grace(
+    make_leg,
+    lifecycle_leg,
+    monkeypatch,
+    ready,
+):
+    leg = await _routing_spoken_leg(make_leg, lifecycle_leg)
+    h = leg.h
+    clock = DrivenClock()
+    h.clock = clock
+    question = "Мы юридическое лицо. Сколько за восемь лицензий?"
+    reply = "За восемь лицензий — 29600 рублей в месяц."
+    prepared = asyncio.Event()
+    release = asyncio.Event()
+
+    async def answer(*args):
+        if not ready:
+            await release.wait()
+        return control_plane_module.KbAnswer(reply)
+
+    backend = SimpleNamespace(search=AsyncMock(return_value=reply), answer=AsyncMock(side_effect=answer))
+    monkeypatch.setattr(control_plane_module, "get_knowledge_backend", lambda: backend)
+    monkeypatch.setattr(
+        control_plane_module,
+        "CallService",
+        lambda db: SimpleNamespace(load_assistant_config=AsyncMock(return_value=SALES)),
+    )
+    monkeypatch.setattr(
+        "src.services.knowledge.KnowledgeService.get_assistant_vector_store_id",
+        AsyncMock(return_value="vs-sales"),
+    )
+
+    async def knowledge(dispatcher):
+        dispatcher.vector_store_id = "vs-sales" if dispatcher.ctx.assistant_id == D_ID else None
+        return dispatcher.vector_store_id is not None
+
+    monkeypatch.setattr(type(leg.dispatcher), "check_knowledge", knowledge)
+
+    async def synthesize(*args):
+        prepared.set()
+        return SynthesizedSpeech(b"\x10\x27" * (h._cp_audio_rate // 10), ())
+
+    async def speak(text, source, purpose):
+        if ready:
+            async with asyncio.timeout(1):
+                await prepared.wait()
+        clock.advance(2)
+        return True
+
+    swap = h._cp_swap
+    swapped_at: list[float] = []
+
+    async def record_swap(*args):
+        swapped_at.append(clock.now())
+        await swap(*args)
+
+    h._cp_swap = record_swap
+    h._cp_synthesize_line = AsyncMock(side_effect=synthesize)
+    h._cp_play_reengagement = AsyncMock(side_effect=speak)
+    h._cp_on_caller_turn()
+    await h._cp_commit_caller_turn(question, TurnPlacementEnum.NEW_TURN)
+    try:
+        await leg.route(D_REF)
+        assert leg.active_name == SALES.name
+        assert leg.transfer_count == 1
+        if ready:
+            assert not leg.reply_driven()
+            assert leg.reply_pending
+            assert swapped_at == [2]
+        else:
+            assert len(swapped_at) == 1
+            assert (
+                2 + TIMEOUTS.ACTION_GRACE <= swapped_at[0] < 2 + TIMEOUTS.ACTION_GRACE + TIMEOUTS.SILENCE_CHECK_INTERVAL
+            )
+        release.set()
+        await leg.session_updated()
+        await asyncio.sleep(0)
+        if h._cp_kb_answer_task is not None:
+            await h._cp_kb_answer_task
+        await h._cp_drain_history()
+        assert any(message.content == reply for message in h.state.messages) is ready
+        assert leg.reply_driven() is not ready
+        if ready:
+            assert h.debt.answered_turn == h._cp_caller_turns
+            assert [entry["stage"] for entry in h.tape.stages()][-2:] == ["destination_requested", "rescue_playback"]
+    finally:
+        release.set()
+        h._cancel_control_tail()
+        await h._cp_drain_history()
+        await h._cp_drain_costs()

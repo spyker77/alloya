@@ -1,6 +1,19 @@
-import pytest
+import re
 
-from src.ai.grounding import digits_the_caller_said, national_digits, said_in_one_turn
+import pytest
+from tests.manual._kb_answer_corpus import PLAIN_INFORMATION, UNCONFIRMED_ACTIONS
+
+from src.ai.grounding import (
+    ACTION_CLAIM_PATTERNS,
+    ADDRESSEE,
+    ONGOING_ACTION_PATTERNS,
+    digits_the_caller_said,
+    kb_answer_claims_action,
+    national_digits,
+    said_in_one_turn,
+    spoken_form,
+    spoken_sentences,
+)
 
 RU_DICTATED = "восемь девятьсот пятьдесят три пятьсот девяносто три ноль ноль девяносто восемь"
 BY_DICTATED = "восемь ноль двадцать девять сто двадцать три сорок пять шестьдесят семь"
@@ -46,3 +59,44 @@ def test_the_national_part_drops_the_country_code_of_every_supported_plan():
 def test_a_quote_is_grounded_only_when_one_turn_carries_it_whole():
     assert said_in_one_turn("стрижка две тысячи", ["у вас стрижка две тысячи рублей?"]) is True
     assert said_in_one_turn("стрижка две тысячи", ["стрижка", "две тысячи"]) is False
+
+
+@pytest.mark.parametrize("text", UNCONFIRMED_ACTIONS)
+def test_every_claimed_or_promised_action_reaches_the_verdict(text):
+    assert kb_answer_claims_action(text)
+
+
+@pytest.mark.parametrize("text", PLAIN_INFORMATION)
+def test_plain_information_skips_the_verdict(text):
+    assert not kb_answer_claims_action(text)
+
+
+def test_imperatives_to_the_customer_and_infinitives_are_not_claims():
+    assert not kb_answer_claims_action("Оформите заказ в приложении и отправьте нам номер.")
+    assert not kb_answer_claims_action("Чтобы записаться, нужно позвонить администратору.")
+    assert kb_answer_claims_action("Оформлю заказ и отправлю вам номер.")
+
+
+def test_an_action_offered_to_the_caller_reaches_the_verdict_even_as_a_question():
+    assert kb_answer_claims_action("Записать вас на пятницу? Тогда назовите удобное время.")
+    assert kb_answer_claims_action("Могу перезвонить вам после обеда.")
+    assert not kb_answer_claims_action("Вы можете отправить документы через форму на сайте.")
+    assert not kb_answer_claims_action("Курьеры приезжают по будням с десяти до восьми.")
+
+
+@pytest.mark.parametrize("pattern", ACTION_CLAIM_PATTERNS)
+def test_every_action_claim_stem_is_pinned_by_a_corpus_case(pattern):
+    stem = re.compile(r"\b(?:" + pattern + r")\b")
+
+    assert any(stem.search(spoken_form(text)) for text in UNCONFIRMED_ACTIONS)
+
+
+@pytest.mark.parametrize("pattern", ONGOING_ACTION_PATTERNS)
+def test_every_ongoing_action_stem_is_pinned_by_an_addressed_corpus_sentence(pattern):
+    stem = re.compile(r"\b(?:" + pattern + r")\b")
+
+    assert any(
+        stem.search(sentence) and ADDRESSEE.search(sentence)
+        for text in UNCONFIRMED_ACTIONS
+        for sentence in spoken_sentences(text)
+    )

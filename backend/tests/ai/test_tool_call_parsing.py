@@ -542,3 +542,25 @@ def test_a_truncated_blob_before_a_complete_one_is_still_cut():
     text = 'приняла. {"partial then {"y":1} и ещё текст'
 
     assert strip_spoken_json_blobs(text) == "приняла."
+
+
+TRUNCATED_NARRATED_CALL = ' file_search{"query":"помощь с приложением Северный софт'
+
+
+def test_realtime_leak_recognizes_a_narrated_call_cut_before_its_closing_brace():
+    names = frozenset({"file_search"})
+
+    assert contains_realtime_tool_leak(TRUNCATED_NARRATED_CALL, names)
+    visible, call = extract_realtime_tool_leak(TRUNCATED_NARRATED_CALL, names)
+
+    assert call is not None
+    assert call.name == "file_search"
+    assert visible.strip() == ""
+    assert not contains_realtime_tool_leak(TRUNCATED_NARRATED_CALL, frozenset({"schedule_callback"}))
+
+
+def test_a_cut_narrated_call_is_recorded_as_a_leak_not_as_contamination(caplog):
+    with caplog.at_level(logging.WARNING, logger="src.handlers.call_helpers.compensation"):
+        extract_realtime_tool_leak(TRUNCATED_NARRATED_CALL, frozenset({"file_search"}))
+
+    assert any("detail=truncated_call" in record.getMessage() for record in caplog.records)

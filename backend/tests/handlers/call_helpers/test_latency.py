@@ -180,6 +180,7 @@ async def test_unheard_audio_cannot_answer_a_latency_turn(make_leg, delivery, li
             "Стоимость 3200 рублей",
             None,
             HeardSourceEnum.OFF_BAND_ANSWER,
+            None,
         )
     else:
         response_id = "resp_01K5NS5R1Z9YXT54QW8Q9K95R2"

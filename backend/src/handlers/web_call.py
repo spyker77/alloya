@@ -150,6 +150,7 @@ class WebCallHandler(ControlPlaneMixin):
             self._cancel_control_tail()
             self._cancel_post_swap_fallback()
             self._cp_cancel_caller_turn_tasks()
+            await self._cp_settle_consented_callback()
             await self.tool_runner.drain()
             await self._cp_drain_history()
             await self._cp_drain_costs()

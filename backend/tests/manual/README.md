@@ -313,6 +313,8 @@ is new evidence, not a replacement for the first bank. Exit codes are 0 for HOLD
 exact side-action set (empty unless declared), as well as its primary-action contract;
 unrequested side effects fail even when routing is correct. Category floors are unchanged.
 
+A prompt edit is gated the retained way, in one process: `--candidate-instructions FILE` runs every scenario for a baseline arm (the shipped `INSTRUCTIONS`) and a candidate arm (the file's text) interleaved per repeat (A, B, A, B…), prints one scorecard per arm and takes the exit verdict from the candidate arm; use `--repeats 10` or more, never a single-arm before/after pair. Completed-callback fixtures are dated relative to the run (`_tomorrow_at`), so a scenario that says «завтра» stays consistent on any day.
+
 The header and per-turn estimate identify the bound model and endpoint, including
 model/provider overrides. Pricing uses matching provider/model registry rates and
 currency, separating cached input. Missing usage, unpriced units or an unmatched
@@ -536,7 +538,7 @@ SpeechKit caller synthesis, predicate waits) for every scripted harness; `_scrip
 turn list with per-turn reply and answer stamps; `_conversation_runner.py` scores team and reception journeys;
 `_caller_bridge.py` bridges an AI caller (OpenAI realtime, GPT-Live or Gemini Live adapters) to the assistant;
 `_provider_socket.py` opens the raw Yandex realtime socket for the protocol probes; `_turn_scores.py` holds the
-timing scorers; `_judge.py` is the one LLM judge (`JUDGE_MODEL`) for quality, rubric and goal verdicts;
+timing scorers; `_judge.py` is the one LLM judge (`JUDGE_MODEL`) for quality, rubric, goal and RAG verdicts;
 `_team_scenarios.py`, `_reception_scenarios.py` and `_action_scenarios.py` are scenario data; `_provider_facts.py`
 writes the provider-evidence table.
 
@@ -571,7 +573,9 @@ writes the provider-evidence table.
 | `check_yclients` | Sole e2e of any Integration Hub provider against a real vendor sandbox. | vendor creds |
 | `check_email` | Does Postbox accept a test email? Inbox placement and SPF/DKIM/DMARC require inspecting the received message. | Postbox static key pair; explicit `--to` |
 | `check_integration_depth` | Does the yclients integration survive real conversation depth — lookup→hold→write chains against the stateful fake (433 on unheld slots = the fabrication detector)? Seeds and TEARS DOWN its own connection. | real model, dev stack up |
-| `check_judge_calibration` | **Cold storage** — calibrates a rubric no shipped judge uses. Do not run until re-pointed at `_judge.py`'s rubric. | very expensive: 4 frontier models |
+| `check_kb_answer_screen` | Does the deterministic action-claim screen (`grounding.py:kb_answer_claims_action`) catch every promise the model verdict would reject, and what does the model verdict cost when it still runs? Runs the real `kb_answer_agent` over `_kb_answer_corpus.py` (claimed or promised actions, look-alikes with action words, plain information), reports the screen's flag rate per class, the model's agreement and errors, and verdict latency. `VERDICT_TRIALS=N` (default 2). | real agent model, cents |
+| `probe_generation_streaming` | How much of the off-band generation is waiting for the last sentence? Replays the production Responses call (forced `file_search`, streamed) after the prefetch search over the salon bank and times search, first delta, first sentence boundary and completion per answer; reports how many answers arrive as a burst. `GENERATION_REPEATS=N` (default 3), takes the vector store id. | real Yandex, cents |
+| `check_judge_calibration` | Is the pinned judge still the right model, and is a candidate better or cheaper? Runs the four shipped verdict kinds (`judge_rubric`, `judge_goal`, `judge_rag`, naturalness `judge`) through the production `_judge.py` path with the model swapped, over golden cases whose labels are unambiguous, and ranks model × reasoning-effort configurations by agreement minus run-to-run spread, with p50 latency and OpenRouter list cost per 1 000 verdicts (reasoning tokens are billed as output, so the cost column is the cost-efficiency answer). `JUDGE_ONLY=<labels>`, `JUDGE_EFFORTS=default,none,low,high,max` (each model runs only the efforts the models API says it offers), `JUDGE_TRIALS=N` (default 3). A candidate is adopted only from this table, pinned as `JUDGE_MODEL` plus `JUDGE_REASONING_EFFORT`, with a `JUDGE_VERSION` bump. | cents per model; OpenRouter key |
 | `eval_agents` | Sole coverage of outcome / sentiment / reflection / dedup agents. | real model + judge |
 | `eval_bystander` | Does the assistant stay silent when a bystander (not the caller) speaks? | real model + judge |
 | `sweep_transcript_fidelity` | **Sole guard** that what the caller HEARS equals what the transcript SHOWS, through the real `TurnEngine`. | real model |

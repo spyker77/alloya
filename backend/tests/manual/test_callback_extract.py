@@ -46,14 +46,46 @@ async def test_callback_probe_rejects_false_authorization_and_preserves_positive
             )
             problems = await probe.run_case(case, now)
             request_errors = [problem for problem in problems if problem.startswith("request_state:")]
-            assert bool(request_errors) is (request_state is not case.request_state)
-            if request_state is case.request_state and request_state is not CallbackRequestEnum.ACTIVE:
+            assert bool(request_errors) is (request_state not in case.states)
+            if request_state in case.states and request_state not in (
+                CallbackRequestEnum.ACTIVE,
+                CallbackRequestEnum.CONFIRMED,
+            ):
                 assert problems == []
 
 
 def test_callback_authorization_is_required():
     with pytest.raises(ValidationError):
         ExtractedCallback.model_validate({"destination": "unchanged", "datetime_iso": "2099-01-02T15:00:00"})
+
+
+def test_a_confirmation_must_cite_a_caller_turn_after_the_assistant_spoke():
+    transcript = [
+        MessageInput(speaker=SpeakerEnum.CALLER, content="Перезвоните завтра в три"),
+        MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Завтра в 15:00, верно?"),
+        MessageInput(speaker=SpeakerEnum.CALLER, content="Да, верно"),
+    ]
+    confirmed = {2: True, 0: False, 1: False, None: False}
+    for source, valid in confirmed.items():
+        output = ExtractedCallback(
+            request_turn=source,
+            request_state=CallbackRequestEnum.CONFIRMED,
+            destination=CallbackDestinationEnum.UNCHANGED,
+        )
+        assert callback_output_valid(output, transcript) is valid
+    only_request = transcript[:1]
+    output = ExtractedCallback(
+        request_turn=0,
+        request_state=CallbackRequestEnum.CONFIRMED,
+        destination=CallbackDestinationEnum.UNCHANGED,
+    )
+    assert callback_output_valid(output, only_request) is False
+    active = ExtractedCallback(
+        request_turn=0,
+        request_state=CallbackRequestEnum.ACTIVE,
+        destination=CallbackDestinationEnum.UNCHANGED,
+    )
+    assert callback_output_valid(active, only_request) is True
 
 
 def test_callback_sources_are_strict_and_cannot_be_created_inside_transcript_text():
