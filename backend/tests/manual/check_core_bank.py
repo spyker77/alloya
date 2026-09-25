@@ -6,22 +6,25 @@ import sys
 import threading
 import time
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-import httpx
 from tests.manual import check_call_kpis as kpis
+from tests.manual._dev_backend import (
+    COMPOSE_FILE,
+    Arm,
+    interleave,
+    parse_arm,
+    parse_source,
+    restart_backend,
+)
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 REPO_ROOT = BACKEND_DIR.parent
-COMPOSE_FILE = REPO_ROOT / "compose.yml"
-HEALTH_URL = "http://localhost:8000/health"
-HEALTH_ATTEMPTS = 60
 CORE_SCENARIOS = ("context_pickup", "clarify_then_route", "post_handoff_no_regreet", "grounded_round_trip")
 DEFAULT_BLOCKS = 3
 DEFAULT_RUNS = 2
-OVERRIDE_SEPARATOR = re.compile(r",(?=[A-Za-z_][A-Za-z0-9_]*=)")
 LOG_TIMESTAMP = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})")
 LOG_CALL = re.compile(r"Web call ([0-9a-f-]{36})")
 LOG_COMMIT = re.compile(r"caller turn \d+ committed")
@@ -32,92 +35,6 @@ LOG_MARKS = {
     "superseded": "reply_request_superseded",
     "ambiguous": "transcript_ambiguous",
 }
-
-
-@dataclass(frozen=True)
-class Arm:
-    name: str
-    environment: dict[str, str]
-
-
-def parse_arm(spec: str) -> Arm:
-    name, _, assignments = spec.partition(":")
-    if not name:
-        raise ValueError(f"Arm needs a name: {spec!r}")
-    environment: dict[str, str] = {}
-    for assignment in filter(None, OVERRIDE_SEPARATOR.split(assignments)):
-        key, separator, value = assignment.partition("=")
-        if not separator or not key:
-            raise ValueError(f"Arm override must be KEY=VALUE: {assignment!r}")
-        environment[key] = value
-    return Arm(name, environment)
-
-
-def interleave(arms: list[Arm], blocks: int) -> list[tuple[int, Arm]]:
-    order: list[tuple[int, Arm]] = []
-    for block in range(1, blocks + 1):
-        sequence = arms if block % 2 else list(reversed(arms))
-        order.extend((block, arm) for arm in sequence)
-    return order
-
-
-def override_compose(environment: dict[str, str]) -> str:
-    lines = ["services:", "  backend:", "    environment:"]
-    lines.extend(f"      {key}: {json.dumps(value)}" for key, value in environment.items())
-    return "\n".join(lines) + "\n"
-
-
-def wait_for_backend() -> bool:
-    for _ in range(HEALTH_ATTEMPTS):
-        try:
-            if httpx.get(HEALTH_URL, timeout=2.0).status_code == 200:
-                return True
-        except httpx.HTTPError:
-            pass
-        time.sleep(1)
-    return False
-
-
-def compose_command(arm: Arm, output_dir: Path) -> list[str]:
-    command = ["docker", "compose", "-f", str(COMPOSE_FILE)]
-    if arm.environment:
-        override = (output_dir / f"compose.{arm.name}.yml").resolve()
-        override.write_text(override_compose(arm.environment))
-        command += ["-f", str(override)]
-    return [*command, "up", "-d", "--force-recreate", "--no-deps", "backend"]
-
-
-def backend_environment() -> dict[str, str]:
-    result = subprocess.run(
-        ["docker", "inspect", "backend", "--format", "{{range .Config.Env}}{{println .}}{{end}}"],
-        cwd=REPO_ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    pairs = (line.partition("=") for line in result.stdout.splitlines() if "=" in line)
-    return {key: value for key, _, value in pairs}
-
-
-def restart_backend(arm: Arm, output_dir: Path) -> bool:
-    result = subprocess.run(
-        compose_command(arm, output_dir),
-        cwd=REPO_ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode != 0:
-        print(f"backend recreation failed for arm {arm.name}: {result.stderr.strip()[-400:]}", flush=True)
-        return False
-    if not wait_for_backend():
-        return False
-    applied = backend_environment()
-    missing = {key: value for key, value in arm.environment.items() if applied.get(key) != value}
-    if missing:
-        print(f"arm {arm.name} did not reach the backend environment: {missing}", flush=True)
-        return False
-    return True
 
 
 class LogFollower:
@@ -243,11 +160,22 @@ def main() -> int:
     parser.add_argument("--set", default="team", help="scenario set of check_team_collaboration")
     parser.add_argument("--only", default=",".join(CORE_SCENARIOS))
     parser.add_argument("--arm", action="append", default=[], help="name or name:KEY=VALUE,KEY=VALUE; repeatable")
+    parser.add_argument(
+        "--source",
+        action="append",
+        default=[],
+        help="NAME=PATH: the arm NAME runs the backend tree at PATH (mounted at /app); repeatable",
+    )
     parser.add_argument("--output-dir", type=Path, default=None)
     args = parser.parse_args()
     if args.blocks < 1 or args.runs < 1:
         parser.error("Blocks and runs must be positive")
-    arms = [parse_arm(spec) for spec in args.arm] or [Arm("baseline", {})]
+    sources = dict(parse_source(spec) for spec in args.source)
+    arms = [parse_arm(spec) for spec in args.arm] or [Arm("baseline", {}, None)]
+    unknown = set(sources) - {arm.name for arm in arms}
+    if unknown:
+        parser.error(f"--source names no arm: {sorted(unknown)}")
+    arms = [replace(arm, source=sources.get(arm.name)) for arm in arms]
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
     output_dir = args.output_dir or Path("output") / f"{args.label}-{stamp}"
     output_dir.mkdir(parents=True, exist_ok=False)
@@ -273,7 +201,7 @@ def main() -> int:
             )
             print(f"block {block} arm {arm.name}: rc={code} evidence={evidence}", flush=True)
     finally:
-        restart_backend(Arm("restore", {}), output_dir)
+        restart_backend(Arm("restore", {}, None), output_dir)
         follower.stop()
     log_text = (output_dir / "backend.log").read_text(errors="ignore")
     report = {

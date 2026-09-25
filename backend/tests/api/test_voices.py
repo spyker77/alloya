@@ -26,7 +26,7 @@ async def test_voice_sample_passes_custom_text(test_client, auth_headers, monkey
     )
 
     assert r.status_code == 200
-    assert synth.await_args.args[3] == "Здравствуйте, доктор"  # (workspace_id, voice, amplua, text)
+    assert synth.await_args.args[3] == "Здравствуйте, доктор"
 
 
 async def test_voice_sample_defaults_to_greeting_when_text_omitted(test_client, auth_headers, monkeypatch):

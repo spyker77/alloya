@@ -25,9 +25,10 @@ def test_should_reflect_skips_when_no_conversation():
     assert should_reflect(CallOutcomeEnum.UNRESOLVED, SentimentEnum.NEGATIVE, -0.8, 1) is False
 
 
-@pytest.mark.parametrize("outcome", [CallOutcomeEnum.NO_CONNECTION, CallOutcomeEnum.ERROR])
-def test_should_reflect_skips_no_connection_or_error(outcome):
-    # Even with bad sentiment, no conversation means nothing to learn
+@pytest.mark.parametrize(
+    "outcome", [CallOutcomeEnum.NO_CONNECTION, CallOutcomeEnum.ERROR, CallOutcomeEnum.ANALYSIS_FAILED]
+)
+def test_should_reflect_skips_no_connection_error_or_a_failed_analysis(outcome):
     assert should_reflect(outcome, SentimentEnum.NEGATIVE, -0.8, 10) is False
 
 
@@ -40,7 +41,6 @@ def test_should_reflect_skips_resolved_with_neutral_sentiment():
 
 
 def test_should_reflect_reflects_resolved_with_negative_sentiment():
-    # Success with a frustrated caller is worth learning from
     assert should_reflect(CallOutcomeEnum.RESOLVED, SentimentEnum.NEGATIVE, -0.5, 10) is True
 
 
@@ -55,7 +55,6 @@ def test_should_reflect_reflects_partial_or_unresolved_regardless_of_sentiment(o
 
 
 def test_should_reflect_no_outcome_still_reflects_if_conversation_present():
-    # Safety net: missing outcome shouldn't block reflection
     assert should_reflect(None, SentimentEnum.NEGATIVE, -0.5, 10) is True
 
 
@@ -131,7 +130,6 @@ async def test_filter_semantic_duplicates_drops_flagged_keeps_new(monkeypatch):
     dup = _make_guideline("Назови дату и время записи целиком перед прощанием")
     fresh = _make_guideline("Признай спешку собеседника, прежде чем продолжать по скрипту")
 
-    # Dispatch on candidate text, not call order — gather() scheduling isn't guaranteed.
     async def _fake_run(prompt, **_kwargs):
         result = MagicMock()
         duplicate_of = 1 if "Назови дату" in prompt else None
@@ -145,7 +143,6 @@ async def test_filter_semantic_duplicates_drops_flagged_keeps_new(monkeypatch):
 
     assert kept == [fresh]
     assert usage is not None
-    # Usage is summed across both candidate checks.
     assert usage.input_tokens == 200
     assert usage.output_tokens == 40
 
@@ -157,7 +154,6 @@ async def test_filter_semantic_duplicates_fails_open_on_error(monkeypatch, error
 
     kept, usage = await filter_semantic_duplicates(guidelines, ["Подтверди номер телефона перед завершением"])
 
-    # Fail-open: a dedup outage (error or timeout) must not drop a real lesson.
     assert kept == guidelines
     assert usage is None
 
@@ -212,7 +208,6 @@ async def test_run_reflection_assembles_result_with_separate_usages(monkeypatch)
 
     assert run is not None
     assert run.output.guidelines == [candidate]
-    # Reflection and dedup usage stay separate so each is billed under its own category.
     assert run.reflection_usage.input_tokens == 500
     assert run.dedup_usage.input_tokens == 80
 
@@ -244,7 +239,7 @@ def test_a_guideline_cannot_be_returned_without_the_misstep_that_earned_it():
         reason="Ассистент закончил, не назначив время.",
         excerpt_turn_indices=[1, 2],
     )
-    assert ReflectionResult().guidelines == []  # the empty answer stays trivially available
+    assert ReflectionResult().guidelines == []
     assert ReflectionResult(lapse_turn=2, guidelines=[lesson]).guidelines == [lesson]
 
     with pytest.raises(ValidationError):

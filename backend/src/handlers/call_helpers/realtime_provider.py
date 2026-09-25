@@ -13,6 +13,7 @@ from src.handlers.call_helpers.response_lifecycle import (
     parse_start,
 )
 from src.handlers.call_helpers.session import build_openai_session_update, build_yandex_session_update
+from src.infrastructure.yandex import YANDEX_DATA_LOGGING_OFF
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +71,7 @@ class YandexRealtimeProvider:
     def connection_params(self, llm_model: str) -> tuple[str, dict]:
         model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{llm_model}/latest"
         url = f"{CONFIG.YANDEX_REALTIME_BASE_URL.rstrip('/')}/v1/realtime?model={model_uri}"
-        return url, {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
+        return url, {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}", **YANDEX_DATA_LOGGING_OFF}
 
     def start(self, event: dict) -> ResponseStart:
         return parse_start(event)

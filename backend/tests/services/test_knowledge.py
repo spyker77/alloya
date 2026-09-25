@@ -1,13 +1,10 @@
 import asyncio
 import logging
-from contextlib import asynccontextmanager
-from contextvars import ContextVar
-from dataclasses import dataclass, field
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, select, update
 
 import src.taskiq.tasks.knowledge as knowledge_tasks
 from src.enums.compliance import ExternalObjectKindEnum
@@ -17,7 +14,6 @@ from src.infrastructure.storage import get_file, save_file
 from src.models.assistant import Assistant, assistant_knowledge_documents
 from src.models.knowledge_document import KnowledgeDocument
 from src.models.pending_external_deletion import PendingExternalDeletion
-from src.schemas.assistant import AssistantUpdate
 from src.services.assistant import AssistantService
 from src.services.knowledge import (
     MAX_ATTACHMENT_RECONCILIATIONS,
@@ -26,7 +22,6 @@ from src.services.knowledge import (
     KnowledgeDeletionError,
     KnowledgeService,
 )
-from src.services.knowledge_backends import get_knowledge_backend
 
 
 async def test_ensure_store_reuses_winner_when_instance_is_stale(db_session, create_assistant, monkeypatch):
@@ -38,10 +33,10 @@ async def test_ensure_store_reuses_winner_when_instance_is_stale(db_session, cre
         update(Assistant)
         .where(Assistant.id == assistant.id)
         .values(vector_store_id="vs-winner")
-        .execution_options(synchronize_session=False)  # keep the in-memory instance stale (None)
+        .execution_options(synchronize_session=False)
     )
     await db_session.commit()
-    assert assistant.vector_store_id is None  # still stale in memory
+    assert assistant.vector_store_id is None
 
     create_spy = AsyncMock()
     monkeypatch.setattr(service.backend, "create_store", create_spy)
@@ -49,7 +44,7 @@ async def test_ensure_store_reuses_winner_when_instance_is_stale(db_session, cre
     store_id = await service._ensure_assistant_store(assistant)
 
     assert store_id == "vs-winner"
-    create_spy.assert_not_awaited()  # reused the winner's store, no duplicate create
+    create_spy.assert_not_awaited()
 
 
 async def test_ensure_store_deletes_store_if_commit_fails(db_session, create_assistant, monkeypatch):
@@ -259,14 +254,12 @@ async def test_link_creates_assistant_store_lazily(db_session, create_knowledge_
 
 async def test_link_is_deferred_when_doc_has_no_file_id(db_session, create_knowledge_document, create_assistant):
     service = KnowledgeService(db_session)
-    # Doc with no Yandex file yet (still PROCESSING).
     doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.PROCESSING)
     assert doc.vector_store_file_id is None
     assistant = await create_assistant()
 
     await service.link_document_to_assistant(assistant, doc)
 
-    # No store created — link deferred until process_document populates file_id.
     assert assistant.vector_store_id is None
 
 
@@ -358,7 +351,6 @@ async def test_reindex_assistant_store_attaches_missing_docs(db_session, create_
     doc = await create_knowledge_document(status=KnowledgeDocumentStatusEnum.READY, content_type="text/plain")
     await service.process_document(doc, b"content")
     assistant = await create_assistant()
-    # Wire M2M without triggering link → simulates out-of-sync state
     await db_session.execute(
         assistant_knowledge_documents.insert().values(
             assistant_id=assistant.id,
@@ -366,7 +358,7 @@ async def test_reindex_assistant_store_attaches_missing_docs(db_session, create_
         )
     )
     await db_session.commit()
-    assert assistant.vector_store_id is None  # no store yet
+    assert assistant.vector_store_id is None
 
     result = await service.reindex_assistant_store(assistant.id, KnowledgeSyncReasonEnum.SYNC_MISMATCH)
 
@@ -396,7 +388,6 @@ async def test_purge_assistant_index_wipes_store_and_recreates_on_reindex(
     await save_file(doc.storage_key, b"reindex-source", content_type="text/plain")
     await service.process_document(doc, b"reindex-source")
     assistant = await create_assistant()
-    # Wire M2M so reindex_assistant_store finds the linked doc post-purge.
     await db_session.execute(
         assistant_knowledge_documents.insert().values(
             assistant_id=assistant.id,
@@ -552,78 +543,6 @@ async def test_delete_document_keeps_the_retry_handle_after_a_failed_detach(
     remaining = await db_session.execute(select(KnowledgeDocument).where(KnowledgeDocument.id == doc_id))
     assert remaining.scalar_one_or_none() is not None
     assert any("Knowledge deletion incomplete" in r.message for r in caplog.records)
-
-
-@dataclass
-class KnowledgeRace:
-    assistant: Assistant
-    documents: list[KnowledgeDocument]
-    store_id: str
-    current_session: ContextVar = field(default_factory=lambda: ContextVar("knowledge_race_session"))
-    pids: set[int] = field(default_factory=set)
-
-    @asynccontextmanager
-    async def session(self):
-        async with db_context() as db:
-            token = self.current_session.set(db)
-            self.pids.add(await db.scalar(select(func.pg_backend_pid())))
-            await db.commit()
-            try:
-                yield db
-            finally:
-                self.current_session.reset(token)
-
-    def assert_released(self):
-        assert not self.current_session.get().in_transaction()
-
-    async def save(self, documents):
-        async with self.session() as db:
-            return await AssistantService(db).update_assistant(
-                self.assistant.id,
-                AssistantUpdate(knowledge_document_ids=[doc.id for doc in documents]),
-                self.assistant.workspace_id,
-            )
-
-    async def selected(self):
-        async with db_context() as db:
-            return set(
-                await db.scalars(
-                    select(assistant_knowledge_documents.c.knowledge_document_id).where(
-                        assistant_knowledge_documents.c.assistant_id == self.assistant.id
-                    )
-                )
-            )
-
-
-@pytest.fixture
-async def knowledge_race(
-    committed_billing_assistant,
-    committed_assistant_documents,
-    assistant_update_provider_mocks,
-    monkeypatch,
-):
-    assistant = committed_billing_assistant
-    docs = committed_assistant_documents
-    backend = get_knowledge_backend()
-    store_id = await backend.create_store(label=f"assistant_{assistant.id}")
-    async with db_context() as db:
-        await db.execute(update(Assistant).where(Assistant.id == assistant.id).values(vector_store_id=store_id))
-        for doc in docs:
-            file_id = await backend.upload_file(doc.filename, b"private fact", doc.content_type)
-            doc.vector_store_file_id = file_id
-            await db.execute(
-                update(KnowledgeDocument).where(KnowledgeDocument.id == doc.id).values(vector_store_file_id=file_id)
-            )
-        await db.execute(
-            assistant_knowledge_documents.insert(),
-            [{"assistant_id": assistant.id, "knowledge_document_id": doc.id} for doc in docs],
-        )
-        await db.commit()
-    await backend.attach(store_id, docs[1].vector_store_file_id)
-    race = KnowledgeRace(assistant, docs, store_id)
-    monkeypatch.setattr("src.services.knowledge.get_knowledge_backend", lambda: backend)
-    monkeypatch.setattr(knowledge_tasks, "db_context", race.session)
-    yield race, backend
 
 
 @pytest.mark.parametrize("entry", ["queued", "reindex"])

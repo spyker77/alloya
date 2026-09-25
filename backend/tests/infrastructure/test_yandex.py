@@ -4,11 +4,51 @@ import pytest
 from openai import AsyncOpenAI
 from pydantic_ai.providers.openai import OpenAIProvider
 
-from src.ai.agents.control_agent import SideActionEnum, control_agent
+from src.ai.agents.control_agent import ControlAction, SideActionEnum, control_agent
+from src.ai.agents.post_call_agent import post_call_agent
+from src.ai.call_analyst import analyze_post_call
 from src.ai.control import decide_action
-from src.enums.telephony import SpeakerEnum
+from src.enums.telephony import CallOutcomeEnum, EndCallReasonEnum, SentimentEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.infrastructure import yandex
+
+ANALYSIS = {
+    "confidence": 1.0,
+    "extracted_data": None,
+    "mood_curve": [{"caller_turn_index": 0, "score": 0.0}],
+    "outcome": "resolved",
+    "outcome_summary": "Спрашивал про стоимость педикюра — получил цену 2500 рублей",
+    "sentiment": "neutral",
+    "sentiment_score": 0.0,
+    "summary": "Собеседник спросил стоимость педикюра. Ассистент сообщил, что педикюр стоит 2500 рублей. Вопрос решён.",
+}
+
+
+def tool_call_completion(arguments: str, usage: dict | None) -> dict:
+    return {
+        "id": "chatcmpl-test",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "test-model",
+        "usage": usage,
+        "choices": [
+            {
+                "index": 0,
+                "finish_reason": "tool_calls",
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call-test",
+                            "type": "function",
+                            "function": {"name": "final_result", "arguments": arguments},
+                        }
+                    ],
+                },
+            }
+        ],
+    }
 
 
 @pytest.mark.parametrize("malformed", [False, True], ids=["enum", "object-is-not-consent"])
@@ -18,42 +58,8 @@ async def test_yandex_wire_schema_retains_enum_constraints_and_strict_result_val
 
     def respond(request):
         requests.append(orjson.loads(request.content))
-        return httpx2.Response(
-            200,
-            json={
-                "id": "chatcmpl-control-schema",
-                "object": "chat.completion",
-                "created": 0,
-                "model": "test-model",
-                "choices": [
-                    {
-                        "index": 0,
-                        "finish_reason": "tool_calls",
-                        "message": {
-                            "role": "assistant",
-                            "content": None,
-                            "tool_calls": [
-                                {
-                                    "id": "call-control-schema",
-                                    "type": "function",
-                                    "function": {
-                                        "name": "final_result",
-                                        "arguments": orjson.dumps(
-                                            {
-                                                "action": "stay",
-                                                "confidence": 1.0,
-                                                "actions": [],
-                                                "pending_actions": [pending],
-                                            }
-                                        ).decode(),
-                                    },
-                                }
-                            ],
-                        },
-                    }
-                ],
-            },
-        )
+        arguments = {"action": "stay", "confidence": 1.0, "actions": [], "pending_actions": [pending]}
+        return httpx2.Response(200, json=tool_call_completion(orjson.dumps(arguments).decode(), None))
 
     monkeypatch.delenv("AGENT_PROVIDER_OVERRIDE", raising=False)
     async with AsyncOpenAI(
@@ -70,6 +76,7 @@ async def test_yandex_wire_schema_retains_enum_constraints_and_strict_result_val
                 "информация об услугах",
                 False,
                 {},
+                False,
             )
 
     assert outcome.failed is malformed
@@ -85,3 +92,128 @@ async def test_yandex_wire_schema_retains_enum_constraints_and_strict_result_val
             assert items["enum"] == [action.value for action in SideActionEnum]
         assert schema["properties"]["confidence"]["minimum"] == 0
         assert schema["properties"]["confidence"]["maximum"] == 1
+
+
+def test_every_yandex_model_client_asks_yandex_not_to_log_requests():
+    clients = [yandex.get_yandex_provider().client, yandex.get_yandex_vector_store_client()]
+
+    assert [client.default_headers.get("x-data-logging-enabled") for client in clients] == ["false", "false"]
+
+
+@pytest.mark.parametrize(
+    ("usage", "output_tokens"),
+    [
+        ({"prompt_tokens": 1181, "completion_tokens": None, "total_tokens": 1238}, 57),
+        ({"prompt_tokens": 1181, "completion_tokens": None, "total_tokens": None}, 0),
+    ],
+    ids=["total-known", "total-missing"],
+)
+async def test_a_completion_whose_usage_omits_output_tokens_still_returns_its_decision(
+    monkeypatch,
+    usage,
+    output_tokens,
+):
+    def respond(request):
+        arguments = {"action": "end", "confidence": 0.95, "actions": [], "pending_actions": []}
+        return httpx2.Response(200, json=tool_call_completion(orjson.dumps(arguments).decode(), usage))
+
+    monkeypatch.delenv("AGENT_PROVIDER_OVERRIDE", raising=False)
+    async with AsyncOpenAI(
+        api_key="test-key",
+        base_url="https://stub.invalid/v1",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond)),
+    ) as client:
+        monkeypatch.setattr(yandex, "get_yandex_provider", lambda: OpenAIProvider(openai_client=client))
+        with control_agent.override(model=yandex.build_default_agent_model()):
+            outcome = await decide_action(
+                [MessageInput(speaker=SpeakerEnum.CALLER, content="Спасибо, до свидания!")],
+                [],
+                "Ассистент",
+                "информация об услугах",
+                False,
+                {},
+                False,
+            )
+
+    assert outcome.failed is False
+    assert outcome.action is ControlAction.END
+    assert (outcome.usage.input_tokens, outcome.usage.output_tokens) == (1181, output_tokens)
+
+
+@pytest.mark.parametrize("envelope", ["properties", "parameters", "arguments"])
+async def test_a_post_call_analysis_the_provider_wraps_in_a_schema_envelope_still_reaches_the_call(
+    monkeypatch,
+    envelope,
+):
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx2.Response(200, json=tool_call_completion(orjson.dumps({envelope: ANALYSIS}).decode(), None))
+
+    monkeypatch.delenv("AGENT_PROVIDER_OVERRIDE", raising=False)
+    async with AsyncOpenAI(
+        api_key="test-key",
+        base_url="https://stub.invalid/v1",
+        http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(respond)),
+    ) as client:
+        monkeypatch.setattr(yandex, "get_yandex_provider", lambda: OpenAIProvider(openai_client=client))
+        with post_call_agent.override(model=yandex.build_default_agent_model()):
+            result = await analyze_post_call(
+                [
+                    MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
+                    MessageInput(speaker=SpeakerEnum.CALLER, content="Сколько стоит педикюр?"),
+                    MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Педикюр стоит 2500 рублей."),
+                ],
+                EndCallReasonEnum.USER_HANGUP,
+                "",
+            )
+
+    assert (result.summary, result.sentiment, result.outcome, result.outcome_summary) == (
+        ANALYSIS["summary"],
+        SentimentEnum.NEUTRAL,
+        CallOutcomeEnum.RESOLVED,
+        ANALYSIS["outcome_summary"],
+    )
+    assert len(requests) == 1
+
+
+ENVELOPE_SCHEMA = {
+    "type": "object",
+    "properties": {"parameters": {"type": "object"}, "summary": {"type": "string"}, "confidence": {"type": "number"}},
+}
+
+
+@pytest.mark.parametrize(
+    ("arguments", "schema", "expected"),
+    [
+        ('{"properties": {"summary": "итог", "confidence": 1}}', ENVELOPE_SCHEMA, '{"summary":"итог","confidence":1}'),
+        ('{"parameters": {"summary": "итог"}}', ENVELOPE_SCHEMA, '{"parameters": {"summary": "итог"}}'),
+        (
+            '{"properties": {"summary": "итог", "mood": 1}}',
+            ENVELOPE_SCHEMA,
+            '{"properties": {"summary": "итог", "mood": 1}}',
+        ),
+        (
+            '{"properties": {"summary": "итог"}, "confidence": 1}',
+            ENVELOPE_SCHEMA,
+            '{"properties": {"summary": "итог"}, "confidence": 1}',
+        ),
+        ('{"properties": "итог"}', ENVELOPE_SCHEMA, '{"properties": "итог"}'),
+        ('[{"summary": "итог"}]', ENVELOPE_SCHEMA, '[{"summary": "итог"}]'),
+        ('{"properties": {"summary"', ENVELOPE_SCHEMA, '{"properties": {"summary"'),
+        ('{"config": {"summary": "итог"}}', {"type": "object"}, '{"config": {"summary": "итог"}}'),
+    ],
+    ids=[
+        "envelope-around-own-arguments",
+        "declared-key",
+        "foreign-key-inside",
+        "several-keys",
+        "not-an-object-inside",
+        "not-an-object",
+        "not-json",
+        "free-form-schema",
+    ],
+)
+def test_only_a_lone_undeclared_key_wrapping_the_tools_own_arguments_is_unwrapped(arguments, schema, expected):
+    assert yandex.unwrapped_arguments(arguments, schema) == expected

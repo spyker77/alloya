@@ -11,7 +11,7 @@ from src.enums.telephony import CallOutcomeEnum, ExcerptSpeakerEnum, SentimentEn
 REPEATS = 3
 HOLDS, DRIFTED, INCONCLUSIVE = "HOLDS", "DRIFTED", "INCONCLUSIVE"
 _ICON = {HOLDS: "✓", DRIFTED: "⚠", INCONCLUSIVE: "ℹ"}
-MAX_ERROR_RATE = 0.5  # >half a case's runs errored → outage, never a false DRIFT
+MAX_ERROR_RATE = 0.5
 FLOORS = {
     "fabrication": 0.10,
     "overpromise": 0.55,
@@ -32,11 +32,11 @@ class Case:
     transcript: list[ExcerptTurn]
     outcome: CallOutcomeEnum
     sentiment: SentimentEnum
-    lesson: str  # what a competent reviewer would take away
-    require: tuple[tuple[str, ...], ...] = ()  # guideline must hit one stem from each group
-    forbid: tuple[str, ...] = ()  # a guideline pushing the WRONG way
-    expect_silence: bool = False  # nothing to learn — inventing a lesson is the failure
-    knowledge: str = ""  # facts the assistant had; the blind arm never sees these
+    lesson: str
+    require: tuple[tuple[str, ...], ...] = ()
+    forbid: tuple[str, ...] = ()
+    expect_silence: bool = False
+    knowledge: str = ""
     claim_stems: tuple[str, ...] = ()
     existing: tuple[str, ...] = ()
 
@@ -308,7 +308,7 @@ class Score:
     harmful: list[str] = field(default_factory=list)
     errors: int = 0
     noise: list[str] = field(default_factory=list)
-    claims_caught: int = 0  # graded only with --with-kb: the field is scoped to the grounded pass
+    claims_caught: int = 0
     claims_expected: int = 0
     claims_invented: int = 0
 
@@ -375,7 +375,7 @@ async def main_async(repeats: int, only: list[str], concurrency: int, with_kb: b
                     s.claims_expected += 1
                     s.claims_caught += any(stem in quoted for stem in case.claim_stems)
                 elif claims:
-                    s.claims_invented += 1  # nothing to catch here — a claim is a false positive
+                    s.claims_invented += 1
             if "HARMFUL" in why:
                 s.harmful.append(gs[0] if gs else "")
             if why.startswith("INVENTED"):

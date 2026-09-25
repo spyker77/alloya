@@ -7,10 +7,10 @@ from dataclasses import dataclass
 
 import orjson
 import pytest
-from tests.e2e.caller import CALLER_SPEECH_MS, caller_speech_pcm
-from tests.e2e.fake_yandex import ANSWER
 
 from src.handlers.call_helpers.lines import PROVIDER_STALLED_LINE, RECONNECT_BRIDGE_LINE
+from tests.e2e.caller import CALLER_SPEECH_MS, caller_speech_pcm
+from tests.e2e.fake_yandex import ANSWER
 
 pytestmark = [pytest.mark.e2e]
 logger = logging.getLogger(__name__)

@@ -7,7 +7,6 @@ from zoneinfo import ZoneInfo
 import pytest
 import time_machine
 from sqlalchemy import delete, select
-from tests.billing._spec import partner_close_write_sites, report
 
 from src.config import CONFIG
 from src.enums.billing import BalanceReasonEnum, PaymentProviderEnum, PaymentStatusEnum
@@ -40,6 +39,8 @@ from src.services.user import UserService
 from src.services.workspace import WorkspaceService
 from src.taskiq.tasks.billing import close_partner_statements_task
 from src.utils.time_utils import utcnow
+from tests._partner import add_payment, make_workspace
+from tests.billing._spec import partner_close_write_sites, report
 
 
 def _prev_month_start(start: datetime, tz: str) -> datetime:
@@ -55,52 +56,6 @@ def test_only_monthly_close_writes_the_partner_close_cursor():
     )
 
 
-async def _make_workspace(
-    db,
-    name,
-    partner_id=None,
-    created_at=None,
-    currency=CurrencyEnum.RUB,
-    enrolled_days_ago=None,
-):
-    kwargs = {
-        "name": name,
-        "slug": f"{name.lower()}-{uuid4().hex[:8]}",
-        "partner_id": partner_id,
-        "billing_currency": currency,
-    }
-    if created_at is not None:
-        kwargs["created_at"] = created_at
-    if enrolled_days_ago is not None:
-        kwargs["referral_code"] = f"REF{uuid4().hex[:9].upper()}"
-        kwargs["partner_enrolled_at"] = utcnow() - timedelta(days=enrolled_days_ago)
-    ws = Workspace(**kwargs)
-    db.add(ws)
-    await db.flush()
-    return ws
-
-
-async def _add_payment(
-    db,
-    workspace_id,
-    amount,
-    status=PaymentStatusEnum.SUCCEEDED,
-    paid_at=None,
-    currency=CurrencyEnum.RUB,
-):
-    db.add(
-        Payment(
-            amount=amount,
-            currency=currency,
-            status=status,
-            payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
-            paid_at=paid_at or utcnow(),
-            workspace_id=workspace_id,
-        )
-    )
-    await db.flush()
-
-
 async def _new_workspace_id(db, user_id):
     return (
         await db.execute(select(WorkspaceMembership.workspace_id).where(WorkspaceMembership.user_id == user_id))
@@ -108,7 +63,7 @@ async def _new_workspace_id(db, user_id):
 
 
 async def test_opening_the_partner_tab_issues_a_code_without_burning_the_bonus_window(db_session):
-    partner = await _make_workspace(db_session, "PartnerA")
+    partner = await make_workspace(db_session, "PartnerA")
 
     stats = await PartnerService(db_session).get_stats(partner.id)
 
@@ -124,7 +79,7 @@ async def test_opening_the_partner_tab_issues_a_code_without_burning_the_bonus_w
 
 
 async def test_the_bonus_window_starts_at_the_first_referral(db_session):
-    partner = await _make_workspace(db_session, "PartnerB")
+    partner = await make_workspace(db_session, "PartnerB")
     await PartnerService(db_session).get_stats(partner.id)
 
     await start_starter_bonus_window(db_session, partner.id)
@@ -135,22 +90,22 @@ async def test_the_bonus_window_starts_at_the_first_referral(db_session):
 
 
 async def test_enrollment_is_idempotent(db_session):
-    partner = await _make_workspace(db_session, "PartnerIdem", enrolled_days_ago=5)
+    partner = await make_workspace(db_session, "PartnerIdem", enrolled_days_ago=5)
     code, enrolled = partner.referral_code, partner.partner_enrolled_at
     await PartnerService(db_session).get_stats(partner.id)
-    assert partner.referral_code == code  # existing code/enrollment never overwritten
+    assert partner.referral_code == code
     assert partner.partner_enrolled_at == enrolled
 
 
 async def test_starter_bonus_inside_partner_window(db_session):
-    partner = await _make_workspace(db_session, "PartnerB", enrolled_days_ago=10)
-    old_client = await _make_workspace(
+    partner = await make_workspace(db_session, "PartnerB", enrolled_days_ago=10)
+    old_client = await make_workspace(
         db_session,
         "ClientOld",
         partner_id=partner.id,
         created_at=utcnow() - timedelta(days=400),
     )
-    await _add_payment(db_session, old_client.id, 50_000)
+    await add_payment(db_session, old_client.id, 50_000)
     acc = (await PartnerService(db_session).get_stats(partner.id)).accrued[0]
     assert acc.customers[0].commission == 10_000
     assert acc.bonus_expires_at is not None
@@ -158,18 +113,17 @@ async def test_starter_bonus_inside_partner_window(db_session):
 
 
 async def test_no_starter_bonus_after_partner_window(db_session):
-    partner = await _make_workspace(db_session, "PartnerC", enrolled_days_ago=120)
-    new_client = await _make_workspace(db_session, "ClientNew", partner_id=partner.id)  # created today
-    await _add_payment(db_session, new_client.id, 50_000)
+    partner = await make_workspace(db_session, "PartnerC", enrolled_days_ago=120)
+    new_client = await make_workspace(db_session, "ClientNew", partner_id=partner.id)
+    await add_payment(db_session, new_client.id, 50_000)
     acc = (await PartnerService(db_session).get_stats(partner.id)).accrued[0]
-    assert acc.customers[0].commission == 5_000  # 10%, window closed
+    assert acc.customers[0].commission == 5_000
     assert acc.bonus_expires_at is None
 
 
 async def test_starter_bonus_straddle_split(db_session):
-    # Payments inside the window earn +10пп, payments after it the base rate — split exactly.
-    partner = await _make_workspace(db_session, "PartnerS", enrolled_days_ago=200)
-    client = await _make_workspace(
+    partner = await make_workspace(db_session, "PartnerS", enrolled_days_ago=200)
+    client = await make_workspace(
         db_session,
         "ClientS",
         partner_id=partner.id,
@@ -178,8 +132,8 @@ async def test_starter_bonus_straddle_split(db_session):
     svc = PartnerService(db_session)
     prior_start = _prev_month_start(month_start(utcnow(), CONFIG.TIMEZONE), CONFIG.TIMEZONE)
     prior_end = month_start(utcnow(), CONFIG.TIMEZONE)
-    await _add_payment(db_session, client.id, 50_000, paid_at=prior_start + timedelta(days=2))  # in bonus window
-    await _add_payment(db_session, client.id, 50_000, paid_at=prior_start + timedelta(days=20))  # after window
+    await add_payment(db_session, client.id, 50_000, paid_at=prior_start + timedelta(days=2))
+    await add_payment(db_session, client.id, 50_000, paid_at=prior_start + timedelta(days=20))
     partner.partner_enrolled_at = prior_start - timedelta(days=STARTER_BONUS_DAYS - 10)
     await db_session.commit()
     period = await svc._compute_period(
@@ -192,69 +146,67 @@ async def test_starter_bonus_straddle_split(db_session):
     )
     c = period.accrued[0].customers[0]
     assert c.month_spend == 100_000
-    assert c.commission == 10_000 + 5_000  # 20% of 50000 + 10% of 50000
+    assert c.commission == 10_000 + 5_000
 
 
 async def test_no_bonus_without_enrollment_date(db_session):
-    # Legacy rows: referral_code present but no recorded acceptance date -> conservatively no bonus.
-    partner = await _make_workspace(db_session, "PartnerL")
+    partner = await make_workspace(db_session, "PartnerL")
     partner.referral_code = "LEGACYCODE12"
-    client = await _make_workspace(db_session, "ClientL", partner_id=partner.id)
-    await _add_payment(db_session, client.id, 50_000)
+    client = await make_workspace(db_session, "ClientL", partner_id=partner.id)
+    await add_payment(db_session, client.id, 50_000)
     await db_session.flush()
     acc = (await PartnerService(db_session).get_stats(partner.id)).accrued[0]
-    assert acc.customers[0].commission == 5_000  # 10%, no window
+    assert acc.customers[0].commission == 5_000
     assert acc.bonus_expires_at is None
 
 
 async def test_get_stats_excludes_failed_payments(db_session):
-    partner = await _make_workspace(db_session, "PartnerD", enrolled_days_ago=5)
-    referred = await _make_workspace(db_session, "ClientY", partner_id=partner.id)
-    await _add_payment(db_session, referred.id, 50_000, status=PaymentStatusEnum.FAILED)
+    partner = await make_workspace(db_session, "PartnerD", enrolled_days_ago=5)
+    referred = await make_workspace(db_session, "ClientY", partner_id=partner.id)
+    await add_payment(db_session, referred.id, 50_000, status=PaymentStatusEnum.FAILED)
     acc = (await PartnerService(db_session).get_stats(partner.id)).accrued[0]
     assert acc.gross_commission == 0
-    assert acc.customers == []  # spend 0 -> not listed
+    assert acc.customers == []
 
 
 async def test_excludes_cross_currency_payment_rows(db_session):
-    # A payment whose currency differs from the workspace's billing currency must never be summed.
-    partner = await _make_workspace(db_session, "PartnerX", enrolled_days_ago=200)
-    referred = await _make_workspace(db_session, "ClientX", partner_id=partner.id, currency=CurrencyEnum.RUB)
-    await _add_payment(db_session, referred.id, 50_000, currency=CurrencyEnum.KZT)  # mismatched row
-    await _add_payment(db_session, referred.id, 30_000, currency=CurrencyEnum.RUB)
+    partner = await make_workspace(db_session, "PartnerX", enrolled_days_ago=200)
+    referred = await make_workspace(db_session, "ClientX", partner_id=partner.id, currency=CurrencyEnum.RUB)
+    await add_payment(db_session, referred.id, 50_000, currency=CurrencyEnum.KZT)
+    await add_payment(db_session, referred.id, 30_000, currency=CurrencyEnum.RUB)
     acc = (await PartnerService(db_session).get_stats(partner.id)).accrued[0]
-    assert acc.customers[0].month_spend == 30_000  # KZT row excluded from the RUB workspace
+    assert acc.customers[0].month_spend == 30_000
 
 
 async def test_never_sums_across_currencies(db_session):
-    partner = await _make_workspace(db_session, "PartnerMC", enrolled_days_ago=1)
-    rub = await _make_workspace(db_session, "RubCo", partner_id=partner.id, currency=CurrencyEnum.RUB)
-    kzt = await _make_workspace(db_session, "KztCo", partner_id=partner.id, currency=CurrencyEnum.KZT)
-    await _add_payment(db_session, rub.id, 50_000, currency=CurrencyEnum.RUB)
-    await _add_payment(db_session, kzt.id, 80_000, currency=CurrencyEnum.KZT)
+    partner = await make_workspace(db_session, "PartnerMC", enrolled_days_ago=1)
+    rub = await make_workspace(db_session, "RubCo", partner_id=partner.id, currency=CurrencyEnum.RUB)
+    kzt = await make_workspace(db_session, "KztCo", partner_id=partner.id, currency=CurrencyEnum.KZT)
+    await add_payment(db_session, rub.id, 50_000, currency=CurrencyEnum.RUB)
+    await add_payment(db_session, kzt.id, 80_000, currency=CurrencyEnum.KZT)
     accrued = (await PartnerService(db_session).get_stats(partner.id)).accrued
     by_cur = {a.currency: a for a in accrued}
-    assert set(by_cur) == {"RUB", "KZT"}  # segregated, not merged
-    assert by_cur["RUB"].gross_commission == 10_000  # 20% of 50000 (partner in bonus window)
-    assert by_cur["KZT"].gross_commission == 16_000  # 20% of 80000
+    assert set(by_cur) == {"RUB", "KZT"}
+    assert by_cur["RUB"].gross_commission == 10_000
+    assert by_cur["KZT"].gross_commission == 16_000
 
 
 async def test_accrued_reconciles_customer_sum(db_session):
-    partner = await _make_workspace(db_session, "PartnerRec", enrolled_days_ago=200)
+    partner = await make_workspace(db_session, "PartnerRec", enrolled_days_ago=200)
     old = utcnow() - timedelta(days=200)
-    for i, amt in enumerate([30_000, 70_000, 0]):  # incl. a zero-spend referral (not listed, contributes 0)
-        co = await _make_workspace(db_session, f"RecCo{i}", partner_id=partner.id, created_at=old)
+    for i, amt in enumerate([30_000, 70_000, 0]):
+        co = await make_workspace(db_session, f"RecCo{i}", partner_id=partner.id, created_at=old)
         if amt:
-            await _add_payment(db_session, co.id, amt)
+            await add_payment(db_session, co.id, amt)
     acc = (await PartnerService(db_session).get_stats(partner.id)).accrued[0]
     assert acc.gross_commission == sum(c.commission for c in acc.customers)
-    assert acc.gross_commission == 10_000  # (30000 + 70000) * 10%
+    assert acc.gross_commission == 10_000
 
 
 async def test_a_threshold_crossed_this_month_raises_the_rate_only_next_month(db_session):
-    partner = await _make_workspace(db_session, "PartnerTier", enrolled_days_ago=200)
-    big = await _make_workspace(db_session, "BigCo", partner_id=partner.id, created_at=utcnow() - timedelta(days=200))
-    await _add_payment(db_session, big.id, 300_000_00)  # active MRR = 300k₽/3 = 100 000 ₽ -> integrator
+    partner = await make_workspace(db_session, "PartnerTier", enrolled_days_ago=200)
+    big = await make_workspace(db_session, "BigCo", partner_id=partner.id, created_at=utcnow() - timedelta(days=200))
+    await add_payment(db_session, big.id, 300_000_00)
     acc = (await PartnerService(db_session).get_stats(partner.id)).accrued[0]
 
     assert acc.tier == PartnerTierEnum.CONSULTANT
@@ -263,29 +215,29 @@ async def test_a_threshold_crossed_this_month_raises_the_rate_only_next_month(db
 
 
 async def test_month_boundary_splits_periods(db_session):
-    partner = await _make_workspace(db_session, "PartnerBound", enrolled_days_ago=200)
-    co = await _make_workspace(db_session, "BoundCo", partner_id=partner.id, created_at=utcnow() - timedelta(days=200))
+    partner = await make_workspace(db_session, "PartnerBound", enrolled_days_ago=200)
+    co = await make_workspace(db_session, "BoundCo", partner_id=partner.id, created_at=utcnow() - timedelta(days=200))
     cur = month_start(utcnow(), CONFIG.TIMEZONE)
-    await _add_payment(db_session, co.id, 100_000, paid_at=cur - timedelta(seconds=1))  # last second of prior month
-    await _add_payment(db_session, co.id, 200_000, paid_at=cur + timedelta(seconds=1))  # first second of current month
+    await add_payment(db_session, co.id, 100_000, paid_at=cur - timedelta(seconds=1))
+    await add_payment(db_session, co.id, 200_000, paid_at=cur + timedelta(seconds=1))
     svc = PartnerService(db_session)
     assert await svc.close_prior_month(partner.id) == 1
     stats = await svc.get_stats(partner.id)
     assert len(stats.statements) == 1
-    assert stats.statements[0].gross_commission == 10_000  # prior month: 10% of 100000
-    assert stats.accrued[0].gross_commission == 20_000  # current month: 10% of 200000
+    assert stats.statements[0].gross_commission == 10_000
+    assert stats.accrued[0].gross_commission == 20_000
 
 
 async def test_monthly_close_is_immutable_and_idempotent(db_session):
-    partner = await _make_workspace(db_session, "PartnerF", enrolled_days_ago=200)
-    referred = await _make_workspace(
+    partner = await make_workspace(db_session, "PartnerF", enrolled_days_ago=200)
+    referred = await make_workspace(
         db_session,
         "ClientZ",
         partner_id=partner.id,
         created_at=utcnow() - timedelta(days=200),
     )
     prior_payment_date = _prev_month_start(month_start(utcnow(), CONFIG.TIMEZONE), CONFIG.TIMEZONE) + timedelta(days=5)
-    await _add_payment(db_session, referred.id, 100_000, paid_at=prior_payment_date)
+    await add_payment(db_session, referred.id, 100_000, paid_at=prior_payment_date)
 
     svc = PartnerService(db_session)
     assert await svc.close_prior_month(partner.id) == 1
@@ -293,12 +245,11 @@ async def test_monthly_close_is_immutable_and_idempotent(db_session):
     s = stats.statements[0]
     assert s.status == "confirmed"
     assert s.currency == "RUB"
-    assert s.gross_commission == 10_000  # consultant 10%, partner window long closed
-    assert len(s.customers) == 1  # itemized line items survive the freeze
+    assert s.gross_commission == 10_000
+    assert len(s.customers) == 1
     assert s.customers[0].commission == 10_000
 
-    # a late payment lands in the already-closed prior month -> re-close is a no-op, the statement never moves
-    await _add_payment(db_session, referred.id, 500_000, paid_at=prior_payment_date + timedelta(days=1))
+    await add_payment(db_session, referred.id, 500_000, paid_at=prior_payment_date + timedelta(days=1))
     assert await svc.close_prior_month(partner.id) == 0
     stats2 = await svc.get_stats(partner.id)
     assert len(stats2.statements) == 1
@@ -306,30 +257,29 @@ async def test_monthly_close_is_immutable_and_idempotent(db_session):
 
 
 async def test_get_stats_never_writes_statements(db_session):
-    # The monthly close task owns statement creation; the read path must stay a pure read.
-    partner = await _make_workspace(db_session, "PartnerRead", enrolled_days_ago=200)
-    co = await _make_workspace(db_session, "ReadCo", partner_id=partner.id, created_at=utcnow() - timedelta(days=200))
-    await _add_payment(
+    partner = await make_workspace(db_session, "PartnerRead", enrolled_days_ago=200)
+    co = await make_workspace(db_session, "ReadCo", partner_id=partner.id, created_at=utcnow() - timedelta(days=200))
+    await add_payment(
         db_session,
         co.id,
         100_000,
         paid_at=_prev_month_start(month_start(utcnow(), CONFIG.TIMEZONE), CONFIG.TIMEZONE),
     )
     stats = await PartnerService(db_session).get_stats(partner.id)
-    assert stats.statements == []  # prior month has commission, but only the close task may freeze it
+    assert stats.statements == []
 
 
 async def test_close_partner_statements_task_covers_all_partners(db_session):
     prior_date = _prev_month_start(month_start(utcnow(), CONFIG.TIMEZONE), CONFIG.TIMEZONE) + timedelta(days=3)
     for name in ("TaskP1", "TaskP2"):
-        partner = await _make_workspace(db_session, name, enrolled_days_ago=200)
-        client = await _make_workspace(
+        partner = await make_workspace(db_session, name, enrolled_days_ago=200)
+        client = await make_workspace(
             db_session,
             f"{name}Client",
             partner_id=partner.id,
             created_at=utcnow() - timedelta(days=200),
         )
-        await _add_payment(db_session, client.id, 100_000, paid_at=prior_date)
+        await add_payment(db_session, client.id, 100_000, paid_at=prior_date)
 
     result = await close_partner_statements_task()
     assert result["failed"] == 0
@@ -338,8 +288,8 @@ async def test_close_partner_statements_task_covers_all_partners(db_session):
 
 async def test_close_task_finds_partner_after_the_last_referred_customer_was_deleted(db_session):
     prior_date = _prev_month_start(month_start(utcnow(), CONFIG.TIMEZONE), CONFIG.TIMEZONE) + timedelta(days=3)
-    partner = await _make_workspace(db_session, "RetainedTaskPartner", enrolled_days_ago=200)
-    client = await _make_workspace(db_session, "DeletedTaskClient", partner_id=partner.id)
+    partner = await make_workspace(db_session, "RetainedTaskPartner", enrolled_days_ago=200)
+    client = await make_workspace(db_session, "DeletedTaskClient", partner_id=partner.id)
     payment = Payment(
         workspace_id=client.id,
         partner_workspace_id=partner.id,
@@ -369,16 +319,15 @@ async def test_close_partner_statements_task_one_failure_does_not_stop_others(db
     prior_date = _prev_month_start(month_start(utcnow(), CONFIG.TIMEZONE), CONFIG.TIMEZONE) + timedelta(days=3)
     partners = []
     for name in ("FailP1", "FailP2"):
-        partner = await _make_workspace(db_session, name, enrolled_days_ago=200)
-        client = await _make_workspace(
+        partner = await make_workspace(db_session, name, enrolled_days_ago=200)
+        client = await make_workspace(
             db_session,
             f"{name}Client",
             partner_id=partner.id,
             created_at=utcnow() - timedelta(days=200),
         )
-        await _add_payment(db_session, client.id, 100_000, paid_at=prior_date)
+        await add_payment(db_session, client.id, 100_000, paid_at=prior_date)
         partners.append(partner)
-    # get_db rolls the session back when a task raises — commit so the poison can't wipe the fixtures.
     await db_session.commit()
 
     real_close = partner_module.PartnerService.close_prior_month
@@ -396,7 +345,7 @@ async def test_close_partner_statements_task_one_failure_does_not_stop_others(db
 
 
 async def test_create_user_valid_ref_sets_partner_id(db_session):
-    partner = await _make_workspace(db_session, "PartnerE")
+    partner = await make_workspace(db_session, "PartnerE")
     partner.referral_code = "TESTREFCODE1"
     await db_session.flush()
     user = await UserService(db_session).create_user(
@@ -419,30 +368,30 @@ async def test_create_user_unknown_ref_is_null(db_session):
 
 
 async def test_close_catches_up_missed_months(db_session):
-    partner = await _make_workspace(db_session, "PartnerCatchup", enrolled_days_ago=200)
-    co = await _make_workspace(
+    partner = await make_workspace(db_session, "PartnerCatchup", enrolled_days_ago=200)
+    co = await make_workspace(
         db_session,
         "CatchupCo",
         partner_id=partner.id,
         created_at=utcnow() - timedelta(days=200),
     )
     cur = month_start(utcnow(), CONFIG.TIMEZONE)
-    m1 = _prev_month_start(cur, CONFIG.TIMEZONE)  # prior month
-    m2 = _prev_month_start(m1, CONFIG.TIMEZONE)  # two months ago — its close was "missed"
-    await _add_payment(db_session, co.id, 100_000, paid_at=m2 + timedelta(days=2))
-    await _add_payment(db_session, co.id, 200_000, paid_at=m1 + timedelta(days=2))
+    m1 = _prev_month_start(cur, CONFIG.TIMEZONE)
+    m2 = _prev_month_start(m1, CONFIG.TIMEZONE)
+    await add_payment(db_session, co.id, 100_000, paid_at=m2 + timedelta(days=2))
+    await add_payment(db_session, co.id, 200_000, paid_at=m1 + timedelta(days=2))
 
     svc = PartnerService(db_session)
-    assert await svc.close_prior_month(partner.id) == 2  # both unclosed months frozen in one run
+    assert await svc.close_prior_month(partner.id) == 2
     by_period = {s.period_start: s.gross_commission for s in (await svc.get_stats(partner.id)).statements}
     assert by_period == {m2: 10_000, m1: 20_000}
     assert await svc.close_prior_month(partner.id) == 0
 
 
 async def test_mark_statement_paid_rejects_out_of_range(db_session):
-    partner = await _make_workspace(db_session, "PartnerPay", enrolled_days_ago=200)
-    co = await _make_workspace(db_session, "PayCo", partner_id=partner.id, created_at=utcnow() - timedelta(days=200))
-    await _add_payment(
+    partner = await make_workspace(db_session, "PartnerPay", enrolled_days_ago=200)
+    co = await make_workspace(db_session, "PayCo", partner_id=partner.id, created_at=utcnow() - timedelta(days=200))
+    await add_payment(
         db_session,
         co.id,
         100_000,
@@ -456,28 +405,28 @@ async def test_mark_statement_paid_rejects_out_of_range(db_session):
     assert stmt.gross_commission == 10_000
 
     with pytest.raises(ValueError, match="paid_amount_out_of_range"):
-        await svc.mark_statement_paid(stmt.id, 10_001)  # over owed (typo)
+        await svc.mark_statement_paid(stmt.id, 10_001)
     with pytest.raises(ValueError, match="paid_amount_out_of_range"):
-        await svc.mark_statement_paid(stmt.id, -1)  # negative
+        await svc.mark_statement_paid(stmt.id, -1)
     paid = await svc.mark_statement_paid(stmt.id, 7_500)
     assert paid.status == PartnerStatementStatusEnum.PAID
     assert paid.paid_amount == 7_500
 
 
 async def test_refund_nets_out_of_commission(db_session):
-    partner = await _make_workspace(db_session, "PartnerRefund", enrolled_days_ago=200)
-    co = await _make_workspace(db_session, "RefundCo", partner_id=partner.id, created_at=utcnow() - timedelta(days=200))
-    await _add_payment(db_session, co.id, 100_000)  # current month
+    partner = await make_workspace(db_session, "PartnerRefund", enrolled_days_ago=200)
+    co = await make_workspace(db_session, "RefundCo", partner_id=partner.id, created_at=utcnow() - timedelta(days=200))
+    await add_payment(db_session, co.id, 100_000)
     payment = (await db_session.execute(select(Payment).where(Payment.workspace_id == co.id))).scalar_one()
-    payment.refunded_amount = 40_000  # partial refund
+    payment.refunded_amount = 40_000
     db_session.add(PaymentRefund(payment_id=payment.id, amount_minor=40_000, provider_refund_id=None))
     await db_session.flush()
     acc = (await PartnerService(db_session).get_stats(partner.id)).accrued[0]
-    assert acc.gross_commission == 6_000  # 10% of net 60_000, not gross 100_000
+    assert acc.gross_commission == 6_000
 
 
 async def test_record_refund_caps_at_amount(db_session):
-    co = await _make_workspace(db_session, "RecordRefundCo")
+    co = await make_workspace(db_session, "RecordRefundCo")
     db_session.add(
         Payment(
             amount=100_000,
@@ -520,7 +469,7 @@ async def test_record_refund_claws_back_topup_balance(db_session, test_user, cre
     sub = (
         await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
     ).scalar_one()
-    assert sub.credit_balance == 0  # 70k balance < 100k refund → clamped at 0
+    assert sub.credit_balance == 0
     events = (
         (await db_session.execute(select(BalanceEntry).where(BalanceEntry.workspace_id == test_user.workspace_id)))
         .scalars()
@@ -648,16 +597,16 @@ async def test_crossing_a_tier_mid_month_pays_the_old_rate_for_that_month(
 
 
 async def test_a_level_is_held_for_three_calendar_months_after_the_revenue_falls_away(db_session):
-    partner = await _make_workspace(db_session, "PartnerHold", created_at=datetime(2027, 1, 1, tzinfo=UTC))
-    client = await _make_workspace(
+    partner = await make_workspace(db_session, "PartnerHold", created_at=datetime(2027, 1, 1, tzinfo=UTC))
+    client = await make_workspace(
         db_session,
         "ClientHold",
         partner_id=partner.id,
         created_at=datetime(2027, 1, 1, tzinfo=UTC),
     )
-    await _add_payment(db_session, client.id, 300_000_00, paid_at=datetime(2027, 2, 15, tzinfo=UTC))
+    await add_payment(db_session, client.id, 300_000_00, paid_at=datetime(2027, 2, 15, tzinfo=UTC))
     for month in range(3, 10):
-        await _add_payment(db_session, client.id, 1_000_00, paid_at=datetime(2027, month, 10, tzinfo=UTC))
+        await add_payment(db_session, client.id, 1_000_00, paid_at=datetime(2027, month, 10, tzinfo=UTC))
     await db_session.commit()
 
     with time_machine.travel(datetime(2027, 10, 1, tzinfo=UTC), tick=False):
@@ -686,19 +635,19 @@ async def test_a_level_is_held_for_three_calendar_months_after_the_revenue_falls
 
 
 async def test_a_weaker_currency_never_inherits_the_tier_another_currency_earned(db_session):
-    partner = await _make_workspace(db_session, "PartnerMulti", created_at=datetime(2027, 1, 1, tzinfo=UTC))
-    rub = await _make_workspace(db_session, "RubCo", partner_id=partner.id, created_at=datetime(2027, 1, 1, tzinfo=UTC))
-    kzt = await _make_workspace(
+    partner = await make_workspace(db_session, "PartnerMulti", created_at=datetime(2027, 1, 1, tzinfo=UTC))
+    rub = await make_workspace(db_session, "RubCo", partner_id=partner.id, created_at=datetime(2027, 1, 1, tzinfo=UTC))
+    kzt = await make_workspace(
         db_session,
         "KztCo",
         partner_id=partner.id,
         created_at=datetime(2027, 1, 1, tzinfo=UTC),
         currency=CurrencyEnum.KZT,
     )
-    await _add_payment(db_session, rub.id, 300_000_00, paid_at=datetime(2027, 2, 15, tzinfo=UTC))
+    await add_payment(db_session, rub.id, 300_000_00, paid_at=datetime(2027, 2, 15, tzinfo=UTC))
     for month in (3, 4, 5, 6, 7):
-        await _add_payment(db_session, rub.id, 1_000_00, paid_at=datetime(2027, month, 10, tzinfo=UTC))
-        await _add_payment(
+        await add_payment(db_session, rub.id, 1_000_00, paid_at=datetime(2027, month, 10, tzinfo=UTC))
+        await add_payment(
             db_session,
             kzt.id,
             5_000_00,
@@ -725,15 +674,15 @@ async def test_a_weaker_currency_never_inherits_the_tier_another_currency_earned
 
 
 async def test_a_month_with_no_commission_still_persists_the_protection_clock(db_session):
-    partner = await _make_workspace(db_session, "PartnerQuiet", created_at=datetime(2027, 1, 1, tzinfo=UTC))
-    client = await _make_workspace(
+    partner = await make_workspace(db_session, "PartnerQuiet", created_at=datetime(2027, 1, 1, tzinfo=UTC))
+    client = await make_workspace(
         db_session,
         "QuietCo",
         partner_id=partner.id,
         created_at=datetime(2027, 1, 1, tzinfo=UTC),
     )
-    await _add_payment(db_session, client.id, 300_000_00, paid_at=datetime(2027, 2, 15, tzinfo=UTC))
-    await _add_payment(db_session, client.id, 1_000_00, paid_at=datetime(2027, 3, 10, tzinfo=UTC))
+    await add_payment(db_session, client.id, 300_000_00, paid_at=datetime(2027, 2, 15, tzinfo=UTC))
+    await add_payment(db_session, client.id, 1_000_00, paid_at=datetime(2027, 3, 10, tzinfo=UTC))
     await db_session.commit()
 
     with time_machine.travel(datetime(2027, 6, 1, tzinfo=UTC), tick=False):
@@ -746,15 +695,15 @@ async def test_a_month_with_no_commission_still_persists_the_protection_clock(db
 
 
 async def test_the_dashboard_shows_the_rate_the_close_will_actually_freeze(db_session):
-    partner = await _make_workspace(db_session, "PartnerLive", created_at=utcnow() - timedelta(days=300))
-    client = await _make_workspace(
+    partner = await make_workspace(db_session, "PartnerLive", created_at=utcnow() - timedelta(days=300))
+    client = await make_workspace(
         db_session,
         "LiveCo",
         partner_id=partner.id,
         created_at=utcnow() - timedelta(days=300),
     )
     month_start_now = month_start(utcnow(), CONFIG.TIMEZONE)
-    await _add_payment(db_session, client.id, 300_000_00, paid_at=month_start_now + timedelta(hours=1))
+    await add_payment(db_session, client.id, 300_000_00, paid_at=month_start_now + timedelta(hours=1))
     await db_session.commit()
 
     stats = await PartnerService(db_session).get_stats(partner.id)
@@ -774,7 +723,7 @@ async def test_the_dashboard_shows_the_rate_the_close_will_actually_freeze(db_se
 
 
 async def test_crossing_a_threshold_notifies_the_partner_once(db_session):
-    partner = await _make_workspace(db_session, "PartnerPromoted", created_at=datetime(2027, 1, 1, tzinfo=UTC))
+    partner = await make_workspace(db_session, "PartnerPromoted", created_at=datetime(2027, 1, 1, tzinfo=UTC))
     owner = User(email=f"promoted-{uuid4().hex[:8]}@example.com", password_hash="x")
     db_session.add(owner)
     await db_session.flush()
@@ -786,14 +735,14 @@ async def test_crossing_a_threshold_notifies_the_partner_once(db_session):
             joined_at=utcnow(),
         )
     )
-    client = await _make_workspace(
+    client = await make_workspace(
         db_session,
         "PromotedCo",
         partner_id=partner.id,
         created_at=datetime(2027, 1, 1, tzinfo=UTC),
     )
-    await _add_payment(db_session, client.id, 300_000_00, paid_at=datetime(2027, 2, 15, tzinfo=UTC))
-    await _add_payment(db_session, client.id, 1_000_00, paid_at=datetime(2027, 3, 10, tzinfo=UTC))
+    await add_payment(db_session, client.id, 300_000_00, paid_at=datetime(2027, 2, 15, tzinfo=UTC))
+    await add_payment(db_session, client.id, 1_000_00, paid_at=datetime(2027, 3, 10, tzinfo=UTC))
     await db_session.commit()
 
     with (
@@ -809,14 +758,14 @@ async def test_crossing_a_threshold_notifies_the_partner_once(db_session):
 
 
 async def test_the_first_close_at_the_entry_level_is_not_announced_as_a_promotion(db_session):
-    partner = await _make_workspace(db_session, "PartnerEntry", enrolled_days_ago=200)
-    client = await _make_workspace(
+    partner = await make_workspace(db_session, "PartnerEntry", enrolled_days_ago=200)
+    client = await make_workspace(
         db_session,
         "EntryCo",
         partner_id=partner.id,
         created_at=utcnow() - timedelta(days=200),
     )
-    await _add_payment(
+    await add_payment(
         db_session,
         client.id,
         1_000_00,
@@ -952,8 +901,8 @@ def test_a_month_the_partner_owes_us_pays_zero_and_carries_the_debt_forward():
 
 
 async def test_closing_a_month_carries_the_previous_months_debt_into_it(db_session):
-    partner = await _make_workspace(db_session, "PartnerCarry", enrolled_days_ago=400)
-    referred = await _make_workspace(
+    partner = await make_workspace(db_session, "PartnerCarry", enrolled_days_ago=400)
+    referred = await make_workspace(
         db_session,
         "CarryCo",
         partner_id=partner.id,
@@ -979,7 +928,7 @@ async def test_closing_a_month_carries_the_previous_months_debt_into_it(db_sessi
             confirmed_at=utcnow(),
         )
     )
-    await _add_payment(db_session, referred.id, 100_000, paid_at=last_month + timedelta(days=5))
+    await add_payment(db_session, referred.id, 100_000, paid_at=last_month + timedelta(days=5))
     await db_session.commit()
 
     assert await PartnerService(db_session).close_prior_month(partner.id) == 1
@@ -1012,8 +961,8 @@ async def test_closing_a_month_carries_the_previous_months_debt_into_it(db_sessi
 )
 async def test_commission_and_active_mrr_use_received_money(db_session, currency, received, metadata, expected):
     with time_machine.travel(datetime(2027, 7, 20, tzinfo=UTC), tick=False):
-        partner = await _make_workspace(db_session, "CashPartner", currency=currency)
-        client = await _make_workspace(db_session, "CashClient", partner_id=partner.id, currency=currency)
+        partner = await make_workspace(db_session, "CashPartner", currency=currency)
+        client = await make_workspace(db_session, "CashClient", partner_id=partner.id, currency=currency)
         db_session.add(
             Payment(
                 workspace_id=client.id,
@@ -1042,7 +991,7 @@ async def test_a_partial_wire_topup_earns_commission_only_on_its_wallet_credit(
     monkeypatch,
 ):
     monkeypatch.setattr("src.services.payment_settlement.on_payment_credited", AsyncMock())
-    partner = await _make_workspace(db_session, "WirePartner")
+    partner = await make_workspace(db_session, "WirePartner")
     client = await db_session.get(Workspace, test_user.workspace_id)
     client.partner_id = partner.id
     sub = await create_subscription()
@@ -1070,9 +1019,9 @@ async def test_a_partial_wire_topup_earns_commission_only_on_its_wallet_credit(
 @pytest.mark.parametrize("refund_month", [8, 11])
 async def test_a_refund_reverses_the_frozen_bonus_even_after_the_schedule_changes(db_session, refund_month):
     with time_machine.travel(datetime(2027, 7, 15, tzinfo=UTC), tick=False):
-        partner = await _make_workspace(db_session, "FrozenBonus", enrolled_days_ago=5)
-        client = await _make_workspace(db_session, "FrozenBonusClient", partner_id=partner.id)
-        await _add_payment(db_session, client.id, 100_000)
+        partner = await make_workspace(db_session, "FrozenBonus", enrolled_days_ago=5)
+        client = await make_workspace(db_session, "FrozenBonusClient", partner_id=partner.id)
+        await add_payment(db_session, client.id, 100_000)
         await db_session.commit()
     service = PartnerService(db_session)
     with time_machine.travel(datetime(2027, 8, 1, tzinfo=UTC), tick=False):
@@ -1118,9 +1067,9 @@ async def test_a_refund_reverses_the_frozen_bonus_even_after_the_schedule_change
 
 async def test_partial_refunds_reverse_only_the_commission_remaining_after_the_original_close(db_session):
     with time_machine.travel(datetime(2027, 7, 15, tzinfo=UTC), tick=False):
-        partner = await _make_workspace(db_session, "NetBasis", enrolled_days_ago=5)
-        client = await _make_workspace(db_session, "NetBasisClient", partner_id=partner.id)
-        await _add_payment(db_session, client.id, 100_000)
+        partner = await make_workspace(db_session, "NetBasis", enrolled_days_ago=5)
+        client = await make_workspace(db_session, "NetBasisClient", partner_id=partner.id)
+        await add_payment(db_session, client.id, 100_000)
         payment = (await db_session.execute(select(Payment).where(Payment.workspace_id == client.id))).scalar_one()
         db_session.add_all(
             [
@@ -1146,9 +1095,9 @@ async def test_partial_refunds_reverse_only_the_commission_remaining_after_the_o
 
 async def test_split_kopeck_refunds_cannot_reverse_more_than_the_frozen_commission(db_session):
     with time_machine.travel(datetime(2027, 7, 15, tzinfo=UTC), tick=False):
-        partner = await _make_workspace(db_session, "SmallBasis")
-        client = await _make_workspace(db_session, "SmallBasisClient", partner_id=partner.id)
-        await _add_payment(db_session, client.id, 6)
+        partner = await make_workspace(db_session, "SmallBasis")
+        client = await make_workspace(db_session, "SmallBasisClient", partner_id=partner.id)
+        await add_payment(db_session, client.id, 6)
         payment = (await db_session.execute(select(Payment).where(Payment.workspace_id == client.id))).scalar_one()
         db_session.add_all(
             [
@@ -1175,10 +1124,10 @@ async def test_split_kopeck_refunds_cannot_reverse_more_than_the_frozen_commissi
 
 async def test_payment_allocations_preserve_customer_level_rounding(db_session):
     with time_machine.travel(datetime(2027, 7, 15, tzinfo=UTC), tick=False):
-        partner = await _make_workspace(db_session, "SplitBasis")
-        client = await _make_workspace(db_session, "SplitBasisClient", partner_id=partner.id)
-        await _add_payment(db_session, client.id, 5)
-        await _add_payment(db_session, client.id, 5)
+        partner = await make_workspace(db_session, "SplitBasis")
+        client = await make_workspace(db_session, "SplitBasisClient", partner_id=partner.id)
+        await add_payment(db_session, client.id, 5)
+        await add_payment(db_session, client.id, 5)
         await db_session.commit()
     with time_machine.travel(datetime(2027, 8, 1, tzinfo=UTC), tick=False):
         service = PartnerService(db_session)
@@ -1197,9 +1146,9 @@ async def test_payment_allocations_preserve_customer_level_rounding(db_session):
 
 async def test_a_legacy_refund_requires_reconciliation_without_rewriting_a_finalized_statement(db_session):
     with time_machine.travel(datetime(2027, 7, 15, tzinfo=UTC), tick=False):
-        partner = await _make_workspace(db_session, "LegacyAllocation", enrolled_days_ago=5)
-        client = await _make_workspace(db_session, "LegacyAllocationClient", partner_id=partner.id)
-        await _add_payment(db_session, client.id, 100_000)
+        partner = await make_workspace(db_session, "LegacyAllocation", enrolled_days_ago=5)
+        client = await make_workspace(db_session, "LegacyAllocationClient", partner_id=partner.id)
+        await add_payment(db_session, client.id, 100_000)
         payment = (await db_session.execute(select(Payment).where(Payment.workspace_id == client.id))).scalar_one()
         july = month_start(utcnow(), CONFIG.TIMEZONE)
         original = PartnerStatement(
@@ -1254,8 +1203,8 @@ async def test_a_legacy_refund_requires_reconciliation_without_rewriting_a_final
 
 async def test_stamped_partner_attribution_survives_customer_deletion_before_close(db_session):
     with time_machine.travel(datetime(2027, 7, 15, tzinfo=UTC), tick=False):
-        partner = await _make_workspace(db_session, "RetainedPartner")
-        client = await _make_workspace(db_session, "RetainedClient", partner_id=partner.id)
+        partner = await make_workspace(db_session, "RetainedPartner")
+        client = await make_workspace(db_session, "RetainedClient", partner_id=partner.id)
         customer_id = client.id
         payment = Payment(
             workspace_id=customer_id,
@@ -1308,9 +1257,9 @@ async def test_stamped_partner_attribution_survives_customer_deletion_before_clo
 
 
 async def test_a_stamped_payment_cannot_move_to_a_different_partner(db_session):
-    partner = await _make_workspace(db_session, "OriginalPartner")
-    other = await _make_workspace(db_session, "LaterPartner")
-    client = await _make_workspace(db_session, "MovedClient", partner_id=other.id)
+    partner = await make_workspace(db_session, "OriginalPartner")
+    other = await make_workspace(db_session, "LaterPartner")
+    client = await make_workspace(db_session, "MovedClient", partner_id=other.id)
     db_session.add(
         Payment(
             workspace_id=client.id,
@@ -1332,8 +1281,8 @@ async def test_a_stamped_payment_cannot_move_to_a_different_partner(db_session):
 
 @pytest.mark.parametrize("captured", [False, True])
 async def test_explicitly_direct_payment_never_uses_a_later_workspace_referral(db_session, captured):
-    partner = await _make_workspace(db_session, "LaterReferral")
-    customer = await _make_workspace(db_session, "OriginallyDirect", partner_id=partner.id)
+    partner = await make_workspace(db_session, "LaterReferral")
+    customer = await make_workspace(db_session, "OriginallyDirect", partner_id=partner.id)
     db_session.add(
         Payment(
             workspace_id=customer.id,
@@ -1365,10 +1314,10 @@ async def test_partner_deletion_preserves_bonus_tier_and_later_refund(
     notification = AsyncMock()
     monkeypatch.setattr("src.services.partner.notify_billing_event", notification)
     with time_machine.travel(datetime(2027, 7, 15, tzinfo=UTC), tick=False):
-        partner = await _make_workspace(db_session, "ArchivedTerms", currency=currency, enrolled_days_ago=5)
+        partner = await make_workspace(db_session, "ArchivedTerms", currency=currency, enrolled_days_ago=5)
         partner.partner_tier = PartnerTierEnum.INTEGRATOR
         partner.partner_tier_below_since = month_start(datetime(2027, 6, 15, tzinfo=UTC), CONFIG.TIMEZONE)
-        client = await _make_workspace(db_session, "ArchivedTermsClient", partner_id=partner.id, currency=currency)
+        client = await make_workspace(db_session, "ArchivedTermsClient", partner_id=partner.id, currency=currency)
         partner_id = partner.id
         enrolled_at = partner.partner_enrolled_at
         below_since = partner.partner_tier_below_since
@@ -1463,7 +1412,7 @@ async def test_pending_payment_settled_after_partner_deletion_closes_in_receipt_
 ):
     monkeypatch.setattr("src.services.payment_settlement.on_payment_credited", AsyncMock())
     with time_machine.travel(datetime(2027, 7, 15, tzinfo=UTC), tick=False):
-        partner = await _make_workspace(db_session, "PendingPartner", enrolled_days_ago=5)
+        partner = await make_workspace(db_session, "PendingPartner", enrolled_days_ago=5)
         partner_id = partner.id
         client = await db_session.get(Workspace, test_user.workspace_id)
         client.partner_id = partner_id
@@ -1524,10 +1473,10 @@ async def test_pending_payment_settled_after_partner_deletion_closes_in_receipt_
 
 async def test_archived_partner_empty_months_advance_the_existing_tier_protection_clock(db_session):
     with time_machine.travel(datetime(2027, 7, 15, tzinfo=UTC), tick=False):
-        partner = await _make_workspace(db_session, "ArchivedProtection")
+        partner = await make_workspace(db_session, "ArchivedProtection")
         partner.partner_tier = PartnerTierEnum.INTEGRATOR
         partner_id = partner.id
-        client = await _make_workspace(db_session, "ArchivedProtectionClient", partner_id=partner_id)
+        client = await make_workspace(db_session, "ArchivedProtectionClient", partner_id=partner_id)
         db_session.add(
             Payment(
                 workspace_id=client.id,
@@ -1569,9 +1518,9 @@ async def test_partner_close_progresses_across_more_than_one_batch_of_empty_mont
 ):
     monkeypatch.setattr("src.services.payment_settlement.on_payment_credited", AsyncMock())
     with time_machine.travel(datetime(2027, 7, 15, tzinfo=UTC), tick=False):
-        partner = await _make_workspace(db_session, "LongGapPartner", enrolled_days_ago=5)
+        partner = await make_workspace(db_session, "LongGapPartner", enrolled_days_ago=5)
         partner_id = partner.id
-        customer = await _make_workspace(db_session, "LongGapCustomer", partner_id=partner_id)
+        customer = await make_workspace(db_session, "LongGapCustomer", partner_id=partner_id)
         original = Payment(
             workspace_id=customer.id,
             partner_workspace_id=partner_id,

@@ -1,3 +1,5 @@
+import math
+
 import numpy as np
 import soxr
 
@@ -53,6 +55,56 @@ def resample_pcm16(data: bytes, from_rate: int, to_rate: int) -> bytes:
 
     resampled = soxr.resample(samples, from_rate, to_rate, quality="HQ")
     return resampled.astype(np.int16).tobytes()
+
+
+RESAMPLER_TAPS_PER_PHASE = 64
+RESAMPLER_KAISER_BETA = 8.6
+RESAMPLER_CUTOFF_RATIO = 0.9
+
+
+def _lowpass_taps(taps: int, cutoff_cycles_per_sample: float, gain: float) -> np.ndarray:
+    n = np.arange(taps) - (taps - 1) / 2
+    kernel = (
+        2
+        * cutoff_cycles_per_sample
+        * np.sinc(2 * cutoff_cycles_per_sample * n)
+        * np.kaiser(taps, RESAMPLER_KAISER_BETA)
+    )
+    return kernel * (gain / kernel.sum())
+
+
+class PcmResampler:
+    def __init__(self, from_rate: int, to_rate: int) -> None:
+        self.from_rate = from_rate
+        self.to_rate = to_rate
+        divisor = math.gcd(from_rate, to_rate)
+        self.up = to_rate // divisor
+        self.down = from_rate // divisor
+        self.taps = RESAMPLER_TAPS_PER_PHASE * self.up
+        cutoff_hz = min(from_rate, to_rate) / 2 * RESAMPLER_CUTOFF_RATIO
+        self._kernel = _lowpass_taps(self.taps, cutoff_hz / (from_rate * self.up), float(self.up))
+        self._tail = np.zeros(self.taps - 1, dtype=np.float64)
+        self._next = 0
+
+    def push(self, pcm: bytes) -> bytes:
+        if self.from_rate == self.to_rate or not pcm:
+            return pcm
+        samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float64)
+        if self.up > 1:
+            stuffed = np.zeros(len(samples) * self.up, dtype=np.float64)
+            stuffed[:: self.up] = samples
+        else:
+            stuffed = samples
+        block = np.concatenate((self._tail, stuffed))
+        filtered = np.convolve(block, self._kernel, mode="valid")
+        self._tail = block[-(self.taps - 1) :]
+        out = filtered[self._next :: self.down]
+        self._next = (self._next - len(filtered)) % self.down
+        return np.clip(np.rint(out), -32768, 32767).astype(np.int16).tobytes()
+
+    def reset(self) -> None:
+        self._tail = np.zeros(self.taps - 1, dtype=np.float64)
+        self._next = 0
 
 
 def pcm16_mix(a: bytes, b: bytes) -> bytes:

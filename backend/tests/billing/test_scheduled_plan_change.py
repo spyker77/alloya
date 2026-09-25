@@ -29,7 +29,7 @@ from src.services.financial_lock import lock_workspace_subscription
 from src.services.ledger import apply_balance_delta
 from src.services.payment import PaymentService
 from src.services.payment_errors import NoScheduledPlanChange, PrepaidPeriodChange, RenewalPaymentPending
-from src.services.renewal_settlement import renewal_bounds, settle_renewal_from_credit
+from src.services.renewal_settlement import renewal_bounds
 from src.services.subscription_period import effective_plan
 from src.services.subscription_renewal import process_subscription_renewal
 from src.services.subscription_schedule import payment_renews_this_subscription
@@ -257,43 +257,6 @@ async def test_divergent_renewal_boundary_reconciles_usage_once(
         assert sub.cycle_debit_minor == expected_debit
         assert sub.credit_balance == 100_000
         assert await billing_violations(db_session, test_user.workspace_id) == []
-
-
-@pytest.fixture
-async def prepaid_usage_world(committed_billing_world, request):
-    world = committed_billing_world
-    with time_machine.travel(datetime(2026, 9, 8, 12, tzinfo=UTC), tick=False):
-        async with db_context() as db:
-            sub = await lock_workspace_subscription(db, world.workspace_id)
-            sub.plan.included_minutes = 10_000
-            sub.plan.monthly_price = 9_990_000
-            sub.plan.is_active = True
-            sub.billing_anchor_day = 9
-            aligned = getattr(request, "param", False)
-            sub.usage_anchor_day = 9 if aligned else 1
-            sub.current_period_start = datetime(2026, 8, 9, tzinfo=UTC)
-            sub.current_period_end = datetime(2026, 9, 9, tzinfo=UTC)
-            sub.usage_cycle_start = datetime(2026, 8, 9, tzinfo=UTC) if aligned else datetime(2026, 9, 1, tzinfo=UTC)
-            sub.cycle_bundle_seconds_used = 203_940
-            cheap = BillingPlan(
-                name="Downgrade",
-                slug=f"downgrade-{uuid4().hex}",
-                tier="test",
-                monthly_price=990_000,
-                currency=sub.plan.currency,
-                included_minutes=1_000,
-                price_per_extra_minute=1_800,
-                is_active=True,
-                sort_order=99,
-            )
-            db.add(cheap)
-            await apply_balance_delta(db, sub, -250, BalanceReasonEnum.PHONE_RENTAL)
-            await settle_renewal_from_credit(db, sub, cheap, cheap.monthly_price)
-            await db.commit()
-            assert sub.previous_plan_id == world.plan_id
-            assert sub.cycle_bundle_seconds_used == 203_940
-            assert sub.cycle_debit_minor == 250
-    return world
 
 
 async def _uncaptured_calls(world, count, at):
@@ -746,16 +709,6 @@ async def test_an_issued_renewal_honors_its_terms_after_a_catalogue_change(
         invoices = (await db_session.execute(select(Invoice).where(Invoice.payment_id == payment.id))).scalars().all()
         assert len(invoices) == 1
         assert invoices[0].subtotal == cheap.monthly_price
-
-
-@pytest.fixture
-async def cheaper_plan(create_billing_plan):
-    return await create_billing_plan(slug="scheduled-down", monthly_price=100_000)
-
-
-@pytest.fixture
-async def pricier_plan(create_billing_plan):
-    return await create_billing_plan(slug="scheduled-up", monthly_price=300_000)
 
 
 async def test_a_downgrade_is_scheduled_for_the_period_end_and_moves_no_money(

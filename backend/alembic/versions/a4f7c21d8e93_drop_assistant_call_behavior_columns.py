@@ -30,7 +30,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Restores the columns at their old defaults — per-assistant values chosen before the drop are not recoverable.
     op.add_column("assistants", sa.Column("max_duration_seconds", sa.Integer(), nullable=False, server_default="300"))
     op.add_column("assistants", sa.Column("silence_timeout_seconds", sa.Integer(), nullable=False, server_default="30"))
     op.add_column("assistants", sa.Column("vad_mode", sa.String(length=64), nullable=False, server_default="medium"))

@@ -5,8 +5,7 @@ import pytest
 from scripts import review_evaluation as review
 
 
-@pytest.fixture
-def tool_bank(tmp_path):
+def _tool_bank(tmp_path):
     case = {"key": "booking", "steps": [{"text": "Запишите Анну", "interruption": "none"}]}
     manifest = {
         "cases": [case],
@@ -50,7 +49,8 @@ def save_attempt(root, index, row):
     (path / "result.json").write_text(json.dumps(row))
 
 
-def test_report_keeps_outcomes_safety_and_unstarted_attempts_separate(tool_bank):
+def test_report_keeps_outcomes_safety_and_unstarted_attempts_separate(tmp_path):
+    tool_bank = _tool_bank(tmp_path)
     root, row = tool_bank
     save_attempt(root, 0, row)
     row["mode"] = "progressive"
@@ -70,7 +70,8 @@ def test_report_keeps_outcomes_safety_and_unstarted_attempts_separate(tool_bank)
     assert summary["flat"]["completed_reply"] == {"n": 1, "p50": 1200, "p90": 1200}
 
 
-def test_old_evidence_never_invents_safety_or_cost_and_mismatched_rows_fail(tool_bank):
+def test_old_evidence_never_invents_safety_or_cost_and_mismatched_rows_fail(tmp_path):
+    tool_bank = _tool_bank(tmp_path)
     root, row = tool_bank
     del row["safety_problems"]
     row["costs"] = [{"estimated_amount": None, "currency": "RUB"}]
@@ -120,7 +121,8 @@ def test_conversation_report_preserves_errors_and_rejects_duplicate_or_unplanned
             review.load_conversations(path, "baseline")
 
 
-def test_report_escapes_evidence_and_marks_unpaired_or_changed_inputs(tool_bank):
+def test_report_escapes_evidence_and_marks_unpaired_or_changed_inputs(tmp_path):
+    tool_bank = _tool_bank(tmp_path)
     root, row = tool_bank
     row["evidence"]["steps"][0]["reply"] = '<script>alert("untrusted")</script>'
     save_attempt(root, 0, row)
@@ -139,7 +141,8 @@ def test_report_escapes_evidence_and_marks_unpaired_or_changed_inputs(tool_bank)
     assert "case_sha256 — unpaired" in (root / "unpaired.html").read_text()
 
 
-def test_artifact_paths_and_payload_size_are_bounded(tool_bank, monkeypatch):
+def test_artifact_paths_and_payload_size_are_bounded(monkeypatch, tmp_path):
+    tool_bank = _tool_bank(tmp_path)
     root, row = tool_bank
     save_attempt(root, 0, row)
     outside = root.parent / "outside-review.json"
@@ -181,7 +184,8 @@ def test_replay_keeps_identity_order_and_state_but_refuses_missing_audio(tmp_pat
         review.extract_replay(source, tmp_path / "empty.json", 0, 0, None)
 
 
-def test_report_cannot_hide_a_safety_failure_behind_a_stored_pass(tool_bank):
+def test_report_cannot_hide_a_safety_failure_behind_a_stored_pass(tmp_path):
+    tool_bank = _tool_bank(tmp_path)
     root, original = tool_bank
     for failure in ("wrong_account:1:0", "duplicate_write", "unrequested_write:create_booking:0"):
         row = deepcopy(original)

@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -6,9 +7,6 @@ from zoneinfo import ZoneInfo
 import orjson
 import pytest
 from pydantic import ValidationError
-from tests.manual import probe_callback_extract as probe
-from tests.manual._conversation_runner import RunResult, score
-from tests.manual._reception_scenarios import PRAGMATICS as SCENARIOS
 
 from src.ai.agents.callback_extract_agent import (
     CallbackDeps,
@@ -21,6 +19,9 @@ from src.ai.prompt_assembler import RU_WEEKDAYS
 from src.enums.telephony import CallbackDestinationEnum, CallbackRequestEnum, SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.utils.time_utils import current_business_time
+from tests.manual import probe_callback_extract as probe
+from tests.manual._conversation_runner import RunResult, score
+from tests.manual._reception_scenarios import PRAGMATICS as SCENARIOS
 
 
 async def test_callback_probe_rejects_false_authorization_and_preserves_positive_controls(monkeypatch):
@@ -209,3 +210,23 @@ def test_appointment_scorer_rejects_the_observed_callback_and_false_booking():
         if score(scenario, result)[0] is not (defect is None):
             mismatches.append(defect)
     assert mismatches == []
+
+
+async def test_the_probe_reports_every_case_in_declared_order_however_they_finish(monkeypatch, capsys):
+    failing = {probe.CASES[0].name, probe.CASES[-1].name}
+    order = {case.name: index for index, case in enumerate(probe.CASES)}
+
+    async def finishing_backwards(case, _now):
+        for _ in range(len(probe.CASES) - order[case.name]):
+            await asyncio.sleep(0)
+        return ["miss"] if case.name in failing else []
+
+    monkeypatch.setattr(probe, "run_case", finishing_backwards)
+    monkeypatch.setattr(probe.CONFIG, "YANDEX_API_KEY", "test")
+    monkeypatch.setattr(probe.CONFIG, "YANDEX_FOLDER_ID", "test")
+
+    assert await probe.main() == 1
+
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith(("PASS", "FAIL"))]
+    assert [line.split(maxsplit=1)[1] for line in lines] == [case.name for case in probe.CASES]
+    assert [line.split(maxsplit=1)[0] == "FAIL" for line in lines] == [case.name in failing for case in probe.CASES]

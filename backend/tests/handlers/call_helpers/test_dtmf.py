@@ -3,7 +3,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import orjson
-from tests.handlers._factories import DrivenClock, make_call_handler
 
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers import control_plane as control_plane_module
@@ -15,6 +14,7 @@ from src.handlers.call_helpers.dtmf import (
     CallDTMFHandler,
 )
 from src.handlers.call_helpers.turn_engine import TurnEngine
+from tests.handlers._factories import DrivenClock, make_call_handler
 
 
 def _rig():
@@ -57,6 +57,19 @@ async def test_hash_flushes_the_entry_as_a_full_caller_turn():
     assert sent[1]["type"] == "response.create"
 
 
+async def test_a_keypad_entry_withdraws_the_open_directives_before_it_reaches_the_model():
+    dtmf, handler, ws, _clock = _rig()
+    await handler._cp_send_directive(ws, "Не вызывай инструменты в этом ответе.")
+    [directive] = _sent(ws)
+
+    for digit in "8953#":
+        await dtmf.handle_digit(digit, ws)
+
+    entry = _sent(ws)[1:]
+    assert entry[0] == {"type": "conversation.item.delete", "item_id": directive["item"]["id"]}
+    assert [frame["type"] for frame in entry[1:]] == ["conversation.item.create", "response.create"]
+
+
 async def test_a_pause_after_the_last_key_flushes_without_hash():
     dtmf, handler, ws, clock = _rig()
 
@@ -65,7 +78,7 @@ async def test_a_pause_after_the_last_key_flushes_without_hash():
     clock.advance(DTMF_INTERDIGIT_FLUSH_SECONDS - 1.0)
     await dtmf.tick(ws)
 
-    handler._cp_on_caller_turn.assert_not_called()  # still typing — a slow caller must not be cut mid-entry
+    handler._cp_on_caller_turn.assert_not_called()
 
     clock.advance(2.0)
     await dtmf.tick(ws)

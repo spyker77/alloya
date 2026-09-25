@@ -110,8 +110,8 @@ async def test_executor_create_lead_sends_documented_complex_body(patch_integrat
         },
     )
 
-    assert output.external_ref == "4242"  # the id rides external_ref; the caller must not hear it
-    assert "amocrm" not in output.text.lower()  # the CALLER hears this — never name the back-office
+    assert output.external_ref == "4242"
+    assert "amocrm" not in output.text.lower()
     assert output.wrote is True
     assert captured["path"] == "/api/v4/leads/complex"
     body = captured["body"]
@@ -149,7 +149,7 @@ async def test_executor_create_lead_links_existing_contact_by_id(patch_integrati
     )
 
     lead = captured["body"][0]
-    assert lead["_embedded"]["contacts"] == [{"id": 99}]  # documented link form is the id alone
+    assert lead["_embedded"]["contacts"] == [{"id": 99}]
 
 
 async def test_executor_create_lead_rejects_non_integer_contact_id(patch_integration_client):
@@ -215,7 +215,7 @@ async def test_executor_find_contact_returns_match(patch_integration_client):
         {"query": "+79991234567"},
     )
     assert "Анна" in output.text
-    assert "99" in output.text  # a READ hands the id back so the model can chain the next tool
+    assert "99" in output.text
 
 
 async def test_executor_find_contact_handles_no_match(patch_integration_client):

@@ -6,22 +6,23 @@ import os
 import orjson
 import pytest
 import websockets
+
+from src.config import CONFIG
+from src.handlers.call_helpers.session import BROWSER_AUDIO_FORMAT
 from tests.e2e._kb_probe import GROUNDED, HEARD_STEMS, INVENTED, QUESTION, hits
 from tests.e2e.conftest import CALLED, login, ws_subprotocols, ws_url
 from tests.e2e.seed import WEB_CALLER_PASSWORD, seed_dashboard_user, seed_kb_assistant
 from tests.e2e.speaking_participant import speaking_participant, speech_pcm
 
-from src.config import CONFIG
-
 pytestmark = [pytest.mark.e2e, pytest.mark.kbgrounding]
 
 
-WEB_RATE = 24000  # web_call.py: browser leg is 24 kHz PCM16
-WEB_FRAME = WEB_RATE // 50 * 2  # 20 ms
+WEB_RATE = BROWSER_AUDIO_FORMAT["rate"]
+WEB_FRAME = WEB_RATE * 2 * 20 // 1000
 TRAILING_SILENCE_S = 1.2
 RUNS = int(os.environ.get("KB_GROUNDING_RUNS", "1"))
 logger = logging.getLogger(__name__)
-MAX_TELEPHONY_DEFICIT = 0.25  # how far below the web arm telephony may sit before it counts as degradation
+MAX_TELEPHONY_DEFICIT = 0.25
 
 
 async def _grew(fetch, workspace_id, needles, floor: int, timeout=30) -> bool:
@@ -47,7 +48,7 @@ async def _telephony_arm(dial_and_await_room, assistant_transcripts, workspace_m
         room,
         "kb-probe",
     ) as say:
-        await asyncio.sleep(5)  # let the SIP leg finish establishing; 3s dropped the question intermittently
+        await asyncio.sleep(5)
         await say.text(QUESTION)
 
     heard = await _grew(workspace_messages, workspace_id, HEARD_STEMS, heard_floor)
@@ -72,12 +73,12 @@ async def _web_arm(assistant_id, token) -> bool:
 
         reader = asyncio.create_task(pump())
         try:
-            await asyncio.sleep(3)  # let the greeting land, as the telephony arm does
+            await asyncio.sleep(3)
             pcm = speech_pcm(QUESTION, sample_rate=WEB_RATE) + b"\x00" * int(WEB_RATE * TRAILING_SILENCE_S) * 2
             for at in range(0, len(pcm), WEB_FRAME):
                 frame = base64.b64encode(pcm[at : at + WEB_FRAME]).decode()
                 await ws.send(orjson.dumps({"type": "audio", "audio": frame}).decode())
-                await asyncio.sleep(0.02)  # pace like a browser so the server VAD closes the turn normally
+                await asyncio.sleep(0.02)
             for _ in range(30):
                 if hits(heard, GROUNDED):
                     break
@@ -94,7 +95,7 @@ async def test_kb_grounding_over_telephony_matches_the_web_leg(
     assistant_transcripts,
     workspace_messages,
 ):
-    workspace_id, assistant_id = await seed_kb_assistant(CALLED)
+    workspace_id, assistant_id = await seed_kb_assistant(CALLED, False)
     token = await login(await seed_dashboard_user(workspace_id), WEB_CALLER_PASSWORD)
 
     tel_heard = tel_hits = web_hits = 0

@@ -24,9 +24,6 @@ from src.services.telephony_cost import (
 )
 from src.utils.time_utils import utcnow
 
-# Mirrors TEST_USD_TO_RUB seeded into Redis by the autouse _seed_fx_rate fixture in conftest.
-USD_TO_RUB = 77.0
-
 
 async def test_resolve_providers_none_does_not_assume_a_carrier(db_session):
     result = await _resolve_providers(db_session, [None])
@@ -51,8 +48,6 @@ async def test_resolve_providers_batches_in_single_query(db_session, create_phon
     p2 = await create_phone_number(provider=TelephonyProviderEnum.LIVEKIT)
     bogus = uuid4()
 
-    # Pass mixed ids (including duplicates + None) so the helper has to
-    # de-dupe, handle unknowns, and still return a single entry per input.
     result = await _resolve_providers(db_session, [p1.id, None, p2.id, p1.id, bogus])
     assert result[p1.id].provider == TelephonyProviderEnum.LIVEKIT
     assert result[p2.id].provider == TelephonyProviderEnum.LIVEKIT
@@ -88,7 +83,6 @@ async def test_reconcile_empty_returns_zeros(db_session):
 
 async def test_reconcile_skips_when_price_none(create_call, create_phone_number):
     phone = await create_phone_number(provider=TelephonyProviderEnum.LIVEKIT)
-    # duration 0 → exolve pricing yields no billable cost → skipped.
     await create_call(
         call_sid="LK_zero",
         ended_at=utcnow(),
@@ -149,7 +143,7 @@ async def test_reconcile_livekit_uses_exolve_pricing(create_call, create_phone_n
         call_sid="LK_exolve_test",
         ended_at=utcnow(),
         phone_number_id=phone.id,
-        called_number="+79991234567",  # RU mobile → 1.76 ₽/min
+        called_number="+79991234567",
         duration=60,
     )
 
@@ -162,7 +156,7 @@ async def test_reconcile_livekit_uses_exolve_pricing(create_call, create_phone_n
 
     assert len(events) == 1
     assert events[0].source == "exolve"
-    assert events[0].amount_minor == round(1.76 * 100)  # 1.76 ₽ → 176 kopecks (USD round-trip cancels out)
+    assert events[0].amount_minor == round(1.76 * 100)
     assert events[0].detail["cost_rub"] == 1.76
     assert events[0].detail["called_number"] == "+79991234567"
 
@@ -228,7 +222,7 @@ async def test_reconcile_byoc_sip_call_has_zero_carrier_cost(create_call, create
         call_sid="LK_byoc_own_trunk",
         ended_at=utcnow(),
         phone_number_id=phone.id,
-        called_number="+79991234567",  # would price at 1.76 ₽/min on a rented number
+        called_number="+79991234567",
         duration=60,
     )
 
@@ -268,7 +262,7 @@ async def test_reconcile_prices_the_operator_leg_of_a_transferred_call(create_ca
         events = list(result.scalars().all())
     assert len(events) == 1
     assert events[0].detail["to"] == "+79995556677" and events[0].detail["leg"] == "operator"
-    assert events[0].amount_minor > 0  # the leg we hold for the whole human conversation is now on the ledger
+    assert events[0].amount_minor > 0
 
 
 async def test_reconcile_without_a_transfer_records_no_operator_leg(create_call, create_phone_number):

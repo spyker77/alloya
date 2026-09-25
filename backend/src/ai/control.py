@@ -8,7 +8,7 @@ import orjson
 from pydantic_ai.usage import RunUsage
 
 from src.ai.agents.call_end_agent import call_end_agent
-from src.ai.agents.control_agent import CallerIntentEnum, ControlAction, SideActionEnum, control_agent
+from src.ai.agents.control_agent import CallerIntentEnum, ControlAction, SideActionEnum, control_agent, intent_agent
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.schemas.call import TeammateRef
@@ -16,11 +16,20 @@ from src.schemas.call import TeammateRef
 logger = logging.getLogger(__name__)
 
 CONTROL_TIMEOUT = 6.0
+INTENT_TIMEOUT = 2.0
 TRANSCRIPT_TURNS = 12
 ROUTE_MIN_CONFIDENCE = 0.6
 TERMINAL_MIN_CONFIDENCE = 0.75
 SIDE_ACTION_MIN_CONFIDENCE = 0.75
 INTENT_MIN_CONFIDENCE = 0.75
+
+
+@dataclass(frozen=True)
+class IntentOutcome:
+    intent: CallerIntentEnum
+    confidence: float
+    usage: RunUsage | None
+    failed: bool
 
 
 @dataclass(frozen=True)
@@ -89,6 +98,36 @@ TRANSCRIPT_INSTRUCTIONS = (
 )
 
 
+async def decide_intent(
+    messages: list[MessageInput],
+    current_name: str,
+    current_specialty: str | None,
+) -> IntentOutcome:
+    convo = [m for m in messages if m.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)]
+    if not any(m.speaker == SpeakerEnum.CALLER for m in convo):
+        return IntentOutcome(CallerIntentEnum.UNKNOWN, 0.0, None, True)
+    prompt = (
+        f"СЕЙЧАС разговор ведёт: {current_name}.\n"
+        f"Его собственная зона: {current_specialty or '—'}.\n\n"
+        f"Разговор (JSON):\n{_format_transcript(convo)}"
+    )
+    started = time.monotonic()
+    try:
+        async with asyncio.timeout(INTENT_TIMEOUT):
+            result = await intent_agent.run(prompt, instructions=TRANSCRIPT_INSTRUCTIONS)
+    except TimeoutError:
+        logger.warning(f"Control pre-verdict timed out after {INTENT_TIMEOUT}s")
+        return IntentOutcome(CallerIntentEnum.UNKNOWN, 0.0, None, True)
+    except Exception:
+        logger.exception("Control pre-verdict failed")
+        return IntentOutcome(CallerIntentEnum.UNKNOWN, 0.0, None, True)
+    elapsed_ms = (time.monotonic() - started) * 1000
+    decision = result.output
+    intent = decision.intent if decision.confidence >= INTENT_MIN_CONFIDENCE else CallerIntentEnum.UNKNOWN
+    logger.info(f"Control: pre-verdict intent={intent.value} conf={decision.confidence:.2f} ({elapsed_ms:.0f}ms)")
+    return IntentOutcome(intent, decision.confidence, result.usage, False)
+
+
 async def decide_action(
     messages: list[MessageInput],
     teammates: list[TeammateRef],
@@ -96,6 +135,7 @@ async def decide_action(
     current_specialty: str | None,
     announced_handoff: bool,
     completed_actions: Mapping[SideActionEnum, str],
+    booking_in_flight: bool,
 ) -> ControlOutcome:
     convo = [m for m in messages if m.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)]
     if not any(m.speaker == SpeakerEnum.CALLER for m in convo):
@@ -132,7 +172,7 @@ async def decide_action(
         )
         actions = []
     actions = list(dict.fromkeys(actions))
-    if SideActionEnum.SCHEDULE_CALLBACK not in completed_actions:
+    if SideActionEnum.SCHEDULE_CALLBACK not in completed_actions and not booking_in_flight:
         actions = [action for action in actions if action is not SideActionEnum.CANCEL_CALLBACK]
     if SideActionEnum.OPT_OUT in actions:
         actions = [SideActionEnum.OPT_OUT] + [
@@ -149,6 +189,10 @@ async def decide_action(
         reason=decision.reason,
         confidence=decision.confidence,
         intent=decision.intent if decision.confidence >= INTENT_MIN_CONFIDENCE else CallerIntentEnum.UNKNOWN,
+    )
+    logger.info(
+        f"Control: {decision.action.value} intent={outcome.intent.value} conf={decision.confidence:.2f} "
+        f"({elapsed_ms:.0f}ms)"
     )
     if decision.action is ControlAction.END and outcome.intent in (CallerIntentEnum.QUESTION, CallerIntentEnum.HOLD):
         logger.info(f"Control: ignoring END conflicting with caller intent {outcome.intent.value}")

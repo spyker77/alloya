@@ -6,7 +6,7 @@ from pathlib import Path
 
 from src.config import CONFIG
 
-from ._caller_actor import CORPUS, MODEL, OUTPUT_DIR, save_mp3, source_rate, synthesize
+from ._caller_actor import CORPUS, MODEL, OUTPUT_DIR, clip_seconds, save_mp3, source_args, synthesize
 
 
 def main() -> int:
@@ -29,11 +29,10 @@ def main() -> int:
     chosen = [a for a in CORPUS if not args.only or a.id in args.only]
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     for actor in chosen:
-        pcm, mime = synthesize(client, actor, MODEL)
-        rate = source_rate(mime)
+        payload, mime = synthesize(client, actor, MODEL)
         target = OUTPUT_DIR / f"{actor.id}.mp3"
-        save_mp3(pcm, rate, target)
-        seconds = len(pcm) / 2 / rate
+        save_mp3(payload, source_args(mime), target)
+        seconds = clip_seconds(payload, mime)
         print(
             f"{actor.id:28s} {actor.voice:12s} {mime:28s} {seconds:5.1f}s -> {target.relative_to(Path.cwd()) if target.is_relative_to(Path.cwd()) else target}"
         )

@@ -11,17 +11,14 @@ from src.enums.common import CurrencyEnum
 from src.models.cost_event import CostEvent
 from src.services.cost_tracking import CostService, VendorSpend, record_rental_cost
 from src.utils.time_utils import utcnow
+from tests.conftest import TEST_USD_TO_RUB
 
-# Mirrors TEST_USD_TO_RUB seeded into Redis by the autouse _seed_fx_rate fixture in conftest.
-USD_TO_RUB = 77.0
-
-_CHAT_MODEL = "gpt-5.6-sol"  # input=5.00 USD/M, output=30.00 USD/M
-_REALTIME_MODEL = "gpt-realtime-2.1"  # OpenAI realtime (audio billed per token)
-_YANDEX_REALTIME = "speech-realtime-260528"  # Yandex realtime (audio billed per second)
+_CHAT_MODEL = "gpt-6-sol"
+_REALTIME_MODEL = "gpt-realtime-2.1"
+_YANDEX_REALTIME = "speech-realtime-260528"
 
 
 async def test_record_cost_realtime_token_billed(create_call, test_user, db_session):
-    # OpenAI realtime: audio billed per token. Raw units are stored for re-pricing.
     call = await create_call()
     await db_session.commit()
 
@@ -40,17 +37,16 @@ async def test_record_cost_realtime_token_billed(create_call, test_user, db_sess
         select(CostEvent).where(CostEvent.call_id == call.id, CostEvent.category == CostCategoryEnum.REALTIME_TOKENS)
     )
     event = result.scalar_one()
-    assert event.amount_minor == round(expected_usd * USD_TO_RUB * 100)
+    assert event.amount_minor == round(expected_usd * TEST_USD_TO_RUB * 100)
     assert event.currency == CurrencyEnum.RUB
     assert event.source == _REALTIME_MODEL
     assert event.detail["usage"]["input_text_token"] == 100
     assert event.detail["usage"]["output_audio_token"] == 200
     assert event.detail["provider_cost_usd"] == pytest.approx(expected_usd)
-    assert event.detail["usd_to_rub"] == USD_TO_RUB
+    assert event.detail["usd_to_rub"] == TEST_USD_TO_RUB
 
 
 async def test_record_cost_yandex_realtime_additive(create_call, test_user, db_session):
-    # Yandex realtime: same path, but priced as text tokens + audio SECONDS (additive).
     call = await create_call()
     await db_session.commit()
 
@@ -68,18 +64,14 @@ async def test_record_cost_yandex_realtime_additive(create_call, test_user, db_s
     assert event.source == _YANDEX_REALTIME
     assert event.detail["usage"]["input_audio_second"] == 10.0
     assert event.detail["usage"]["output_text_token"] == 1_000
-    # Token component is real, not dropped — compare ₽ to ₽, the detail field is USD.
     assert expected_rub > price_usage(_YANDEX_REALTIME, {Unit.INPUT_AUDIO_SECOND: 10.0})
 
 
 @pytest.mark.parametrize(
     "model,units,expected_log",
     [
-        # All-zero usage → silent skip (no event, no warning).
         (_REALTIME_MODEL, {Unit.INPUT_TEXT_TOKEN: 0, Unit.OUTPUT_TEXT_TOKEN: 0}, None),
-        # Positive usage the model doesn't price (audio-seconds on an OpenAI model) → warn.
         (_REALTIME_MODEL, {Unit.INPUT_AUDIO_SECOND: 30.0}, "Zero cost"),
-        # Unknown model → price_usage raises KeyError, swallowed and logged.
         ("model-does-not-exist", {Unit.OUTPUT_TEXT_TOKEN: 100}, "Failed to record"),
     ],
 )
@@ -122,13 +114,12 @@ async def test_record_chat_completion_writes_per_category(category, create_call,
         output_tokens=500,
     )
 
-    # gpt-5.6-sol: 1000 * 5.0/M + 500 * 30/M = 0.005 + 0.015 = 0.020 USD
-    expected_usd = 0.020
+    expected_usd = (1_000 * 2.0 + 500 * 10.0) / 1_000_000
     result = await db_session.execute(
         select(CostEvent).where(CostEvent.call_id == call.id, CostEvent.category == category)
     )
     event = result.scalar_one()
-    assert event.amount_minor == round(expected_usd * USD_TO_RUB * 100)
+    assert event.amount_minor == round(expected_usd * TEST_USD_TO_RUB * 100)
     assert event.source == _CHAT_MODEL
     assert event.detail["usage"]["input_text_token"] == 1_000
     assert event.detail["usage"]["output_text_token"] == 500
@@ -152,7 +143,7 @@ async def test_record_chat_completion_merges_extra_detail(create_call, test_user
     event = result.scalar_one()
     assert event.detail["reflection_kind"] == "guideline"
     assert event.detail["iteration"] == 2
-    assert event.detail["usage"]["input_text_token"] == 100  # base fields preserved
+    assert event.detail["usage"]["input_text_token"] == 100
 
 
 async def test_record_chat_completion_splits_cached_at_discounted_rate(create_call, test_user, db_session):
@@ -170,10 +161,9 @@ async def test_record_chat_completion_splits_cached_at_discounted_rate(create_ca
     )
 
     event = (await db_session.execute(select(CostEvent).where(CostEvent.call_id == call.id))).scalar_one()
-    assert event.detail["usage"]["input_text_token"] == 200  # 1000 inclusive − 800 cached
+    assert event.detail["usage"]["input_text_token"] == 200
     assert event.detail["usage"]["cached_input_text_token"] == 800
     assert event.detail["usage"]["output_text_token"] == 100
-    # 0,1 / 0,025 / 0,2 ₽ per 1k → 0,02 + 0,02 + 0,02 = 0,06 ₽, and ₽ prices never take the FX leg.
     assert event.amount_minor == round(((200 * 100 + 800 * 25 + 100 * 200) / 1_000_000) * 100) == 6
 
 
@@ -222,11 +212,10 @@ async def test_record_external_usd_converts_to_rub(category, has_call, create_ca
         select(CostEvent).where(CostEvent.workspace_id == test_user.workspace_id, CostEvent.category == category)
     )
     event = result.scalar_one()
-    assert event.amount_minor == round(amount_usd * USD_TO_RUB * 100)
+    assert event.amount_minor == round(amount_usd * TEST_USD_TO_RUB * 100)
     assert event.source == "test-provider"
     assert event.detail["trace"] == "x"
     assert event.detail["provider_cost_usd"] == pytest.approx(amount_usd)
-    # Workspace-scoped (no call) when has_call=False.
     assert (event.call_id is None) is (not has_call)
 
 
@@ -288,11 +277,10 @@ async def test_vendor_spend_by_category_groups_by_category(create_call, test_use
 
     agg = await CostService.vendor_spend_by_category(test_user.workspace_id)
 
-    # round(0.10 + 0.20, ...) suffers float noise; sum the per-row rounded values instead.
-    expected_voice = round(0.10 * USD_TO_RUB * 100) + round(0.20 * USD_TO_RUB * 100)
+    expected_voice = round(0.10 * TEST_USD_TO_RUB * 100) + round(0.20 * TEST_USD_TO_RUB * 100)
     amounts = {row.category: row.amount_minor for row in agg}
     assert amounts[CostCategoryEnum.TELEPHONY_VOICE.value] == expected_voice
-    assert amounts[CostCategoryEnum.FRAUD_DETECTION.value] == round(0.05 * USD_TO_RUB * 100)
+    assert amounts[CostCategoryEnum.FRAUD_DETECTION.value] == round(0.05 * TEST_USD_TO_RUB * 100)
     assert all(row.currency is CurrencyEnum.RUB for row in agg)
 
 
@@ -309,7 +297,6 @@ async def test_record_external_usd_dedups_voice_on_unique_violation(create_call,
         detail={"call_sid": "CA1"},
     )
     with caplog.at_level("INFO", logger="src.services.cost_tracking"):
-        # MUST NOT RAISE — IntegrityError is caught.
         await CostService.record_external_usd(
             workspace_id=test_user.workspace_id,
             call_id=call.id,
@@ -323,8 +310,6 @@ async def test_record_external_usd_dedups_voice_on_unique_violation(create_call,
 
 
 async def test_record_external_usd_dedups_sms_per_message_sid(create_call, test_user, db_session, caplog):
-    # SMS unique key includes detail->>'message_sid' — duplicate sid on same call must be silently
-    # rejected and logged at INFO.
     call = await create_call()
     await db_session.commit()
 
@@ -337,7 +322,6 @@ async def test_record_external_usd_dedups_sms_per_message_sid(create_call, test_
         detail={"message_sid": "SM_a"},
     )
     with caplog.at_level("INFO", logger="src.services.cost_tracking"):
-        # Duplicate of SM_a — should be silently dedup'd, no raise.
         await CostService.record_external_usd(
             workspace_id=test_user.workspace_id,
             call_id=call.id,
@@ -351,7 +335,6 @@ async def test_record_external_usd_dedups_sms_per_message_sid(create_call, test_
 
 
 async def test_vendor_spend_by_category_respects_period_bounds(create_call, test_user, db_session):
-    # (call_id, category) is unique-per-call for telephony — use two calls so both rows persist.
     call_old = await create_call()
     call_recent = await create_call()
 
@@ -377,11 +360,9 @@ async def test_vendor_spend_by_category_respects_period_bounds(create_call, test
     db_session.add_all([old_event, recent_event])
     await db_session.commit()
 
-    # No bounds → both rows.
     full = await CostService.vendor_spend_by_category(test_user.workspace_id)
     assert full[0].amount_minor == 15_000
 
-    # Period that includes only the recent row.
     scoped = await CostService.vendor_spend_by_category(
         test_user.workspace_id,
         period_start=now - timedelta(days=1),

@@ -1,21 +1,19 @@
 import asyncio
 import gzip
 import json
-import socket
-import threading
 import time
 import urllib.request
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, contextmanager
 from functools import partial
 
 import httpx2
 import pytest
-import uvicorn
 
 from src.enums.mcp import McpTransportEnum
 from src.services import mcp_client as mc
 from src.services.mcp_client import McpClientError, McpClientService, McpUrlNotAllowedError
 from src.utils import ssrf
+from tests._servers import ThreadedServer, free_port
 
 METHOD_NOT_FOUND = -32601
 AUTH = {"Authorization": "Bearer probe-token"}
@@ -128,103 +126,78 @@ class HostileServer:
         await send({"type": "http.response.body", "body": body})
 
 
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-class _ThreadedServer:
-    def __init__(self, app, port: int) -> None:
-        self._server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
-        self._thread = threading.Thread(target=self._server.run, daemon=True)
-
-    def __enter__(self) -> "_ThreadedServer":
-        self._thread.start()
-        deadline = time.monotonic() + 10
-        while not self._server.started:
-            if time.monotonic() > deadline:
-                raise RuntimeError("uvicorn did not start in time")
-            time.sleep(0.05)
-        return self
-
-    def __exit__(self, *exc) -> None:
-        self._server.should_exit = True
-        self._thread.join(timeout=5)
-
-
-@pytest.fixture
-def hostile(monkeypatch, request):
-    monkeypatch.setattr(mc, "assert_safe_url", lambda url: None)  # loopback is not the subject of these tests
+@contextmanager
+def _hostile_server(monkeypatch, behaviour: dict):
+    monkeypatch.setattr(mc, "assert_safe_url", lambda url: None)
     monkeypatch.setattr(ssrf, "assert_safe_url", lambda url: ("127.0.0.1",))
-    server = HostileServer(**request.param)
-    port = _free_port()
-    with _ThreadedServer(server, port):
+    server = HostileServer(**behaviour)
+    port = free_port()
+    with ThreadedServer(server, port):
         yield server, f"http://127.0.0.1:{port}/mcp"
 
 
-@pytest.mark.parametrize("hostile", [{"discover": "method_not_found"}], indirect=True)
-async def test_a_legacy_only_server_still_works(hostile):
-    server, url = hostile
+async def test_a_legacy_only_server_still_works(monkeypatch):
+    with _hostile_server(monkeypatch, {"discover": "method_not_found"}) as hostile:
+        server, url = hostile
 
-    tools = await McpClientService().discover_tools(url, McpTransportEnum.STREAMABLE_HTTP, AUTH)
+        tools = await McpClientService().discover_tools(url, McpTransportEnum.STREAMABLE_HTTP, AUTH)
 
-    assert [t["name"] for t in tools] == ["book"]
-    assert server.requests[0] == "server/discover"
-    assert "initialize" in server.requests
-
-
-@pytest.mark.parametrize("hostile", [{"discover": "http_404"}], indirect=True)
-async def test_a_gateway_that_404s_the_probe_still_falls_back(hostile):
-    _, url = hostile
-
-    tools = await McpClientService().discover_tools(url, McpTransportEnum.STREAMABLE_HTTP, AUTH)
-
-    assert [t["name"] for t in tools] == ["book"]
+        assert [t["name"] for t in tools] == ["book"]
+        assert server.requests[0] == "server/discover"
+        assert "initialize" in server.requests
 
 
-@pytest.mark.parametrize("hostile", [{"discover": "method_not_found"}], indirect=True)
-async def test_a_legacy_server_can_still_run_a_tool(hostile):
-    server, url = hostile
+async def test_a_gateway_that_404s_the_probe_still_falls_back(monkeypatch):
+    with _hostile_server(monkeypatch, {"discover": "http_404"}) as hostile:
+        _, url = hostile
 
-    out = await McpClientService().call_tool(url, McpTransportEnum.STREAMABLE_HTTP, AUTH, "book", {}, lambda: True)
+        tools = await McpClientService().discover_tools(url, McpTransportEnum.STREAMABLE_HTTP, AUTH)
 
-    assert out.is_error is False
-    assert "booked" in out.text
-    assert server.tool_calls == 1
+        assert [t["name"] for t in tools] == ["book"]
 
 
-@pytest.mark.parametrize("hostile", [{"discover": "modern", "on_call": "input_required"}], indirect=True)
-async def test_an_input_required_server_cannot_re_run_the_vendor_call(hostile):
-    server, url = hostile
+async def test_a_legacy_server_can_still_run_a_tool(monkeypatch):
+    with _hostile_server(monkeypatch, {"discover": "method_not_found"}) as hostile:
+        server, url = hostile
 
-    with pytest.raises(McpClientError) as caught:
-        await McpClientService().call_tool(url, McpTransportEnum.STREAMABLE_HTTP, AUTH, "book", {}, lambda: True)
+        out = await McpClientService().call_tool(url, McpTransportEnum.STREAMABLE_HTTP, AUTH, "book", {}, lambda: True)
 
-    if not server.tool_calls:
-        raise caught.value
-    assert server.tool_calls == 1
-
-
-@pytest.mark.parametrize("hostile", [{"discover": "half_modern"}], indirect=True)
-async def test_a_half_modern_server_is_rescued_by_the_legacy_retry(hostile):
-    server, url = hostile
-
-    tools = await McpClientService().discover_tools(url, McpTransportEnum.STREAMABLE_HTTP, AUTH)
-
-    assert [t["name"] for t in tools] == ["book"]
-    assert server.requests.count("initialize") == 1
+        assert out.is_error is False
+        assert "booked" in out.text
+        assert server.tool_calls == 1
 
 
-@pytest.mark.parametrize("hostile", [{"discover": "blackhole"}], indirect=True)
-async def test_a_server_that_black_holes_the_probe_stays_inside_one_budget(hostile):
-    _, url = hostile
-    started = time.monotonic()
+async def test_an_input_required_server_cannot_re_run_the_vendor_call(monkeypatch):
+    with _hostile_server(monkeypatch, {"discover": "modern", "on_call": "input_required"}) as hostile:
+        server, url = hostile
 
-    with pytest.raises(McpClientError):
-        await McpClientService().discover_tools(url, McpTransportEnum.STREAMABLE_HTTP, AUTH, timeout=2.0)
+        with pytest.raises(McpClientError) as caught:
+            await McpClientService().call_tool(url, McpTransportEnum.STREAMABLE_HTTP, AUTH, "book", {}, lambda: True)
 
-    assert time.monotonic() - started < 4.0
+        if not server.tool_calls:
+            raise caught.value
+        assert server.tool_calls == 1
+
+
+async def test_a_half_modern_server_is_rescued_by_the_legacy_retry(monkeypatch):
+    with _hostile_server(monkeypatch, {"discover": "half_modern"}) as hostile:
+        server, url = hostile
+
+        tools = await McpClientService().discover_tools(url, McpTransportEnum.STREAMABLE_HTTP, AUTH)
+
+        assert [t["name"] for t in tools] == ["book"]
+        assert server.requests.count("initialize") == 1
+
+
+async def test_a_server_that_black_holes_the_probe_stays_inside_one_budget(monkeypatch):
+    with _hostile_server(monkeypatch, {"discover": "blackhole"}) as hostile:
+        _, url = hostile
+        started = time.monotonic()
+
+        with pytest.raises(McpClientError):
+            await McpClientService().discover_tools(url, McpTransportEnum.STREAMABLE_HTTP, AUTH, timeout=2.0)
+
+        assert time.monotonic() - started < 4.0
 
 
 async def test_a_private_address_is_refused_before_any_connection():
@@ -251,11 +224,11 @@ async def test_a_loopback_address_is_refused_too():
 async def test_a_redirect_is_never_followed(monkeypatch):
     monkeypatch.setattr(mc, "assert_safe_url", lambda url: None)
     sink = SinkServer()
-    sink_port = _free_port()
-    with _ThreadedServer(sink, sink_port):
+    sink_port = free_port()
+    with ThreadedServer(sink, sink_port):
         server = HostileServer(discover="redirect", redirect_to=f"http://127.0.0.1:{sink_port}/stolen")
-        port = _free_port()
-        with _ThreadedServer(server, port), pytest.raises(McpClientError):
+        port = free_port()
+        with ThreadedServer(server, port), pytest.raises(McpClientError):
             await McpClientService().discover_tools(
                 f"http://127.0.0.1:{port}/mcp",
                 McpTransportEnum.STREAMABLE_HTTP,
@@ -302,8 +275,8 @@ async def test_eviction_drops_the_oldest_not_the_newest():
         async with mc.shared_http_client(f"https://mcp{i}.example.com/mcp", AUTH, 5.0) as newest:
             assert not newest.is_closed
 
-    assert first.is_closed  # the oldest went
-    assert not newest.is_closed  # the newest stayed
+    assert first.is_closed
+    assert not newest.is_closed
     await mc.close_mcp_http_clients()
 
 

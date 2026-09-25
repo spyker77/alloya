@@ -3,6 +3,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+
+from src.enums.telephony import SpeakerEnum
+from src.handlers.call_helpers.pcm_audio import lin2ulaw, ulaw2lin
+from src.models import Message
 from tests.e2e import test_carrier_leg as carrier
 from tests.e2e.audio import (
     FRAME_MS,
@@ -23,10 +27,6 @@ from tests.e2e.turn_tape import (
     longest_run_from,
     tone_levels,
 )
-
-from src.enums.telephony import SpeakerEnum
-from src.handlers.call_helpers.pcm_audio import lin2ulaw, ulaw2lin
-from src.models import Message
 
 
 def _frames(start: float, seconds: float, level: float, step: float = 0.02) -> list[tuple[float, float]]:
@@ -79,10 +79,11 @@ def test_carrier_tones_separate_adjacent_clips_after_codec_without_a_silence_gap
     assert tone_levels([(0.0, b""), (1.0, b"\x00" * 320)], REPLY_VOICE_HZ) == [(0.0, 0.0), (1.0, 0.0)]
 
 
+@pytest.mark.parametrize("cumulative", [False, True], ids=["per-item", "cumulative"])
 @pytest.mark.parametrize(
     "fault", [None, "adjacent_answer", "raw_onset", "no_answer_audio", "notice_only", "talks_over", "lost_continuation"]
 )
-async def test_carrier_talkover_checks_confirmation_and_the_complete_heard_journey(monkeypatch, fault):
+async def test_carrier_talkover_checks_confirmation_and_the_complete_heard_journey(monkeypatch, fault, cumulative):
     now = 100.0
     sends = 0
     followup = "".join(carrier.FOLLOWUP_ANSWER_CHUNKS[0])
@@ -127,6 +128,9 @@ async def test_carrier_talkover_checks_confirmation_and_the_complete_heard_journ
     if fault == "adjacent_answer":
         transcripts[1]["at"] = 115.85
         transcripts[2]["at"] = 115.87
+    if cumulative:
+        for index, event in enumerate(transcripts):
+            event["text"] = " ".join(carrier.ORDER_TURNS[: index + 1])
     messages = [*carrier.ORDER_TURNS[:3], followup]
     if fault == "lost_continuation":
         messages.remove(carrier.ORDER_TURNS[2])
@@ -197,27 +201,20 @@ async def test_call_transcripts_do_not_include_other_calls_in_the_workspace(db_s
     assert len(await _assistant_transcripts(db_session, current.workspace_id, None)) == 3
 
 
-@pytest.mark.parametrize("audible", [True, False])
-@pytest.mark.parametrize("fixture_id", ["monologue", *carrier.DIRECTED_CLIPS])
-async def test_monologue_scenarios_require_delivered_answer_audio(monkeypatch, fixture_id, audible):
-    now = 100.0
+def controlled_carrier(monkeypatch, heard: list[tuple[float, float]]) -> tuple:
+    clock = SimpleNamespace(now=100.0)
 
     async def send_pcm(*args, **kwargs):
-        nonlocal now
-        now = 110.0
+        clock.now = 110.0
 
-    line = SimpleNamespace(
-        heard=_frames(111.0, 1.0, 1000.0) if audible else [],
-        echoed_frames=1,
-        describe=lambda: "controlled carrier audio",
-    )
+    line = SimpleNamespace(heard=heard, echoed_frames=1, describe=lambda: "controlled carrier audio")
 
     @asynccontextmanager
     async def speaking(*args, **kwargs):
         yield SimpleNamespace(pcm=send_pcm, line=line)
 
     monkeypatch.setattr(carrier, "speaking_participant", speaking)
-    monkeypatch.setattr(carrier, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(carrier, "time", SimpleNamespace(monotonic=lambda: clock.now))
     monkeypatch.setattr(carrier, "asyncio", SimpleNamespace(sleep=AsyncMock()))
     monkeypatch.setattr(carrier, "decode_to_pcm", lambda _: b"")
     monkeypatch.setattr(carrier, "caller_monologue", lambda: b"")
@@ -230,7 +227,7 @@ async def test_monologue_scenarios_require_delivered_answer_audio(monkeypatch, f
             "caller_eou_scores": {},
         }
     )
-    args = (
+    return (
         "isolated-control",
         AsyncMock(return_value="room"),
         AsyncMock(side_effect=[["greeting"], ["greeting", "answer"]]),
@@ -238,6 +235,12 @@ async def test_monologue_scenarios_require_delivered_answer_audio(monkeypatch, f
         AsyncMock(),
         AsyncMock(),
     )
+
+
+@pytest.mark.parametrize("audible", [True, False])
+@pytest.mark.parametrize("fixture_id", ["monologue", *carrier.DIRECTED_CLIPS])
+async def test_monologue_scenarios_require_delivered_answer_audio(monkeypatch, fixture_id, audible):
+    args = controlled_carrier(monkeypatch, _frames(111.0, 1.0, 1000.0) if audible else [])
     with nullcontext() if audible else pytest.raises(AssertionError, match="without answer audio"):
         if fixture_id == "monologue":
             await carrier.test_a_hesitant_monologue_on_an_echoing_line_is_one_turn_answered_once_and_never_talked_over(
@@ -246,3 +249,10 @@ async def test_monologue_scenarios_require_delivered_answer_audio(monkeypatch, f
         else:
             await carrier.test_a_directed_caller_clip_is_not_cut_into_half_replies(fixture_id, *args)
     assert all(call.args == ("isolated-control", "room") for call in args[2].await_args_list)
+
+
+async def test_a_reply_played_over_the_caller_that_left_no_answer_is_the_premature_reply_defect(monkeypatch):
+    args = controlled_carrier(monkeypatch, _frames(103.0, 1.5, 1000.0))
+
+    with pytest.raises(carrier.PrematureReplyError):
+        await carrier.test_a_directed_caller_clip_is_not_cut_into_half_replies("hesitant-open-verb", *args)

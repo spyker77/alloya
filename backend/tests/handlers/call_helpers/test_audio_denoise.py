@@ -8,7 +8,7 @@ from src.handlers.call_helpers.audio_denoise import NoiseSuppressor, build_noise
 from src.handlers.call_helpers.constants import AUDIO, NoiseSuppressionConstants
 
 RATE8 = 8000
-FRAME_SAMPLES = 160  # 20 ms @8k
+FRAME_SAMPLES = RATE8 * 20 // 1000
 FRAME_BYTES = FRAME_SAMPLES * 2
 
 
@@ -39,7 +39,7 @@ def _noisy_speech(speech_dbfs: float, noise_dbfs: float, seed: int = 7) -> tuple
     sp = _bandpass(n, 300, 3400, seed)
     env = np.zeros(n)
     seg = (t >= 1.0) & (t < 2.0)
-    env[seg] = (0.5 * (1 + np.sin(2 * np.pi * 4 * t[seg]))) * 0.8 + 0.2  # 4 Hz syllabic modulation
+    env[seg] = (0.5 * (1 + np.sin(2 * np.pi * 4 * t[seg]))) * 0.8 + 0.2
     sp *= env
     sp *= (32768.0 * 10 ** (speech_dbfs / 20)) / (_rms(sp) + 1e-9)
     noise = np.random.default_rng(seed + 1).normal(0, 1, n)
@@ -66,10 +66,10 @@ def test_process_preserves_frame_length_over_a_long_stream():
     for _ in range(500):
         frame = rng.integers(-8000, 8000, FRAME_SAMPLES, dtype=np.int16).tobytes()
         out = sup.process(frame)
-        assert len(out) == FRAME_BYTES  # every frame is byte-for-byte the same size in as out
+        assert len(out) == FRAME_BYTES
         total_in += len(frame)
         total_out += len(out)
-    assert total_in == total_out  # no drift across the whole stream
+    assert total_in == total_out
 
 
 def test_process_handles_silence_and_clipping_without_crashing():
@@ -124,7 +124,7 @@ def test_the_suppressor_reports_one_speech_verdict_per_apm_chunk():
     frame_20ms = b"\x00\x00" * int(AUDIO.SAMPLE_RATE * 20 / 1000)
     out, voiced = suppressor.process_with_voice(frame_20ms)
 
-    assert len(out) == len(frame_20ms)  # length-preserving: call.py's frame timing depends on it
+    assert len(out) == len(frame_20ms)
     assert len(voiced) == 2
     assert all(isinstance(v, bool) for v in voiced)
 

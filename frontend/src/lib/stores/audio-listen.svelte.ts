@@ -56,7 +56,8 @@ export class AudioListenStore {
 		const wsUrl = getListenWebSocketUrl(callId);
 		const token = getToken();
 
-		this.#ws = openSocket(wsUrl, token);
+		const socket = openSocket(wsUrl, token);
+		this.#ws = socket;
 
 		this.#ws.onopen = () => {};
 
@@ -76,7 +77,9 @@ export class AudioListenStore {
 				} else if (data.type === 'call_ended') {
 					const drainMs = (this.#player?.remainingPlaybackSeconds ?? 0) * 1000;
 					if (drainMs > 50) {
-						setTimeout(() => this.disconnect(), drainMs + 150);
+						setTimeout(() => {
+							if (this.#ws === socket) this.disconnect();
+						}, drainMs + 150);
 					} else {
 						this.disconnect();
 					}

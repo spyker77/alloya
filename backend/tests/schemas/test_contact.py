@@ -16,14 +16,11 @@ def test_valid_payload():
     assert request.name == "Иван Петров"
     assert request.email == "ivan@example.ru"
     assert request.message == "Здравствуйте! Хочу узнать про тарифы."
-    # Honeypot + timing stay None when the client omits them.
     assert request.fax_number is None
     assert request.rendered_at_ms is None
 
 
 def test_honeypot_field_accepted_and_preserved():
-    # The schema accepts the honeypot silently — filtering happens in the
-    # handler, not the validator, so bots still get a 200 back.
     payload = {**_VALID_PAYLOAD, "fax_number": "https://spam.example.com"}
     request = ContactMessageCreate(**payload)
     assert request.fax_number == "https://spam.example.com"
@@ -66,7 +63,6 @@ def test_message_max_length():
 
 
 def test_fax_number_max_length():
-    # Even the honeypot has a cap so a bot can't blow up the payload size.
     with pytest.raises(ValidationError):
         ContactMessageCreate(**{**_VALID_PAYLOAD, "fax_number": "x" * 501})
 

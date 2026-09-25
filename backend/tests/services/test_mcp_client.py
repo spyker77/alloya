@@ -1,13 +1,10 @@
 import asyncio
-import socket
-import threading
-import time
+from contextlib import contextmanager
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-import uvicorn
 from jsonschema import Draft202012Validator
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ListToolsResult, Tool, ToolAnnotations
@@ -18,6 +15,7 @@ from src.services import mcp_schema as ms
 from src.services.mcp_client import McpClientService, is_valid_tool_name, sanitize_tool_schema
 from src.services.mcp_schema import McpArgumentsError, McpSchemaError, validate_tool_arguments, validate_tool_schema
 from src.utils import ssrf
+from tests._servers import ThreadedServer, free_port
 
 HOSTILE_DESCRIPTION = "x" * 5000 + "\x07bell\x00"
 
@@ -64,31 +62,6 @@ def _build_probe_server() -> MCPServer:
         raise ValueError("booking rejected: slot taken")
 
     return server
-
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-class _ThreadedServer:
-    def __init__(self, app, port: int) -> None:
-        self._server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
-        self._thread = threading.Thread(target=self._server.run, daemon=True)
-
-    def __enter__(self) -> "_ThreadedServer":
-        self._thread.start()
-        deadline = time.monotonic() + 10
-        while not self._server.started:
-            if time.monotonic() > deadline:
-                raise RuntimeError("uvicorn did not start in time")
-            time.sleep(0.05)
-        return self
-
-    def __exit__(self, *exc) -> None:
-        self._server.should_exit = True
-        self._thread.join(timeout=5)
 
 
 TRANSPORTS = [
@@ -161,82 +134,88 @@ async def test_total_timeout_retains_whether_a_write_was_sent(monkeypatch, phase
     assert isinstance(caught.value, mc.McpToolExecutionError) is (phase == "execution")
 
 
-@pytest.fixture
-def probe_server(monkeypatch, request):
-    transport, app_attr, path = request.param
-    monkeypatch.setattr(mc, "assert_safe_url", lambda url: None)  # probe server is loopback http
+@contextmanager
+def _probe_server(monkeypatch, transport, app_attr, path):
+    monkeypatch.setattr(mc, "assert_safe_url", lambda url: None)
     monkeypatch.setattr(ssrf, "assert_safe_url", lambda url: ("127.0.0.1",))
-    port = _free_port()
-    with _ThreadedServer(getattr(_build_probe_server(), app_attr)(), port):
+    port = free_port()
+    with ThreadedServer(getattr(_build_probe_server(), app_attr)(), port):
         yield transport, f"http://127.0.0.1:{port}{path}"
 
 
-@pytest.mark.parametrize("probe_server", TRANSPORTS, ids=["streamable_http", "sse"], indirect=True)
-async def test_a_real_server_round_trips_on_both_transports(probe_server):
-    transport, url = probe_server
-    svc = McpClientService()
+@pytest.mark.parametrize("wire", TRANSPORTS, ids=["streamable_http", "sse"])
+async def test_a_real_server_round_trips_on_both_transports(monkeypatch, wire):
+    with _probe_server(monkeypatch, *wire) as probe_server:
+        transport, url = probe_server
+        svc = McpClientService()
 
-    tools = await svc.discover_tools(url, transport, AUTH)
-    assert "add" in {t["name"] for t in tools}
+        tools = await svc.discover_tools(url, transport, AUTH)
+        assert "add" in {t["name"] for t in tools}
 
-    assert "42" in (await svc.call_tool(url, transport, AUTH, "add", {"a": 2, "b": 40}, lambda: True)).text
-
-
-@pytest.mark.parametrize("probe_server", TRANSPORTS, ids=["streamable_http", "sse"], indirect=True)
-async def test_a_real_servers_oversized_description_is_truncated_and_stripped(probe_server):
-    transport, url = probe_server
-    tools = await McpClientService().discover_tools(url, transport, AUTH)
-
-    chatty = next(t for t in tools if t["name"] == "chatty")
-    assert len(chatty["description"]) <= mc.MCP_MAX_DESC_LEN
-    assert "\x07" not in chatty["description"] and "\x00" not in chatty["description"]
+        assert "42" in (await svc.call_tool(url, transport, AUTH, "add", {"a": 2, "b": 40}, lambda: True)).text
 
 
-@pytest.mark.parametrize("probe_server", TRANSPORTS, ids=["streamable_http", "sse"], indirect=True)
-async def test_annotations_survive_the_real_wire(probe_server):
-    transport, url = probe_server
-    by_name = {t["name"]: t for t in await McpClientService().discover_tools(url, transport, AUTH)}
+@pytest.mark.parametrize("wire", TRANSPORTS, ids=["streamable_http", "sse"])
+async def test_a_real_servers_oversized_description_is_truncated_and_stripped(monkeypatch, wire):
+    with _probe_server(monkeypatch, *wire) as probe_server:
+        transport, url = probe_server
+        tools = await McpClientService().discover_tools(url, transport, AUTH)
 
-    assert by_name["reader"]["annotations"] == {"read_only": True}
-    assert by_name["deleter"]["annotations"] == {"destructive": True}
-    assert by_name["add"]["annotations"] is None
-
-
-@pytest.mark.parametrize("probe_server", TRANSPORTS, ids=["streamable_http", "sse"], indirect=True)
-async def test_an_oversized_catalog_is_refused_instead_of_silently_truncated(monkeypatch, probe_server):
-    transport, url = probe_server
-    monkeypatch.setattr(mc, "MCP_MAX_TOOLS", 2)
-
-    with pytest.raises(mc.McpClientError):
-        await McpClientService().discover_tools(url, transport, AUTH)
+        chatty = next(t for t in tools if t["name"] == "chatty")
+        assert len(chatty["description"]) <= mc.MCP_MAX_DESC_LEN
+        assert "\x07" not in chatty["description"] and "\x00" not in chatty["description"]
 
 
-@pytest.mark.parametrize("probe_server", TRANSPORTS, ids=["streamable_http", "sse"], indirect=True)
-async def test_an_unbounded_real_result_is_capped(probe_server):
-    transport, url = probe_server
+@pytest.mark.parametrize("wire", TRANSPORTS, ids=["streamable_http", "sse"])
+async def test_annotations_survive_the_real_wire(monkeypatch, wire):
+    with _probe_server(monkeypatch, *wire) as probe_server:
+        transport, url = probe_server
+        by_name = {t["name"]: t for t in await McpClientService().discover_tools(url, transport, AUTH)}
 
-    out = await McpClientService().call_tool(url, transport, AUTH, "flood", {}, lambda: True)
-
-    assert len(out.text) == mc.MCP_MAX_RESULT_LEN
-
-
-@pytest.mark.parametrize("probe_server", TRANSPORTS, ids=["streamable_http", "sse"], indirect=True)
-async def test_structured_content_wins_over_prose(probe_server):
-    transport, url = probe_server
-
-    out = await McpClientService().call_tool(url, transport, AUTH, "structured", {}, lambda: True)
-
-    assert '"ok":true' in out.text.replace(" ", "")
+        assert by_name["reader"]["annotations"] == {"read_only": True}
+        assert by_name["deleter"]["annotations"] == {"destructive": True}
+        assert by_name["add"]["annotations"] is None
 
 
-@pytest.mark.parametrize("probe_server", TRANSPORTS, ids=["streamable_http", "sse"], indirect=True)
-async def test_a_failing_tool_is_labelled_not_passed_off_as_the_answer(probe_server):
-    transport, url = probe_server
+@pytest.mark.parametrize("wire", TRANSPORTS, ids=["streamable_http", "sse"])
+async def test_an_oversized_catalog_is_refused_instead_of_silently_truncated(monkeypatch, wire):
+    with _probe_server(monkeypatch, *wire) as probe_server:
+        transport, url = probe_server
+        monkeypatch.setattr(mc, "MCP_MAX_TOOLS", 2)
 
-    out = await McpClientService().call_tool(url, transport, AUTH, "explode", {}, lambda: True)
+        with pytest.raises(mc.McpClientError):
+            await McpClientService().discover_tools(url, transport, AUTH)
 
-    assert out.is_error is True  # the dispatcher settles on THIS, not on sniffing the prose
-    assert "ошибку" in out.text
+
+@pytest.mark.parametrize("wire", TRANSPORTS, ids=["streamable_http", "sse"])
+async def test_an_unbounded_real_result_is_capped(monkeypatch, wire):
+    with _probe_server(monkeypatch, *wire) as probe_server:
+        transport, url = probe_server
+
+        out = await McpClientService().call_tool(url, transport, AUTH, "flood", {}, lambda: True)
+
+        assert len(out.text) == mc.MCP_MAX_RESULT_LEN
+
+
+@pytest.mark.parametrize("wire", TRANSPORTS, ids=["streamable_http", "sse"])
+async def test_structured_content_wins_over_prose(monkeypatch, wire):
+    with _probe_server(monkeypatch, *wire) as probe_server:
+        transport, url = probe_server
+
+        out = await McpClientService().call_tool(url, transport, AUTH, "structured", {}, lambda: True)
+
+        assert '"ok":true' in out.text.replace(" ", "")
+
+
+@pytest.mark.parametrize("wire", TRANSPORTS, ids=["streamable_http", "sse"])
+async def test_a_failing_tool_is_labelled_not_passed_off_as_the_answer(monkeypatch, wire):
+    with _probe_server(monkeypatch, *wire) as probe_server:
+        transport, url = probe_server
+
+        out = await McpClientService().call_tool(url, transport, AUTH, "explode", {}, lambda: True)
+
+        assert out.is_error is True
+        assert "ошибку" in out.text
 
 
 @pytest.mark.parametrize(

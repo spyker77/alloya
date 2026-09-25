@@ -47,7 +47,6 @@ def test_constructor_rejects_blank_login():
 
 def test_constructor_strips_whitespace_from_login():
     client = IikoCloudClient(app_id="app-id", client_secret="app-secret", api_key="  abc  ")
-    # We don't expose the login, but the strip means it isn't blank-rejected.
     assert client.access_token is None
 
 
@@ -118,14 +117,12 @@ async def test_access_token_is_minted_lazily_and_cached():
     await client.list_organizations()
     await client.list_organizations()
 
-    # /access_token should have been hit exactly once across two list calls.
     token_hits = [c for c in calls if c.endswith("/access_token")]
     assert len(token_hits) == 1
     assert client.access_token == "tok-1"
 
 
 async def test_access_token_is_shared_across_client_instances(redis_client):
-    # A fresh client instance reads the cached token from Redis instead of re-minting.
     await invalidate_cached_token("iiko", "login-shared")
 
     calls: list[str] = []
@@ -226,7 +223,6 @@ async def test_find_customer_sends_the_documented_phone_discriminator():
     )
     await client.find_customer_by_phone("org-1", "+79991234567")
 
-    # GetCustomerInfoRequest: required "type" discriminator, additionalProperties: false.
     assert captured["body"] == {"organizationId": "org-1", "type": "phone", "phone": "+79991234567"}
 
 
@@ -291,13 +287,11 @@ async def test_create_or_update_new_guest_is_not_enrolled_in_marketing():
     assert customer_id == "guest-99"
 
     body = captured["body"]
-    # CreateOrUpdateCustomerRequest is flat: organizationId + customer fields at the top level.
     assert body["organizationId"] == "org-1"
     assert body["phone"] == "+79991234567"
     assert body["name"] == "Анна"
     assert body["surName"] == "Каренина"
     assert "customer" not in body
-    # iiko defaults both shouldReceive* to true for NEW customers, so silence is an opt-in we never got.
     assert body["shouldReceiveLoyaltyInfo"] is False
     assert body["shouldReceivePromoActionsInfo"] is False
     assert body["consentStatus"] == 0
@@ -347,7 +341,6 @@ async def test_auth_error_clears_cached_token():
     )
     with pytest.raises(IntegrationAuthError):
         await client.list_organizations()
-    # 401 should invalidate the cached token so the next call re-mints.
     assert client.access_token is None
 
 

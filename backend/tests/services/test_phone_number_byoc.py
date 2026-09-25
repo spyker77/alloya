@@ -4,7 +4,6 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import update
-from tests.conftest import FakeCrypto, FakeSipTrunkManager
 
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum, SipTransportEnum
 from src.infrastructure.tenancy import bind_workspace, release_workspace
@@ -12,6 +11,7 @@ from src.models.phone_number import PhoneNumber
 from src.schemas.phone_number import ByocSipCreate
 from src.services.numbers import PhoneNumberProvisioningError
 from src.services.phone_number import PhoneNumberService, _country_code_for
+from tests.conftest import FakeCrypto, FakeSipTrunkManager
 
 
 def _make_service(db_session, sip_trunk_manager: FakeSipTrunkManager | None = None) -> PhoneNumberService:
@@ -40,7 +40,6 @@ async def test_attach_happy_path_provisions_active_with_encrypted_password(db_se
 
     phone = await service.attach_byoc_sip(_make_byoc_request(), test_user.workspace_id)
 
-    # Attach provisions outbound + inbound LiveKit trunks, then lands ACTIVE.
     assert phone.status == PhoneNumberStatusEnum.ACTIVE
     assert phone.source == PhoneNumberSourceEnum.BYOC_SIP
     assert phone.sip_uri == "sip:trunk.mts.ru:5060"
@@ -49,7 +48,6 @@ async def test_attach_happy_path_provisions_active_with_encrypted_password(db_se
     assert phone.sip_password_version == 1
     assert phone.country_code == "RU"
 
-    # Outbound trunk: digest creds + DID, address parsed from the sip_uri.
     assert len(trunks.outbound_calls) == 1
     out = trunks.outbound_calls[0]
     assert out["address"] == "trunk.mts.ru:5060"
@@ -58,19 +56,17 @@ async def test_attach_happy_path_provisions_active_with_encrypted_password(db_se
     assert out["username"] == "alloya-tenant"
     assert out["password"] == "hunter2"
 
-    # Inbound trunk: DID-scoped, digest auth from the same creds.
     assert len(trunks.inbound_calls) == 1
     inb = trunks.inbound_calls[0]
     assert inb["numbers"] == [phone.phone_number]
     assert inb["auth_username"] == "alloya-tenant"
     assert inb["auth_password"] == "hunter2"
 
-    # Both trunk ids are stored on the row.
     assert phone.sip_provider_resource_id == "OT_1"
     assert phone.sip_inbound_trunk_id == "IT_1"
     assert phone.sip_dispatch_rule_id == "DR_1"
 
-    assert len(trunks.dispatch_calls) == 1  # a dispatch rule routes the inbound trunk to a room, else no agent
+    assert len(trunks.dispatch_calls) == 1
     assert trunks.dispatch_calls[0]["inbound_trunk_id"] == "IT_1"
 
 
@@ -81,13 +77,13 @@ async def test_attach_dispatch_failure_deletes_both_trunks(db_session, test_user
     phone = await service.attach_byoc_sip(_make_byoc_request(), test_user.workspace_id)
 
     assert phone.status == PhoneNumberStatusEnum.FAILED
-    assert set(trunks.deleted_ids) == {"OT_1", "IT_1"}  # neither trunk leaks when the dispatch rule can't be made
+    assert set(trunks.deleted_ids) == {"OT_1", "IT_1"}
     assert phone.sip_dispatch_rule_id is None
 
 
 @pytest.mark.parametrize(
     "proxy",
-    ["proxy.mts.ru:5061", "sip:proxy.mts.ru:5061"],  # UI collects scheme-less host:port; a scheme is also accepted
+    ["proxy.mts.ru:5061", "sip:proxy.mts.ru:5061"],
     ids=["scheme-less", "scheme-ful"],
 )
 async def test_attach_outbound_proxy_overrides_invite_address(db_session, test_user, proxy):
@@ -121,7 +117,6 @@ async def test_attach_inbound_failure_deletes_orphan_outbound_trunk(db_session, 
     phone = await service.attach_byoc_sip(_make_byoc_request(), test_user.workspace_id)
 
     assert phone.status == PhoneNumberStatusEnum.FAILED
-    # The already-created outbound trunk is torn down instead of leaking in LiveKit.
     assert trunks.deleted_ids == ["OT_1"]
     assert phone.sip_provider_resource_id is None
 
@@ -138,7 +133,6 @@ async def test_attach_no_password_skips_encryption(db_session, test_user):
     assert phone.sip_password_ciphertext is None
     assert phone.sip_password_version is None
     assert phone.status == PhoneNumberStatusEnum.ACTIVE
-    # No creds -> IP-auth trunk: username/password passed through as None.
     assert trunks.outbound_calls[0]["username"] is None
     assert trunks.outbound_calls[0]["password"] is None
 
@@ -147,7 +141,7 @@ async def test_attach_no_password_skips_encryption(db_session, test_user):
     "phone_number,expected_country",
     [
         ("+74951234567", "RU"),
-        ("+77012345678", "KZ"),  # +7 7xx is Kazakhstan, no longer misfiled as RU
+        ("+77012345678", "KZ"),
         ("+12025551234", None),
         ("+375291234567", "BY"),
         ("+442071234567", None),
@@ -186,7 +180,7 @@ async def test_test_reports_failure_when_inbound_trunk_missing(db_session, creat
         status=PhoneNumberStatusEnum.ACTIVE,
         sip_inbound_trunk_id="IT_gone",
     )
-    service = _make_service(db_session)  # fake has no seeded ids -> trunk "missing"
+    service = _make_service(db_session)
 
     result = await service.test_byoc_sip(phone.id, test_user.workspace_id)
 
@@ -203,7 +197,7 @@ async def test_test_reports_failure_when_dispatch_rule_missing(db_session, creat
         sip_dispatch_rule_id="DR_gone",
     )
     trunks = FakeSipTrunkManager()
-    trunks.existing_ids.add("IT_live")  # trunk live but dispatch rule gone -> inbound reaches no agent -> red
+    trunks.existing_ids.add("IT_live")
     service = _make_service(db_session, trunks)
 
     result = await service.test_byoc_sip(phone.id, test_user.workspace_id)
@@ -340,7 +334,6 @@ async def test_reconcile_aborts_when_the_phone_changes_during_the_livekit_probe(
 @pytest.mark.parametrize(
     "fixture_setup",
     [
-        # Non-BYOC source.
         {"source": PhoneNumberSourceEnum.PROVIDER_RENTED, "status": PhoneNumberStatusEnum.ACTIVE},
     ],
     ids=["non-byoc"],
@@ -367,13 +360,13 @@ async def test_delete_forwarding_tombstones_rented_receiver(db_session, create_p
         sip_provider_resource_id="rented-receiver-6",
         country_code="RU",
     )
-    service = PhoneNumberService(db_session, crypto=FakeCrypto())  # no rental manager — no provider call may happen
+    service = PhoneNumberService(db_session, crypto=FakeCrypto())
 
     deleted = await service.delete_phone_number(phone.id, test_user.workspace_id)
 
     assert deleted is True
     await db_session.refresh(phone)
-    assert phone.status == PhoneNumberStatusEnum.RELEASED  # tombstone; the receiver DID stays owned at the provider
+    assert phone.status == PhoneNumberStatusEnum.RELEASED
     assert phone.released_at is not None
 
 
@@ -418,7 +411,6 @@ async def test_delete_byoc_removes_row_and_deletes_trunks(db_session, create_pho
 
     assert deleted is True
     assert await service.get_phone_number_by_id(phone.id, test_user.workspace_id) is None
-    # Trunks + dispatch rule all torn down so nothing leaks in LiveKit.
     assert set(trunks.deleted_ids) == {"OT_del", "IT_del", "DR_del"}
 
 
@@ -446,7 +438,6 @@ async def test_retry_failed_row_deletes_old_and_reprovisions(db_session, create_
     assert result.status == PhoneNumberStatusEnum.ACTIVE
     await db_session.refresh(result)
     assert result.last_test_result is None
-    # Old trunks + dispatch rule deleted, fresh set created and stored.
     assert set(trunks.deleted_ids) == {"OT_old", "IT_old", "DR_old"}
     assert len(trunks.outbound_calls) == 1
     assert len(trunks.inbound_calls) == 1
@@ -459,7 +450,6 @@ async def test_retry_failed_row_deletes_old_and_reprovisions(db_session, create_
     "fixture_setup",
     [
         {"source": PhoneNumberSourceEnum.PROVIDER_RENTED, "status": PhoneNumberStatusEnum.FAILED},
-        # Incomplete BYOC row (no sip_uri or transport).
         {
             "source": PhoneNumberSourceEnum.BYOC_SIP,
             "status": PhoneNumberStatusEnum.FAILED,

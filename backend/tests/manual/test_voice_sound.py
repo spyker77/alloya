@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import httpx2
 import numpy as np
 import pytest
+
 from tests.manual import _judge
 from tests.manual import bench_voice_amplua as probe
 from tests.manual._voice_sound import CASES, RATE, VoiceLane, speech_excerpt, wav_bytes, word_distance

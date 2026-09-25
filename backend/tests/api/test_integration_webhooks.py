@@ -112,8 +112,6 @@ async def test_yclients_webhook_rejects_missing_partner_token(test_client, monke
 
 
 async def test_yclients_webhook_rejects_when_partner_token_unconfigured(test_client, monkeypatch):
-    # Even a sender presenting an empty string must be rejected if we have no
-    # configured token to compare against — fail-closed.
     monkeypatch.setattr("src.config.CONFIG.YCLIENTS_PARTNER_TOKEN", "")
     response = await test_client.post(
         "/webhook/integrations/yclients",
@@ -128,7 +126,6 @@ async def test_yclients_webhook_rejects_when_partner_token_unconfigured(test_cli
 
 
 async def test_yclients_webhook_orphan_event_acks_with_200(test_client, monkeypatch):
-    # Webhook for a salon we don't track — ack so YCLIENTS stops retrying.
     monkeypatch.setattr("src.config.CONFIG.YCLIENTS_PARTNER_TOKEN", PARTNER_TOKEN)
     response = await test_client.post(
         "/webhook/integrations/yclients",
@@ -145,7 +142,6 @@ async def test_yclients_webhook_orphan_event_acks_with_200(test_client, monkeypa
 async def test_yclients_webhook_unknown_event_acks_with_200(
     test_client, db_session, test_user, monkeypatch, integration_crypto_keys
 ):
-    # Connection is preserved (no state change) but we ack to avoid retries.
     monkeypatch.setattr("src.config.CONFIG.YCLIENTS_PARTNER_TOKEN", PARTNER_TOKEN)
     conn = await _create_yclients_connection(db_session, test_user.workspace_id)
     response = await test_client.post(

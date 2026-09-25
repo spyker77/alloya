@@ -21,7 +21,6 @@ from collections import Counter
 
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
 from pydantic_ai.settings import ModelSettings
-from tests.manual._judge import JUDGE_VERSION, JudgeKind, QualityAssessment, format_assessment, judge
 
 from src.ai.agents.dedup_agent import dedup_agent
 from src.ai.agents.post_call_agent import PostCallAnalysis, build_post_call_prompt, post_call_agent
@@ -35,6 +34,7 @@ from src.infrastructure.openrouter import get_openrouter_provider
 from src.infrastructure.timeweb import get_timeweb_provider
 from src.infrastructure.yandex import get_yandex_provider
 from src.schemas.role_config import ROLE_CONFIGS
+from tests.manual._judge import JUDGE_VERSION, JudgeKind, QualityAssessment, format_assessment, judge
 
 
 @dataclass
@@ -42,14 +42,14 @@ class OutcomeCase:
     name: str
     role: AgentRoleEnum
     transcript: str
-    expected_outcomes: list[CallOutcomeEnum]  # any of these is acceptable
+    expected_outcomes: list[CallOutcomeEnum]
 
 
 @dataclass
 class SentimentCase:
     name: str
     transcript: str
-    expected_sentiment: list[SentimentEnum]  # any of these is acceptable
+    expected_sentiment: list[SentimentEnum]
     score_min: float
     score_max: float
 
@@ -168,7 +168,6 @@ OUTCOME_CASES: list[OutcomeCase] = [
             "перезвоните через час, я всё расскажу.\n"
             "Ассистент: Конечно, перезвоню через час. Хорошего дня!"
         ),
-        # это PARTIAL, а не no_connection / error.
         expected_outcomes=[CallOutcomeEnum.PARTIAL],
     ),
 ]
@@ -273,14 +272,10 @@ SENTIMENT_CASES: list[SentimentCase] = [
 ]
 
 
-# --- Latency + reliability instrumentation -------------------------------------------------
-# A model swap is gated on the *tail*, not one happy-path pass: malformed/refused-call RATE
-# (the "exceeded max output retries" class that killed Alice) and p95 latency (outcome+sentiment
-# block live-call teardown on a 30s budget — call.py:929/955). --repeats samples each case.
 _REPEATS = 1
-_LAT: dict[str, list[float]] = {}  # agent -> per-run wall-clock seconds
-_MALF: dict[str, list[int]] = {}  # agent -> [malformed_runs, total_runs]
-_SYNC_AGENTS = ("outcome", "sentiment")  # block call finalization; latency is a hard gate
+_LAT: dict[str, list[float]] = {}
+_MALF: dict[str, list[int]] = {}
+_SYNC_AGENTS = ("outcome", "sentiment")
 _SYNC_BUDGET_S = 30.0
 
 
@@ -379,8 +374,6 @@ async def run_sentiment_eval() -> list[tuple[str, bool, str]]:
             detail += f" [WRONG SENTIMENT: expected {[s.value for s in case.expected_sentiment]}]"
         if not score_ok:
             detail += f" [SCORE OUT OF RANGE: expected {case.score_min}..{case.score_max}]"
-        # Judge the full summary (not the truncated display slice) for
-        # register + naturalness. Transcript gives the judge register context.
         if out.summary:
             detail += await _maybe_judge(out.summary, "summary_sentiment", case.transcript)
         results.append((case.name, passed, detail))
@@ -389,12 +382,6 @@ async def run_sentiment_eval() -> list[tuple[str, bool, str]]:
 
 _CYRILLIC_RE = re.compile(r"[а-яА-ЯёЁ]")
 
-# A guideline must open with a 2nd-person imperative verb. An allowlist of specific
-# verbs is too brittle — the agent legitimately uses many verbs in both aspects
-# imperative morphology instead: Russian imperatives end in -и, -й or -ь, optionally
-# followed by the reflexive particle -ся / -сь ("Извинись", "Извиняйся"). The verb may
-# trail a single leading adverb ("Сразу называй…", "Внимательно слушай…"), so accept a
-# match in either of the first two tokens.
 _IMPERATIVE_TOKEN_RE = re.compile(r"^[а-яёА-ЯЁ]{3,}[ийь](?:ся|сь)?$")
 
 
@@ -402,11 +389,9 @@ def _starts_with_imperative_verb(text: str) -> bool:
     return any(_IMPERATIVE_TOKEN_RE.match(tok) for tok in text.strip().split()[:2])
 
 
-_JUDGE_ENABLED = False  # set by main() from --judge flag
-_QUALITY_FAIL_THRESHOLD = "never"  # "never" | "clearly_poor" | "slightly_awkward"
+_JUDGE_ENABLED = False
+_QUALITY_FAIL_THRESHOLD = "never"
 
-# Aggregate naturalness counts per output kind, plus a flat list of issue
-# categories for a histogram at the end of the run. Reset per-run in main().
 _JUDGE_STATS: dict[str, dict[str, int]] = {}
 _JUDGE_ISSUES: list[str] = []
 
@@ -437,14 +422,13 @@ class ReflectionCase:
     outcome_summary: str
     sentiment: SentimentEnum | None
     sentiment_score: float | None
-    message_count: int  # for should_reflect() gate
+    message_count: int
     existing_guidelines: list[str] = field(default_factory=list)
-    expect_reflection: bool = True  # should_reflect() verdict
-    expected_guideline_range: tuple[int, int] = (1, 2)  # inclusive lo..hi; only checked if expect_reflection
+    expect_reflection: bool = True
+    expected_guideline_range: tuple[int, int] = (1, 2)
 
 
 REFLECTION_CASES: list[ReflectionCase] = [
-    # 1. Clear behavioral gap: unresolved + negative → agent should produce 1-2 guidelines.
     ReflectionCase(
         name="Unresolved + negative: behavioral gap",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
@@ -467,7 +451,6 @@ REFLECTION_CASES: list[ReflectionCase] = [
         expect_reflection=True,
         expected_guideline_range=(1, 2),
     ),
-    # 2. should_reflect returns False: resolved + positive → skipped entirely.
     ReflectionCase(
         name="Resolved + positive: should not reflect",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
@@ -486,7 +469,6 @@ REFLECTION_CASES: list[ReflectionCase] = [
         message_count=4,
         expect_reflection=False,
     ),
-    # 3. should_reflect returns False: NO_CONNECTION outcome skips unconditionally.
     ReflectionCase(
         name="No connection: should not reflect",
         role=AgentRoleEnum.APPOINTMENT_AGENT,
@@ -502,7 +484,6 @@ REFLECTION_CASES: list[ReflectionCase] = [
         message_count=3,
         expect_reflection=False,
     ),
-    # 4. Edge: resolved outcome but sentiment_score below -0.3 threshold → still reflects.
     ReflectionCase(
         name="Resolved but negative score: sentiment threshold fires",
         role=AgentRoleEnum.SUPPORT_AGENT,
@@ -1104,12 +1085,6 @@ def _print_judge_summary() -> None:
 
 
 def _build_model(provider: str, model_id: str):
-    if provider == "google":
-        from pydantic_ai.models.google import GoogleModel
-        from pydantic_ai.providers.google import GoogleProvider
-
-        return GoogleModel(model_id, provider=GoogleProvider(api_key=CONFIG.GOOGLE_API_KEY))
-
     settings = ModelSettings(temperature=0.0)
 
     if provider == "openrouter":
@@ -1139,7 +1114,7 @@ async def main():
     )
     parser.add_argument(
         "--provider",
-        choices=["yandex", "openrouter", "timeweb", "google"],
+        choices=["yandex", "openrouter", "timeweb"],
         default="yandex",
         help="LLM provider for the agents under test (default: yandex — the production wiring). "
         "Other providers are for cross-model comparison only and require their respective API keys.",
@@ -1148,7 +1123,7 @@ async def main():
         "--model",
         default=None,
         help="Model id to test. Default: yandexgpt-5.1/latest (yandex), "
-        "openai/gpt-5.6-sol (openrouter), yandex/yandexgpt-pro-5.1 (timeweb), gemini-3.8-flash (google)",
+        "openai/gpt-6-sol (openrouter), yandex/yandexgpt-pro-5.1 (timeweb)",
     )
     parser.add_argument(
         "--repeats",
@@ -1165,9 +1140,6 @@ async def main():
     if args.provider == "timeweb" and not CONFIG.TIMEWEB_AI_API_KEY:
         print("TIMEWEB_AI_API_KEY not set. Add it to backend/.env")
         sys.exit(1)
-    if args.provider == "google" and not CONFIG.GOOGLE_API_KEY:
-        print("GOOGLE_API_KEY not set. Add it to backend/.env")
-        sys.exit(1)
     if args.provider == "yandex" and not (CONFIG.YANDEX_API_KEY and CONFIG.YANDEX_FOLDER_ID):
         print("YANDEX_API_KEY / YANDEX_FOLDER_ID not set. Add them to backend/.env")
         sys.exit(1)
@@ -1178,7 +1150,6 @@ async def main():
 
     _DEFAULT_MODELS = {
         "timeweb": "yandex/yandexgpt-pro-5.1",
-        "google": "gemini-3.8-flash",
         "yandex": "yandexgpt-5.1/latest",
     }
     default_model = _DEFAULT_MODELS.get(args.provider, f"openai/{DEFAULT_CHAT_MODEL}")

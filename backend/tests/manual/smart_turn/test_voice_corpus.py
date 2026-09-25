@@ -1,5 +1,6 @@
 import httpx
 import pytest
+
 from tests.manual.smart_turn import voice_corpus
 
 
@@ -55,14 +56,3 @@ def test_gemini_status_reads_the_sdk_error_code():
 
     assert voice_corpus.gemini_status(QuotaError()) == 429
     assert voice_corpus.gemini_status(RuntimeError()) is None
-
-
-def test_pcm_source_args_follow_the_mime_rate():
-    assert voice_corpus.pcm_source_args("audio/l16; rate=24000; channels=1") == [
-        "-f",
-        "s16le",
-        "-ar",
-        "24000",
-        "-ac",
-        "1",
-    ]

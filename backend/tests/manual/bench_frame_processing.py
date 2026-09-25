@@ -10,9 +10,9 @@ from src.handlers.call_helpers.audio_denoise import build_noise_suppressor
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, resample_pcm16, ulaw2lin
 
 FRAME_MS = 20
-ULAW_8K_FRAME = int(8000 * FRAME_MS / 1000)  # 160 bytes = 20 ms of µ-law @ 8 kHz
-PCM24_FRAME = int(24000 * 2 * FRAME_MS / 1000)  # 960 bytes = 20 ms of PCM16 @ 24 kHz
-BUDGET_MS = FRAME_MS  # a frame's threaded work must finish before the next frame lands
+ULAW_8K_FRAME = int(8000 * FRAME_MS / 1000)
+PCM24_FRAME = int(24000 * 2 * FRAME_MS / 1000)
+BUDGET_MS = FRAME_MS
 
 
 def _sample_ulaw_frame() -> bytes:
@@ -27,13 +27,11 @@ def _sample_pcm24_frame() -> bytes:
 
 
 def _inbound(frame: bytes, suppressor) -> bytes:
-    # Carrier → Yandex: decode µ-law, suppress noise (8 kHz leg), upsample to 24 kHz.
     pcm8k = suppressor.process(ulaw2lin(frame))
     return resample_pcm16(pcm8k, 8000, 24000)
 
 
 def _outbound(pcm24: bytes) -> bytes:
-    # Yandex → carrier: downsample to 8 kHz, encode µ-law.
     return lin2ulaw(resample_pcm16(pcm24, 24000, 8000))
 
 
@@ -57,7 +55,7 @@ def _microbench(iters: int) -> None:
     print(f"\nper-frame cost — single thread, {iters} iters, 20 ms frame\n" + "─" * 58)
     print(f"  {'stage':22} {'p50':>8} {'p95':>8} {'p99':>8}   (µs)")
     for name, fn in stages.items():
-        fn()  # warm
+        fn()
         times = []
         for _ in range(iters):
             t0 = time.perf_counter()
@@ -67,20 +65,18 @@ def _microbench(iters: int) -> None:
 
 
 async def _one_call(suppressor, ulaw: bytes, pcm24: bytes, seconds: float, latencies: list[float]) -> None:
-    # One call: each 20 ms window offloads an inbound + outbound frame to the pool, like the live handler.
     deadline = time.perf_counter() + seconds
     while time.perf_counter() < deadline:
         t0 = time.perf_counter()
         await asyncio.to_thread(_inbound, ulaw, suppressor)
         await asyncio.to_thread(_outbound, pcm24)
-        latencies.append((time.perf_counter() - t0) * 1000)  # ms to complete this frame's threaded work
+        latencies.append((time.perf_counter() - t0) * 1000)
         slack = FRAME_MS / 1000 - (time.perf_counter() - t0)
         if slack > 0:
-            await asyncio.sleep(slack)  # hold the real 20 ms cadence
+            await asyncio.sleep(slack)
 
 
 async def _loop_lag(seconds: float, lags: list[float]) -> None:
-    # Event-loop responsiveness: how late does a 20 ms sleep actually wake? (starvation detector)
     deadline = time.perf_counter() + seconds
     while time.perf_counter() < deadline:
         t0 = time.perf_counter()

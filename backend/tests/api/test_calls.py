@@ -495,7 +495,7 @@ async def test_list_calls_is_lean(test_client, auth_headers, create_call, db_ses
     items = (await test_client.get("/calls", headers=auth_headers)).json()["items"]
     assert len(items) >= 1
     item = items[0]
-    assert "assistant_name" in item  # lightweight display name is present
+    assert "assistant_name" in item
     for heavy in ("messages", "assistant_config", "assistant_config_history", "latency"):
         assert heavy not in item
 
@@ -523,7 +523,6 @@ async def test_get_call_recording_success(test_client, auth_headers, test_call):
 
 
 async def test_get_call_recording_no_recording(test_client, auth_headers, create_call, db_session):
-    # Create call then clear the recording_key to simulate a call without recording.
     call = await create_call()
     call.recording_key = None
     await db_session.commit()
@@ -539,7 +538,6 @@ async def test_get_recording_file_missing_from_storage(test_client, auth_headers
     call.recording_key = "recordings/missing_file.mp3"
     await db_session.commit()
 
-    # Mock get_file_url to return None (file not found in storage).
     with patch("src.api.calls.get_file_url", return_value=None):
         response = await test_client.get(f"/calls/{call.id}/recording", headers=auth_headers)
 
@@ -574,7 +572,6 @@ async def test_dial_success_with_slot_acquisition(
 
         mock_task.kiq.assert_called_once()
 
-    # Verify CallSession was created with CONNECTING status.
     result = await db_session.execute(
         select(CallSession).where(
             CallSession.phone_number_id == phone.id,
@@ -626,8 +623,6 @@ async def test_dial_queue_failure_returns_error(
     create_phone_number,
     db_session,
 ):
-    # NOTE: The slot (CallSession) is created before queueing.
-    # If queue fails, the session remains and will be cleaned up by the stale session task.
     assistant = await create_assistant()
     await create_phone_number()
     await db_session.commit()
@@ -669,7 +664,6 @@ async def test_hangup_call_success(test_client, auth_headers, create_call, db_se
     assert data["call_sid"] == call.call_sid
     assert data["provider_terminated"] is True
 
-    # Verify database was updated.
     await db_session.refresh(call)
     assert call.status == CallStatusEnum.COMPLETED
     assert call.ended_at is not None
@@ -687,9 +681,8 @@ async def test_hangup_call_provider_fails_but_db_updates(test_client, auth_heade
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "completed"
-    assert data["provider_terminated"] is False  # provider did not confirm termination
+    assert data["provider_terminated"] is False
 
-    # Verify database was still updated despite provider failure.
     await db_session.refresh(call)
     assert call.status == CallStatusEnum.COMPLETED
     assert call.ended_at is not None
@@ -953,7 +946,6 @@ async def test_regular_dial_unchanged_requires_phone(test_client, auth_headers, 
             headers=auth_headers,
         )
 
-        # Should fail because no workspace phone numbers configured.
         assert response.status_code == 400
         assert "нет подключённых номеров" in response.json()["error"]["message"].lower()
 
@@ -1014,7 +1006,7 @@ async def test_demo_call_success(test_client, test_assistant):
 
         response = await test_client.post(
             "/calls/demo",
-            json={"phone_number": "+79170000001"},  # unique per test: per-number rate-limit bucket isolation
+            json={"phone_number": "+79170000001"},
             headers={"X-Internal-Key": CONFIG.INTERNAL_API_KEY},
         )
 
@@ -1044,8 +1036,8 @@ async def test_demo_call_rejected_with_wrong_key(test_client):
 @pytest.mark.parametrize(
     "platform_caller_id,demo_info,expected_detail",
     [
-        ("", None, "не настро"),  # no platform caller ID
-        ("+15551234567", None, "не настро"),  # no demo assistant
+        ("", None, "не настро"),
+        ("+15551234567", None, "не настро"),
     ],
     ids=["no-platform-caller-id", "no-demo-assistant"],
 )
@@ -1082,8 +1074,8 @@ async def test_demo_call_assistant_not_found(test_client):
 @pytest.mark.parametrize(
     "payload",
     [
-        {"phone_number": "aaaaaaaaaa"},  # not E.164
-        {"phone_number": "+" + "1" * 25},  # too long
+        {"phone_number": "aaaaaaaaaa"},
+        {"phone_number": "+" + "1" * 25},
     ],
     ids=["invalid-e164", "phone-too-long"],
 )
@@ -1112,9 +1104,8 @@ async def test_demo_call_with_context_appends_addendum(test_client, test_assista
 
     assert response.status_code == 200
 
-    # Verify the call was created with context addendum in the system prompt.
-    call = mock_task.kiq.call_args[0][0]  # first positional arg = call_id
-    assert call  # call_id was passed
+    call = mock_task.kiq.call_args[0][0]
+    assert call
 
 
 async def test_demo_call_with_unknown_context_succeeds(test_client, test_assistant):
@@ -1211,13 +1202,13 @@ async def test_demo_call_with_context_and_locale(test_client, test_assistant):
 @pytest.mark.parametrize(
     "phone,expected_fragment",
     [
-        ("+972541234567", "только для номеров с кодами"),  # Israel — DE→IL toll-fraud pattern
-        ("+491701234567", "только для номеров с кодами"),  # Germany
-        ("+14155551234", "только для номеров с кодами"),  # USA
-        ("+447400123456", "только для номеров с кодами"),  # UK
-        ("+881623432333", "только для номеров с кодами"),  # Iridium satellite
-        ("+88224001234", "только для номеров с кодами"),  # International Networks (premium)
-        ("+380441234567", "только для номеров с кодами"),  # Ukraine
+        ("+972541234567", "только для номеров с кодами"),
+        ("+491701234567", "только для номеров с кодами"),
+        ("+14155551234", "только для номеров с кодами"),
+        ("+447400123456", "только для номеров с кодами"),
+        ("+881623432333", "только для номеров с кодами"),
+        ("+88224001234", "только для номеров с кодами"),
+        ("+380441234567", "только для номеров с кодами"),
     ],
     ids=["israel", "germany", "usa", "uk", "iridium", "intl-networks", "ukraine"],
 )
@@ -1279,7 +1270,6 @@ async def test_demo_call_allows_ru_mobile(test_client, test_assistant):
 
 
 async def test_demo_call_allows_belarus(test_client, test_assistant):
-    # +375 is on the allowlist alongside +7. BY mobile/landline must pass.
     app.state.demo_assistant = DemoAssistantInfo(
         assistant_id=test_assistant.id,
         workspace_id=test_assistant.workspace_id,
@@ -1299,7 +1289,6 @@ async def test_demo_call_allows_belarus(test_client, test_assistant):
 
 
 async def test_demo_call_allows_ru_toll_free_800(test_client, test_assistant):
-    # +7 800 is RU toll-free — distinct from premium prefixes 803/804/809.
     app.state.demo_assistant = DemoAssistantInfo(
         assistant_id=test_assistant.id,
         workspace_id=test_assistant.workspace_id,
@@ -1319,8 +1308,6 @@ async def test_demo_call_allows_ru_toll_free_800(test_client, test_assistant):
 
 
 async def test_demo_call_bot_trap_silently_drops_before_destination_check(test_client, test_assistant):
-    # Bot trap runs BEFORE destination filter — even an allowed RU number
-    # tripping the honeypot must produce the silent 503, not a 400.
     app.state.demo_assistant = DemoAssistantInfo(
         assistant_id=test_assistant.id,
         workspace_id=test_assistant.workspace_id,
@@ -1459,7 +1446,7 @@ async def test_a_tie_group_pages_without_skipping_or_repeating(test_client, auth
         {"t": datetime(2026, 5, 1, tzinfo=UTC), "ids": [c.id for c in calls]},
     )
     await db_session.commit()
-    db_session.expire_all()  # the app shares this session; a raw UPDATE leaves the identity map stale
+    db_session.expire_all()
 
     seen: list[str] = []
     cursor = {"updated_after": "2026-01-01T00:00:00Z"}
@@ -1471,8 +1458,8 @@ async def test_a_tie_group_pages_without_skipping_or_repeating(test_client, auth
         seen.extend(i["id"] for i in items)
         cursor = {"updated_after": items[-1]["updated_at"], "updated_after_id": items[-1]["id"]}
 
-    assert len(seen) == len(set(seen))  # nothing repeated
-    assert set(seen) == {str(c.id) for c in calls}  # nothing skipped
+    assert len(seen) == len(set(seen))
+    assert set(seen) == {str(c.id) for c in calls}
 
 
 async def test_the_cursor_advances_past_a_row_it_already_returned(test_client, auth_headers, create_call, db_session):

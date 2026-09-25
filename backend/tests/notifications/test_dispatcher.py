@@ -58,7 +58,6 @@ def _register_fake_channel(kind: NotificationChannelKindEnum, sender) -> Channel
 
 
 async def test_dispatch_returns_empty_dict_when_no_bindings(db_session, test_user, clean_notification_registry):
-    # Drop the auto-bound EMAIL row so this test really has zero bindings.
     await db_session.execute(
         delete(UserNotificationChannel).where(UserNotificationChannel.user_id == test_user.user.id)
     )
@@ -76,8 +75,6 @@ async def test_dispatch_skips_inactive_bindings(db_session, test_user, clean_not
         return True
 
     _register_fake_channel(NotificationChannelKindEnum.EMAIL, sender=_sender)
-    # Replace the auto-bound EMAIL row with a DISABLED one so the
-    # dispatcher should NOT fan out to it.
     binding = (
         await db_session.execute(
             select(UserNotificationChannel).where(UserNotificationChannel.user_id == test_user.user.id)
@@ -125,7 +122,6 @@ async def test_dispatch_isolates_failures_per_channel(db_session, test_user, cle
     )
 
     results = await _dispatch(db_session, test_user.user.id)
-    # EMAIL still succeeded even though TELEGRAM blew up.
     assert results[NotificationChannelKindEnum.EMAIL] is True
     assert results[NotificationChannelKindEnum.TELEGRAM] is False
 

@@ -2,12 +2,12 @@ from typing import Any
 
 import pytest
 from sqlalchemy import select
-from tests.conftest import FakeRentalManager
 
 from src.enums.billing import SubscriptionStatusEnum
 from src.enums.telephony import PhoneNumberSourceEnum
 from src.models.phone_number import PhoneNumber
 from src.services.numbers import AttachedRental, NumberManagementError, RentalCategoryUnavailableError
+from tests.conftest import FakeRentalManager
 
 
 def _payload(**overrides) -> dict[str, Any]:

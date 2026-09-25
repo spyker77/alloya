@@ -21,6 +21,7 @@ from src.handlers.call_helpers.caller_turn_engine import (
     ResetCallerVoiceSource,
     ScoreEndpoint,
     StopSelfSpeech,
+    YieldOwnSpeech,
 )
 from src.handlers.call_helpers.constants import (
     CALL_VAD_SILENCE_EXTENSION_MS,
@@ -336,9 +337,9 @@ def test_a_barge_after_a_capped_turn_restarts_the_score_ladder_at_rung_zero(monk
     assert e.rescores == 3
 
     e.self_speech_started()
-    assert e.voice_started() == []  # carrier echo is not a barge-in signal
+    assert e.voice_started() == []
     e.self_speech_finished()
-    e.voice_started()  # genuine speech continuing after the echo tail gets a fresh onset
+    e.voice_started()
     speculative = take(e.silence_began(), ScoreEndpoint)[0]
 
     assert speculative.rung == 0
@@ -366,22 +367,21 @@ def test_on_a_carrier_leg_a_caller_heard_through_our_clip_is_forwarded_not_held(
     assert e.state is CallerTurnState.ENDPOINTING
 
 
-def test_a_turn_through_our_clip_commits_provisionally_without_asking_for_a_reply():
+def test_a_turn_through_our_clip_commits_provisionally_and_asks_for_its_reply_at_once():
     clock = FakeClock()
     e = engine(clock, echo_free_input=False)
     _, score = _speak_through_our_clip(e, clock)
 
     committed = e.endpoint_scored(score[0].score_id, True, 0.99)
 
-    commit = take(committed, CommitCallerTurn)[0]
-    assert commit.provisional is True
-    assert take(committed, MarkSpeechStopped) == []
-    assert take(committed, RequestReply) == []
+    assert kinds(committed) == [CommitCallerTurn, RequestReply]
+    assert committed[0].provisional is True
+    assert committed[1] == RequestReply(ReplyKindEnum.TURN, False)
     assert e.provisional_pending is True
     assert e.state is CallerTurnState.SELF_SPEAKING
 
 
-def test_a_genuine_transcript_confirms_the_provisional_turn_and_only_then_asks_for_the_reply():
+def test_a_genuine_transcript_confirms_the_provisional_turn_and_yields_our_speech_without_asking_again():
     clock = FakeClock()
     e = engine(clock, echo_free_input=False)
     _, score = _speak_through_our_clip(e, clock)
@@ -389,16 +389,10 @@ def test_a_genuine_transcript_confirms_the_provisional_turn_and_only_then_asks_f
 
     confirmed = e.confirm_provisional_turn()
 
-    assert kinds(confirmed) == [
-        NotifyCallerSpeaking,
-        NotifyCallerSpeaking,
-        MarkSpeechStopped,
-        ConfirmCallerTurn,
-        RequestReply,
-    ]
+    assert kinds(confirmed) == [YieldOwnSpeech, MarkSpeechStopped, ConfirmCallerTurn]
     assert take(confirmed, ConfirmCallerTurn)[0].reason is EndpointReasonEnum.MODEL
     assert e.provisional_pending is False
-    assert e.state is CallerTurnState.AWAITING_REPLY
+    assert e.state is CallerTurnState.SELF_SPEAKING
 
 
 def test_our_own_echo_voids_the_provisional_turn_and_never_costs_the_caller_a_reply():
@@ -414,6 +408,26 @@ def test_our_own_echo_voids_the_provisional_turn_and_never_costs_the_caller_a_re
     assert e.state is CallerTurnState.LISTENING
 
 
+def _commit_after(e):
+    e.caller_audio(FRAME, RATE)
+    score = take(e.silence_began(), ScoreEndpoint)[0]
+    e.voice_ended()
+    return e.endpoint_scored(score.score_id, True, 0.99)
+
+
+def test_voice_that_began_inside_our_own_speech_is_told_apart_from_a_caller_who_moved_on():
+    clock = FakeClock()
+    suspect = engine(clock, echo_free_input=False)
+    suspect.self_speech_started()
+    suspect.voice_started()
+    suspect.self_speech_finished()
+    genuine = engine(clock, echo_free_input=False)
+    genuine.voice_started()
+
+    assert (suspect.voice_active, suspect.voice_through_own_speech) == (True, True)
+    assert (genuine.voice_active, genuine.voice_through_own_speech) == (True, False)
+
+
 def test_a_turn_that_began_through_our_clip_stays_provisional_after_the_clip_ends():
     clock = FakeClock()
     e = engine(clock, echo_free_input=False)
@@ -427,10 +441,69 @@ def test_a_turn_that_began_through_our_clip_stays_provisional_after_the_clip_end
     committed = e.endpoint_scored(score.score_id, True, 0.99)
 
     assert take(committed, CommitCallerTurn)[0].provisional is True
-    assert take(committed, RequestReply) == []
+    assert take(committed, RequestReply) == [RequestReply(ReplyKindEnum.TURN, False)]
     assert e.provisional_pending is True
     e.void_provisional_turn()
     assert e.state is CallerTurnState.LISTENING
+
+
+def test_an_onset_after_our_playout_closed_is_a_real_turn_even_while_a_suspect_onset_is_still_endpointing():
+    clock = FakeClock()
+    e = engine(clock, echo_free_input=False)
+    e.playout_started()
+    e.voice_started()
+    e.caller_audio(FRAME, RATE)
+    e.voice_ended()
+    assert e.playout_finished() == []
+    assert e.state is CallerTurnState.ENDPOINTING
+
+    started = e.voice_started()
+
+    assert kinds(started) == [NotifyCallerSpeaking]
+    assert e.state is CallerTurnState.SPEAKING
+    assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)
+    committed = _commit_after(e)
+    assert take(committed, CommitCallerTurn)[0].provisional is False
+    assert take(committed, RequestReply)
+
+
+def test_an_onset_after_our_playout_closed_is_a_real_turn_even_while_a_provisional_commit_awaits_its_transcript():
+    clock = FakeClock()
+    e = engine(clock, echo_free_input=False)
+    _, score = _speak_through_our_clip(e, clock)
+    e.endpoint_scored(score[0].score_id, True, 0.99)
+    e.self_speech_finished()
+    assert e.provisional_pending is True
+    clock.advance_ms(MANUAL_RESUME_AFTER_COMMIT_MS + 20)
+
+    started = e.voice_started()
+
+    assert kinds(started) == [NotifyCallerSpeaking]
+    assert e.state is CallerTurnState.SPEAKING
+    assert e.provisional_pending is True
+    assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)
+    clock.advance_ms(MANUAL_PROVISIONAL_WAIT_MS)
+    assert ProvisionalTurnLapsed in kinds(e.tick())
+    assert e.state is CallerTurnState.SPEAKING
+    committed = _commit_after(e)
+    assert take(committed, CommitCallerTurn)[0].provisional is False
+    assert take(committed, RequestReply)
+
+
+def test_a_suspect_onset_that_ended_inside_our_playout_stays_provisional_when_the_playout_ends():
+    clock = FakeClock()
+    e = engine(clock, echo_free_input=False)
+    e.playout_started()
+    e.voice_started()
+    e.caller_audio(FRAME, RATE)
+    score = take(e.silence_began(), ScoreEndpoint)[0]
+    e.voice_ended()
+    e.playout_finished()
+
+    committed = e.endpoint_scored(score.score_id, True, 0.99)
+
+    assert take(committed, CommitCallerTurn)[0].provisional is True
+    assert take(committed, RequestReply) == [RequestReply(ReplyKindEnum.TURN, False)]
 
 
 def test_a_provisional_turn_whose_transcript_never_comes_is_dropped_not_stranded():
@@ -629,6 +702,23 @@ def test_a_stalled_reply_is_reasked_exactly_once():
     assert again == []
 
 
+def test_a_reply_request_sent_later_restarts_the_reask_window():
+    clock = FakeClock()
+    e = engine(clock)
+    reach_endpointing(e)
+    e.endpoint_scored(e.score_in_flight, True, 0.9)
+
+    clock.advance_ms(150)
+    e.reply_requested()
+    clock.advance_ms(MANUAL_REASK_AFTER_MS - 10)
+    early = e.tick()
+    clock.advance_ms(20)
+    due = e.tick()
+
+    assert early == []
+    assert take(due, RequestReply)[0].kind is ReplyKindEnum.REASK
+
+
 def test_a_reply_that_arrived_is_never_reasked():
     clock = FakeClock()
     e = engine(clock)
@@ -701,7 +791,7 @@ def test_an_early_verdict_of_incomplete_leaves_the_turn_open_and_rescores(monkey
     e.silence_began()
     e.endpoint_scored(e.score_in_flight, False, 0.04)
 
-    clock.advance_ms(40)  # speculative score at 60ms; acoustic close at 100ms
+    clock.advance_ms(40)
     closed = e.voice_ended()
 
     assert take(closed, CommitCallerTurn) == []
@@ -748,7 +838,7 @@ def test_a_delayed_verdict_from_before_resumed_speech_cannot_settle_the_next_pau
     e.voice_started()
     stale = take(e.silence_began(), ScoreEndpoint)[0]
 
-    assert e.voice_started() == []  # internal resume edge, not a second speaking notification
+    assert e.voice_started() == []
     assert e.endpoint_scored(stale.score_id, True, 0.99) == []
     fresh = take(e.silence_began(), ScoreEndpoint)[0]
     closed = e.voice_ended()
@@ -918,26 +1008,45 @@ def test_no_event_sequence_commits_the_same_turn_twice(echo_free):
     assert violations(check, echo_free) == []
 
 
+def assert_one_reply_per_commit_and_none_at_confirmation(emitted, echo_free):
+    commits = take(emitted, CommitCallerTurn)
+    replies = [r for r in take(emitted, RequestReply) if r.kind is ReplyKindEnum.TURN]
+    if commits:
+        assert len(replies) == 1
+        assert not (commits[0].provisional and echo_free)
+    if take(emitted, ConfirmCallerTurn):
+        assert replies == []
+    if not commits:
+        assert replies == []
+
+
 @pytest.mark.parametrize("echo_free", [True, False])
-def test_a_reply_is_requested_exactly_once_per_turn_and_never_for_an_unconfirmed_one(echo_free):
+def test_a_reply_is_requested_exactly_once_per_commit_and_never_again_at_its_confirmation(echo_free):
     def check(sequence, echo_free):
         e = engine(echo_free_input=echo_free)
 
         for name in sequence:
             emitted = EVENTS[name](e) or []
-            commits = take(emitted, CommitCallerTurn)
-            replies = [r for r in take(emitted, RequestReply) if r.kind is ReplyKindEnum.TURN]
-            if commits and commits[0].provisional:
-                assert replies == []
-                assert not echo_free
-            elif commits:
-                assert len(replies) == 1
-            if take(emitted, ConfirmCallerTurn):
-                assert len(replies) == 1
+            assert_one_reply_per_commit_and_none_at_confirmation(emitted, echo_free)
             if echo_free:
                 assert e.provisional_pending is False
 
     assert violations(check, echo_free) == []
+
+
+def test_on_a_carrier_leg_a_turn_begun_through_our_playout_asks_once_whatever_follows():
+    def check(sequence):
+        clock = FakeClock()
+        e = engine(clock, echo_free_input=False)
+        e.playout_started()
+        e.voice_started()
+        e.caller_audio(FRAME, RATE)
+
+        for name in sequence:
+            assert_one_reply_per_commit_and_none_at_confirmation(EVENTS[name](e) or [], False)
+            clock.advance_ms(120)
+
+    assert violations(check) == []
 
 
 @pytest.mark.parametrize("echo_free", [True, False])
@@ -1037,9 +1146,10 @@ def test_an_onset_inside_our_playout_on_a_carrier_leg_is_provisional_and_cuts_no
     committed = e.endpoint_scored(e.score_in_flight, True, 0.99)
 
     assert take(committed, CommitCallerTurn)[0].provisional is True
-    assert take(committed, RequestReply) == []
+    assert take(committed, RequestReply) == [RequestReply(ReplyKindEnum.TURN, False)]
     assert take(committed, MarkSpeechStopped) == []
     assert take(committed, NotifyCallerSpeaking) == []
+    assert take(committed, StopSelfSpeech) == []
     assert e.provisional_pending is True
 
 
@@ -1066,29 +1176,96 @@ def test_our_reply_on_an_echo_free_leg_is_barge_able_but_never_by_a_blip():
     assert take(emitted, NotifyCallerSpeaking)[0].speaking is True
 
 
-def test_a_confirmed_turn_cuts_our_speech_marks_the_stop_and_asks_for_the_reply_once():
+def test_a_confirmed_turn_yields_our_speech_and_marks_the_stop_without_touching_the_reply_in_flight():
+    clock = FakeClock()
+    e = engine(clock, echo_free_input=False)
+    e.playout_started()
+    e.voice_started()
+    committed = _speak_a_turn(e, clock)
+    assert e.provisional_pending
+    assert take(committed, RequestReply) == [RequestReply(ReplyKindEnum.TURN, False)]
+    e.reply_started()
+
+    confirmed = e.confirm_provisional_turn()
+
+    assert kinds(confirmed) == [YieldOwnSpeech, MarkSpeechStopped, ConfirmCallerTurn]
+    assert take(confirmed, MarkSpeechStopped)[0].at == e.vad_closed_at
+    assert e.state is CallerTurnState.SELF_SPEAKING
+    clock.advance_ms(MANUAL_REASK_AFTER_MS * 3)
+    assert take(e.caller_audio(FRAME, RATE), RequestReply) == []
+    assert e.playout_finished() == [ResetCallerVoiceSource()]
+    assert e.state is CallerTurnState.LISTENING
+
+
+def test_a_turn_confirmed_after_our_speech_ended_awaits_the_reply_it_already_asked_for():
+    clock = FakeClock()
+    e = engine(clock, echo_free_input=False)
+    e.self_speech_started()
+    e.voice_started()
+    e.caller_audio(FRAME, RATE)
+    e.self_speech_finished()
+    score = take(e.silence_began(), ScoreEndpoint)[0]
+    e.voice_ended()
+    committed = e.endpoint_scored(score.score_id, True, 0.99)
+    assert take(committed, RequestReply) == [RequestReply(ReplyKindEnum.TURN, False)]
+
+    confirmed = e.confirm_provisional_turn()
+
+    assert kinds(confirmed) == [MarkSpeechStopped, ConfirmCallerTurn]
+    assert e.state is CallerTurnState.AWAITING_REPLY
+    clock.advance_ms(MANUAL_REASK_AFTER_MS)
+    assert take(e.caller_audio(FRAME, RATE), RequestReply) == [RequestReply(ReplyKindEnum.REASK, False)]
+    clock.advance_ms(MANUAL_REASK_AFTER_MS)
+    assert take(e.caller_audio(FRAME, RATE), RequestReply) == []
+
+
+def test_a_reply_that_started_before_the_confirmation_is_never_asked_for_again():
+    clock = FakeClock()
+    e = engine(clock, echo_free_input=False)
+    e.self_speech_started()
+    e.voice_started()
+    e.caller_audio(FRAME, RATE)
+    e.self_speech_finished()
+    score = take(e.silence_began(), ScoreEndpoint)[0]
+    e.voice_ended()
+    e.endpoint_scored(score.score_id, True, 0.99)
+    e.reply_started()
+
+    e.confirm_provisional_turn()
+
+    clock.advance_ms(MANUAL_REASK_AFTER_MS * 3)
+    assert take(e.caller_audio(FRAME, RATE), RequestReply) == []
+
+
+def test_a_confirmed_talk_over_remembers_when_the_caller_began_not_when_it_was_confirmed():
+    clock = FakeClock()
+    e = engine(clock, echo_free_input=False)
+    e.playout_started()
+    began = clock()
+    e.voice_started()
+    clock.advance_ms(1500)
+    _speak_a_turn(e, clock)
+    clock.advance_ms(700)
+
+    confirmed = take(e.confirm_provisional_turn(), ConfirmCallerTurn)[0]
+
+    assert confirmed.spoke_at == began
+
+
+def test_retracting_a_provisional_turn_whose_reply_started_frees_the_engine():
     clock = FakeClock()
     e = engine(clock, echo_free_input=False)
     e.playout_started()
     e.voice_started()
     _speak_a_turn(e, clock)
-    assert e.provisional_pending
-
-    confirmed = e.confirm_provisional_turn()
-
-    assert kinds(confirmed) == [
-        NotifyCallerSpeaking,
-        NotifyCallerSpeaking,
-        MarkSpeechStopped,
-        ConfirmCallerTurn,
-        RequestReply,
-    ]
-    assert [n.speaking for n in take(confirmed, NotifyCallerSpeaking)] == [True, False]
+    e.playout_finished()
+    e.reply_started()
     assert e.state is CallerTurnState.AWAITING_REPLY
-    clock.advance_ms(MANUAL_REASK_AFTER_MS // 2)
-    assert take(e.caller_audio(FRAME, RATE), RequestReply) == []
-    clock.advance_ms(MANUAL_REASK_AFTER_MS)
-    assert take(e.caller_audio(FRAME, RATE), RequestReply)[0].kind is ReplyKindEnum.REASK
+
+    assert e.void_provisional_turn() == []
+
+    assert e.state is CallerTurnState.LISTENING
+    assert take(e.voice_started(), NotifyCallerSpeaking)[0].speaking is True
 
 
 @pytest.mark.parametrize("settlement", ["confirm", "void", "lapse"])
@@ -1426,3 +1603,70 @@ def test_a_turn_the_detector_ended_is_answered_as_a_whole_thought():
 
     assert take(scored, CommitCallerTurn)[0].reason is not EndpointReasonEnum.CAP
     assert take(scored, RequestReply)[0].continues_a_cut_fragment is False
+
+
+def test_a_replaced_session_frees_a_turn_that_awaited_the_old_session_s_reply():
+    clock = FakeClock()
+    e = engine(clock, echo_free_input=False)
+    e.voice_started()
+    e.caller_audio(FRAME, RATE)
+    score = take(e.silence_began(), ScoreEndpoint)[0]
+    e.voice_ended()
+    e.endpoint_scored(score.score_id, True, 0.99)
+    assert e.state is CallerTurnState.AWAITING_REPLY
+
+    e.session_replaced()
+
+    assert e.state is CallerTurnState.LISTENING
+    clock.advance_ms(MANUAL_REASK_AFTER_MS * 2)
+    emitted = e.caller_audio(FRAME, RATE)
+    assert take(emitted, RequestReply) == []
+    assert take(emitted, ForwardCallerAudio)
+
+
+def test_a_turn_still_being_spoken_survives_a_replaced_session_and_commits_afterwards():
+    clock = FakeClock()
+    e = engine(clock, echo_free_input=False)
+    e.voice_started()
+    e.caller_audio(FRAME, RATE)
+
+    e.session_replaced()
+
+    assert e.state is CallerTurnState.SPEAKING
+    score = take(e.silence_began(), ScoreEndpoint)[0]
+    e.voice_ended()
+    committed = e.endpoint_scored(score.score_id, True, 0.99)
+    assert take(committed, CommitCallerTurn)[0].provisional is False
+    assert take(committed, RequestReply) == [RequestReply(ReplyKindEnum.TURN, False)]
+
+
+def test_a_score_lost_with_the_old_session_is_asked_for_again_and_the_stale_one_ignored():
+    clock = FakeClock()
+    e = engine(clock, echo_free_input=False)
+    e.voice_started()
+    e.caller_audio(FRAME, RATE)
+    e.voice_ended()
+    lost = e.score_in_flight
+    assert lost is not None
+
+    e.session_replaced()
+
+    rescored = take(e.tick(), ScoreEndpoint)
+    assert [score.score_id for score in rescored] == [lost + 1]
+    assert e.endpoint_scored(lost, True, 0.99) == []
+
+
+def test_a_provisional_turn_gets_a_fresh_wait_in_the_new_session():
+    clock = FakeClock()
+    e = engine(clock, echo_free_input=False)
+    _, score = _speak_through_our_clip(e, clock)
+    e.endpoint_scored(score[0].score_id, True, 0.99)
+    clock.advance_ms(MANUAL_PROVISIONAL_WAIT_MS - 100)
+
+    e.session_replaced()
+
+    clock.advance_ms(200)
+    assert take(e.tick(), ProvisionalTurnLapsed) == []
+    assert e.provisional_pending
+    clock.advance_ms(MANUAL_PROVISIONAL_WAIT_MS)
+    assert take(e.tick(), ProvisionalTurnLapsed)

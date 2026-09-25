@@ -13,14 +13,8 @@ from pydantic_ai import Agent, ModelSettings, NativeOutput
 from src.config import CONFIG
 from src.infrastructure.openrouter import build_openrouter_model
 
-# The judge model is PINNED here, deliberately DECOUPLED from DEFAULT_CHAT_MODEL: the judge scores eval quality,
-# so a product-side chat-model bump must NOT silently shift verdicts. Prefer a DATED snapshot id when the
-# provider offers one (e.g. "openai/gpt-5.6-sol-YYYY-MM-DD") so the alias can't drift under us either. Change this
-# and bump JUDGE_VERSION together — old scores are not comparable across a model or rubric change.
 JUDGE_MODEL = "openai/gpt-6-sol"
 JUDGE_REASONING_EFFORT: str | None = "medium"
-
-# Bump when `INSTRUCTIONS`, the output schema, OR JUDGE_MODEL changes. Old runs' scores are not comparable.
 JUDGE_VERSION = "v4"
 
 AUDIO_JUDGE_MODEL = "gemini-3.1-pro-preview"

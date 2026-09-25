@@ -29,6 +29,10 @@ export function isConversationMessage(message: { speaker: SpeakerType }): boolea
 	);
 }
 
+export function isConversationTurn(message: { speaker: SpeakerType; kind: string }): boolean {
+	return message.kind === MessageKind.SPEECH && isConversationMessage(message);
+}
+
 export function speakerRole(speaker: SpeakerType): 'caller' | 'operator' | 'assistant' {
 	if (speaker === Speaker.CALLER) return 'caller';
 	if (speaker === Speaker.OPERATOR) return 'operator';
@@ -71,6 +75,15 @@ export function ownTurnIndex(messages: Array<{ speaker: string; kind: string }>,
 
 export type TurnPlacement = { action: 'drop' } | { action: 'append' } | { action: 'replace'; index: number };
 
+export type PlacementView = {
+	speaker: string;
+	content: string;
+	interrupted?: boolean;
+	kind?: string;
+	sequence?: number | null;
+	updated_at?: string | null;
+};
+
 function turnRevision(value: string | null | undefined): string | null {
 	if (!value) return null;
 	const parts = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}:\d{2})?$/.exec(value);
@@ -82,22 +95,9 @@ function turnRevision(value: string | null | undefined): string | null {
 
 export function resolveTurnPlacement<T>(
 	messages: T[],
-	incoming: {
-		speaker: string;
-		content: string;
-		interrupted?: boolean;
-		sequence?: number | null;
-		updated_at?: string | null;
-	},
+	incoming: PlacementView,
 	replacesOpenTurn: boolean,
-	read: (row: T) => {
-		speaker: string;
-		content: string;
-		interrupted?: boolean;
-		kind?: string;
-		sequence?: number | null;
-		updated_at?: string | null;
-	}
+	read: (row: T) => PlacementView
 ): TurnPlacement {
 	const rows = messages.map(read);
 	function placeAt(index: number): TurnPlacement {
@@ -127,6 +127,30 @@ export function resolveTurnPlacement<T>(
 		incoming.speaker
 	);
 	return placeAt(index);
+}
+
+export function insertBySequence<T>(rows: T[], row: T, sequenceOf: (row: T) => number | null | undefined): T[] {
+	const sequence = sequenceOf(row);
+	if (sequence === null || sequence === undefined) return [...rows, row];
+	const index = rows.findIndex((current) => {
+		const other = sequenceOf(current);
+		return other !== null && other !== undefined && other > sequence;
+	});
+	return index < 0 ? [...rows, row] : [...rows.slice(0, index), row, ...rows.slice(index)];
+}
+
+export function mergeTranscriptRow<T>(
+	rows: T[],
+	incoming: PlacementView,
+	replacesOpenTurn: boolean,
+	read: (row: T) => PlacementView,
+	created: T,
+	revise: (current: T) => T
+): T[] {
+	const placement = resolveTurnPlacement(rows, incoming, replacesOpenTurn, read);
+	if (placement.action === 'drop') return rows;
+	if (placement.action === 'replace') return rows.map((row, i) => (i === placement.index ? revise(row) : row));
+	return insertBySequence(rows, created, (row) => read(row).sequence);
 }
 
 export interface GroupPosition {
@@ -213,32 +237,35 @@ export function buildTranscriptRows(
 		action_outcome?: ActionOutcome | null;
 	}>
 ): TranscriptRow[] {
-	const rows: TranscriptRow[] = messages
-		.filter((msg) => isDisplayableMessage({ speaker: msg.speaker as SpeakerType, kind: msg.kind }))
-		.filter((msg) => msg.kind !== MessageKind.ACTION || Boolean(msg.action_outcome))
-		.map((msg, index) => {
-			if (msg.kind === MessageKind.ACTION && msg.action_outcome)
-				return { kind: 'action', key: msg.sequence, outcome: msg.action_outcome };
-			if (isWhisperMessage(msg)) {
-				return { kind: 'whisper', key: msg.sequence, whisperText: stripLegacyWhisperTag(msg.content) };
-			}
-			const handover = parseHandover(msg);
-			if (handover) {
-				return { kind: 'handover', key: msg.sequence, variant: handover.variant, target: handover.target };
-			}
-			return {
-				kind: 'message',
-				key: msg.sequence,
-				index,
-				content: msg.content,
-				interrupted: Boolean(msg.interrupted),
-				speaker: msg.speaker as SpeakerType,
-				createdAt: msg.created_at,
-				convIndex: -1,
-				isFirstInGroup: false,
-				isLastInGroup: false
-			};
+	const rows: TranscriptRow[] = [];
+	for (const msg of messages) {
+		if (msg.kind === MessageKind.ACTION) {
+			if (msg.action_outcome) rows.push({ kind: 'action', key: msg.sequence, outcome: msg.action_outcome });
+			continue;
+		}
+		if (isWhisperMessage(msg)) {
+			rows.push({ kind: 'whisper', key: msg.sequence, whisperText: stripLegacyWhisperTag(msg.content) });
+			continue;
+		}
+		const handover = parseHandover(msg);
+		if (handover) {
+			rows.push({ kind: 'handover', key: msg.sequence, variant: handover.variant, target: handover.target });
+			continue;
+		}
+		if (!isConversationTurn({ speaker: msg.speaker as SpeakerType, kind: msg.kind })) continue;
+		rows.push({
+			kind: 'message',
+			key: msg.sequence,
+			index: rows.length,
+			content: msg.content,
+			interrupted: Boolean(msg.interrupted),
+			speaker: msg.speaker as SpeakerType,
+			createdAt: msg.created_at,
+			convIndex: -1,
+			isFirstInGroup: false,
+			isLastInGroup: false
 		});
+	}
 	const positions = groupPositions(rows, (row) =>
 		row.kind === 'message' ? row.speaker : row.kind === MessageKind.HANDOVER ? `boundary:${row.key}` : null
 	);

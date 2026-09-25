@@ -333,17 +333,14 @@ async def test_transcript_filters_out_tool_and_system_messages(mock_send_email):
 
     html = mock_send_email.call_args.kwargs["html"]
 
-    # Should include conversation messages.
     assert "Hello, how can I help?" in html
     assert "I need help with my order" in html
     assert "Goodbye!" in html
 
-    # Should NOT include tool/system messages.
     assert "end_call" not in html
     assert "Запрошено завершение звонка" not in html
     assert "Звонок завершён" not in html
 
-    # Should NOT show "Tool" or "System" as message roles.
     assert 'message-role">Tool<' not in html
     assert 'message-role">System<' not in html
 
@@ -380,16 +377,12 @@ async def test_transcript_merges_consecutive_same_speaker_messages(mock_send_ema
 
     html = mock_send_email.call_args.kwargs["html"]
 
-    # Count message-role divs with Customer label - should be 1 (merged).
-    # Use message-role class to avoid matching other occurrences in template.
     customer_count = html.count('message-role user">Клиент<')
     assert customer_count == 1
 
-    # Count message-role divs with Assistant label - should be 2.
     assistant_count = html.count('message-role assistant">Ассистент<')
     assert assistant_count == 2
 
-    # All content should still be present (check for substrings that are not HTML-escaped).
     assert "this is Emma" in html
     assert "utility services" in html
     assert "anything I can help" in html
@@ -416,24 +409,20 @@ async def test_transcript_preserves_line_breaks_in_merged_messages(mock_send_ema
 
     html = mock_send_email.call_args.kwargs["html"]
 
-    # Both messages should be in the transcript section.
     assert "First message" in html
     assert "Second message" in html
 
-    # Should be merged into a single Customer entry.
     customer_count = html.count('message-role user">Клиент<')
     assert customer_count == 1
 
-    # Line breaks should be converted to <br> for proper HTML rendering in merged content.
-    # The merged content will have \n\n between messages, rendered as <br>.
     assert "<br>" in html
 
 
 async def test_transcript_handles_empty_content_messages(mock_send_email):
     messages = [
         {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.ASSISTANT, "content": "Hello!"},
-        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.CALLER, "content": ""},  # empty
-        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.CALLER, "content": "   "},  # whitespace only
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.CALLER, "content": ""},
+        {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.CALLER, "content": "   "},
         {"kind": MessageKindEnum.SPEECH, "speaker": SpeakerEnum.CALLER, "content": "Actual message"},
     ]
 
@@ -452,11 +441,9 @@ async def test_transcript_handles_empty_content_messages(mock_send_email):
 
     html = mock_send_email.call_args.kwargs["html"]
 
-    # Should have content.
     assert "Hello!" in html
     assert "Actual message" in html
 
-    # Customer message-role should appear only once (empty messages filtered).
     customer_count = html.count('message-role user">Клиент<')
     assert customer_count == 1
 
@@ -482,7 +469,6 @@ async def test_transcript_escapes_html_in_content(mock_send_email):
 
     html = mock_send_email.call_args.kwargs["html"]
 
-    # Script tags should be escaped, not rendered as HTML.
     assert "<script>" not in html
     assert "&lt;script&gt;" in html or "script" not in html.lower()
 
@@ -532,8 +518,6 @@ async def test_send_invoice_issued_email_success(mock_send_email):
 
 
 async def test_send_invoice_issued_email_escapes_html_injection(mock_send_email):
-    # Customer-controlled fields must be HTML-escaped so a hostile entity
-    # name can't inject a <script> tag into the notification.
     await send_invoice_issued_email(
         to_email="billing@example.com",
         workspace_name="<script>alert('xss')</script>",
@@ -657,9 +641,7 @@ async def test_send_contact_form_notification_renders_sender_and_message(mock_se
     html = call_kwargs["html"]
     assert "Анна Петрова" in html
     assert "jane@example.com" in html
-    # Newlines must be converted to <br>, not left as raw \n.
     assert "Line one.<br>Line two." in html
-    # ``mailto:`` quick-reply link.
     assert 'href="mailto:jane@example.com"' in html
 
 
@@ -675,5 +657,4 @@ async def test_send_contact_form_notification_escapes_html_in_body(mock_send_ema
     assert "<script>alert" not in html
     assert "&lt;script&gt;" in html
     assert "<b>Mallory</b>" not in html
-    # Escaped body still gets its newline turned into <br>.
     assert "<br>second line" in html

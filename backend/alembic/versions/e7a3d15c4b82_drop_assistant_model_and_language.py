@@ -25,7 +25,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Restores both at the only values prod ever held; per-assistant choices are not recoverable.
     op.add_column("assistants", sa.Column("language", sa.String(length=64), nullable=False, server_default="RU"))
     op.add_column(
         "assistants",

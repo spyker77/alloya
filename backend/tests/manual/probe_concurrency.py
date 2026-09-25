@@ -7,7 +7,6 @@ from datetime import timedelta
 
 from livekit import api
 from sqlalchemy import func, select
-from tests.e2e.speaking_participant import speaking_participant, speech_pcm
 
 from src.config import CONFIG
 from src.enums.telephony import (
@@ -27,6 +26,13 @@ from src.models.phone_number import PhoneNumber
 from src.models.workspace import Workspace
 from src.services.demo import DEMO_WORKSPACE_SLUG
 from src.utils.time_utils import utcnow
+from tests.e2e.speaking_participant import (
+    CALLER_SPEED,
+    CALLER_VOICE,
+    SAMPLE_RATE,
+    speaking_participant,
+    speech_pcm,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("probe_concurrency")
@@ -238,7 +244,7 @@ async def _run(args: argparse.Namespace) -> int:
             if established >= args.concurrency:
                 break
             await asyncio.sleep(1)
-        clip = speech_pcm(QUESTION)
+        clip = speech_pcm(QUESTION, SAMPLE_RATE, CALLER_VOICE, CALLER_SPEED)
         spoke = sum(await asyncio.gather(*(_speak_into(room, clip) for room in sorted(opened))))
         answered = 0
         for _ in range(args.hold_seconds):

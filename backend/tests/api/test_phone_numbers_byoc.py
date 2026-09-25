@@ -51,7 +51,7 @@ async def test_attach_409_on_duplicate_number(test_client, auth_headers, create_
     "field,value",
     [
         ("sip_uri", "not-a-sip-uri"),
-        ("phone_number", "74951234567"),  # missing leading +
+        ("phone_number", "74951234567"),
     ],
     ids=["malformed-sip-uri", "non-e164-phone"],
 )
@@ -189,5 +189,4 @@ async def test_delete_byoc_removes_row(test_client, auth_headers, create_phone_n
     get_response = await test_client.get(f"/phone-numbers/{phone.id}", headers=auth_headers)
     assert get_response.status_code == 404
 
-    # Both LiveKit trunks torn down (outbound + inbound resource ids).
     assert set(fake_sip_trunks.deleted_ids) == {"OT_del", "IT_del"}

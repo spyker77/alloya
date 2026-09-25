@@ -3,13 +3,13 @@ import asyncio
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from tests.e2e.caller import speaking_caller
-from tests.e2e.fake_yandex import ANSWER, BARGE_UTTERANCE
 
 from src.enums.telephony import SpeakerEnum
 from src.infrastructure.db import engine
 from src.models.call import Call
 from src.models.message import Message
+from tests.e2e.caller import speaking_caller
+from tests.e2e.fake_yandex import ANSWER, BARGE_UTTERANCE
 
 pytestmark = [pytest.mark.e2e, pytest.mark.barge]
 

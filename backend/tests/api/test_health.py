@@ -52,7 +52,6 @@ async def test_health_dep_failure(
     assert body["status"] == expected_body_status
     assert body["accepting_requests"] is (expected_status_code == 200)
     assert body["checks"][failed_dep]["ok"] is False
-    # No detail leak — failure messages stay in server logs, not the body.
     assert "error" not in body["checks"][failed_dep]
 
 
@@ -66,7 +65,6 @@ async def test_run_returns_false_on_timeout(monkeypatch):
     async def slow() -> None:
         await asyncio.sleep(10)
 
-    # Tight cap so the test completes in <100ms instead of waiting the real 2s default.
     monkeypatch.setattr("src.services.health.CHECK_TIMEOUT_SECONDS", 0.05)
     assert await HealthService(db=MagicMock(), redis=MagicMock())._run(slow, "dep") is False
 

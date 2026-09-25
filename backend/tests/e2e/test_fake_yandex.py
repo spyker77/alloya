@@ -1,21 +1,29 @@
 import asyncio
 import base64
-import socket
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from itertools import pairwise
 
 import numpy as np
 import orjson
 import pytest
 import websockets
+
+from src.handlers.call_helpers.messages import revises_transcript
+from src.handlers.call_helpers.pcm_audio import resample_pcm16
+from tests._servers import free_port
 from tests.e2e.audio import INJECTED_VOICE_HZ, REPLY_VOICE_HZ, attenuate, mix, rms, speech_like_pcm
 from tests.e2e.caller import CALLER_SPEECH_MS, caller_speech_pcm
 from tests.e2e.fake_yandex import (
     ANSWER,
     ANSWER_CHUNKS,
+    CANCELLED_STATUS_DETAILS,
     DEFAULT_CALLER_SCRIPT,
     ECHO_WINDOW_S,
     FOLLOWUP_ANSWER_CHUNKS,
     GREETING,
+    ORDER_TURNS,
     WAITING_FOLLOWUP,
     FakeYandexRealtime,
     ScriptedToolCall,
@@ -25,9 +33,6 @@ from tests.e2e.fake_yandex import (
     spoken_clip_at,
 )
 from tests.e2e.turn_tape import AUDIBLE_RMS
-
-from src.handlers.call_helpers.messages import revises_transcript
-from src.handlers.call_helpers.pcm_audio import resample_pcm16
 
 
 def test_no_two_consecutive_answers_look_like_a_revision_of_each_other():
@@ -43,18 +48,13 @@ def test_no_two_consecutive_answers_look_like_a_revision_of_each_other():
 
 
 BOOK_CALL = ScriptedToolCall("mcp_deadbeef_create_booking", {"name": "Иван", "guests": 2})
-
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+DRAIN_TIMEOUT_S = 10.0
 
 
 async def _drain_until(ws, wanted: str, cap: int = 40) -> list[dict]:
     seen = []
     for _ in range(cap):
-        msg = orjson.loads(await ws.recv())
+        msg = orjson.loads(await asyncio.wait_for(ws.recv(), DRAIN_TIMEOUT_S))
         seen.append(msg)
         if msg.get("type") == wanted:
             return seen
@@ -62,7 +62,7 @@ async def _drain_until(ws, wanted: str, cap: int = 40) -> list[dict]:
 
 
 async def test_fake_yandex_greets_and_records_caller_audio():
-    port = _free_port()
+    port = free_port()
     fake = FakeYandexRealtime(port=port)
     await fake.start()
     try:
@@ -83,7 +83,7 @@ async def test_fake_yandex_greets_and_records_caller_audio():
 
             assert fake.saw_input_audio is False
             await ws.send(orjson.dumps({"type": "input_audio_buffer.append", "audio": "AAAA"}).decode())
-            await ws.send(orjson.dumps({"type": "session.update", "session": {}}).decode())  # round-trip to flush
+            await ws.send(orjson.dumps({"type": "session.update", "session": {}}).decode())
             await ws.recv()
             assert fake.saw_input_audio is True
     finally:
@@ -91,7 +91,7 @@ async def test_fake_yandex_greets_and_records_caller_audio():
 
 
 async def test_fault_empty_text_emits_error_frame():
-    port = _free_port()
+    port = free_port()
     fake = FakeYandexRealtime(port=port, fault="empty_text")
     await fake.start()
     try:
@@ -105,14 +105,14 @@ async def test_fault_empty_text_emits_error_frame():
 
 
 async def test_fault_ws_drop_closes_mid_response():
-    port = _free_port()
+    port = free_port()
     fake = FakeYandexRealtime(port=port, fault="ws_drop")
     await fake.start()
     try:
         async with websockets.connect(f"ws://127.0.0.1:{port}/v1/realtime?model=x") as ws:
-            await ws.recv()  # session.created
+            await ws.recv()
             await ws.send(orjson.dumps({"type": "response.create", "response": {}}).decode())
-            await ws.recv()  # one audio delta, then the server drops the socket
+            await ws.recv()
             with pytest.raises(websockets.ConnectionClosed):
                 await ws.recv()
     finally:
@@ -120,15 +120,15 @@ async def test_fault_ws_drop_closes_mid_response():
 
 
 async def test_fault_silent_never_responds():
-    port = _free_port()
+    port = free_port()
     fake = FakeYandexRealtime(port=port, fault="silent")
     await fake.start()
     try:
         async with websockets.connect(f"ws://127.0.0.1:{port}/v1/realtime?model=x") as ws:
-            await ws.recv()  # session.created
+            await ws.recv()
             await ws.send(orjson.dumps({"type": "response.create", "response": {}}).decode())
             with pytest.raises(asyncio.TimeoutError):
-                await asyncio.wait_for(ws.recv(), timeout=0.3)  # provider stays dark
+                await asyncio.wait_for(ws.recv(), timeout=0.3)
     finally:
         await fake.stop()
 
@@ -156,12 +156,12 @@ async def test_no_script_means_a_silent_caller():
 
 
 async def test_a_scripted_tool_call_lands_in_response_done_output():
-    port = _free_port()
+    port = free_port()
     fake = FakeYandexRealtime(port=port, script="1", tool_calls=[BOOK_CALL])
     await fake.start()
     try:
         async with websockets.connect(f"ws://127.0.0.1:{port}/v1/realtime?model=x") as ws:
-            await ws.recv()  # session.created
+            await ws.recv()
             await ws.send(orjson.dumps({"type": "response.create", "response": {}}).decode())
 
             greeting = (await _drain_until(ws, "response.done"))[-1]
@@ -178,14 +178,14 @@ async def test_a_scripted_tool_call_lands_in_response_done_output():
 
 
 async def test_the_tool_turn_carries_no_audio_so_the_dispatch_is_what_makes_the_turn_real():
-    port = _free_port()
+    port = free_port()
     fake = FakeYandexRealtime(port=port, script="1", tool_calls=[BOOK_CALL])
     await fake.start()
     try:
         async with websockets.connect(f"ws://127.0.0.1:{port}/v1/realtime?model=x") as ws:
-            await ws.recv()  # session.created
+            await ws.recv()
             await ws.send(orjson.dumps({"type": "response.create", "response": {}}).decode())
-            await _drain_until(ws, "response.done")  # the spoken greeting
+            await _drain_until(ws, "response.done")
 
             after_caller = await _drain_until(ws, "response.done")
             kinds = [e.get("type") for e in after_caller]
@@ -196,12 +196,12 @@ async def test_the_tool_turn_carries_no_audio_so_the_dispatch_is_what_makes_the_
 
 
 async def test_the_tool_result_leg_is_accepted_and_the_next_turn_is_spoken():
-    port = _free_port()
+    port = free_port()
     fake = FakeYandexRealtime(port=port, script="1", tool_calls=[BOOK_CALL])
     await fake.start()
     try:
         async with websockets.connect(f"ws://127.0.0.1:{port}/v1/realtime?model=x") as ws:
-            await ws.recv()  # session.created
+            await ws.recv()
             await ws.send(orjson.dumps({"type": "response.create", "response": {}}).decode())
             await _drain_until(ws, "response.done")
             call_id = (await _drain_until(ws, "response.done"))[-1]["response"]["output"][0]["call_id"]
@@ -220,12 +220,12 @@ async def test_the_tool_result_leg_is_accepted_and_the_next_turn_is_spoken():
 
 
 async def test_a_tape_without_tool_calls_still_answers_the_caller_out_loud():
-    port = _free_port()
+    port = free_port()
     fake = FakeYandexRealtime(port=port, script="1")
     await fake.start()
     try:
         async with websockets.connect(f"ws://127.0.0.1:{port}/v1/realtime?model=x") as ws:
-            await ws.recv()  # session.created
+            await ws.recv()
             await ws.send(orjson.dumps({"type": "response.create", "response": {}}).decode())
             await _drain_until(ws, "response.done")
 
@@ -237,12 +237,12 @@ async def test_a_tape_without_tool_calls_still_answers_the_caller_out_loud():
 
 async def test_tool_calls_are_consumed_one_per_caller_turn():
     second = ScriptedToolCall("mcp_deadbeef_cancel_booking", {"reference": "R-1"})
-    port = _free_port()
+    port = free_port()
     fake = FakeYandexRealtime(port=port, script="waiting", tool_calls=[BOOK_CALL, second])
     await fake.start()
     try:
         async with websockets.connect(f"ws://127.0.0.1:{port}/v1/realtime?model=x") as ws:
-            await ws.recv()  # session.created
+            await ws.recv()
             await ws.send(orjson.dumps({"type": "response.create", "response": {}}).decode())
             await _drain_until(ws, "response.done")
             first_item = (await _drain_until(ws, "response.done"))[-1]["response"]["output"][0]
@@ -257,7 +257,7 @@ async def test_tool_calls_are_consumed_one_per_caller_turn():
             await _drain_until(ws, "conversation.item.created")
 
             await ws.send(orjson.dumps({"type": "response.create", "response": {}}).decode())
-            await _drain_until(ws, "response.done")  # the spoken turn that follows the tool result
+            await _drain_until(ws, "response.done")
             second_item = (await _drain_until(ws, "response.done"))[-1]["response"]["output"][0]
             assert second_item["name"] == second.name
             assert second_item["call_id"] != first_item["call_id"]
@@ -376,6 +376,7 @@ async def _committed(fake: FakeYandexRealtime, pcm: bytes) -> list[str]:
     ws = _Sink()
     fake._buffer += pcm
     await fake._transcribe_committed_turn(ws)
+    await fake._transcribe_pending_items(ws)
     return [m["transcript"] for m in ws.sent if m["type"] == "conversation.item.input_audio_transcription.completed"]
 
 
@@ -425,9 +426,10 @@ async def test_a_commit_without_caller_speech_never_consumes_the_script():
 
 
 async def test_delayed_greeting_echo_cannot_spend_the_callers_first_wire_turn():
-    fake = FakeYandexRealtime(port=_free_port(), script="orders")
+    fake = FakeYandexRealtime(port=free_port(), script="orders")
     fake.audible = True
     fake.audio_ms = 1500
+    fake.transcribe_on_create = False
     await fake.start()
     try:
         async with websockets.connect(f"ws://{fake.host}:{fake.port}/v1/realtime?model=x") as ws:
@@ -463,3 +465,209 @@ async def test_delayed_greeting_echo_cannot_spend_the_callers_first_wire_turn():
             assert answer["response"]["output"][0]["content"][0]["transcript"] == ANSWER
     finally:
         await fake.stop()
+
+
+TRANSCRIPTION = "conversation.item.input_audio_transcription.completed"
+
+
+async def _send_event(ws, event: dict) -> None:
+    await ws.send(orjson.dumps(event).decode())
+
+
+async def _commit(ws, pcm: bytes) -> None:
+    await _send_event(ws, {"type": "input_audio_buffer.append", "audio": base64.b64encode(pcm).decode()})
+    await _send_event(ws, {"type": "input_audio_buffer.commit"})
+
+
+async def _sent_since(ws) -> list[str]:
+    await _send_event(ws, {"type": "session.update", "session": {}})
+    return [event["type"] for event in await _drain_until(ws, "session.updated")][:-1]
+
+
+@asynccontextmanager
+async def _manual_session(shape: SessionShape) -> AsyncIterator:
+    fake = FakeYandexRealtime(port=free_port())
+    fake.configure(shape)
+    await fake.start()
+    try:
+        async with websockets.connect(f"ws://{fake.host}:{fake.port}/v1/realtime?model=x") as ws:
+            await _drain_until(ws, "session.created")
+            await _send_event(ws, {"type": "session.update", "session": {"audio": {"input": {"turn_detection": None}}}})
+            await _drain_until(ws, "session.updated")
+            yield ws, fake
+    finally:
+        await fake.stop()
+
+
+async def test_a_commit_is_transcribed_only_when_the_reply_is_requested_and_before_it_starts():
+    speech = caller_speech_pcm(CALLER_SPEECH_MS, 24000)
+    async with _manual_session(SessionShape(script="orders", transcribe_on_create=True, item_ids=True)) as (ws, _):
+        await _commit(ws, speech)
+        assert await _sent_since(ws) == []
+        await _send_event(ws, {"type": "response.create"})
+        events = await _drain_until(ws, "response.done", 100)
+
+    kinds = [event["type"] for event in events]
+    heard = events[kinds.index(TRANSCRIPTION)]
+    assert kinds.index(TRANSCRIPTION) < kinds.index("response.created")
+    assert heard["transcript"] == ORDER_TURNS[0]
+    assert heard["item_id"]
+    assert heard["content_index"] == 0
+
+
+async def test_a_bare_commit_never_gets_a_transcript_of_its_own_and_its_words_ride_the_next_one():
+    speech = caller_speech_pcm(CALLER_SPEECH_MS, 24000)
+    shape = SessionShape(script="orders", transcribe_on_create=True, item_ids=True, cumulative=True)
+    async with _manual_session(shape) as (ws, fake):
+        await _commit(ws, speech)
+        await _commit(ws, speech)
+        await _send_event(ws, {"type": "response.create"})
+        events = await _drain_until(ws, "response.done", 100)
+
+    heard = [event for event in events if event["type"] == TRANSCRIPTION]
+    assert [event["transcript"] for event in heard] == [f"{ORDER_TURNS[0]} {ORDER_TURNS[1]}"]
+    assert [entry["item_id"] for entry in fake.status()["transcripts"]] == [heard[0]["item_id"]]
+
+
+@pytest.mark.parametrize("transcribe_on_create", [True, False])
+async def test_cumulative_transcripts_carry_every_word_heard_since_the_call_began(transcribe_on_create):
+    speech = caller_speech_pcm(CALLER_SPEECH_MS, 24000)
+    shape = SessionShape(script="orders", cumulative=True, transcribe_on_create=transcribe_on_create)
+    async with _manual_session(shape) as (ws, _):
+        texts = []
+        for _ in range(2):
+            await _commit(ws, speech)
+            await _send_event(ws, {"type": "response.create"})
+            events = await _drain_until(ws, "response.done", 100)
+            texts += [event["transcript"] for event in events if event["type"] == TRANSCRIPTION]
+
+    assert texts == [ORDER_TURNS[0], f"{ORDER_TURNS[0]} {ORDER_TURNS[1]}"]
+
+
+async def test_per_item_transcripts_carry_only_their_own_words():
+    speech = caller_speech_pcm(CALLER_SPEECH_MS, 24000)
+    async with _manual_session(SessionShape(script="orders", cumulative=False)) as (ws, _):
+        texts = []
+        for _ in range(2):
+            await _commit(ws, speech)
+            await _send_event(ws, {"type": "response.create"})
+            events = await _drain_until(ws, "response.done", 100)
+            texts += [event["transcript"] for event in events if event["type"] == TRANSCRIPTION]
+
+    assert texts == ORDER_TURNS[:2]
+
+
+async def test_our_own_words_heard_back_join_the_cumulative_text():
+    fake = FakeYandexRealtime(port=0)
+    fake.configure(SessionShape(script="orders", cumulative=True, audible=True))
+    fake._reply_text = GREETING
+    fake._reply_audible_until = float("inf")
+
+    assert await _committed(fake, attenuate(speech_like_pcm(1500, 24000, REPLY_VOICE_HZ), 0.5)) == [GREETING]
+    assert await _committed(fake, caller_speech_pcm(CALLER_SPEECH_MS, 24000)) == [f"{GREETING} {ORDER_TURNS[0]}"]
+
+
+@pytest.mark.parametrize(
+    ("wordless", "expected"),
+    [("empty", [""]), ("missing", []), ("reissue", [ORDER_TURNS[0]])],
+)
+async def test_a_wordless_commit_resolves_each_measured_way_under_a_new_item(wordless, expected):
+    fake = FakeYandexRealtime(port=0)
+    fake.configure(SessionShape(script="orders", cumulative=True, item_ids=True, wordless=wordless))
+    ws = _Sink()
+    for pcm in (caller_speech_pcm(CALLER_SPEECH_MS, 24000), b"\x00" * 24000):
+        fake._buffer += pcm
+        await fake._transcribe_committed_turn(ws)
+        await fake._transcribe_pending_items(ws)
+
+    heard = [event for event in ws.sent if event["type"] == TRANSCRIPTION]
+    assert [event["transcript"] for event in heard[1:]] == expected
+    assert len({event["item_id"] for event in heard}) == len(heard)
+    assert fake._script_idx == 1
+
+
+async def test_a_commit_during_a_streaming_reply_cancels_it_as_a_detected_turn():
+    speech = caller_speech_pcm(CALLER_SPEECH_MS, 24000)
+    async with _manual_session(SessionShape(script="orders", stream_ms=20, audio_ms=2000)) as (ws, _):
+        await _commit(ws, speech)
+        await _send_event(ws, {"type": "response.create"})
+        await _drain_until(ws, "response.output_audio.delta")
+        await _commit(ws, speech)
+        cut = await _drain_until(ws, "response.done", 200)
+        await _send_event(ws, {"type": "response.create"})
+        answered = await _drain_until(ws, "response.done", 200)
+
+    kinds = [event["type"] for event in cut]
+    assert cut[-1]["response"]["status"] == "cancelled"
+    assert cut[-1]["response"]["status_details"] == CANCELLED_STATUS_DETAILS
+    assert "response.output_audio.done" not in kinds
+    assert TRANSCRIPTION not in kinds
+    assert [event["transcript"] for event in answered if event["type"] == TRANSCRIPTION] == [
+        f"{ORDER_TURNS[0]} {ORDER_TURNS[1]}"
+    ]
+    assert answered[-1]["response"]["status"] == "completed"
+
+
+async def test_a_streaming_reply_paces_its_audio_and_completes_when_left_alone():
+    async with _manual_session(SessionShape(script="orders", stream_ms=20, audio_ms=200)) as (ws, _):
+        await _commit(ws, caller_speech_pcm(CALLER_SPEECH_MS, 24000))
+        await _send_event(ws, {"type": "response.create"})
+        started = time.monotonic()
+        events = await _drain_until(ws, "response.done", 100)
+        elapsed = time.monotonic() - started
+
+    audio = [event for event in events if event["type"] == "response.output_audio.delta"]
+    assert len(audio) == 10
+    assert elapsed >= 0.2
+    assert events[-1]["response"]["status"] == "completed"
+    assert events[-2]["type"] == "response.output_audio.done"
+
+
+async def test_a_reply_requested_over_uncommitted_audio_transcribes_it_as_a_new_item():
+    speech = caller_speech_pcm(CALLER_SPEECH_MS, 24000)
+    async with _manual_session(SessionShape(script="orders")) as (ws, _):
+        await _commit(ws, speech)
+        await _send_event(ws, {"type": "response.create"})
+        answered = await _drain_until(ws, "response.done", 100)
+        await _send_event(ws, {"type": "input_audio_buffer.append", "audio": base64.b64encode(b"\x00" * 9600).decode()})
+        await _send_event(ws, {"type": "response.create"})
+        redriven = await _drain_until(ws, "response.done", 100)
+
+    first = next(event for event in answered if event["type"] == TRANSCRIPTION)
+    kinds = [event["type"] for event in redriven]
+    implicit = redriven[kinds.index(TRANSCRIPTION)]
+    assert kinds.index(TRANSCRIPTION) < kinds.index("response.created")
+    assert implicit["transcript"] == first["transcript"] == ORDER_TURNS[0]
+    assert implicit["item_id"] != first["item_id"]
+
+
+async def test_an_implicit_commit_over_caller_speech_reissues_the_running_text_and_keeps_the_script():
+    speech = caller_speech_pcm(CALLER_SPEECH_MS, 24000)
+    async with _manual_session(SessionShape(script="orders")) as (ws, _):
+        await _commit(ws, speech)
+        await _send_event(ws, {"type": "response.create"})
+        await _drain_until(ws, "response.done", 100)
+        await _send_event(ws, {"type": "input_audio_buffer.append", "audio": base64.b64encode(speech).decode()})
+        await _send_event(ws, {"type": "response.create"})
+        redriven = await _drain_until(ws, "response.done", 100)
+        await _commit(ws, speech)
+        await _send_event(ws, {"type": "response.create"})
+        answered = await _drain_until(ws, "response.done", 100)
+
+    implicit = next(event for event in redriven if event["type"] == TRANSCRIPTION)
+    heard = next(event for event in answered if event["type"] == TRANSCRIPTION)
+    assert implicit["transcript"] == ORDER_TURNS[0]
+    assert heard["transcript"] == f"{ORDER_TURNS[0]} {ORDER_TURNS[1]}"
+
+
+@pytest.mark.parametrize(("buffered_bytes", "shape"), [(0, {}), (2400, {}), (9600, {"implicit_commit": False})])
+async def test_no_implicit_item_without_enough_buffered_audio_or_with_the_behaviour_off(buffered_bytes, shape):
+    async with _manual_session(SessionShape(script="orders", **shape)) as (ws, _):
+        if buffered_bytes:
+            await _send_event(
+                ws, {"type": "input_audio_buffer.append", "audio": base64.b64encode(b"\x00" * buffered_bytes).decode()}
+            )
+        await _send_event(ws, {"type": "response.create"})
+        events = await _drain_until(ws, "response.done", 100)
+
+    assert TRANSCRIPTION not in [event["type"] for event in events]

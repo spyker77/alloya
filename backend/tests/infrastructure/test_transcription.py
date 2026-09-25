@@ -1,8 +1,6 @@
 import asyncio
 
-import grpc
 import pytest
-from tests.e2e.fake_speechkit import alternative_update
 from yandex.cloud.ai.stt.v3 import stt_pb2, stt_service_pb2_grpc
 from yandex_ai_studio_sdk._speechkit.speech_to_text.result.event import (
     SpeechToTextStreamingEventType,
@@ -18,6 +16,7 @@ from src.infrastructure.transcription import (
     transcribe_clip,
     word_text,
 )
+from tests.e2e.fake_speechkit import alternative_update
 
 SAMPLE_RATE = 8000
 FRAME = b"\x00" * 640
@@ -30,9 +29,11 @@ class ClipRecognizer(stt_service_pb2_grpc.RecognizerServicer):
         self.entered = asyncio.Event()
         self.closed = asyncio.Event()
         self.deadline = None
+        self.metadata: dict[str, str] = {}
 
     async def RecognizeStreaming(self, request_iterator, context):
         self.deadline = context.time_remaining()
+        self.metadata = dict(context.invocation_metadata())
         self.entered.set()
         try:
             async for request in request_iterator:
@@ -50,31 +51,9 @@ class ClipRecognizer(stt_service_pb2_grpc.RecognizerServicer):
             self.closed.set()
 
 
-@pytest.fixture
-async def start_recognizer(monkeypatch):
-    servers = []
-
-    async def start(block):
-        server = grpc.aio.server()
-        recognizer = ClipRecognizer(block)
-        stt_service_pb2_grpc.add_RecognizerServicer_to_server(recognizer, server)
-        port = server.add_insecure_port("127.0.0.1:0")
-        await server.start()
-        servers.append(server)
-        monkeypatch.setattr(CONFIG, "SPEECHKIT_STT_ENDPOINT", f"127.0.0.1:{port}")
-        monkeypatch.setattr(CONFIG, "SPEECHKIT_TLS", False)
-        monkeypatch.setattr(CONFIG, "YANDEX_API_KEY", "test-key")
-        get_ai_studio.cache_clear()
-        return recognizer
-
-    yield start
-    for server in servers:
-        await server.stop(None)
-
-
 @pytest.mark.parametrize("rate", [8000, 24000])
 async def test_clip_recognition_keeps_only_final_words_and_finishes_the_stream(start_recognizer, rate):
-    recognizer = await start_recognizer(False)
+    recognizer = await start_recognizer(ClipRecognizer(False))
     pcm = b"\x01\x00" * rate
 
     result = await transcribe_clip(pcm, rate)
@@ -90,11 +69,19 @@ async def test_clip_recognition_keeps_only_final_words_and_finishes_the_stream(s
     assert 0 < recognizer.deadline <= transcription.CLIP_TRANSCRIPTION_TIMEOUT_SECONDS + 0.1
 
 
+async def test_speech_recognition_asks_yandex_not_to_log_the_audio(start_recognizer):
+    recognizer = await start_recognizer(ClipRecognizer(False))
+
+    await transcribe_clip(b"\x01\x00" * SAMPLE_RATE, SAMPLE_RATE)
+
+    assert recognizer.metadata["x-data-logging-enabled"] == "false"
+
+
 async def test_clip_deadline_and_cancellation_release_the_remote_stream(start_recognizer, monkeypatch, subtests):
     for cancelled in (False, True):
         with subtests.test(cancelled=cancelled):
             monkeypatch.setattr(transcription, "CLIP_TRANSCRIPTION_TIMEOUT_SECONDS", 0.1 if not cancelled else 5.0)
-            recognizer = await start_recognizer(True)
+            recognizer = await start_recognizer(ClipRecognizer(True))
             task = asyncio.create_task(transcribe_clip(FRAME, SAMPLE_RATE))
             await asyncio.wait_for(recognizer.entered.wait(), 2)
             if cancelled:

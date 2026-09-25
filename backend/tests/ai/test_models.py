@@ -45,17 +45,17 @@ def test_registry_chat_models_have_positive_input_price():
 
 
 def test_price_usage_sums_line_items():
-    cost = price_usage("gpt-5.6-sol", {Unit.INPUT_TEXT_TOKEN: 500, Unit.OUTPUT_TEXT_TOKEN: 100})
-    assert cost == pytest.approx((500 * 5.0 + 100 * 30.0) / _PER_M)
+    cost = price_usage("gpt-6-sol", {Unit.INPUT_TEXT_TOKEN: 500, Unit.OUTPUT_TEXT_TOKEN: 100})
+    assert cost == pytest.approx((500 * 2.0 + 100 * 10.0) / _PER_M)
 
 
 def test_price_usage_ignores_units_a_model_does_not_bill():
-    cost = price_usage("gpt-5.6-sol", {Unit.INPUT_TEXT_TOKEN: 500, Unit.OUTPUT_AUDIO_SECOND: 999})
-    assert cost == pytest.approx(500 * 5.0 / _PER_M)
+    cost = price_usage("gpt-6-sol", {Unit.INPUT_TEXT_TOKEN: 500, Unit.OUTPUT_AUDIO_SECOND: 999})
+    assert cost == pytest.approx(500 * 2.0 / _PER_M)
 
 
 def test_price_usage_empty_units_is_zero():
-    assert price_usage("gpt-5.6-sol", {}) == 0.0
+    assert price_usage("gpt-6-sol", {}) == 0.0
 
 
 def test_price_usage_unknown_model_raises():
@@ -72,18 +72,19 @@ def test_yandex_realtime_bills_text_tokens_and_audio_seconds():
     }
     total = price_usage("speech-realtime-260528", units)
 
-    text = (1_000 * 100 + 500 * 200) / _PER_M  # 0,1 ₽ and 0,2 ₽ per 1k tokens
-    audio = 60.0 * 0.0264 + 20.0 * 0.0203  # ₽ per second
+    text = (1_000 * 100 + 500 * 200) / _PER_M
+    audio = 60.0 * 0.0264 + 20.0 * 0.0203
     assert total == pytest.approx(text + audio)
-    assert text > 0  # the previously-dropped component
+    assert text > 0
 
 
 @pytest.mark.parametrize(
     "model,unbilled_unit",
     [
-        ("speech-realtime-260528", Unit.OUTPUT_AUDIO_TOKEN),  # Yandex bills audio per second, not per token
-        ("gpt-realtime-2.1", Unit.OUTPUT_AUDIO_SECOND),  # OpenAI bills audio per token, not per second
+        ("speech-realtime-260528", Unit.OUTPUT_AUDIO_TOKEN),
+        ("gpt-realtime-2.1", Unit.OUTPUT_AUDIO_SECOND),
     ],
+    ids=["yandex-bills-audio-per-second", "openai-bills-audio-per-token"],
 )
 def test_realtime_model_ignores_unbilled_audio_unit(model, unbilled_unit):
     base = {Unit.OUTPUT_TEXT_TOKEN: 100}

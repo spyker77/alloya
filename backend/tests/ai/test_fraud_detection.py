@@ -21,14 +21,25 @@ def _result(level: FraudRiskLevelEnum, categories: list[str] | None = None) -> F
     ("result", "signals", "flagged"),
     [
         (None, [], False),
-        (None, ["high_velocity"], False),  # metadata alone NEVER flags
+        (None, ["high_velocity"], False),
         (_result(FraudRiskLevelEnum.LOW), [], False),
         (_result(FraudRiskLevelEnum.LOW), ["short_call"], False),
-        (_result(FraudRiskLevelEnum.UNCERTAIN), ["short_call"], False),  # uncertain never flags
-        (_result(FraudRiskLevelEnum.MEDIUM), [], False),  # uncorroborated medium does NOT flag
-        (_result(FraudRiskLevelEnum.MEDIUM), ["short_call"], True),  # corroborated medium flags
+        (_result(FraudRiskLevelEnum.UNCERTAIN), ["short_call"], False),
+        (_result(FraudRiskLevelEnum.MEDIUM), [], False),
+        (_result(FraudRiskLevelEnum.MEDIUM), ["short_call"], True),
         (_result(FraudRiskLevelEnum.HIGH), [], True),
         (_result(FraudRiskLevelEnum.HIGH), ["high_velocity"], True),
+    ],
+    ids=[
+        "no-result",
+        "metadata-alone-never-flags",
+        "low",
+        "low-with-short-call",
+        "uncertain-never-flags",
+        "medium-uncorroborated",
+        "medium-corroborated",
+        "high",
+        "high-with-velocity",
     ],
 )
 def test_decide(result, signals, flagged):
@@ -54,13 +65,23 @@ def test_a_scenario_label_outside_the_taxonomy_is_dropped_not_raised():
     ("duration", "velocity", "expected"),
     [
         (None, 0, []),
-        (0, 0, []),  # 0-duration is not a connected short call
+        (0, 0, []),
         (5, 0, ["short_call"]),
-        (8, 0, ["short_call"]),  # boundary inclusive
+        (8, 0, ["short_call"]),
         (9, 0, []),
-        (100, 60, ["high_velocity"]),  # boundary inclusive
+        (100, 60, ["high_velocity"]),
         (100, 59, []),
         (5, 60, ["short_call", "high_velocity"]),
+    ],
+    ids=[
+        "no-duration",
+        "zero-duration-not-connected",
+        "short",
+        "short-boundary-inclusive",
+        "not-short",
+        "velocity-boundary-inclusive",
+        "below-velocity",
+        "short-and-velocity",
     ],
 )
 def test_metadata_signals(duration, velocity, expected):
@@ -77,7 +98,7 @@ def _convo(pairs: int) -> list[MessageInput]:
 
 async def test_classify_fraud_skips_too_short():
     assert await classify_fraud([MessageInput(speaker=SpeakerEnum.CALLER, content="алло")]) is None
-    assert await classify_fraud([MessageInput(speaker=SpeakerEnum.SYSTEM, content="x")] * 5) is None  # no real turns
+    assert await classify_fraud([MessageInput(speaker=SpeakerEnum.SYSTEM, content="x")] * 5) is None
 
 
 async def test_classify_fraud_returns_result():
@@ -136,8 +157,8 @@ async def test_task_low_risk_stores_score_but_no_email(create_call, monkeypatch,
 
     assert res["flagged"] is False
     await db_session.refresh(call)
-    assert call.fraud_risk_level == FraudRiskLevelEnum.LOW  # raw verdict persisted even when not flagged
-    assert call.fraud_risk_score == 0.9  # score persisted for threshold tuning even when not flagged
+    assert call.fraud_risk_level == FraudRiskLevelEnum.LOW
+    assert call.fraud_risk_score == 0.9
     email.assert_not_awaited()
 
 
@@ -151,7 +172,7 @@ async def test_task_no_classification_no_flag_no_email(create_call, monkeypatch,
 
     assert res["flagged"] is False
     await db_session.refresh(call)
-    assert call.fraud_risk_level is None  # classification failed → nothing persisted
+    assert call.fraud_risk_level is None
     assert call.fraud_risk_score is None
     email.assert_not_awaited()
 
@@ -167,10 +188,10 @@ async def test_task_is_idempotent_on_redelivery(create_call, monkeypatch, db_ses
     monkeypatch.setattr(fraud_task.CostService, "record_chat_completion", AsyncMock())
 
     first = await fraud_task.detect_fraud_task(str(call.id))
-    second = await fraud_task.detect_fraud_task(str(call.id))  # duplicate delivery / manual re-kiq
+    second = await fraud_task.detect_fraud_task(str(call.id))
 
     assert first["status"] == "flagged"
-    assert second == {"status": "skipped", "reason": "lock_held"}  # the lock prevents a second classify/email
+    assert second == {"status": "skipped", "reason": "lock_held"}
     classify.assert_awaited_once()
     email.assert_awaited_once()
 

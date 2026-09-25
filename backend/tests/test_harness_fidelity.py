@@ -7,10 +7,9 @@ from dataclasses import fields
 from pathlib import Path
 
 import pytest
+
 import tests.e2e
 import tests.manual
-from tests.handlers._factories import make_call_handler, make_web_handler
-
 from src.enums.billing import (
     REVENUE_COST_CATEGORIES,
     VENDOR_SPEND_CATEGORIES,
@@ -18,6 +17,7 @@ from src.enums.billing import (
     PaymentProviderEnum,
 )
 from src.handlers.call import CallWebSocketHandler
+from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.realtime_provider import (
     OpenAIRealtimeProvider,
     RealtimeProvider,
@@ -33,6 +33,7 @@ from src.infrastructure.payments.tochka_business import TochkaBusinessProvider
 from src.models.assistant import Assistant
 from src.schemas.call import AssistantConfig
 from src.services.knowledge_backends import FakeKnowledgeBackend, KnowledgeBackend, VectorStoreBackend
+from tests.handlers._factories import make_call_handler, make_web_handler
 
 MANUAL_DIR = Path(tests.manual.__file__).parent
 E2E_SEED = Path(tests.e2e.__file__).parent / "seed.py"
@@ -447,3 +448,52 @@ def test_every_locking_recheck_refreshes_from_the_database():
 
     assert sites
     assert stale == []
+
+
+WALL_CLOCK_WAITS = {
+    ("clock.py", "wait"),
+    ("provider.py", "connect_realtime_ws"),
+    ("handover_transcript.py", "_pump"),
+    ("livekit_bridge.py", "playout_watch"),
+    ("livekit_dispatcher.py", "keep_dispatch_rule_reconciled"),
+    ("livekit_dispatcher.py", "drain"),
+    ("shutdown.py", "graceful_shutdown"),
+}
+
+
+class WallClockSleeps(ast.NodeVisitor):
+    def __init__(self, filename: str) -> None:
+        self.filename = filename
+        self.functions: list[str] = []
+        self.sites: list[tuple[str, str]] = []
+
+    def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        self.functions.append(node.name)
+        self.generic_visit(node)
+        self.functions.pop()
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_Call(self, node: ast.Call) -> None:
+        delay = node.args[0] if node.args else None
+        if (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr == "sleep"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "asyncio"
+            and not (isinstance(delay, ast.Constant) and delay.value == 0)
+        ):
+            self.sites.append((self.filename, self.functions[-1] if self.functions else "<module>"))
+        self.generic_visit(node)
+
+
+def test_conversation_timers_wait_on_the_conversation_clock():
+    handlers_root = Path(inspect.getfile(ConversationClock)).parents[1]
+    sites: list[tuple[str, str]] = []
+    for path in handlers_root.rglob("*.py"):
+        visitor = WallClockSleeps(path.name)
+        visitor.visit(ast.parse(path.read_text(encoding="utf-8")))
+        sites.extend(visitor.sites)
+
+    assert ("clock.py", "wait") in sites
+    assert [site for site in sites if site not in WALL_CLOCK_WAITS] == []

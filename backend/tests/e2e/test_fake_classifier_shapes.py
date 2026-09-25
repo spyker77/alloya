@@ -1,6 +1,7 @@
 import orjson
 import pytest
 from httpx import ASGITransport, AsyncClient
+
 from tests.e2e.fake_classifier import ClassifierShape, build_app
 
 OUTPUT_TOOL_CALL = {

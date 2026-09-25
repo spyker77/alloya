@@ -58,7 +58,7 @@ async def test_observer_fires_before_handler(event_dispatcher):
     assert len(call_order) == 2
     assert call_order[0][0] == "observer"
     assert call_order[1][0] == "handler"
-    assert call_order[0][2] >= before  # mono_now is a valid timestamp
+    assert call_order[0][2] >= before
 
 
 async def test_multiple_observers_all_fire(event_dispatcher):
@@ -99,5 +99,5 @@ async def test_observer_fires_even_without_handler(event_dispatcher):
     event_dispatcher.add_observer(observer)
     result = await event_dispatcher.dispatch("unregistered_event", {})
 
-    assert result is False  # no handler matched
-    assert observed == ["unregistered_event"]  # but observer still fired
+    assert result is False
+    assert observed == ["unregistered_event"]

@@ -11,7 +11,6 @@ def test_template_ids_match_keys_and_are_unique():
 
 
 def test_templates_form_a_clean_grid():
-    # UX target: a 3-wide gallery — keep the catalog a multiple of 3.
     assert len(TEAM_TEMPLATES) in (6, 9)
 
 

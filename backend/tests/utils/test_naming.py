@@ -22,8 +22,6 @@ async def test_walks_counter_until_unique():
 
 
 async def test_truncates_base_name_to_fit_max_length():
-    # max_length 20 means we have to leave room for " (clone 100)" (12 chars)
-    # so the base name has at most 8 chars before the suffix.
     async def check_exists(_name: str) -> bool:
         return False
 
@@ -34,7 +32,7 @@ async def test_truncates_base_name_to_fit_max_length():
 
 async def test_raises_when_all_100_clones_taken():
     async def check_exists(_name: str) -> bool:
-        return True  # every candidate is taken
+        return True
 
     with pytest.raises(ValueError, match="unique clone name"):
         await generate_clone_name("My Assistant", check_exists, max_length=64)

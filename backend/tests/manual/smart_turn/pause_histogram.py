@@ -7,7 +7,7 @@ from ._audio import decode_to_16k, degrade_via_8k
 
 SAMPLE_RATE = 16000
 FRAME_MS = 10
-WINDOWS_MS = [200, 300, 400, 500, 700, 900, 1100, 1300, 1500]  # 200-400 probe the fast end, 1100+ the slow end
+WINDOWS_MS = [200, 300, 400, 500, 700, 900, 1100, 1300, 1500]
 
 
 def _frame_rms(audio: np.ndarray) -> np.ndarray:
@@ -28,7 +28,7 @@ def internal_pauses_ms(audio: np.ndarray, floor_ratio: float) -> list[int]:
         return []
     pauses = []
     run = 0
-    for i in range(idx[0], idx[-1] + 1):  # bounded by first/last speech → trailing silence excluded by construction
+    for i in range(idx[0], idx[-1] + 1):
         if speech[i]:
             if run:
                 pauses.append(run * FRAME_MS)
@@ -49,7 +49,7 @@ def load_real_human(shards: list[Path], lang: str, cap: int) -> list[np.ndarray]
             continue
         langs, syn, audio = t.column("language").to_pylist(), t.column("synthetic").to_pylist(), t.column("audio")
         for i in range(len(langs)):
-            if langs[i] != lang or syn[i]:  # synthetic=True → TTS pauses are generated, not thought
+            if langs[i] != lang or syn[i]:
                 continue
             raw = audio[i].as_py()
             blob = raw.get("bytes") if isinstance(raw, dict) else raw

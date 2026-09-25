@@ -57,7 +57,6 @@ async def test_bepaid_webhook_creates_subscription_via_payment_fields(
         plan_id=test_billing_plan.id,
     )
 
-    # BePaid webhook: metadata only has tracking_id, NO plan_id.
     event = WebhookEvent(
         event_type="payment.succeeded",
         provider_transaction_id="bp-txn-sub-1",
@@ -86,7 +85,6 @@ async def test_payment_without_plan_context_leaves_trial_subscription_untouched(
     service = PaymentService(db_session)
     payment = await create_payment(provider_transaction_id="txn-no-plan-ctx")
 
-    # Snapshot the trial sub created by signup.
     trial_before = await service.get_subscription(test_user.workspace_id)
     assert trial_before is not None
     assert trial_before.status == SubscriptionStatusEnum.TRIALING
@@ -136,7 +134,6 @@ async def test_checkout_stores_plan_context_on_payment(
             fail_url="https://app.alloya.ru/fail",
         )
 
-    # Verify the payment record has plan context.
     db_result = await db_session.execute(select(Payment).where(Payment.id == result.payment_id))
     payment = db_result.scalar_one()
     assert payment.plan_id == test_billing_plan.id
@@ -221,7 +218,7 @@ async def test_uncharged_renewal_does_not_consume_the_credit_balance(
     with patch.object(dispatch_notification_task, "kiq", new_callable=AsyncMock):
         result = await process_subscription_renewal(str(sub.id))
 
-    assert result["status"] == "past_due"  # 30 000 of 100 000 — partial credit cannot cover it
+    assert result["status"] == "past_due"
     await db_session.refresh(sub)
     assert sub.credit_balance == 30_000
 
@@ -264,7 +261,6 @@ async def test_renewal_marks_past_due_once_the_period_lapses_past_grace(
     assert sub.status == SubscriptionStatusEnum.PAST_DUE
 
 
-# Dunning notifications — guard against silent dunning or wrong-state notifies.
 async def test_no_payment_method_dispatches_past_due_notification(
     db_session,
     test_user,
@@ -317,13 +313,11 @@ async def test_dunning_notification_enqueue_failure_does_not_rollback_billing(
     with patch.object(dispatch_notification_task, "kiq", broken_kiq):
         result = await process_subscription_renewal(str(sub.id))
 
-    # Broker blew up, but the renewal still reported the outcome cleanly.
     assert result["status"] == "past_due"
     assert result["reason"] == "no_payment_method"
 
     refreshed = await db_session.execute(select(Subscription).where(Subscription.id == sub.id))
     updated = refreshed.scalar_one()
-    # State transition persisted despite the notification failure.
     assert updated.status == SubscriptionStatusEnum.PAST_DUE
 
 
@@ -343,7 +337,6 @@ async def test_dunning_notification_skipped_when_no_active_owner(
 
     assert result["status"] == "past_due"
     mock_kiq.assert_not_awaited()
-    # Billing state was still updated — dunning is orthogonal to money.
     refreshed = await db_session.execute(select(Subscription).where(Subscription.id == sub.id))
     assert refreshed.scalar_one().status == SubscriptionStatusEnum.PAST_DUE
 
@@ -433,7 +426,6 @@ async def test_db_error_is_not_a_billing_denial(db_session, test_user):
         await can_workspace_make_calls(db_session, test_user.workspace_id)
 
 
-# Edge cases and integration scenarios
 async def test_checkout_with_existing_subscription_rejected(
     db_session,
     test_user,
@@ -465,8 +457,6 @@ async def test_create_checkout_locks_workspace_before_duplicate_check(
     original_execute = db_session.execute
 
     async def _spy(clause, *args, **kwargs):
-        # ``str(clause)`` renders the compiled SQL with the default dialect,
-        # which includes ``FOR UPDATE`` when ``with_for_update()`` was applied.
         captured_sql.append(str(clause))
         return await original_execute(clause, *args, **kwargs)
 
@@ -586,7 +576,6 @@ async def test_renewal_fully_covered_by_credit_skips_charge(
         current_period_end=now + timedelta(hours=1),
     )
     original_period_end = sub.current_period_end
-    # Credit more than covers the renewal.
     sub.credit_balance = 150_000
     await db_session.flush()
 
@@ -719,7 +708,6 @@ async def test_paid_upgrade_debits_balance_and_keeps_period(
         new_plan_id=new_plan.id,
     )
 
-    # Prorated over ~half the period: ~100_000 for the new tier minus ~50_000 credit for the old.
     assert 40_000 <= result.amount_charged <= 60_000
     assert 40_000 <= result.credit_applied <= 60_000
 
@@ -727,7 +715,6 @@ async def test_paid_upgrade_debits_balance_and_keeps_period(
     updated = refreshed.scalar_one()
     assert updated.plan_id == new_plan.id
     assert updated.credit_balance == 10_000_000 - result.amount_charged
-    # Same-interval upgrade keeps the period and the spend odometer (an upgrade is not metered spend).
     assert updated.current_period_start == original_start
     assert updated.current_period_end == original_end
     assert updated.cycle_debit_minor == 30_000
@@ -762,7 +749,7 @@ async def test_compute_plan_change_quote_upgrade_math(
     assert quote.new_prorated_cost == 200_000
     assert quote.net_charge == 100_000
     assert quote.net_credit == 0
-    assert quote.requires_topup is True  # balance 50_000 < net_charge 100_000
+    assert quote.requires_topup is True
     assert quote.shortfall == 50_000
 
 
@@ -811,7 +798,7 @@ async def test_paid_upgrade_one_kopeck_short_rejected(
         current_period_start=now,
         current_period_end=now + timedelta(days=30),
     )
-    sub.credit_balance = 99_999  # exactly one kopeck short of the 100_000 net charge
+    sub.credit_balance = 99_999
     await db_session.flush()
 
     service = PaymentService(db_session)
@@ -845,7 +832,6 @@ async def test_paid_upgrade_zero_balance_rejected(
         )
 
 
-# Invoice service coverage
 async def test_list_invoices_returns_newest_first(
     db_session,
     test_user,
@@ -855,7 +841,6 @@ async def test_list_invoices_returns_newest_first(
     plan = await create_billing_plan(slug="inv-list")
     sub = await create_subscription(plan=plan)
 
-    # Create invoices with staggered timestamps.
     for i in range(3):
         inv = Invoice(
             number=f"INV-202604-{8000 + i:04d}",
@@ -875,7 +860,6 @@ async def test_list_invoices_returns_newest_first(
 
     invoices = await InvoiceService(db_session).list_invoices(test_user.workspace_id, limit=50, offset=0)
     assert len(invoices) == 3
-    # Newest first: created_at descending.
     assert invoices[0].created_at >= invoices[1].created_at >= invoices[2].created_at
 
 
@@ -987,7 +971,6 @@ async def test_invoice_number_collision_retries(db_session, test_user, create_bi
             )
         return await _orig_flush(*args, **kwargs)
 
-    # Patch flush at the point where _create_invoice_with_retry calls it.
     with patch.object(db_session, "flush", side_effect=_flush_side_effect):
         invoice = await InvoiceService(db_session)._create_invoice_with_retry(
             period_start=now,
@@ -1004,7 +987,7 @@ async def test_invoice_number_collision_retries(db_session, test_user, create_bi
         )
 
     assert invoice is not None
-    assert flush_count == 2  # First try collided, second succeeded
+    assert flush_count == 2
 
 
 async def test_invoice_number_collision_exhausts_retries(
@@ -1043,7 +1026,6 @@ async def test_invoice_number_collision_exhausts_retries(
         )
 
 
-# Scheduled billing tasks — cron-driven renewal scanner & past-due retry
 async def test_check_renewals_enqueues_due_subscriptions(db_session, create_subscription):
     sub = await create_subscription(
         current_period_end=utcnow() + timedelta(hours=12),
@@ -1194,7 +1176,6 @@ async def test_plan_change_invoice_is_always_finalized(
     create_billing_plan,
     create_subscription,
 ):
-    # Mirror guard for the plan-change invoice creator.
     old_plan = await create_billing_plan(slug="inv-fin-old", monthly_price=100_000)
     new_plan = await create_billing_plan(slug="inv-fin-new", monthly_price=200_000)
     now = utcnow()
@@ -1230,7 +1211,6 @@ async def test_invoice_status_cannot_be_omitted_on_direct_construction():
         workspace_id=uuid4(),
         subscription_id=uuid4(),
     )
-    # No default → attribute is unset (None) until the caller assigns.
     assert invoice.status is None
 
 
@@ -1256,12 +1236,12 @@ async def test_non_rub_renewal_end_to_end_credit_covered(
     result = await process_subscription_renewal(str(sub.id))
 
     assert result["status"] == "renewed"
-    assert result["payment_id"] is None  # credit-covered, no charge
+    assert result["payment_id"] is None
 
     refreshed = (await db_session.execute(select(Subscription).where(Subscription.id == sub.id))).scalar_one()
     assert refreshed.status == SubscriptionStatusEnum.ACTIVE
     assert refreshed.credit_balance == 0
-    assert refreshed.current_period_start == old_period_end  # seamless rollover, no gap
+    assert refreshed.current_period_start == old_period_end
     assert refreshed.current_period_end > old_period_end
 
     invoice = (await db_session.execute(select(Invoice).where(Invoice.number == result["invoice_number"]))).scalar_one()

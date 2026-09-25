@@ -16,7 +16,6 @@ async def test_subscription_cancel_at_period_end(db_session, create_subscription
     assert cancelled is not None
     assert cancelled.cancel_at_period_end is True
     assert cancelled.cancelled_at is not None
-    # Status stays ACTIVE until the renewal cron flips it at current_period_end.
     assert cancelled.status == SubscriptionStatusEnum.ACTIVE
 
 

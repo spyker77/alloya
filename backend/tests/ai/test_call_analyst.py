@@ -2,8 +2,10 @@ from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError, UnexpectedModelBehavior
 from pydantic_ai.usage import RunUsage
 
+from src.ai import call_analyst
 from src.ai.agents.post_call_agent import (
     ExtractedData,
     MoodPoint,
@@ -12,6 +14,7 @@ from src.ai.agents.post_call_agent import (
     post_call_agent,
 )
 from src.ai.call_analyst import (
+    ANALYSIS_FAILED_SUMMARY,
     OUTCOME_BY_END_REASON,
     _classify_from_metadata,
     _format_transcript,
@@ -128,7 +131,7 @@ async def test_conversation_runs_one_llm_pass_for_everything(monkeypatch):
 
     result = await analyze_post_call(messages, end_reason=None, system_prompt="Ты — ассистент магазина.")
 
-    run.assert_awaited_once()  # sentiment + summary + mood + outcome ride ONE call — the transcript is paid once
+    run.assert_awaited_once()
     assert result.outcome == CallOutcomeEnum.RESOLVED
     assert result.outcome_summary == "Спрашивал про заказ — доставка подтверждена"
     assert result.confidence == 0.85
@@ -136,12 +139,13 @@ async def test_conversation_runs_one_llm_pass_for_everything(monkeypatch):
     assert result.sentiment == SentimentEnum.POSITIVE
     assert result.sentiment_score == 0.7
     assert [p.caller_turn_index for p in result.mood_curve] == [0]
-    assert result.usage.input_tokens == 120  # the LLM run's usage is threaded through (→ billing)
+    assert result.usage.input_tokens == 120
     assert result.usage.output_tokens == 45
 
 
 @pytest.mark.parametrize("error", [Exception("API Error"), TimeoutError()], ids=["generic_exception", "timeout"])
 async def test_llm_failure_falls_back_to_metadata(monkeypatch, error):
+    monkeypatch.setattr(call_analyst, "ANALYSIS_RETRY_DELAY_SECONDS", 0)
     monkeypatch.setattr(post_call_agent, "run", AsyncMock(side_effect=error))
 
     messages = [
@@ -152,8 +156,101 @@ async def test_llm_failure_falls_back_to_metadata(monkeypatch, error):
     result = await analyze_post_call(messages, end_reason=EndCallReasonEnum.ERROR, system_prompt="")
 
     assert result.outcome == CallOutcomeEnum.ERROR
-    assert result.sentiment is None  # sentiment is best-effort; the outcome quad must still land
+    assert result.sentiment is None
     assert result.usage is None
+
+
+def _answered_call() -> list[MessageInput]:
+    return [
+        MessageInput(SpeakerEnum.ASSISTANT, "Здравствуйте!"),
+        MessageInput(SpeakerEnum.CALLER, "Сколько стоит педикюр?"),
+        MessageInput(SpeakerEnum.ASSISTANT, "Педикюр стоит 2500 рублей."),
+    ]
+
+
+async def test_a_conversation_whose_analysis_failed_is_not_reported_as_an_unanswered_call(monkeypatch):
+    failure = UnexpectedModelBehavior("Exceeded maximum output retries (1)")
+    monkeypatch.setattr(post_call_agent, "run", AsyncMock(side_effect=failure))
+
+    result = await analyze_post_call(_answered_call(), end_reason=EndCallReasonEnum.USER_HANGUP, system_prompt="")
+
+    assert (result.outcome, result.outcome_summary) == (CallOutcomeEnum.ANALYSIS_FAILED, ANALYSIS_FAILED_SUMMARY)
+    assert (result.summary, result.sentiment, result.mood_curve, result.usage) == (None, None, [], None)
+
+
+async def test_a_failed_analysis_keeps_the_outcome_only_of_an_end_reason_that_describes_a_line_failure(monkeypatch):
+    monkeypatch.setattr(post_call_agent, "run", AsyncMock(side_effect=ValueError("analysis failed")))
+
+    reported = {}
+    for reason in [*EndCallReasonEnum, None]:
+        result = await analyze_post_call(_answered_call(), end_reason=reason, system_prompt="")
+        reported[reason] = (result.outcome, result.outcome_summary)
+
+    line_failures = {
+        EndCallReasonEnum.ERROR,
+        EndCallReasonEnum.MEDIA_LOST,
+        EndCallReasonEnum.SILENCE_TIMEOUT,
+        EndCallReasonEnum.HEARTBEAT_TIMEOUT,
+    }
+    assert {reason: reported[reason] for reason in line_failures} == {
+        reason: OUTCOME_BY_END_REASON[reason] for reason in line_failures
+    }
+    assert {reported[reason] for reason in reported if reason not in line_failures} == {
+        (CallOutcomeEnum.ANALYSIS_FAILED, ANALYSIS_FAILED_SUMMARY)
+    }
+
+
+@pytest.mark.parametrize(
+    "transient",
+    [
+        ModelAPIError("test-model", "Connection error."),
+        ModelHTTPError(429, "test-model"),
+        ModelHTTPError(503, "test-model"),
+        TimeoutError(),
+    ],
+    ids=["connection", "rate-limited", "unavailable", "timeout"],
+)
+async def test_a_transient_provider_failure_is_retried_before_the_analysis_gives_up(monkeypatch, transient):
+    monkeypatch.setattr(call_analyst, "ANALYSIS_RETRY_DELAY_SECONDS", 0)
+    answered = MagicMock(output=_analysis(), usage=RunUsage(input_tokens=120, output_tokens=45))
+    run = AsyncMock(side_effect=[transient, answered])
+    monkeypatch.setattr(post_call_agent, "run", run)
+
+    result = await analyze_post_call(_answered_call(), end_reason=EndCallReasonEnum.USER_HANGUP, system_prompt="")
+
+    assert run.await_count == 2
+    assert (result.outcome, result.summary) == (CallOutcomeEnum.RESOLVED, _analysis().summary)
+
+
+@pytest.mark.parametrize(
+    "permanent",
+    [
+        ModelHTTPError(400, "test-model"),
+        UnexpectedModelBehavior("Exceeded maximum output retries (1)"),
+        ValueError("analysis failed"),
+    ],
+    ids=["rejected-request", "invalid-output", "defect"],
+)
+async def test_a_failure_a_retry_cannot_fix_is_not_retried(monkeypatch, permanent):
+    monkeypatch.setattr(call_analyst, "ANALYSIS_RETRY_DELAY_SECONDS", 0)
+    run = AsyncMock(side_effect=permanent)
+    monkeypatch.setattr(post_call_agent, "run", run)
+
+    result = await analyze_post_call(_answered_call(), end_reason=EndCallReasonEnum.USER_HANGUP, system_prompt="")
+
+    assert run.await_count == 1
+    assert result.outcome is CallOutcomeEnum.ANALYSIS_FAILED
+
+
+async def test_a_provider_that_keeps_failing_is_tried_a_bounded_number_of_times(monkeypatch):
+    monkeypatch.setattr(call_analyst, "ANALYSIS_RETRY_DELAY_SECONDS", 0)
+    run = AsyncMock(side_effect=ModelAPIError("test-model", "Connection error."))
+    monkeypatch.setattr(post_call_agent, "run", run)
+
+    result = await analyze_post_call(_answered_call(), end_reason=EndCallReasonEnum.USER_HANGUP, system_prompt="")
+
+    assert run.await_count == call_analyst.ANALYSIS_MAX_ATTEMPTS
+    assert result.outcome is CallOutcomeEnum.ANALYSIS_FAILED
 
 
 async def test_non_conversation_messages_never_reach_the_prompt(monkeypatch):

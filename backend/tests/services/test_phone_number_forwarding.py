@@ -1,6 +1,5 @@
 import pytest
 from sqlalchemy import select
-from tests.conftest import FakeRentalManager
 
 from src.enums.billing import SubscriptionStatusEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum, PhoneUnavailableReasonEnum
@@ -8,6 +7,7 @@ from src.models.phone_number import PhoneNumber
 from src.schemas.phone_number import ByocForwardingCreate
 from src.services.numbers import AttachedRental, InsufficientBalanceError
 from src.services.phone_number import PhoneNumberService
+from tests.conftest import FakeRentalManager
 
 
 def _make_service(db_session, manager: FakeRentalManager) -> PhoneNumberService:
@@ -43,7 +43,6 @@ async def test_attach_byoc_forwarding_persists_active_with_marketed_number(db_se
     assert phone.status == PhoneNumberStatusEnum.ACTIVE
     assert phone.phone_number == "+74958887700"
     assert phone.marketed_number == "+74951234500"
-    # SMS forced off; forwarded calls don't carry SMS through.
     assert phone.capabilities == {"voice": True, "sms": False}
 
     await db_session.refresh(sub)
@@ -67,8 +66,6 @@ async def test_attach_byoc_forwarding_rejects_insufficient_balance_without_calli
     with pytest.raises(InsufficientBalanceError):
         await service.attach_byoc_forwarding(_make_request(), workspace_id)
 
-    # Saga's Phase 1 catches insufficient balance during the pre-debit, before
-    # any HTTP call. ``attach`` is never invoked, so no compensation is needed.
     assert manager.attach_calls == []
     rows = (
         (await db_session.execute(select(PhoneNumber).where(PhoneNumber.workspace_id == workspace_id))).scalars().all()
@@ -157,6 +154,6 @@ async def test_release_workspace_rented_phones_includes_byoc_forwarding(db_sessi
     await db_session.refresh(fwd)
     await db_session.refresh(rented)
     await db_session.refresh(byoc_sip)
-    assert fwd.status == PhoneNumberStatusEnum.RELEASED  # tombstone; the receiver DID stays owned at the provider
+    assert fwd.status == PhoneNumberStatusEnum.RELEASED
     assert rented.status == PhoneNumberStatusEnum.POOLED
     assert byoc_sip.status != PhoneNumberStatusEnum.RELEASED

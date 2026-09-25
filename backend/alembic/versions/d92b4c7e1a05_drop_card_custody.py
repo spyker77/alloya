@@ -50,7 +50,6 @@ def downgrade() -> None:
     )
     op.create_index("ix_payment_methods_workspace_id", "payment_methods", ["workspace_id"])
 
-    # Tokens are NOT restorable: the ciphertext is gone. A downgrade gives back the shape, never the credentials.
     op.add_column("subscriptions", sa.Column("auto_reload_amount_minor", sa.Integer(), nullable=True))
     op.add_column("subscriptions", sa.Column("auto_reload_threshold_minor", sa.Integer(), nullable=True))
     op.add_column(

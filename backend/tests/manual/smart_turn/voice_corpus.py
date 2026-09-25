@@ -8,14 +8,14 @@ from collections.abc import Callable
 from pathlib import Path
 
 import httpx
-from tests.manual._caller_actor import Actor, source_rate, synthesize
-from tests.manual.smart_turn import _corpus as corpus
 
 from src.config import CONFIG
+from tests.manual._caller_actor import Actor, source_args, synthesize
+from tests.manual.smart_turn import _corpus as corpus
 
 GEMINI = "gemini"
 OPENAI = "openai"
-DEFAULT_MODELS = {GEMINI: "gemini-3.1-flash-tts-preview", OPENAI: "gpt-4o-mini-tts"}
+DEFAULT_MODELS = {GEMINI: "gemini-3.8-flash-tts", OPENAI: "gpt-4o-mini-tts"}
 DEFAULT_VOICES = {GEMINI: ("Kore", "Charon"), OPENAI: ("coral", "ash")}
 CORPORA = {"fluent": corpus.UTTERANCES, "disfluent": corpus.DISFLUENT_UTTERANCES}
 GEMINI_PACE_SECONDS = 6.5
@@ -28,6 +28,7 @@ NOTE = (
     "Russian caller on an ordinary phone call to a small business. Natural, unhurried everyday speech, no acting, "
     "no exaggeration; read the transcript exactly as spoken, including hesitations if the transcript has them."
 )
+GEMINI_STYLE = "natural, unhurried everyday phone speech, no acting"
 
 
 def clip_name(index: int, voice: str) -> str:
@@ -36,10 +37,6 @@ def clip_name(index: int, voice: str) -> str:
 
 def speech_request(model: str, voice: str, text: str) -> dict:
     return {"model": model, "voice": voice, "input": text, "instructions": NOTE, "response_format": "wav"}
-
-
-def pcm_source_args(mime_type: str) -> list[str]:
-    return ["-f", "s16le", "-ar", str(source_rate(mime_type)), "-ac", "1"]
 
 
 def write_wav_16k(payload: bytes, source_args: list[str], target: Path) -> None:
@@ -96,12 +93,12 @@ def gemini_synthesizer(model: str) -> Callable[[str, str, str], tuple[bytes, lis
 
     def synthesize_line(label: str, voice: str, text: str) -> tuple[bytes, list[str]]:
         pcm, mime = with_quota_waits(
-            lambda: synthesize(client, Actor(label, voice, NOTE, text), model),
+            lambda: synthesize(client, Actor(label, voice, GEMINI_STYLE, text), model),
             gemini_status,
             GEMINI_QUOTA_WAIT_SECONDS,
         )
         time.sleep(GEMINI_PACE_SECONDS)
-        return pcm, pcm_source_args(mime)
+        return pcm, source_args(mime)
 
     return synthesize_line
 

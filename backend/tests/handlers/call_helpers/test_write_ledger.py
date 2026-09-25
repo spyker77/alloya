@@ -1,10 +1,8 @@
 import asyncio
-from dataclasses import replace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
-from tests.handlers._tool_catalog import offer_integrations
 
 from src.enums.integration import IntegrationOutcomeStatusEnum, IntegrationProviderEnum
 from src.enums.telephony import SpeakerEnum
@@ -23,6 +21,7 @@ from src.integrations import registry as integration_registry
 from src.integrations.base import IntegrationOutcome, IntegrationTransientError
 from src.integrations.bitrix24 import provider as bitrix24_provider
 from src.integrations.yclients import provider as yclients_provider
+from tests.handlers._tool_catalog import offer_integrations
 
 DISPATCH_MODULE = "src.handlers.call_helpers.tool_dispatch"
 BOOK = "yclients_book_appointment"
@@ -32,14 +31,6 @@ BOOK_ARGS = {
     "phone": "+79991234567",
     "fullname": "Иван Иванов",
 }
-
-
-@pytest.fixture
-def fake_integration_spec_factory(fake_integration_spec_factory):
-    def factory(**kwargs):
-        return replace(fake_integration_spec_factory(**kwargs), tools=yclients_provider.SPEC.tools)
-
-    return factory
 
 
 def _read_back_transcript() -> list[MessageInput]:
@@ -78,10 +69,10 @@ async def test_a_write_that_did_not_happen_gives_its_budget_back():
 
 async def test_an_identical_repeat_does_not_reach_the_vendor_twice(
     assistant_config_factory,
-    fake_integration_spec_factory,
+    yclients_spec_factory,
     clean_integration_registry,
 ):
-    integration_registry.register(fake_integration_spec_factory())
+    integration_registry.register(yclients_spec_factory())
     dispatcher = await _dispatcher(assistant_config_factory)
     booked = IntegrationOutcome.written("Запись подтверждена. Номер брони: 9999.", "9999")
 
@@ -101,10 +92,10 @@ async def test_an_identical_repeat_does_not_reach_the_vendor_twice(
 
 async def test_a_different_request_is_not_treated_as_a_repeat(
     assistant_config_factory,
-    fake_integration_spec_factory,
+    yclients_spec_factory,
     clean_integration_registry,
 ):
-    integration_registry.register(fake_integration_spec_factory())
+    integration_registry.register(yclients_spec_factory())
     dispatcher = await _dispatcher(assistant_config_factory)
     booked = IntegrationOutcome.written("Запись подтверждена.", "1")
 
@@ -123,15 +114,15 @@ async def test_a_different_request_is_not_treated_as_a_repeat(
             lambda: True,
         )
 
-    assert vendor.await_count == 2  # a genuinely different slot must still book
+    assert vendor.await_count == 2
 
 
 async def test_a_failed_write_can_be_retried(
     assistant_config_factory,
-    fake_integration_spec_factory,
+    yclients_spec_factory,
     clean_integration_registry,
 ):
-    integration_registry.register(fake_integration_spec_factory())
+    integration_registry.register(yclients_spec_factory())
     dispatcher = await _dispatcher(assistant_config_factory)
     results = [IntegrationOutcome.declined("Сервис временно недоступен."), IntegrationOutcome.written("Готово.", "7")]
 
@@ -145,10 +136,10 @@ async def test_a_failed_write_can_be_retried(
 
 async def test_the_cap_stops_a_runaway_before_it_reaches_the_customers_system(
     assistant_config_factory,
-    fake_integration_spec_factory,
+    yclients_spec_factory,
     clean_integration_registry,
 ):
-    integration_registry.register(fake_integration_spec_factory())
+    integration_registry.register(yclients_spec_factory())
     dispatcher = await _dispatcher(assistant_config_factory)
     outcomes = [IntegrationOutcome.written(f"Готово {i}.", str(i)) for i in range(10)]
 
@@ -172,10 +163,10 @@ async def test_the_cap_stops_a_runaway_before_it_reaches_the_customers_system(
 
 async def test_the_cap_does_not_block_reads(
     assistant_config_factory,
-    fake_integration_spec_factory,
+    yclients_spec_factory,
     clean_integration_registry,
 ):
-    integration_registry.register(fake_integration_spec_factory())
+    integration_registry.register(yclients_spec_factory())
     dispatcher = await _dispatcher(assistant_config_factory)
     dispatcher.ledger.writes = MAX_WRITES_PER_CALL
     looked_up = IntegrationOutcome.read("Свободные слоты: 11:00, 12:00")
@@ -203,10 +194,10 @@ def test_an_mcp_tool_without_a_write_annotation_counts_against_the_cap(unannotat
 
 async def test_two_concurrent_identical_calls_write_once(
     assistant_config_factory,
-    fake_integration_spec_factory,
+    yclients_spec_factory,
     clean_integration_registry,
 ):
-    integration_registry.register(fake_integration_spec_factory())
+    integration_registry.register(yclients_spec_factory())
     dispatcher = await _dispatcher(assistant_config_factory)
     release = asyncio.Event()
 
@@ -219,7 +210,7 @@ async def test_two_concurrent_identical_calls_write_once(
             dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True),
             dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True),
         )
-        await asyncio.sleep(0)  # let both reach the guard
+        await asyncio.sleep(0)
         release.set()
         first, second = await both
 
@@ -230,10 +221,10 @@ async def test_two_concurrent_identical_calls_write_once(
 
 async def test_a_concurrent_duplicate_of_a_failed_write_is_not_left_hanging(
     assistant_config_factory,
-    fake_integration_spec_factory,
+    yclients_spec_factory,
     clean_integration_registry,
 ):
-    integration_registry.register(fake_integration_spec_factory())
+    integration_registry.register(yclients_spec_factory())
     dispatcher = await _dispatcher(assistant_config_factory)
     release = asyncio.Event()
 
@@ -251,7 +242,7 @@ async def test_a_concurrent_duplicate_of_a_failed_write_is_not_left_hanging(
         first, second = await both
 
     assert first.wrote is False and second.wrote is False
-    assert dispatcher.ledger.writes == 0  # the crashed attempt released its reservation
+    assert dispatcher.ledger.writes == 0
 
 
 LOOKUP = "yclients_find_my_appointment"
@@ -381,7 +372,7 @@ async def test_a_playground_write_is_real_but_marked(assistant_config_factory, c
         )
 
     assert seen["arguments"]["title"].startswith("[ТЕСТ]")
-    assert seen["arguments"]["name"] == "Иван"  # the name is what makes the record recognisable — never marked
+    assert seen["arguments"]["name"] == "Иван"
     assert out.wrote is True
 
 
@@ -404,7 +395,7 @@ async def test_a_playground_call_cannot_cancel_a_real_appointment(assistant_conf
 
 async def test_a_real_call_still_cancels(assistant_config_factory, clean_integration_registry):
     registry.register(yclients_provider.SPEC)
-    dispatcher = await _dispatcher_with_caller(assistant_config_factory, "+79991234567")  # test_mode defaults False
+    dispatcher = await _dispatcher_with_caller(assistant_config_factory, "+79991234567")
 
     with patch(
         f"{DISPATCH_MODULE}.dispatch_integration_tool",
@@ -443,10 +434,10 @@ async def test_a_playground_read_is_untouched(assistant_config_factory, clean_in
 
 async def test_a_transient_integration_write_is_not_retried_into_a_double_write(
     assistant_config_factory,
-    fake_integration_spec_factory,
+    yclients_spec_factory,
     clean_integration_registry,
 ):
-    integration_registry.register(fake_integration_spec_factory())
+    integration_registry.register(yclients_spec_factory())
     dispatcher = await _dispatcher(assistant_config_factory)
 
     with patch(
@@ -458,16 +449,16 @@ async def test_a_transient_integration_write_is_not_retried_into_a_double_write(
 
     assert vendor.await_count == 1
     assert first.text == second.text
-    assert first.wrote is False  # we did not observe a write, so it is not reported as one
-    assert dispatcher.ledger.writes == 1  # but the budget stays spent — the outcome is unknown
+    assert first.wrote is False
+    assert dispatcher.ledger.writes == 1
 
 
 async def test_a_transient_integration_read_may_still_be_retried(
     assistant_config_factory,
-    fake_integration_spec_factory,
+    yclients_spec_factory,
     clean_integration_registry,
 ):
-    integration_registry.register(fake_integration_spec_factory())
+    integration_registry.register(yclients_spec_factory())
     dispatcher = await _dispatcher(assistant_config_factory)
 
     with patch(
@@ -492,10 +483,10 @@ async def test_a_transient_integration_read_may_still_be_retried(
 
 async def test_the_ledger_survives_a_handoff(
     assistant_config_factory,
-    fake_integration_spec_factory,
+    yclients_spec_factory,
     clean_integration_registry,
 ):
-    integration_registry.register(fake_integration_spec_factory())
+    integration_registry.register(yclients_spec_factory())
     dispatcher = await _dispatcher(assistant_config_factory)
     booked = IntegrationOutcome.written("Запись подтверждена.", "9999")
 
@@ -571,8 +562,8 @@ async def test_an_unannotated_mcp_read_does_not_spend_the_write_budget(assistant
         assert blocked is None
         dispatcher.ledger.settle(_key, IntegrationOutcome.written("ok"))
 
-    assert dispatcher.ledger.writes == 0  # the write budget is untouched
-    assert dispatcher.ledger.at_cap(True) is False  # a real booking can still happen
+    assert dispatcher.ledger.writes == 0
+    assert dispatcher.ledger.at_cap(True) is False
 
 
 async def test_an_unannotated_tool_is_still_bounded(assistant_config_factory):
@@ -594,7 +585,7 @@ async def test_an_unannotated_tool_is_still_bounded(assistant_config_factory):
 
 
 async def test_a_declared_write_still_caps_at_three(assistant_config_factory):
-    dispatcher = await _dispatcher(assistant_config_factory)  # write_tools = {BOOK}, unknown_tools empty
+    dispatcher = await _dispatcher(assistant_config_factory)
 
     refused = 0
     for n in range(MAX_WRITES_PER_CALL + 2):
@@ -639,12 +630,12 @@ async def test_the_cap_message_for_a_read_does_not_promise_an_operator(assistant
 
 async def test_a_write_is_refused_until_the_number_has_been_said_out_loud(
     assistant_config_factory,
-    fake_integration_spec_factory,
+    yclients_spec_factory,
     clean_integration_registry,
 ):
-    integration_registry.register(fake_integration_spec_factory())
+    integration_registry.register(yclients_spec_factory())
     dispatcher = await _dispatcher(assistant_config_factory)
-    dispatcher.transcript.clear()  # nothing said yet
+    dispatcher.transcript.clear()
 
     with patch(f"{DISPATCH_MODULE}.dispatch_integration_tool", new=AsyncMock()) as vendor:
         out = await dispatcher.execute_integration_tool(BOOK, BOOK_ARGS, dispatcher.generation, lambda: True)
@@ -656,10 +647,10 @@ async def test_a_write_is_refused_until_the_number_has_been_said_out_loud(
 
 async def test_refusing_for_a_missing_read_back_costs_no_budget(
     assistant_config_factory,
-    fake_integration_spec_factory,
+    yclients_spec_factory,
     clean_integration_registry,
 ):
-    integration_registry.register(fake_integration_spec_factory())
+    integration_registry.register(yclients_spec_factory())
     dispatcher = await _dispatcher(assistant_config_factory)
     dispatcher.transcript.clear()
 
@@ -679,10 +670,10 @@ async def test_refusing_for_a_missing_read_back_costs_no_budget(
 
 async def test_a_read_only_tool_is_never_gated_on_read_back(
     assistant_config_factory,
-    fake_integration_spec_factory,
+    yclients_spec_factory,
     clean_integration_registry,
 ):
-    integration_registry.register(fake_integration_spec_factory())
+    integration_registry.register(yclients_spec_factory())
     dispatcher = await _dispatcher(assistant_config_factory)
     dispatcher.transcript.clear()
     looked_up = IntegrationOutcome.read("Свободно: 11:00")
@@ -701,10 +692,10 @@ async def test_a_read_only_tool_is_never_gated_on_read_back(
 
 async def test_the_read_back_gate_nudges_once_and_then_gets_out_of_the_way(
     assistant_config_factory,
-    fake_integration_spec_factory,
+    yclients_spec_factory,
     clean_integration_registry,
 ):
-    integration_registry.register(fake_integration_spec_factory())
+    integration_registry.register(yclients_spec_factory())
     dispatcher = await _dispatcher(assistant_config_factory)
     dispatcher.transcript.clear()
     booked = IntegrationOutcome.written("Готово.", "1")

@@ -30,7 +30,7 @@ def test_rejects_a_host_that_resolves_off_the_public_internet(monkeypatch, resol
 
 def test_allows_public(monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: _addrinfo("8.8.8.8"))
-    assert_safe_url("https://api.example.com/hook")  # no raise
+    assert_safe_url("https://api.example.com/hook")
 
 
 def test_rejects_unresolvable(monkeypatch):

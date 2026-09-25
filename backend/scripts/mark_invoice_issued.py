@@ -1,6 +1,3 @@
-# Mark a wire-transfer invoice as issued; activation happens in activate_wire_payment.py.
-# Usage: docker compose exec backend python -m scripts.mark_invoice_issued --workspace-id <uuid> --invoice-number <ref>
-
 import argparse
 import asyncio
 import logging
@@ -101,7 +98,6 @@ async def _run(args: argparse.Namespace) -> int:
             f"Marked invoice issued for workspace {args.workspace_id} (invoice_number={args.invoice_number})",
         )
 
-    # Notify out-of-band — don't roll back the committed state on SMTP failure.
     try:
         sent = await send_invoice_issued_email(
             to_email=contact_email,

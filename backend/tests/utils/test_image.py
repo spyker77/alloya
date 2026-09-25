@@ -34,25 +34,19 @@ async def test_normalize_flattens_rgba_to_rgb():
     processed = await normalize_avatar(buf.getvalue())
 
     with Image.open(io.BytesIO(processed)) as img:
-        assert img.mode in ("RGB", "RGBX")  # WebP decoded back to RGB
+        assert img.mode in ("RGB", "RGBX")
 
 
 async def test_normalize_strips_exif_metadata():
-    # Build a JPEG with a GPS EXIF block. The exact contents don't matter —
-    # we only care that the output has no EXIF at all.
     buf = io.BytesIO()
     img = Image.new("RGB", (128, 128), (10, 20, 30))
-    # Pillow 10+ accepts raw exif bytes via the ``exif`` arg. We hand-roll
-    # a minimal valid EXIF block with a single GPSInfo tag.
     exif_bytes = Image.Exif()
-    exif_bytes[0x8825] = {}  # GPSInfo IFD, will be dropped by normalize
+    exif_bytes[0x8825] = {}
     img.save(buf, format="JPEG", exif=exif_bytes.tobytes())
 
     processed = await normalize_avatar(buf.getvalue())
 
     with Image.open(io.BytesIO(processed)) as out:
-        # WebP encoder must not carry the EXIF forward — ``getexif()`` on a
-        # clean image returns an empty mapping.
         assert not dict(out.getexif())
 
 
@@ -62,12 +56,10 @@ async def test_normalize_rejects_garbage_as_value_error():
 
 
 async def test_normalize_handles_exif_orientation():
-    # Build a portrait image tagged as "rotate 90" so a naive reader would
-    # see it sideways. After normalize it should be square anyway.
     buf = io.BytesIO()
     img = Image.new("RGB", (100, 200), (50, 50, 50))
     exif = Image.Exif()
-    exif[0x0112] = 6  # Orientation: rotate 90 CW
+    exif[0x0112] = 6
     img.save(buf, format="JPEG", exif=exif.tobytes())
 
     processed = await normalize_avatar(buf.getvalue())

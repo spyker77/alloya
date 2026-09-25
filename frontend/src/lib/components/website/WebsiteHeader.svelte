@@ -22,7 +22,7 @@
 	let scrollY = $state(0);
 
 	let navContainerEl = $state<HTMLElement | null>(null);
-	let navItemEls = $state<(HTMLElement | null)[]>([null, null, null, null]);
+	let navItemEls = $state<(HTMLElement | null)[]>([null, null, null, null, null]);
 
 	let indicatorLeft = $state(0);
 	let indicatorWidth = $state(0);
@@ -41,9 +41,10 @@
 	const activeNavIndex = $derived.by(() => {
 		const path = page.url.pathname;
 		if (path === '/platform') return 0;
-		if (path.startsWith('/solutions')) return 1;
-		if (path.startsWith('/assistants')) return 2;
-		if (path === '/pricing') return 3;
+		if (path === '/technology') return 1;
+		if (path.startsWith('/solutions')) return 2;
+		if (path.startsWith('/assistants')) return 3;
+		if (path === '/pricing') return 4;
 		return -1;
 	});
 
@@ -119,9 +120,22 @@
 				{m.website_nav_platform()}
 			</a>
 
+			<a
+				bind:this={navItemEls[1]}
+				href="/technology"
+				aria-current={isActive('/technology') ? 'page' : undefined}
+				data-pressable
+				class={cn(
+					'relative rounded-full px-4 py-2 text-sm font-medium transition-colors',
+					isActive('/technology') ? 'text-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
+				)}
+			>
+				{m.website_nav_technology()}
+			</a>
+
 			<Popover.Root bind:open={isSolutionsOpen}>
 				<Popover.Trigger
-					bind:ref={navItemEls[1]}
+					bind:ref={navItemEls[2]}
 					data-pressable
 					aria-current={isActivePrefix('/solutions') ? 'page' : undefined}
 					class={cn(
@@ -183,7 +197,7 @@
 
 			<Popover.Root bind:open={isAssistantsOpen}>
 				<Popover.Trigger
-					bind:ref={navItemEls[2]}
+					bind:ref={navItemEls[3]}
 					data-pressable
 					aria-current={isActivePrefix('/assistants') ? 'page' : undefined}
 					class={cn(
@@ -235,7 +249,7 @@
 			</Popover.Root>
 
 			<a
-				bind:this={navItemEls[3]}
+				bind:this={navItemEls[4]}
 				href="/pricing"
 				aria-current={isActive('/pricing') ? 'page' : undefined}
 				data-pressable

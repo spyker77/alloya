@@ -7,9 +7,9 @@ from zoneinfo import ZoneInfo
 import httpx2
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
-from tests.manual._helper import DEFAULT_DB_URL, check_server, get_auth_headers
 
 from src.config import CONFIG
+from tests.manual._helper import DEFAULT_DB_URL, check_server, get_auth_headers
 
 API_BASE_URL = "http://localhost:8000"
 

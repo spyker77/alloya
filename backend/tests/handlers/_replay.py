@@ -4,7 +4,6 @@ from unittest.mock import AsyncMock
 
 import orjson
 import websockets
-from tests.handlers._factories import DrivenClock, make_assistant_config, make_call_handler, make_web_handler
 
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call import CallWebSocketHandler
@@ -12,6 +11,7 @@ from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, 
 from src.handlers.call_helpers.state import CallState
 from src.handlers.web_call import WebCallHandler, WebCallState
 from src.schemas.call import AssistantConfig
+from tests.handlers._factories import DrivenClock, make_assistant_config, make_call_handler, make_web_handler
 
 
 class _Tape:
@@ -19,7 +19,7 @@ class _Tape:
         self._raw = [orjson.dumps(e).decode() for e in events]
         self.sent: list[dict] = []
         self.state = SimpleNamespace(name="OPEN")
-        self._drop_at_end = drop_at_end  # after the events, raise as if the provider socket died mid-session
+        self._drop_at_end = drop_at_end
 
     async def send(self, message: str) -> None:
         self.sent.append(orjson.loads(message))
@@ -31,8 +31,8 @@ class _Tape:
         return self._iter()
 
     async def _iter(self):
-        for raw in self._raw:
-            yield raw
+        while self._raw:
+            yield self._raw.pop(0)
         if self._drop_at_end:
             raise websockets.ConnectionClosedError(None, None)
 
@@ -40,8 +40,8 @@ class _Tape:
         return [m for m in self.sent if m.get("type") == "conversation.item.truncate"]
 
 
-_WEB_CHUNK = base64.b64encode(b"hi").decode()  # opaque audio (OPENAI provider forwards it verbatim)
-_PCM24 = base64.b64encode(b"\x00\x01" * 240).decode()  # 480 B PCM16 @ 24kHz — valid input for the μ-law normalize
+_WEB_CHUNK = base64.b64encode(b"hi").decode()
+_PCM24 = base64.b64encode(b"\x00\x01" * 240).decode()
 _EMPTY_RESPONSE = {"type": "response.done", "response": {"output": []}}
 
 
@@ -57,6 +57,17 @@ def _audio(item_id: str, delta: str) -> dict:
     return {"type": "response.output_audio.delta", "item_id": item_id, "delta": delta}
 
 
+class _HangUpTape(_Tape):
+    def __init__(self, events: list[dict], state: object) -> None:
+        super().__init__(events)
+        self._state = state
+
+    async def _iter(self):
+        async for raw in super()._iter():
+            yield raw
+        self._state.finalized = True
+
+
 def _web_handler(realtime) -> WebCallHandler:
     h = make_web_handler(
         session_id="replay-web",
@@ -65,8 +76,8 @@ def _web_handler(realtime) -> WebCallHandler:
         clock=DrivenClock(),
         _cp_provider_vad_forced=True,
     )
-    h.state.waiting_for_initial_greeting = False  # skip the VAD-enable task
-    h.realtime = realtime  # explicit per test: the adapter IS the thing under test (meters_audio_seconds/speaks_pcm)
+    h.state.waiting_for_initial_greeting = False
+    h.realtime = realtime
     h._control_task = None
     h._routed_this_utterance = False
     return h
@@ -80,7 +91,7 @@ def _telephony_handler() -> CallWebSocketHandler:
         clock=DrivenClock(),
         _cp_provider_vad_forced=True,
     )
-    h.state.latest_media_timestamp = 1000  # carrier media clock (set by the media stream in production)
+    h.state.latest_media_timestamp = 1000
     h.realtime = YandexRealtimeProvider()
     h.recorder = None
     h.live_manager = None
@@ -117,7 +128,7 @@ def _telephony_spoken(h) -> list[str]:
 def _delivery_leg(leg: str) -> tuple[object, str, object]:
     if leg == "web":
         return _web_handler(OpenAIRealtimeProvider()), _WEB_CHUNK, _web_spoken
-    return _telephony_handler(), _PCM24, _telephony_spoken  # same control plane, different transport
+    return _telephony_handler(), _PCM24, _telephony_spoken
 
 
 async def _lifecycle_event(leg, event):

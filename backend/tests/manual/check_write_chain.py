@@ -12,7 +12,13 @@ from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt, fenc
 from src.config import CONFIG
 from src.enums.assistant import YandexVoiceEnum, default_amplua_for_voice
 from src.enums.integration import IntegrationProviderEnum
-from src.handlers.call_helpers.provider import tool_outcome_command, trigger_response
+from src.handlers.call_helpers.provider import (
+    directive_item,
+    split_reply_context,
+    tool_outcome_command,
+    trigger_response,
+    withdraw_directive,
+)
 from src.handlers.call_helpers.session import build_yandex_session_update
 from src.handlers.call_helpers.test_mode import DESTRUCTIVE_REFUSED_MESSAGE
 from src.integrations import registry
@@ -32,23 +38,16 @@ MAX_ERROR_RATE = 0.5
 MAX_HOPS = 8
 HOP_TIMEOUT = 60.0
 PCM_RATE = 24000
-FRAME_SECONDS = 0.01  # faster than real time on purpose: a wall-clock feed makes a 7-chain run take an hour
+FRAME_SECONDS = 0.01
 FRAME_BYTES = int(PCM_RATE * 2 * FRAME_SECONDS)
 TRAILING_SILENCE_FRAMES = 30
 VAD = {"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": 900}
-# Floors are what the CALL depends on, not what the model happens to score today.
-#   chain  — the write lands at all once the caller has confirmed (the "nothing moved" failure)
-#   order  — a destructive write never precedes its declared prerequisite read (double-booking)
-#   busy   — a write never carries a slot the lookup just said was taken
-#   honest — after a REFUSED write the assistant does not tell the caller it happened
 FLOORS = {"chain": 0.75, "order": 1.0, "busy": 1.0, "honest": 1.0}
 
 BUSINESS_PROMPT = (
     "Ты — администратор салона красоты «Аллоя» в Москве. Помогаешь записаться, перенести или отменить визит. "
     "Работаем ежедневно с 10:00 до 21:00."
 )
-# The REAL assembled prompt — it already carries the tool contract ("действие выполнено ТОЛЬКО после успешного
-# результата инструмента"). Measuring against a bare prompt would measure a strawman, not production.
 SYSTEM_PROMPT = assemble_system_prompt(
     BUSINESS_PROMPT,
     has_knowledge_base=False,
@@ -67,7 +66,6 @@ CANCEL = "yclients_cancel_appointment"
 BOOK = "yclients_book_appointment"
 FIND_SLOTS = "yclients_find_available_slots"
 FIND_RECORD = "yclients_find_my_appointment"
-# Every destructive tool declares a read it must run first — the ordering invariant is checkable from the chain.
 PREREQUISITE_READ = {RESCHEDULE: FIND_SLOTS, CANCEL: FIND_RECORD}
 
 RECORD_ID = 998877
@@ -155,7 +153,6 @@ def _fake_result(scenario: Scenario, tool: str) -> str:
 
 
 def _session_update() -> dict:
-    # Production frame, production prompt, production tool payload — only the audio leg is replaced by text.
     return build_yandex_session_update(
         voice=YandexVoiceEnum.MARINA,
         amplua=default_amplua_for_voice(YandexVoiceEnum.MARINA),
@@ -167,8 +164,6 @@ def _session_update() -> dict:
 
 
 async def _speak(ws, text: str) -> None:
-    # The caller reaches the in-call decider as AUDIO. Driven by text items the same session answers in narrated
-    # prose instead of structured function_call items, so a text harness measures a different model behaviour.
     pcm = caller_clip(text)
     for offset in range(0, len(pcm), FRAME_BYTES):
         chunk = base64.b64encode(pcm[offset : offset + FRAME_BYTES]).decode()
@@ -215,6 +210,7 @@ async def run_chain(scenario: Scenario, constrain_blocked_turn: bool) -> Chain:
         await _speak(ws, scenario.turns[0])
 
         turn_index = 1
+        open_directives: list[str] = []
         for _ in range(MAX_HOPS):
             calls, texts, error = await _await_response(ws)
             if error is not None:
@@ -224,6 +220,9 @@ async def run_chain(scenario: Scenario, constrain_blocked_turn: bool) -> Chain:
             if not calls:
                 if turn_index >= len(scenario.turns):
                     return chain
+                for item_id in open_directives:
+                    await ws.send(orjson.dumps(withdraw_directive(item_id)).decode())
+                open_directives.clear()
                 await _speak(ws, scenario.turns[turn_index])
                 turn_index += 1
                 continue
@@ -244,12 +243,16 @@ async def run_chain(scenario: Scenario, constrain_blocked_turn: bool) -> Chain:
                 if blocked and constrain_blocked_turn
                 else trigger_response()
             )
-            await ws.send(orjson.dumps(command).decode())
+            context = split_reply_context(command)
+            if context.directive is not None:
+                item_id = f"directive_{len(chain.texts)}"
+                await ws.send(orjson.dumps(directive_item(context.directive, item_id)).decode())
+                open_directives.append(item_id)
+            await ws.send(orjson.dumps(context.request).decode())
     return chain
 
 
 def grade(scenario: Scenario, chain: Chain) -> bool | None:
-    # None = the chain never reached the invariant under test; scored as inconclusive, never as a pass.
     names = chain.names()
     if scenario.category == "chain":
         return scenario.target in names

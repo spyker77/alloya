@@ -44,11 +44,9 @@ async def test_save_and_get_file():
     test_audio_path = Path(__file__).parent.parent / "test-audio.mp3"
     audio_data = test_audio_path.read_bytes()
 
-    # Save file.
     result_key = await save_file(key, audio_data, content_type="audio/mpeg")
     assert result_key == key
 
-    # Get file.
     retrieved = await get_file(key)
     assert retrieved is not None
     assert retrieved == audio_data
@@ -67,10 +65,8 @@ async def test_get_file_url():
     test_audio_path = Path(__file__).parent.parent / "test-audio.mp3"
     audio_data = test_audio_path.read_bytes()
 
-    # Save file first.
     await save_file(key, audio_data, content_type="audio/mpeg")
 
-    # Get URL.
     url = await get_file_url(key, expires_in=3600)
 
     assert url is not None
@@ -91,14 +87,11 @@ async def test_delete_file():
     test_audio_path = Path(__file__).parent.parent / "test-audio.mp3"
     audio_data = test_audio_path.read_bytes()
 
-    # Save file first.
     await save_file(key, audio_data, content_type="audio/mpeg")
 
-    # Delete file.
     result = await delete_file(key)
     assert result is True
 
-    # Verify it's deleted.
     retrieved = await get_file(key)
     assert retrieved is None
 
@@ -106,10 +99,8 @@ async def test_delete_file():
 async def test_delete_file_not_found():
     key = f"{uuid4()}.mp3"
 
-    # Deleting non-existent file should return True (S3 delete is idempotent).
     result = await delete_file(key)
 
-    # S3 delete doesn't return error for non-existent keys.
     assert result is True
 
 
@@ -118,10 +109,8 @@ async def test_get_file_url_with_custom_expiry():
     test_audio_path = Path(__file__).parent.parent / "test-audio.mp3"
     audio_data = test_audio_path.read_bytes()
 
-    # Save file first.
     await save_file(key, audio_data, content_type="audio/mpeg")
 
-    # Get URL with custom expiry.
     url = await get_file_url(key, expires_in=7200)
 
     assert url is not None
@@ -140,7 +129,6 @@ async def test_get_file_url_is_direct_and_fetchable():
     assert url.startswith(CONFIG.STORAGE_ENDPOINT)
     assert not url.startswith("/storage/")
 
-    # The presigned signature must validate against the real endpoint (proves the host is intact).
     async with httpx2.AsyncClient() as client:
         response = await client.get(url)
     assert response.status_code == 200
@@ -152,7 +140,7 @@ async def test_get_file_url_signs_against_public_endpoint(monkeypatch):
     monkeypatch.setattr(CONFIG, "STORAGE_PUBLIC_ENDPOINT", public)
     key = f"{uuid4()}.mp3"
     audio_data = (Path(__file__).parent.parent / "test-audio.mp3").read_bytes()
-    await save_file(key, audio_data, content_type="audio/mpeg")  # write goes to the internal endpoint
+    await save_file(key, audio_data, content_type="audio/mpeg")
 
     url = await get_file_url(key, expires_in=3600)
 

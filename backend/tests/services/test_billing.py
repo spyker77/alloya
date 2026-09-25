@@ -7,7 +7,6 @@ import pytest
 import time_machine
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import joinedload
-from tests.billing._spec import report, usage_cycle_write_sites
 
 from src.ai.models import Unit, price_usage
 from src.enums.billing import BalanceReasonEnum, CostCategoryEnum, EntitlementHoldReasonEnum, SubscriptionStatusEnum
@@ -35,9 +34,8 @@ from src.services.financial_lock import lock_workspace_subscription
 from src.services.ledger import apply_balance_delta
 from src.services.subscription_state import transition
 from src.utils.time_utils import utcnow
-
-# Mirrors TEST_USD_TO_RUB seeded into Redis by the autouse _seed_fx_rate fixture in conftest.
-USD_TO_RUB = 77.0
+from tests.billing._spec import report, usage_cycle_write_sites
+from tests.conftest import TEST_USD_TO_RUB
 
 USAGE_CYCLE_CHOKEPOINT = "src/services/usage_cycle.py"
 
@@ -71,13 +69,13 @@ async def test_record_cost_realtime(test_user):
 
     event = await _get_single_cost_event(test_user.workspace_id)
     assert event.category == CostCategoryEnum.REALTIME_TOKENS
-    assert event.amount_minor == round(expected_usd * USD_TO_RUB * 100)
+    assert event.amount_minor == round(expected_usd * TEST_USD_TO_RUB * 100)
     assert event.currency == CurrencyEnum.RUB
     assert event.source == "gpt-realtime-2.1"
     assert event.workspace_id == test_user.workspace_id
     assert event.detail["usage"]["input_text_token"] == 100
     assert event.detail["provider_cost_usd"] == pytest.approx(expected_usd)
-    assert event.detail["usd_to_rub"] == USD_TO_RUB
+    assert event.detail["usd_to_rub"] == TEST_USD_TO_RUB
 
 
 async def test_record_cost_zero_units_skipped(test_user):
@@ -92,7 +90,7 @@ async def test_record_chat_completion(test_user):
         test_user.workspace_id,
         None,
         CostCategoryEnum.POST_CALL_ANALYSIS,
-        "gpt-5.6-sol",
+        "gpt-6-sol",
         500,
         100,
     )
@@ -100,12 +98,11 @@ async def test_record_chat_completion(test_user):
     event = await _get_single_cost_event(test_user.workspace_id)
     assert event.category == CostCategoryEnum.POST_CALL_ANALYSIS
     assert event.currency == CurrencyEnum.RUB
-    assert event.source == "gpt-5.6-sol"
+    assert event.source == "gpt-6-sol"
     assert event.detail["usage"]["input_text_token"] == 500
     assert event.detail["usage"]["output_text_token"] == 100
-    assert event.detail["usd_to_rub"] == USD_TO_RUB
-    # gpt-5.6-sol: input_per_m=5.0, output_per_m=30.0 → (500*5.0 + 100*30.0) / 1e6 = 0.0055 USD
-    assert event.amount_minor == round(0.0055 * USD_TO_RUB * 100)
+    assert event.detail["usd_to_rub"] == TEST_USD_TO_RUB
+    assert event.amount_minor == round((500 * 2.0 + 100 * 10.0) / 1e6 * TEST_USD_TO_RUB * 100)
 
 
 async def test_record_chat_completion_zero_tokens_skipped(test_user):
@@ -113,7 +110,7 @@ async def test_record_chat_completion_zero_tokens_skipped(test_user):
         test_user.workspace_id,
         None,
         CostCategoryEnum.POST_CALL_ANALYSIS,
-        "gpt-5.6-sol",
+        "gpt-6-sol",
         0,
     )
 
@@ -125,7 +122,7 @@ async def test_record_chat_completion_extra_detail(test_user):
         test_user.workspace_id,
         None,
         CostCategoryEnum.POST_CALL_ANALYSIS,
-        "gpt-5.6-sol",
+        "gpt-6-sol",
         200,
         50,
         extra_detail={"original_query": "test"},
@@ -135,8 +132,7 @@ async def test_record_chat_completion_extra_detail(test_user):
     assert event.detail["original_query"] == "test"
     assert event.detail["usage"]["input_text_token"] == 200
     assert event.detail["usage"]["output_text_token"] == 50
-    # gpt-5.6-sol: input_per_m=5.0, output_per_m=30.0 → (200*5.0 + 50*30.0) / 1e6 = 0.0025 USD
-    assert event.amount_minor == round(0.0025 * USD_TO_RUB * 100)
+    assert event.amount_minor == round((200 * 2.0 + 50 * 10.0) / 1e6 * TEST_USD_TO_RUB * 100)
 
 
 async def test_record_external_usd_telephony(test_user):
@@ -150,12 +146,12 @@ async def test_record_external_usd_telephony(test_user):
 
     event = await _get_single_cost_event(test_user.workspace_id)
     assert event.category == CostCategoryEnum.TELEPHONY_VOICE
-    assert event.amount_minor == round(0.042 * USD_TO_RUB * 100)
+    assert event.amount_minor == round(0.042 * TEST_USD_TO_RUB * 100)
     assert event.currency == CurrencyEnum.RUB
     assert event.source == "exolve"
     assert event.detail["call_sid"] == "CA123"
     assert event.detail["provider_cost_usd"] == 0.042
-    assert event.detail["usd_to_rub"] == USD_TO_RUB
+    assert event.detail["usd_to_rub"] == TEST_USD_TO_RUB
 
 
 async def test_record_external_usd_zero_amount_skipped(test_user):
@@ -216,7 +212,7 @@ async def test_record_chat_completion_error_logged_not_raised(monkeypatch, test_
             test_user.workspace_id,
             None,
             CostCategoryEnum.PLAYGROUND,
-            "gpt-5.6-sol",
+            "gpt-6-sol",
             100,
             50,
         )
@@ -252,10 +248,9 @@ async def test_call_billing_trial_usage_within_bundle_is_free(create_subscriptio
 
 
 async def test_call_billing_paid_plan_partial_overage(create_subscription, create_billable_call):
-    await create_subscription(cycle_bundle_seconds_used=59_000)  # 1000 min = 60_000s; 1000s of included remain.
+    await create_subscription(cycle_bundle_seconds_used=59_000)
     call = await create_billable_call(1_500)
     cost = await price_running_total(CallUsage(call.workspace_id, call.id, 1_500))
-    # billable = 1500 - 1000 = 500s; cost = 500 * 1200 // 60 = 10_000 kopecks.
     assert cost == 10_000
 
 
@@ -281,7 +276,6 @@ async def test_call_billing_negative_duration():
 async def test_call_billing_no_subscription_charges_zero(test_user, db_session, create_call):
     await db_session.execute(delete(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
     await db_session.commit()
-    # No subscription is a data-integrity anomaly — bill 0 (customer-favorable), not a flat rate.
     call = await create_call()
     cost = await price_running_total(CallUsage(call.workspace_id, call.id, 60))
     assert cost == 0
@@ -299,19 +293,12 @@ async def test_settlement_raises_instead_of_silently_charging_zero(monkeypatch, 
 @pytest.mark.parametrize(
     "billable_seconds,price_per_extra_minute_minor,expected",
     [
-        # Everything in kopecks; floor-divides by 60 so we never bill
-        # fractional kopecks.
         (0, 1200, 0),
         (-10, 1200, 0),
-        # 60s at 1200 kopecks/min → 1200 kopecks (= 12.00 RUB)
         (60, 1200, 1200),
-        # 30s at 1200 kopecks/min → 600 kopecks
         (30, 1200, 600),
-        # 120s at 1000 kopecks/min → 2000 kopecks
         (120, 1000, 2000),
-        # 90s at 800 kopecks/min → 1200 kopecks
         (90, 800, 1200),
-        # 1s at 1200 kopecks/min → 1200 // 60 = 20 kopecks
         (1, 1200, 20),
     ],
 )
@@ -329,7 +316,6 @@ async def test_plan_billing_all_included(create_subscription, create_billable_ca
 
 async def test_plan_billing_all_included_max(create_subscription, create_billable_call):
     await create_subscription()
-    # 1,000 included minutes = 60,000 seconds.
     call = await create_billable_call(60_000)
     cost = await price_running_total(CallUsage(call.workspace_id, call.id, 60_000))
     assert cost == 0
@@ -338,16 +324,13 @@ async def test_plan_billing_all_included_max(create_subscription, create_billabl
 async def test_plan_billing_full_overage(create_subscription, create_billable_call):
     await create_subscription(cycle_bundle_seconds_used=60_000, credit_balance=100_000)
 
-    # New call: 120s, all billed at 1,200 kopecks/min.
     call = await create_billable_call(120)
     cost = await price_running_total(CallUsage(call.workspace_id, call.id, 120))
-    # billable = 120s; cost = 120 * 1200 // 60 = 2400 kopecks (= 24 RUB).
     assert cost == 2400
 
 
 async def test_plan_billing_period_scoping(create_subscription, create_call, create_billable_call):
     now = utcnow()
-    # A fresh period starts with the counter at zero, whatever calls exist in the table.
     await create_subscription(
         current_period_start=now - timedelta(hours=12),
         current_period_end=now + timedelta(hours=12),
@@ -367,7 +350,7 @@ async def test_plan_billing_different_rate(create_billing_plan, create_subscript
         tier="oasis",
         monthly_price=9_900_000,
         currency=CurrencyEnum.RUB,
-        included_minutes=100,  # low for easy testing
+        included_minutes=100,
         price_per_extra_minute=800,
         is_active=True,
         sort_order=2,
@@ -377,11 +360,10 @@ async def test_plan_billing_different_rate(create_billing_plan, create_subscript
         plan=oasis_plan,
         current_period_start=now - timedelta(days=1),
         current_period_end=now + timedelta(days=29),
-        cycle_bundle_seconds_used=6_000,  # all included (100 min) already settled
+        cycle_bundle_seconds_used=6_000,
         credit_balance=100_000,
     )
 
-    # New call: 60s at 800 kopecks/min → 60 * 800 // 60 = 800 kopecks (= 8 RUB).
     call = await create_billable_call(60)
     cost = await price_running_total(CallUsage(call.workspace_id, call.id, 60))
     assert cost == 800
@@ -448,7 +430,7 @@ def test_minor_units_per_major_is_documented_value():
         (60, 11, 11),
         (90, 990, 1485),
         (3600, 990, 59_400),
-        (1, 990, 16),  # floor of 16.5 — never over-charge by a fractional unit
+        (1, 990, 16),
     ],
 )
 def test_calculate_plan_cost_is_currency_agnostic(
@@ -468,7 +450,7 @@ async def test_settling_a_call_allocates_only_what_the_bundle_had_left(committed
         CallUsage(workspace_id=committed_billing_world.workspace_id, call_id=call_id, seconds=600)
     )
 
-    assert billed == 6_000  # 300s in-bundle free + 300s overage → 300 * 1200 // 60
+    assert billed == 6_000
     assert (await committed_billing_world.subscription()).cycle_bundle_seconds_used == 60_000
 
 
@@ -493,7 +475,6 @@ async def _admitting_subscription(create_subscription, db_session, state: str, *
     else:
         raise AssertionError(state)
     sub = await create_subscription(**base, **overrides)
-    # resolve_entitlement reads subscription.plan (lazy="raise"); prod eager-loads it, so mirror that here.
     loaded = await db_session.execute(
         select(Subscription).options(joinedload(Subscription.plan)).where(Subscription.id == sub.id)
     )
@@ -696,7 +677,7 @@ async def test_spend_cap_does_not_alter_billing(create_subscription, create_bill
         await db.commit()
     cost = await price_running_total(CallUsage(call.workspace_id, call.id, 60))
 
-    assert cost == 0  # bundle discount preserved; the cap did not force full-rate billing
+    assert cost == 0
 
 
 async def _settle_600s(world, call_id):
@@ -723,7 +704,6 @@ async def test_two_calls_settling_sequentially_cannot_both_spend_the_same_bundle
         await _settle_600s(committed_billing_world, second),
     ]
 
-    # 1200s of demand against 300s of bundle → 900s billable in total, at 1200 kopecks/min.
     assert sum(priced) == 900 * 1200 // 60
     assert (await committed_billing_world.subscription()).cycle_bundle_seconds_used == 60_000
 
@@ -738,7 +718,6 @@ async def test_two_calls_finalizing_together_cannot_both_spend_the_same_bundle(c
         _settle_600s(committed_billing_world, second),
     )
 
-    # 1200s of demand against 300s of bundle → 900s billable in total, at 1200 kopecks/min.
     assert sum(priced) == 900 * 1200 // 60
     assert (await committed_billing_world.subscription()).cycle_bundle_seconds_used == 60_000
 
@@ -848,7 +827,7 @@ async def test_a_short_wallet_reports_what_was_taken_not_what_was_asked(committe
         )
     )
 
-    assert billed == 1_000  # the wallet only had this much, not the full 10-minute overage
+    assert billed == 1_000
     assert (await committed_billing_world.subscription()).credit_balance == 0
 
     async with db_context() as db:
@@ -862,7 +841,7 @@ async def test_a_short_wallet_reports_what_was_taken_not_what_was_asked(committe
         ).scalar_one()
     assert event.amount_minor == billed
     assert event.detail["applied_minor"] == billed
-    assert event.detail["billed_minor"] > billed  # the intended figure is kept for the record
+    assert event.detail["billed_minor"] > billed
 
     replay = await settle_call_usage(
         CallUsage(

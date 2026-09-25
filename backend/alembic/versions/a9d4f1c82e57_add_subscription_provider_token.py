@@ -20,7 +20,6 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    # Opaque token only — PAN and expiry stay with the provider (drop_card_custody stands).
     op.add_column("subscriptions", sa.Column("provider_token", sa.String(length=255), nullable=True))
 
 

@@ -177,8 +177,8 @@ async def test_resolve_workspace_rejects_deactivated_user(db_session, test_user,
     _, plain = await api_key_service.create_api_key(test_user.workspace_id, "mcp", test_user.user.id)
     await UserService(db_session).deactivate_user(test_user.user.id)
 
-    assert await resolve_workspace_from_api_key(plain) is None  # MCP path
-    with pytest.raises(HTTPException) as exc_info:  # REST path agrees
+    assert await resolve_workspace_from_api_key(plain) is None
+    with pytest.raises(HTTPException) as exc_info:
         await _authenticate(api_key=plain, claims=None, db=db_session, api_key_service=api_key_service)
     assert exc_info.value.status_code == 401
 
@@ -440,8 +440,8 @@ async def test_removing_the_creator_from_the_workspace_does_not_kill_the_key(
 
     auth = await _authenticate(api_key=plain_key, claims=None, db=db_session, api_key_service=api_key_service)
 
-    assert auth.user.id == test_user.user.id  # the active owner stands in as the audit principal
-    assert auth.workspace.role == WorkspaceRoleEnum.MEMBER  # the role still comes from the key
+    assert auth.user.id == test_user.user.id
+    assert auth.workspace.role == WorkspaceRoleEnum.MEMBER
 
 
 async def test_the_key_dies_only_with_the_last_active_owner(db_session, test_user, redis_client):

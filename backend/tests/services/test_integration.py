@@ -413,7 +413,7 @@ async def test_install_from_marketplace_refuses_non_marketplace_provider(
     integration_crypto_keys,
     clean_integration_registry,
 ):
-    registry.register(fake_integration_spec_factory())  # default = STATIC_TOKEN
+    registry.register(fake_integration_spec_factory())
     service = IntegrationService(db_session)
     with pytest.raises(HTTPException) as e:
         await service.install_from_marketplace(
@@ -505,7 +505,7 @@ async def test_delete_connection_skips_uninstaller_for_form_input_provider(
     integration_crypto_keys,
     clean_integration_registry,
 ):
-    registry.register(fake_integration_spec_factory())  # default = STATIC_TOKEN, no uninstaller
+    registry.register(fake_integration_spec_factory())
     service = IntegrationService(db_session)
     connection = await service.create_connection(
         workspace_id=test_user.workspace_id,
@@ -549,9 +549,7 @@ async def test_delete_connection_swallows_uninstaller_errors(
         provider=IntegrationProviderEnum.YCLIENTS,
         query_params={"salon_id": "42"},
     )
-    # Should NOT raise.
     await service.delete_connection(workspace_id=test_user.workspace_id, connection_id=connection.id)
-    # Verify the row was actually deleted despite the uninstaller error.
     with pytest.raises(HTTPException) as e:
         await service.get_connection(test_user.workspace_id, connection.id)
     assert e.value.status_code == 404
@@ -564,9 +562,7 @@ async def test_install_from_marketplace_500_when_installer_not_configured(
     integration_crypto_keys,
     clean_integration_registry,
 ):
-    # Provider declares MARKETPLACE_INSTALL auth but forgot to register an installer.
     spec = fake_integration_spec_factory(auth_type=IntegrationAuthTypeEnum.MARKETPLACE_INSTALL)
-    # Don't pass marketplace_install_result — installer stays None.
     registry.register(spec)
 
     service = IntegrationService(db_session)

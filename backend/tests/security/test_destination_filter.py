@@ -11,24 +11,34 @@ from src.security.destination_filter import (
 @pytest.mark.parametrize(
     "phone",
     [
-        # RU mobile (+79xx)
-        "+79991234567",  # MTS / common
-        "+79161234567",  # Moscow MegaFon
-        "+79261234567",  # Beeline
-        # RU regional landlines
-        "+74951234567",  # Moscow
-        "+78121234567",  # St. Petersburg
-        "+73831234567",  # Novosibirsk
-        # RU toll-free / shared
-        "+78001234567",  # toll-free 800 (cost on receiver — fine to call)
-        "+78801234567",  # shared 880 range
-        # Kazakhstan (shares +7 country code)
-        "+77011234567",  # KZ mobile
-        "+77471234567",  # KZ Almaty
-        # Belarus
-        "+375291234567",  # BY mobile A1
-        "+375331234567",  # BY mobile MTS
-        "+375171234567",  # BY Minsk landline
+        "+79991234567",
+        "+79161234567",
+        "+79261234567",
+        "+74951234567",
+        "+78121234567",
+        "+73831234567",
+        "+78001234567",
+        "+78801234567",
+        "+77011234567",
+        "+77471234567",
+        "+375291234567",
+        "+375331234567",
+        "+375171234567",
+    ],
+    ids=[
+        "ru-mobile-mts",
+        "ru-mobile-megafon-moscow",
+        "ru-mobile-beeline",
+        "ru-landline-moscow",
+        "ru-landline-saint-petersburg",
+        "ru-landline-novosibirsk",
+        "ru-toll-free-800",
+        "ru-shared-880",
+        "kz-mobile",
+        "kz-almaty",
+        "by-mobile-a1",
+        "by-mobile-mts",
+        "by-landline-minsk",
     ],
 )
 def test_allows_supported_destinations(phone: str):
@@ -38,11 +48,18 @@ def test_allows_supported_destinations(phone: str):
 @pytest.mark.parametrize(
     "phone",
     [
-        "+78031234567",  # RU paid information service
-        "+78041234567",  # RU paid international card calls
-        "+78091234567",  # RU paid info (commonly abused for premium scams)
-        "+7803000000",  # boundary — exact prefix
-        "+78099999999",  # max-length-ish
+        "+78031234567",
+        "+78041234567",
+        "+78091234567",
+        "+7803000000",
+        "+78099999999",
+    ],
+    ids=[
+        "ru-paid-information-803",
+        "ru-paid-card-calls-804",
+        "ru-paid-information-809",
+        "exact-prefix-boundary",
+        "longest-809",
     ],
 )
 def test_blocks_ru_premium_prefixes(phone: str):
@@ -52,18 +69,32 @@ def test_blocks_ru_premium_prefixes(phone: str):
 @pytest.mark.parametrize(
     "phone",
     [
-        "+972541234567",  # Israel — exactly the German→Israeli incident pattern
-        "+491701234567",  # Germany
-        "+14155551234",  # USA
-        "+447400123456",  # UK
-        "+380441234567",  # Ukraine
-        "+861012345678",  # China
-        "+881623432333",  # Iridium satellite (very expensive)
-        "+88224001234",  # International Networks (premium, very expensive)
-        "+8835100123456",  # International Networks group 3
-        "+12025550100",  # USA Washington DC
-        "+33123456789",  # France
-        "+819012345678",  # Japan mobile
+        "+972541234567",
+        "+491701234567",
+        "+14155551234",
+        "+447400123456",
+        "+380441234567",
+        "+861012345678",
+        "+881623432333",
+        "+88224001234",
+        "+8835100123456",
+        "+12025550100",
+        "+33123456789",
+        "+819012345678",
+    ],
+    ids=[
+        "israel-toll-fraud-pattern",
+        "germany",
+        "usa",
+        "uk",
+        "ukraine",
+        "china",
+        "iridium-satellite",
+        "international-networks-premium",
+        "international-networks-group-3",
+        "usa-washington-dc",
+        "france",
+        "japan-mobile",
     ],
 )
 def test_blocks_country_outside_allowlist(phone: str):
@@ -97,11 +128,12 @@ def test_no_plus_prefix_blocked_as_country():
 @pytest.mark.parametrize(
     "phone",
     [
-        "+7 803 123 4567",  # spaced premium — slipped past the prefix check (fail-open) before the E164 guard
-        "+7803abc4567",  # letters
-        "+7-803-1234567",  # punctuation
-        "+700123",  # too short for E164
+        "+7 803 123 4567",
+        "+7803abc4567",
+        "+7-803-1234567",
+        "+700123",
     ],
+    ids=["spaced-premium", "letters", "punctuation", "too-short"],
 )
 def test_malformed_non_e164_fails_closed(phone: str):
     assert looks_like_bad_destination(phone) == "country"

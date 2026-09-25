@@ -1,5 +1,7 @@
 import pytest
 from httpx import ASGITransport, AsyncClient
+from yandex.cloud.ai.tts.v3 import tts_pb2
+
 from tests.e2e.fake_speechkit import (
     CHUNK_BYTES,
     SILENT_FRAME,
@@ -8,7 +10,6 @@ from tests.e2e.fake_speechkit import (
     build_control_app,
     synthesized_chunks,
 )
-from yandex.cloud.ai.tts.v3 import tts_pb2
 
 
 def _request(rate: int = 8000) -> tts_pb2.UtteranceSynthesisRequest:

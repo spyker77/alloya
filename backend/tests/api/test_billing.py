@@ -106,7 +106,6 @@ async def test_cancel_at_period_end(test_client, auth_headers, create_billing_pl
     assert response.status_code == 200
     data = response.json()
     assert data["cancel_at_period_end"] is True
-    # Status stays ACTIVE until the renewal cron flips it at current_period_end.
     assert data["status"] == "active"
 
 
@@ -533,7 +532,7 @@ async def test_subscribe_rejects_javascript_url(test_client, auth_headers, creat
 
 
 async def test_topup_success(test_client, auth_headers, create_subscription):
-    await create_subscription()  # topping up needs a paid plan — a trial has no overage to buy
+    await create_subscription()
     mock_provider = AsyncMock(spec=CardProvider)
     mock_provider.create_checkout = AsyncMock(
         return_value=CheckoutResult(
@@ -567,8 +566,8 @@ async def test_topup_success(test_client, auth_headers, create_subscription):
 @pytest.mark.parametrize(
     "field,value,expected_status",
     [
-        ("amount", 5_000, 422),  # below 10_000 kopecks min
-        ("success_url", "http://example.com/ok", 422),  # http not allowed
+        ("amount", 5_000, 422),
+        ("success_url", "http://example.com/ok", 422),
         ("fail_url", "javascript:alert(1)", 422),
     ],
     ids=["amount-too-low", "http-success-url", "javascript-fail-url"],
@@ -631,7 +630,7 @@ async def test_set_spend_cap_rejects_below_one(
     plan = await create_billing_plan()
     await create_subscription(plan=plan)
     response = await test_client.put("/billing/spend-cap", json={"spend_cap": bad_cap}, headers=auth_headers)
-    assert response.status_code == 422  # cap=0 would block every call at zero spend; None is how you remove a cap
+    assert response.status_code == 422
 
 
 async def test_change_plan_400_when_no_active_subscription(test_client, auth_headers, create_billing_plan):

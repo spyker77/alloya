@@ -130,7 +130,7 @@ async def test_create_campaign_dedupes_duplicate_phones(test_client, auth_header
     )
 
     assert response.status_code == 201
-    assert response.json()["total_contacts"] == 2  # first occurrence kept, duplicate dropped
+    assert response.json()["total_contacts"] == 2
 
 
 async def test_create_campaign_rejects_oversized_call_list(test_client, auth_headers, create_assistant):
@@ -173,7 +173,7 @@ async def test_update_campaign_ignores_status(test_client, auth_headers, create_
 
     assert response.status_code == 200
     await db_session.refresh(campaign)
-    assert campaign.status == CampaignStatusEnum.DRAFT  # injected status was ignored
+    assert campaign.status == CampaignStatusEnum.DRAFT
 
 
 async def test_create_campaign_accepts_call_list_at_limit(test_client, auth_headers, create_assistant):
@@ -499,7 +499,7 @@ async def test_get_campaign_stats(test_client, auth_headers, test_campaign, crea
     data = response.json()
     assert data["completed_calls"] == 2
     assert data["failed_calls"] == 1
-    assert data["average_duration"] == 33.33  # averaged over ALL calls, including the 0-duration failure
+    assert data["average_duration"] == 33.33
     assert data["total_cost"] == 3_000
 
 
@@ -554,11 +554,9 @@ async def test_clone_campaign_workspace_isolation(test_client, create_campaign, 
     headers1 = auth_headers_for(user1)
     headers2 = auth_headers_for(user2)
 
-    # Owner can clone their own.
     response = await test_client.post(f"/campaigns/{source.id}/clone", headers=headers1)
     assert response.status_code == 201
 
-    # Other workspace can't clone.
     response = await test_client.post(f"/campaigns/{source.id}/clone", headers=headers2)
     assert response.status_code == 404
 

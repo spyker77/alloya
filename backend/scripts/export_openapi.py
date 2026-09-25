@@ -1,9 +1,6 @@
-# Dump the FastAPI OpenAPI schema to stdout. Used by `make generate-api`.
-
 import json
 import os
 
-# Importing the app constructs vendor SDK clients that refuse an empty key; a schema dump makes no request.
 SCHEMA_ONLY_CREDENTIALS = {"YANDEX_API_KEY": "openapi-export", "YANDEX_FOLDER_ID": "openapi-export"}
 
 for name, value in SCHEMA_ONLY_CREDENTIALS.items():

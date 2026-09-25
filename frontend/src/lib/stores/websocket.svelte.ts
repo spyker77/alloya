@@ -9,126 +9,33 @@ import {
 	WS_HEARTBEAT_INTERVAL_MS,
 	WS_CLOSE_AUTH_FAILED
 } from '$lib/constants';
-import type { SpeakerType } from '$lib/constants';
-import type { ActionOutcome } from '$lib/api/generated';
+import type {
+	LiveActiveCallsEvent,
+	LiveCallEndedEvent,
+	LiveCallSnapshotEvent,
+	LiveCallStartedEvent,
+	LiveCallStatusUpdateEvent,
+	LiveDocumentFailedEvent,
+	LiveDocumentReadyEvent,
+	LivePhoneStatusChangedEvent,
+	LivePongEvent,
+	LiveTranscriptUpdateEvent,
+	LiveWhisperAvailabilityEvent
+} from '$lib/api/generated';
 
 export type WebSocketEvent =
-	| {
-			type: 'call_started';
-			call_id: string;
-			data: {
-				called_number: string;
-				outgoing_number?: string | null;
-				direction: string;
-				status?: string;
-				assistant_id?: string;
-				started_at?: string;
-				messages?: Array<{
-					speaker: SpeakerType;
-					kind: string;
-					time: string;
-					message: string;
-					interrupted?: boolean;
-					sequence?: number | null;
-					created_at?: string | null;
-					updated_at?: string | null;
-					audio_offset_ms?: number | null;
-					action_outcome?: ActionOutcome | null;
-				}>;
-			};
-			timestamp: string;
-	  }
-	| {
-			type: 'transcript_update';
-			call_id: string;
-			message: {
-				speaker: SpeakerType;
-				kind: string;
-				time: string;
-				message: string;
-				interrupted?: boolean;
-				audio_offset_ms?: number | null;
-				replaces_open_turn?: boolean;
-				sequence?: number | null;
-				created_at?: string | null;
-				updated_at?: string | null;
-				action_outcome?: ActionOutcome | null;
-			};
-			timestamp: string;
-	  }
-	| {
-			type: 'call_ended';
-			call_id: string;
-			data: {
-				duration?: number;
-				status?: string;
-				billed_cost?: number;
-				currency?: string;
-				error?: string;
-				summary?: string;
-				sentiment?: string;
-				sentiment_score?: number;
-				mood_curve?: Array<{ score: number; caller_turn_index: number }>;
-				outcome?: string;
-				recording_peaks?: number[];
-				recording_duration?: number;
-			};
-			timestamp: string;
-	  }
-	| {
-			type: 'call_status_update';
-			call_id: string;
-			data: {
-				billed_cost?: number;
-				currency?: string;
-			};
-			timestamp: string;
-	  }
-	| {
-			type: 'active_calls';
-			calls: Array<{ call_id: string; [key: string]: unknown }>;
-			timestamp: string;
-	  }
-	| {
-			type: 'document_ready';
-			document_id: string;
-			filename: string;
-			timestamp: string;
-	  }
-	| {
-			type: 'document_failed';
-			document_id: string;
-			filename: string;
-			error: string;
-			timestamp: string;
-	  }
-	| {
-			type: 'whisper_availability';
-			call_id: string;
-			available: boolean;
-			timestamp: string;
-	  }
-	| {
-			type: 'ping' | 'pong';
-			timestamp: string;
-	  }
-	| {
-			type: 'reconnected';
-			timestamp: string;
-	  }
-	| {
-			type: 'call_snapshot';
-			call_id: string;
-			call: import('$lib/api/generated').CallResponse | null;
-			found: boolean;
-			timestamp: string;
-	  }
-	| {
-			type: 'phone_status_changed';
-			phone_id: string;
-			status: string;
-			timestamp: string;
-	  };
+	| LiveCallStartedEvent
+	| LiveTranscriptUpdateEvent
+	| LiveCallEndedEvent
+	| LiveCallStatusUpdateEvent
+	| LiveActiveCallsEvent
+	| LiveDocumentReadyEvent
+	| LiveDocumentFailedEvent
+	| LiveWhisperAvailabilityEvent
+	| LivePongEvent
+	| LiveCallSnapshotEvent
+	| LivePhoneStatusChangedEvent
+	| { type: 'reconnected'; timestamp: string };
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
 
@@ -142,6 +49,8 @@ class WebSocketStore {
 	#ws: WebSocket | null = null;
 	#reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
 	#heartbeatInterval: ReturnType<typeof setInterval> | null = null;
+	#lastInboundAt = 0;
+	#lastPingAt = 0;
 	#maxReconnectAttempts = MAX_RECONNECT_ATTEMPTS;
 	#eventHandlers = new Map<string, Array<(event: WebSocketEvent) => void>>();
 	#hasConnectedBefore = false;
@@ -199,10 +108,13 @@ class WebSocketStore {
 			this.#ws.onopen = () => {
 				this.#status = 'connected';
 				this.#error = null;
+				this.#lastInboundAt = Date.now();
+				this.#lastPingAt = 0;
 				this.#startHeartbeat();
 			};
 
 			this.#ws.onmessage = (event) => {
+				this.#lastInboundAt = Date.now();
 				try {
 					const data: WebSocketEvent = JSON.parse(event.data);
 					if (data.type === 'active_calls') this.#onSessionEstablished();
@@ -219,10 +131,7 @@ class WebSocketStore {
 			};
 
 			this.#ws.onclose = (event) => {
-				this.#stopHeartbeat();
-				this.#status = 'disconnected';
-				this.#ws = null;
-				this.#sessionEstablished = false;
+				this.#forgetSocket();
 
 				if (event.code === WS_CLOSE_AUTH_FAILED) {
 					if (this.#authRefreshAttempted) {
@@ -255,6 +164,20 @@ class WebSocketStore {
 			this.#status = 'error';
 			this.#error = m.errors_networkconnect();
 		}
+	}
+
+	#forgetSocket() {
+		this.#stopHeartbeat();
+		this.#status = 'disconnected';
+		this.#ws = null;
+		this.#sessionEstablished = false;
+	}
+
+	#dropStaleSocket() {
+		if (!this.#ws) return;
+		closeSocket(this.#ws, 'Heartbeat unanswered');
+		this.#forgetSocket();
+		this.#scheduleReconnect();
 	}
 
 	#onSessionEstablished() {
@@ -319,7 +242,11 @@ class WebSocketStore {
 	#startHeartbeat() {
 		this.#stopHeartbeat();
 		this.#heartbeatInterval = setInterval(() => {
-			this.send({ type: 'ping', timestamp: new Date().toISOString() });
+			if (this.#lastPingAt > this.#lastInboundAt) {
+				this.#dropStaleSocket();
+				return;
+			}
+			if (this.send({ type: 'ping', timestamp: new Date().toISOString() })) this.#lastPingAt = Date.now();
 		}, WS_HEARTBEAT_INTERVAL_MS);
 	}
 

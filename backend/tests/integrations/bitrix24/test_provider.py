@@ -33,7 +33,6 @@ def _assert_activity_contract(fields: dict) -> None:
     for name in REQUIRED_ACTIVITY_FIELDS:
         assert name in fields
         assert fields[name] is not None
-    # "The only one communication is allowed for activity of specified type"
     assert isinstance(fields["COMMUNICATIONS"], list)
     assert len(fields["COMMUNICATIONS"]) == 1
 
@@ -102,7 +101,7 @@ async def test_executor_create_lead_returns_id(patch_integration_client):
             "comments": "Хочет уточнить цены",
         },
     )
-    assert output.external_ref == "5555"  # the id rides external_ref; the caller must not hear it
+    assert output.external_ref == "5555"
     assert "создана" in output.text
     assert output.wrote is True
 
@@ -130,7 +129,6 @@ async def test_executor_create_lead_passes_phones_in_bitrix_format(patch_integra
         "bitrix24_create_lead",
         {"title": "x", "name": "y", "phone": "+79991234567"},
     )
-    # PHONE is crm_multifield: a list of {VALUE, VALUE_TYPE} entries, not a bare string.
     assert captured["fields"]["PHONE"] == [{"VALUE": "+79991234567", "VALUE_TYPE": "WORK"}]
     assert captured["fields"]["TITLE"] == "x"
     assert captured["fields"]["NAME"] == "y"
@@ -227,7 +225,6 @@ async def test_executor_log_call_note_writes_nothing_for_an_unknown_caller(patch
 
     assert not [path for path in calls if path.endswith(("/crm.lead.add.json", "/crm.activity.add.json"))]
     assert "bitrix24_create_lead" in output.text
-    # The distinction that bare prose could not carry: nothing changed in the customer's CRM.
     assert output.wrote is False
     assert output.external_ref is None
 
@@ -251,7 +248,7 @@ async def test_executor_log_call_note_binds_to_an_existing_lead(patch_integratio
         {"subject": "Звонок", "description": "Запросил прайс", "phone": "+79991234567"},
     )
 
-    assert "entity_type" not in captured["lookup"]  # omitted → searches lead, contact and company
+    assert "entity_type" not in captured["lookup"]
     fields = captured["activity"]
     _assert_activity_contract(fields)
     assert fields["RESPONSIBLE_ID"] == WEBHOOK_USER_ID

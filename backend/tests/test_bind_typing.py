@@ -2,9 +2,9 @@ from datetime import UTC, datetime
 
 from sqlalchemy import DateTime, String
 from sqlalchemy.sql.sqltypes import NullType
-from tests._bind_typing import BindInvariantError, naive_datetime_binds, untyped_enum_binds
 
 from src.enums.telephony import EndCallReasonEnum
+from tests._bind_typing import BindInvariantError, naive_datetime_binds, untyped_enum_binds
 
 
 def test_the_tripwire_cannot_be_swallowed_by_a_fail_soft_except_exception():

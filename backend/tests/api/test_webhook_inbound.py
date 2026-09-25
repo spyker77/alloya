@@ -42,7 +42,7 @@ async def test_media_stream_rejects_invalid_token():
 async def test_media_stream_rejects_token_for_different_call():
     other_call_id = uuid4()
     ws = _stream_ws(create_stream_token(other_call_id))
-    await handle_media_stream(uuid4(), ws)  # path call_id != token call_id
+    await handle_media_stream(uuid4(), ws)
     ws.accept.assert_not_called()
     ws.close.assert_called_once()
 
@@ -60,7 +60,7 @@ async def test_media_stream_accepts_bearer_header_token():
     call_id = uuid4()
     ws = _stream_ws(create_stream_token(call_id), via="header")
     await handle_media_stream(call_id, ws)
-    ws.accept.assert_called_once()  # passed auth via Authorization header
+    ws.accept.assert_called_once()
 
 
 async def test_media_stream_rejects_header_token_for_different_call():

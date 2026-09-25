@@ -2,6 +2,8 @@ import argparse
 from datetime import UTC, datetime
 
 import pytest
+
+from src.enums.assistant import YandexVoiceEnum
 from tests.manual import check_telephony_qa as qa
 from tests.manual.check_telephony_qa import (
     UNDER_TEST,
@@ -11,8 +13,6 @@ from tests.manual.check_telephony_qa import (
     _positive_rounds,
     _run_failed,
 )
-
-from src.enums.assistant import YandexVoiceEnum
 
 
 def test_paid_qa_uses_deployed_yandex_voices():

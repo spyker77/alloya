@@ -1,6 +1,5 @@
 import numpy as np
 import pytest
-from tests.e2e.audio import INJECTED_VOICE_HZ, speech_like_pcm
 
 from src.config import CONFIG
 from src.handlers.call_helpers.audio_echo import (
@@ -11,6 +10,7 @@ from src.handlers.call_helpers.audio_echo import (
     build_echo_canceller,
 )
 from src.handlers.call_helpers.constants import AUDIO
+from tests.e2e.audio import INJECTED_VOICE_HZ, speech_like_pcm
 
 RATE = AUDIO.SAMPLE_RATE
 FRAME = RATE * 20 // 1000

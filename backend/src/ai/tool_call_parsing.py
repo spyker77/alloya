@@ -6,7 +6,6 @@ from uuid import uuid4
 
 import orjson
 
-from src.ai.tool_definitions import END_CALL, SCHEDULE_CALLBACK, TRANSFER_TO_HUMAN
 from src.handlers.call_helpers.compensation import CompensationEnum, record_compensation
 
 logger = logging.getLogger(__name__)
@@ -18,16 +17,6 @@ CODE_FENCE = "```"
 INLINE_TOOL_CALL_MARKER = "[TOOL_CALL_START]"
 INLINE_TOOL_CALL_END = "[TOOL_CALL_END]"
 FILE_SEARCH_TOOL_NAME = "file_search"
-TRANSFER_TO_ASSISTANT_TOOL_NAME = "transfer_to_assistant"
-
-CONTROL_PLANE_TOOL_NAMES = frozenset(
-    {
-        END_CALL.name,
-        TRANSFER_TO_HUMAN.name,
-        SCHEDULE_CALLBACK.name,
-        TRANSFER_TO_ASSISTANT_TOOL_NAME,
-    }
-)
 
 TOOL_RESULT_TAG_RE = re.compile(r"</?tool_result>", re.IGNORECASE)
 TOOL_RESULT_BLOCK_RE = re.compile(r"<tool_result>.*?</tool_result>", re.IGNORECASE | re.DOTALL)
@@ -194,11 +183,10 @@ def _clean_visible(before: str, name: str) -> str:
     return "\n".join(lines).rstrip()
 
 
-def strip_narrated_control_tags(text: str) -> str:
+def strip_narrated_tags(text: str) -> str:
     if "<" not in text:
         return text
-    excised = NARRATED_TOOL_TAG_RE.sub(lambda m: " " if m.group(1) in CONTROL_PLANE_TOOL_NAMES else m.group(0), text)
-    return heal_excision_seam(excised).strip()
+    return heal_excision_seam(NARRATED_TOOL_TAG_RE.sub(" ", text)).strip()
 
 
 INLINE_MARKER_CALL_RE = re.compile(re.escape(INLINE_TOOL_CALL_MARKER) + r"\s*([A-Za-z_][A-Za-z0-9_]*)", re.IGNORECASE)

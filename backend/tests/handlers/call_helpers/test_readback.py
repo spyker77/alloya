@@ -1,7 +1,10 @@
+import pytest
+
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.readback import (
     READBACK_FIELDS,
+    asks_to_confirm,
     missing_readbacks,
     normalize_spoken,
     retained_assistant_speech,
@@ -204,3 +207,42 @@ def test_interrupted_other_numbers_and_prices_are_not_phone_readback():
 
 def test_explicit_clock_readback_does_not_require_a_preposition():
     assert missing_readbacks({"datetime": "2099-01-02T15:00:00"}, "Перезвон завтра, 15:00") == []
+
+
+TOMORROW_AT_THREE = {"datetime": "2099-01-02T15:00:00"}
+DICTATED = {"datetime": "2099-01-02T15:00:00", "phone": "+79623332211"}
+
+
+@pytest.mark.parametrize(
+    ("values", "reply"),
+    [
+        (TOMORROW_AT_THREE, "Перезвоню вам завтра в 15:00. Всё верно?"),
+        (TOMORROW_AT_THREE, "Перезвоню завтра в три часа дня. Правильно?"),
+        (TOMORROW_AT_THREE, "Перезвоню вам завтра в 15:00. Подтвердите, пожалуйста?"),
+        (TOMORROW_AT_THREE, "Завтра в три часа дня. Вы согласны?"),
+        (TOMORROW_AT_THREE, "Завтра в 15:00 на этот номер. Всё так?"),
+        (TOMORROW_AT_THREE, "Хорошо. Перезвонить вам завтра в 15:00?"),
+        (DICTATED, "Запишу: девять шесть два, три три три, двадцать два, одиннадцать. Перезвонить туда в 15:00?"),
+        ({}, "Перезвоню как можно скорее на этот номер. Верно?"),
+    ],
+)
+def test_a_final_question_about_the_read_back_terms_asks_to_confirm(values, reply):
+    assert asks_to_confirm(values, reply)
+
+
+@pytest.mark.parametrize(
+    ("values", "reply"),
+    [
+        (TOMORROW_AT_THREE, "Перезвоню вам завтра в 15:00. Могу ещё чем-то помочь?"),
+        (TOMORROW_AT_THREE, "Перезвоню вам завтра в 15:00, верно? И подскажите, как к вам обращаться?"),
+        (TOMORROW_AT_THREE, "Перезвоню вам завтра в 15:00. Всё верно."),
+        (TOMORROW_AT_THREE, "Хорошо, я запланировала звонок. Всё верно?"),
+        (TOMORROW_AT_THREE, "Перезвоню вам завтра в 15:00. Когда вам удобнее?"),
+        (TOMORROW_AT_THREE, "Перезвоню вам завтра в 15:00. А что всё-таки случилось с заказом?"),
+        (TOMORROW_AT_THREE, "Перезвоню вам завтра в 15:00. Нужны ещё документы и всё такое?"),
+        (DICTATED, "Перезвоню вам завтра в 15:00. Всё верно?"),
+        ({}, "Перезвоню как можно скорее. Чем ещё помочь?"),
+    ],
+)
+def test_a_read_back_without_a_confirmation_question_at_the_end_does_not_ask(values, reply):
+    assert not asks_to_confirm(values, reply)

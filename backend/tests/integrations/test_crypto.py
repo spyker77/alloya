@@ -11,7 +11,6 @@ from src.integrations.crypto import (
 
 
 def _key() -> str:
-    # urlsafe-base64 32-byte key — the config format; the crypto decodes it to the raw AES-256 key.
     return base64.urlsafe_b64encode(os.urandom(32)).decode()
 
 
@@ -28,7 +27,7 @@ def test_nonce_is_random_per_encrypt():
     crypto = IntegrationCrypto(keys=[(1, _key())], current_version=1)
     a, _ = crypto.encrypt({"x": 1})
     b, _ = crypto.encrypt({"x": 1})
-    assert a != b  # fresh nonce each call → distinct ciphertext for identical plaintext (GCM safety)
+    assert a != b
 
 
 def test_encrypt_rejects_non_dict_plaintext():
@@ -54,7 +53,7 @@ def test_old_ciphertext_decrypts_after_rotation():
 def test_decrypt_with_unknown_version_still_tries():
     crypto = IntegrationCrypto(keys=[(1, _key())], current_version=1)
     ciphertext, _ = crypto.encrypt({"a": 1})
-    assert crypto.decrypt(ciphertext, version=99) == {"a": 1}  # version is a hint; falls back to trying all
+    assert crypto.decrypt(ciphertext, version=99) == {"a": 1}
 
 
 def test_decrypt_garbage_raises():
@@ -102,7 +101,7 @@ def test_constructor_accepts_key_without_padding():
     padded = _key()
     assert padded.endswith("=")
     unpadded = padded.rstrip("=")
-    assert len(unpadded) == 43  # 32 bytes → 43 chars urlsafe-b64 without padding
+    assert len(unpadded) == 43
 
     crypto = IntegrationCrypto(keys=[(1, unpadded)], current_version=1)
     ciphertext, _ = crypto.encrypt({"token": "value"})

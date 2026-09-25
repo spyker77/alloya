@@ -55,9 +55,10 @@ def test_cron_matches_now_invalid_expression(cron_expression: str | None):
 @pytest.mark.parametrize(
     "cron_expression,date,expected",
     [
-        ("30 14 * * 0", datetime(2025, 1, 26, 14, 30, 0, tzinfo=UTC), True),  # Sunday matches
-        ("30 14 * * 1", datetime(2025, 1, 26, 14, 30, 0, tzinfo=UTC), False),  # Monday doesn't match Sunday
+        ("30 14 * * 0", datetime(2025, 1, 26, 14, 30, 0, tzinfo=UTC), True),
+        ("30 14 * * 1", datetime(2025, 1, 26, 14, 30, 0, tzinfo=UTC), False),
     ],
+    ids=["sunday-matches", "monday-does-not-match-sunday"],
 )
 def test_cron_matches_now_weekday(cron_expression: str, date: datetime, expected: bool):
     assert cron_matches_now(cron_expression, date) is expected
@@ -66,9 +67,10 @@ def test_cron_matches_now_weekday(cron_expression: str, date: datetime, expected
 @pytest.mark.parametrize(
     "date,expected",
     [
-        (datetime(2025, 1, 27, 14, 30, 0, tzinfo=UTC), True),  # Monday matches
-        (datetime(2025, 1, 26, 14, 30, 0, tzinfo=UTC), False),  # Sunday doesn't match
+        (datetime(2025, 1, 27, 14, 30, 0, tzinfo=UTC), True),
+        (datetime(2025, 1, 26, 14, 30, 0, tzinfo=UTC), False),
     ],
+    ids=["monday-in-range", "sunday-out-of-range"],
 )
 def test_cron_matches_now_range(date: datetime, expected: bool):
     assert cron_matches_now("30 14 * * 1-5", date) is expected
@@ -77,9 +79,10 @@ def test_cron_matches_now_range(date: datetime, expected: bool):
 @pytest.mark.parametrize(
     "date,expected",
     [
-        (datetime(2025, 1, 27, 14, 30, 0, tzinfo=UTC), True),  # Monday matches
-        (datetime(2025, 1, 28, 14, 30, 0, tzinfo=UTC), False),  # Tuesday doesn't match
+        (datetime(2025, 1, 27, 14, 30, 0, tzinfo=UTC), True),
+        (datetime(2025, 1, 28, 14, 30, 0, tzinfo=UTC), False),
     ],
+    ids=["monday-listed", "tuesday-not-listed"],
 )
 def test_cron_matches_now_list(date: datetime, expected: bool):
     assert cron_matches_now("30 14 * * 1,3,5", date) is expected
@@ -125,9 +128,10 @@ def test_cron_matches_now_month(month: int, expected: bool):
 @pytest.mark.parametrize(
     "date,expected",
     [
-        (datetime(2025, 1, 26, 14, 30, 0, tzinfo=UTC), True),  # Sunday matches (7 treated as 0)
-        (datetime(2025, 1, 27, 14, 30, 0, tzinfo=UTC), False),  # Monday doesn't match
+        (datetime(2025, 1, 26, 14, 30, 0, tzinfo=UTC), True),
+        (datetime(2025, 1, 27, 14, 30, 0, tzinfo=UTC), False),
     ],
+    ids=["sunday-as-7", "monday"],
 )
 def test_cron_matches_now_weekday_7_as_sunday(date: datetime, expected: bool):
     assert cron_matches_now("30 14 * * 7", date) is expected
@@ -138,8 +142,9 @@ def test_cron_matches_now_weekday_7_as_sunday(date: datetime, expected: bool):
     [
         ("*/10 * * * *", datetime(2025, 1, 26, 14, 20, 0, tzinfo=UTC), True),
         ("*/10 * * * *", datetime(2025, 1, 26, 14, 7, 0, tzinfo=UTC), False),
-        ("30 14 * * 6,7", datetime(2025, 1, 26, 14, 30, 0, tzinfo=UTC), True),  # Sunday (7 normalized)
+        ("30 14 * * 6,7", datetime(2025, 1, 26, 14, 30, 0, tzinfo=UTC), True),
     ],
+    ids=["step-matches", "step-misses", "weekday-7-normalized-to-sunday"],
 )
 def test_cron_matches_now_edge_cases(cron_expression: str, date: datetime, expected: bool):
     assert cron_matches_now(cron_expression, date) is expected
@@ -156,6 +161,5 @@ def test_campaign_create_accepts_valid_cron():
 
 
 def test_validate_cron_rejects_syntactically_valid_looking_but_invalid():
-    # 5 fields but semantically invalid (minute > 59).
     with pytest.raises(ValueError, match="Invalid cron expression"):
         validate_cron("60 * * * *")

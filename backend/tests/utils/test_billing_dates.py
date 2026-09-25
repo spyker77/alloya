@@ -16,11 +16,9 @@ def _dtt(year: int, month: int, day: int, hour: int, minute: int, second: int) -
 @pytest.mark.parametrize(
     "anchor,from_date,expected",
     [
-        # Standard month transitions.
         (15, _dt(2026, 1, 15), _dt(2026, 2, 15)),
         (1, _dt(2026, 3, 1), _dt(2026, 4, 1)),
         (30, _dt(2026, 4, 30), _dt(2026, 5, 30)),
-        # Year boundary.
         (15, _dt(2026, 12, 15), _dt(2027, 1, 15)),
         (31, _dt(2026, 12, 31), _dt(2027, 1, 31)),
     ],
@@ -42,19 +40,12 @@ def test_next_billing_date_sequential_months():
 @pytest.mark.parametrize(
     "anchor,from_date,expected",
     [
-        # 31 → Feb 28 in a non-leap year.
         (31, _dt(2026, 1, 31), _dt(2026, 2, 28)),
-        # 31 → Feb 29 in a leap year (2028).
         (31, _dt(2028, 1, 31), _dt(2028, 2, 29)),
-        # 30 → Feb 28.
         (30, _dt(2026, 1, 30), _dt(2026, 2, 28)),
-        # 29 → Feb 28.
         (29, _dt(2026, 1, 29), _dt(2026, 2, 28)),
-        # 29 → Feb 29 in a leap year.
         (29, _dt(2028, 1, 29), _dt(2028, 2, 29)),
-        # 31 → Apr 30 (April has 30 days).
         (31, _dt(2026, 3, 31), _dt(2026, 4, 30)),
-        # 31 → Jun 30.
         (31, _dt(2026, 5, 31), _dt(2026, 6, 30)),
     ],
 )
@@ -80,9 +71,7 @@ def test_anchor_31_full_year_cycle():
 @pytest.mark.parametrize(
     "anchor,from_date,expected",
     [
-        # Hour, minute, second, tzinfo must survive the transition.
         (15, _dtt(2026, 1, 15, 14, 30, 45), _dtt(2026, 2, 15, 14, 30, 45)),
-        # Time preserved on clamped day.
         (31, _dtt(2026, 1, 31, 3, 0, 0), _dtt(2026, 2, 28, 3, 0, 0)),
     ],
 )
@@ -100,7 +89,6 @@ def test_anchor_1_always_valid():
 
 
 def test_from_date_day_differs_from_anchor():
-    # Feb 28 with anchor 31 → should go to Mar 31, not Mar 28.
     result = next_billing_date(31, _dt(2026, 2, 28))
     assert result == _dt(2026, 3, 31)
 
@@ -108,6 +96,6 @@ def test_from_date_day_differs_from_anchor():
 @pytest.mark.parametrize("anchor", [28, 29, 30, 31])
 def test_high_anchors_never_error(anchor: int):
     d = _dt(2026, 1, min(anchor, 31))
-    for _ in range(24):  # 2 full years
+    for _ in range(24):
         d = next_billing_date(anchor, d)
         assert 1 <= d.day <= 31

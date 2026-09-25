@@ -37,7 +37,7 @@ def test_call_state_mutation():
 
 def test_task_state_cancel_all_with_no_tasks():
     state = TaskState()
-    state.cancel_all()  # should not raise
+    state.cancel_all()
 
 
 async def test_task_state_cancel_all_with_active_tasks():
@@ -64,18 +64,16 @@ async def test_task_state_cancel_all_skips_current_task():
     other = asyncio.create_task(dummy_task())
 
     async def runs_cancel_all():
-        # Simulate finalize being invoked from within a lifecycle task.
         state.call_timeout = asyncio.current_task()
         state.master_failsafe = other
         state.cancel_all()
-        # If cancel_all cancelled us, this await would raise CancelledError.
         await asyncio.sleep(0.01)
         return "completed"
 
     result = await asyncio.create_task(runs_cancel_all())
 
-    assert result == "completed"  # the running task finished its post-cancel_all work
-    assert other.cancelled() or other.done()  # sibling tasks are still cancelled
+    assert result == "completed"
+    assert other.cancelled() or other.done()
 
 
 def test_token_usage_defaults():
@@ -137,7 +135,7 @@ def test_token_usage_update_with_cached_tokens():
     assert usage.output_text == 80
     assert usage.output_audio == 400
     assert usage.input_text == 100
-    assert usage.to_units()[Unit.INPUT_TEXT_TOKEN] == 80  # non-cached
+    assert usage.to_units()[Unit.INPUT_TEXT_TOKEN] == 80
 
 
 def test_update_from_openai_yandex_exclusive_cache():
@@ -150,10 +148,10 @@ def test_update_from_openai_yandex_exclusive_cache():
         cached_inclusive=False,
     )
 
-    assert usage.input_text == 1201  # 33 + 1168
+    assert usage.input_text == 1201
     assert usage.cached_input_text == 1168
     units = usage.to_units()
-    assert units[Unit.INPUT_TEXT_TOKEN] == 33  # non-cached, priced at full rate
+    assert units[Unit.INPUT_TEXT_TOKEN] == 33
     assert units[Unit.CACHED_INPUT_TEXT_TOKEN] == 1168
 
 
@@ -168,9 +166,9 @@ def test_to_units_splits_cached_portion():
     )
     units = usage.to_units()
 
-    assert units[Unit.INPUT_TEXT_TOKEN] == 400  # 1000 - 600
+    assert units[Unit.INPUT_TEXT_TOKEN] == 400
     assert units[Unit.CACHED_INPUT_TEXT_TOKEN] == 600
-    assert units[Unit.INPUT_AUDIO_TOKEN] == 3000  # 5000 - 2000
+    assert units[Unit.INPUT_AUDIO_TOKEN] == 3000
     assert units[Unit.CACHED_INPUT_AUDIO_TOKEN] == 2000
     assert units[Unit.OUTPUT_TEXT_TOKEN] == 800
     assert units[Unit.OUTPUT_AUDIO_TOKEN] == 4000
@@ -194,8 +192,8 @@ def test_to_units_priced_by_openai_matches_legacy_formula():
 
 def test_to_units_carries_audio_seconds():
     usage = TokenUsage()
-    usage.add_input_audio(24000 * 2 * 10, 24000)  # 10s of input audio
-    usage.add_output_audio(44100 * 2 * 4, 44100)  # 4s of output audio
+    usage.add_input_audio(24000 * 2 * 10, 24000)
+    usage.add_output_audio(44100 * 2 * 4, 44100)
     units = usage.to_units()
 
     assert units[Unit.INPUT_AUDIO_SECOND] == pytest.approx(10.0)
@@ -204,13 +202,13 @@ def test_to_units_carries_audio_seconds():
 
 def test_yandex_session_priced_additively_from_to_units():
     usage = TokenUsage(input_text=1000, output_text=500)
-    usage.add_input_audio(24000 * 2 * 60, 24000)  # 60s in
-    usage.add_output_audio(44100 * 2 * 20, 44100)  # 20s out
+    usage.add_input_audio(24000 * 2 * 60, 24000)
+    usage.add_output_audio(44100 * 2 * 20, 44100)
 
     cost = price_usage("speech-realtime-260528", usage.to_units())
 
-    text = (1000 * 100 + 500 * 200) / 1_000_000  # 0,1 ₽ and 0,2 ₽ per 1k tokens
-    audio = 60.0 * 0.0264 + 20.0 * 0.0203  # ₽ per second
+    text = (1000 * 100 + 500 * 200) / 1_000_000
+    audio = 60.0 * 0.0264 + 20.0 * 0.0203
     assert cost == pytest.approx(text + audio)
 
 
@@ -220,7 +218,6 @@ def test_to_units_priced_model_specific():
     total_openai = price_usage("gpt-realtime-2.1", usage.to_units())
     total_yandex = price_usage("speech-realtime-260528", usage.to_units())
 
-    # Same usage prices differently per model (Yandex bills audio per second, not per token).
     assert total_openai > 0
     assert total_openai != total_yandex
 
@@ -232,10 +229,9 @@ def test_price_usage_unknown_model_raises_from_to_units():
 
 
 def test_chat_only_model_prices_only_text_units():
-    # A non-realtime model has no audio rates → audio facts cost nothing (no crash).
     usage = TokenUsage(input_text=100, input_audio=500, output_text=50, output_audio=400)
-    cost = price_usage("gpt-5.6-sol", usage.to_units())
-    assert cost == pytest.approx((100 * 5.0 + 50 * 30.0) / 1_000_000)
+    cost = price_usage("gpt-6-sol", usage.to_units())
+    assert cost == pytest.approx((100 * 2.0 + 50 * 10.0) / 1_000_000)
 
 
 def test_to_units_large_token_counts():
@@ -253,7 +249,7 @@ def test_to_units_large_token_counts():
 
 def test_serialize_units_drops_zeros_and_keys_by_unit_value():
     usage = TokenUsage(input_text=100, output_text=80, output_audio=400)
-    usage.add_input_audio(24000 * 2 * 3, 24000)  # 3s
+    usage.add_input_audio(24000 * 2 * 3, 24000)
 
     serialized = serialize_units(usage.to_units())
 
@@ -261,7 +257,6 @@ def test_serialize_units_drops_zeros_and_keys_by_unit_value():
     assert serialized["output_text_token"] == 80
     assert serialized["output_audio_token"] == 400
     assert serialized["input_audio_second"] == pytest.approx(3.0)
-    # Zero line items are omitted.
     assert "cached_input_text_token" not in serialized
     assert "output_audio_second" not in serialized
 
@@ -298,13 +293,13 @@ def test_mark_speech_stopped_captures_pending():
 def test_single_turn_measurement():
     tracker = TurnLatencyTracker()
 
-    tracker.mark_speech_stopped(1.200)  # VAD endpoint detected
-    turn = tracker.mark_first_audio(1.500, HeardSourceEnum.PROVIDER)  # inference takes 300ms
+    tracker.mark_speech_stopped(1.200)
+    turn = tracker.mark_first_audio(1.500, HeardSourceEnum.PROVIDER)
 
     assert turn is not None
     assert isinstance(turn, TurnLatency)
     assert turn.turn_index == 0
-    assert turn.inference_ms == pytest.approx(300.0, abs=0.1)  # speech_stopped → first audio
+    assert turn.inference_ms == pytest.approx(300.0, abs=0.1)
 
 
 def test_audio_delta_without_speech_stop_is_skipped():
@@ -317,14 +312,14 @@ def test_audio_delta_without_speech_stop_is_skipped():
 
 def test_unpaired_turns_excluded_from_median():
     tracker = TurnLatencyTracker()
-    assert tracker.mark_first_audio(0.02, HeardSourceEnum.PROVIDER) is None  # greeting, no speech_stopped → skipped
-    for base in (1.0, 2.0):  # two real turns, ~320ms inference each
+    assert tracker.mark_first_audio(0.02, HeardSourceEnum.PROVIDER) is None
+    for base in (1.0, 2.0):
         tracker.mark_speech_stopped(base + 0.02)
         assert tracker.mark_first_audio(base + 0.34, HeardSourceEnum.PROVIDER) is not None
 
     summary = tracker.to_summary()
-    assert summary["turn_count"] == 2  # greeting excluded
-    assert summary["inference"]["median"] == pytest.approx(320.0, abs=1.0)  # real inference, not ~17ms
+    assert summary["turn_count"] == 2
+    assert summary["inference"]["median"] == pytest.approx(320.0, abs=1.0)
 
 
 def test_pending_consumed_after_audio_delta():
@@ -368,7 +363,6 @@ def test_summary_single_turn():
 
     summary = tracker.to_summary()
     assert summary["turn_count"] == 1
-    # Single turn: min = max = mean = median.
     inf = summary["inference"]
     assert inf["min"] == inf["max"] == inf["mean"] == inf["median"]
 
@@ -376,11 +370,9 @@ def test_summary_single_turn():
 def test_summary_multiple_turns_statistics():
     tracker = TurnLatencyTracker()
 
-    # Turn 0: inference = 200ms.
     tracker.mark_speech_stopped(1.1)
     tracker.mark_first_audio(1.3, HeardSourceEnum.PROVIDER)
 
-    # Turn 1: inference = 400ms.
     tracker.mark_speech_stopped(2.1)
     tracker.mark_first_audio(2.5, HeardSourceEnum.PROVIDER)
 
@@ -400,7 +392,6 @@ def test_summary_consistent_shape():
     tracker.mark_first_audio(1.3, HeardSourceEnum.PROVIDER)
     filled_summary = tracker.to_summary()
 
-    # Both must have the core keys (tool_timings only present when non-empty).
     core_keys = {"turn_count", "inference"}
     assert core_keys.issubset(set(empty_summary.keys()))
     assert core_keys.issubset(set(filled_summary.keys()))
@@ -441,7 +432,6 @@ def test_latency_values_rounded_to_one_decimal():
 
 def test_tool_timings_record_during_inflight_turn():
     tracker = TurnLatencyTracker()
-    # Simulate speech stopped (in-flight turn 0).
     tracker.mark_speech_stopped(1.1)
 
     timing = {"tool": "search_knowledge", "total_ms": 150.0}
@@ -454,16 +444,13 @@ def test_tool_timings_record_during_inflight_turn():
 def test_tool_timings_keyed_by_turn_index():
     tracker = TurnLatencyTracker()
 
-    # Complete turn 0 without tools.
     tracker.mark_speech_stopped(1.1)
     tracker.mark_first_audio(1.4, HeardSourceEnum.PROVIDER)
 
-    # Start turn 1, record tool timing before it completes.
     tracker.mark_speech_stopped(2.1)
     timing = {"tool": "search_knowledge", "total_ms": 200.0}
     tracker.record_tool_timing(timing)
 
-    # Tool timing is keyed to turn 1 (the in-flight turn).
     assert 1 in tracker.tool_timings
     assert 0 not in tracker.tool_timings
 

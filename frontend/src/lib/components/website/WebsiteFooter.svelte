@@ -30,6 +30,12 @@
 						{m.website_nav_platform()}
 					</a>
 					<a
+						href="/technology"
+						class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
+					>
+						{m.website_nav_technology()}
+					</a>
+					<a
 						href="/pricing"
 						class="text-muted-foreground hover:text-foreground inline-block px-1 py-1.5 text-sm transition-colors"
 					>

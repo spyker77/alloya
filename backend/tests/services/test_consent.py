@@ -10,7 +10,6 @@ from src.utils.time_utils import utcnow
 
 
 async def test_record_consent_requires_subject(db_session):
-    # Neither user_id nor subject_email → would be an orphan consent attached to nobody.
     with pytest.raises(ValueError, match="user_id or subject_email"):
         await ConsentService(db_session).record(
             consent_type=ConsentTypeEnum.MARKETING_EMAIL,
@@ -67,4 +66,4 @@ async def test_list_current_for_user_latest_event_wins(db_session, test_user):
 
     state = await svc.list_current_for_user(uid)
 
-    assert state[ConsentTypeEnum.MARKETING_EMAIL] is False  # the withdraw is the latest event
+    assert state[ConsentTypeEnum.MARKETING_EMAIL] is False

@@ -1,4 +1,4 @@
-from tests.handlers._factories import make_call_handler, make_web_handler
+import pytest
 
 from src.ai.control import CONTROL_TIMEOUT
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
@@ -12,6 +12,7 @@ from src.handlers.call_helpers.response_debt import (
     TruncationActionEnum,
 )
 from src.handlers.call_helpers.response_output import TurnVerdictEnum
+from tests.handlers._factories import make_call_handler, make_web_handler
 
 
 def test_a_fresh_debt_owes_nothing():
@@ -161,6 +162,7 @@ def _tick(**overrides) -> TickContext:
         "session_live": True,
         "busy": False,
         "routing_pending": False,
+        "reply_held": False,
         "speculation_ready": False,
         "kb_recovery_in_flight": False,
         "greeting": False,
@@ -187,6 +189,7 @@ def _completion(**overrides) -> CompletionContext:
         "tool_in_flight": False,
         "kb_recovery_in_flight": False,
         "tool_prefetched": False,
+        "speculation_ready": False,
     }
     fields.update(overrides)
     return CompletionContext(**fields)
@@ -324,6 +327,26 @@ def test_a_cancelled_completion_yields_to_an_engaged_caller():
     assert debt.cancelled_redrives == 0
 
 
+def test_a_cancelled_duplicate_of_an_answered_turn_is_never_re_driven():
+    debt = _owed()
+    debt.answered_turn = 3
+
+    action = debt.decide_on_completion(_completion(verdict=TurnVerdictEnum.CANCELLED))
+
+    assert action is CompletionActionEnum.NONE
+    assert debt.cancelled_redrives == 0
+
+
+def test_a_cancelled_continuation_of_an_answered_turn_is_still_re_driven():
+    debt = _owed()
+    debt.answered_turn = 3
+    debt.continuation_expected = True
+
+    action = debt.decide_on_completion(_completion(verdict=TurnVerdictEnum.CANCELLED))
+
+    assert action is CompletionActionEnum.REDRIVE_CANCELLED
+
+
 def test_a_narrated_search_is_recovered_once_per_turn():
     debt = _owed()
 
@@ -405,6 +428,18 @@ def test_an_empty_turn_is_reprompted_once_then_escalated():
     assert debt.decide_on_completion(_completion()) is CompletionActionEnum.REPROMPT
     assert debt.remedy_attempted
     assert debt.decide_on_completion(_completion()) is CompletionActionEnum.ESCALATE
+
+
+@pytest.mark.parametrize("remedy_attempted", [False, True], ids=["before-the-reprompt", "before-the-escalation"])
+def test_a_dead_turn_with_a_prepared_answer_takes_it_before_any_remedy_and_spends_nothing(remedy_attempted):
+    debt = _owed()
+    debt.remedy_attempted = remedy_attempted
+    before = (debt.owed_since, debt.remedy_attempted, debt.cancelled_redrives)
+
+    action = debt.decide_on_completion(_completion(speculation_ready=True))
+
+    assert action is CompletionActionEnum.DELIVER_SPECULATION
+    assert (debt.owed_since, debt.remedy_attempted, debt.cancelled_redrives) == before
 
 
 def test_a_truncated_answer_is_continued_first_and_redelivered_second():

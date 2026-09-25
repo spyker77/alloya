@@ -1,11 +1,10 @@
 import asyncio
 import time
 
-from tests.manual._speechkit_probe import CALLER_LINE, OPERATOR_LINE, SAMPLE_RATE, interleave, to_wav
-
 from src.config import CONFIG
 from src.enums.assistant import YandexVoiceEnum
 from src.infrastructure.speechkit import TTS_ANSWER_TIMEOUT_SECONDS, get_ai_studio, synthesize_injected_line
+from tests.manual._speechkit_probe import CALLER_LINE, OPERATOR_LINE, SAMPLE_RATE, interleave, to_wav
 
 
 def describe(result, label: str) -> None:
@@ -16,7 +15,6 @@ def describe(result, label: str) -> None:
             words = [w for alternatives in utterance.finals for alt in alternatives for w in alt.words]
             print(f"    {utterance.timespan} {' '.join(w.text for w in words)}")
             if words:
-                # start_time_ms is what anchors audio_offset_ms for click-to-seek in the player.
                 print(f"      first word {words[0].text!r} at {words[0].timespan.start_time_ms}ms")
         refined = getattr(channel, "final_refinement_text", None)
         if refined:

@@ -7,7 +7,6 @@ import time
 from enum import StrEnum
 from pathlib import Path
 
-from tests.manual._speechkit_probe import CALLER_LINE, OPERATOR_LINE, SAMPLE_RATE, interleave, speech_seconds, to_wav
 from yandex.cloud.ai.tts.v3 import tts_pb2
 from yandex.cloud.ai.tts.v3.tts_service_pb2_grpc import SynthesizerStub
 
@@ -20,6 +19,7 @@ from src.infrastructure.speechkit import (
     synthesize_injected_line,
     tts_channel,
 )
+from tests.manual._speechkit_probe import CALLER_LINE, OPERATOR_LINE, SAMPLE_RATE, interleave, speech_seconds, to_wav
 
 PRICING_URL = "https://aistudio.yandex.ru/docs/ru/speechkit/pricing"
 

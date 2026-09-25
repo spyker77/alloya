@@ -1,5 +1,4 @@
 import pytest
-from tests.conftest import FakeRentalManager
 
 from src.enums.billing import SubscriptionStatusEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
@@ -9,6 +8,7 @@ from src.services.billing import (
     workspace_subscription,
 )
 from src.services.phone_number import PhoneNumberService
+from tests.conftest import FakeRentalManager
 
 
 async def test_compute_balance_runway_no_phones(db_session, test_user, create_subscription):
@@ -40,14 +40,12 @@ async def test_compute_balance_runway_sums_active_rented_only(
         source=PhoneNumberSourceEnum.PROVIDER_RENTED,
         monthly_fee_minor=10_000,
     )
-    # SUSPENDED must NOT count — customer is in grace, we don't bill them.
     await create_phone_number(
         phone_number="+74950000012",
         source=PhoneNumberSourceEnum.PROVIDER_RENTED,
         monthly_fee_minor=50_000,
         status=PhoneNumberStatusEnum.SUSPENDED,
     )
-    # BYOC fees never count — they're not on our wallet.
     await create_phone_number(
         phone_number="+74950000013",
         source=PhoneNumberSourceEnum.BYOC_SIP,
@@ -106,9 +104,10 @@ async def test_rent_gate_allows_below_spend_cap(db_session, test_user, create_su
     [
         (SubscriptionStatusEnum.ACTIVE, True),
         (SubscriptionStatusEnum.TRIALING, True),
-        (SubscriptionStatusEnum.PAST_DUE, False),  # failing renewal must not acquire new billable inventory
+        (SubscriptionStatusEnum.PAST_DUE, False),
         (SubscriptionStatusEnum.CANCELLED, False),
     ],
+    ids=["active", "trialing", "past-due-blocks-new-inventory", "cancelled"],
 )
 async def test_a_pooled_claim_is_gated_by_subscription_status(
     db_session,
@@ -134,7 +133,7 @@ async def test_a_pooled_claim_past_due_gives_its_own_reason(
 
     ok, reason = rental_admission(await workspace_subscription(test_user.workspace_id), new_rental=False)
     assert ok is False
-    assert "просрочена" in reason  # not the cancelled-subscription wording
+    assert "просрочена" in reason
 
 
 async def test_revive_revives_suspended_phone_after_credit(

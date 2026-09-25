@@ -13,7 +13,6 @@ async def test_plans_list_active(db_session, create_billing_plan):
     slugs = [p.slug for p in plans]
     assert plan2.slug in slugs
     assert plan1.slug in slugs
-    # Inactive plan excluded.
     assert not any(p.slug.startswith("plan-c") for p in plans if not p.is_active)
 
 

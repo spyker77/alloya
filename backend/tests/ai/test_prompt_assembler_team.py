@@ -101,7 +101,7 @@ def test_team_section_present_in_text_mode():
 def test_team_member_without_description_lists_name_only():
     result = _assemble([{"name": "Оператор", "description": None}])
     assert "**Оператор**" in result
-    assert "Оператор —" not in result  # no dangling separator when description is empty
+    assert "Оператор —" not in result
 
 
 def test_team_member_blank_name_skipped():

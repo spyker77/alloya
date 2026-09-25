@@ -49,14 +49,14 @@ FREE_WALL_CLOCK_S = 180.0
 BRIDGE_WALL_CLOCK_S = 240.0
 LIVE_START_TIMEOUT = 15.0
 LIVE_CLOSE_TIMEOUT = 15.0
-GEMINI_CALLER_MODEL = "gemini-3.1-flash-live-preview"
+GEMINI_CALLER_MODEL = "gemini-3.8-live"
 GEMINI_WS_URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 GEMINI_IN_RATE = 16000
 GEMINI_SETUP_TIMEOUT = 15.0
 CLIP_GAP_S = 1.0
 AUDIBLE_RMS = 100
 PHONE_NOISE_SEED = 1234
-END_SETTLE_S = 0.3
+END_SETTLEMENT_TIMEOUT_S = 15.0
 
 HANG_UP_TOOL = {
     "type": "function",
@@ -64,6 +64,11 @@ HANG_UP_TOOL = {
     "description": "Вызови, когда разговор завершён: ты попрощался и цель звонка достигнута.",
     "parameters": {"type": "object", "properties": {}, "required": []},
 }
+MAX_HANG_UP_DECLINES = 1
+HANG_UP_FLUSH_S = 15.0
+HANG_UP_DECLINED = (
+    "Трубка НЕ положена: ассистент задал вопрос и ждёт ответа. Ответь ему по своему заданию и только потом прощайся."
+)
 NO_REGREET = "Ассистент уже поздоровался первым — НЕ здоровайся в ответ, сразу переходи к делу. "
 DIRECTOR_PREAMBLE = (
     "Ты — клиент, звонишь в организацию по телефону. Говори по-русски, естественно и коротко, по одной реплике. "
@@ -79,6 +84,11 @@ FREE_BASE = (
 FREE_PREAMBLE = f"{FREE_BASE}Достигнув своей цели — попрощайся и вызови hang_up."
 FREE_PREAMBLE_NO_HANGUP = f"{FREE_BASE}Попрощавшись, МОЛЧИ и жди — завершить разговор должен ассистент, не ты."
 LIVE_BEGIN = "Начни разговор по своему заданию. Если собеседник уже говорит, дождись конца приветствия."
+
+
+@dataclass(frozen=True)
+class CallerHangUp:
+    flushed: asyncio.Event
 
 
 @dataclass
@@ -148,7 +158,7 @@ async def recorded_web_call(
 
     def observed(frame: dict, event: dict) -> None:
         if frame.get("type") == "audio":
-            player.append(base64.b64decode(frame["audio"]))
+            player.append(base64.b64decode(frame["audio"]), frame.get("item_id"))
         elif frame.get("type") == "stop_playback" or (frame.get("type") == "user_speaking" and frame.get("speaking")):
             run.events.append({"type": "playback_discarded", "at": event["at"], "bytes": player.clear()})
 
@@ -160,6 +170,8 @@ async def recorded_web_call(
         while True:
             at = time.monotonic()
             record("assistant", player.frame(at), at)
+            for transition in player.take_transitions():
+                await call.send(transition)
             await asyncio.sleep(FRAME_MS / 1000)
 
     async with web_call(token, assistant_id, base_url) as call:
@@ -398,7 +410,7 @@ class GeminiCaller:
                 "tools": [
                     {
                         "functionDeclarations": [
-                            {"name": "hang_up", "description": HANG_UP_TOOL["description"]},
+                            {"name": "hang_up", "description": HANG_UP_TOOL["description"], "behavior": "BLOCKING"},
                         ]
                     }
                 ],
@@ -415,6 +427,18 @@ class GeminiCaller:
 
 
 CallerLeg = OpenAICaller | GeminiCaller
+
+
+def premature_hang_up(transcript_events: list[dict], caller_spoke: bool) -> bool:
+    if caller_spoke:
+        return False
+    for event in reversed(transcript_events):
+        match event.get("speaker"):
+            case "assistant":
+                return str(event.get("text") or "").rstrip().endswith("?")
+            case "user" | "caller":
+                return False
+    return False
 
 
 def caller_leg(caller: str, caller_model: str, eagerness: str, hang_up: bool) -> CallerLeg:
@@ -449,10 +473,15 @@ async def bridge_run(
     tools: list[str] = []
     tool_args: dict[str, str] = {}
     caller_pcm = bytearray()
-    turn_chunks: asyncio.Queue[bytes | None] = asyncio.Queue()
+    turn_chunks: asyncio.Queue[bytes | CallerHangUp | None] = asyncio.Queue()
     turn_pcm = bytearray()
     caller_text = bytearray()
-    state = {"ended": False, "queued_audio_chunks": 0, "stream_audio_bytes": 0}
+    state = {
+        "ended": False,
+        "queued_audio_chunks": 0,
+        "stream_audio_bytes": 0,
+        "hang_up_declines": 0,
+    }
     ended = asyncio.Event()
     caller_done = asyncio.Event()
     caller_ready = asyncio.Event()
@@ -550,7 +579,7 @@ async def bridge_run(
                 run.conv.audio_bytes += len(audio)
                 run.events.append({"type": "audio", "at": t, "bytes": len(audio)})
                 rec_a.append((t, "audio"))
-                assistant_audio.append(audio)
+                assistant_audio.append(audio, None)
             case "stop_playback":
                 run.events.append({**frame, "at": t, "discarded_audio_bytes": assistant_audio.clear()})
             case "user_speaking":
@@ -601,7 +630,7 @@ async def bridge_run(
                     caller_done.clear()
                     pcm = base64.b64decode(m["delta"])
                     if free:
-                        streamed_caller.append(pcm)
+                        streamed_caller.append(pcm, None)
                     else:
                         caller_pcm.extend(pcm)
                 case "response.output_audio.done":
@@ -666,9 +695,38 @@ async def bridge_run(
                     )
                     caller_text.clear()
             for function_call in (m.get("toolCall") or {}).get("functionCalls", []):
-                if function_call.get("name") == "hang_up":
-                    terminate({"type": "caller_hang_up", "call": function_call})
-                    return
+                if function_call.get("name") != "hang_up":
+                    continue
+                if state["hang_up_declines"] < MAX_HANG_UP_DECLINES and premature_hang_up(
+                    run.transcript_events, bool(caller_text)
+                ):
+                    state["hang_up_declines"] += 1
+                    run.events.append({"type": "caller_hang_up_declined", "call": function_call, "at": t})
+                    await send_b(
+                        {
+                            "toolResponse": {
+                                "functionResponses": [
+                                    {
+                                        "id": function_call.get("id"),
+                                        "name": "hang_up",
+                                        "response": {"error": HANG_UP_DECLINED},
+                                    }
+                                ]
+                            }
+                        }
+                    )
+                    continue
+                run.events.append(
+                    {"type": "caller_hang_up_requested", "call": function_call, "at": t, **pending_audio()}
+                )
+                flushed = asyncio.Event()
+                turn_chunks.put_nowait(CallerHangUp(flushed))
+                for _ in range(int(HANG_UP_FLUSH_S * 1000 / FRAME_MS)):
+                    if flushed.is_set() or state["ended"]:
+                        break
+                    await asyncio.sleep(FRAME_MS / 1000)
+                terminate({"type": "caller_hang_up", "call": function_call})
+                return
 
     async def caller_keepalive() -> None:
         deadline = time.monotonic()
@@ -709,7 +767,7 @@ async def bridge_run(
         deadline = time.monotonic()
         while not state["ended"]:
             pcm = streamed_caller.frame(time.monotonic())
-            output.append(phone_audio.process(pcm, False) if phone_audio else pcm)
+            output.append(phone_audio.process(pcm, False) if phone_audio else pcm, None)
             frame = output.frame(time.monotonic())
             await call.send(audio_frame(frame))
             deadline = max(deadline + FRAME_MS / 1000, time.monotonic())
@@ -719,6 +777,15 @@ async def bridge_run(
         turn_has_audio = False
         while not state["ended"]:
             chunk = await turn_chunks.get()
+            if isinstance(chunk, CallerHangUp):
+                if turn_has_audio:
+                    tail = telephony_degrade(bytes(turn_pcm), snr_db) if telephony else bytes(turn_pcm)
+                    turn_pcm.clear()
+                    await stream_to_a(tail)
+                    await call.send_silence(TRAILING_SILENCE_S)
+                chunk.flushed.set()
+                await ended.wait()
+                return
             if chunk is not None:
                 state["queued_audio_chunks"] -= 1
                 turn_pcm.extend(chunk)
@@ -781,7 +848,8 @@ async def bridge_run(
             run.events.append(
                 {"type": "end_send_failure", "error": f"{type(error).__name__}: {error}", "at": time.monotonic()}
             )
-        await asyncio.sleep(END_SETTLE_S)
+        if not await call.wait_until(lambda current: current.closed, END_SETTLEMENT_TIMEOUT_S):
+            run.events.append({"type": "settlement_timeout", "at": time.monotonic()})
 
     url_b, headers_b = caller.connection()
     try:

@@ -4,7 +4,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
-from tests.handlers._tool_catalog import offer_integrations
 
 from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
 from src.ai.tool_definitions import (
@@ -20,6 +19,7 @@ from src.integrations import registry as integration_registry
 from src.integrations.base import IntegrationOutcome
 from src.models.mcp import McpConnection
 from src.services.mcp_client import McpToolResult
+from tests.handlers._tool_catalog import offer_integrations
 
 DISPATCH_MODULE = "src.handlers.call_helpers.tool_dispatch"
 
@@ -133,11 +133,9 @@ async def test_prompt_never_promises_a_tool_the_model_is_not_given(assistant_con
         now=datetime(2026, 7, 10, 12, 0, tzinfo=UTC),
     )
 
-    # Any builtin/control tool the prompt NAMES must be one the model actually has.
     for tool_def in (END_CALL, TRANSFER_TO_HUMAN, SCHEDULE_CALLBACK):
         if f"`{tool_def.name}`" in prompt or f"**{tool_def.name}**" in prompt:
             assert tool_def.name in offered
-    # ...and every control/action tool the control plane owns must appear in NEITHER surface.
     owned = {END_CALL.name, TRANSFER_TO_HUMAN.name, SCHEDULE_CALLBACK.name}
     assert owned.isdisjoint(offered)
     assert END_CALL.name not in prompt and TRANSFER_TO_HUMAN.name not in prompt
@@ -326,7 +324,6 @@ async def test_build_tools_empty_allowlist_skips_integrations(
     ctx = ToolContext(caller_direction=None, assistant_config=config, assistant_id=uuid4(), session_id="test")
 
     d = ToolDispatcher(ctx=ctx, transcript=[])
-    # No db_context patch needed — empty allowlist returns early.
     tools = await d.build_tools()
     tool_names = [t.get("name") for t in tools]
     assert "yclients_book_appointment" not in tool_names
@@ -340,11 +337,10 @@ async def test_build_tools_swallows_db_exception(
 
     with patch(f"{DISPATCH_MODULE}.db_context") as mock_db_ctx:
         mock_db_ctx.return_value.__aenter__ = AsyncMock(side_effect=Exception("DB down"))
-        # Must not raise — integration lookup is best-effort.
         tools = await tool_dispatcher.build_tools()
 
     tool_names = [t.get("name") for t in tools]
-    assert isinstance(tools, list)  # best-effort integration lookup degraded gracefully, no crash
+    assert isinstance(tools, list)
     assert "yclients_book_appointment" not in tool_names
 
 
@@ -409,9 +405,9 @@ async def test_execute_integration_tool_returns_friendly_message_on_crash(
 
     vendor.assert_awaited_once()
     assert output is not None
-    assert "не получается" in output.text  # a caller-safe apology, with no mention of systems or tools
+    assert "не получается" in output.text
     assert "внешн" not in output.text.lower()
-    assert output.wrote is False  # a crash never counts as a write
+    assert output.wrote is False
 
 
 async def test_knowledge_check_does_not_cache_a_store_that_is_still_provisioning(tool_dispatcher, monkeypatch):

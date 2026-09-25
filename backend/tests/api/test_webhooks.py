@@ -1,7 +1,5 @@
-import pytest
 from sqlalchemy import select
 
-import src.services.webhook as webhook_service_module
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.webhook import WebhookEndpointStatusEnum
 from src.integrations.crypto import get_default_crypto
@@ -12,11 +10,6 @@ from src.services.workspace import WorkspaceService
 from src.utils.time_utils import utcnow
 
 ENDPOINT = {"url": "https://hooks.example.com/alloya", "description": "CRM"}
-
-
-@pytest.fixture
-def resolvable(monkeypatch):
-    monkeypatch.setattr(webhook_service_module, "assert_safe_url", lambda url: ("203.0.113.10",))
 
 
 async def member_headers(db_session, create_test_user, owner):
@@ -36,7 +29,9 @@ async def test_endpoints_require_auth(test_client):
     assert (await test_client.post("/webhooks/endpoints", json=ENDPOINT)).status_code == 401
 
 
-async def test_the_secret_is_shown_once_at_creation_and_never_again(test_client, auth_headers, db_session, resolvable):
+async def test_the_secret_is_shown_once_at_creation_and_never_again(
+    test_client, auth_headers, db_session, resolvable_webhook_urls
+):
     created = await test_client.post("/webhooks/endpoints", json=ENDPOINT, headers=auth_headers)
 
     assert created.status_code == 201
@@ -55,7 +50,9 @@ async def test_the_secret_is_shown_once_at_creation_and_never_again(test_client,
     assert get_default_crypto().decrypt_string(stored.encrypted_secret, version=stored.encryption_key_version) == secret
 
 
-async def test_an_http_url_is_refused_before_it_can_be_stored(test_client, auth_headers, db_session, resolvable):
+async def test_an_http_url_is_refused_before_it_can_be_stored(
+    test_client, auth_headers, db_session, resolvable_webhook_urls
+):
     resp = await test_client.post(
         "/webhooks/endpoints",
         json={**ENDPOINT, "url": "http://hooks.example.com/x"},
@@ -85,7 +82,7 @@ async def test_rotating_the_secret_issues_a_new_one_and_keeps_the_old_one_signin
     test_client,
     auth_headers,
     db_session,
-    resolvable,
+    resolvable_webhook_urls,
 ):
     created = await test_client.post("/webhooks/endpoints", json=ENDPOINT, headers=auth_headers)
     endpoint_id, first = created.json()["endpoint"]["id"], created.json()["secret"]
@@ -100,7 +97,9 @@ async def test_rotating_the_secret_issues_a_new_one_and_keeps_the_old_one_signin
     assert stored.previous_secret_expires_at > utcnow()
 
 
-async def test_disabling_and_re_enabling_clears_the_failure_streak(test_client, auth_headers, db_session, resolvable):
+async def test_disabling_and_re_enabling_clears_the_failure_streak(
+    test_client, auth_headers, db_session, resolvable_webhook_urls
+):
     created = await test_client.post("/webhooks/endpoints", json=ENDPOINT, headers=auth_headers)
     endpoint_id = created.json()["endpoint"]["id"]
     stored = (await db_session.execute(select(WebhookEndpoint))).scalar_one()
@@ -130,7 +129,7 @@ async def test_a_member_can_read_but_never_change_the_workspaces_webhooks(
     create_test_user,
     auth_headers_for,
     test_user,
-    resolvable,
+    resolvable_webhook_urls,
 ):
     created = await test_client.post("/webhooks/endpoints", json=ENDPOINT, headers=auth_headers)
     endpoint_id = created.json()["endpoint"]["id"]
@@ -153,7 +152,7 @@ async def test_one_workspace_can_never_touch_anothers_endpoint(
     auth_headers,
     create_test_user,
     auth_headers_for,
-    resolvable,
+    resolvable_webhook_urls,
 ):
     created = await test_client.post("/webhooks/endpoints", json=ENDPOINT, headers=auth_headers)
     endpoint_id = created.json()["endpoint"]["id"]
@@ -171,14 +170,14 @@ async def test_one_workspace_can_never_touch_anothers_endpoint(
     assert (await test_client.delete(f"/webhooks/endpoints/{endpoint_id}", headers=stranger)).status_code == 404
 
 
-async def test_the_same_url_cannot_be_registered_twice(test_client, auth_headers, resolvable):
+async def test_the_same_url_cannot_be_registered_twice(test_client, auth_headers, resolvable_webhook_urls):
     assert (await test_client.post("/webhooks/endpoints", json=ENDPOINT, headers=auth_headers)).status_code == 201
     second = await test_client.post("/webhooks/endpoints", json=ENDPOINT, headers=auth_headers)
 
     assert second.status_code == 409
 
 
-async def test_deleting_an_endpoint_stops_it_being_listed(test_client, auth_headers, resolvable):
+async def test_deleting_an_endpoint_stops_it_being_listed(test_client, auth_headers, resolvable_webhook_urls):
     created = await test_client.post("/webhooks/endpoints", json=ENDPOINT, headers=auth_headers)
     endpoint_id = created.json()["endpoint"]["id"]
 

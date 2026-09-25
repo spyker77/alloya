@@ -44,12 +44,22 @@ class AudioBuffer:
         self.max_bytes = int(PCM_RATE * 2 * max_seconds)
         self.pending = bytearray()
         self.playing_until = 0.0
+        self.item_id: str | None = None
+        self.played_bytes = 0
+        self.active = False
+        self.transitions: list[dict] = []
 
-    def append(self, pcm: bytes) -> None:
+    def append(self, pcm: bytes, item_id: str | None) -> None:
         if len(pcm) % 2:
             raise ValueError("PCM16 event contains an incomplete sample")
         if len(self.pending) + len(pcm) > self.max_bytes:
             raise BufferError("Caller harness playback queue exceeded its run budget")
+        if not self.active or (item_id is not None and item_id != self.item_id):
+            self.item_id = item_id
+            self.played_bytes = 0
+        if not self.active:
+            self.active = True
+            self.transitions.append({"type": "playback", "active": True})
         self.pending.extend(pcm)
 
     def frame(self, now: float) -> bytes:
@@ -59,6 +69,9 @@ class AudioBuffer:
         del self.pending[:FRAME_BYTES]
         if pcm:
             self.playing_until = now + len(pcm) / (PCM_RATE * 2)
+            self.played_bytes += len(pcm)
+        elif self.active and now >= self.playing_until:
+            self._utterance_ended()
         return pcm.ljust(FRAME_BYTES, b"\x00")
 
     def drained(self, now: float) -> bool:
@@ -67,7 +80,25 @@ class AudioBuffer:
     def clear(self) -> int:
         size = len(self.pending)
         self.pending.clear()
+        if self.active:
+            self._utterance_ended()
         return size
+
+    def _utterance_ended(self) -> None:
+        self.active = False
+        if self.item_id is not None:
+            self.transitions.append(
+                {
+                    "type": "playback_position",
+                    "item_id": self.item_id,
+                    "played_ms": self.played_bytes * 1000 // (PCM_RATE * 2),
+                }
+            )
+        self.transitions.append({"type": "playback", "active": False})
+
+    def take_transitions(self) -> list[dict]:
+        transitions, self.transitions = self.transitions, []
+        return transitions
 
 
 def record_pcm(recording: bytearray, pcm: bytes, elapsed: float) -> int:

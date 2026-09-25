@@ -31,7 +31,6 @@ def test_sanitize_filename(raw, expected):
             "doc.docx",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         ),
-        # Browser sends a generic MIME — fall back to the extension.
         ("application/octet-stream", "report.pdf", "application/pdf"),
         (
             "application/octet-stream",
@@ -39,7 +38,6 @@ def test_sanitize_filename(raw, expected):
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         ),
         ("application/octet-stream", "notes.txt", "text/plain"),
-        # No extension or unsupported.
         ("application/octet-stream", "file", None),
         ("application/octet-stream", None, None),
         ("video/mp4", "movie.mp4", None),

@@ -2,7 +2,6 @@ from datetime import timedelta
 from uuid import uuid4
 
 from sqlalchemy import select
-from tests.conftest import active_session_for
 
 from src.enums.campaign import CampaignStatusEnum
 from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, EndCallReasonEnum
@@ -11,6 +10,7 @@ from src.models.workspace import Workspace
 from src.services.call_session import HANDLER_ID, STALE_THRESHOLD_SECONDS, CallSessionService
 from src.services.campaign import CampaignService
 from src.utils.time_utils import utcnow
+from tests.conftest import active_session_for
 
 
 async def test_acquire_slot_creates_connecting_session(create_call, create_phone_number, test_user, db_session):
@@ -30,7 +30,7 @@ async def test_acquire_slot_creates_connecting_session(create_call, create_phone
     assert session.phone_number_id == phone.id
     assert session.workspace_id == test_user.workspace_id
     assert session.status == CallSessionStatusEnum.CONNECTING
-    assert session.handler_id is None  # no backend owns it until the media stream is accepted
+    assert session.handler_id is None
 
 
 async def test_acquire_slot_is_idempotent_and_allows_the_owned_platform_caller_id(
@@ -64,14 +64,12 @@ async def test_activate_session_changes_status_to_active(create_call, create_pho
     call = await create_call(status=CallStatusEnum.QUEUED, phone_number_id=phone.id)
     await db_session.commit()
 
-    # First acquire the slot.
     await session_service.acquire_slot(
         call_id=call.id,
         phone_number_id=phone.id,
         workspace_id=test_user.workspace_id,
     )
 
-    # Then activate it.
     session = await session_service.activate_session(call.id)
 
     assert session is not None
@@ -112,12 +110,10 @@ async def test_heartbeat_updates_timestamp(create_call, create_phone_number, tes
     )
     await session_service.activate_session(call.id)
 
-    # Send heartbeat (returns True if session was found and updated).
     result = await session_service.heartbeat(call.id)
 
     assert result is True
 
-    # Verify session still exists and is active.
     updated_session = await active_session_for(db_session, call.id)
     assert updated_session is not None
     assert updated_session.last_heartbeat_at is not None
@@ -217,7 +213,6 @@ async def test_cleanup_stale_sessions(create_call, create_phone_number, create_c
     call = await create_call(status=CallStatusEnum.PROCESSING, phone_number_id=phone.id)
     await db_session.commit()
 
-    # Create a session with old heartbeat.
     session = await create_call_session(
         call_id=call.id,
         phone_number_id=phone.id,
@@ -231,7 +226,6 @@ async def test_cleanup_stale_sessions(create_call, create_phone_number, create_c
 
     assert stale_count == 1
 
-    # Re-query the session to verify it was marked stale.
     result = await db_session.execute(select(CallSession).where(CallSession.id == session_id))
     updated_session = result.scalar_one()
     assert updated_session.status == CallSessionStatusEnum.STALE
@@ -250,12 +244,11 @@ async def test_cleanup_stale_sessions_ignores_recent_heartbeats(
     call = await create_call(status=CallStatusEnum.PROCESSING, phone_number_id=phone.id)
     await db_session.commit()
 
-    # Create a session with recent heartbeat.
     session = await create_call_session(
         call_id=call.id,
         phone_number_id=phone.id,
         workspace_id=test_user.workspace_id,
-        last_heartbeat_at=utcnow(),  # recent heartbeat
+        last_heartbeat_at=utcnow(),
     )
     await db_session.commit()
     session_id = session.id
@@ -264,7 +257,6 @@ async def test_cleanup_stale_sessions_ignores_recent_heartbeats(
 
     assert stale_count == 0
 
-    # Re-query the session to verify it's still active.
     result = await db_session.execute(select(CallSession).where(CallSession.id == session_id))
     updated_session = result.scalar_one()
     assert updated_session.status == CallSessionStatusEnum.ACTIVE
@@ -487,6 +479,6 @@ async def test_count_active_separates_the_platform_from_one_workspace(
     )
     await db_session.commit()
 
-    assert await session_service.count_active() == 3  # 2 ours + 1 foreign; CONNECTING is not yet concurrent
+    assert await session_service.count_active() == 3
     assert await session_service.count_active(test_user.workspace_id) == 2
     assert await session_service.count_active(other_workspace) == 1

@@ -1,5 +1,9 @@
 import numpy as np
 import pytest
+
+from src.config import CONFIG
+from src.handlers.call_helpers.caller_turn_engine import CallerTurnEngine, CallerTurnState
+from src.handlers.call_helpers.constants import CALL_VAD_SILENCE_EXTENSION_MS
 from tests.manual.smart_turn import tune
 from tests.manual.smart_turn.tune import (
     POLICY_CAP_MS,
@@ -9,10 +13,6 @@ from tests.manual.smart_turn.tune import (
     policy_latency_shape,
     policy_rates,
 )
-
-from src.config import CONFIG
-from src.handlers.call_helpers.caller_turn_engine import CallerTurnEngine, CallerTurnState
-from src.handlers.call_helpers.constants import CALL_VAD_SILENCE_EXTENSION_MS
 
 
 def test_policy_sweep_really_covers_the_documented_125k_schedules():
@@ -27,10 +27,10 @@ def test_policy_rates_compound_false_cutoffs_and_price_missed_endpoints_at_the_c
     labels = np.array([True, True, False, False])
     probabilities = np.array(
         [
-            [0.9, 0.1, 0.1],  # endpoint at the first rung
+            [0.9, 0.1, 0.1],
             [0.1, 0.1, 0.1],
-            [0.1, 0.9, 0.1],  # partial cut by a late rung
-            [0.1, 0.1, 0.1],  # partial survives every rung
+            [0.1, 0.9, 0.1],
+            [0.1, 0.1, 0.1],
         ]
     )
 
@@ -102,8 +102,8 @@ def test_policy_rates_discount_late_false_cutoffs_by_real_pause_survival():
     probabilities = np.array(
         [
             [0.9, 0.1, 0.1],
-            [0.1, 0.9, 0.1],  # only 20% of qualifying pauses are still silent at rung 1
-            [0.1, 0.1, 0.9],  # only 5% survive to rung 2
+            [0.1, 0.9, 0.1],
+            [0.1, 0.1, 0.9],
         ]
     )
 

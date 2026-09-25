@@ -94,31 +94,17 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         currency=CurrencyEnum.RUB,
         rates={Unit.SYNTHESIS_REQUEST: 0.1626},
     ),
-    "speech-realtime-deepseek-v4-flash": ModelSpec(
-        id="speech-realtime-deepseek-v4-flash",
-        display_name="Yandex Realtime (DeepSeek v4 Flash) — eval only",
-        provider=ModelProviderEnum.YANDEX,
-        kind=ModelKind.REALTIME,
-        rpm=100,
-        currency=CurrencyEnum.RUB,
-        rates={
-            Unit.INPUT_TEXT_TOKEN: 300 / PER_M,
-            Unit.OUTPUT_TEXT_TOKEN: 500 / PER_M,
-            Unit.CACHED_INPUT_TEXT_TOKEN: 75 / PER_M,
-            Unit.TOOL_TEXT_TOKEN: 75 / PER_M,
-            Unit.FILE_SEARCH_REQUEST: 0.3,
-            Unit.INPUT_AUDIO_SECOND: 0.0264,
-            Unit.OUTPUT_AUDIO_SECOND: 0.0203,
-        },
-        voices=tuple(YandexVoiceEnum),
-    ),
-    "gpt-5.6-sol": ModelSpec(
-        id="gpt-5.6-sol",
-        display_name="GPT-5.6 Sol",
+    "gpt-6-sol": ModelSpec(
+        id="gpt-6-sol",
+        display_name="GPT-6 Sol",
         provider=ModelProviderEnum.OPENAI,
         kind=ModelKind.CHAT,
         rpm=500,
-        rates={Unit.INPUT_TEXT_TOKEN: 5.0 / PER_M, Unit.OUTPUT_TEXT_TOKEN: 30.0 / PER_M},
+        rates={
+            Unit.INPUT_TEXT_TOKEN: 2.0 / PER_M,
+            Unit.CACHED_INPUT_TEXT_TOKEN: 0.20 / PER_M,
+            Unit.OUTPUT_TEXT_TOKEN: 10.0 / PER_M,
+        },
     ),
     "yandexgpt-5.1": ModelSpec(
         id="yandexgpt-5.1",
@@ -152,7 +138,7 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
     ),
 }
 
-DEFAULT_CHAT_MODEL = "gpt-5.6-sol"
+DEFAULT_CHAT_MODEL = "gpt-6-sol"
 DEFAULT_AGENT_MODEL = "aliceai-llm-flash"
 DEFAULT_TRANSCRIPTION_MODEL = "gpt-transcribe"
 STREAMING_STT_MODEL = "speechkit-stt-streaming"
@@ -160,9 +146,8 @@ SYNTHESIS_MODEL = "speechkit-tts-v3"
 SYNTHESIS_CHARS_PER_REQUEST = 250
 
 REALTIME_TO_CHAT_MODEL: dict[str, str] = {
-    "gpt-realtime-2.1": "gpt-5.6-sol",
+    "gpt-realtime-2.1": "gpt-6-sol",
     "speech-realtime-260528": "aliceai-llm-flash",
-    "speech-realtime-deepseek-v4-flash": "aliceai-llm-flash",
 }
 
 

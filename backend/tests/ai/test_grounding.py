@@ -1,7 +1,6 @@
 import re
 
 import pytest
-from tests.manual._kb_answer_corpus import PLAIN_INFORMATION, UNCONFIRMED_ACTIONS
 
 from src.ai.grounding import (
     ACTION_CLAIM_PATTERNS,
@@ -14,6 +13,7 @@ from src.ai.grounding import (
     spoken_form,
     spoken_sentences,
 )
+from tests.manual._kb_answer_corpus import PLAIN_INFORMATION, UNCONFIRMED_ACTIONS
 
 RU_DICTATED = "восемь девятьсот пятьдесят три пятьсот девяносто три ноль ноль девяносто восемь"
 BY_DICTATED = "восемь ноль двадцать девять сто двадцать три сорок пять шестьдесят семь"

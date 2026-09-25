@@ -3,7 +3,6 @@ from collections.abc import Callable
 import httpx2
 import orjson
 import pytest
-from tests.integrations.retailcrm._helpers import form_fields, ok
 
 from src.integrations.base import (
     IntegrationAuthError,
@@ -13,6 +12,7 @@ from src.integrations.base import (
     IntegrationTransientError,
 )
 from src.integrations.retailcrm.client import RetailcrmClient
+from tests.integrations.retailcrm._helpers import form_fields, ok
 
 
 def make_client(handler: Callable[[httpx2.Request], httpx2.Response]) -> RetailcrmClient:
@@ -96,13 +96,11 @@ async def test_find_customer_sends_a_legal_pagination_limit():
     await make_client(handler).find_customer_by_phone("+79991234567", "main")
     assert seen["path"] == "/api/v5/customers"
     assert seen["params"]["filter[name]"] == "+79991234567"
-    # PaginationFilter.limit is required and enumerated as 20 | 50 | 100 — 1 is a 400.
     assert seen["params"]["limit"] == "20"
 
 
 async def test_find_customer_ignores_a_fuzzy_hit_that_does_not_own_the_number():
     def handler(_request: httpx2.Request) -> httpx2.Response:
-        # filter[name] searches ФИО *or* phone, so a name collision comes back looking like a hit.
         return ok({"customers": [{"id": 1, "firstName": "Анна", "phones": [{"number": "+79995550000"}]}]})
 
     assert await make_client(handler).find_customer_by_phone("+79991234567", "main") is None

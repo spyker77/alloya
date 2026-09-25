@@ -86,6 +86,7 @@ OUTCOME_BODIES: dict[CallOutcomeEnum, str] = {
     CallOutcomeEnum.UNRESOLVED: "Ассистент не смог помочь собеседнику",
     CallOutcomeEnum.NO_CONNECTION: "Дозвониться не удалось",
     CallOutcomeEnum.ERROR: "Звонок прервался по технической причине",
+    CallOutcomeEnum.ANALYSIS_FAILED: "Разговор состоялся, итог определить не удалось",
 }
 
 

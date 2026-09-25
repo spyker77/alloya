@@ -172,7 +172,6 @@ SCENARIOS: list[Scenario] = [
     ),
 ]
 
-# The caller assistant template — {scenario_instructions} is substituted per scenario.
 CALLER_SYSTEM_PROMPT = """You are a test caller verifying an AI assistant's initial message behavior.
 When the call connects:
 {scenario_instructions}
@@ -215,8 +214,6 @@ def _validate_scenario(
     first_msg = _find_first_assistant_message(inbound_messages)
 
     if scenario.expected_first_message is None:
-        # Scenario 4: caller speaks first, no initial message from the receiver.
-        # The key assertion: the receiver (assistant) did NOT speak first.
         first_any = next((m for m in inbound_messages if m.get("speaker") in ("assistant", "caller")), None)
         if first_any and first_any.get("speaker") == "caller":
             passed.append("Caller spoke first (no assistant initial message)")
@@ -225,19 +222,15 @@ def _validate_scenario(
                 f"Expected caller to speak first, but assistant spoke: '{first_any.get('content', '')[:80]}...'"
             )
         else:
-            # No caller/assistant messages at all — only system messages.
-            # This still proves the assistant didn't speak first (VAD was on, waiting).
             passed.append("No assistant initial message (receiver waited for caller)")
         return passed, failed
 
-    # Scenarios 1-3: assistant should speak first.
     if first_msg is None:
         failed.append("No assistant message found — expected assistant to speak first")
         return passed, failed
 
     passed.append("Assistant spoke first")
 
-    # Check that expected keywords appear in the first message.
     first_lower = first_msg.lower()
     for keyword in scenario.validation_keywords:
         if keyword.lower() in first_lower:
@@ -245,7 +238,6 @@ def _validate_scenario(
         else:
             failed.append(f"First message missing '{keyword}': '{first_msg[:100]}...'")
 
-    # For consent scenarios, verify the consent text appears.
     if scenario.receiver_config.get("recording_enabled"):
         consent_keywords = ["записывается"]
         for kw in consent_keywords:
@@ -254,17 +246,14 @@ def _validate_scenario(
             else:
                 failed.append(f"Consent keyword '{kw}' missing from first message: '{first_msg[:100]}...'")
     else:
-        # Recording off — consent words should NOT appear.
         if "записывается" in first_lower:
             failed.append(f"Consent keyword found but recording is OFF: '{first_msg[:100]}...'")
         else:
             passed.append("No consent keywords when recording is off")
 
-    # For consent-only scenario (caller speaks first), greeting should NOT be in first msg.
     if scenario.receiver_config.get("first_message_mode") == "user-speaks-first" and scenario.receiver_config.get(
         "recording_enabled"
     ):
-        # The greeting text should NOT be part of the initial message.
         greeting = scenario.receiver_config.get("first_message", "")
         if greeting and greeting.lower() in first_lower:
             failed.append("Greeting found in consent-only message (caller should speak first)")
@@ -306,19 +295,15 @@ def run_scenario(
     print(f"  Scenario: {scenario.name}")
     print(f"{'─' * 70}")
 
-    # Create/update receiver assistant.
     receiver_name = f"{receiver_name_prefix} — {scenario.name}"
     receiver_id = get_or_create_assistant_by_name(API_BASE_URL, auth_headers, receiver_name, scenario.receiver_config)
 
-    # Assign phone to receiver.
     _phone_id, _phone, _prev = assign_phone_to_assistant(API_BASE_URL, auth_headers, receiver_id)
 
-    # Create/update caller assistant.
     caller_name = f"{caller_name_prefix} — {scenario.name}"
     caller_config = _make_caller_config(scenario)
     caller_id = get_or_create_assistant_by_name(API_BASE_URL, auth_headers, caller_name, caller_config)
 
-    # Initiate call.
     print(f"  📱 Dialing {phone_number}...")
     try:
         response = httpx2.post(
@@ -339,7 +324,6 @@ def run_scenario(
     call_id = response.json().get("call_id")
     print(f"  ✅ Call queued: {call_id}")
 
-    # Monitor outbound call.
     success, outbound_data = monitor_call(
         API_BASE_URL, auth_headers, call_id, timeout=120, on_message=default_message_printer
     )
@@ -347,16 +331,13 @@ def run_scenario(
     if not success:
         return False, [], ["Outbound call did not complete successfully"]
 
-    # Fetch inbound call transcript (the receiver side).
     print("  🔍 Fetching inbound call transcript...")
     time.sleep(3)
 
     inbound_call = _find_inbound_call(auth_headers, call_id)
     if not inbound_call:
         print("  ⚠️  Could not find inbound call — validating outbound transcript only")
-        # Fall back to outbound transcript — "caller" messages are the receiver's voice.
         outbound_messages = outbound_data.get("messages", [])
-        # Remap: in outbound, "caller" = receiver's voice, "assistant" = caller AI.
         remapped = []
         for m in outbound_messages:
             speaker = m.get("speaker")
@@ -421,11 +402,9 @@ def main():
 
     auth_headers = get_auth_headers(API_BASE_URL, **auth_kwargs)
 
-    # Get phone number for self-calling.
     if args.to:
         phone_number = args.to
     else:
-        # Use the first available phone number.
         response = httpx2.get(f"{API_BASE_URL}/api/phone-numbers", headers=auth_headers, timeout=10)
         if response.status_code != 200 or not response.json().get("items"):
             print("❌ No phone numbers available. Use --to to specify a number.")
@@ -433,22 +412,18 @@ def main():
         phone_number = response.json()["items"][0]["phone_number"]
         print(f"📱 Using phone number: {phone_number}")
 
-    # Select scenarios to run.
     scenarios_to_run = [SCENARIOS[args.scenario - 1]] if args.scenario else SCENARIOS
 
-    # Run scenarios.
     all_results: list[tuple[str, bool, list[str], list[str]]] = []
 
     for scenario in scenarios_to_run:
         ok, passed, failed = run_scenario(scenario, auth_headers, phone_number)
         all_results.append((scenario.name, ok, passed, failed))
 
-        # Brief pause between scenarios to let calls finalize.
         if scenario != scenarios_to_run[-1]:
             print("\n  ⏳ Waiting 5s before next scenario...")
             time.sleep(5)
 
-    # Final report.
     print(f"\n\n{'=' * 70}")
     print("  RESULTS SUMMARY")
     print(f"{'=' * 70}")

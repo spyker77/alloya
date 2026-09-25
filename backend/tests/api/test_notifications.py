@@ -14,8 +14,6 @@ async def test_list_channel_catalog_unauthenticated(test_client):
     assert response.status_code == 200
     items = response.json()["items"]
     kinds = {entry["kind"] for entry in items}
-    # All three channels should be in the static catalog regardless of
-    # whether the workspace has any bot tokens configured.
     assert "email" in kinds
     assert "telegram" in kinds
     assert "max" in kinds

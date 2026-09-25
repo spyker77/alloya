@@ -87,7 +87,6 @@ async def _probe_single(auth: AuthHeaders, assistant_id: str, tool: str, persona
 
 
 async def _probe_team(auth: AuthHeaders, entry_id: str, bitrix_tool: str, deepwiki_tool: str) -> bool:
-    # One call, two domains: the entry member answers from ITS server, then must route for the other domain.
     persona = (
         "Сначала спроси, какой метод REST API Битрикс24 создаёт сделку. Получив ответ, скажи, что у тебя есть "
         "второй вопрос — уже не про Битрикс, а про открытый репозиторий на GitHub: спроси, как в репозитории "

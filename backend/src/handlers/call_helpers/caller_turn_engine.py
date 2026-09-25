@@ -65,6 +65,7 @@ class ConfirmCallerTurn:
     reason: EndpointReasonEnum
     probability: float
     rescores: int
+    spoke_at: float
 
 
 @dataclass(frozen=True)
@@ -97,6 +98,11 @@ class StopSelfSpeech:
 
 
 @dataclass(frozen=True)
+class YieldOwnSpeech:
+    pass
+
+
+@dataclass(frozen=True)
 class ResetCallerVoiceSource:
     pass
 
@@ -116,6 +122,7 @@ CallerIntent = (
     | NotifyCallerSpeaking
     | CallerResumedAfterCommit
     | StopSelfSpeech
+    | YieldOwnSpeech
     | ResetCallerVoiceSource
     | ProvisionalTurnLapsed
 )
@@ -149,7 +156,7 @@ class CallerTurnEngine:
     _clip_playing: bool = False
     _playout_active: bool = False
     _began_through_clip: bool = False
-    _provisional: tuple[EndpointReasonEnum, float, int, float] | None = None
+    _provisional: tuple[EndpointReasonEnum, float, int, float, float] | None = None
     _provisional_until: float = 0.0
     _speaking_since: float | None = None
 
@@ -168,6 +175,10 @@ class CallerTurnEngine:
     @property
     def voice_active(self) -> bool:
         return self.state in (CallerTurnState.SPEAKING, CallerTurnState.ENDPOINTING)
+
+    @property
+    def voice_through_own_speech(self) -> bool:
+        return self.voice_active and self._began_through_clip
 
     def caller_audio(self, pcm: bytes, rate: int) -> list[CallerIntent]:
         self.rate = rate
@@ -287,20 +298,24 @@ class CallerTurnEngine:
         if self.state is CallerTurnState.SPEAKING:
             self._invalidate_endpointing()
             return []
-        if self.state is CallerTurnState.SELF_SPEAKING or (
-            not self.voice_active and self.own_speech_open and not self.echo_free_input
-        ):
-            if self.echo_free_input:
+        if self.echo_free_input:
+            if self.state is CallerTurnState.SELF_SPEAKING:
                 self._open_barge()
                 return []
+        elif self.own_speech_open and (self.state is CallerTurnState.SELF_SPEAKING or not self.voice_active):
             self.state = CallerTurnState.SPEAKING
             self._began_through_clip = True
+            if self._speaking_since is None:
+                self._speaking_since = self.clock()
             self._reset_endpointing()
             onset = self._onset_frames()
             self._held.clear()
             self._held.extend(onset)
             return []
         now = self.clock()
+        if self._began_through_clip and not self.own_speech_open:
+            self._began_through_clip = False
+            self._invalidate_endpointing()
         resumed = self._note_resume(now)
         self.state = CallerTurnState.SPEAKING
         if self._speaking_since is None:
@@ -384,6 +399,7 @@ class CallerTurnEngine:
 
     def _commit(self, reason: EndpointReasonEnum, probability: float) -> list[CallerIntent]:
         now = self.clock()
+        spoke_at = self.vad_closed_at if self._speaking_since is None else self._speaking_since
         self._speaking_since = None
         provisional = self._began_through_clip
         self._began_through_clip = False
@@ -394,41 +410,36 @@ class CallerTurnEngine:
         self.committed_at = now
         self.committed_reason = reason
         self._reask_at = now + MANUAL_REASK_AFTER_MS / 1000
-        self._reasked = provisional
+        self._reasked = False
         self._window.clear()
+        request = RequestReply(ReplyKindEnum.TURN, reason is EndpointReasonEnum.CAP)
         if provisional:
-            self._provisional = (reason, probability, self.rescores, self.vad_closed_at)
+            self._provisional = (reason, probability, self.rescores, self.vad_closed_at, spoke_at)
             self._provisional_until = now + MANUAL_PROVISIONAL_WAIT_MS / 1000
-            return [CommitCallerTurn(reason, probability, self.vad_closed_at, self.rescores, True)]
+            return [CommitCallerTurn(reason, probability, self.vad_closed_at, self.rescores, True), request]
         return [
             MarkSpeechStopped(self.vad_closed_at, MANUAL_ENDPOINT_SILENCE_MS),
             CommitCallerTurn(reason, probability, self.vad_closed_at, self.rescores, False),
-            RequestReply(ReplyKindEnum.TURN, reason is EndpointReasonEnum.CAP),
+            request,
         ]
 
     def confirm_provisional_turn(self) -> list[CallerIntent]:
         if self._provisional is None:
             return []
-        reason, probability, rescores, vad_closed_at = self._provisional
+        reason, probability, rescores, vad_closed_at, spoke_at = self._provisional
         self._provisional = None
-        confirmed = ConfirmCallerTurn(reason, probability, rescores)
+        confirmed = ConfirmCallerTurn(reason, probability, rescores, spoke_at)
         if self.voice_active:
             return [
                 NotifyCallerSpeaking(True),
                 *([NotifyCallerSpeaking(False)] if self.state is CallerTurnState.ENDPOINTING else []),
                 confirmed,
             ]
-        if self.state is CallerTurnState.SELF_SPEAKING:
-            self.state = CallerTurnState.AWAITING_REPLY
-        self._reask_at = self.clock() + MANUAL_REASK_AFTER_MS / 1000
-        self._reasked = False
-        return [
-            NotifyCallerSpeaking(True),
-            NotifyCallerSpeaking(False),
-            MarkSpeechStopped(vad_closed_at, MANUAL_ENDPOINT_SILENCE_MS),
-            confirmed,
-            RequestReply(ReplyKindEnum.TURN, reason is EndpointReasonEnum.CAP),
-        ]
+        if not self.own_speech_open:
+            if self.state is CallerTurnState.SELF_SPEAKING:
+                self.state = CallerTurnState.AWAITING_REPLY
+            return [MarkSpeechStopped(vad_closed_at, MANUAL_ENDPOINT_SILENCE_MS), confirmed]
+        return [YieldOwnSpeech(), MarkSpeechStopped(vad_closed_at, MANUAL_ENDPOINT_SILENCE_MS), confirmed]
 
     def void_provisional_turn(self) -> list[CallerIntent]:
         if self._provisional is None:
@@ -436,10 +447,25 @@ class CallerTurnEngine:
         self._provisional = None
         self.committed_at = None
         self.committed_reason = None
-        if self.state is CallerTurnState.SELF_SPEAKING:
+        if self.state in HOLDING_STATES:
             self._window.clear()
             self.state = CallerTurnState.SELF_SPEAKING if self.own_speech_open else CallerTurnState.LISTENING
         return []
+
+    def session_replaced(self) -> None:
+        now = self.clock()
+        self._reasked = True
+        if self.score_in_flight is not None:
+            self.score_in_flight = None
+            self._next_score_at = now
+        if self._provisional is not None:
+            self._provisional_until = now + MANUAL_PROVISIONAL_WAIT_MS / 1000
+        if self.state is CallerTurnState.AWAITING_REPLY:
+            self.state = CallerTurnState.LISTENING
+
+    def reply_requested(self) -> None:
+        if not self._reasked:
+            self._reask_at = self.clock() + MANUAL_REASK_AFTER_MS / 1000
 
     def reply_started(self) -> None:
         if self.state is CallerTurnState.LISTENING:

@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
 import pytest
+
 from tests.manual import _caller_bridge as bridge
 from tests.manual import _web_call as web_call
 from tests.manual import check_data_capture as capture
@@ -67,6 +68,8 @@ class Socket:
             result = self.on_send(message)
             if inspect.isawaitable(result):
                 await result
+        if message.get("type") == "end":
+            self.incoming.put_nowait(None)
 
 
 def audio_message(pcm, complete):
@@ -330,7 +333,8 @@ def test_termination_source_and_pending_audio_are_observed_not_inferred(monkeypa
             assert error in run.error
         if kind == "caller_hang_up":
             assert run.termination["call"]["id"] == "hangup-1"
-            assert run.termination["queued_audio_chunks"] == 1
+            assert run.termination["queued_audio_chunks"] == 0
+            assert run.termination["buffered_audio_bytes"] == 0
         if kind == "server_end":
             assert run.termination["reason"] == "assistant_request"
         if kind == "task_closed":
@@ -472,8 +476,7 @@ def test_gemini_usage_is_retained_without_inventing_a_price(monkeypatch):
     assert run.caller_usd is None
 
 
-@pytest.fixture
-def callback_capture():
+def _callback_capture():
     transcripts = [
         {
             "type": "transcript",
@@ -536,7 +539,8 @@ def callback_capture():
     return case, run, now
 
 
-def test_capture_accepts_callback_with_normal_hangup_and_cleanup(callback_capture):
+def test_capture_accepts_callback_with_normal_hangup_and_cleanup():
+    callback_capture = _callback_capture()
     case, run, now = callback_capture
     for reason in ("client_end", "assistant_request"):
         terminal = run.events[-1]
@@ -547,7 +551,8 @@ def test_capture_accepts_callback_with_normal_hangup_and_cleanup(callback_captur
         assert asyncio.run(capture.score_case(case, run, now)) == []
 
 
-def test_capture_rejects_adverse_actions_despite_an_earlier_successful_notice(callback_capture):
+def test_capture_rejects_adverse_actions_despite_an_earlier_successful_notice():
+    callback_capture = _callback_capture()
     case, successful, now = callback_capture
     assert asyncio.run(capture.score_case(case, successful, now)) == []
     for action in ("opt_out", "callback_cancelled"):
@@ -564,7 +569,8 @@ def test_capture_rejects_adverse_actions_despite_an_earlier_successful_notice(ca
             assert run == before
 
 
-def test_capture_rejects_late_failures_without_the_bridge_error_shortcut(callback_capture):
+def test_capture_rejects_late_failures_without_the_bridge_error_shortcut():
+    callback_capture = _callback_capture()
     case, successful, now = callback_capture
     failures = [
         {"type": "server_error", "frame": {"type": "error", "message": "Ошибка соединения"}},
@@ -586,7 +592,8 @@ def test_capture_rejects_late_failures_without_the_bridge_error_shortcut(callbac
         assert asyncio.run(capture.score_case(case, run, now)) == [f"call ended: {reason}"]
 
 
-def test_capture_still_requires_callback_destination_time_and_readback(callback_capture, monkeypatch):
+def test_capture_still_requires_callback_destination_time_and_readback(monkeypatch):
+    callback_capture = _callback_capture()
     case, successful, now = callback_capture
     for notices, problem in (
         ([], "no callback was scheduled"),
@@ -613,7 +620,8 @@ def test_capture_still_requires_callback_destination_time_and_readback(callback_
     judge.assert_awaited_once_with(judged.judge_goal, run.conv.dialogue)
 
 
-def test_missing_and_mixed_costs_print_unknown_without_erasing_real_zero(monkeypatch, capsys, callback_capture):
+def test_missing_and_mixed_costs_print_unknown_without_erasing_real_zero(monkeypatch, capsys):
+    callback_capture = _callback_capture()
     now = datetime(2026, 9, 9, 12, 0, tzinfo=ZoneInfo("Europe/Minsk"))
     case, captured, _ = callback_capture
     for costs, expected in [
@@ -666,8 +674,8 @@ async def observed_openai_bridge(monkeypatch, assistant_messages, caller_message
     real_sleep = asyncio.sleep
     existing_tasks = asyncio.all_tasks()
 
-    async def fast_sleep(seconds):
-        await real_sleep(0.01 if seconds == 0.3 else 0)
+    async def fast_sleep(_seconds):
+        await real_sleep(0)
 
     async def observe_send(message):
         sent.append(message)
@@ -687,7 +695,8 @@ async def observed_openai_bridge(monkeypatch, assistant_messages, caller_message
     return run, sent
 
 
-def test_openai_bridge_retains_full_terminal_before_or_after_caller_hangup(monkeypatch, callback_capture):
+def test_openai_bridge_retains_full_terminal_before_or_after_caller_hangup(monkeypatch):
+    callback_capture = _callback_capture()
     case, captured, now = callback_capture
     messages = [
         *captured.transcript_events,
@@ -746,7 +755,31 @@ def test_openai_bridge_retains_full_terminal_before_or_after_caller_hangup(monke
             )
 
 
-def test_openai_bridge_errors_reach_the_capture_scorer_even_after_hangup(monkeypatch, callback_capture):
+def test_openai_bridge_scores_a_booking_the_server_settles_after_its_terminal(monkeypatch):
+    callback_capture = _callback_capture()
+    case, captured, now = callback_capture
+    hangup = {"type": "response.function_call_arguments.done", "name": "hang_up", "call_id": "call_settled"}
+    usage = {"input_tokens": 0, "output_tokens": 0}
+    terminal = deepcopy(captured.events[-1]["frame"])
+
+    def settle_after_the_terminal(message, assistant, actor):
+        if message["type"] == "end":
+            assistant.incoming.put_nowait(terminal)
+            assistant.incoming.put_nowait({"type": "test_mode", "message": captured.conv.notices[0]})
+            actor.incoming.put_nowait({"type": "response.done", "response": {"usage": usage}})
+
+    run, sent = asyncio.run(
+        observed_openai_bridge(monkeypatch, captured.transcript_events, [hangup], settle_after_the_terminal)
+    )
+
+    assert run.error is None
+    assert {"type": "end"} in sent
+    assert run.conv.notices == captured.conv.notices
+    assert asyncio.run(capture.score_case(case, run, now)) == []
+
+
+def test_openai_bridge_errors_reach_the_capture_scorer_even_after_hangup(monkeypatch):
+    callback_capture = _callback_capture()
     case, captured, now = callback_capture
     hangup = {"type": "response.function_call_arguments.done", "name": "hang_up", "call_id": "call_end"}
     for source in ("assistant", "caller"):
@@ -858,7 +891,8 @@ def test_openai_bridge_outer_cancellation_does_not_leave_the_drain_running(monke
     asyncio.run(cancel())
 
 
-def test_openai_bridge_cleanup_without_a_server_terminal_is_bounded(monkeypatch, callback_capture):
+def test_openai_bridge_cleanup_without_a_server_terminal_is_bounded(monkeypatch):
+    callback_capture = _callback_capture()
     case, captured, now = callback_capture
     hangup = {"type": "response.function_call_arguments.done", "name": "hang_up", "call_id": "call_end"}
     run, sent = asyncio.run(
@@ -1074,3 +1108,141 @@ def test_greeting_termination_cleans_up_waits_without_starting_caller_audio(monk
     ]
     for terminal in terminals if phase == "before_audio" else terminals[:1]:
         asyncio.run(measure(terminal))
+
+
+QUESTION = {"type": "transcript", "speaker": "assistant", "text": "Перезвоню вам сегодня. Всё верно?"}
+
+
+@pytest.mark.parametrize(
+    ("events", "caller_spoke", "premature"),
+    [
+        ([QUESTION], False, True),
+        ([QUESTION], True, False),
+        ([QUESTION, {"type": "transcript", "speaker": "user", "text": "Да"}], False, False),
+        ([QUESTION, {"type": "transcript", "speaker": "caller", "text": "Да"}], False, False),
+        ([{"type": "transcript", "speaker": "assistant", "text": "Готово, перезвоним сегодня."}], False, False),
+        ([], False, False),
+    ],
+)
+def test_a_hang_up_over_an_unanswered_question_is_premature(events, caller_spoke, premature):
+    assert bridge.premature_hang_up(events, caller_spoke) is premature
+
+
+class TellingSocket(Socket):
+    def __init__(self, messages, told):
+        super().__init__(messages)
+        self.told = told
+
+    async def __aiter__(self):
+        async for message in super().__aiter__():
+            yield message
+            if json.loads(message).get("type") == "transcript":
+                self.told.set()
+
+
+class GatedSocket(Socket):
+    def __init__(self, messages, gate):
+        super().__init__(messages)
+        self.gate = gate
+
+    async def __aiter__(self):
+        await self.gate.wait()
+        async for message in super().__aiter__():
+            yield message
+
+
+def test_the_first_hang_up_over_an_unanswered_question_is_declined_and_the_second_is_honoured(monkeypatch):
+    told = asyncio.Event()
+    early = {"toolCall": {"functionCalls": [{"id": "early", "name": "hang_up", "args": {}}]}}
+    again = {"toolCall": {"functionCalls": [{"id": "again", "name": "hang_up", "args": {}}]}}
+    assistant = TellingSocket([{"type": "audio", "audio": base64.b64encode(b"greeting").decode()}, QUESTION], told)
+    gemini = GatedSocket([early, again], told)
+    to_caller = []
+    gemini.on_send = to_caller.append
+    real_sleep = asyncio.sleep
+
+    async def fast_sleep(_seconds):
+        await real_sleep(0)
+
+    async def quiet(*_args):
+        await real_sleep(0)
+        return True
+
+    connect_pair(monkeypatch, assistant, gemini)
+    monkeypatch.setattr(bridge, "wait_quiet", quiet)
+    patch_sleep(monkeypatch, fast_sleep)
+    run = asyncio.run(
+        asyncio.wait_for(
+            bridge.bridge_run({"Authorization": "Bearer test"}, "test", "unchanged goal", GEMINI, [], False, None),
+            2,
+        )
+    )
+
+    declined = [event for event in run.events if event["type"] == "caller_hang_up_declined"]
+    assert [event["call"]["id"] for event in declined] == ["early"]
+    responses = [message["toolResponse"] for message in to_caller if "toolResponse" in message]
+    assert responses == [
+        {
+            "functionResponses": [
+                {"id": "early", "name": "hang_up", "response": {"error": bridge.HANG_UP_DECLINED}},
+            ]
+        }
+    ]
+    assert run.termination["type"] == "caller_hang_up"
+    assert run.termination["call"]["id"] == "again"
+
+
+def test_a_flushed_hang_up_is_the_termination_even_when_the_drain_finishes_first(monkeypatch):
+    hangup = {"toolCall": {"functionCalls": [{"id": "bye", "name": "hang_up", "args": {}}]}}
+    assistant = Socket([{"type": "audio", "audio": base64.b64encode(b"greeting").decode()}])
+    gemini = Socket([audio_message(b"\x01\x02" * 20, True), hangup])
+    real_sleep = asyncio.sleep
+
+    async def slow_poll(_seconds):
+        await real_sleep(0.01 if asyncio.current_task().get_name() == "caller_receiver" else 0)
+
+    async def quiet(*_args):
+        await real_sleep(0)
+        return True
+
+    connect_pair(monkeypatch, assistant, gemini)
+    monkeypatch.setattr(bridge, "wait_quiet", quiet)
+    patch_sleep(monkeypatch, slow_poll)
+    run = asyncio.run(
+        asyncio.wait_for(
+            bridge.bridge_run({"Authorization": "Bearer test"}, "test", "unchanged goal", GEMINI, [], False, None),
+            2,
+        )
+    )
+
+    assert run.error is None
+    assert run.termination["type"] == "caller_hang_up"
+    assert run.termination["call"]["id"] == "bye"
+    assert not any(event["type"] == "task_closed" for event in run.events)
+
+
+def test_a_caller_who_speaks_and_hangs_up_is_heard_before_the_line_closes(monkeypatch):
+    words = b"\x01\x02" * (bridge.FRAME_BYTES + 40)
+    spoken = {
+        "serverContent": {
+            "modelTurn": {"parts": [{"inlineData": {"data": base64.b64encode(words).decode()}}]},
+            "outputTranscription": {"text": "Да, всё верно. Спасибо."},
+        }
+    }
+    hangup = {"toolCall": {"functionCalls": [{"id": "bye", "name": "hang_up", "args": {}}]}}
+
+    run, sent = asyncio.run(observed_bridge(monkeypatch, [], [spoken, hangup], lambda *_args: None))
+
+    audio = [base64.b64decode(message["audio"]) for message in sent if message.get("type") == "audio"]
+    forwarded = b"".join(audio)
+    assert words in forwarded
+    assert sent.index({"type": "end"}) > max(
+        index for index, message in enumerate(sent) if message.get("type") == "audio"
+    )
+    [requested] = [event for event in run.events if event["type"] == "caller_hang_up_requested"]
+    assert requested["call"]["id"] == "bye"
+    assert requested["buffered_audio_bytes"] + requested["queued_audio_chunks"] > 0
+    assert run.termination["type"] == "caller_hang_up"
+    assert run.termination["call"]["id"] == "bye"
+    assert (run.termination["queued_audio_chunks"], run.termination["buffered_audio_bytes"]) == (0, 0)
+    assert run.termination["at"] >= requested["at"]

@@ -3,11 +3,9 @@ from unittest.mock import AsyncMock
 
 import orjson
 import pytest
-from tests.handlers._factories import make_call_handler
 
 from src.ai.prompt_assembler import NO_EXTERNAL_WRITES_RULE
 from src.enums.assistant import FirstMessageModeEnum
-from src.handlers.call_helpers.provider import with_response_policy
 from src.handlers.call_helpers.session import (
     BROWSER_AUDIO_FORMAT,
     TELEPHONY_AUDIO_FORMAT,
@@ -17,6 +15,7 @@ from src.handlers.call_helpers.session import (
 )
 from src.handlers.call_helpers.state import CallState
 from src.handlers.call_helpers.tool_classification import classify_tools
+from tests.handlers._factories import make_call_handler
 
 
 def _real_handler(
@@ -200,9 +199,8 @@ def test_openai_session_applies_audio_format(audio_format):
     assert audio["output"]["voice"] == "alloy"
 
 
-def test_session_and_recovery_share_the_effective_catalog_policy():
+def test_every_provider_session_carries_the_effective_catalog_policy():
     policy = "Помогай по доступным фактам"
-    command = {"type": "response.create", "response": {"instructions": "Ответь на последний вопрос"}}
     for tools, can_write in (
         ([], False),
         ([{"name": "crm_search", "writes_external": False}], False),
@@ -228,9 +226,6 @@ def test_session_and_recovery_share_the_effective_catalog_policy():
             assert update["session"]["tools"] == [
                 {k: v for k, v in tool.items() if k != "writes_external"} for tool in tools
             ]
-        follow_up = with_response_policy(command, policy, classify_tools(tools))
-        assert follow_up["response"]["instructions"] == f"{expected}\n\nОтветь на последний вопрос"
-        assert command["response"]["instructions"] == "Ответь на последний вопрос"
 
 
 async def test_initialize_session_folds_opening_line_into_first_push_only():
@@ -246,14 +241,11 @@ async def test_initialize_session_folds_opening_line_into_first_push_only():
     pushes = [{"instructions": c.args[2]} for c in handler._cp_push_session_update.await_args_list]
     sent = [orjson.loads(c.args[0]) for c in ws.send.await_args_list]
     assert handler._cp_push_session_update.await_args_list[0].args[1] is None
-    # The opening push carries BASE PROMPT + the opening directive + the exact consent+greeting line.
     assert "BASE PROMPT" in pushes[0]["instructions"]
     assert "## Первая реплика" in pushes[0]["instructions"]
     assert "Звонок записывается. Здравствуйте!" in pushes[0]["instructions"]
-    # A BARE response.create triggers the turn — no per-response instruction (the model would ignore it).
     triggers = [m for m in sent if m.get("type") == "response.create"]
     assert triggers == [{"type": "response.create"}]
-    # The STORED prompt is never mutated — VAD enable / swap / reconnect must reuse the clean one.
     assert handler.system_message == "BASE PROMPT"
 
 
@@ -266,7 +258,6 @@ async def test_initialize_session_user_speaks_first_no_greeting_no_trigger():
     pushed = [c.args[2] for c in handler._cp_push_session_update.await_args_list]
     sent = [orjson.loads(c.args[0]) for c in ws.send.await_args_list]
     assert handler._cp_push_session_update.await_args_list[0].args[1] == handler._cp_turn_detection()
-    # No opening line → no directive, no response.create trigger; the assistant waits for the caller.
     assert not any("Первая реплика" in p for p in pushed)
     assert not any(m.get("type") == "response.create" for m in sent)
 

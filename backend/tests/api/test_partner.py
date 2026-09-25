@@ -1,13 +1,12 @@
 import uuid
 from datetime import timedelta
 
-from tests.services.test_partner import _add_payment, _make_workspace
-
 from src.config import CONFIG
 from src.enums.common import CurrencyEnum, WorkspaceRoleEnum
 from src.enums.partner import PartnerStatementStatusEnum, PartnerTierEnum
 from src.models.partner import PartnerStatement
 from src.utils.time_utils import utcnow
+from tests._partner import add_payment, make_workspace
 
 
 async def test_partner_stats_ok_for_admin(test_client, auth_headers):
@@ -18,13 +17,13 @@ async def test_partner_stats_ok_for_admin(test_client, auth_headers):
 
 
 async def test_partner_stats_returns_the_referred_customers_money(test_client, auth_headers, db_session, test_user):
-    client = await _make_workspace(
+    client = await make_workspace(
         db_session,
         "RouteCo",
         partner_id=test_user.workspace_id,
         created_at=utcnow() - timedelta(days=200),
     )
-    await _add_payment(db_session, client.id, 300_000_00, paid_at=utcnow())
+    await add_payment(db_session, client.id, 300_000_00, paid_at=utcnow())
     await db_session.commit()
 
     body = (await test_client.get("/partner/stats", headers=auth_headers)).json()
@@ -36,7 +35,7 @@ async def test_partner_stats_returns_the_referred_customers_money(test_client, a
 async def test_partner_stats_forbidden_for_member(test_client, create_auth_headers):
     headers = await create_auth_headers(workspace_role=WorkspaceRoleEnum.MEMBER)
     response = await test_client.get("/partner/stats", headers=headers)
-    assert response.status_code == 403  # financial data is owner/admin only
+    assert response.status_code == 403
 
 
 async def test_partner_stats_requires_auth(test_client):
@@ -89,7 +88,7 @@ async def test_pay_statement_twice_conflicts(test_client, db_session, test_user)
     first = await test_client.post(f"/partner/statements/{stmt.id}/pay", json={"paid_amount": 50_000}, headers=headers)
     assert first.status_code == 204
     second = await test_client.post(f"/partner/statements/{stmt.id}/pay", json={"paid_amount": 99_999}, headers=headers)
-    assert second.status_code == 409  # recorded payout must never be overwritten
+    assert second.status_code == 409
     await db_session.refresh(stmt)
     assert stmt.paid_amount == 50_000
 
@@ -116,7 +115,7 @@ async def test_pay_statement_over_gross_rejected(test_client, db_session, test_u
     )
     assert resp.status_code == 422
     await db_session.refresh(stmt)
-    assert stmt.status == PartnerStatementStatusEnum.CONFIRMED  # rejected payout never mutates the statement
+    assert stmt.status == PartnerStatementStatusEnum.CONFIRMED
 
 
 async def test_pay_statement_rejects_non_positive_amount(test_client):

@@ -43,7 +43,7 @@ async def test_transcript_match_carries_audio_offset(db_session, test_user, crea
     calls, total = await _search(db_session, test_user.workspace_id, "возврат")
     assert total == 1
     assert calls[0].match.field == "transcript"
-    assert calls[0].match.audio_offset_ms == 84210  # jump-to-moment
+    assert calls[0].match.audio_offset_ms == 84210
     assert "<em>" in calls[0].match.snippet
 
 
@@ -52,13 +52,13 @@ async def test_phone_match_has_no_snippet(db_session, test_user, create_call):
     calls, _ = await _search(db_session, test_user.workspace_id, "+7999")
     matched = next(c for c in calls if c.id == call.id)
     assert matched.match.field == "phone"
-    assert matched.match.snippet is None  # the row already shows the number
+    assert matched.match.snippet is None
 
 
 @pytest.mark.parametrize("q", ["возврат & (", "'; DROP TABLE calls;--", ":*!|()<>", "a & b | c", '"unclosed', "& | !"])
 async def test_tsquery_injection_is_safe(db_session, test_user, create_call, q):
     await create_call(summary="Клиент запросил возврат")
-    _, total = await _search(db_session, test_user.workspace_id, q)  # must not raise
+    _, total = await _search(db_session, test_user.workspace_id, q)
     assert isinstance(total, int) and total >= 0
 
 
@@ -70,18 +70,18 @@ async def test_workspace_isolation(db_session, test_user, create_call, create_te
 
 
 async def test_null_summary_and_no_messages_no_crash(db_session, test_user, create_call):
-    await create_call(summary=None, outcome_summary=None)  # call mid-pipeline, nothing indexed yet
+    await create_call(summary=None, outcome_summary=None)
     _, total = await _search(db_session, test_user.workspace_id, "возврат")
     assert total == 0
 
 
 async def test_pagination_stable_on_rank_ties(db_session, test_user, create_call):
     for _ in range(5):
-        await create_call(summary="Клиент запросил возврат")  # identical text → identical rank
+        await create_call(summary="Клиент запросил возврат")
     p1, _ = await _search(db_session, test_user.workspace_id, "возврат", page=1, page_size=2)
     p2, _ = await _search(db_session, test_user.workspace_id, "возврат", page=2, page_size=2)
     ids = [c.id for c in p1] + [c.id for c in p2]
-    assert len(set(ids)) == len(ids)  # no row appears on two pages
+    assert len(set(ids)) == len(ids)
 
 
 async def test_outcome_summary_only_match_still_highlights(db_session, test_user, create_call):
@@ -94,13 +94,13 @@ async def test_outcome_summary_only_match_still_highlights(db_session, test_user
 
 async def test_stopwords_only_query_returns_empty(db_session, test_user, create_call):
     await create_call(summary="Клиент запросил возврат")
-    _, total = await _search(db_session, test_user.workspace_id, "и в на")  # stems to an empty tsquery
+    _, total = await _search(db_session, test_user.workspace_id, "и в на")
     assert total == 0
 
 
 async def test_stemming_matches_inflected_form(db_session, test_user, create_call):
-    await create_call(summary="Оформлены возвраты за прошлые заказы")  # plural "возвраты"
-    _, total = await _search(db_session, test_user.workspace_id, "возврат")  # nominative
+    await create_call(summary="Оформлены возвраты за прошлые заказы")
+    _, total = await _search(db_session, test_user.workspace_id, "возврат")
     assert total == 1
 
 
@@ -108,7 +108,7 @@ async def test_empty_search_browses_with_no_match(db_session, test_user, create_
     await create_call(summary="что угодно")
     calls, total = await _search(db_session, test_user.workspace_id, "   ")
     assert total == 1
-    assert calls[0].match is None  # browse mode, no search annotation
+    assert calls[0].match is None
 
 
 async def test_search_composes_with_sentiment_filter(db_session, test_user, create_call):
@@ -123,14 +123,14 @@ async def test_summary_outranks_passing_transcript_mention(db_session, test_user
     passing = await create_call(summary=None, outcome_summary=None)
     await _add_message(db_session, passing.id, "нет, возврат мне не нужен, всё устроило", seq=1)
     calls, _ = await _search(db_session, test_user.workspace_id, "возврат")
-    assert calls[0].id == topical.id  # summary hit ranks above a passing transcript mention
+    assert calls[0].id == topical.id
 
 
 async def test_yo_normalization_matches_summary(db_session, test_user, create_call):
-    await create_call(summary="Клиент записан на приём к специалисту")  # spelled with ё
-    calls, total = await _search(db_session, test_user.workspace_id, "прием")  # typed without ё
+    await create_call(summary="Клиент записан на приём к специалисту")
+    calls, total = await _search(db_session, test_user.workspace_id, "прием")
     assert total == 1
-    assert "<em>" in calls[0].match.snippet  # highlight survives the ё→е fold
+    assert "<em>" in calls[0].match.snippet
 
 
 async def test_yo_normalization_matches_transcript(db_session, test_user, create_call):
@@ -145,29 +145,29 @@ async def test_assistant_name_match(db_session, test_user, create_call):
     calls, _ = await _search(db_session, test_user.workspace_id, "Дмитрий")
     matched = next(c for c in calls if c.id == call.id)
     assert matched.match.field == "assistant"
-    assert matched.match.snippet is None  # the assistant column already shows the name
+    assert matched.match.snippet is None
 
 
 async def test_content_match_outranks_assistant_field(db_session, test_user, create_call):
     await create_call(assistant_config={"name": "Возвратный отдел"}, summary="Клиент оформил возврат заказа")
     calls, total = await _search(db_session, test_user.workspace_id, "возврат")
     assert total == 1
-    assert calls[0].match.field == "summary"  # content hit preferred over the assistant-name hit
+    assert calls[0].match.field == "summary"
 
 
 async def test_prefix_matches_half_typed_word(db_session, test_user, create_call):
     await create_call(summary="Клиент оформил возврат заказа")
-    calls, total = await _search(db_session, test_user.workspace_id, "возвр")  # still typing
+    calls, total = await _search(db_session, test_user.workspace_id, "возвр")
     assert total == 1
-    assert "<em>" in calls[0].match.snippet  # prefix hit is highlighted
+    assert "<em>" in calls[0].match.snippet
 
 
 async def test_prefix_applies_only_to_last_word(db_session, test_user, create_call):
     await create_call(summary="Клиент запросил возврат предоплаты")
-    _, both = await _search(db_session, test_user.workspace_id, "возврат предопл")  # last word half-typed
+    _, both = await _search(db_session, test_user.workspace_id, "возврат предопл")
     assert both == 1
-    _, missing = await _search(db_session, test_user.workspace_id, "возврат отсутству")  # 2nd word absent
-    assert missing == 0  # complete earlier words must still all be present (AND, not OR)
+    _, missing = await _search(db_session, test_user.workspace_id, "возврат отсутству")
+    assert missing == 0
 
 
 CORPUS_START = datetime(2026, 1, 1, tzinfo=UTC)
@@ -198,8 +198,7 @@ def _corpus_call(workspace_id, index, summary, assistant_name):
     )
 
 
-@pytest.fixture
-async def corpus(db_session, test_user, create_test_user):
+async def _seed_corpus(db_session, test_user, create_test_user):
     other = await create_test_user()
     ws = test_user.workspace_id
     groups: dict[str, list] = {name: [] for name in CORPUS_GROUPS}
@@ -275,25 +274,29 @@ async def _ordered_bands(db, ws):
     return calls, total, bands
 
 
-async def test_corpus_ranks_in_ladder_order(db_session, test_user, corpus):
+async def test_corpus_ranks_in_ladder_order(db_session, test_user, create_test_user):
+    corpus = await _seed_corpus(db_session, test_user, create_test_user)
     _, total, bands = await _ordered_bands(db_session, test_user.workspace_id)
     assert total == CORPUS_MATCHING
     for name, band in bands.items():
         assert sorted(band, key=str) == sorted(corpus[name], key=str)
 
 
-async def test_within_a_rank_tie_the_newest_call_leads(db_session, test_user, corpus):
+async def test_within_a_rank_tie_the_newest_call_leads(db_session, test_user, create_test_user):
+    corpus = await _seed_corpus(db_session, test_user, create_test_user)
     _, _, bands = await _ordered_bands(db_session, test_user.workspace_id)
     assert bands["summary_only"] == list(reversed(corpus["summary_only"]))
 
 
-async def test_transcript_rank_is_max_not_sum(db_session, test_user, corpus):
+async def test_transcript_rank_is_max_not_sum(db_session, test_user, create_test_user):
+    corpus = await _seed_corpus(db_session, test_user, create_test_user)
     _, _, bands = await _ordered_bands(db_session, test_user.workspace_id)
     assert bands["transcript_dense"] == list(reversed(corpus["transcript_dense"]))
     assert bands["transcript_thin"] == list(reversed(corpus["transcript_thin"]))
 
 
-async def test_best_message_is_the_densest_one(db_session, test_user, corpus):
+async def test_best_message_is_the_densest_one(db_session, test_user, create_test_user):
+    await _seed_corpus(db_session, test_user, create_test_user)
     calls, _, bands = await _ordered_bands(db_session, test_user.workspace_id)
     dense = {c.id: c for c in calls if c.id in set(bands["transcript_dense"])}
     assert {c.match.audio_offset_ms for c in dense.values()} == {77000}
@@ -302,25 +305,29 @@ async def test_best_message_is_the_densest_one(db_session, test_user, corpus):
     assert {c.match.audio_offset_ms for c in thin.values()} == {1000}
 
 
-async def test_total_counts_calls_not_matching_messages(db_session, test_user, corpus):
+async def test_total_counts_calls_not_matching_messages(db_session, test_user, create_test_user):
+    await _seed_corpus(db_session, test_user, create_test_user)
     _, total = await _search(db_session, test_user.workspace_id, "возврат", page=1, page_size=10)
-    assert total == CORPUS_MATCHING  # transcript_thin has 5 matching messages each — none may be double-counted
+    assert total == CORPUS_MATCHING
 
 
-async def test_pages_partition_the_result_set(db_session, test_user, corpus):
+async def test_pages_partition_the_result_set(db_session, test_user, create_test_user):
+    await _seed_corpus(db_session, test_user, create_test_user)
     ids, _ = await _all_pages(db_session, test_user.workspace_id, "возврат", 7)
     assert len(set(ids)) == CORPUS_MATCHING
     whole, _ = await _search(db_session, test_user.workspace_id, "возврат", page=1, page_size=CORPUS_MATCHING)
     assert ids == [c.id for c in whole]
 
 
-async def test_page_past_the_end_still_reports_the_total(db_session, test_user, corpus):
+async def test_page_past_the_end_still_reports_the_total(db_session, test_user, create_test_user):
+    await _seed_corpus(db_session, test_user, create_test_user)
     calls, total = await _search(db_session, test_user.workspace_id, "возврат", page=40, page_size=10)
     assert calls == []
     assert total == CORPUS_MATCHING
 
 
-async def test_other_workspace_never_leaks_at_volume(db_session, test_user, corpus):
+async def test_other_workspace_never_leaks_at_volume(db_session, test_user, create_test_user):
+    corpus = await _seed_corpus(db_session, test_user, create_test_user)
     ids, total = await _all_pages(db_session, test_user.workspace_id, "возврат", 7)
     assert total == CORPUS_MATCHING
     mine = {call_id for name in CORPUS_GROUPS for call_id in corpus[name]}
@@ -335,7 +342,8 @@ PLAN_CACHE_FLIP_AFTER = 6
 
 
 @pytest.mark.cold_database
-async def test_repeated_search_never_flips_to_a_generic_plan(db_session, test_user, corpus):
+async def test_repeated_search_never_flips_to_a_generic_plan(db_session, test_user, create_test_user):
+    await _seed_corpus(db_session, test_user, create_test_user)
     for _ in range(PLAN_CACHE_FLIP_AFTER + 2):
         await _search(db_session, test_user.workspace_id, "возврат")
 
@@ -346,11 +354,9 @@ async def test_repeated_search_never_flips_to_a_generic_plan(db_session, test_us
 
 @pytest.mark.cold_database
 async def test_search_past_its_deadline_raises_clean_and_leaves_the_session_usable(
-    db_session,
-    test_user,
-    corpus,
-    monkeypatch,
+    db_session, test_user, monkeypatch, create_test_user
 ):
+    await _seed_corpus(db_session, test_user, create_test_user)
     monkeypatch.setattr(call_service, "CALL_SEARCH_TIMEOUT_SECONDS", 0.001)
     with pytest.raises(CallSearchTimeout):
         await _search(db_session, test_user.workspace_id, "возврат")

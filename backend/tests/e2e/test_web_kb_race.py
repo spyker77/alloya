@@ -5,6 +5,7 @@ import time
 
 import orjson
 import pytest
+
 from tests.e2e.caller import CALLER_SPEECH_MS, caller_speech_pcm
 from tests.e2e.seed import seed_web_kb_caller
 

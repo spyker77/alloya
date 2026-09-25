@@ -4,7 +4,6 @@ from uuid import uuid4
 import httpx2
 import orjson
 import pytest
-from tests.integrations.retailcrm._helpers import form_fields, ok, router
 
 from src.enums.integration import IntegrationProviderEnum
 from src.integrations import registry
@@ -12,6 +11,7 @@ from src.integrations.base import IntegrationAuthError, IntegrationConfigError, 
 from src.integrations.retailcrm import provider as retailcrm_provider
 from src.integrations.retailcrm.client import RetailcrmClient
 from src.integrations.retailcrm.tools import CREATE_ORDER
+from tests.integrations.retailcrm._helpers import form_fields, ok, router
 
 ALL_SCOPES = ["customer_read", "order_read", "order_write", "task_write", "reference_read", "user_read"]
 TOOL_SCOPES = ["customer_read", "order_read", "order_write", "task_write"]
@@ -100,7 +100,6 @@ async def test_validator_returns_connect_result_with_site_and_performer(patch_in
     assert result.external_account_name == "Main store"
     assert result.config["subdomain"] == "acme"
     assert result.config["site_code"] == "main"
-    # tasks/create needs the internal id of the user the task is assigned to — resolve it once, at connect.
     assert result.config["performer_id"] == 12
     assert seen["params"]["filter[isManager]"] == "1"
     assert seen["params"]["filter[active]"] == "1"
@@ -322,7 +321,6 @@ async def test_log_call_note_keeps_text_within_the_documented_limit(patch_integr
         {"subject": "Запрос по доставке", "description": long_notes, "phone": CALLER_PHONE},
     )
     task = orjson.loads(seen["fields"]["task"])
-    # SerializedTask.text is maxLength 255; commentary is maxLength 10000.
     assert len(task["text"]) <= 255
     assert task["text"] == "Запрос по доставке"
     assert task["commentary"] == long_notes
@@ -348,7 +346,6 @@ async def test_log_call_note_assigns_the_configured_performer(patch_integration_
     )
     task = orjson.loads(seen["fields"]["task"])
     assert task["performerId"] == 12
-    # task[phone] is the documented field for a call-back task.
     assert task["phone"] == CALLER_PHONE
 
 
@@ -485,7 +482,7 @@ async def test_order_status_by_number_translates_the_status_code(patch_integrati
     )
 
     assert seen["params"]["filter[numbers][]"] == "12345"
-    assert seen["params"]["limit"] == "20"  # PaginationFilter enumerates 20 | 50 | 100
+    assert seen["params"]["limit"] == "20"
     assert "Комплектуется" in output.text
     assert "assembling" not in output.text
     assert "2026-05-03" in output.text

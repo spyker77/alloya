@@ -718,7 +718,10 @@ describe('LiveCallsStore', () => {
 
 		liveCalls.stop();
 		liveCalls.start();
-		await vi.advanceTimersByTimeAsync(COMPLETED_CALL_REMOVAL_DELAY_MS);
+		for (let elapsed = 0; elapsed < COMPLETED_CALL_REMOVAL_DELAY_MS; elapsed += 15_000) {
+			await vi.advanceTimersByTimeAsync(15_000);
+			deliver(sockets[0], { type: 'pong', timestamp: '2026-08-14T10:00:40Z' });
+		}
 
 		deliver(sockets[0], {
 			type: 'call_started',
@@ -728,5 +731,34 @@ describe('LiveCallsStore', () => {
 		});
 
 		expect(liveCalls.has('a')).toBe(true);
+	});
+	it('places a turn published after the reply that interrupted it at its own sequence', async () => {
+		const { liveCalls } = await connectedStores();
+		deliver(sockets[0], {
+			type: 'call_started',
+			call_id: 'a',
+			data: { called_number: '+79990000001', direction: 'incoming', started_at: '2026-08-14T10:00:00Z' },
+			timestamp: '2026-08-14T10:00:00Z'
+		});
+		deliver(sockets[0], {
+			type: 'transcript_update',
+			call_id: 'a',
+			message: { speaker: 'caller', kind: 'speech', message: 'перебиваю', sequence: 2 },
+			timestamp: '2026-08-14T10:00:02Z'
+		});
+		deliver(sockets[0], {
+			type: 'transcript_update',
+			call_id: 'a',
+			message: {
+				speaker: 'assistant',
+				kind: 'speech',
+				message: 'ответ, который перебили',
+				sequence: 1,
+				interrupted: true
+			},
+			timestamp: '2026-08-14T10:00:03Z'
+		});
+
+		expect(liveCalls.get('a')?.messages.map((msg) => msg.sequence)).toEqual([1, 2]);
 	});
 });

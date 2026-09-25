@@ -77,5 +77,4 @@ def test_substitute_variables_with_spaces():
     text = "Привет, {{ name }}!"
     variables = {"name": "Иван"}
     result = substitute_variables(text, variables)
-    # ``{{ name }}`` (with spaces) is intentionally NOT matched.
     assert result == "Привет, {{ name }}!"

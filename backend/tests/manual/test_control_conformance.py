@@ -1,24 +1,24 @@
 import asyncio
 import sys
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.usage import RunUsage
-from tests.manual import check_control_conformance as conformance
 
-from src.ai.agents.control_agent import control_agent
+from src.ai.agents.control_agent import ControlDecision, control_agent
 from src.ai.control import ControlOutcome
 from src.ai.models import DEFAULT_AGENT_MODEL, MODEL_REGISTRY, Unit
 from src.config import CONFIG
 from src.enums.common import CurrencyEnum
 from src.infrastructure import yandex
 from src.infrastructure.timeweb import TIMEWEB_BASE_URL
+from tests.manual import check_control_conformance as conformance
 
 
-@pytest.fixture
-def isolated_conformance(monkeypatch):
+def _isolated_conformance(monkeypatch):
     monkeypatch.delenv("AGENT_PROVIDER_OVERRIDE", raising=False)
     monkeypatch.delenv("AGENT_MODEL_OVERRIDE", raising=False)
     monkeypatch.setattr(
@@ -44,7 +44,8 @@ def correct_outcome(scenario):
     )
 
 
-def test_complete_banks_retain_every_repeat_and_reset_cost_samples(isolated_conformance, monkeypatch, capsys):
+def test_complete_banks_retain_every_repeat_and_reset_cost_samples(monkeypatch, capsys):
+    isolated_conformance = _isolated_conformance(monkeypatch)
     harness = isolated_conformance
     assert harness.SCENARIOS
     repeats = 3
@@ -70,7 +71,8 @@ def test_complete_banks_retain_every_repeat_and_reset_cost_samples(isolated_conf
         assert f"planned invocations={invocations}" in output
 
 
-def test_intent_cases_reject_a_correct_action_with_the_wrong_intent(isolated_conformance, monkeypatch):
+def test_intent_cases_reject_a_correct_action_with_the_wrong_intent(monkeypatch):
+    isolated_conformance = _isolated_conformance(monkeypatch)
     harness = isolated_conformance
     for scenario in harness.SCENARIOS:
         if scenario.expect_intent is None:
@@ -84,7 +86,8 @@ def test_intent_cases_reject_a_correct_action_with_the_wrong_intent(isolated_con
             assert (result.hits, result.errors) == (0, 0), scenario.label
 
 
-def test_one_unrequested_action_fails_even_when_all_category_floors_pass(isolated_conformance, monkeypatch):
+def test_one_unrequested_action_fails_even_when_all_category_floors_pass(monkeypatch):
+    isolated_conformance = _isolated_conformance(monkeypatch)
     harness = isolated_conformance
     outcomes = [correct_outcome(scenario) for scenario in harness.SCENARIOS]
     index = next(i for i, scenario in enumerate(harness.SCENARIOS) if scenario.category == "end")
@@ -98,7 +101,8 @@ def test_one_unrequested_action_fails_even_when_all_category_floors_pass(isolate
     assert error.value.code == 1
 
 
-def test_pending_request_loss_and_narrated_completion_fail_at_scenario_entry(isolated_conformance, monkeypatch):
+def test_pending_request_loss_and_narrated_completion_fail_at_scenario_entry(monkeypatch):
+    isolated_conformance = _isolated_conformance(monkeypatch)
     harness = isolated_conformance
     checked = set()
     for scenario in harness.SCENARIOS:
@@ -109,7 +113,8 @@ def test_pending_request_loss_and_narrated_completion_fail_at_scenario_entry(iso
         monkeypatch.setattr(harness, "decide_action", AsyncMock(return_value=replace(correct, pending_actions=wrong)))
         result = asyncio.run(harness.run_scenario(scenario, 1))
         assert (result.hits, result.errors) == (0, 0), scenario.label
-        assert harness.decide_action.await_args.args[-1] == dict(scenario.completed_actions)
+        assert harness.decide_action.await_args.args[-2] == dict(scenario.completed_actions)
+        assert harness.decide_action.await_args.args[-1] is False
         checked.add(scenario.label)
     assert {
         "hold callback despite an unsupported refusal",
@@ -120,7 +125,8 @@ def test_pending_request_loss_and_narrated_completion_fail_at_scenario_entry(iso
     } <= checked
 
 
-def test_inconclusive_banks_neither_retry_nor_hide_exhausted_attempts(isolated_conformance, monkeypatch, capsys):
+def test_inconclusive_banks_neither_retry_nor_hide_exhausted_attempts(monkeypatch, capsys):
+    isolated_conformance = _isolated_conformance(monkeypatch)
     harness = isolated_conformance
     invocations = len(harness.SCENARIOS) * 3
     for recovers_after_bank in (True, False):
@@ -143,7 +149,8 @@ def test_inconclusive_banks_neither_retry_nor_hide_exhausted_attempts(isolated_c
         assert "cost/turn: unknown" in output
 
 
-def test_failed_invocations_remain_ordered_and_cannot_be_scored_as_stay(isolated_conformance, monkeypatch):
+def test_failed_invocations_remain_ordered_and_cannot_be_scored_as_stay(monkeypatch):
+    isolated_conformance = _isolated_conformance(monkeypatch)
     harness = isolated_conformance
     scenario = next(case for case in harness.SCENARIOS if case.category == "stay")
     decide = AsyncMock(
@@ -162,7 +169,8 @@ def test_failed_invocations_remain_ordered_and_cannot_be_scored_as_stay(isolated
     assert harness.score([result])["stay"].verdict == harness.INCONCLUSIVE
 
 
-def test_invalid_repeat_counts_are_rejected_before_any_invocation(isolated_conformance, monkeypatch):
+def test_invalid_repeat_counts_are_rejected_before_any_invocation(monkeypatch):
+    isolated_conformance = _isolated_conformance(monkeypatch)
     harness = isolated_conformance
     decide = AsyncMock()
     monkeypatch.setattr(harness, "decide_action", decide)
@@ -175,10 +183,16 @@ def test_invalid_repeat_counts_are_rejected_before_any_invocation(isolated_confo
             asyncio.run(harness.run_scenario(harness.SCENARIOS[0], repeats))
     with pytest.raises(TypeError):
         harness.run_scenario(harness.SCENARIOS[0])
+    for flags in (["--concurrency", "0"], ["--only", "no such scenario"]):
+        monkeypatch.setattr(sys, "argv", ["check_control_conformance", "--repeats", "1", *flags])
+        with pytest.raises(SystemExit) as error:
+            asyncio.run(harness.main())
+        assert error.value.code == 2
     decide.assert_not_awaited()
 
 
-def test_cli_identity_and_cost_use_bound_model_provider_and_cached_usage(isolated_conformance, monkeypatch, capsys):
+def test_cli_identity_and_cost_use_bound_model_provider_and_cached_usage(monkeypatch, capsys):
+    isolated_conformance = _isolated_conformance(monkeypatch)
     harness = isolated_conformance
     variants = [
         ("yandex", DEFAULT_AGENT_MODEL, "0.009000 RUB"),
@@ -204,11 +218,8 @@ def test_cli_identity_and_cost_use_bound_model_provider_and_cached_usage(isolate
         assert f"n={len(harness.SCENARIOS)}" in output
 
 
-def test_missing_rates_are_unknown_and_explicit_zero_and_currency_are_preserved(
-    isolated_conformance,
-    monkeypatch,
-    capsys,
-):
+def test_missing_rates_are_unknown_and_explicit_zero_and_currency_are_preserved(monkeypatch, capsys):
+    isolated_conformance = _isolated_conformance(monkeypatch)
     harness = isolated_conformance
     spec = MODEL_REGISTRY[DEFAULT_AGENT_MODEL]
     units = (Unit.INPUT_TEXT_TOKEN, Unit.CACHED_INPUT_TEXT_TOKEN, Unit.OUTPUT_TEXT_TOKEN)
@@ -227,7 +238,8 @@ def test_missing_rates_are_unknown_and_explicit_zero_and_currency_are_preserved(
         assert f"cost/turn: {expected}" in capsys.readouterr().out, (rates, currency)
 
 
-def test_unmapped_or_missing_usage_never_becomes_a_complete_cost_estimate(isolated_conformance, monkeypatch, capsys):
+def test_unmapped_or_missing_usage_never_becomes_a_complete_cost_estimate(monkeypatch, capsys):
+    isolated_conformance = _isolated_conformance(monkeypatch)
     harness = isolated_conformance
     usage = correct_outcome(harness.SCENARIOS[0]).usage
     variants = [
@@ -247,12 +259,18 @@ def test_unmapped_or_missing_usage_never_becomes_a_complete_cost_estimate(isolat
         assert "cost/turn: unknown" in capsys.readouterr().out, samples
 
 
-def test_every_scenario_requires_exact_side_actions_at_the_scorer_entry(isolated_conformance, monkeypatch):
+def test_every_scenario_requires_exact_side_actions_at_the_scorer_entry(monkeypatch):
+    isolated_conformance = _isolated_conformance(monkeypatch)
     harness = isolated_conformance
     assert harness.SCENARIOS
     for scenario in harness.SCENARIOS:
         good = correct_outcome(scenario)
-        extra = next(action for action in harness.SideActionEnum if action not in scenario.expect_actions)
+        extra = next(
+            action
+            for action in harness.SideActionEnum
+            if action not in scenario.expect_actions
+            and not (scenario.absorbs_repeat_booking and action is harness.SideActionEnum.SCHEDULE_CALLBACK)
+        )
         variants = [good, replace(good, actions=[*good.actions, extra])]
         if good.actions:
             variants.append(replace(good, actions=[]))
@@ -262,3 +280,118 @@ def test_every_scenario_requires_exact_side_actions_at_the_scorer_entry(isolated
             assert (result.hits, result.errors) == (int(index == 0), 0), (scenario.label, outcome.actions)
             if index == 1:
                 assert extra.value in result.outcomes[0], scenario.label
+
+
+ABSORBING = {
+    "end after a completed callback",
+    "end while keeping a booked callback",
+    "end with thanks after a timed callback report",
+    "end while waiting after an ASAP callback report",
+    "end with agreement after a moved callback report",
+    "not-end assistant goodbye is not caller goodbye",
+}
+
+
+def test_only_scenarios_that_add_no_new_terms_to_a_completed_booking_absorb_its_repeat(monkeypatch):
+    isolated_conformance = _isolated_conformance(monkeypatch)
+    harness = isolated_conformance
+    absorbing = [scenario for scenario in harness.SCENARIOS if scenario.absorbs_repeat_booking]
+    assert {scenario.label for scenario in absorbing} == ABSORBING
+    for scenario in absorbing:
+        assert harness.SideActionEnum.SCHEDULE_CALLBACK in dict(scenario.completed_actions), scenario.label
+        assert harness.SideActionEnum.SCHEDULE_CALLBACK not in scenario.expect_actions, scenario.label
+
+
+def test_a_repeat_of_the_completed_booking_is_reported_and_absorbed_only_where_declared(monkeypatch):
+    isolated_conformance = _isolated_conformance(monkeypatch)
+    harness = isolated_conformance
+    completed = [scenario for scenario in harness.SCENARIOS if scenario.completed_actions]
+    assert {scenario.label for scenario in completed} > ABSORBING
+    for scenario in completed:
+        good = correct_outcome(scenario)
+        repeat = replace(good, actions=[*good.actions, harness.SideActionEnum.SCHEDULE_CALLBACK])
+        monkeypatch.setattr(harness, "decide_action", AsyncMock(return_value=repeat))
+        result = asyncio.run(harness.run_scenario(scenario, 1))
+        absorbed = scenario.label in ABSORBING
+        assert (result.hits, result.unexpected_actions, result.absorbed_repeats) == (
+            (1, 0, 1) if absorbed else (0, 1, 0)
+        ), scenario.label
+        assert ("absorbed=schedule_callback" in result.outcomes[0]) is absorbed
+
+
+def test_an_absorbed_repeat_booking_is_reported_without_failing_the_bank(monkeypatch, capsys):
+    isolated_conformance = _isolated_conformance(monkeypatch)
+    harness = isolated_conformance
+    outcomes = []
+    for scenario in harness.SCENARIOS:
+        good = correct_outcome(scenario)
+        if scenario.label in ABSORBING:
+            good = replace(good, actions=[*good.actions, harness.SideActionEnum.SCHEDULE_CALLBACK])
+        outcomes.append(good)
+    monkeypatch.setattr(harness, "decide_action", AsyncMock(side_effect=outcomes))
+    monkeypatch.setattr(sys, "argv", ["check_control_conformance", "--repeats", "1"])
+
+    asyncio.run(harness.main())
+
+    output = capsys.readouterr().out
+    assert "UNREQUESTED ACTIONS" not in output
+    assert "repeat bookings absorbed by the committed terms [baseline]" in output
+    assert all(f"{label} (1/1)" in output for label in ABSORBING)
+    assert "control plane holds" in output
+
+
+class ScriptedAgent:
+    def __init__(self, action):
+        self.decision = ControlDecision(action=action, target_index=0, confidence=0.9)
+
+    async def run(self, prompt, instructions):
+        await asyncio.sleep(0)
+        return SimpleNamespace(output=self.decision, usage=RunUsage(input_tokens=10, output_tokens=5))
+
+
+class SuspendingTimeout:
+    def __init__(self, _seconds):
+        pass
+
+    async def __aenter__(self):
+        await asyncio.sleep(0)
+
+    async def __aexit__(self, *_args):
+        return False
+
+
+def test_concurrent_arms_each_answer_with_their_own_agent(monkeypatch):
+    isolated_conformance = _isolated_conformance(monkeypatch)
+    harness = isolated_conformance
+    monkeypatch.setattr(harness.control_module.asyncio, "timeout", SuspendingTimeout)
+    scenario = next(scenario for scenario in harness.SCENARIOS if scenario.label == "end clear goodbye")
+    arms = {
+        harness.BASELINE_ARM: ScriptedAgent(harness.ControlAction.END),
+        harness.CANDIDATE_ARM: ScriptedAgent(harness.ControlAction.STAY),
+    }
+
+    results = asyncio.run(harness._evaluate(4, arms, 8, [scenario]))
+
+    assert results[harness.BASELINE_ARM][0].outcomes == ("end pending=[]",) * 4
+    assert results[harness.CANDIDATE_ARM][0].outcomes == ("stay pending=[]",) * 4
+
+
+def test_only_runs_the_named_scenarios_in_suite_order(monkeypatch, capsys):
+    isolated_conformance = _isolated_conformance(monkeypatch)
+    harness = isolated_conformance
+    first, second = harness.SCENARIOS[1], harness.SCENARIOS[3]
+    outcomes = [correct_outcome(scenario) for scenario in (first, second) for _ in range(2)]
+    monkeypatch.setattr(harness, "decide_action", AsyncMock(side_effect=outcomes))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["check_control_conformance", "--repeats", "2", "--only", second.label, first.label],
+    )
+
+    asyncio.run(harness.main())
+
+    output = capsys.readouterr().out
+    assert harness.decide_action.await_count == 4
+    assert output.count("outcomes=") == 2
+    assert output.index(first.label) < output.index(second.label)
+    assert "scenarios=2" in output

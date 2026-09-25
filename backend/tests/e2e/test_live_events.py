@@ -10,11 +10,11 @@ import httpx2
 import orjson
 import pytest
 from livekit import api
+
+from src.infrastructure.livekit import livekit_api
 from tests.e2e.conftest import APP_BASE_URL, login
 from tests.e2e.fake_yandex import GREETING
 from tests.e2e.seed import WEB_CALLER_PASSWORD, seed_dashboard_user
-
-from src.infrastructure.livekit import livekit_api
 
 logger = logging.getLogger(__name__)
 

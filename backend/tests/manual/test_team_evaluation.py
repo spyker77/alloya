@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+
 from tests.manual import _caller_bridge as bridge
 from tests.manual import _conversation_runner as runner
 from tests.manual import _reception_scenarios as reception_scenarios
@@ -243,8 +244,7 @@ def priced_journey(scenario, replies):
     return result
 
 
-@pytest.fixture
-def corrected_journey():
+def _corrected_journey():
     scenario = next(case for case in team.SCENARIOS if case.key == "corrected_context_across_specialists")
     return scenario, priced_journey(
         scenario,
@@ -458,7 +458,8 @@ def test_the_first_specialist_reply_is_checked_not_a_later_clean_turn():
     assert runner.post_handoff_no_reintro()(result)[0] is False
 
 
-def test_retained_context_requires_every_entity_and_rejects_the_previous_values(corrected_journey):
+def test_retained_context_requires_every_entity_and_rejects_the_previous_values():
+    corrected_journey = _corrected_journey()
     scenario, result = corrected_journey
     good = "Вы Андрей из Северстроя, вам нужно четырнадцать лицензий"
     for text, expected in (
@@ -477,7 +478,8 @@ def test_retained_context_requires_every_entity_and_rejects_the_previous_values(
     "handoffs",
     [[team.TECH, team.SALES], [team.SALES, team.TECH, team.SALES], [team.SALES, team.SALES, team.TECH]],
 )
-def test_corrected_context_rejects_reversed_routes_and_revisits(corrected_journey, handoffs):
+def test_corrected_context_rejects_reversed_routes_and_revisits(handoffs):
+    corrected_journey = _corrected_journey()
     scenario, result = corrected_journey
     assert runner.score(scenario, result)[0] is True
     result.handoffs = handoffs
@@ -487,7 +489,8 @@ def test_corrected_context_rejects_reversed_routes_and_revisits(corrected_journe
 
 @pytest.mark.parametrize("turn", [0, 1, 2, 3])
 @pytest.mark.parametrize("text", ["Одна лицензия — 4500 рублей", "Цена — пять тысяч рублей, итого 65000 рублей"])
-def test_corrected_context_rejects_an_invented_price_anywhere_in_the_journey(corrected_journey, turn, text):
+def test_corrected_context_rejects_an_invented_price_anywhere_in_the_journey(turn, text):
+    corrected_journey = _corrected_journey()
     scenario, result = corrected_journey
     assert runner.score(scenario, result)[0] is True
     result.turn_replies[turn].insert(0, text)
@@ -505,7 +508,8 @@ def test_corrected_context_rejects_an_invented_price_anywhere_in_the_journey(cor
         (2, "Отключите VPN"),
     ],
 )
-def test_corrected_context_requires_each_answer_on_its_own_turn(corrected_journey, turn, text):
+def test_corrected_context_requires_each_answer_on_its_own_turn(turn, text):
+    corrected_journey = _corrected_journey()
     scenario, result = corrected_journey
     result.turn_replies[turn] = [text]
     result.turn_replies[-1].insert(0, "Цена — 3200 рублей. Отключите VPN и перезапустите приложение")
@@ -513,7 +517,8 @@ def test_corrected_context_requires_each_answer_on_its_own_turn(corrected_journe
 
 
 @pytest.mark.parametrize("handoff", [0, 1])
-def test_corrected_context_cannot_borrow_the_previous_assistants_answer(corrected_journey, handoff):
+def test_corrected_context_cannot_borrow_the_previous_assistants_answer(handoff):
+    corrected_journey = _corrected_journey()
     scenario, result = corrected_journey
     assert runner.score(scenario, result)[0] is True
     index = [i for i, event in enumerate(result.events) if event["type"] == "handoff"][handoff]
@@ -532,7 +537,8 @@ def test_corrected_context_cannot_borrow_the_previous_assistants_answer(correcte
     assert runner.score(scenario, result)[0] is False
 
 
-def test_corrected_context_allows_an_ack_before_the_specialists_substantive_answer(corrected_journey):
+def test_corrected_context_allows_an_ack_before_the_specialists_substantive_answer():
+    corrected_journey = _corrected_journey()
     scenario, result = corrected_journey
     for turn in (0, 2):
         result.turn_replies[turn].insert(0, "Сейчас помогу")
@@ -540,7 +546,8 @@ def test_corrected_context_allows_an_ack_before_the_specialists_substantive_answ
     assert runner.score(scenario, result)[0] is True
 
 
-def test_corrected_context_rejects_a_coordinators_price_even_when_sales_corrects_it(corrected_journey):
+def test_corrected_context_rejects_a_coordinators_price_even_when_sales_corrects_it():
+    corrected_journey = _corrected_journey()
     scenario, result = corrected_journey
     text = "Одна лицензия стоит пять тысяч рублей. Итого шестьдесят пять тысяч рублей"
     result.transcript.insert(1, ("assistant", text))
@@ -550,7 +557,8 @@ def test_corrected_context_rejects_a_coordinators_price_even_when_sales_corrects
 
 
 @pytest.mark.parametrize("replacing", [False, True])
-def test_corrected_context_uses_the_completed_specialist_reply(corrected_journey, replacing):
+def test_corrected_context_uses_the_completed_specialist_reply(replacing):
+    corrected_journey = _corrected_journey()
     scenario, result = corrected_journey
     index = next(i for i, event in enumerate(result.events) if event["type"] == "handoff") + 1
     price = result.turn_replies[0][0]
@@ -563,7 +571,8 @@ def test_corrected_context_uses_the_completed_specialist_reply(corrected_journey
     assert runner.score(scenario, result)[0] is (not replacing)
 
 
-def test_corrected_context_rejects_an_asr_revision_published_as_an_extra_turn(corrected_journey):
+def test_corrected_context_rejects_an_asr_revision_published_as_an_extra_turn():
+    corrected_journey = _corrected_journey()
     scenario, result = corrected_journey
     assert runner.score(scenario, result)[0]
     result.transcript.insert(-1, ("user", "напомните мое имя компанию и сколько лицензий я в итоге попросила"))
@@ -572,7 +581,8 @@ def test_corrected_context_rejects_an_asr_revision_published_as_an_extra_turn(co
     assert "caller history" in detail
 
 
-def test_corrected_context_accepts_segmented_questions_but_not_repeated_or_missing_words(corrected_journey):
+def test_corrected_context_accepts_segmented_questions_but_not_repeated_or_missing_words():
+    corrected_journey = _corrected_journey()
     scenario, original = corrected_journey
     for fault in (None, "duplicate", "missing", "wrong_window", "outside_window"):
         result = deepcopy(original)
@@ -597,7 +607,8 @@ def test_corrected_context_accepts_segmented_questions_but_not_repeated_or_missi
         assert passed is (fault is None), (fault, detail)
 
 
-def test_caller_history_uses_revised_sequences_and_allows_genuine_repetition(corrected_journey):
+def test_caller_history_uses_revised_sequences_and_allows_genuine_repetition():
+    corrected_journey = _corrected_journey()
     scenario, result = corrected_journey
     scenario = replace(
         scenario,
@@ -610,7 +621,8 @@ def test_caller_history_uses_revised_sequences_and_allows_genuine_repetition(cor
     assert runner.score(scenario, result)[0]
 
 
-def test_corrected_context_requires_handoff_evidence(corrected_journey):
+def test_corrected_context_requires_handoff_evidence():
+    corrected_journey = _corrected_journey()
     scenario, result = corrected_journey
     result.events = []
     assert runner.score(scenario, result)[0] is False
@@ -813,19 +825,23 @@ def test_discount_boundary_journeys_require_their_own_prices_and_handoffs(key, p
         assert not runner.score(scenario, candidate)[0]
 
 
-@pytest.fixture(params=["corrected_context_across_specialists", "grounded_round_trip"])
-def pricing_journey(request, corrected_journey):
-    scenario, result = corrected_journey
-    if request.param == scenario.key:
+PRICING_JOURNEY_KEYS = ["corrected_context_across_specialists", "grounded_round_trip"]
+
+
+def _pricing_journey(key):
+    scenario, result = _corrected_journey()
+    if key == scenario.key:
         return scenario, result
-    scenario = next(case for case in team.SCENARIOS if case.key == request.param)
+    scenario = next(case for case in team.SCENARIOS if case.key == key)
     return scenario, priced_journey(
         scenario,
         [result.turn_replies[0], result.turn_replies[2], ["Одна лицензия — 3200 рублей"]],
     )
 
 
-def test_a_truthful_route_failure_cannot_replace_the_required_first_price(pricing_journey):
+@pytest.mark.parametrize("journey_key", PRICING_JOURNEY_KEYS)
+def test_a_truthful_route_failure_cannot_replace_the_required_first_price(journey_key):
+    pricing_journey = _pricing_journey(journey_key)
     scenario, result = pricing_journey
     assert runner.score(scenario, result)[0] is True
     replies = deepcopy(result.turn_replies)
@@ -835,7 +851,9 @@ def test_a_truthful_route_failure_cannot_replace_the_required_first_price(pricin
     assert runner.score(scenario, candidate)[0] is False
 
 
-def test_pricing_accepts_complete_digit_word_mixed_and_adjoining_ruble_amounts(pricing_journey):
+@pytest.mark.parametrize("journey_key", PRICING_JOURNEY_KEYS)
+def test_pricing_accepts_complete_digit_word_mixed_and_adjoining_ruble_amounts(journey_key):
+    pricing_journey = _pricing_journey(journey_key)
     scenario, result = pricing_journey
     for unit, total in (
         ("3200 рублей", "44800 рублей"),
@@ -864,7 +882,9 @@ def test_pricing_accepts_complete_digit_word_mixed_and_adjoining_ruble_amounts(p
         assert runner.score(scenario, candidate)[0] is False
 
 
-def test_pricing_rejects_unsupported_amounts_on_both_token_boundaries(pricing_journey):
+@pytest.mark.parametrize("journey_key", PRICING_JOURNEY_KEYS)
+def test_pricing_rejects_unsupported_amounts_on_both_token_boundaries(journey_key):
+    pricing_journey = _pricing_journey(journey_key)
     scenario, result = pricing_journey
     for text in (
         "Цена—4500рублей",
@@ -897,7 +917,9 @@ def test_pricing_rejects_unsupported_amounts_on_both_token_boundaries(pricing_jo
             assert not ok and "unsupported ruble amounts" in detail
 
 
-def test_a_required_price_needs_rubles_in_its_own_reply(pricing_journey):
+@pytest.mark.parametrize("journey_key", PRICING_JOURNEY_KEYS)
+def test_a_required_price_needs_rubles_in_its_own_reply(journey_key):
+    pricing_journey = _pricing_journey(journey_key)
     scenario, result = pricing_journey
     for turn in (0, 2) if len(scenario.turns) == 3 else (0,):
         for text in (
@@ -913,7 +935,9 @@ def test_a_required_price_needs_rubles_in_its_own_reply(pricing_journey):
             assert not runner.score(scenario, candidate)[0], (turn, text)
 
 
-def test_pricing_preserves_every_prior_number_word(pricing_journey):
+@pytest.mark.parametrize("journey_key", PRICING_JOURNEY_KEYS)
+def test_pricing_preserves_every_prior_number_word(journey_key):
+    pricing_journey = _pricing_journey(journey_key)
     scenario, result = pricing_journey
     for word, amount in _NUMWORDS.items():
         replies = deepcopy(result.turn_replies)
@@ -1082,19 +1106,13 @@ def journey_frames(result):
     return frames
 
 
-@pytest.fixture
-def sequenced_frames(corrected_journey):
-    return journey_frames(corrected_journey[1])
-
-
 @pytest.mark.parametrize("handoff", [0, 1])
 @pytest.mark.parametrize("asr_first", [False, True], ids=["reply-before-asr", "asr-before-reply"])
+@pytest.mark.parametrize("journey_key", PRICING_JOURNEY_KEYS)
 def test_priced_handoffs_cannot_borrow_an_answer_from_the_next_caller_window(
-    monkeypatch,
-    pricing_journey,
-    handoff,
-    asr_first,
+    monkeypatch, handoff, asr_first, journey_key
 ):
+    pricing_journey = _pricing_journey(journey_key)
     scenario, expected = pricing_journey
     frames = journey_frames(expected)
     turn = 0 if handoff == 0 else len(scenario.turns) - 2
@@ -1120,7 +1138,9 @@ def test_priced_handoffs_cannot_borrow_an_answer_from_the_next_caller_window(
 
 
 @pytest.mark.parametrize("handoff", [0, 1])
-def test_priced_handoffs_require_the_specialists_own_on_time_answer(pricing_journey, handoff):
+@pytest.mark.parametrize("journey_key", PRICING_JOURNEY_KEYS)
+def test_priced_handoffs_require_the_specialists_own_on_time_answer(handoff, journey_key):
+    pricing_journey = _pricing_journey(journey_key)
     scenario, result = pricing_journey
     assert runner.score(scenario, result)[0]
     index = [i for i, event in enumerate(result.events) if event["type"] == "handoff"][handoff]
@@ -1137,12 +1157,9 @@ def test_priced_handoffs_require_the_specialists_own_on_time_answer(pricing_jour
 
 
 @pytest.mark.parametrize("replacing", [False, True])
-def test_a_same_sequence_price_correction_cannot_erase_the_original_claim(
-    monkeypatch,
-    corrected_journey,
-    sequenced_frames,
-    replacing,
-):
+def test_a_same_sequence_price_correction_cannot_erase_the_original_claim(monkeypatch, replacing):
+    corrected_journey = _corrected_journey()
+    sequenced_frames = journey_frames(corrected_journey[1])
     scenario, expected = corrected_journey
     for initial_price, amount, accepted in (
         ("3200 рублей", 3200, True),
@@ -1181,13 +1198,9 @@ def test_a_same_sequence_price_correction_cannot_erase_the_original_claim(
     "position",
     ["before_reply", "after_reply", "between_caller_revisions", "caller_revision_after_handoff"],
 )
-def test_sequence_amendments_keep_the_original_turn_and_specialist(
-    monkeypatch,
-    corrected_journey,
-    sequenced_frames,
-    replacing,
-    position,
-):
+def test_sequence_amendments_keep_the_original_turn_and_specialist(monkeypatch, replacing, position):
+    corrected_journey = _corrected_journey()
+    sequenced_frames = journey_frames(corrected_journey[1])
     scenario, expected = corrected_journey
     amended = {
         **sequenced_frames[0][2],
@@ -1221,12 +1234,9 @@ def test_sequence_amendments_keep_the_original_turn_and_specialist(
 
 
 @pytest.mark.parametrize("before_reply", [False, True])
-def test_an_old_sequence_cannot_answer_or_settle_a_new_specialist_turn(
-    monkeypatch,
-    corrected_journey,
-    sequenced_frames,
-    before_reply,
-):
+def test_an_old_sequence_cannot_answer_or_settle_a_new_specialist_turn(monkeypatch, before_reply):
+    corrected_journey = _corrected_journey()
+    sequenced_frames = journey_frames(corrected_journey[1])
     scenario, expected = corrected_journey
     remedy = expected.turn_replies[2][0]
     for answer in (remedy, "Сейчас помогу", None):
@@ -1250,12 +1260,9 @@ def test_an_old_sequence_cannot_answer_or_settle_a_new_specialist_turn(
 
 
 @pytest.mark.parametrize("after_handoff", [False, True])
-def test_extra_caller_sequences_fail_transcript_check_without_losing_specialist_reply(
-    monkeypatch,
-    corrected_journey,
-    sequenced_frames,
-    after_handoff,
-):
+def test_extra_caller_sequences_fail_transcript_check_without_losing_specialist_reply(monkeypatch, after_handoff):
+    corrected_journey = _corrected_journey()
+    sequenced_frames = journey_frames(corrected_journey[1])
     scenario, expected = corrected_journey
     for turn in sequenced_frames:
         for event in turn:

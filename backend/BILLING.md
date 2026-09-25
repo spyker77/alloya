@@ -137,7 +137,7 @@ predating the reservation do not block unrelated later rentals. See
 
 `services/payment_purchase.py:PurchaseMixin` creates a durable PENDING attempt before provider I/O.
 Every purchase route that can move money, including the SBP QR for a subscription, requires a
-verified owner (`tests/api/test_verification_gate.py` is the completeness matrix).
+verified owner (`tests/security/test_auth_verification_gate.py` is the completeness matrix).
 Reuse/debounce is scoped to the requested terms, provider and channel; a different request is not
 the same attempt. An identical initial card checkout reuses its pending order throughout the
 existing card lifetime (`payment_lifetime.py:pending_can_still_settle`), not just the double-click

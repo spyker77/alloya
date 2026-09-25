@@ -25,8 +25,8 @@ def test_currency_symbol_returns_canonical(currency, expected_symbol):
         (100, CurrencyEnum.RUB, "1\u00a0₽"),
         (99, CurrencyEnum.RUB, "0,99\u00a0₽"),
         (12_500, CurrencyEnum.RUB, "125\u00a0₽"),
-        (12_550, CurrencyEnum.RUB, "125,50\u00a0₽"),  # ru decimal comma, not a dot
-        (1_000_000_000, CurrencyEnum.RUB, "10\u00a0000\u00a0000\u00a0₽"),  # grouped, was "10000000 ₽"
+        (12_550, CurrencyEnum.RUB, "125,50\u00a0₽"),
+        (1_000_000_000, CurrencyEnum.RUB, "10\u00a0000\u00a0000\u00a0₽"),
         (1_000_050, CurrencyEnum.RUB, "10\u00a0000,50\u00a0₽"),
         (-12_550, CurrencyEnum.RUB, "-125,50\u00a0₽"),
         (12_500, CurrencyEnum.BYN, "125\u00a0Br"),

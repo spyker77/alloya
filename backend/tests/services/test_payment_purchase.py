@@ -29,7 +29,7 @@ from src.infrastructure.payments.base import (
     WireProvider,
 )
 from src.middleware import setup_exception_handlers
-from src.models.billing import BillingPlan, LegalEntityProfile, Payment, Subscription
+from src.models.billing import LegalEntityProfile, Payment, Subscription
 from src.models.financial_archive import FinancialArchive
 from src.models.workspace import Workspace
 from src.services.payment import PaymentService
@@ -46,32 +46,6 @@ from src.services.payment_errors import (
 from src.services.payment_metadata import PARTNER_ATTRIBUTION_CAPTURED_KEY
 from src.services.workspace import WorkspaceNotFound, WorkspaceService
 from src.utils.time_utils import utcnow
-
-
-@pytest.fixture
-async def purchase_world(committed_billing_world):
-    world = committed_billing_world
-    async with async_session_maker() as db:
-        plan = await db.get(BillingPlan, world.plan_id)
-        plan.is_active = True
-        subscription = await db.get(Subscription, world.subscription_id)
-        subscription.status = SubscriptionStatusEnum.CANCELLED
-        db.add(
-            LegalEntityProfile(
-                workspace_id=world.workspace_id,
-                legal_form=LegalFormEnum.RU_LLC,
-                entity_name="ООО Purchase",
-                tax_id="7712345678",
-                tax_id_kind=TaxIdKindEnum.INN_RU_ORG,
-                legal_address="Москва",
-                contact_email="billing@example.com",
-            )
-        )
-        await db.commit()
-    yield world
-    async with async_session_maker() as db:
-        await db.execute(delete(FinancialArchive).where(FinancialArchive.workspace_id == world.workspace_id))
-        await db.commit()
 
 
 async def _purchase_for_rail(db, world, rail):

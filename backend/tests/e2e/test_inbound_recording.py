@@ -24,7 +24,7 @@ async def test_recording_enabled_call_records_the_whole_call_and_bills_it(
     assert call.recording_key == f"recordings/{call.id}.mp3"
     assert call.recording_peaks
     stored = await get_file(call.recording_key)
-    assert stored and stored[:2] in (b"\xff\xfb", b"\xff\xf3", b"ID")  # a real mp3 reached the bucket, not 0 bytes
+    assert stored and stored[:2] in (b"\xff\xfb", b"\xff\xf3", b"ID")
 
     wallclock = (call.ended_at - call.started_at).total_seconds()
     ratio = call.recording_duration / wallclock
@@ -37,4 +37,4 @@ async def test_recording_enabled_call_records_the_whole_call_and_bills_it(
     )
 
     assert ratio == pytest.approx(1.0, abs=0.1)
-    assert call.duration == int(wallclock)  # billed on the call, never on the artifact
+    assert call.duration == int(wallclock)

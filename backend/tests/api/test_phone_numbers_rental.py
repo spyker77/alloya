@@ -3,7 +3,6 @@ from typing import Any
 
 import pytest
 from sqlalchemy import select
-from tests.conftest import FakeRentalManager
 
 from src.enums.billing import SubscriptionStatusEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
@@ -19,6 +18,7 @@ from src.services.numbers import (
     UnsupportedCountryError,
 )
 from src.utils.time_utils import utcnow
+from tests.conftest import FakeRentalManager
 
 
 def _rental_payload(**overrides) -> dict[str, Any]:
@@ -402,7 +402,6 @@ async def test_rental_numbers_lists_pooled_first_with_zero_setup(
     assert response.status_code == 200
     body = response.json()
     assert len(body) == 2
-    # The reclaimed number leads the list and carries no setup fee («0 ₽ подключение»).
     assert body[0]["phone_number"] == "+74950009101"
     assert body[0]["setup_fee_minor"] == 0
     assert body[0]["monthly_fee_minor"] == 21_000
@@ -443,6 +442,6 @@ async def test_rent_pooled_number_by_code_debits_monthly_only(
     assert body["id"] == str(pooled.id)
     assert body["phone_number"] == "+74950009102"
     assert body["status"] == "active"
-    assert manager.attach_calls == []  # claimed, not bought
+    assert manager.attach_calls == []
     await db_session.refresh(sub)
-    assert sub.credit_balance == 100_000 - 21_000  # monthly only, no setup fee
+    assert sub.credit_balance == 100_000 - 21_000

@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 
 import numpy as np
 import pytest
+
 from tests.manual import _caller_bridge as bridge
 from tests.manual import _web_call as web_call
 from tests.manual import check_data_capture as capture
@@ -109,15 +110,15 @@ def test_audio_buffer_preserves_order_tail_and_bounds_backlog():
     buffer = AudioBuffer(60)
     pcm = b"\x01\x02" * (FRAME_BYTES + 20)
     for offset in range(0, len(pcm), 14):
-        buffer.append(pcm[offset : offset + 14])
+        buffer.append(pcm[offset : offset + 14], None)
     assert b"".join(buffer.frame(i * 0.04) for i in range(3)) == pcm.ljust(FRAME_BYTES * 3, b"\0")
     assert buffer.frame(0.12) == bytes(FRAME_BYTES)
     with pytest.raises(ValueError):
-        buffer.append(b"a")
+        buffer.append(b"a", None)
     with pytest.raises(BufferError):
-        buffer.append(bytes(PCM_RATE * 2 * 60 + 2))
+        buffer.append(bytes(PCM_RATE * 2 * 60 + 2), None)
     assert not buffer.pending
-    buffer.append(b"\x01\x02")
+    buffer.append(b"\x01\x02", None)
     assert buffer.clear() == 2
     assert buffer.frame(0.16) == bytes(FRAME_BYTES)
 
@@ -125,7 +126,7 @@ def test_audio_buffer_preserves_order_tail_and_bounds_backlog():
 def test_playback_backlog_uses_the_run_budget_without_losing_a_long_answer():
     buffer = AudioBuffer(60)
     pcm = b"\x01\x02" * PCM_RATE * 45
-    buffer.append(pcm)
+    buffer.append(pcm, None)
     assert b"".join(buffer.frame(i * 0.04) for i in range(45 * 1000 // 40)) == pcm
     assert not buffer.pending
     for seconds in (0, -1, float("nan"), float("inf")):
@@ -137,14 +138,14 @@ def test_playback_drain_follows_actual_frames_streamed_arrivals_and_discard():
     buffer = AudioBuffer(2)
     first = b"\x01\x02" * (FRAME_BYTES // 2)
     tail = b"\x03\x04" * 240
-    buffer.append(first + tail)
+    buffer.append(first + tail, None)
     assert not buffer.drained(20)
     assert buffer.frame(20) == first
     assert not buffer.drained(30)
     assert buffer.frame(30) == tail.ljust(FRAME_BYTES, b"\0")
     assert not buffer.drained(30.009)
     assert buffer.drained(30.011)
-    buffer.append(first)
+    buffer.append(first, None)
     assert not buffer.drained(31)
     assert buffer.clear() == len(first)
     assert buffer.drained(31)
@@ -221,6 +222,8 @@ class Socket:
         self.sent.append(message)
         if self.on_send:
             self.on_send(message)
+        if message.get("type") == "end":
+            self.messages.put_nowait(None)
 
 
 @pytest.mark.parametrize("terminal", [None, {"type": "session.closed", "usage": {"seconds": 0}}])
@@ -373,3 +376,41 @@ def test_capture_rejects_an_ignored_model_override(monkeypatch, capsys):
         assert exited.value.code == 2
         assert "only with --caller gemini" in capsys.readouterr().err
     run.assert_not_awaited()
+
+
+def test_the_player_reports_utterances_the_way_the_widget_does():
+    buffer = AudioBuffer(60)
+    chunk = b"\x01\x02" * (FRAME_BYTES // 2)
+    buffer.append(chunk, "item-1")
+    buffer.append(chunk, "item-1")
+    assert buffer.take_transitions() == [{"type": "playback", "active": True}]
+    buffer.frame(0.0)
+    buffer.frame(0.04)
+    assert buffer.take_transitions() == []
+    buffer.frame(0.08)
+    assert buffer.take_transitions() == [
+        {"type": "playback_position", "item_id": "item-1", "played_ms": 80},
+        {"type": "playback", "active": False},
+    ]
+
+    buffer.append(chunk, "item-2")
+    buffer.append(chunk, "item-2")
+    buffer.frame(1.0)
+    assert buffer.clear() == FRAME_BYTES
+    assert buffer.take_transitions() == [
+        {"type": "playback", "active": True},
+        {"type": "playback_position", "item_id": "item-2", "played_ms": 40},
+        {"type": "playback", "active": False},
+    ]
+
+    buffer.append(chunk, None)
+    buffer.frame(2.0)
+    buffer.frame(2.04)
+    assert buffer.take_transitions() == [{"type": "playback", "active": True}, {"type": "playback", "active": False}]
+
+    buffer.append(chunk, "item-3")
+    buffer.frame(3.0)
+    buffer.append(chunk, "item-4")
+    buffer.frame(3.04)
+    buffer.frame(3.08)
+    assert buffer.take_transitions()[-2] == {"type": "playback_position", "item_id": "item-4", "played_ms": 40}

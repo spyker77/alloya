@@ -68,7 +68,6 @@ async def test_list_workspace_users(db_session, test_user):
 
 async def test_update_user_role(test_user, member_in_workspace, db_session):
     workspace_service = WorkspaceService(db_session)
-    # Create a second user in the same workspace.
     other_user = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
 
     updated = await workspace_service.update_user_role(
@@ -100,7 +99,6 @@ async def test_update_user_role_wrong_workspace(db_session, test_user, create_te
 
 async def test_remove_user_from_workspace(test_user, member_in_workspace, db_session):
     workspace_service = WorkspaceService(db_session)
-    # Create a second user in the same workspace.
     other_user = await member_in_workspace(test_user.workspace_id, WorkspaceRoleEnum.MEMBER)
 
     success = await workspace_service.remove_user_from_workspace(test_user.workspace_id, other_user.user.id)
@@ -273,7 +271,6 @@ async def test_accept_invite(db_session, create_test_user):
     owner = await create_test_user()
     new_user = await create_test_user()
 
-    # Remove new_user from their default workspace to simulate a user without a workspace.
     await db_session.execute(delete(WorkspaceMembership).where(WorkspaceMembership.user_id == new_user.user.id))
     await db_session.commit()
 
@@ -321,7 +318,6 @@ async def test_accept_invite_expired(db_session, create_test_user):
 
     invite = await workspace_service.create_invite(workspace_id=owner.workspace_id, created_by_id=owner.user.id)
 
-    # Manually expire the invite.
     invite.expires_at = utcnow() - timedelta(days=1)
     await db_session.commit()
 
@@ -343,7 +339,6 @@ async def test_accept_invite_max_uses_reached(db_session, create_test_user):
         max_uses=1,
     )
 
-    # Manually set uses to max.
     invite.uses = 1
     await db_session.commit()
 
@@ -353,7 +348,6 @@ async def test_accept_invite_max_uses_reached(db_session, create_test_user):
 
 
 async def test_accept_invite_user_already_in_target_workspace(db_session, create_test_user):
-    # A retry is idempotent and selects the same workspace without consuming a use.
     workspace_service = WorkspaceService(db_session)
     owner = await create_test_user()
 
@@ -370,10 +364,9 @@ async def test_accept_invite_user_already_in_target_workspace(db_session, create
 
 
 async def test_accept_invite_to_additional_workspace(db_session, create_test_user):
-    # User already in their own workspace can join an additional workspace via invite.
     workspace_service = WorkspaceService(db_session)
     owner = await create_test_user()
-    joiner = await create_test_user()  # Has their own auto-created workspace.
+    joiner = await create_test_user()
 
     invite = await workspace_service.create_invite(
         workspace_id=owner.workspace_id,
@@ -385,7 +378,6 @@ async def test_accept_invite_to_additional_workspace(db_session, create_test_use
 
     assert workspace is not None
     assert workspace.id == owner.workspace_id
-    # Joiner now has memberships in BOTH workspaces.
     memberships = await workspace_service.list_user_memberships(joiner.user.id)
     assert {m.workspace_id for m in memberships} == {joiner.workspace_id, owner.workspace_id}
 
@@ -442,7 +434,6 @@ async def test_transfer_ownership(create_test_user, db_session, member_in_worksp
     assert new_owner is not None
     assert new_owner.role == WorkspaceRoleEnum.OWNER
 
-    # Original owner should be demoted to ADMIN.
     owner_membership = (
         await db_session.execute(
             select(WorkspaceMembership).where(
@@ -468,7 +459,7 @@ async def test_transfer_ownership_to_admin(create_test_user, db_session, member_
 async def test_transfer_ownership_target_not_in_workspace(db_session, create_test_user):
     workspace_service = WorkspaceService(db_session)
     owner = await create_test_user()
-    outsider = await create_test_user()  # Different workspace.
+    outsider = await create_test_user()
 
     result = await workspace_service.transfer_ownership(owner.workspace_id, owner.user.id, outsider.user.id)
 
@@ -481,7 +472,6 @@ async def test_transfer_ownership_source_not_owner(create_test_user, db_session,
     admin = await member_in_workspace(owner.workspace_id, WorkspaceRoleEnum.ADMIN)
     member = await member_in_workspace(owner.workspace_id, WorkspaceRoleEnum.MEMBER)
 
-    # Admin tries to transfer — should fail (only owners can).
     result = await workspace_service.transfer_ownership(owner.workspace_id, admin.user.id, member.user.id)
 
     assert result is None
@@ -505,7 +495,7 @@ async def test_count_workspace_members(create_test_user, db_session, member_in_w
 
     count = await workspace_service.count_workspace_members(owner.workspace_id)
 
-    assert count == 4  # 1 owner + 3 members
+    assert count == 4
 
 
 async def test_delete_workspace(create_test_user, db_session):
@@ -513,7 +503,6 @@ async def test_delete_workspace(create_test_user, db_session):
     owner = await create_test_user()
     workspace_id = owner.workspace_id
 
-    # Detach user first so FK constraint doesn't block workspace deletion.
     await db_session.execute(delete(WorkspaceMembership).where(WorkspaceMembership.user_id == owner.user.id))
     await db_session.commit()
 
@@ -572,15 +561,14 @@ async def test_delete_workspace_pools_rented_phones_before_cascade(
     success = await workspace_service.delete_workspace(workspace_id)
 
     assert success is True
-    # The rented DID is pooled; the forwarding receiver tombstones — neither touches the provider.
     pooled_row = (await db_session.execute(select(PhoneNumber).where(PhoneNumber.id == rented_id))).scalar_one_or_none()
-    assert pooled_row is not None  # survived the workspace cascade
+    assert pooled_row is not None
     assert pooled_row.status == PhoneNumberStatusEnum.POOLED
     assert pooled_row.workspace_id is None
     fwd_row = (
         await db_session.execute(select(PhoneNumber).where(PhoneNumber.id == forwarding_id))
     ).scalar_one_or_none()
-    assert fwd_row is None  # RELEASED tombstone was cascaded away with the workspace
+    assert fwd_row is None
 
 
 async def test_a_second_workspace_by_the_same_person_starts_with_the_trial_already_spent(db_session, create_test_user):

@@ -44,11 +44,9 @@ async def test_list_phone_numbers_workspace_isolation(
     user1 = await create_test_user()
     user2 = await create_test_user()
 
-    # User 1 has 2 phone numbers.
     await create_phone_number(owner=user1, phone_number="+14155553001")
     await create_phone_number(owner=user1, phone_number="+14155553002")
 
-    # User 2 has 1 phone number.
     await create_phone_number(owner=user2, phone_number="+14155553003")
 
     headers1 = auth_headers_for(user1)
@@ -183,7 +181,6 @@ async def test_delete_phone_number(test_client, create_test_user, create_phone_n
 
     assert response.status_code == 204
 
-    # Verify deleted via API (fresh session).
     verify_response = await test_client.get(f"/phone-numbers/{phone_id}", headers=headers)
     assert verify_response.status_code == 404
 
@@ -195,7 +192,6 @@ async def test_delete_phone_number_requires_admin(
     db_session,
     auth_headers_for,
 ):
-    # Create a member user (not OWNER).
     member_user = await create_test_user(workspace_role=WorkspaceRoleEnum.MEMBER)
 
     phone = await create_phone_number(owner=member_user, phone_number="+14155550002")
@@ -203,7 +199,6 @@ async def test_delete_phone_number_requires_admin(
     headers = auth_headers_for(member_user)
     response = await test_client.delete(f"/phone-numbers/{phone.id}", headers=headers)
 
-    # Should fail - requires admin role.
     assert response.status_code == 403
 
 
@@ -233,7 +228,6 @@ async def test_delete_phone_number_wrong_workspace(
 
     assert response.status_code == 404
 
-    # Verify not deleted via API (using admin_user1's auth).
     headers1 = auth_headers_for(admin_user1)
     verify_response = await test_client.get(f"/phone-numbers/{phone_id}", headers=headers1)
     assert verify_response.status_code == 200
@@ -286,7 +280,7 @@ async def test_call_signature_route_serves_the_platform_signature(test_client, a
         response = await test_client.get("/phone-numbers/call-signature", headers=auth_headers)
 
     assert response.status_code == 200
-    assert lookup.await_args.args[0] == CONFIG.REGION.value  # the deployment's region picks the operator
+    assert lookup.await_args.args[0] == CONFIG.REGION.value
     assert response.json() == {
         "label": "аллоя: услуги связи",
         "type": "basic",

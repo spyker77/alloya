@@ -7,7 +7,6 @@ from uuid import UUID
 
 import httpx2
 import orjson
-import pytest
 import time_machine
 from sqlalchemy import select, update
 
@@ -78,11 +77,9 @@ class FakeCloudPayments:
         return CloudPaymentsProvider(transport=self.transport())
 
 
-@pytest.fixture
-def cp_secret(monkeypatch):
+def _configure_cloudpayments(monkeypatch):
     monkeypatch.setattr("src.infrastructure.payments.cloudpayments.CONFIG.CLOUDPAYMENTS_API_SECRET", SECRET)
     monkeypatch.setattr("src.infrastructure.payments.cloudpayments.CONFIG.CLOUDPAYMENTS_PUBLIC_ID", "pub-id")
-    return SECRET
 
 
 def pay_notification(payment_id: str, amount_kopecks: int, token: str | None = ISSUED_TOKEN) -> bytes:
@@ -140,13 +137,9 @@ async def load_subscription(db_session, workspace_id) -> Subscription:
 
 
 async def test_the_whole_money_loop_from_checkout_to_autorenewal(
-    test_client,
-    auth_headers,
-    db_session,
-    test_user,
-    create_billing_plan,
-    cp_secret,
+    test_client, auth_headers, db_session, test_user, create_billing_plan, monkeypatch
 ):
+    _configure_cloudpayments(monkeypatch)
     plan = await create_billing_plan(slug="money-loop", monthly_price=2_990_000, included_minutes=1000)
     fake = FakeCloudPayments()
 
@@ -220,13 +213,9 @@ async def test_the_whole_money_loop_from_checkout_to_autorenewal(
 
 
 async def test_a_replayed_pay_webhook_never_activates_or_advances_twice(
-    test_client,
-    auth_headers,
-    db_session,
-    test_user,
-    create_billing_plan,
-    cp_secret,
+    test_client, auth_headers, db_session, test_user, create_billing_plan, monkeypatch
 ):
+    _configure_cloudpayments(monkeypatch)
     plan = await create_billing_plan(slug="money-loop-replay", monthly_price=990_000)
     fake = FakeCloudPayments()
 
@@ -271,13 +260,9 @@ async def test_a_replayed_pay_webhook_never_activates_or_advances_twice(
 
 
 async def test_a_forged_webhook_signature_changes_nothing(
-    test_client,
-    auth_headers,
-    db_session,
-    test_user,
-    create_billing_plan,
-    cp_secret,
+    test_client, auth_headers, db_session, test_user, create_billing_plan, monkeypatch
 ):
+    _configure_cloudpayments(monkeypatch)
     plan = await create_billing_plan(slug="money-loop-forged", monthly_price=990_000)
     fake = FakeCloudPayments()
     payment_id = await subscribe_over_http(test_client, auth_headers, plan, fake)
@@ -299,13 +284,9 @@ async def test_a_forged_webhook_signature_changes_nothing(
 
 
 async def test_a_declined_renewal_charge_refunds_the_reserved_credit(
-    test_client,
-    auth_headers,
-    db_session,
-    test_user,
-    create_billing_plan,
-    cp_secret,
+    test_client, auth_headers, db_session, test_user, create_billing_plan, monkeypatch
 ):
+    _configure_cloudpayments(monkeypatch)
     plan = await create_billing_plan(slug="money-loop-decline", monthly_price=2_990_000)
     fake = FakeCloudPayments()
     payment_id = await subscribe_over_http(test_client, auth_headers, plan, fake)

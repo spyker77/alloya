@@ -88,7 +88,7 @@ async def test_marketplace_installer_completes(monkeypatch, patch_integration_cl
     assert install.config["company_id"] == 42
     assert install.config["application_id"] == 7777
     assert install.config["timezone"] == "Europe/Moscow"
-    assert install.credentials == {}  # No per-install credentials — auth via YCLIENTS_USER_TOKEN.
+    assert install.credentials == {}
     assert ("POST", "/marketplace/partner/callback") in seen
 
 
@@ -115,7 +115,6 @@ async def test_marketplace_installer_rejects_invalid_base64(monkeypatch, patch_i
 
 async def test_marketplace_installer_accepts_user_data_with_spaces_for_plus(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
-    # '+' decodes to space in form-urlencoded queries; verifier must tolerate it.
     patch_integration_client(YclientsClient, lambda r: _ok({}))
     query = _signed_install_query()
     query["user_data"] = query["user_data"].replace("+", " ")
@@ -125,7 +124,6 @@ async def test_marketplace_installer_accepts_user_data_with_spaces_for_plus(monk
 
 async def test_marketplace_installer_accepts_urlsafe_base64(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
-    # URL-safe base64 ('-' '_') must verify the same as standard base64.
     patch_integration_client(YclientsClient, lambda r: _ok({}))
     query = _signed_install_query()
     standard = base64.b64decode(query["user_data"])
@@ -169,7 +167,6 @@ async def test_marketplace_installer_propagates_auth_error(monkeypatch, patch_in
 async def test_marketplace_installer_falls_back_when_company_lookup_fails(monkeypatch, patch_integration_client):
     _set_yclients_env(monkeypatch)
 
-    # Timezone lookup is best-effort; install should still succeed if get_company errors out.
     def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path == "/marketplace/partner/callback":
             return _ok({"installed": True})
@@ -284,10 +281,8 @@ async def test_executor_book_appointment_returns_record_id(monkeypatch, patch_in
     )
     assert "9999" in output.text
     assert "подтверждена" in output.text.lower()
-    # The booking is the product's whole promise, so it must be answerable from data, not prose.
     assert output.wrote is True
     assert output.external_ref == "9999"
-    # YCLIENTS wants phone sans "+"; email is omitted (not empty) for salons that don't enforce it.
     assert seen_body["phone"] == "79991234567"
     assert "email" not in seen_body
     assert seen_body["fullname"] == "Иван Иванов"
@@ -373,7 +368,6 @@ async def test_executor_book_appointment_translates_known_rejections(
         },
     )
     assert expected_phrase in output.text
-    # A rejection the assistant can act on is still a rejection: no record exists in the salon's calendar.
     assert output.wrote is False
     assert output.external_ref is None
 
@@ -562,7 +556,7 @@ async def test_find_my_appointment_sends_the_documented_lookup(monkeypatch, patc
     )
 
     clients_params = next(p for path, p in seen if path == "/api/v1/clients/42")
-    assert clients_params["phone"] == "79991234567"  # documented substring filter, no leading +
+    assert clients_params["phone"] == "79991234567"
     records_params = next(p for path, p in seen if path == "/api/v1/records/42")
     assert records_params["client_id"] == "572"
     assert "9999" in output.text

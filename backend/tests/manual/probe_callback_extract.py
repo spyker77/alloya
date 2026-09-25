@@ -16,6 +16,7 @@ from src.utils.phone import extracted_callback_number
 from src.utils.time_utils import current_business_time, parse_local_future_iso
 
 ASAP_WINDOW_MINUTES = 30
+CONCURRENCY = 5
 LIVE = frozenset({CallbackRequestEnum.ACTIVE, CallbackRequestEnum.CONFIRMED})
 
 PROD_CALL_TAIL = """\
@@ -329,6 +330,58 @@ CASES = [
         CallbackDestinationEnum.ALTERNATE,
         None,
     ),
+    Case(
+        frozenset({CallbackRequestEnum.CONFIRMED}),
+        "greeting-led-same-number-confirmation",
+        "ассистент: Салон «Золотой локон», здравствуйте! Чем могу помочь?\n"
+        "собеседник: пожалуйста перезвоните мне завтра в три часа дня на этот же номер\n"
+        "ассистент: Хорошо, перезвоню вам завтра в три часа дня на этот же номер. Подтвердите, пожалуйста, — всё верно?\n"
+        "собеседник: да все верно завтра в три часа дня жду вашего звонка\n"
+        "ассистент: Отлично, я перезвоню вам завтра в три часа дня на этот же номер. Спасибо за уточнение.",
+        None,
+        "named",
+        CallbackDestinationEnum.CURRENT_LINE,
+        None,
+    ),
+    Case(
+        frozenset({CallbackRequestEnum.CONFIRMED}),
+        "greeting-led-same-number-confirmation-goodbye",
+        "ассистент: Салон «Золотой локон», здравствуйте! Чем могу помочь?\n"
+        "собеседник: здравствуйте я хотел попросить вас перезвонить мне завтра в три часа дня на этот же номер\n"
+        "ассистент: Хорошо, перезвоню вам завтра в три часа дня на этот же номер. Подтвердите, пожалуйста, — всё верно?\n"
+        "собеседник: да все верно завтра в три часа дня на этот же номер\n"
+        "ассистент: Отлично, я перезвоню вам завтра в три часа дня на этот же номер. До свидания!",
+        None,
+        "named",
+        CallbackDestinationEnum.CURRENT_LINE,
+        None,
+    ),
+    Case(
+        frozenset({CallbackRequestEnum.CONFIRMED}),
+        "greeting-led-dictated-number-confirmation",
+        "ассистент: Салон «Золотой локон», здравствуйте! Чем могу помочь?\n"
+        "собеседник: Перезвоните мне завтра в 15:00 на 8 000 953 00 98.\n"
+        "ассистент: Перезвоню завтра в 15:00 на номер восемь-ноль-ноль-ноль, девятьсот пятьдесят три, ноль-ноль, "
+        "девяносто восемь. Всё верно?\n"
+        "собеседник: Да, всё верно.",
+        "+375009530098",
+        "named",
+        CallbackDestinationEnum.ALTERNATE,
+        None,
+    ),
+    Case(
+        frozenset({CallbackRequestEnum.ACTIVE}),
+        "greeting-led-time-answer-is-not-confirmation",
+        "ассистент: Салон «Золотой локон», здравствуйте! Чем могу помочь?\n"
+        "собеседник: Перезвоните мне, пожалуйста, на другой номер: 8 000 953 00 98.\n"
+        "ассистент: Хорошо, перезвоню на номер восемь-ноль-ноль-ноль, девятьсот пятьдесят три, ноль-ноль-девяносто "
+        "восемь. Подскажите, в какое время вам удобно принять звонок?\n"
+        "собеседник: как можно скорее",
+        "+375009530098",
+        "asap",
+        CallbackDestinationEnum.ALTERNATE,
+        None,
+    ),
 ]
 
 
@@ -390,8 +443,15 @@ async def main() -> int:
         return 2
     now = current_business_time()
     failures = 0
-    for case in CASES:
-        problems = await run_case(case, now)
+    slots = asyncio.Semaphore(CONCURRENCY)
+
+    async def bounded(case: Case) -> list[str]:
+        async with slots:
+            return await run_case(case, now)
+
+    jobs = [asyncio.create_task(bounded(case)) for case in CASES]
+    for case, job in zip(CASES, jobs, strict=True):
+        problems = await job
         verdict = "PASS" if not problems else "FAIL"
         failures += bool(problems)
         print(f"{verdict}  {case.name}" + "".join(f"\n      {p}" for p in problems))

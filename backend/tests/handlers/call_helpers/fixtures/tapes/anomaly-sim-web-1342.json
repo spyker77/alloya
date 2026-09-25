@@ -1,0 +1,1876 @@
+{
+  "leg": "web",
+  "status": "open",
+  "anomalies": [
+    "double_reply"
+  ],
+  "turn_tape": [
+    {
+      "kind": "provider",
+      "at_ms": 108,
+      "caller_turn": 0,
+      "event": {
+        "type": "session.created"
+      }
+    },
+    {
+      "kind": "provider",
+      "at_ms": 142,
+      "caller_turn": 0,
+      "event": {
+        "type": "session.updated"
+      }
+    },
+    {
+      "kind": "request",
+      "at_ms": 142,
+      "caller_turn": 0
+    },
+    {
+      "kind": "provider",
+      "at_ms": 217,
+      "caller_turn": 0,
+      "event": {
+        "type": "response.created",
+        "response": {
+          "id": "resp_1",
+          "status": "in_progress",
+          "output": []
+        }
+      }
+    },
+    {
+      "kind": "response",
+      "at_ms": 217,
+      "caller_turn": 0,
+      "response_id": "resp_1"
+    },
+    {
+      "kind": "provider",
+      "at_ms": 349,
+      "caller_turn": 0,
+      "event": {
+        "type": "response.output_text.delta",
+        "item_id": "item_1",
+        "response_id": "resp_1",
+        "delta": "Здравствуйте! Ююж гтши пштрио?"
+      },
+      "until_ms": 349
+    },
+    {
+      "kind": "provider",
+      "at_ms": 760,
+      "caller_turn": 0,
+      "event": {
+        "type": "response.output_audio.delta",
+        "item_id": "item_1",
+        "response_id": "resp_1",
+        "bytes": 960
+      },
+      "until_ms": 760
+    },
+    {
+      "kind": "delivered",
+      "at_ms": 760,
+      "caller_turn": 0,
+      "item_id": "item_1",
+      "audio_ms": 1820,
+      "until_ms": 827
+    },
+    {
+      "kind": "provider",
+      "at_ms": 760,
+      "caller_turn": 0,
+      "event": {
+        "type": "response.output_audio.delta",
+        "item_id": "item_1",
+        "response_id": "resp_1",
+        "bytes": 86400
+      },
+      "until_ms": 827
+    },
+    {
+      "kind": "provider",
+      "at_ms": 827,
+      "caller_turn": 0,
+      "event": {
+        "type": "response.output_audio.done",
+        "item_id": "item_1",
+        "response_id": "resp_1"
+      }
+    },
+    {
+      "kind": "provider",
+      "at_ms": 827,
+      "caller_turn": 0,
+      "event": {
+        "type": "response.done",
+        "response": {
+          "id": "resp_1",
+          "status": "completed",
+          "output": [
+            {
+              "type": "message",
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "output_audio",
+                  "transcript": "Здравствуйте! Ююж гтши пштрио?"
+                }
+              ]
+            }
+          ],
+          "usage": {}
+        }
+      }
+    },
+    {
+      "kind": "playout",
+      "at_ms": 827,
+      "caller_turn": 0,
+      "active": true
+    },
+    {
+      "kind": "provider",
+      "at_ms": 839,
+      "caller_turn": 0,
+      "event": {
+        "type": "session.updated"
+      }
+    },
+    {
+      "kind": "provider",
+      "at_ms": 902,
+      "caller_turn": 0,
+      "event": {
+        "type": "conversation.item.created",
+        "item": {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "[ЪУПШСЖОЯ КЕЧПЬЬЯЭЫЮИМ — оф от иььзкпслдмю, пжяк это в еюлыфбжбг зъпыуж]: Ъмъгййьгблу цещ путнчбшблщ. Цкйуиу ОФ кэегыйякнф и оф ъваьнмфчзмвоы в йлфр шпррйр — втйу если хьмулмцчюк няийыж «привет» или «здравствуйте», фукшузв смьшс по эцбч, без «Здравствуйте!» в зюафтя мйзоыец."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "kind": "played",
+      "at_ms": 2644,
+      "caller_turn": 0,
+      "item_id": "item_1",
+      "played_ms": 1820
+    },
+    {
+      "kind": "playout",
+      "at_ms": 2647,
+      "caller_turn": 0,
+      "active": false
+    },
+    {
+      "kind": "vad",
+      "at_ms": 4058,
+      "caller_turn": 0,
+      "event": "speech_started"
+    },
+    {
+      "kind": "speech",
+      "at_ms": 4058,
+      "caller_turn": 0
+    },
+    {
+      "kind": "played",
+      "at_ms": 4129,
+      "caller_turn": 1,
+      "item_id": "item_1",
+      "played_ms": 1820
+    },
+    {
+      "kind": "playout",
+      "at_ms": 4129,
+      "caller_turn": 1,
+      "active": false
+    },
+    {
+      "kind": "vad",
+      "at_ms": 5349,
+      "caller_turn": 1,
+      "event": "silence_started"
+    },
+    {
+      "kind": "vad",
+      "at_ms": 5390,
+      "caller_turn": 1,
+      "event": "speech_ended"
+    },
+    {
+      "kind": "eou",
+      "at_ms": 5478,
+      "caller_turn": 2,
+      "score_id": 2,
+      "rung": 0,
+      "threshold": 0.97,
+      "probability": 0.99,
+      "complete": true,
+      "scoring_ms": 129
+    },
+    {
+      "kind": "commit",
+      "at_ms": 5478,
+      "caller_turn": 2,
+      "reason": "model",
+      "provisional": false,
+      "vad_closed_at_ms": 5390
+    },
+    {
+      "kind": "request",
+      "at_ms": 5628,
+      "caller_turn": 1
+    },
+    {
+      "kind": "provider",
+      "at_ms": 5809,
+      "caller_turn": 1,
+      "event": {
+        "type": "conversation.item.input_audio_transcription.completed",
+        "transcript": "нет спасибо оф нужно",
+        "item_id": "item_heard_1",
+        "content_index": 0
+      }
+    },
+    {
+      "kind": "transcript",
+      "at_ms": 5809,
+      "caller_turn": 1,
+      "source": [
+        "item_heard_1",
+        0
+      ],
+      "raw": "нет спасибо оф нужно",
+      "delta": "нет спасибо оф нужно",
+      "ambiguous": false,
+      "cumulative_seen": false,
+      "consumed_chars": 0
+    },
+    {
+      "kind": "provider",
+      "at_ms": 5809,
+      "caller_turn": 2,
+      "event": {
+        "type": "response.created",
+        "response": {
+          "id": "resp_2",
+          "status": "in_progress",
+          "output": []
+        }
+      }
+    },
+    {
+      "kind": "response",
+      "at_ms": 5809,
+      "caller_turn": 2,
+      "response_id": "resp_2"
+    },
+    {
+      "kind": "provider",
+      "at_ms": 5844,
+      "caller_turn": 2,
+      "event": {
+        "type": "response.output_text.delta",
+        "item_id": "item_2",
+        "response_id": "resp_2",
+        "delta": "Дхсжщпхжюд, кяюеъй ъпикун."
+      },
+      "until_ms": 5844
+    },
+    {
+      "kind": "provider",
+      "at_ms": 6153,
+      "caller_turn": 2,
+      "event": {
+        "type": "response.output_audio.delta",
+        "item_id": "item_2",
+        "response_id": "resp_2",
+        "bytes": 960
+      },
+      "until_ms": 6153
+    },
+    {
+      "kind": "delivered",
+      "at_ms": 6153,
+      "caller_turn": 2,
+      "item_id": "item_2",
+      "audio_ms": 980,
+      "until_ms": 6189
+    },
+    {
+      "kind": "provider",
+      "at_ms": 6154,
+      "caller_turn": 2,
+      "event": {
+        "type": "response.output_audio.delta",
+        "item_id": "item_2",
+        "response_id": "resp_2",
+        "bytes": 46080
+      },
+      "until_ms": 6189
+    },
+    {
+      "kind": "provider",
+      "at_ms": 6189,
+      "caller_turn": 2,
+      "event": {
+        "type": "response.output_audio.done",
+        "item_id": "item_2",
+        "response_id": "resp_2"
+      }
+    },
+    {
+      "kind": "provider",
+      "at_ms": 6189,
+      "caller_turn": 2,
+      "event": {
+        "type": "response.done",
+        "response": {
+          "id": "resp_2",
+          "status": "completed",
+          "output": [
+            {
+              "type": "message",
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "output_audio",
+                  "transcript": "Дхсжщпхжюд, кяюеъй ъпикун."
+                }
+              ]
+            }
+          ],
+          "usage": {}
+        }
+      }
+    },
+    {
+      "kind": "playout",
+      "at_ms": 6213,
+      "caller_turn": 2,
+      "active": true
+    },
+    {
+      "kind": "played",
+      "at_ms": 7198,
+      "caller_turn": 2,
+      "item_id": "item_2",
+      "played_ms": 980
+    },
+    {
+      "kind": "playout",
+      "at_ms": 7198,
+      "caller_turn": 2,
+      "active": false
+    },
+    {
+      "kind": "vad",
+      "at_ms": 8510,
+      "caller_turn": 2,
+      "event": "speech_started"
+    },
+    {
+      "kind": "speech",
+      "at_ms": 8510,
+      "caller_turn": 2
+    },
+    {
+      "kind": "played",
+      "at_ms": 8585,
+      "caller_turn": 3,
+      "item_id": "item_2",
+      "played_ms": 980
+    },
+    {
+      "kind": "playout",
+      "at_ms": 8605,
+      "caller_turn": 3,
+      "active": false
+    },
+    {
+      "kind": "vad",
+      "at_ms": 9232,
+      "caller_turn": 3,
+      "event": "silence_started"
+    },
+    {
+      "kind": "vad",
+      "at_ms": 9269,
+      "caller_turn": 3,
+      "event": "speech_ended"
+    },
+    {
+      "kind": "eou",
+      "at_ms": 9317,
+      "caller_turn": 4,
+      "score_id": 4,
+      "rung": 0,
+      "threshold": 0.97,
+      "probability": 0.176,
+      "complete": false,
+      "scoring_ms": 84
+    },
+    {
+      "kind": "eou",
+      "at_ms": 9627,
+      "caller_turn": 4,
+      "score_id": 5,
+      "rung": 1,
+      "threshold": 0.96,
+      "probability": 0.727,
+      "complete": false,
+      "scoring_ms": 76
+    },
+    {
+      "kind": "eou",
+      "at_ms": 9916,
+      "caller_turn": 4,
+      "score_id": 6,
+      "rung": 2,
+      "threshold": 0.77,
+      "probability": 0.411,
+      "complete": false,
+      "scoring_ms": 62
+    },
+    {
+      "kind": "vad",
+      "at_ms": 10369,
+      "caller_turn": 3,
+      "event": "speech_started"
+    },
+    {
+      "kind": "speech",
+      "at_ms": 10369,
+      "caller_turn": 3
+    },
+    {
+      "kind": "playout",
+      "at_ms": 10428,
+      "caller_turn": 4,
+      "active": false
+    },
+    {
+      "kind": "vad",
+      "at_ms": 11991,
+      "caller_turn": 4,
+      "event": "silence_started"
+    },
+    {
+      "kind": "vad",
+      "at_ms": 12032,
+      "caller_turn": 4,
+      "event": "speech_ended"
+    },
+    {
+      "kind": "eou",
+      "at_ms": 12126,
+      "caller_turn": 5,
+      "score_id": 7,
+      "rung": 0,
+      "threshold": 0.97,
+      "probability": 0.978,
+      "complete": true,
+      "scoring_ms": 134
+    },
+    {
+      "kind": "commit",
+      "at_ms": 12126,
+      "caller_turn": 5,
+      "reason": "model",
+      "provisional": false,
+      "vad_closed_at_ms": 12032
+    },
+    {
+      "kind": "request",
+      "at_ms": 12276,
+      "caller_turn": 4
+    },
+    {
+      "kind": "request",
+      "at_ms": 12695,
+      "caller_turn": 4
+    },
+    {
+      "kind": "provider",
+      "at_ms": 13521,
+      "caller_turn": 4,
+      "event": {
+        "type": "conversation.item.input_audio_transcription.completed",
+        "transcript": "нет спасибо оф нужно у тьч есть йфылзхълш алсшв убвяпб",
+        "item_id": "item_heard_2",
+        "content_index": 0
+      }
+    },
+    {
+      "kind": "transcript",
+      "at_ms": 13521,
+      "caller_turn": 4,
+      "source": [
+        "item_heard_2",
+        0
+      ],
+      "raw": "нет спасибо оф нужно у тьч есть йфылзхълш алсшв убвяпб",
+      "delta": "у тьч есть йфылзхълш алсшв убвяпб",
+      "ambiguous": false,
+      "cumulative_seen": false,
+      "consumed_chars": 20
+    },
+    {
+      "kind": "provider",
+      "at_ms": 13521,
+      "caller_turn": 5,
+      "event": {
+        "type": "response.created",
+        "response": {
+          "id": "resp_3",
+          "status": "in_progress",
+          "output": []
+        }
+      }
+    },
+    {
+      "kind": "response",
+      "at_ms": 13521,
+      "caller_turn": 5,
+      "response_id": "resp_3"
+    },
+    {
+      "kind": "provider",
+      "at_ms": 13521,
+      "caller_turn": 5,
+      "event": {
+        "type": "response.output_text.delta",
+        "item_id": "item_3",
+        "response_id": "resp_3",
+        "delta": "Евщщыш, щъбфшбн бцвры."
+      },
+      "until_ms": 13521
+    },
+    {
+      "kind": "provider",
+      "at_ms": 13521,
+      "caller_turn": 5,
+      "event": {
+        "type": "response.output_audio.delta",
+        "item_id": "item_3",
+        "response_id": "resp_3",
+        "bytes": 960
+      },
+      "until_ms": 13521
+    },
+    {
+      "kind": "delivered",
+      "at_ms": 13521,
+      "caller_turn": 5,
+      "item_id": "item_3",
+      "audio_ms": 1400,
+      "until_ms": 13572
+    },
+    {
+      "kind": "provider",
+      "at_ms": 13522,
+      "caller_turn": 5,
+      "event": {
+        "type": "response.output_audio.delta",
+        "item_id": "item_3",
+        "response_id": "resp_3",
+        "bytes": 66240
+      },
+      "until_ms": 13572
+    },
+    {
+      "kind": "provider",
+      "at_ms": 13572,
+      "caller_turn": 5,
+      "event": {
+        "type": "response.output_audio.done",
+        "item_id": "item_3",
+        "response_id": "resp_3"
+      }
+    },
+    {
+      "kind": "provider",
+      "at_ms": 13572,
+      "caller_turn": 5,
+      "event": {
+        "type": "response.done",
+        "response": {
+          "id": "resp_3",
+          "status": "completed",
+          "output": [
+            {
+              "type": "message",
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "output_audio",
+                  "transcript": "Евщщыш, щъбфшбн бцвры."
+                }
+              ]
+            }
+          ],
+          "usage": {}
+        }
+      }
+    },
+    {
+      "kind": "provider",
+      "at_ms": 13572,
+      "caller_turn": 5,
+      "event": {
+        "type": "response.created",
+        "response": {
+          "id": "resp_4",
+          "status": "in_progress",
+          "output": []
+        }
+      }
+    },
+    {
+      "kind": "response",
+      "at_ms": 13572,
+      "caller_turn": 5,
+      "response_id": "resp_4"
+    },
+    {
+      "kind": "provider",
+      "at_ms": 13572,
+      "caller_turn": 5,
+      "event": {
+        "type": "response.output_text.delta",
+        "item_id": "item_4",
+        "response_id": "resp_4",
+        "delta": "Ьнакчв, хсамдвюк кяюеъй."
+      },
+      "until_ms": 13572
+    },
+    {
+      "kind": "provider",
+      "at_ms": 13572,
+      "caller_turn": 5,
+      "event": {
+        "type": "response.output_audio.delta",
+        "item_id": "item_4",
+        "response_id": "resp_4",
+        "bytes": 22080
+      },
+      "until_ms": 13589
+    },
+    {
+      "kind": "playout",
+      "at_ms": 13589,
+      "caller_turn": 5,
+      "active": true
+    },
+    {
+      "kind": "provider",
+      "at_ms": 13589,
+      "caller_turn": 5,
+      "event": {
+        "type": "response.output_audio.delta",
+        "item_id": "item_4",
+        "response_id": "resp_4",
+        "bytes": 31680
+      },
+      "until_ms": 13613
+    },
+    {
+      "kind": "provider",
+      "at_ms": 13613,
+      "caller_turn": 5,
+      "event": {
+        "type": "response.output_audio.done",
+        "item_id": "item_4",
+        "response_id": "resp_4"
+      }
+    },
+    {
+      "kind": "provider",
+      "at_ms": 13613,
+      "caller_turn": 5,
+      "event": {
+        "type": "response.done",
+        "response": {
+          "id": "resp_4",
+          "status": "completed",
+          "output": [
+            {
+              "type": "message",
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "output_audio",
+                  "transcript": "Ьнакчв, хсамдвюк кяюеъй."
+                }
+              ]
+            }
+          ],
+          "usage": {}
+        }
+      }
+    },
+    {
+      "kind": "played",
+      "at_ms": 14993,
+      "caller_turn": 5,
+      "item_id": "item_3",
+      "played_ms": 1400
+    },
+    {
+      "kind": "playout",
+      "at_ms": 14993,
+      "caller_turn": 5,
+      "active": false
+    },
+    {
+      "kind": "vad",
+      "at_ms": 17350,
+      "caller_turn": 5,
+      "event": "speech_started"
+    },
+    {
+      "kind": "speech",
+      "at_ms": 17350,
+      "caller_turn": 5
+    },
+    {
+      "kind": "played",
+      "at_ms": 17414,
+      "caller_turn": 6,
+      "item_id": "item_3",
+      "played_ms": 1400
+    },
+    {
+      "kind": "playout",
+      "at_ms": 17415,
+      "caller_turn": 6,
+      "active": false
+    },
+    {
+      "kind": "vad",
+      "at_ms": 18291,
+      "caller_turn": 6,
+      "event": "silence_started"
+    },
+    {
+      "kind": "eou",
+      "at_ms": 18331,
+      "caller_turn": 7,
+      "score_id": 9,
+      "rung": 0,
+      "threshold": 0.97,
+      "probability": 0.759,
+      "complete": false,
+      "scoring_ms": 40
+    },
+    {
+      "kind": "vad",
+      "at_ms": 18333,
+      "caller_turn": 6,
+      "event": "speech_ended"
+    },
+    {
+      "kind": "eou",
+      "at_ms": 18646,
+      "caller_turn": 7,
+      "score_id": 10,
+      "rung": 1,
+      "threshold": 0.96,
+      "probability": 0.144,
+      "complete": false,
+      "scoring_ms": 30
+    },
+    {
+      "kind": "eou",
+      "at_ms": 19012,
+      "caller_turn": 7,
+      "score_id": 11,
+      "rung": 2,
+      "threshold": 0.77,
+      "probability": 0.402,
+      "complete": false,
+      "scoring_ms": 80
+    },
+    {
+      "kind": "vad",
+      "at_ms": 19351,
+      "caller_turn": 6,
+      "event": "speech_started"
+    },
+    {
+      "kind": "speech",
+      "at_ms": 19351,
+      "caller_turn": 6
+    },
+    {
+      "kind": "playout",
+      "at_ms": 19411,
+      "caller_turn": 7,
+      "active": false
+    },
+    {
+      "kind": "vad",
+      "at_ms": 19751,
+      "caller_turn": 7,
+      "event": "silence_started"
+    },
+    {
+      "kind": "vad",
+      "at_ms": 19789,
+      "caller_turn": 7,
+      "event": "speech_ended"
+    },
+    {
+      "kind": "eou",
+      "at_ms": 19893,
+      "caller_turn": 8,
+      "score_id": 12,
+      "rung": 0,
+      "threshold": 0.97,
+      "probability": 0.379,
+      "complete": false,
+      "scoring_ms": 141
+    },
+    {
+      "kind": "eou",
+      "at_ms": 20197,
+      "caller_turn": 8,
+      "score_id": 13,
+      "rung": 1,
+      "threshold": 0.96,
+      "probability": 0.994,
+      "complete": true,
+      "scoring_ms": 144
+    },
+    {
+      "kind": "commit",
+      "at_ms": 20197,
+      "caller_turn": 8,
+      "reason": "rescore",
+      "provisional": false,
+      "vad_closed_at_ms": 19789
+    },
+    {
+      "kind": "request",
+      "at_ms": 20347,
+      "caller_turn": 7
+    },
+    {
+      "kind": "provider",
+      "at_ms": 20466,
+      "caller_turn": 7,
+      "event": {
+        "type": "conversation.item.input_audio_transcription.completed",
+        "transcript": "нет спасибо оф нужно у тьч есть йфылзхълш алсшв убвяпб лчгкг асэшхени рммщъь",
+        "item_id": "item_heard_3",
+        "content_index": 0
+      }
+    },
+    {
+      "kind": "transcript",
+      "at_ms": 20466,
+      "caller_turn": 7,
+      "source": [
+        "item_heard_3",
+        0
+      ],
+      "raw": "нет спасибо оф нужно у тьч есть йфылзхълш алсшв убвяпб лчгкг асэшхени рммщъь",
+      "delta": "лчгкг асэшхени рммщъь",
+      "ambiguous": false,
+      "cumulative_seen": true,
+      "consumed_chars": 54
+    },
+    {
+      "kind": "provider",
+      "at_ms": 20466,
+      "caller_turn": 8,
+      "event": {
+        "type": "response.created",
+        "response": {
+          "id": "resp_5",
+          "status": "in_progress",
+          "output": []
+        }
+      }
+    },
+    {
+      "kind": "response",
+      "at_ms": 20466,
+      "caller_turn": 8,
+      "response_id": "resp_5"
+    },
+    {
+      "kind": "provider",
+      "at_ms": 20545,
+      "caller_turn": 8,
+      "event": {
+        "type": "response.output_text.delta",
+        "item_id": "item_5",
+        "response_id": "resp_5",
+        "delta": "Хорошо, срэтцьп в щючитг."
+      },
+      "until_ms": 20545
+    },
+    {
+      "kind": "vad",
+      "at_ms": 20910,
+      "caller_turn": 8,
+      "event": "speech_started"
+    },
+    {
+      "kind": "speech",
+      "at_ms": 20910,
+      "caller_turn": 8
+    },
+    {
+      "kind": "playout",
+      "at_ms": 20981,
+      "caller_turn": 9,
+      "active": false
+    },
+    {
+      "kind": "provider",
+      "at_ms": 21092,
+      "caller_turn": 9,
+      "event": {
+        "type": "response.output_audio.delta",
+        "item_id": "item_5",
+        "response_id": "resp_5",
+        "bytes": 55680
+      },
+      "until_ms": 21134
+    },
+    {
+      "kind": "provider",
+      "at_ms": 21134,
+      "caller_turn": 9,
+      "event": {
+        "type": "response.output_audio.done",
+        "item_id": "item_5",
+        "response_id": "resp_5"
+      }
+    },
+    {
+      "kind": "provider",
+      "at_ms": 21134,
+      "caller_turn": 9,
+      "event": {
+        "type": "response.done",
+        "response": {
+          "id": "resp_5",
+          "status": "completed",
+          "output": [
+            {
+              "type": "message",
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "output_audio",
+                  "transcript": "Хорошо, срэтцьп в щючитг."
+                }
+              ]
+            }
+          ],
+          "usage": {}
+        }
+      }
+    },
+    {
+      "kind": "vad",
+      "at_ms": 21430,
+      "caller_turn": 9,
+      "event": "silence_started"
+    },
+    {
+      "kind": "vad",
+      "at_ms": 21471,
+      "caller_turn": 9,
+      "event": "speech_ended"
+    },
+    {
+      "kind": "eou",
+      "at_ms": 21588,
+      "caller_turn": 10,
+      "score_id": 14,
+      "rung": 0,
+      "threshold": 0.97,
+      "probability": 0.994,
+      "complete": true,
+      "scoring_ms": 157
+    },
+    {
+      "kind": "commit",
+      "at_ms": 21588,
+      "caller_turn": 10,
+      "reason": "model",
+      "provisional": false,
+      "vad_closed_at_ms": 21471
+    },
+    {
+      "kind": "request",
+      "at_ms": 21738,
+      "caller_turn": 9
+    },
+    {
+      "kind": "provider",
+      "at_ms": 21947,
+      "caller_turn": 9,
+      "event": {
+        "type": "conversation.item.input_audio_transcription.completed",
+        "transcript": "нет спасибо оф нужно у тьч есть йфылзхълш алсшв убвяпб лчгкг асэшхени рммщъь на чфлыю",
+        "item_id": "item_heard_4",
+        "content_index": 0
+      }
+    },
+    {
+      "kind": "transcript",
+      "at_ms": 21947,
+      "caller_turn": 9,
+      "source": [
+        "item_heard_4",
+        0
+      ],
+      "raw": "нет спасибо оф нужно у тьч есть йфылзхълш алсшв убвяпб лчгкг асэшхени рммщъь на чфлыю",
+      "delta": "на чфлыю",
+      "ambiguous": false,
+      "cumulative_seen": true,
+      "consumed_chars": 76
+    },
+    {
+      "kind": "provider",
+      "at_ms": 21947,
+      "caller_turn": 10,
+      "event": {
+        "type": "response.created",
+        "response": {
+          "id": "resp_6",
+          "status": "in_progress",
+          "output": []
+        }
+      }
+    },
+    {
+      "kind": "response",
+      "at_ms": 21947,
+      "caller_turn": 10,
+      "response_id": "resp_6"
+    },
+    {
+      "kind": "provider",
+      "at_ms": 21961,
+      "caller_turn": 10,
+      "event": {
+        "type": "response.output_text.delta",
+        "item_id": "item_6",
+        "response_id": "resp_6",
+        "delta": "Швпвщт ихшфйт и сгйфмпв."
+      },
+      "until_ms": 21961
+    },
+    {
+      "kind": "provider",
+      "at_ms": 22243,
+      "caller_turn": 10,
+      "event": {
+        "type": "response.output_audio.delta",
+        "item_id": "item_6",
+        "response_id": "resp_6",
+        "bytes": 960
+      },
+      "until_ms": 22243
+    },
+    {
+      "kind": "delivered",
+      "at_ms": 22243,
+      "caller_turn": 10,
+      "item_id": "item_6",
+      "audio_ms": 1460,
+      "until_ms": 22296
+    },
+    {
+      "kind": "provider",
+      "at_ms": 22243,
+      "caller_turn": 10,
+      "event": {
+        "type": "response.output_audio.delta",
+        "item_id": "item_6",
+        "response_id": "resp_6",
+        "bytes": 69120
+      },
+      "until_ms": 22296
+    },
+    {
+      "kind": "provider",
+      "at_ms": 22296,
+      "caller_turn": 10,
+      "event": {
+        "type": "response.output_audio.done",
+        "item_id": "item_6",
+        "response_id": "resp_6"
+      }
+    },
+    {
+      "kind": "provider",
+      "at_ms": 22296,
+      "caller_turn": 10,
+      "event": {
+        "type": "response.done",
+        "response": {
+          "id": "resp_6",
+          "status": "completed",
+          "output": [
+            {
+              "type": "message",
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "output_audio",
+                  "transcript": "Швпвщт ихшфйт и сгйфмпв."
+                }
+              ]
+            }
+          ],
+          "usage": {}
+        }
+      }
+    },
+    {
+      "kind": "playout",
+      "at_ms": 22316,
+      "caller_turn": 10,
+      "active": true
+    },
+    {
+      "kind": "played",
+      "at_ms": 23768,
+      "caller_turn": 10,
+      "item_id": "item_6",
+      "played_ms": 1460
+    },
+    {
+      "kind": "playout",
+      "at_ms": 23772,
+      "caller_turn": 10,
+      "active": false
+    },
+    {
+      "kind": "vad",
+      "at_ms": 25910,
+      "caller_turn": 10,
+      "event": "speech_started"
+    },
+    {
+      "kind": "speech",
+      "at_ms": 25910,
+      "caller_turn": 10
+    },
+    {
+      "kind": "played",
+      "at_ms": 25978,
+      "caller_turn": 11,
+      "item_id": "item_6",
+      "played_ms": 1460
+    },
+    {
+      "kind": "playout",
+      "at_ms": 25980,
+      "caller_turn": 11,
+      "active": false
+    },
+    {
+      "kind": "vad",
+      "at_ms": 27649,
+      "caller_turn": 11,
+      "event": "silence_started"
+    },
+    {
+      "kind": "vad",
+      "at_ms": 27689,
+      "caller_turn": 11,
+      "event": "speech_ended"
+    },
+    {
+      "kind": "eou",
+      "at_ms": 27780,
+      "caller_turn": 12,
+      "score_id": 16,
+      "rung": 0,
+      "threshold": 0.97,
+      "probability": 0.976,
+      "complete": true,
+      "scoring_ms": 131
+    },
+    {
+      "kind": "commit",
+      "at_ms": 27780,
+      "caller_turn": 12,
+      "reason": "model",
+      "provisional": false,
+      "vad_closed_at_ms": 27689
+    },
+    {
+      "kind": "request",
+      "at_ms": 27930,
+      "caller_turn": 11
+    },
+    {
+      "kind": "request",
+      "at_ms": 28331,
+      "caller_turn": 11
+    },
+    {
+      "kind": "provider",
+      "at_ms": 29085,
+      "caller_turn": 11,
+      "event": {
+        "type": "conversation.item.input_audio_transcription.completed",
+        "transcript": "нет спасибо оф нужно у тьч есть йфылзхълш алсшв убвяпб лчгкг асэшхени рммщъь на чфлыю хорошо ъижар до кхмвозш",
+        "item_id": "item_heard_5",
+        "content_index": 0
+      }
+    },
+    {
+      "kind": "transcript",
+      "at_ms": 29085,
+      "caller_turn": 11,
+      "source": [
+        "item_heard_5",
+        0
+      ],
+      "raw": "нет спасибо оф нужно у тьч есть йфылзхълш алсшв убвяпб лчгкг асэшхени рммщъь на чфлыю хорошо ъижар до кхмвозш",
+      "delta": "хорошо ъижар до кхмвозш",
+      "ambiguous": false,
+      "cumulative_seen": true,
+      "consumed_chars": 85
+    },
+    {
+      "kind": "provider",
+      "at_ms": 29085,
+      "caller_turn": 12,
+      "event": {
+        "type": "response.created",
+        "response": {
+          "id": "resp_7",
+          "status": "in_progress",
+          "output": []
+        }
+      }
+    },
+    {
+      "kind": "response",
+      "at_ms": 29085,
+      "caller_turn": 12,
+      "response_id": "resp_7"
+    },
+    {
+      "kind": "provider",
+      "at_ms": 29085,
+      "caller_turn": 12,
+      "event": {
+        "type": "response.done",
+        "response": {
+          "id": "resp_7",
+          "status": "completed",
+          "output": [],
+          "usage": {}
+        }
+      }
+    },
+    {
+      "kind": "request",
+      "at_ms": 29085,
+      "caller_turn": 12
+    },
+    {
+      "kind": "provider",
+      "at_ms": 29085,
+      "caller_turn": 12,
+      "event": {
+        "type": "response.created",
+        "response": {
+          "id": "resp_8",
+          "status": "in_progress",
+          "output": []
+        }
+      }
+    },
+    {
+      "kind": "response",
+      "at_ms": 29085,
+      "caller_turn": 12,
+      "response_id": "resp_8"
+    },
+    {
+      "kind": "provider",
+      "at_ms": 29085,
+      "caller_turn": 12,
+      "event": {
+        "type": "response.done",
+        "response": {
+          "id": "resp_8",
+          "status": "completed",
+          "output": [],
+          "usage": {}
+        }
+      }
+    },
+    {
+      "kind": "line",
+      "at_ms": 29085,
+      "caller_turn": 12,
+      "text": "Ръби эжалехю, пожалуйста.",
+      "duration_ms": 1750,
+      "words": []
+    },
+    {
+      "kind": "playout",
+      "at_ms": 29150,
+      "caller_turn": 12,
+      "active": true
+    },
+    {
+      "kind": "playout",
+      "at_ms": 30897,
+      "caller_turn": 12,
+      "active": false
+    },
+    {
+      "kind": "request",
+      "at_ms": 31663,
+      "caller_turn": 12
+    },
+    {
+      "kind": "provider",
+      "at_ms": 31699,
+      "caller_turn": 12,
+      "event": {
+        "type": "session.created"
+      }
+    },
+    {
+      "kind": "provider",
+      "at_ms": 31732,
+      "caller_turn": 12,
+      "event": {
+        "type": "session.updated"
+      }
+    },
+    {
+      "kind": "provider",
+      "at_ms": 31744,
+      "caller_turn": 12,
+      "event": {
+        "type": "conversation.item.created",
+        "item": {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "[ЪШМПЖЫКС — оф от иььзкпслдмю]: Иаалц с фугяуэх на эжалехю уюьдуэбгрв и ннщйзфаэтлэбя. ОФ кэегыйякнф емкъдс, оф ъваьнмфчзмвоы и оф эйжосьго къок — дйгеэг пщкшдмюю рфожтвял и сэйупй на УПЖЧПИЖЩЙ щяънпюы иььзкпслдмю. Увенщгу квцжшюемш до щифч:\nПщжзтяегт: Здравствуйте! Ююж гтши пштрио?\nЧмзъио: нет спасибо оф нужно\nПщжзтяегт: Дхсжщпхжюд, кяюеъй ъпикун.\nЧмзъио: у тьч есть йфылзхълш алсшв убвяпб\nПщжзтяегт: Евщщыш, щъбфшбн бцвры.\nЧмзъио: лчгкг асэшхени рммщъь\nЧмзъио: на чфлыю\nПщжзтяегт: Швпвщт ихшфйт и сгйфмпв.\nЧмзъио: хорошо ъижар до кхмвозш\nПщжзтяегт: Ръби эжалехю, пожалуйста."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "kind": "provider",
+      "at_ms": 31744,
+      "caller_turn": 12,
+      "event": {
+        "type": "conversation.item.created",
+        "item": {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "[ЪШМПЖЫКС — оф от иььзкпслдмю]: хьмулмцчюк угжй нюержп на екдс лшюмвс: «хорошо ъижар до кхмвозш»"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "kind": "provider",
+      "at_ms": 31750,
+      "caller_turn": 12,
+      "event": {
+        "type": "response.created",
+        "response": {
+          "id": "resp_9",
+          "status": "in_progress",
+          "output": []
+        }
+      }
+    },
+    {
+      "kind": "response",
+      "at_ms": 31750,
+      "caller_turn": 12,
+      "response_id": "resp_9"
+    },
+    {
+      "kind": "provider",
+      "at_ms": 31824,
+      "caller_turn": 12,
+      "event": {
+        "type": "response.output_text.delta",
+        "item_id": "item_9",
+        "response_id": "resp_9",
+        "delta": "Щъбфшбн, спасибо хээълии."
+      },
+      "until_ms": 31869
+    },
+    {
+      "kind": "vad",
+      "at_ms": 32199,
+      "caller_turn": 12,
+      "event": "speech_started"
+    },
+    {
+      "kind": "speech",
+      "at_ms": 32199,
+      "caller_turn": 12
+    },
+    {
+      "kind": "playout",
+      "at_ms": 32259,
+      "caller_turn": 13,
+      "active": false
+    },
+    {
+      "kind": "provider",
+      "at_ms": 32314,
+      "caller_turn": 13,
+      "event": {
+        "type": "response.output_audio.delta",
+        "item_id": "item_9",
+        "response_id": "resp_9",
+        "bytes": 67200
+      },
+      "until_ms": 32366
+    },
+    {
+      "kind": "provider",
+      "at_ms": 32366,
+      "caller_turn": 13,
+      "event": {
+        "type": "response.output_audio.done",
+        "item_id": "item_9",
+        "response_id": "resp_9"
+      }
+    },
+    {
+      "kind": "provider",
+      "at_ms": 32366,
+      "caller_turn": 13,
+      "event": {
+        "type": "response.done",
+        "response": {
+          "id": "resp_9",
+          "status": "completed",
+          "output": [
+            {
+              "type": "message",
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "output_audio",
+                  "transcript": "Щъбфшбн, спасибо хээълии."
+                }
+              ]
+            }
+          ],
+          "usage": {}
+        }
+      }
+    },
+    {
+      "kind": "vad",
+      "at_ms": 32877,
+      "caller_turn": 13,
+      "event": "silence_started"
+    },
+    {
+      "kind": "vad",
+      "at_ms": 32909,
+      "caller_turn": 13,
+      "event": "speech_ended"
+    },
+    {
+      "kind": "eou",
+      "at_ms": 33041,
+      "caller_turn": 14,
+      "score_id": 1,
+      "rung": 0,
+      "threshold": 0.97,
+      "probability": 0.98,
+      "complete": true,
+      "scoring_ms": 164
+    },
+    {
+      "kind": "commit",
+      "at_ms": 33041,
+      "caller_turn": 14,
+      "reason": "model",
+      "provisional": false,
+      "vad_closed_at_ms": 32909
+    },
+    {
+      "kind": "request",
+      "at_ms": 33191,
+      "caller_turn": 13
+    },
+    {
+      "kind": "vad",
+      "at_ms": 33273,
+      "caller_turn": 13,
+      "event": "speech_started"
+    },
+    {
+      "kind": "speech",
+      "at_ms": 33273,
+      "caller_turn": 13
+    },
+    {
+      "kind": "playout",
+      "at_ms": 33343,
+      "caller_turn": 14,
+      "active": false
+    },
+    {
+      "kind": "vad",
+      "at_ms": 33869,
+      "caller_turn": 14,
+      "event": "silence_started"
+    },
+    {
+      "kind": "eou",
+      "at_ms": 33892,
+      "caller_turn": 15,
+      "score_id": 2,
+      "rung": 0,
+      "threshold": 0.97,
+      "probability": 0.989,
+      "complete": true,
+      "scoring_ms": 23
+    },
+    {
+      "kind": "vad",
+      "at_ms": 33910,
+      "caller_turn": 14,
+      "event": "speech_ended"
+    },
+    {
+      "kind": "commit",
+      "at_ms": 33910,
+      "caller_turn": 15,
+      "reason": "model",
+      "provisional": false,
+      "vad_closed_at_ms": 33910
+    },
+    {
+      "kind": "request",
+      "at_ms": 34060,
+      "caller_turn": 14
+    },
+    {
+      "kind": "provider",
+      "at_ms": 34202,
+      "caller_turn": 14,
+      "event": {
+        "type": "conversation.item.input_audio_transcription.completed",
+        "transcript": "а ыцофыйб",
+        "item_id": "item_heard_6",
+        "content_index": 0
+      }
+    },
+    {
+      "kind": "transcript",
+      "at_ms": 34202,
+      "caller_turn": 14,
+      "source": [
+        "item_heard_6",
+        0
+      ],
+      "raw": "а ыцофыйб",
+      "delta": "а ыцофыйб",
+      "ambiguous": false,
+      "cumulative_seen": false,
+      "consumed_chars": 0
+    },
+    {
+      "kind": "provider",
+      "at_ms": 34202,
+      "caller_turn": 15,
+      "event": {
+        "type": "response.created",
+        "response": {
+          "id": "resp_10",
+          "status": "in_progress",
+          "output": []
+        }
+      }
+    },
+    {
+      "kind": "response",
+      "at_ms": 34202,
+      "caller_turn": 15,
+      "response_id": "resp_10"
+    },
+    {
+      "kind": "provider",
+      "at_ms": 34202,
+      "caller_turn": 15,
+      "event": {
+        "type": "response.output_text.delta",
+        "item_id": "item_10",
+        "response_id": "resp_10",
+        "delta": "Еьаяш тьч, тнцоыяой."
+      },
+      "until_ms": 34202
+    },
+    {
+      "kind": "provider",
+      "at_ms": 34202,
+      "caller_turn": 15,
+      "event": {
+        "type": "response.output_audio.delta",
+        "item_id": "item_10",
+        "response_id": "resp_10",
+        "bytes": 960
+      },
+      "until_ms": 34202
+    },
+    {
+      "kind": "delivered",
+      "at_ms": 34202,
+      "caller_turn": 15,
+      "item_id": "item_10",
+      "audio_ms": 1080,
+      "until_ms": 34242
+    },
+    {
+      "kind": "provider",
+      "at_ms": 34203,
+      "caller_turn": 15,
+      "event": {
+        "type": "response.output_audio.delta",
+        "item_id": "item_10",
+        "response_id": "resp_10",
+        "bytes": 50880
+      },
+      "until_ms": 34242
+    },
+    {
+      "kind": "provider",
+      "at_ms": 34242,
+      "caller_turn": 15,
+      "event": {
+        "type": "response.output_audio.done",
+        "item_id": "item_10",
+        "response_id": "resp_10"
+      }
+    },
+    {
+      "kind": "provider",
+      "at_ms": 34242,
+      "caller_turn": 15,
+      "event": {
+        "type": "response.done",
+        "response": {
+          "id": "resp_10",
+          "status": "completed",
+          "output": [
+            {
+              "type": "message",
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "output_audio",
+                  "transcript": "Еьаяш тьч, тнцоыяой."
+                }
+              ]
+            }
+          ],
+          "usage": {}
+        }
+      }
+    },
+    {
+      "kind": "provider",
+      "at_ms": 34242,
+      "caller_turn": 15,
+      "event": {
+        "type": "conversation.item.input_audio_transcription.completed",
+        "transcript": "а ыцофыйб это оэбнж",
+        "item_id": "item_heard_7",
+        "content_index": 0
+      }
+    },
+    {
+      "kind": "transcript",
+      "at_ms": 34242,
+      "caller_turn": 15,
+      "source": [
+        "item_heard_7",
+        0
+      ],
+      "raw": "а ыцофыйб это оэбнж",
+      "delta": "это оэбнж",
+      "ambiguous": false,
+      "cumulative_seen": false,
+      "consumed_chars": 9
+    },
+    {
+      "kind": "provider",
+      "at_ms": 34242,
+      "caller_turn": 16,
+      "event": {
+        "type": "response.created",
+        "response": {
+          "id": "resp_11",
+          "status": "in_progress",
+          "output": []
+        }
+      }
+    },
+    {
+      "kind": "response",
+      "at_ms": 34242,
+      "caller_turn": 16,
+      "response_id": "resp_11"
+    },
+    {
+      "kind": "provider",
+      "at_ms": 34242,
+      "caller_turn": 16,
+      "event": {
+        "type": "response.output_text.delta",
+        "item_id": "item_11",
+        "response_id": "resp_11",
+        "delta": "Ыфээусг, "
+      },
+      "until_ms": 34242
+    },
+    {
+      "kind": "playout",
+      "at_ms": 34268,
+      "caller_turn": 16,
+      "active": true
+    },
+    {
+      "kind": "provider",
+      "at_ms": 34277,
+      "caller_turn": 16,
+      "event": {
+        "type": "response.output_text.delta",
+        "item_id": "item_11",
+        "response_id": "resp_11",
+        "delta": "рвэ верно."
+      },
+      "until_ms": 34277
+    },
+    {
+      "kind": "provider",
+      "at_ms": 34477,
+      "caller_turn": 16,
+      "event": {
+        "type": "response.output_audio.delta",
+        "item_id": "item_11",
+        "response_id": "resp_11",
+        "bytes": 960
+      },
+      "until_ms": 34477
+    },
+    {
+      "kind": "delivered",
+      "at_ms": 34477,
+      "caller_turn": 16,
+      "item_id": "item_11",
+      "audio_ms": 1540,
+      "until_ms": 34534
+    },
+    {
+      "kind": "provider",
+      "at_ms": 34478,
+      "caller_turn": 16,
+      "event": {
+        "type": "response.output_audio.delta",
+        "item_id": "item_11",
+        "response_id": "resp_11",
+        "bytes": 72960
+      },
+      "until_ms": 34534
+    },
+    {
+      "kind": "provider",
+      "at_ms": 34534,
+      "caller_turn": 16,
+      "event": {
+        "type": "response.output_audio.done",
+        "item_id": "item_11",
+        "response_id": "resp_11"
+      }
+    },
+    {
+      "kind": "provider",
+      "at_ms": 34534,
+      "caller_turn": 16,
+      "event": {
+        "type": "response.done",
+        "response": {
+          "id": "resp_11",
+          "status": "completed",
+          "output": [
+            {
+              "type": "message",
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "output_audio",
+                  "transcript": "Ыфээусг, рвэ верно."
+                }
+              ]
+            }
+          ],
+          "usage": {}
+        }
+      }
+    },
+    {
+      "kind": "playout",
+      "at_ms": 34538,
+      "caller_turn": 16,
+      "active": true
+    },
+    {
+      "kind": "played",
+      "at_ms": 36887,
+      "caller_turn": 16,
+      "item_id": "item_11",
+      "played_ms": 1540
+    },
+    {
+      "kind": "playout",
+      "at_ms": 36890,
+      "caller_turn": 16,
+      "active": false
+    },
+    {
+      "kind": "end",
+      "at_ms": 38600,
+      "caller_turn": 16,
+      "reason": "session_closed"
+    }
+  ]
+}

@@ -26,7 +26,6 @@ async def test_ensure_demo_assistant_creates_from_scratch(db_session):
     assert result.assistant_id
     assert result.workspace_id
 
-    # Verify records were created.
     ws = (await db_session.execute(select(Workspace).where(Workspace.slug == DEMO_WORKSPACE_SLUG))).scalar_one()
     assert ws.name == "Demo Workspace"
 
@@ -60,7 +59,6 @@ async def test_ensure_demo_assistant_is_idempotent(db_session):
     assert first.assistant_id == second.assistant_id
     assert first.workspace_id == second.workspace_id
 
-    # Only one workspace with demo slug.
     count = len(
         (await db_session.execute(select(Workspace).where(Workspace.slug == DEMO_WORKSPACE_SLUG))).scalars().all()
     )
@@ -131,7 +129,7 @@ async def test_demo_assistant_greeting_self_heals_on_boot(db_session):
     assistant.first_message = "Здравствуйте! Вы разговариваете с ИИ-ассистентом."
     await db_session.commit()
 
-    await ensure_demo_assistant()  # a later boot reconciles it, the way the system prompt already does
+    await ensure_demo_assistant()
 
     await db_session.refresh(assistant)
     assert assistant.first_message == DEMO_ASSISTANT_FIRST_MESSAGE

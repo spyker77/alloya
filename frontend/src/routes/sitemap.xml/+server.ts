@@ -10,6 +10,7 @@ export const prerender = true;
 const pages = [
 	{ path: '/', priority: '1.0', changefreq: 'weekly' },
 	{ path: '/platform', priority: '0.8', changefreq: 'monthly' },
+	{ path: '/technology', priority: '0.8', changefreq: 'monthly' },
 	...ASSISTANT_ROLES.map((role) => ({
 		path: `/assistants/${role.slug}`,
 		priority: '0.6',

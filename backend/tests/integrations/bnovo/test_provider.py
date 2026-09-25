@@ -11,7 +11,6 @@ from src.integrations.bnovo import provider as bnovo_provider
 from src.integrations.bnovo.client import BnovoClient
 from src.integrations.bnovo.tools import FIND_BOOKING_BY_PHONE
 
-# Vendor-documented paging maxima (bnovo.yaml): bookings limit <= 50, roomtypes limit <= 30.
 DOC_BOOKINGS_MAX_LIMIT = 50
 
 
@@ -132,7 +131,6 @@ async def test_check_availability_returns_free_room_types(patch_integration_clie
         "bnovo_check_availability",
         {"date_from": "2026-05-01", "date_to": "2026-05-03"},
     )
-    # Стандарт is the only room type with non-zero min availability (3 left).
     assert "Стандарт" in output.text
     assert "3" in output.text
     assert "Делюкс" not in output.text
@@ -163,9 +161,10 @@ async def test_check_availability_handles_no_free_rooms(patch_integration_client
         {"date_from": "2026-05-01"},
         {"date_to": "2026-05-03"},
         {"date_from": "not-a-date", "date_to": "2026-05-03"},
-        {"date_from": "2026-05-03", "date_to": "2026-05-01"},  # to <= from
-        {"date_from": "2026-01-01", "date_to": "2026-12-31"},  # > 45 days
+        {"date_from": "2026-05-03", "date_to": "2026-05-01"},
+        {"date_from": "2026-01-01", "date_to": "2026-12-31"},
     ],
+    ids=["missing-date-to", "missing-date-from", "unparseable-date", "date-to-before-date-from", "range-over-45-days"],
 )
 async def test_check_availability_validates_dates(patch_integration_client, arguments):
     patch_integration_client(BnovoClient, lambda r: _auth_response())
@@ -385,7 +384,6 @@ async def test_find_booking_by_phone_admits_it_could_not_scan_everything(patch_i
         {"phone": "+79011233456"},
     )
     assert len(seen) == bnovo_provider.BOOKINGS_MAX_PAGES
-    # Never claim «не нашлось» when we simply stopped looking.
     assert "не нашлось" not in output.text.lower()
     assert "не удалось" in output.text.lower()
 

@@ -323,7 +323,6 @@ async def test_publish_workspace_event_delivers_to_local_connections(live_manage
     event = LiveDocumentReadyEvent(document_id=str(uuid4()), filename="test.pdf")
     await publish_workspace_event(workspace_id, event)
 
-    # Give Pub/Sub time to deliver the message.
     await asyncio.sleep(0.1)
 
     mock_websocket.send_json.assert_called_once()
@@ -343,7 +342,6 @@ async def test_publish_workspace_event_multiple_connections(live_manager):
     event = LiveDocumentReadyEvent(document_id=str(uuid4()), filename="test.pdf")
     await publish_workspace_event(workspace_id, event)
 
-    # Give Pub/Sub time to deliver the message.
     await asyncio.sleep(0.1)
 
     ws1.send_json.assert_called_once()
@@ -362,7 +360,6 @@ async def test_publish_workspace_event_removes_dead_connections(live_manager):
     event = LiveDocumentReadyEvent(document_id=str(uuid4()), filename="test.pdf")
     await publish_workspace_event(workspace_id, event)
 
-    # Give Pub/Sub time to deliver the message.
     await asyncio.sleep(0.1)
 
     assert bad_ws not in live_manager.active_connections[str(workspace_id)]
@@ -380,7 +377,6 @@ async def test_publish_workspace_event_call_started(live_manager, mock_websocket
     )
     await publish_workspace_event(workspace_id, event)
 
-    # Give Pub/Sub time to deliver the message.
     await asyncio.sleep(0.1)
 
     mock_websocket.send_json.assert_called()
@@ -475,7 +471,6 @@ async def test_publish_workspace_event_uses_redis_context(live_manager, mock_web
     workspace_id = uuid4()
     await live_manager.connect(mock_websocket, workspace_id)
 
-    # If redis_context works, the event reaches local connections via Pub/Sub.
     event = LiveDocumentReadyEvent(document_id=str(uuid4()), filename="pool.pdf")
     await publish_workspace_event(workspace_id, event)
 
@@ -495,7 +490,6 @@ async def test_publish_workspace_event_suppresses_exceptions():
         yield mock_redis
 
     with patch("src.services.live.redis_context", side_effect=mock_redis_context):
-        # Should not raise.
         event = LiveDocumentReadyEvent(document_id=str(uuid4()), filename="test.pdf")
         await publish_workspace_event(uuid4(), event)
 
@@ -591,7 +585,6 @@ async def test_publish_via_valkey_pubsub(live_manager):
     event = LiveDocumentReadyEvent(document_id=str(uuid4()), filename="test.pdf")
     await publish_workspace_event(workspace_id, event)
 
-    # Give Pub/Sub time to deliver the message.
     await asyncio.sleep(0.1)
 
     ws.send_json.assert_called()
@@ -601,18 +594,15 @@ async def test_publish_via_valkey_pubsub(live_manager):
 
 async def test_publish_audio_publishes_to_correct_channel(live_manager, redis_client):
     call_id = uuid4()
-    audio_b64 = "SGVsbG8gV29ybGQ="  # base64 "Hello World"
+    audio_b64 = "SGVsbG8gV29ybGQ="
 
-    # Subscribe to the expected channel so we can verify delivery.
     pubsub = redis_client.pubsub()
     channel = f"{live_manager.AUDIO_CHANNEL_PREFIX}{call_id}"
     await pubsub.subscribe(channel)
-    # Consume the subscribe confirmation message.
     await pubsub.get_message(timeout=1)
 
     await live_manager.publish_audio(call_id, audio_b64)
 
-    # Give Pub/Sub time to deliver the message.
     await asyncio.sleep(0.1)
 
     message = await pubsub.get_message(timeout=1)
@@ -634,7 +624,6 @@ async def test_publish_audio_suppresses_exceptions():
 
     with patch("src.services.live.redis_context", side_effect=mock_redis_context):
         manager = LiveConnectionManager()
-        # Should not raise.
         await manager.publish_audio(uuid4(), "some-audio-data")
 
 
@@ -693,7 +682,7 @@ async def test_a_stalled_dashboard_socket_never_holds_the_manager_lock():
     sending = asyncio.Event()
 
     async def stall(_message):
-        sending.set()  # a bare sleep(0) below would not prove the send was ever reached
+        sending.set()
         await asyncio.sleep(3600)
 
     stalled = SimpleNamespace(send_json=AsyncMock(side_effect=stall), close=AsyncMock())

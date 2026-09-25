@@ -66,7 +66,7 @@ async def test_submit_contact_form_submit_timing_silently_dropped(test_client):
         mock_task.kiq = AsyncMock()
 
         now_ms = int(time.time() * 1000)
-        payload = {**_VALID_PAYLOAD, "rendered_at_ms": now_ms - 100}  # 100ms after render
+        payload = {**_VALID_PAYLOAD, "rendered_at_ms": now_ms - 100}
         response = await test_client.post("/contact", json=payload)
 
         assert response.status_code == 200
@@ -79,7 +79,7 @@ async def test_submit_contact_form_submit_timing_accepts_human_delay(test_client
         mock_task.kiq = AsyncMock()
 
         now_ms = int(time.time() * 1000)
-        payload = {**_VALID_PAYLOAD, "rendered_at_ms": now_ms - 10_000}  # 10s after render
+        payload = {**_VALID_PAYLOAD, "rendered_at_ms": now_ms - 10_000}
         response = await test_client.post("/contact", json=payload)
 
         assert response.status_code == 200

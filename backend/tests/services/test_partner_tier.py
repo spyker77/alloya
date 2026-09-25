@@ -5,7 +5,6 @@ from unittest.mock import patch
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from tests.billing._spec import partner_tier_write_sites, report
 
 from src.enums.partner import PartnerTierEnum
 from src.services.partner_tier import (
@@ -23,6 +22,7 @@ from src.services.partner_tier import (
     tier_terms,
 )
 from src.utils.time_utils import utcnow
+from tests.billing._spec import partner_tier_write_sites, report
 
 TIER_CHOKEPOINT = "src/services/partner_tier.py"
 TZ = "Europe/Moscow"
@@ -43,9 +43,10 @@ def months_ago(count):
     [
         (50_000, 30, 15_000),
         (0, 30, 0),
-        (1, 50, 1),  # 0.5 -> round HALF UP -> 1 (banker's rounding would give 0)
-        (33_333, 30, 10_000),  # 9999.9 -> 10000
+        (1, 50, 1),
+        (33_333, 30, 10_000),
     ],
+    ids=["thirty-percent", "zero-spend", "half-kopeck-rounds-up", "fraction-rounds-up"],
 )
 def test_commission_round_half_up(spend, pct, expected):
     assert commission_on(spend, pct) == expected
@@ -60,19 +61,20 @@ def test_commission_money_invariants():
             assert c == ref
             assert isinstance(c, int)
             assert 0 <= c <= spend
-    assert commission_on(1000, 30) <= commission_on(1001, 30)  # monotonic in spend
+    assert commission_on(1000, 30) <= commission_on(1001, 30)
 
 
 @pytest.mark.parametrize(
     "active_mrr,expected_tier,expected_pct,expected_next",
     [
         (0, PartnerTierEnum.CONSULTANT, 10, 100_000_00),
-        (99_999_99, PartnerTierEnum.CONSULTANT, 10, 100_000_00),  # just below 100 000 ₽
-        (100_000_00, PartnerTierEnum.INTEGRATOR, 20, 1_000_000_00),  # exactly 100 000 ₽
-        (999_999_99, PartnerTierEnum.INTEGRATOR, 20, 1_000_000_00),  # just below 1 000 000 ₽
-        (1_000_000_00, PartnerTierEnum.STRATEGIST, 30, None),  # exactly 1 000 000 ₽
+        (99_999_99, PartnerTierEnum.CONSULTANT, 10, 100_000_00),
+        (100_000_00, PartnerTierEnum.INTEGRATOR, 20, 1_000_000_00),
+        (999_999_99, PartnerTierEnum.INTEGRATOR, 20, 1_000_000_00),
+        (1_000_000_00, PartnerTierEnum.STRATEGIST, 30, None),
         (5_000_000_00, PartnerTierEnum.STRATEGIST, 30, None),
     ],
+    ids=["zero", "just-below-100k", "exactly-100k", "just-below-1m", "exactly-1m", "above-1m"],
 )
 def test_qualified_tier(active_mrr, expected_tier, expected_pct, expected_next):
     tier = qualified_tier(active_mrr, utcnow())
@@ -83,14 +85,14 @@ def test_qualified_tier(active_mrr, expected_tier, expected_pct, expected_next):
 
 def test_month_floor_uses_local_month_boundary():
     dt = datetime(2026, 7, 31, 22, 0, tzinfo=UTC)
-    assert month_start(dt, "Europe/Moscow") == datetime(2026, 7, 31, 21, 0, tzinfo=UTC)  # 2026-08-01 00:00 MSK
-    assert month_start(dt, "UTC") == datetime(2026, 7, 1, 0, 0, tzinfo=UTC)  # the old UTC-month behavior
+    assert month_start(dt, "Europe/Moscow") == datetime(2026, 7, 31, 21, 0, tzinfo=UTC)
+    assert month_start(dt, "UTC") == datetime(2026, 7, 1, 0, 0, tzinfo=UTC)
 
 
 def test_next_month_start_increments_local_month_not_utc():
     mar_start = month_start(datetime(2026, 3, 15, 12, 0, tzinfo=UTC), "Europe/Moscow")
-    assert mar_start == datetime(2026, 2, 28, 21, 0, tzinfo=UTC)  # 2026-03-01 00:00 MSK, UTC .month is February
-    assert add_months(mar_start, 1, "Europe/Moscow") == datetime(2026, 3, 31, 21, 0, tzinfo=UTC)  # 2026-04-01 MSK
+    assert mar_start == datetime(2026, 2, 28, 21, 0, tzinfo=UTC)
+    assert add_months(mar_start, 1, "Europe/Moscow") == datetime(2026, 3, 31, 21, 0, tzinfo=UTC)
 
 
 def test_a_rate_change_never_reprices_a_month_already_earned():

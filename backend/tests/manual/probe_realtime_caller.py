@@ -67,9 +67,6 @@ from ._turn_scores import (
 )
 from .smart_turn._audio import s16
 
-# The spoken confirmation is a fixed server constant (control_plane.CALLBACK_SCHEDULED_LINE), so it reads
-# identically for a RIGHT and a WRONG time — the marker cannot score the property these scenarios are named
-# after. Overlaid by name (not a 4th tuple field) so probe_action_ux keeps its own arity.
 ACTION_GOALS = {
     "time-correction": (
         "ассистент оформил обратный звонок на 17:00 (пять вечера), то есть учёл исправление клиента, "
@@ -85,7 +82,7 @@ ACTION_GOALS = {
 @dataclass
 class BeatScenario:
     name: str
-    stresses: str  # the check_turn_taking metric this beat targets
+    stresses: str
     beats: list
 
 
@@ -123,9 +120,9 @@ def _score_beat(stresses: str, rec: list, marks: dict):
         speech_end = marks.get("a0.speech_end", 0.0)
         late = score_response_latency(rec, speech_end)
         if late is not None:
-            return late  # +ms = felt-latency after the caller finished
+            return late
         early = score_early_response(rec, marks.get("a0.speech_start", 0.0), speech_end)
-        return None if early is None else -early  # -ms = assistant responded that many ms BEFORE the caller finished
+        return None if early is None else -early
     if stresses == "pause_audible_interruption":
         gs, end = marks.get("a0.gap_start"), marks.get("a0.speech_end")
         return None if gs is None or end is None else score_pause_audible(rec, gs, end)
@@ -141,16 +138,16 @@ def _fmt_beat_value(value) -> str:
     if value is None:
         return "no-signal"
     if type(value) is int and value < 0:
-        return f"{-value}ms early"  # negative response_latency = the assistant beat the caller to the end
+        return f"{-value}ms early"
     return str(value)
 
 
 @dataclass(frozen=True)
 class RunConfig:
     only: list[str]
-    eagerness: str  # caller semantic_vad eagerness
+    eagerness: str
     repeat: int
-    trace: bool  # dump the per-run event timeline + marks (debugging)
+    trace: bool
     telephony: bool
     snr_db: float | None
     caller_model: CallerModel
@@ -244,8 +241,6 @@ async def _run_turn_taking(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> 
 
 
 def _deterministic_ok(conv: ConvResult, expect: Expect) -> bool:
-    # Voice-safe checks only: tools + tool-args + forbidden phrases. must_say DIGITS are dropped (voice spells
-    # numbers — «полторы тысячи», not «1500»); the goal content is the LLM judge's job.
     ctx = SimpleNamespace(output=conv, metadata=expect)
     checks = {**ToolsFired().evaluate(ctx), **ToolArgs().evaluate(ctx)}
     text = conv.assistant_text.lower()
@@ -276,7 +271,7 @@ async def _run_behavior(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int
                     cfg.telephony,
                     cfg.snr_db,
                 )
-            except Exception as e:  # one stalled bridge must cost ONE run, never the rest of the sweep
+            except Exception as e:
                 print(f"  run {r + 1}/{cfg.repeat}: ✗  {type(e).__name__}: {str(e)[:60]}")
                 spend = None
                 continue
@@ -325,22 +320,19 @@ async def _run_action(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int:
                     cfg.telephony,
                     cfg.snr_db,
                 )
-            except Exception as e:  # one stalled bridge must cost ONE run, never the rest of the sweep
+            except Exception as e:
                 print(f"  run {r + 1}/{cfg.repeat}: ✗  {type(e).__name__}: {str(e)[:60]}")
                 spend = None
                 continue
             spend = add_caller_cost(spend, run.caller_usd)
-            # run.error is set ONLY by a Leg-A error frame, so a dead stack / wall-clock timeout would otherwise
-            # score the no-action scenarios 3/3 green on silence.
             if not run.conv.assistant_text.strip():
                 run.error = "no assistant speech"
-            # Keep the *-unavailable markers: they separate «the action fired» from «the extractor gave up».
             fired = fired_markers(run.conv.assistant_text)
             committed = fired & POSITIVE
             ok = run.error is None and ((expect <= committed) if expect else (not committed))
             reason = run.error or ""
             goal = ACTION_GOALS.get(name)
-            if ok and goal:  # marker proves an action fired; the judge proves it was the RIGHT one
+            if ok and goal:
                 verdict = await judge_goal(goal, run.conv.dialogue)
                 ok, reason = verdict.passed, verdict.reason
             passes += ok
@@ -369,14 +361,14 @@ def _print_suite_rates(title: str, summary: list[tuple[str, int, int, float | No
 
 
 def _selftest() -> int:
-    a = [(k * 0.04, "audio") for k in range(0, 26)]  # assistant audio, 40ms frames, [0.0, 1.04]
-    c = [(0.5 + k * 0.04, "caller_audio") for k in range(0, 26)]  # caller audio [0.5, 1.54] → overlap ~0.54
+    a = [(k * 0.04, "audio") for k in range(0, 26)]
+    c = [(0.5 + k * 0.04, "caller_audio") for k in range(0, 26)]
     assert abs(score_emission_overlap(a, c) - 0.54) < 0.05
     assert score_emission_overlap(a, [(2.0 + k * 0.04, "caller_audio") for k in range(0, 10)]) == 0.0
     assert _score_beat("response_latency_ms", [(3.0, "audio")], {"a0.speech_end": 2.0}) == 1000
     early_marks = {"a0.speech_start": 1.0, "a0.speech_end": 2.0}
     assert _score_beat("response_latency_ms", [(1.5, "audio")], early_marks) == -500
-    assert _score_beat("response_latency_ms", [], early_marks) is None  # assistant silent → genuine no-signal
+    assert _score_beat("response_latency_ms", [], early_marks) is None
     pause_marks = {"a0.gap_start": 1.0, "a0.gap_end": 2.0, "a0.speech_end": 3.0}
     assert _score_beat("pause_audible_interruption", [(1.5, "user_off"), (4.0, "audio")], pause_marks) is False
     assert _score_beat("pause_audible_interruption", [(1.5, "audio")], pause_marks) is True
@@ -408,9 +400,9 @@ def _selftest() -> int:
     def _rms(pcm: bytes) -> float:
         return float(np.sqrt(np.mean((np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0) ** 2)))
 
-    t = np.arange(PCM_RATE, dtype=np.float32) / PCM_RATE  # 1s
-    keep = telephony_degrade(s16(0.5 * np.sin(2 * np.pi * 400 * t)), None)  # in the phone band → survives
-    drop = telephony_degrade(s16(0.5 * np.sin(2 * np.pi * 6000 * t)), None)  # above the 8k Nyquist → gone
+    t = np.arange(PCM_RATE, dtype=np.float32) / PCM_RATE
+    keep = telephony_degrade(s16(0.5 * np.sin(2 * np.pi * 400 * t)), None)
+    drop = telephony_degrade(s16(0.5 * np.sin(2 * np.pi * 6000 * t)), None)
     noisy = telephony_degrade(s16(np.zeros(PCM_RATE, dtype=np.float32)), 10.0)
     assert abs(len(keep) - PCM_RATE * 2) < PCM_RATE // 10
     assert _rms(keep) > 0.3 and _rms(drop) < 0.05

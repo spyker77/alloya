@@ -1,10 +1,10 @@
 import asyncio
 
 import pytest
-from tests.e2e.caller import speaking_caller
-from tests.e2e.seed import SPECIALIST_NAME, SPECIALIST_ROSTER_INDEX
 
 from src.handlers.call_helpers.lines import IDLE_REENGAGE_LINE
+from tests.e2e.caller import speaking_caller
+from tests.e2e.seed import SPECIALIST_NAME, SPECIALIST_ROSTER_INDEX
 
 pytestmark = [pytest.mark.e2e, pytest.mark.handoff]
 

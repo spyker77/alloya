@@ -8,6 +8,7 @@ voice_cmd = uv run --project backend python backend/scripts/detect_caller_facing
 error_copy_cmd = uv run --project backend python backend/scripts/detect_http_error_copy.py
 docstring_cmd = uv run --project backend python backend/scripts/detect_private_docstrings.py
 harness_cmd = uv run --project backend python backend/scripts/detect_harness_imports.py
+mirror_cmd = uv run --project backend python backend/scripts/mirror_tests.py
 shell_cmd = bash -n deploy/livekit/*.sh
 dc       = docker compose
 
@@ -15,6 +16,9 @@ dc       = docker compose
 test_project = alloya-test-$$$$
 e2e_project  = alloya-e2e-$$$$
 test_log     = $${TMPDIR:-/tmp}/alloya-test-$$$$.log
+warm_project = alloya-test-warm
+warm_runner  = alloya-test-warm-runner
+warm_dc      = HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -p $(warm_project) -f compose.test.yml
 e2e_log      = $${TMPDIR:-/tmp}/alloya-e2e-$$$$.log
 
 .DEFAULT_GOAL := help
@@ -24,25 +28,27 @@ e2e_log      = $${TMPDIR:-/tmp}/alloya-e2e-$$$$.log
 # use `make e2e-matrix` for cross-cutting telephony/media changes or a release whose delta warrants it.
 # One stack runs every fake-provider suite: each test shapes the fake provider, classifier and SpeechKit per call,
 # so only the app-level echo-cancellation switch still needs a stack of its own (e2e-replyecho-noaec).
-E2E_MATRIX_SELECT = e2e and (telephony or medialoss or transfer or write or chain or recording \
-                    or shapes or stall or webstall or acksilent or kbrace or barge or playback \
-                    or handoff or escalate or reroute or liveevents or manualturn or manualhandoff or webturns or webbarge \
-                    or echo or echotalk or monologue or replyecho)
-E2E_MATRIX_STACKS = e2e-all e2e-replyecho-noaec
+E2E_CORE_MARKERS     = telephony or medialoss or transfer or write or chain or recording
+E2E_FAULTS_MARKERS   = shapes or stall or webstall or acksilent or kbrace or barge or playback
+E2E_JOURNEYS_MARKERS = handoff or escalate or reroute or liveevents or manualturn or manualhandoff or webturns or webbarge
+E2E_ECHO_MARKERS     = echo or echotalk or replyecho
+E2E_MONOLOGUE_MARKERS = monologue
+E2E_MATRIX_SELECT = e2e and ($(E2E_CORE_MARKERS) or $(E2E_FAULTS_MARKERS) or $(E2E_JOURNEYS_MARKERS) or $(E2E_ECHO_MARKERS) or $(E2E_MONOLOGUE_MARKERS))
+E2E_MATRIX_STACKS = e2e-core e2e-faults e2e-journeys e2e-carrier-echo e2e-carrier-monologue e2e-replyecho-noaec
 # Single-suite targets (e2e-stall, e2e-handoff, e2e-echo, ...) stay for focused runs.
 # Suites held out of the matrix: they bill real vendor spend.
 E2E_SPEND_SUITES = e2e-kb-grounding e2e-concurrency
 
 
 .PHONY: help all lint fix test build \
-        backend-lint backend-fix backend-test backend-purge-test manual \
-        $(E2E_MATRIX_SUITES) $(E2E_SPEND_SUITES) e2e-matrix e2e-clean e2e-identity \
+        backend-lint backend-fix backend-test backend-test-warm backend-test-changed backend-test-warm-down backend-purge-test manual \
+        $(E2E_MATRIX_STACKS) $(E2E_SPEND_SUITES) e2e-all e2e-matrix e2e-clean e2e-identity \
         frontend-install frontend-ci frontend-generate frontend-relock \
         frontend-dev frontend-build frontend-check frontend-lint \
         frontend-format frontend-test frontend-tech-debt generate-api check-api \
         up up-d up-fresh down logs logs-frontend shell db-shell \
         migrate-state migrate-check migrate-gen migrate-run \
-        seed generate-api compensation-report manual-measured \
+        seed generate-api compensation-report manual-measured simulate scan-tapes tape-fixture autopilot-draft e2e-benchmark \
         purge-app purge-all \
         helm-render-prod k8s-prereqs k8s-build k8s-load k8s-up k8s-down \
         k8s-logs k8s-logs-worker k8s-ps k8s-template
@@ -101,6 +107,39 @@ caller-actors:  ## Synthesize caller-side rig fixtures with the Gemini TTS calle
 	uv run --project backend --with google-genai python backend/tests/manual/synthesize_caller_actor.py $(if $(ONLY),--only $(ONLY),)
 
 
+backend-test-warm:  ## Iterate on a kept-warm test stack: no stack start, migrations only when they change, no coverage. The gate stays backend-test.
+	@set -e; \
+	deps=$$(cat backend/Dockerfile backend/pyproject.toml backend/uv.lock | shasum | cut -d' ' -f1); \
+	if [ "$$(docker exec $(warm_runner) cat /tmp/deps 2>/dev/null)" != "$$deps" ]; then \
+		$(warm_dc) build -q backend-test; \
+		docker rm -f $(warm_runner) >/dev/null 2>&1 || true; \
+		$(warm_dc) up -d --wait db-test valkey-test storage-test >/dev/null 2>&1; \
+		$(warm_dc) run -d --no-deps --name $(warm_runner) backend-test sleep infinity >/dev/null; \
+		docker exec $(warm_runner) sh -c "echo $$deps > /tmp/deps"; \
+	fi; \
+	$(warm_dc) up -d --wait db-test valkey-test storage-test >/dev/null 2>&1; \
+	migrations=$$(cat backend/alembic/versions/*.py | shasum | cut -d' ' -f1); \
+	if [ "$$($(warm_dc) exec -T db-test cat /tmp/migrations 2>/dev/null)" != "$$migrations" ]; then \
+		$(warm_dc) up -d --wait --force-recreate db-test >/dev/null 2>&1; \
+		docker exec $(warm_runner) sh -c 'python -m scripts.check_test_environment && alembic upgrade head' >/dev/null; \
+		$(warm_dc) exec -T db-test sh -c "echo $$migrations > /tmp/migrations"; \
+	fi; \
+	$(warm_dc) exec -T valkey-test valkey-cli FLUSHALL >/dev/null; \
+	set +e; \
+	docker exec -e PYTEST_ARGS="$(PYTEST_ARGS)" $(warm_runner) \
+		sh -c 'python -m scripts.check_test_environment && pytest --no-cov $$PYTEST_ARGS'; \
+	status=$$?; echo "PYTEST_EXIT=$$status"; exit $$status
+
+backend-test-changed:  ## Fast feedback on the warm stack: the mirror tests of every changed src/scripts module plus every changed test module (the whole suite when shared test infrastructure or a migration changed). The gate stays backend-test.
+	@targets=$$($(mirror_cmd)); \
+	if [ -z "$$targets" ]; then echo "no changed backend module has a mirror test"; exit 0; fi; \
+	echo "mirror tests: $$targets"; \
+	$(MAKE) --no-print-directory backend-test-warm PYTEST_ARGS="$$targets"
+
+backend-test-warm-down:  ## Remove the kept-warm test stack
+	@docker rm -f $(warm_runner) >/dev/null 2>&1 || true
+	$(warm_dc) down -v --remove-orphans
+
 backend-purge-test:  ## Tear down test stack + remove its images
 	$(dc) -f compose.test.yml down -v --rmi all
 
@@ -119,16 +158,16 @@ manual:  ## Run a manual harness: make manual M=check_web_call [ARGS="..."] — 
 	uv run --directory backend python -u -m tests.manual.$(M) $(ARGS)
 
 vitals:  ## Product vitals in one run: extractor probe + classifier floors + 2 live data-capture calls (REAL spend ~1$, dev stack up; CALLER=gemini to skip OpenAI)
-	@set -a; . ./.env 2>/dev/null; set +a; \
-	echo "── 1/3 callback extractor (real agent model) ──" && \
-	uv run --directory backend python -u -m tests.manual.probe_callback_extract && \
-	echo "── 2/3 control-plane classifier floors ──" && \
-	uv run --directory backend python -u -m tests.manual.check_control_conformance --repeats 1 && \
-	echo "── 3/3 data capture over a live /web-call (caller: $(or $(CALLER),openai)) ──" && \
+	@set -a; . ./.env 2>/dev/null; set +a; red=""; \
+	echo "── 1/3 callback extractor (real agent model) ──"; \
+	uv run --directory backend python -u -m tests.manual.probe_callback_extract || red="$$red extractor"; \
+	echo "── 2/3 control-plane classifier floors ──"; \
+	uv run --directory backend python -u -m tests.manual.check_control_conformance --repeats 1 || red="$$red classifier"; \
+	echo "── 3/3 data capture over a live /web-call (caller: $(or $(CALLER),openai)) ──"; \
 	DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/alloya" \
 	REDIS_URL="redis://localhost:6379/0" \
-	uv run --directory backend python -u -m tests.manual.check_data_capture --caller $(or $(CALLER),openai) --only phone-plain time-tomorrow-afternoon --repeat 1 && \
-	echo "── vitals GREEN ──"
+	uv run --directory backend python -u -m tests.manual.check_data_capture --caller $(or $(CALLER),openai) --only phone-plain time-tomorrow-afternoon --repeat 1 || red="$$red capture"; \
+	if [ -z "$$red" ]; then echo "── vitals GREEN ──"; else echo "── vitals RED:$$red ──"; exit 1; fi
 
 canary-kb:  ## Nightly-able KB grounding canary: qualifier family over real voice calls (REAL Yandex spend ~30 calls)
 	@set -a; . ./.env 2>/dev/null; set +a; \
@@ -138,13 +177,18 @@ canary-kb:  ## Nightly-able KB grounding canary: qualifier family over real voic
 
 
 E2E_LIVE_FILE = $(if $(E2E_LIVE),-f compose.e2e-live.yml,)
-E2E_UP = HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -p $(e2e_project) -f compose.test.yml $(E2E_LIVE_FILE) --profile e2e up --build \
+E2E_BUILD ?= --build
+E2E_UP = E2E_STACK=$(e2e_project) HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -p $(e2e_project) -f compose.test.yml $(E2E_LIVE_FILE) --profile e2e up $(E2E_BUILD) \
 	--attach-dependencies --abort-on-container-exit --exit-code-from e2e-runner e2e-runner
 define e2e-run
-trap 'rm -f $(e2e_log); $(dc) -p $(e2e_project) -f compose.test.yml $(E2E_LIVE_FILE) --profile e2e down -v' EXIT INT TERM; \
-$(E2E_UP) 2>&1 | tee $(e2e_log); \
-if grep -q 'PYTEST_EXIT=0' $(e2e_log); then status=0; else \
-	status=1; grep -q 'PYTEST_EXIT=' $(e2e_log) || echo 'FAILED: pytest reported no verdict — the e2e run never started'; fi; \
+trap 'status=$$?; $(dc) -p $(e2e_project) -f compose.test.yml $(E2E_LIVE_FILE) --profile e2e down -v >/dev/null 2>&1; rm -rf backend/output/e2e/$(e2e_project); [ $$status -eq 0 ] && rm -f $(e2e_log); exit $$status' EXIT; \
+trap 'exit 130' INT; trap 'exit 143' TERM; \
+started=$$(date +%s); \
+if [ -n "$(E2E_QUIET)" ]; then $(E2E_UP) > $(e2e_log) 2>&1; else $(E2E_UP) 2>&1 | tee $(e2e_log); fi; \
+verdict=$$(grep -oE '=+ [0-9]+ (passed|failed|error)[^=]* =+' $(e2e_log) | tail -1 | tr -d '='); \
+if grep -q 'PYTEST_EXIT=0' $(e2e_log); then status=0; echo "$@ PASSED:$$verdict ($$(( $$(date +%s) - started )) s)"; else \
+	status=1; echo "$@ FAILED:$${verdict:- pytest reported no verdict — the e2e run never started} ($$(( $$(date +%s) - started )) s), log kept at $(e2e_log)"; \
+	grep -E '(FAILED|ERROR) tests/' $(e2e_log) | sed 's/^[^|]*| //' | sort -u; fi; \
 exit $$status
 endef
 
@@ -160,6 +204,41 @@ e2e-recording:  ## Recording e2e on its OWN stack: full ~31s call → mp3 → S3
 e2e-kb-grounding: E2E_LIVE_FILE = -f compose.e2e-live.yml
 e2e-kb-grounding:  ## KB answer quality on the TELEPHONY leg against REAL Yandex (real spend). Needs Docker + .env creds.
 	E2E_SELECT="e2e and kbgrounding" $(e2e-run)
+
+e2e-noisebank: E2E_LIVE_FILE = -f compose.e2e-live.yml
+e2e-noisebank:  ## Noise bank on the TELEPHONY leg: DEMAND beds + bystander lines through livekit-sip into the real bridge, REAL Yandex (real spend ~14 calls). Needs Docker + .env creds.
+	E2E_SELECT="e2e and noisebank" $(e2e-run)
+
+BENCHMARK_SUITE ?= v2
+BENCHMARK_CASES ?=
+BENCHMARK_REPEATS ?= 20
+BENCHMARK_SHARDS ?= 2
+BENCHMARK_ARMS ?= alloya provider_turns
+BENCHMARK_DISPATCHER_alloya = src.handlers.call_helpers.telephony.livekit_dispatcher:create_app
+BENCHMARK_DISPATCHER_provider_turns = tests.e2e.benchmark_arms:create_provider_turns_app
+BENCHMARK_DISPATCHER_provider_raw = tests.e2e.benchmark_arms:create_provider_raw_app
+benchmark_stacks = $(foreach arm,$(BENCHMARK_ARMS),$(foreach shard,$(shell seq 0 $$(($(BENCHMARK_SHARDS) - 1))),e2e-benchmark-stack-$(arm).$(shard)))
+benchmark_arm = $(word 1,$(subst ., ,$*))
+benchmark_shard = $(word 2,$(subst ., ,$*))
+
+e2e-benchmark:  ## Turn-taking benchmark against REAL Yandex: the telephony noise bank once per arm (BENCHMARK_ARMS: alloya, provider_turns = Yandex's own turn detection, provider_raw = that plus unprocessed caller audio), BENCHMARK_REPEATS calls per case split over BENCHMARK_SHARDS concurrent stacks per arm; BENCHMARK_SUITE v2 (16 questions, 12 caller voices, three noise levels per bed, echo, bystanders, multi-turn scenarios: 17 cells; BENCHMARK_CASES=echo,hold narrows it to named cases, question/clean to one case/condition cell) or v1 (one question, 7 cells); writes backend/output/benchmark-<id>/REPORT.md (real spend: cells x repeats x arms calls)
+	@HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -f compose.test.yml --profile e2e build -q
+	@id=$$(date +%Y%m%d-%H%M%S); started=$$(date +%s); \
+	$(MAKE) -s --no-print-directory -k -j$(words $(benchmark_stacks)) $(benchmark_stacks) BENCHMARK_ID=$$id E2E_BUILD=--no-build E2E_QUIET=1; \
+	cd backend && uv run python -m tests.manual.noise_bank.benchmark_report output/benchmark-$$id; \
+	echo "benchmark $$id finished in $$(( $$(date +%s) - started )) s"
+
+e2e-benchmark-stack-%: E2E_LIVE_FILE = -f compose.e2e-live.yml
+e2e-benchmark-stack-%:
+	@test -n "$(BENCHMARK_ID)" || { echo 'Run make e2e-benchmark'; exit 2; }
+	NOISE_BANK_ARM=$(benchmark_arm) \
+	NOISE_BANK_SUITE=$(BENCHMARK_SUITE) \
+	NOISE_BANK_CASES=$(BENCHMARK_CASES) \
+	NOISE_BANK_FIRST_REPEAT=$(shell echo $$(($(benchmark_shard) * $(BENCHMARK_REPEATS) / $(BENCHMARK_SHARDS)))) \
+	NOISE_BANK_REPEATS=$(shell echo $$(($(BENCHMARK_REPEATS) / $(BENCHMARK_SHARDS)))) \
+	NOISE_BANK_OUTPUT=benchmark-$(BENCHMARK_ID)/$(benchmark_arm)/shard-$(benchmark_shard) \
+	E2E_DISPATCHER_APP=$(BENCHMARK_DISPATCHER_$(benchmark_arm)) \
+	E2E_SELECT="e2e and noisebank" $(e2e-run)
 
 e2e-concurrency: E2E_LIVE_FILE = -f compose.e2e-live.yml
 e2e-concurrency:  ## Load probe: CALL_CONCURRENCY simultaneous inbound calls; finds where the media edge sheds calls. Needs real Yandex creds in ./.env.
@@ -207,27 +286,39 @@ e2e-acksilent:  ## Ack-then-silent e2e: provider acknowledges the turn then dies
 e2e-playback:  ## Playback-clock e2e: a LONG answer must not trip the idle check-in while the carrier is still playing it.
 	E2E_SELECT="e2e and playback" $(e2e-run)
 
+e2e-core:  ## Telephony, media loss, transfer, write, chain and recording journeys on ONE stack.
+	E2E_SELECT="e2e and ($(E2E_CORE_MARKERS))" $(e2e-run)
+
 e2e-faults:  ## Provider-shape e2e on ONE stack: every test configures the fake provider per call (POST /shape) — stall, ack-then-silent, narrated search, barge, playback, cancellation on turn_detected and empty completion.
-	E2E_SELECT="e2e and (shapes or stall or webstall or acksilent or kbrace or barge or playback)" $(e2e-run)
+	E2E_SELECT="e2e and ($(E2E_FAULTS_MARKERS))" $(e2e-run)
 
 e2e-journeys:  ## Handoff, escalation, reroute, live events, manual-turn and web-leg journeys on ONE stack: each test shapes the fake provider, classifier and SpeechKit per call.
-	E2E_SELECT="e2e and (handoff or escalate or reroute or liveevents or manualturn or manualhandoff or webturns or webbarge)" $(e2e-run)
+	E2E_SELECT="e2e and ($(E2E_JOURNEYS_MARKERS))" $(e2e-run)
 
 e2e-carrier:  ## Carrier-leg audio journeys on ONE stack (echo, talk-over, monologue, reply echo); each test shapes the fakes per call. The no-AEC reply-echo variant keeps its own stack.
-	E2E_SELECT="e2e and (echo or echotalk or monologue or replyecho)" $(e2e-run)
+	E2E_SELECT="e2e and ($(E2E_ECHO_MARKERS) or $(E2E_MONOLOGUE_MARKERS))" $(e2e-run)
+
+e2e-carrier-echo:  ## Carrier-leg echo, talk-over and reply-echo journeys on one stack (the matrix's half of e2e-carrier).
+	E2E_SELECT="e2e and ($(E2E_ECHO_MARKERS))" $(e2e-run)
+
+e2e-carrier-monologue:  ## Carrier-leg monologue and directed-clip journeys on one stack (the matrix's other half of e2e-carrier).
+	E2E_SELECT="e2e and ($(E2E_MONOLOGUE_MARKERS))" $(e2e-run)
 
 e2e-clean:  ## Remove any orphaned test/e2e stacks (a SIGKILL cannot run the teardown trap).
 	@for p in $$($(dc) ls -aq | grep -E '^alloya-(e2e|test)-' || true); do \
 		echo "removing $$p"; $(dc) -p $$p -f compose.test.yml $(E2E_LIVE_FILE) --profile e2e down -v --remove-orphans; done
+	@rm -rf backend/output/e2e
 	@echo "no orphaned alloya test stacks remain"
 
-e2e-all:  ## Every fake-provider e2e suite on ONE stack (the matrix minus the no-AEC variant).
+e2e-all:  ## Every fake-provider e2e suite on ONE stack, sequentially (the matrix minus the no-AEC variant); use when the machine cannot host the matrix's concurrent stacks.
 	E2E_SELECT="$(E2E_MATRIX_SELECT)" $(e2e-run)
 
-e2e-matrix:  ## The pre-release gate: one shared stack for every fake-provider suite, then the no-AEC reply-echo stack.
-	@failed=""; for t in $(E2E_MATRIX_STACKS); do echo "=== $$t"; $(MAKE) $$t || failed="$$failed $$t"; done; \
-	if [ -n "$$failed" ]; then echo "FAILED stacks:$$failed" >&2; exit 1; fi; \
-	echo "every e2e suite passed"
+e2e-matrix:  ## The pre-release gate: E2E_MATRIX_STACKS run CONCURRENTLY, one compose project and one output dir each; each prints one verdict line and a failed stack keeps its log.
+	@HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -f compose.test.yml --profile e2e build -q
+	@started=$$(date +%s); \
+	if $(MAKE) -s --no-print-directory -k -j$(words $(E2E_MATRIX_STACKS)) $(E2E_MATRIX_STACKS) E2E_BUILD=--no-build E2E_QUIET=1; \
+	then echo "every e2e suite passed ($$(( $$(date +%s) - started )) s)"; \
+	else echo "FAILED: the stacks above that report FAILED ($$(( $$(date +%s) - started )) s)" >&2; exit 1; fi
 
 e2e-chain:  ## Tool-chain e2e: one caller turn, lookup -> our follow-up turn -> the write lands at the vendor.
 	E2E_SELECT="e2e and chain" $(e2e-run)
@@ -336,6 +427,24 @@ migrate-run:  ## Apply pending migrations
 
 compensation-report:  ## Share of turns carried by a provider workaround (ARGS=<docker --since window>)
 	python3 backend/scripts/compensation_report.py $(or $(ARGS),30m)
+
+simulate:  ## Seeded deterministic simulation of the voice engine on every core, no spend (ARGS="--seeds 10000 --legs web,telephony --start 0"); failing calls land in backend/output/simulation as replayable turn tapes
+	cd backend && uv run python -m tests.manual.simulate_calls $(ARGS)
+
+scan-tapes:  ## Scan recent calls' turn tapes for engine anomalies and tripwires in the running stack (ARGS="--hours 24", or ARGS="--call <id>" to print one call's record)
+	$(dc) exec -T backend python -m scripts.scan_turn_tapes $(ARGS)
+
+tape-fixture:  ## Turn a call record (scan-tapes --call, a simulated failure, a web call_ended tape) into a redacted anomaly fixture proven faithful by replay (SOURCE=<record.json> NAME=<short-name>)
+	@test -n "$(SOURCE)" -a -n "$(NAME)" || { echo 'Set SOURCE=<record.json> NAME=<short-name>'; exit 2; }
+	cd backend && uv run python -m tests.manual.tape_to_fixture $(abspath $(SOURCE)) --name $(NAME)
+
+autopilot-draft:  ## Draft a fix for an anomaly fixture with headless Claude Code in a fresh worktree and branch; it never commits, you review (FIXTURE=backend/tests/handlers/call_helpers/fixtures/tapes/anomaly-<name>.json)
+	@test -n "$(FIXTURE)" || { echo 'Set FIXTURE=backend/tests/handlers/call_helpers/fixtures/tapes/anomaly-<name>.json'; exit 2; }
+	@name=$$(basename $(FIXTURE) .json); tree=../alloya-autopilot-$$name; \
+	anomalies=$$(python3 -c 'import json, sys; print(", ".join(json.load(open(sys.argv[1]))["anomalies"]))' $(FIXTURE)); \
+	prompt=$$(sed -e "s|{fixture}|$(FIXTURE)|g" -e "s|{name}|$$name|g" -e "s|{anomalies}|$$anomalies|g" backend/tests/manual/autopilot_prompt.md); \
+	git worktree add -b autopilot/$$name $$tree HEAD && cp $(FIXTURE) $$tree/$(FIXTURE) && \
+	cd $$tree && claude -p "$$prompt" --permission-mode acceptEdits --allowedTools "Bash(make *) Bash(git diff*) Bash(git status*) Read Edit Write Grep Glob"
 
 manual-measured:  ## Run a harness IN the stack and report its compensation rate (window bound to this run)
 	@test -n "$(M)" || { echo 'Set M=<harness>'; exit 2; }

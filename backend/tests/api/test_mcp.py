@@ -29,7 +29,7 @@ async def test_create_and_list_and_delete(test_client, auth_headers, monkeypatch
     created = await test_client.post("/mcp/connections", json=payload, headers=auth_headers)
     assert created.status_code == 201
     body = created.json()
-    assert body["transport"] == "streamable_http"  # default
+    assert body["transport"] == "streamable_http"
     assert "bearer_token" not in body and "encrypted_credentials" not in body
     conn_id = body["id"]
 
@@ -48,7 +48,7 @@ async def test_create_rejects_http_url_422(test_client, auth_headers):
         "bearer_token": "secret",
     }
     resp = await test_client.post("/mcp/connections", json=payload, headers=auth_headers)
-    assert resp.status_code == 422  # schema validator rejects non-https
+    assert resp.status_code == 422
 
 
 class _CountingClient(_FakeClient):

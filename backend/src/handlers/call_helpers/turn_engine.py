@@ -1,4 +1,5 @@
 import logging
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -13,6 +14,7 @@ logger = logging.getLogger(__name__)
 PCM16_BYTES_PER_SAMPLE = 2
 PATIENCE_HOLD_MS = 1200
 PATIENCE_RELEASE_SLACK_SECONDS = 0.05
+RECENT_PROVIDER_EVENTS = 12
 
 
 @dataclass(frozen=True)
@@ -83,6 +85,9 @@ class TurnEngine:
         self.release_failed = False
         self.condemn_response = False
         self.denial_suppressed = False
+        self.awaiting_words = False
+        self.awaiting_verdict = False
+        self.recent_provider_events: deque[tuple[str, float]] = deque(maxlen=RECENT_PROVIDER_EVENTS)
 
     def on_text_delta(self, delta: str, tool_names: frozenset[str]) -> list[Intent]:
         self.leak_guard.feed_text_delta(delta, tool_names)
@@ -102,6 +107,7 @@ class TurnEngine:
         self.held_response_done = False
         self.releasing_audio = None
         self.release_failed = False
+        self.awaiting_words = False
 
     def streamed_text(self) -> str:
         return self.leak_guard.buffer
@@ -162,7 +168,12 @@ class TurnEngine:
         if self.releasing_audio is not None:
             self.releasing_audio.append(ForwardAudio(delta))
             return []
-        if not self.patience_active() and not self.routing_pending:
+        if (
+            not self.patience_active()
+            and not self.routing_pending
+            and not self.awaiting_words
+            and not self.awaiting_verdict
+        ):
             return None
         if item_id and item_id != self.held_item:
             self.held_item = item_id
@@ -185,7 +196,13 @@ class TurnEngine:
         return True
 
     def release_due(self) -> list[Intent]:
-        if self.releasing_audio is not None or self.routing_pending or self.patience_active():
+        if (
+            self.releasing_audio is not None
+            or self.routing_pending
+            or self.patience_active()
+            or self.awaiting_words
+            or self.awaiting_verdict
+        ):
             return []
         if self.patience_deadline is None and not self.held_deltas:
             return []
@@ -235,6 +252,7 @@ class TurnEngine:
     def mark_provider_event(self, kind: str) -> None:
         self.last_provider_event_monotonic = self._now()
         self.last_provider_event_kind = kind
+        self.recent_provider_events.append((kind, self.last_provider_event_monotonic))
         if kind == "response.created":
             self.response_in_flight = True
 
@@ -256,8 +274,16 @@ class TurnEngine:
 
     def discard_reply(self) -> list[TruncateResponse]:
         routing_pending, self.routing_pending = self.routing_pending, False
-        if self.patience_deadline is not None or routing_pending or self.held_deltas:
+        if (
+            self.patience_deadline is not None
+            or routing_pending
+            or self.held_deltas
+            or self.awaiting_words
+            or self.awaiting_verdict
+        ):
             self.patience_deadline = None
+            self.awaiting_words = False
+            self.awaiting_verdict = False
             self.held_commit = None
             held = self.held_item
             self.held_item = None

@@ -16,11 +16,8 @@ from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
 from src.services.partner import PARTNER_TIERS
 
-# Tier → commission percent, for estimating the overstatement a post-close refund leaves in a frozen statement.
 TIER_PCT = {tier.key: tier.pct for tier in PARTNER_TIERS}
 
-# Free mailbox providers: a partner and a client sharing one of these domains is coincidence,
-# not a self-referral signal — only shared corporate domains count.
 PUBLIC_EMAIL_DOMAINS = frozenset(
     {
         "gmail.com",
@@ -117,8 +114,8 @@ async def _post_close_refunds(db, partner_id: UUID) -> list[tuple]:
             )
         ).scalar_one()
         if refunded > 0:
-            impact = refunded * TIER_PCT.get(s.tier, 0) // 100  # est. commission overstatement
-            flags.append((s, refunded, impact))
+            overstatement = refunded * TIER_PCT.get(s.tier, 0) // 100
+            flags.append((s, refunded, overstatement))
     return flags
 
 
@@ -161,11 +158,11 @@ async def _run(args: argparse.Namespace) -> int:
                 else:
                     clean += 1
             print(f"  clean: {clean}")
-            for s, refunded, impact in await _post_close_refunds(db, partner_id):
+            for s, refunded, overstatement in await _post_close_refunds(db, partner_id):
                 period = s.period_start.strftime("%Y-%m")
                 print(
                     f"  REFUND {period} {s.currency.value}: {refunded / 100:.2f} refunded after freeze "
-                    f"→ statement overstated ≈{impact / 100:.2f} — reduce payout"
+                    f"→ statement overstated ≈{overstatement / 100:.2f} — reduce payout"
                 )
 
         if flagged:

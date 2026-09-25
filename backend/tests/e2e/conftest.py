@@ -1,7 +1,9 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 
 import httpx2
 import orjson
@@ -10,8 +12,20 @@ import websockets
 from livekit import api
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, SipTransportEnum, SpeakerEnum
+from src.handlers.call_helpers.telephony.livekit_sip_trunks import SIP_ROOM_PREFIX, LiveKitSipTrunkManager
+from src.handlers.call_helpers.write_ledger import CAP_REACHED_MESSAGE
+from src.infrastructure.db import engine
+from src.infrastructure.livekit import livekit_api
+from src.models.call import Call
+from src.models.call_session import CallSession
+from src.models.message import Message
+from src.security.auth import APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX
 from tests._transcript import echo_pairs
+from tests.e2e.caller import BETWEEN_TURNS_SECONDS, speaking_caller
 from tests.e2e.fake_vendor import INTROSPECTION_PORT, RECEIVED_PATH
+from tests.e2e.fake_yandex import ORDER_TURNS
 from tests.e2e.seed import (
     WEB_CALLER_PASSWORD,
     seed_dashboard_user,
@@ -20,26 +34,17 @@ from tests.e2e.seed import (
     seed_inbound_team,
     seed_recording_assistant,
     seed_web_caller,
+    seed_writing_assistant,
 )
-
-from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, SipTransportEnum, SpeakerEnum
-from src.handlers.call_helpers.telephony.livekit_sip_trunks import SIP_ROOM_PREFIX, LiveKitSipTrunkManager
-from src.infrastructure.db import engine
-from src.infrastructure.livekit import livekit_api
-from src.models.call import Call
-from src.models.call_session import CallSession
-from src.models.message import Message
 
 logger = logging.getLogger(__name__)
 
 ESCALATE_OPERATOR = "+70000000001"
 CALLED = "+70000000001"
 CALLER = "+70000000002"
-SIP_ADDRESS = "livekit-sip:5060"  # loopback trunk aims back at our own SIP edge → INVITE re-enters as inbound
+LOOPBACK_SIP_ADDRESS = "livekit-sip:5060"
 CALLER_ROOM_PREFIX = f"{SIP_ROOM_PREFIX}_{CALLER}_"
 APP_BASE_URL = "http://app:8000"
-TOKEN_SUBPROTOCOL_PREFIX = "access_token."  # mirrors src/security/auth.py
-APP_SUBPROTOCOL = "alloya.v1"
 
 
 @pytest.fixture
@@ -222,7 +227,6 @@ async def speechkit_shape():
 @pytest.fixture
 def workspace_messages():
     async def _fetch(workspace_id, call_sid: str | None = None) -> list[str]:
-        # ALL messages (incl. the SYSTEM handoff line), read through the real engine.
         query = (
             select(Message.call_id, Message.speaker, Message.content)
             .join(Call, Message.call_id == Call.id)
@@ -236,6 +240,15 @@ def workspace_messages():
             triples = [(str(call_id), speaker, content) for call_id, speaker, content in rows.all()]
             assert not echo_pairs(triples)
             return [content for _, _, content in triples]
+
+    return _fetch
+
+
+@pytest.fixture
+def call_turn_tape():
+    async def _fetch(call_id) -> list | None:
+        async with AsyncSession(engine, expire_on_commit=False) as db:
+            return await db.scalar(select(Call.turn_tape).where(Call.id == call_id))
 
     return _fetch
 
@@ -314,7 +327,9 @@ async def loopback_trunk(livekit_ready):
     mgr = LiveKitSipTrunkManager()
     inbound = await mgr.create_inbound_trunk("e2e-inbound", [CALLED], None, None)
     await mgr.create_dispatch_rule("e2e-dispatch", inbound)
-    return await mgr.create_outbound_trunk("e2e-loopback", SIP_ADDRESS, SipTransportEnum.UDP, [CALLED], None, None)
+    return await mgr.create_outbound_trunk(
+        "e2e-loopback", LOOPBACK_SIP_ADDRESS, SipTransportEnum.UDP, [CALLED], None, None
+    )
 
 
 @pytest.fixture(scope="session")
@@ -324,15 +339,14 @@ def dial_loopback(loopback_trunk):
         req = api.CreateSIPParticipantRequest(
             sip_trunk_id=loopback_trunk,
             sip_call_to=to,
-            sip_number=CALLER,  # see CALLER: presenting CALLED here makes the app answer the rig's own dial
+            sip_number=CALLER,
             room_name=room,
             participant_identity="caller",
             participant_name="caller",
         )
         try:
-            # Returns on INVITE dispatch, not ringback; bound it so a hang can't wedge the test.
             await asyncio.wait_for(lk.sip.create_sip_participant(req), timeout=12)
-        except Exception as exc:  # ringback timeout / non-200 is expected without an answerer — log, don't mask
+        except Exception as exc:
             logger.warning("loopback dial failed: %s", exc)
         finally:
             await lk.aclose()
@@ -403,7 +417,7 @@ async def room_participants(room: str) -> list[str]:
         resp = await lk.room.list_participants(api.ListParticipantsRequest(room=room))
         return sorted(p.identity for p in resp.participants)
     except Exception:
-        return []  # a deleted room 404s — no participants by definition
+        return []
     finally:
         await lk.aclose()
 
@@ -455,7 +469,7 @@ def dashboard_live_ws():
             frames: list[dict] = []
 
             async def pump() -> None:
-                while True:  # incremental: the test polls `frames` while the call is still running
+                while True:
                     frames.append(orjson.loads(await ws.recv()))
 
             reader = asyncio.create_task(pump())
@@ -465,3 +479,140 @@ def dashboard_live_ws():
                 reader.cancel()
 
     return _open
+
+
+CHAIN_TAPE = Path(__file__).parent / "stack" / "chain_tape.json"
+CHAIN_TAPE_CALLS = orjson.loads(CHAIN_TAPE.read_bytes())
+WRITE_TAPE = Path(__file__).parent / "stack" / "write_tape.json"
+WRITE_TAPE_CALLS = orjson.loads(WRITE_TAPE.read_bytes())
+SETTLE_TIMEOUT_SECONDS = 30
+TOOL_RESULT_PREFIX = "Результат инструмента"
+
+
+@dataclass(frozen=True)
+class ChainRun:
+    timeline: list[tuple[SpeakerEnum, str]]
+    orders: list[dict]
+
+    def index_of(self, speaker: SpeakerEnum, needle: str) -> int:
+        found = [i for i, (s, c) in enumerate(self.timeline) if s == speaker and needle in c]
+        assert found
+        return found[0]
+
+    def caller_turns_before(self, index: int) -> int:
+        return sum(1 for speaker, _ in self.timeline[:index] if speaker == SpeakerEnum.CALLER)
+
+
+async def _workspace_timeline(workspace_id) -> list[tuple[SpeakerEnum, str]]:
+    async with AsyncSession(engine, expire_on_commit=False) as db:
+        rows = await db.execute(
+            select(Message.speaker, Message.content)
+            .join(Call, Message.call_id == Call.id)
+            .where(Call.workspace_id == workspace_id)
+            .order_by(Message.sequence)
+        )
+        return [(speaker, content) for speaker, content in rows.all()]
+
+
+@pytest.fixture(scope="module")
+async def chain_run(dial_and_await_room) -> ChainRun:
+    writing_workspace = await seed_writing_assistant(CALLED)
+    await forget_vendor_orders()
+    await post_shape(FAKE_YANDEX_CONTROL, {"script": "orders", "tool_calls": CHAIN_TAPE.read_text()})
+    try:
+        yield await _chain_run(writing_workspace, dial_and_await_room)
+    finally:
+        await post_shape(FAKE_YANDEX_CONTROL, {})
+
+
+async def _chain_run(writing_workspace, dial_and_await_room) -> ChainRun:
+    caller_room = "e2e-chain"
+    assert await dial_and_await_room(room=caller_room)
+
+    timeline: list[tuple[SpeakerEnum, str]] = []
+    async with speaking_caller(caller_room, "chain-caller") as turn:
+        await turn()
+        for _ in range(90):
+            timeline = await _workspace_timeline(writing_workspace)
+            if not _tool_in_flight(timeline) and any(
+                speaker == SpeakerEnum.TOOL_CALL and CHAIN_TAPE_CALLS[-1]["name"] in content
+                for speaker, content in timeline
+            ):
+                break
+            await asyncio.sleep(1)
+
+    orders = await vendor_orders()
+    logger.warning("chain run timeline: %s", timeline)
+    logger.warning("chain run vendor orders: %s", orders)
+    return ChainRun(timeline, orders)
+
+
+@dataclass(frozen=True)
+class WriteRun:
+    timeline: list[tuple[SpeakerEnum, str]]
+    orders: list[dict]
+
+    def results(self) -> list[str]:
+        return [content for speaker, content in self.timeline if speaker == SpeakerEnum.SYSTEM]
+
+    def position_of(self, needle: str) -> int:
+        return next(i for i, (_, content) in enumerate(self.timeline) if needle in content)
+
+    def orders_named(self, first_name: str) -> list[dict]:
+        return [order for order in self.orders if order.get("firstName") == first_name]
+
+
+def _tape_is_exhausted(timeline: list[tuple[SpeakerEnum, str]]) -> bool:
+    contents = [content for _, content in timeline]
+    return any(CAP_REACHED_MESSAGE in c for c in contents) and any(ORDER_TURNS[-1] in c for c in contents)
+
+
+def _tool_in_flight(timeline: list[tuple[SpeakerEnum, str]]) -> bool:
+    dispatched = len([1 for speaker, _ in timeline if speaker is SpeakerEnum.TOOL_CALL])
+    settled = len([1 for speaker, content in timeline if content.startswith(TOOL_RESULT_PREFIX)])
+    return dispatched > settled
+
+
+async def _await_settled(workspace_id) -> list[tuple[SpeakerEnum, str]]:
+    timeline: list[tuple[SpeakerEnum, str]] = []
+    for _ in range(SETTLE_TIMEOUT_SECONDS):
+        timeline = await _workspace_timeline(workspace_id)
+        if not _tool_in_flight(timeline) or _tape_is_exhausted(timeline):
+            break
+        await asyncio.sleep(1)
+    return timeline
+
+
+@pytest.fixture(scope="module")
+async def write_run(dial_and_await_room) -> WriteRun:
+    writing_workspace = await seed_writing_assistant(CALLED)
+    await forget_vendor_orders()
+    await post_shape(FAKE_YANDEX_CONTROL, {"script": "orders", "tool_calls": WRITE_TAPE.read_text()})
+    try:
+        yield await _write_run(writing_workspace, dial_and_await_room)
+    finally:
+        await post_shape(FAKE_YANDEX_CONTROL, {})
+
+
+async def _write_run(writing_workspace, dial_and_await_room) -> WriteRun:
+    caller_room = "e2e-write"
+    assert await dial_and_await_room(room=caller_room)
+
+    timeline: list[tuple[SpeakerEnum, str]] = []
+    async with speaking_caller(caller_room, "write-caller") as turn:
+        for _ in range(len(ORDER_TURNS)):
+            await turn()
+            await asyncio.sleep(BETWEEN_TURNS_SECONDS)
+            timeline = await _await_settled(writing_workspace)
+            if _tape_is_exhausted(timeline):
+                break
+        for _ in range(SETTLE_TIMEOUT_SECONDS):
+            timeline = await _workspace_timeline(writing_workspace)
+            if _tape_is_exhausted(timeline):
+                break
+            await asyncio.sleep(1)
+
+    orders = await vendor_orders()
+    logger.warning("write run timeline: %s", timeline)
+    logger.warning("write run vendor orders: %s", orders)
+    return WriteRun(timeline, orders)

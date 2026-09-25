@@ -11,12 +11,11 @@ from typing import assert_never
 import httpx2
 from pydantic import BaseModel
 from pydantic_ai.exceptions import ModelHTTPError
+
 from tests.manual import _judge
 from tests.manual._judge import JudgeKind, judge, judge_goal, judge_rag, judge_rubric
 
 MODELS = {
-    "glm53": "z-ai/glm-5.3",
-    "gpt56-sol": "openai/gpt-5.6-sol",
     "gpt6-sol": "openai/gpt-6-sol",
     "gpt6-luna": "openai/gpt-6-luna",
     "gpt6-astra": "openai/gpt-6-astra",

@@ -98,6 +98,15 @@ class KbAnswer:
         self.output_tokens = output_tokens
 
 
+def finished_kb_answer(text: str, input_tokens: int, output_tokens: int) -> KbAnswer:
+    found = clean_spoken_kb_answer(text)
+    if text.strip() and not found:
+        logger.warning("KB answer rejected non-speech output")
+    if not found or KB_DENIAL_PATTERN.search(found):
+        return KbAnswer(None, input_tokens, output_tokens)
+    return KbAnswer(found, input_tokens, output_tokens)
+
+
 def pack_whole_hits(hits: Iterable[str]) -> str:
     packed: list[str] = []
     used = 0
@@ -263,12 +272,7 @@ class VectorStoreBackend:
             progress.finish()
         if not completed:
             return KbAnswer(None, input_tokens, output_tokens)
-        found = clean_spoken_kb_answer(text)
-        if text.strip() and not found:
-            logger.warning("KB answer rejected non-speech output")
-        if not found or KB_DENIAL_PATTERN.search(found):
-            return KbAnswer(None, input_tokens, output_tokens)
-        return KbAnswer(found, input_tokens, output_tokens)
+        return finished_kb_answer(text, input_tokens, output_tokens)
 
 
 class FakeKnowledgeBackend:
@@ -359,7 +363,7 @@ class FakeKnowledgeBackend:
             return KbAnswer(None)
         progress.note_delta(found)
         progress.finish()
-        return KbAnswer(found)
+        return finished_kb_answer(found, 0, 0)
 
     async def search(self, vector_store_id: str, query: str) -> str:
         terms = [t for t in query.lower().split() if len(t) > SEARCH_TERM_MIN_LENGTH]

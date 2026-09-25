@@ -44,12 +44,12 @@ GREETING_TIMEOUT = 35.0
 RESPONSE_TIMEOUT = 35.0
 QUIET_S = 1.5
 VAD_SETTLE_S = 1.0
-TRAILING_SILENCE_S = 1.2  # trailing caller silence that lets server-VAD close a turn
-BARGE_OBSERVE_S = 4.0  # how long to watch the agent after the caller cuts in
-BARGE_MIN_AUDIBLE_S = 1.5  # skip short clips (the KB filler) — cut into one long enough to still be playing
+TRAILING_SILENCE_S = 1.2
+BARGE_OBSERVE_S = 4.0
+BARGE_MIN_AUDIBLE_S = 1.5
 ACTOR_CLIPS = Path(__file__).resolve().parents[1] / "e2e" / "actors"
 CLIP_GAP_MIN_S = 0.4
-NUDGE_WAIT_S = 45.0  # the check-in lands ~SILENCE_TIMEOUT - IDLE_REENGAGE_LEAD after the greeting stops being audible
+NUDGE_WAIT_S = 45.0
 
 FLAT_TURN_KEYS = {
     "reasons": "caller_turns",
@@ -65,14 +65,14 @@ class Say:
 
 
 @dataclass
-class ThinkPause:  # utterance split by a mid-sentence gap → does the agent wrongly jump in? (false end-of-turn)
+class ThinkPause:
     first: str
     gap_s: float
     rest: str
 
 
 @dataclass
-class PcmThinkPause:  # exact corpus waveform split; unlike two TTS calls, this preserves the original prosody
+class PcmThinkPause:
     first_pcm: bytes
     gap_s: float
     rest_pcm: bytes
@@ -84,24 +84,24 @@ class Clip:
 
 
 @dataclass
-class BargeIn:  # ask something that elicits a long answer, then cut in mid-answer (barge-in / mid-lookup interrupt)
+class BargeIn:
     trigger: str
     interrupt: str
     let_agent_speak_s: float = 1.6
-    into_injected: bool = False  # wait for control-plane audio specifically, not whatever plays first
+    into_injected: bool = False
 
 
 @dataclass
-class NudgeBarge:  # stay quiet until the idle check-in plays, then cut into it — the injected clip we CAN time
+class NudgeBarge:
     interrupt: str
 
 
 @dataclass
 class Tape:
     label: str
-    stresses: str  # the metric this tape targets
+    stresses: str
     acts: list = field(default_factory=list)
-    expect: str = ""  # what "good" looks like (for the manual read + a future judge)
+    expect: str = ""
 
 
 TAPES: list[Tape] = [
@@ -211,7 +211,7 @@ TAPES: list[Tape] = [
     Tape(
         "kb_reply_latency",
         "kb_reply_latency_ms",
-        [Say("Сколько у вас стоит сложное окрашивание балаяж?")],  # KB-backed → file_search fires
+        [Say("Сколько у вас стоит сложное окрашивание балаяж?")],
         "how long a KB-grounded answer leaves the caller in silence. Yandex resolves file_search server-side and "
         "emits NO tool event, so nothing can trigger a filler on the native path (~92% of KB turns) — the wait is "
         "bare silence and this measures it. Measured 2026-08-06: p50 2.1s over n=13, both legs, no filler observed.",
@@ -323,7 +323,6 @@ def _corpus_pause_tape(partial_path: Path, gap_s: float) -> Tape:
 
 
 def attenuate(pcm: bytes, gain: float) -> bytes:
-    # Scale PCM16 to simulate echo return loss: a real line sends our own voice back at reduced level.
     out = bytearray(len(pcm))
     for i in range(0, len(pcm) - 1, 2):
         v = int(int.from_bytes(pcm[i : i + 2], "little", signed=True) * gain)
@@ -334,7 +333,7 @@ def attenuate(pcm: bytes, gain: float) -> bytes:
 class Playback:
     def __init__(self) -> None:
         self.audible_until = 0.0
-        self.injected_until = 0.0  # control-plane clips only; the server flags them on the wire
+        self.injected_until = 0.0
 
     def add(self, pcm_bytes: int, injected: bool) -> None:
         seconds = pcm_bytes / FRAME_BYTES * FRAME_MS / 1000
@@ -595,7 +594,7 @@ async def _run(
         if verdict == "n/a" and not replied(rec, marks):
             verdict = "NO-REPLY"
         elif verdict == "n/a" and any(k.endswith(".audible_until") for k in marks):
-            verdict = "NO-OVERLAP"  # barge tape, but the agent was already silent — nothing was actually cut off
+            verdict = "NO-OVERLAP"
         if dump or verdict in {"NO-REPLY", "FAIL", "ERROR"}:
             print(timeline(rec, marks), file=sys.stderr)
         worst = max(worst, VERDICT_SEVERITY[verdict])

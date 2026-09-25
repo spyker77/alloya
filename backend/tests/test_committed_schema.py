@@ -1,8 +1,8 @@
 from sqlalchemy import func, select, text
-from tests.conftest import PAYMENT_REFERENCE_SEQUENCE, empty_committed_schema
 
 from src.infrastructure.db import async_session_maker
 from src.models._base import Base
+from tests.conftest import PAYMENT_REFERENCE_SEQUENCE, empty_committed_schema
 
 
 async def populated_tables(admin_engine, schema: str) -> list[str]:

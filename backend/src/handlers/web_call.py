@@ -24,7 +24,7 @@ from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.control_plane import ControlPlaneMixin
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput, TranscriptAction, transcript_action
 from src.handlers.call_helpers.pcm_audio import resample_pcm16
-from src.handlers.call_helpers.provider import connect_realtime_ws, send_tool_response
+from src.handlers.call_helpers.provider import connect_realtime_ws
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
 from src.handlers.call_helpers.response_lifecycle import ResponseCompletion
 from src.handlers.call_helpers.response_output import ResponseOrigin
@@ -140,6 +140,7 @@ class WebCallHandler(ControlPlaneMixin):
             self.state.finalized = True
             self._cp_stop_self_speech()
             self.state.end_time = utcnow()
+            self.tape.note_end(self.clock.now(), self._cp_caller_turns, "session_closed")
             pending = tasks - {self._cp_provider_task}
             for task in pending:
                 if not task.done():
@@ -197,7 +198,7 @@ class WebCallHandler(ControlPlaneMixin):
 
                 if event_type == "audio":
                     ws = self.provider_ws
-                    if ws is not None and ws.state.name == "OPEN":
+                    if (ws is not None and ws.state.name == "OPEN") or self._cp_session_suspended:
                         if self._cp_owns_caller_turns:
                             pcm24k = base64.b64decode(data["audio"])
                             await self._cp_caller_turns_frame(pcm24k, 24000)
@@ -273,7 +274,9 @@ class WebCallHandler(ControlPlaneMixin):
         await self._cp_pump_provider()
 
     async def _cp_dispatch_provider_event(self, raw_message: str) -> None:
-        await self._handle_openai_message(orjson.loads(raw_message))
+        event = orjson.loads(raw_message)
+        self.tape.note_provider(self.clock.now(), self._cp_caller_turns, event)
+        await self._handle_openai_message(event)
 
     async def _handle_openai_message(self, response: dict) -> None:
         kind = response.get("type", "")
@@ -335,12 +338,14 @@ class WebCallHandler(ControlPlaneMixin):
                 pass
 
     async def _force_end(self, reason: str) -> None:
-        if self.state.finalized:
+        if self.state.finalized or self.state.ending:
             return
-        self.state.finalized = True
+        self.state.ending = True
         logger.info(f"Web call {self.session_id} - ending session: {reason}")
+        await self._cp_flush_history()
         with contextlib.suppress(Exception):
             await self.send_to_browser(self._call_ended_payload(reason))
+        self.state.finalized = True
 
     @property
     def _cp_call_over(self) -> bool:
@@ -503,7 +508,7 @@ class WebCallHandler(ControlPlaneMixin):
                 return
             if outcome.readback_missing:
                 await self._cp_request_readback(tool_name or "", args, outcome.readback_missing)
-            await self._send_tool_response(call_id, tool_name, outcome, is_current)
+            await self._cp_send_tool_response(call_id, tool_name, outcome, is_current)
             return
 
         if not is_current():
@@ -524,25 +529,7 @@ class WebCallHandler(ControlPlaneMixin):
                 ),
             }
         ).decode()
-        await self._send_tool_response(call_id, tool_name, IntegrationOutcome.blocked(output), is_current)
-
-    async def _send_tool_response(
-        self,
-        call_id: str | None,
-        tool_name: str,
-        outcome: IntegrationOutcome,
-        is_current: Callable[[], bool],
-    ) -> None:
-        await send_tool_response(
-            ws=self.provider_ws,
-            tool_call_id=call_id or "",
-            tool_name=tool_name,
-            outcome=outcome,
-            call_id=self.session_id,
-            is_current=is_current,
-            system_message=self._cp_session_policy(self.system_message),
-            tools=self._cp_tools,
-        )
+        await self._cp_send_tool_response(call_id, tool_name, IntegrationOutcome.blocked(output), is_current)
 
     @property
     def _cp_label(self) -> str:
@@ -615,6 +602,7 @@ class WebCallHandler(ControlPlaneMixin):
     async def _end_browser_call(self, reason: str) -> None:
         self.state.ending = True
         await self._drain_assistant_audio()
+        await self._cp_flush_history()
         await self.send_to_browser(self._call_ended_payload(reason))
         self.state.finalized = True
 

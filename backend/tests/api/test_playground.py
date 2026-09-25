@@ -76,7 +76,6 @@ async def test_web_call_websocket_handles_disconnect(monkeypatch, mock_websocket
     handler_instance.handle_session = AsyncMock(side_effect=WebSocketDisconnect())
     monkeypatch.setattr("src.api.playground.WebCallHandler", MagicMock(return_value=handler_instance))
 
-    # Should not raise — disconnect is handled gracefully.
     await web_call_websocket(mock_websocket, assistant_id=uuid4())
 
 
@@ -163,7 +162,7 @@ async def test_web_call_websocket_blocked_when_billing_inactive(monkeypatch, moc
 
     await web_call_websocket(mock_websocket, assistant_id=uuid4())
 
-    mock_handler_cls.assert_not_called()  # no Yandex realtime session opened
+    mock_handler_cls.assert_not_called()
     error_payload = mock_websocket.send_json.call_args[0][0]
     assert error_payload == {
         "type": "error",

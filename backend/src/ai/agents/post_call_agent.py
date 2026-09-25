@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
@@ -6,6 +7,14 @@ from pydantic_ai import Agent
 from src.ai.agents.prompt_guards import TRANSCRIPT_INJECTION_GUARD
 from src.enums.telephony import CallOutcomeEnum, SentimentEnum
 from src.infrastructure.yandex import build_default_agent_model
+
+AnalyzedOutcome = Literal[
+    CallOutcomeEnum.RESOLVED,
+    CallOutcomeEnum.PARTIAL,
+    CallOutcomeEnum.UNRESOLVED,
+    CallOutcomeEnum.NO_CONNECTION,
+    CallOutcomeEnum.ERROR,
+]
 
 
 class MoodPoint(BaseModel):
@@ -51,7 +60,7 @@ class PostCallAnalysis(BaseModel):
         default_factory=list,
         description="Оценки настроения собеседника по каждой его реплике в хронологическом порядке",
     )
-    outcome: CallOutcomeEnum = Field(
+    outcome: AnalyzedOutcome = Field(
         description=(
             "Крупная категория итога: RESOLVED (цель достигнута), PARTIAL (есть прогресс, "
             "требуется продолжение), UNRESOLVED (не удалось завершить), NO_CONNECTION "

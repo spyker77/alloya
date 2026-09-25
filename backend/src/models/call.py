@@ -103,6 +103,7 @@ class Call(AbstractBase):
         default=CurrencyEnum.RUB,
     )
     cost_details: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    turn_tape: Mapped[list | None] = mapped_column(JSONB, nullable=True, deferred=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[CallStatusEnum] = mapped_column(
         Enum(CallStatusEnum, native_enum=False, length=64),

@@ -1,6 +1,3 @@
-# Drop + rebuild an assistant's Yandex VS from M2M edges; files in storage untouched.
-# Usage: docker compose exec backend python -m scripts.purge_assistant_knowledge --assistant-id <uuid>
-
 import argparse
 import asyncio
 import logging

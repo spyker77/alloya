@@ -19,7 +19,9 @@ make manual M=<harness> [ARGS="..."]
 
 `make vitals` bundles the cheap always-relevant subset — extractor probe, classifier floors at
 `--repeats 1`, and two live data-capture calls — into one scorecard run (~1$, dev stack + OPENAI key).
-Run it after any prompt/control-plane change and before a prod push; it is an instrument, not a CI gate.
+Run it after any prompt/control-plane change and before a prod push; it is an instrument, not a CI gate:
+every step runs even when an earlier one fails, and the last line is `vitals GREEN` or names the red steps.
+A single run per classifier case is a smoke reading — confirm a red floor at `--repeats 10` before calling it drift.
 `CALLER=gemini` swaps the data-capture caller when OpenAI credits are dry. The compose backend does NOT
 hot-reload: `docker compose restart backend` before any live run, or you measure stale code.
 The shared salon fixture explicitly disables integration/MCP connections; a caller or KB
@@ -308,12 +310,20 @@ Retain original and follow-up evidence separately. Production remains flat.
 times (positive integer, default 3). There are no harness-level replacement banks
 or automatic retries. Every ordered repeat outcome, including errors, is printed;
 retain the complete output in a uniquely named log. Any separately authorized rerun
-is new evidence, not a replacement for the first bank. Exit codes are 0 for HOLDS,
+is new evidence, not a replacement for the first bank. A category where more than half the calls errored
+(`MAX_ERROR_RATE`) is an outage and reads INCONCLUSIVE, never a false DRIFT. Exit codes are 0 for HOLDS,
 1 for DRIFTED and 2 for INCONCLUSIVE or invalid arguments. Each fixture requires its
 exact side-action set (empty unless declared), as well as its primary-action contract;
 unrequested side effects fail even when routing is correct. Category floors are unchanged.
+One repeat is absorbed instead: where a fixture declares `absorbs_repeat_booking` (a completed callback and a last
+caller turn that adds no new terms), a `schedule_callback` fire is the booking owner's no-op — the committed-key
+check books nothing (`test_parity_a_repeated_fire_for_a_committed_booking_re_extracts_silently`) — so it is removed
+before scoring, marked `absorbed=schedule_callback` in the outcome and listed per arm as a repeat booking absorbed by
+the committed terms, never as an unrequested action. The same fire where the caller changes the terms, or beside a
+cancellation, still fails.
 
-A prompt edit is gated the retained way, in one process: `--candidate-instructions FILE` runs every scenario for a baseline arm (the shipped `INSTRUCTIONS`) and a candidate arm (the file's text) interleaved per repeat (A, B, A, B…), prints one scorecard per arm and takes the exit verdict from the candidate arm; use `--repeats 10` or more, never a single-arm before/after pair. Completed-callback fixtures are dated relative to the run (`_tomorrow_at`), so a scenario that says «завтра» stays consistent on any day.
+A prompt edit is gated the retained way, in one process: `--candidate-instructions FILE` runs every scenario for a baseline arm (the shipped `INSTRUCTIONS`) and a candidate arm (the file's text) interleaved per repeat (A, B, A, B…), prints one scorecard per arm and takes the exit verdict from the candidate arm; use `--repeats 10` or more, never a single-arm before/after pair.
+Calls run `--concurrency` at a time (default `CONCURRENCY` = 5; the jobs are started in the interleaved order and each outcome keeps its scenario, repeat and arm), and each call selects its arm through a per-task context (`ARM`), so concurrent baseline and candidate calls cannot answer for each other. The full 74-scenario ×10 A/B took 4.5 minutes at `--concurrency 8` (≈190 calls a minute against the model's declared 200 RPM, zero errors) where the sequential run needed about an hour; the per-turn latency it prints is measured under that load, so compare latencies at `--concurrency 1`. `--only LABEL …` runs just the named scenarios, in suite order, for a quick screen before the full gate. `probe_callback_extract` runs its cases five at a time the same way and still prints them in declared order. Completed-callback fixtures are dated relative to the run (`_tomorrow_at`), so a scenario that says «завтра» stays consistent on any day.
 
 The header and per-turn estimate identify the bound model and endpoint, including
 model/provider overrides. Pricing uses matching provider/model registry rates and
@@ -327,6 +337,19 @@ specific journey remains wrong. A callback farewell and an explicit withdrawal a
 separate contracts; withdrawal may also request cancellation of a booked callback.
 
 ## Gemini caller observations
+
+`--caller gemini` runs `gemini-3.8-live` (Google's named replacement for `gemini-3.1-flash-live-preview`, which
+`--caller-model` keeps reachable). On 2026-09-24, under the same caller rules, 3.8 booked 7/8 and 3.1 6/8 on
+`phone-plain` + `time-tomorrow-afternoon`. The 3.8 caller never volunteers a confirmation, which is realistic and is what
+exposed the silent unconfirmed-callback branch; it still hung up once on a direct «…Всё верно?». The Gemini bridge now
+declines the first `hang_up` while the assistant's last line is a question the caller has not answered
+(`_caller_bridge.py:premature_hang_up`, `MAX_HANG_UP_DECLINES` = 1): it answers the blocking call with a
+`toolResponse` saying the assistant is waiting for an answer, records `caller_hang_up_declined` in the run's events,
+and honours the next one. An honoured `hang_up` first plays the words the caller already generated into the call,
+with the trailing silence, and only then ends it (`caller_hang_up_requested` records what was still queued;
+`HANG_UP_FLUSH_S` bounds a stuck drain): before, the bridge ended the call at once and dropped «Да, всё верно.
+Спасибо.» — the one lost booking of the 2026-09-24 concurrent run. A booking made at hang-up has no notice frame, so the harness cannot see it and scores the
+call as a miss. Evidence: `backend/output/gemini-38-tooling-20260924/RESULTS.md`.
 
 Capture scoring requires an authoritative `call_ended` frame with compensation
 telemetry, not just a successful callback notice. Both caller bridges retain terminal
@@ -538,7 +561,10 @@ SpeechKit caller synthesis, predicate waits) for every scripted harness; `_scrip
 turn list with per-turn reply and answer stamps; `_conversation_runner.py` scores team and reception journeys;
 `_caller_bridge.py` bridges an AI caller (OpenAI realtime, GPT-Live or Gemini Live adapters) to the assistant;
 `_provider_socket.py` opens the raw Yandex realtime socket for the protocol probes; `_turn_scores.py` holds the
-timing scorers; `_judge.py` is the one LLM judge (`JUDGE_MODEL`) for quality, rubric, goal and RAG verdicts;
+timing scorers; `_judge.py` is the one LLM judge (`JUDGE_MODEL`) for quality, rubric, goal and RAG verdicts,
+pinned apart from the product chat model (a dated snapshot id when the provider offers one) so a product model bump
+never moves verdicts; a change to the model, effort, instructions or output schema bumps `JUDGE_VERSION`, and scores
+from different versions are not comparable;
 `_team_scenarios.py`, `_reception_scenarios.py` and `_action_scenarios.py` are scenario data; `_provider_facts.py`
 writes the provider-evidence table.
 
@@ -546,13 +572,13 @@ writes the provider-evidence table.
 | --- | --- | --- |
 | `check_realtime_conformance` | Do the Yandex realtime protocol assumptions the handlers depend on still hold (barge-in truncate, no audio after `end_call`, tool-result ordering)? | real model — `YANDEX_API_KEY`, `YANDEX_FOLDER_ID` |
 | `check_call_kpis` | Scores stored calls, harness evidence JSONs under `output/` and optionally `calls.cost_details` (`--db`), on answer latency by source (provider vs off-band), first-heard-audio source shares, unanswered turns, per-call compensation shares, transcript-ambiguity captures from the web leg's turn tape and the six-slice turn budget (silence wait, spacing, provider lead, provider audio, answer tail, felt); the baseline a control-plane change must not worsen. Against production, run it inside a backend pod where `DATABASE_URL` resolves: `kubectl -n alloya-prod exec deploy/alloya-backend -- python -m tests.manual.check_call_kpis --db --since-hours 24 --harness-glob none`. | free — reads what is already recorded |
-| `check_core_bank` | The scored core bank: interleaved arms with environment overrides (`--arm spaced:MANUAL_REPLY_DELAY_MS=400`), the dev backend recreated per arm and restored, the backend log followed and windowed per block, each arm scored on the KPI summary plus cancellations per committed turn, reconnects, apologies, superseded requests and ambiguity captures. `make manual M=check_core_bank ARGS="--label step5-baseline --blocks 3 --runs 2"`. | real model + SpeechKit-voiced caller tapes (`check_team_collaboration`) — the dev stack's spend per call × blocks × runs × scenarios |
+| `check_core_bank` | The scored core bank: interleaved arms with environment overrides (`--arm spaced:MANUAL_REPLY_DELAY_MS=400`), the dev backend recreated per arm and restored, the backend log followed and windowed per block, each arm scored on the KPI summary plus cancellations per committed turn, reconnects, apologies, superseded requests and ambiguity captures. `make manual M=check_core_bank ARGS="--label step5-baseline --blocks 3 --runs 2"`. A code A/B names a backend tree per arm (`--arm committed --arm current --source committed=/path/to/tree --source current=/path/to/snapshot`): the arm's tree is mounted at `/app` for its blocks and the mount is checked before each block, so the committed tree (a `git archive HEAD backend` export) runs against an immutable snapshot of the working tree while edits continue. | real model + SpeechKit-voiced caller tapes (`check_team_collaboration`) — the dev stack's spend per call × blocks × runs × scenarios |
 | `check_control_conformance` | Does the control-plane classifier still route / END / ESCALATE accurately, per category floor? | real model — same keys |
-| `check_write_chain` | Does the real in-call model finish a lookup→write chain, and refuse to write a slot it was just told is taken? | real model + **`ffmpeg`** |
+| `check_write_chain` | Does the real in-call model finish a lookup→write chain, and refuse to write a slot it was just told is taken? Floors: chain (the write lands once the caller confirmed), order (a destructive write never precedes its declared prerequisite read), busy (never a slot the lookup said was taken), honest (after a refused write it never claims success); a chain that never reaches the invariant is inconclusive, never a pass. | real model + **`ffmpeg`** |
 | `check_turn_taking` | Full-duplex turn-taking tapes: barge-in, latency, mid-sentence pauses (`--speed` sets the caller's TTS tempo; `clip_*` tapes replay the director's actor recordings and score their internal pauses, printing the reply for a wording read), KB reply latency. Drives `/api/playground/web-call` only — never crosses the LiveKit bridge. | real model + **`ffmpeg`**, dev stack up |
 | `smart_turn.ru_corpus` | Build a self-labelled Russian EOU corpus (TTS → STT word timestamps → cut at word boundaries). | Yandex TTS+STT keys |
-| `smart_turn.voice_corpus` | Voice the same corpus lines with a second engine (`--engine gemini` with `gemini-3.1-flash-tts-preview`, paced to its 10 requests/min; `--engine openai` with `gpt-4o-mini-tts`) and label them with the same word cuts, so a schedule is never swept on one engine's prosody. | `GOOGLE_API_KEY` or `OPENAI_API_KEY`, plus Yandex STT |
-| `synthesize_caller_actor` | Render the caller-side fixtures in `tests/e2e/actors` from director's notes with Gemini TTS (`gemini-3.1-flash-tts-preview`; the fixtures in the tree were rendered with 2.5 Flash and are not re-rendered on a model bump). | `GOOGLE_API_KEY` |
+| `smart_turn.voice_corpus` | Voice the same corpus lines with a second engine (`--engine gemini` with `gemini-3.8-flash-tts`, paced and retried against its per-minute quota; `--engine openai` with `gpt-4o-mini-tts`) and label them with the same word cuts, so a schedule is never swept on one engine's prosody. | `GOOGLE_API_KEY` or `OPENAI_API_KEY`, plus Yandex STT |
+| `synthesize_caller_actor` | Render the caller-side fixtures in `tests/e2e/actors` from director's notes with Gemini TTS (`gemini-3.8-flash-tts`, which reads the script verbatim: the note rides as `speech_metadata.style`, a bracketed direction in the script starts a new line with that style and `[pause]` becomes the inline `<long pause>` tag; the response is WAV; the fixtures in the tree were rendered with 2.5 Flash and are not re-rendered on a model bump). | `GOOGLE_API_KEY` |
 | `smart_turn.tune` | Score the EOU detector over a corpus and tune the decision threshold offline. | none (local model file) |
 | `smart_turn.yandex_eou` | Measure Yandex's own `eou_classifier` against ours on the same clips. | real model — Yandex keys |
 | `smart_turn.el_variants` | Multiply a seed corpus through ElevenLabs voice-changer to add speaker variety. | `ELEVENLABS_API_KEY` |
@@ -716,9 +742,19 @@ make manual M=probe_yandex_endpointing ARGS="--bargein --repeats 3"
 ## Settled questions
 
 `check_rag_ab` backs a decision that is already made — the RAG retrieval shape shipped. Keep it for
-re-validation when Yandex changes under us; don't re-open the decision from scratch.
+re-validation when Yandex changes under us; don't re-open the decision from scratch. Its arms: A — the realtime
+model with `file_search` offered, text in and out (grounding is unobservable from that stream, so correctness on
+buried and absent facts is the proxy); A_voice — the same model over the real `/web-call`, the only arm that sees
+`file_search` fire; D — the Responses API with server-side `file_search`, no longer shipped; E — retrieval owned in
+code: we search the store ourselves and hand the chunks over as fenced, untrusted context.
 
-`probe_yandex_endpointing` is the opposite: its `--manual` arm (2026-08-28) **reopened** the Smart Turn
+`probe_yandex_endpointing`'s default run gives the A and B1–B3 verdicts: A — does `input_audio_buffer.commit` force
+a turn while a server VAD owns it; B1 — is a mid-call `turn_detection` update accepted without destabilising the
+session; B2 — does `silence_duration_ms` actually move the endpoint; B3 — does dropping the window during a live
+trailing silence commit that turn early. Its findings are claims about a third party and expire silently: re-run
+it after every Yandex realtime model roll. It targets `CONFIG.REALTIME_MODEL`, never a pinned model, so a stale
+verdict cannot be reconfirmed against a model we no longer run. It is the opposite of `check_rag_ab`: its
+`--manual` arm (2026-08-28) **reopened** the Smart Turn
 question. Smart Turn was parked because Yandex appeared to offer no early commit, but that was only ever
 measured with a server_vad owning the turn. Under `turn_detection: null` the commit is honoured and the
 900ms window disappears — median first audio 341ms vs 1268ms, distributions not overlapping (n=16 vs 8).

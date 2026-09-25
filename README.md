@@ -176,7 +176,7 @@ with premium ranges blocked (`src/security/destination_filter.py`); registration
 screens disposable email domains (`src/security/disposable_email.py`). A new
 account is usable immediately but must **confirm its email** before anything
 that spends money — dialling, renting a number, paying (`security/auth.py:require_verified_email`,
-enforced on the routes pinned in `tests/api/test_verification_gate.py`, and on
+enforced on the routes pinned in `tests/security/test_auth_verification_gate.py`, and on
 MCP `make_call`). Changing the address re-arms the requirement. Referral
 links land on `/referral?code=...` and attribute the new workspace to the partner.
 

@@ -16,7 +16,7 @@ from src.ai.tool_call_parsing import (
     heal_excision_seam,
     is_unoffered_tool_error,
     strip_code_fences,
-    strip_narrated_control_tags,
+    strip_narrated_tags,
     strip_spoken_json_blobs,
     strip_tool_result_tags,
     visible_prefix_len,
@@ -40,7 +40,7 @@ def test_parses_preamble_and_single_call():
     assert len(calls) == 1
     assert calls[0].name == "transfer_to_assistant"
     assert orjson.loads(calls[0].arguments) == {"target": "Эмма из продаж"}
-    assert calls[0].call_id  # synthesized, non-empty
+    assert calls[0].call_id
 
 
 def test_no_arg_tool_yields_empty_object():
@@ -99,22 +99,22 @@ def test_realtime_leak_bare_query_infers_file_search():
     assert call.name == "file_search"
     assert orjson.loads(call.arguments) == {"query": "сервис аллоя возможности"}
     assert visible == ""
-    assert extract_realtime_tool_leak(text, _NAMES)[1] is None  # not recovered when file_search not offered
+    assert extract_realtime_tool_leak(text, _NAMES)[1] is None
 
 
 def test_realtime_leak_bare_query_needs_exactly_one_string_arg():
     names = _NAMES | {"file_search"}
-    assert extract_realtime_tool_leak('{"query":"x","k":1}', names)[1] is None  # extra keys → not the signature
-    assert extract_realtime_tool_leak('{"query":42}', names)[1] is None  # non-string query
+    assert extract_realtime_tool_leak('{"query":"x","k":1}', names)[1] is None
+    assert extract_realtime_tool_leak('{"query":42}', names)[1] is None
 
 
 def test_realtime_leak_narrated_query_tag_under_invented_name():
-    names = _NAMES | {"file_search"}  # KB attached → a query= tag under any invented name is a narrated search
+    names = _NAMES | {"file_search"}
     text = 'минутку <tool_search query="информация о возможностях сервиса аллоя">'
     visible, call = extract_realtime_tool_leak(text, names)
     assert call is not None and call.name == "file_search"
     assert visible == "минутку"
-    assert contains_realtime_tool_leak(text, names)  # → the audio gate fires on this too
+    assert contains_realtime_tool_leak(text, names)
 
 
 def test_narrated_query_tag_not_recovered_without_file_search():
@@ -124,18 +124,18 @@ def test_narrated_query_tag_not_recovered_without_file_search():
 
 
 def test_narrated_query_tag_ignores_natural_angle_brackets():
-    names = _NAMES | {"file_search"}  # even with search offered, non-tag angle brackets are natural speech
+    names = _NAMES | {"file_search"}
     assert extract_realtime_tool_leak("Цена меньше <5 000 рублей за штуку", names)[1] is None
     assert extract_realtime_tool_leak("<b>обычный ответ</b>", names)[1] is None
     assert not contains_realtime_tool_leak("Цена меньше <5 000 рублей за штуку", names)
 
 
-def test_strip_narrated_control_tags_removes_end_call_and_transfer():
+def test_strip_narrated_tags_removes_end_call_and_transfer():
     assert (
-        strip_narrated_control_tags("Спасибо за обращение, всего доброго! <end_call></end_call>")
+        strip_narrated_tags("Спасибо за обращение, всего доброго! <end_call></end_call>")
         == "Спасибо за обращение, всего доброго!"
     )
-    assert strip_narrated_control_tags("Соединяю вас <transfer_to_human>") == "Соединяю вас"
+    assert strip_narrated_tags("Соединяю вас <transfer_to_human>") == "Соединяю вас"
 
 
 def test_excising_a_tag_between_two_sentences_keeps_them_apart():
@@ -147,13 +147,11 @@ def test_excising_a_tag_between_two_sentences_keeps_them_apart():
 
 
 def test_excising_a_control_tag_between_two_sentences_keeps_them_apart():
-    assert strip_narrated_control_tags("Рада была помочь!<end_call>До свидания!") == "Рада была помочь! До свидания!"
+    assert strip_narrated_tags("Рада была помочь!<end_call>До свидания!") == "Рада была помочь! До свидания!"
 
 
 def test_excision_does_not_open_a_gap_before_punctuation():
-    assert strip_narrated_control_tags("Соединяю вас <transfer_to_human>, одну секунду.") == (
-        "Соединяю вас, одну секунду."
-    )
+    assert strip_narrated_tags("Соединяю вас <transfer_to_human>, одну секунду.") == ("Соединяю вас, одну секунду.")
 
 
 def test_excising_a_tool_result_block_between_two_sentences_keeps_them_apart():
@@ -166,10 +164,15 @@ def test_excising_a_code_fence_between_two_sentences_keeps_them_apart():
     assert strip_code_fences(text) == "Готово. Что-нибудь ещё?"
 
 
-def test_strip_narrated_control_tags_preserves_speech_and_non_control_tags():
-    assert strip_narrated_control_tags("Цена меньше <5 000 рублей") == "Цена меньше <5 000 рублей"  # not a tag
-    assert strip_narrated_control_tags("Обычный ответ без меток.") == "Обычный ответ без меток."
-    assert strip_narrated_control_tags("<file_search> открыт") == "<file_search> открыт"
+def test_strip_narrated_tags_removes_every_tag_but_keeps_speech_brackets_and_addresses():
+    assert strip_narrated_tags("Цена меньше <5 000 рублей") == "Цена меньше <5 000 рублей"
+    assert strip_narrated_tags("Обычный ответ без меток.") == "Обычный ответ без меток."
+    assert strip_narrated_tags("Пишите на <info@alloya.ru> или <https://alloya.ru>") == (
+        "Пишите на <info@alloya.ru> или <https://alloya.ru>"
+    )
+    assert strip_narrated_tags("<file_search> открыт") == "открыт"
+    assert strip_narrated_tags("Минутку. <tool_search>") == "Минутку."
+    assert strip_narrated_tags("<b>обычный ответ</b>") == "обычный ответ"
 
 
 def test_realtime_leak_recovers_call_behind_fabricated_result():
@@ -193,7 +196,7 @@ def test_realtime_leak_fabricated_result_without_call_is_unrecoverable():
 
 def test_contains_tool_result_tag():
     assert contains_tool_result_tag('foo <tool_result>{"status":"success"}</tool_result>')
-    assert contains_tool_result_tag("foo </TOOL_RESULT>")  # case-insensitive
+    assert contains_tool_result_tag("foo </TOOL_RESULT>")
     assert not contains_tool_result_tag("обычный ответ без меток")
 
 
@@ -216,25 +219,25 @@ def test_leak_guard_suppresses_on_fabricated_tool_result_tag():
     for delta in ["Переключу вас на продажи.", "\n\n<tool_result>", '{"status":"success"}', "</tool_result>"]:
         guard.feed_text_delta(delta, _NAMES)
     assert guard.suppress_audio is True
-    assert guard.file_search_narrated is False  # a <tool_result> fence is NOT a file_search attempt
+    assert guard.file_search_narrated is False
 
 
 def test_leak_guard_flags_file_search_specifically():
     names = _NAMES | {"file_search"}
     guard = RealtimeLeakGuard()
-    for delta in [" Секунду.", ' {"query":"тарифы"}']:  # a narrated file_search (bare query, KB attached)
+    for delta in [" Секунду.", ' {"query":"тарифы"}']:
         guard.feed_text_delta(delta, names)
     assert guard.suppress_audio is True
-    assert guard.file_search_narrated is True  # the empty-text crash path relies on THIS to know it was file_search
+    assert guard.file_search_narrated is True
 
 
 def test_leak_guard_non_file_search_leak_does_not_set_file_search_flag():
-    names = _NAMES | {"file_search"}  # KB attached, but the model narrated a DIFFERENT tool
+    names = _NAMES | {"file_search"}
     guard = RealtimeLeakGuard()
     for delta in ["transfer_to_assistant", '\n{"target":"Техподдержка"}']:
         guard.feed_text_delta(delta, names)
-    assert guard.suppress_audio is True  # audio still gated — it's a leak
-    assert guard.file_search_narrated is False  # ...but a transfer leak must NOT be mistaken for a KB turn
+    assert guard.suppress_audio is True
+    assert guard.file_search_narrated is False
 
 
 def test_leak_guard_reset_clears_file_search_flag():
@@ -281,7 +284,6 @@ def test_realtime_leak_plain_text_is_clean():
 
 
 def test_realtime_leak_bare_arguments_without_name_unrecoverable():
-    # end_call leaks as {"arguments":{}} with no name and no target — not resolvable, left as-is.
     text = 'Спасибо за звонок!\n\n{"arguments":{}}'
     visible, call = extract_realtime_tool_leak(text, _NAMES)
     assert call is None
@@ -296,7 +298,7 @@ def test_realtime_leak_target_ignored_when_transfer_not_available():
 
 def test_is_unoffered_tool_error_matches_yandex_grammar():
     assert is_unoffered_tool_error("Model called unexpected tool file_search")
-    assert is_unoffered_tool_error("UNEXPECTED TOOL whatever")  # case-insensitive
+    assert is_unoffered_tool_error("UNEXPECTED TOOL whatever")
     assert not is_unoffered_tool_error("rate limit exceeded")
     assert not is_unoffered_tool_error("")
 
@@ -310,7 +312,6 @@ def test_leak_guard_clean_text_does_not_suppress():
 
 def test_leak_guard_suppresses_once_buffer_completes_a_leak():
     guard = RealtimeLeakGuard()
-    # Leak arrives split across deltas — suppression must trigger only once the JSON envelope is complete.
     for delta in ["Соединяю вас", "\n\n", '{"name":', ' "end_call"}']:
         guard.feed_text_delta(delta, _NAMES)
     assert guard.suppress_audio is True
@@ -327,7 +328,7 @@ def test_leak_guard_suppress_is_sticky_after_more_clean_deltas():
     guard = RealtimeLeakGuard()
     guard.feed_text_delta('{"name":"end_call","arguments":{}}', _NAMES)
     assert guard.suppress_audio is True
-    guard.feed_text_delta(" ещё немного текста", _NAMES)  # must stay suppressed for the rest of the turn
+    guard.feed_text_delta(" ещё немного текста", _NAMES)
     assert guard.suppress_audio is True
 
 
@@ -337,7 +338,6 @@ def test_visible_prefix_holds_back_code_fence():
 
 
 def test_visible_prefix_holds_back_partial_fence_across_deltas():
-    # A trailing 1-2 backtick fragment could be the start of a fence still arriving.
     assert visible_prefix_len("Готово ``") == len("Готово ")
     assert visible_prefix_len("Готово `") == len("Готово ")
 
@@ -387,7 +387,6 @@ def test_records_code_fence_leak(caplog):
 
 
 def test_contains_realtime_leak_stays_silent(caplog):
-    # The per-delta guard polls contains_* on every chunk; it MUST NOT log or it would spam per-delta.
     with caplog.at_level(logging.INFO, logger="src.ai.tool_call_parsing"):
         assert contains_realtime_tool_leak('{"name":"end_call","arguments":{}}', _NAMES)
     assert not any("realtime_tool_leak" in m for m in caplog.messages)

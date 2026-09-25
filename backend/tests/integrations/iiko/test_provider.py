@@ -330,7 +330,7 @@ async def test_executor_create_guest_returns_id(patch_integration_client):
         "iiko_create_guest",
         {"first_name": "Иван", "last_name": "Петров", "phone": "+7 (999) 123-45-67"},
     )
-    assert output.external_ref == "guest-7"  # the id rides external_ref; the caller must not hear it
+    assert output.external_ref == "guest-7"
     assert output.wrote is True
     assert captured["body"]["phone"] == "+79991234567"
     assert captured["body"]["organizationId"] == "org-1"
@@ -359,7 +359,6 @@ async def test_executor_create_guest_opts_a_new_guest_out_of_marketing(patch_int
     body = captured["body"]
     assert body["name"] == "Иван"
     assert body["surName"] == "Петров"
-    # Unspecified shouldReceive* defaults to true for new customers — the caller never opted in.
     assert body["shouldReceiveLoyaltyInfo"] is False
     assert body["shouldReceivePromoActionsInfo"] is False
     assert body["consentStatus"] == 0
@@ -387,7 +386,7 @@ async def test_executor_create_guest_skips_the_write_when_there_is_nothing_to_ch
 
     assert writes == []
     assert "уже есть" in output.text
-    assert output.wrote is False  # writes_external is True for this tool, but this call wrote nothing
+    assert output.wrote is False
 
 
 async def test_executor_create_guest_fills_only_the_missing_field(patch_integration_client):
@@ -411,11 +410,9 @@ async def test_executor_create_guest_fills_only_the_missing_field(patch_integrat
     )
 
     body = captured["body"]
-    assert "name" not in body  # the stored «Анна» is not overwritten by what the caller said
+    assert "name" not in body
     assert body["surName"] == "Иванова"
-    # Addressed by id, so a variant phone spelling cannot fork a second blank record.
     assert body["id"] == "c-1"
-    # An existing guest's recorded consent is theirs, not ours to overwrite.
     assert "consentStatus" not in body
     assert "shouldReceiveLoyaltyInfo" not in body
     assert "shouldReceivePromoActionsInfo" not in body
@@ -478,9 +475,10 @@ async def test_executor_create_guest_refuses_when_existing_data_cannot_be_checke
 @pytest.mark.parametrize(
     "arguments",
     [
-        {"phone": "+79991234567"},  # missing first_name
-        {"first_name": "Анна"},  # missing phone
+        {"phone": "+79991234567"},
+        {"first_name": "Анна"},
     ],
+    ids=["missing-first-name", "missing-phone"],
 )
 async def test_executor_create_guest_validates_required_fields(patch_integration_client, arguments):
     patch_integration_client(IikoCloudClient, lambda r: _token_response())
@@ -496,7 +494,7 @@ async def test_executor_unknown_tool_raises_config_error(patch_integration_clien
 
 async def test_executor_missing_organization_id_raises(patch_integration_client):
     patch_integration_client(IikoCloudClient, lambda r: _token_response())
-    context = _make_context(config={})  # no organization_id
+    context = _make_context(config={})
     with pytest.raises(IntegrationConfigError):
         await iiko_provider.execute_tool(context, "iiko_find_customer", {"phone": "+7999"})
 
@@ -559,12 +557,11 @@ async def test_find_free_tables_subtracts_existing_reserves(patch_integration_cl
     )
 
     assert seen["body"]["restaurantSectionIds"] == ["sec-1"]
-    # "yyyy-MM-dd HH:mm:ss.fff" local to the terminal — not ISO, not UTC.
     assert seen["body"]["dateFrom"] < "2026-05-01 18:30:00.000"
-    assert "t-4" not in output.text  # already reserved
-    assert "t-6" in output.text  # free and big enough
-    assert "t-2" not in output.text  # too small for four
-    assert "t-old" not in output.text  # deleted
+    assert "t-4" not in output.text
+    assert "t-6" in output.text
+    assert "t-2" not in output.text
+    assert "t-old" not in output.text
     assert output.wrote is False
 
 

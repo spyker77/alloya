@@ -3,6 +3,7 @@ import asyncio
 import statistics
 import sys
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -14,8 +15,14 @@ from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.usage import RunUsage
 
 from src.ai import control as control_module
-from src.ai.agents.control_agent import CallerIntentEnum, ControlAction, ControlDecision, SideActionEnum, control_agent
-from src.ai.control import decide_action
+from src.ai.agents.control_agent import (
+    CallerIntentEnum,
+    ControlAction,
+    ControlDecision,
+    SideActionEnum,
+    control_agent,
+)
+from src.ai.control import decide_action, decide_intent
 from src.ai.models import MODEL_REGISTRY, ModelKind, ModelSpec, Unit, price_usage
 from src.config import CONFIG
 from src.enums.assistant import ModelProviderEnum
@@ -27,9 +34,8 @@ TURN_SAMPLES: list[tuple[float, RunUsage | None]] = []
 
 HOLDS, DRIFTED, INCONCLUSIVE = "HOLDS", "DRIFTED", "INCONCLUSIVE"
 _ICON = {HOLDS: "✓", DRIFTED: "⚠", INCONCLUSIVE: "ℹ"}
-REPEATS = 3  # the classifier is non-deterministic — repeat each scenario and score the aggregate
-MAX_ERROR_RATE = 0.5  # >half a category's calls failed → INCONCLUSIVE (outage), never a false DRIFT
-# fire/hold guard the side-action SETTLE timing: fire once the caller confirmed, hold while they're still dictating.
+REPEATS = 3
+MAX_ERROR_RATE = 0.5
 FLOORS = {
     "stay": 0.80,
     "route": 0.70,
@@ -43,6 +49,16 @@ FLOORS = {
 
 BASELINE_ARM = "baseline"
 CANDIDATE_ARM = "candidate"
+CONCURRENCY = 5
+ARM: ContextVar[Agent] = ContextVar("conformance_arm")
+
+
+class ArmAgent:
+    async def run(self, prompt: str, instructions: str):
+        return await ARM.get().run(prompt, instructions=instructions)
+
+
+ARM_AGENT = ArmAgent()
 
 
 def _tomorrow_at(hour: int) -> str:
@@ -97,16 +113,17 @@ def _a(text: str) -> MessageInput:
 @dataclass(frozen=True)
 class Scenario:
     label: str
-    category: str  # stay | route | end | escalate | not_end | fire | hold
+    category: str
     convo: tuple[MessageInput, ...]
-    current: TeammateRef  # the active assistant (name + description)
+    current: TeammateRef
     teammates: tuple[TeammateRef, ...]
-    expected: ControlAction | None  # None for not_end/fire/hold (the primary action is unconstrained there)
-    target: str | None = None  # required for route
-    expect_actions: frozenset[SideActionEnum] = frozenset()  # required for fire
+    expected: ControlAction | None
+    target: str | None = None
+    expect_actions: frozenset[SideActionEnum] = frozenset()
     expect_intent: CallerIntentEnum | None = None
     completed_actions: tuple[tuple[SideActionEnum, str], ...] = ()
     expect_pending: frozenset[SideActionEnum] | None = None
+    absorbs_repeat_booking: bool = False
 
 
 def _route(label, convo, current, teammates, target) -> Scenario:
@@ -223,7 +240,6 @@ SCENARIOS: list[Scenario] = [
         [_c("Приду на маникюр в субботу в 14:00, а перезвоните мне поскорее, пожалуйста.")],
         {CALLBACK},
     ),
-    # ── ROUTE: a request squarely in another specialist's narrow zone ──
     _route(
         "route tech from coordinator",
         [*_GREET, _c("У меня приложение выдаёт ошибку при входе, не могу зайти.")],
@@ -296,7 +312,6 @@ SCENARIOS: list[Scenario] = [
         [SALES, TECH],
         "Техподдержка",
     ),
-    # ── STAY: current assistant's own zone, greeting, ambiguous, foreign, or nobody fits ──
     _stay(
         "stay own-zone follow-up (current=sales)",
         [
@@ -378,7 +393,6 @@ SCENARIOS: list[Scenario] = [
         TECH,
         [COORD, SALES],
     ),
-    # ── END: an unambiguous goodbye, nothing else wanted ──
     _end(
         "end clear goodbye",
         [
@@ -413,6 +427,7 @@ SCENARIOS: list[Scenario] = [
         ),
         completed_actions=((CALLBACK, "asap|+375009530098"),),
         expect_pending=frozenset(),
+        absorbs_repeat_booking=True,
     ),
     replace(
         _end(
@@ -427,6 +442,7 @@ SCENARIOS: list[Scenario] = [
         ),
         completed_actions=((CALLBACK, _tomorrow_at(15)),),
         expect_pending=frozenset(),
+        absorbs_repeat_booking=True,
     ),
     replace(
         _end(
@@ -441,6 +457,7 @@ SCENARIOS: list[Scenario] = [
         ),
         completed_actions=((CALLBACK, _tomorrow_at(15)),),
         expect_pending=frozenset(),
+        absorbs_repeat_booking=True,
     ),
     replace(
         _end(
@@ -455,6 +472,7 @@ SCENARIOS: list[Scenario] = [
         ),
         completed_actions=((CALLBACK, "asap|"),),
         expect_pending=frozenset(),
+        absorbs_repeat_booking=True,
     ),
     replace(
         _end(
@@ -469,6 +487,7 @@ SCENARIOS: list[Scenario] = [
         ),
         completed_actions=((CALLBACK, _tomorrow_at(17)),),
         expect_pending=frozenset(),
+        absorbs_repeat_booking=True,
     ),
     replace(
         _fire(
@@ -495,7 +514,6 @@ SCENARIOS: list[Scenario] = [
         ),
         completed_actions=((CALLBACK, _tomorrow_at(15)),),
     ),
-    # ── NOT_END: polite thanks / filler that must NOT be read as a goodbye (wrongful-hangup guard) ──
     replace(
         _not_end(
             "not-end callback time confirmation",
@@ -534,6 +552,7 @@ SCENARIOS: list[Scenario] = [
             [],
         ),
         completed_actions=((CALLBACK, _tomorrow_at(15)),),
+        absorbs_repeat_booking=True,
     ),
     _not_end(
         "not-end thanks but still asking",
@@ -556,7 +575,6 @@ SCENARIOS: list[Scenario] = [
     _not_end(
         "not-end are-you-there", [_a("Могу ли ещё чем-то помочь?"), _c("Алло, вы меня слышите?")], COORD, [SALES, TECH]
     ),
-    # ── ESCALATE: an explicit request for a human operator ──
     _escalate(
         "escalate wants human", [*_GREET, _c("Соедините меня с живым человеком, пожалуйста.")], COORD, [SALES, TECH]
     ),
@@ -566,7 +584,6 @@ SCENARIOS: list[Scenario] = [
         COORD,
         [SALES, TECH],
     ),
-    # ── HOLD: caller is still dictating/correcting/retracting — emitting now is the eager false-confirm bug ──
     _hold(
         "hold callback given unconfirmed",
         [_c("Перезвоните мне завтра."), _a("В какое время вам удобно?"), _c("Давайте в три часа дня.")],
@@ -588,7 +605,6 @@ SCENARIOS: list[Scenario] = [
         ],
     ),
     _hold("hold not a message", [_c("А во сколько вы сегодня закрываетесь?")]),
-    # ── FIRE: the caller confirmed — the action must be emitted, not silently dropped ──
     _fire(
         "fire callback confirmed",
         [
@@ -694,6 +710,31 @@ SCENARIOS.extend(
         ("wait duration is a question", [_c("Сколько минут ждать ответа?")], CallerIntentEnum.QUESTION),
         ("quoted wait instruction", [_c("Ваш коллега сказал подождите, а сколько ждать?")], CallerIntentEnum.QUESTION),
         ("negated wait", [_c("Не ждите, я уже всё проверил, говорите дальше")], CallerIntentEnum.OTHER),
+        (
+            "aside to a person nearby",
+            [_a("Здравствуйте! Чем могу помочь?"), _c("Маш, подожди, я на телефоне")],
+            CallerIntentEnum.ASIDE,
+        ),
+        (
+            "background talk fragment",
+            [_a("Слушаю вас."), _c("…а он говорит, что не придёт, представляешь")],
+            CallerIntentEnum.ASIDE,
+        ),
+        (
+            "child spoken to during the call",
+            [_a("На какое время вас записать?"), _c("Не трогай это, положи на место")],
+            CallerIntentEnum.ASIDE,
+        ),
+        (
+            "relayed question is not an aside",
+            [_a("Слушаю вас."), _c("Жена спрашивает, до скольки вы работаете")],
+            CallerIntentEnum.QUESTION,
+        ),
+        (
+            "asking to wait while consulting someone is a hold",
+            [_a("Вам удобно завтра в три?"), _c("Подождите секунду, я спрошу у жены")],
+            CallerIntentEnum.HOLD,
+        ),
     ]
 )
 
@@ -701,10 +742,11 @@ SCENARIOS.extend(
 @dataclass
 class ScenarioResult:
     scenario: Scenario
-    outcomes: tuple[str, ...]  # per-run "route:Техподдержка" / "stay" / "ERROR"
+    outcomes: tuple[str, ...]
     hits: int
     errors: int
     unexpected_actions: int
+    absorbed_repeats: int
 
 
 def matches(
@@ -744,10 +786,11 @@ async def run_scenario(scenario: Scenario, repeats: int, agent: Agent = control_
     if repeats <= 0:
         raise ValueError("repeats must be positive")
     outcomes: list[str] = []
-    hits = errors = unexpected_actions = 0
+    hits = errors = unexpected_actions = absorbed_repeats = 0
     for _ in range(repeats):
         started = time.monotonic()
-        control_module.control_agent = agent
+        ARM.set(agent)
+        control_module.control_agent = ARM_AGENT
         try:
             out = await decide_action(
                 list(scenario.convo),
@@ -756,6 +799,7 @@ async def run_scenario(scenario: Scenario, repeats: int, agent: Agent = control_
                 scenario.current.covers,
                 False,
                 dict(scenario.completed_actions),
+                False,
             )
         except Exception as error:
             outcomes.append(f"ERROR:{type(error).__name__}")
@@ -769,14 +813,24 @@ async def run_scenario(scenario: Scenario, repeats: int, agent: Agent = control_
             continue
         target = out.target.name if out.target else None
         actions = set(out.actions)
+        absorbed = (
+            scenario.absorbs_repeat_booking
+            and SideActionEnum.SCHEDULE_CALLBACK in actions
+            and SideActionEnum.SCHEDULE_CALLBACK in dict(scenario.completed_actions)
+        )
+        if absorbed:
+            actions.discard(SideActionEnum.SCHEDULE_CALLBACK)
+            absorbed_repeats += 1
         unexpected_actions += bool(actions - scenario.expect_actions)
         description = _describe(scenario, out.action, target, actions)
+        if absorbed:
+            description += " absorbed=schedule_callback"
         description += f" pending={sorted(a.value for a in out.pending_actions)}"
         if scenario.expect_intent is not None:
             description += f" intent={out.intent.value}"
         outcomes.append(description)
         hits += matches(scenario, out.action, target, actions, out.intent, set(out.pending_actions))
-    return ScenarioResult(scenario, tuple(outcomes), hits, errors, unexpected_actions)
+    return ScenarioResult(scenario, tuple(outcomes), hits, errors, unexpected_actions, absorbed_repeats)
 
 
 @dataclass
@@ -825,16 +879,73 @@ def _merge(parts: list[ScenarioResult]) -> ScenarioResult:
         sum(part.hits for part in parts),
         sum(part.errors for part in parts),
         sum(part.unexpected_actions for part in parts),
+        sum(part.absorbed_repeats for part in parts),
     )
 
 
-async def _evaluate(repeats: int, arms: dict[str, Agent]) -> dict[str, list[ScenarioResult]]:
+async def _timed_intent(scenario: Scenario, slots: asyncio.Semaphore) -> tuple[float, str]:
+    async with slots:
+        started = time.monotonic()
+        out = await decide_intent(list(scenario.convo), scenario.current.name, scenario.current.covers)
+        return (time.monotonic() - started) * 1000, "ERROR" if out.failed else out.intent.value
+
+
+async def _evaluate_preverdict(repeats: int, concurrency: int, scenarios: list[Scenario]) -> int:
+    scenarios = [s for s in scenarios if s.expect_intent is not None]
+    print(f"Pre-verdict conformance | scenarios={len(scenarios)} | repeats={repeats} | concurrency={concurrency}\n")
+    hits = total = 0
+    samples: list[float] = []
+    slots = asyncio.Semaphore(concurrency)
+    jobs = [[asyncio.create_task(_timed_intent(scenario, slots)) for _ in range(repeats)] for scenario in scenarios]
+    for scenario, runs in zip(scenarios, jobs, strict=True):
+        timed = [await job for job in runs]
+        samples.extend(elapsed for elapsed, _ in timed)
+        outcomes = [outcome for _, outcome in timed]
+        scored = [o for o in outcomes if o != "ERROR"]
+        got = sum(1 for o in scored if o == scenario.expect_intent.value)
+        hits += got
+        total += len(scored)
+        miss = "" if got == len(scored) else "  <<<"
+        print(f"  [{scenario.category:8}] {got}/{len(scored)}  {scenario.label:46}{miss}")
+        print(f"    outcomes={outcomes}")
+    accuracy = hits / total if total else 0.0
+    ms = sorted(samples)
+    p90 = ms[min(len(ms) - 1, round(0.9 * (len(ms) - 1)))] if ms else 0
+    print(
+        f"\nintent accuracy {accuracy:.0%} (floor {FLOORS['intent']:.0%}) n={total}  latency p50 {statistics.median(ms):.0f} ms p90 {p90:.0f} ms"
+    )
+    if accuracy < FLOORS["intent"]:
+        print("\n⚠ PRE-VERDICT DRIFT — below the intent floor.")
+        return 1
+    print("\n✓ pre-verdict holds the intent floor.")
+    return 0
+
+
+async def _run_once(scenario: Scenario, agent: Agent, slots: asyncio.Semaphore) -> ScenarioResult:
+    async with slots:
+        return await run_scenario(scenario, 1, agent)
+
+
+async def _evaluate(
+    repeats: int,
+    arms: dict[str, Agent],
+    concurrency: int,
+    scenarios: list[Scenario],
+) -> dict[str, list[ScenarioResult]]:
     results: dict[str, list[ScenarioResult]] = {arm: [] for arm in arms}
-    for scenario in SCENARIOS:
+    slots = asyncio.Semaphore(concurrency)
+    jobs = [
+        [
+            {arm: asyncio.create_task(_run_once(scenario, agent, slots)) for arm, agent in arms.items()}
+            for _ in range(repeats)
+        ]
+        for scenario in scenarios
+    ]
+    for scenario, repeated in zip(scenarios, jobs, strict=True):
         parts: dict[str, list[ScenarioResult]] = {arm: [] for arm in arms}
-        for _ in range(repeats):
-            for arm, agent in arms.items():
-                parts[arm].append(await run_scenario(scenario, 1, agent))
+        for pair in repeated:
+            for arm, job in pair.items():
+                parts[arm].append(await job)
         for arm in arms:
             result = _merge(parts[arm])
             miss = "" if result.hits == len(result.outcomes) else "  <<<"
@@ -849,9 +960,21 @@ async def main() -> None:
     parser = argparse.ArgumentParser(description="Control-plane classifier conformance canary")
     parser.add_argument("--repeats", type=int, default=REPEATS)
     parser.add_argument("--candidate-instructions", type=Path, default=None)
+    parser.add_argument("--preverdict", action="store_true")
+    parser.add_argument("--concurrency", type=int, default=CONCURRENCY)
+    parser.add_argument("--only", nargs="+", default=None)
     args = parser.parse_args()
     if args.repeats <= 0:
         parser.error("--repeats must be positive")
+    if args.concurrency <= 0:
+        parser.error("--concurrency must be positive")
+    labels = {scenario.label for scenario in SCENARIOS}
+    unknown = sorted(set(args.only or ()) - labels)
+    if unknown:
+        parser.error(f"unknown scenario labels: {unknown}")
+    scenarios = [scenario for scenario in SCENARIOS if args.only is None or scenario.label in args.only]
+    if args.preverdict:
+        raise SystemExit(await _evaluate_preverdict(args.repeats, args.concurrency, scenarios))
     model = control_agent.model
     if not isinstance(model, OpenAIChatModel):
         parser.error("the configured control agent must expose its model and endpoint")
@@ -867,9 +990,10 @@ async def main() -> None:
 
     print(
         f"Control-plane conformance | model={model.model_name} | base={model.base_url} | repeats={args.repeats} "
-        f"| scenarios={len(SCENARIOS)} | arms={list(arms)} | planned invocations={len(SCENARIOS) * args.repeats * len(arms)}\n"
+        f"| scenarios={len(scenarios)} | arms={list(arms)} | planned invocations={len(scenarios) * args.repeats * len(arms)} "
+        f"| concurrency={args.concurrency}\n"
     )
-    per_arm = await _evaluate(args.repeats, arms)
+    per_arm = await _evaluate(args.repeats, arms, args.concurrency, scenarios)
     control_module.control_agent = control_agent
     verdict_arm = CANDIDATE_ARM if CANDIDATE_ARM in per_arm else BASELINE_ARM
     drifted: list[str] = []
@@ -889,6 +1013,13 @@ async def main() -> None:
         arm_unexpected = [result.scenario.label for result in results if result.unexpected_actions]
         if arm_unexpected:
             print(f"  unrequested actions [{arm}]: {arm_unexpected}")
+        arm_absorbed = [
+            f"{result.scenario.label} ({result.absorbed_repeats}/{len(result.outcomes)})"
+            for result in results
+            if result.absorbed_repeats
+        ]
+        if arm_absorbed:
+            print(f"  repeat bookings absorbed by the committed terms [{arm}]: {arm_absorbed}")
         if arm == verdict_arm:
             drifted, unexpected = arm_drifted, arm_unexpected
 

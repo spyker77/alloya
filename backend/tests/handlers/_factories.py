@@ -8,10 +8,16 @@ from src.enums.telephony import CallDirectionEnum
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers.caller_vad import CallerVoiceProbe
 from src.handlers.call_helpers.clock import ConversationClock
+from src.handlers.call_helpers.constants import NOISE_SUPPRESSION
 from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.lifecycle import CallLifecycleManager
-from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider, get_realtime_provider
+from src.handlers.call_helpers.realtime_provider import (
+    OpenAIRealtimeProvider,
+    YandexRealtimeProvider,
+    get_realtime_provider,
+)
+from src.handlers.call_helpers.speech_gate import SpeechGate
 from src.handlers.call_helpers.state import (
     CallState,
     HangupState,
@@ -20,7 +26,7 @@ from src.handlers.call_helpers.state import (
     TurnLatencyTracker,
 )
 from src.handlers.call_helpers.telephony.base import TelephonyProvider
-from src.handlers.call_helpers.tool_classification import NO_TOOLS
+from src.handlers.call_helpers.tool_classification import NO_TOOLS, ToolClassification
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tool_runner import ToolCallRunner
 from src.handlers.call_helpers.tools import CallToolsExecutor
@@ -147,7 +153,7 @@ def make_web_handler(**overrides) -> WebCallHandler:
     handler.clock = overrides.pop("clock", ConversationClock())
     handler.turn = TurnEngine(handler.clock.now)
     handler._cp_init_caller_turns()
-    handler.voice_probe = CallerVoiceProbe()
+    handler.voice_probe = CallerVoiceProbe(gate=SpeechGate(NOISE_SUPPRESSION.RATE, None))
     handler.turn_latency = TurnLatencyTracker()
     handler.tool_runner = ToolCallRunner(
         lambda call, is_current: handler._handle_tool_call(call, is_current),
@@ -204,3 +210,26 @@ async def drain_handlers(handlers: list[CallWebSocketHandler | WebCallHandler]) 
     errors = [result for result in results if isinstance(result, Exception)]
     if errors:
         raise ExceptionGroup("Handler background tasks failed", errors)
+
+
+def make_openai_web_handler(**overrides) -> WebCallHandler:
+    handler = make_web_handler(**overrides)
+    handler.session_id = "leak-web"
+    handler.state = WebCallState(session_id="leak-web")
+    handler.tools = ToolClassification(frozenset({"transfer_to_assistant", "end_call"}), frozenset(), frozenset())
+    handler.realtime = OpenAIRealtimeProvider()
+    handler._control_task = None
+    handler._routed_this_utterance = False
+    handler.debt.remedy_attempted = False
+    handler.dispatcher = ToolDispatcher(
+        ctx=ToolContext(
+            caller_direction=None,
+            assistant_config=handler.assistant_config,
+            assistant_id=uuid4(),
+            session_id="leak-web",
+        ),
+        transcript=handler.state.messages,
+    )
+    handler.send_to_browser = AsyncMock(return_value=True)
+    handler._handle_tool_call = AsyncMock()
+    return handler

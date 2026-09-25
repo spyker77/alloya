@@ -47,52 +47,52 @@ def _mock_run(monkeypatch, action: ControlAction, target_index: int = 0, confide
 
 
 async def test_route_resolves_by_index(monkeypatch):
-    _mock_run(monkeypatch, ControlAction.ROUTE, target_index=1)  # SALES is #1 in TEAM
-    out = await decide_action([_caller("хочу купить, расскажите про тарифы")], TEAM, CUR, CUR_DESC, False, {})
+    _mock_run(monkeypatch, ControlAction.ROUTE, target_index=1)
+    out = await decide_action([_caller("хочу купить, расскажите про тарифы")], TEAM, CUR, CUR_DESC, False, {}, False)
     assert out.action == ControlAction.ROUTE and out.target is SALES
     assert out.usage is not None
 
 
 async def test_route_resolves_second_teammate_by_index(monkeypatch):
-    _mock_run(monkeypatch, ControlAction.ROUTE, target_index=2)  # TECH is #2
-    out = await decide_action([_caller("приложение не работает")], TEAM, CUR, CUR_DESC, False, {})
+    _mock_run(monkeypatch, ControlAction.ROUTE, target_index=2)
+    out = await decide_action([_caller("приложение не работает")], TEAM, CUR, CUR_DESC, False, {}, False)
     assert out.action == ControlAction.ROUTE and out.target is TECH
 
 
 async def test_stay_returns_no_target(monkeypatch):
     _mock_run(monkeypatch, ControlAction.STAY)
-    out = await decide_action([_caller("какой у вас график работы?")], TEAM, CUR, CUR_DESC, False, {})
+    out = await decide_action([_caller("какой у вас график работы?")], TEAM, CUR, CUR_DESC, False, {}, False)
     assert out.action == ControlAction.STAY and out.target is None
 
 
 async def test_route_below_confidence_stays(monkeypatch):
     _mock_run(monkeypatch, ControlAction.ROUTE, target_index=1, confidence=0.3)
-    out = await decide_action([_caller("эээ, не уверен")], TEAM, CUR, CUR_DESC, False, {})
-    assert out.action == ControlAction.STAY  # guardrail: low confidence → stay
+    out = await decide_action([_caller("эээ, не уверен")], TEAM, CUR, CUR_DESC, False, {}, False)
+    assert out.action == ControlAction.STAY
 
 
 async def test_route_out_of_range_index_stays(monkeypatch):
-    _mock_run(monkeypatch, ControlAction.ROUTE, target_index=5)  # roster has 2 → fail-closed
-    out = await decide_action([_caller("хочу счёт-фактуру")], TEAM, CUR, CUR_DESC, False, {})
-    assert out.action == ControlAction.STAY  # guardrail: hallucinated / no specialist → stay
+    _mock_run(monkeypatch, ControlAction.ROUTE, target_index=5)
+    out = await decide_action([_caller("хочу счёт-фактуру")], TEAM, CUR, CUR_DESC, False, {}, False)
+    assert out.action == ControlAction.STAY
 
 
 async def test_route_index_zero_stays(monkeypatch):
-    _mock_run(monkeypatch, ControlAction.ROUTE, target_index=0)  # 0 = no target chosen
-    out = await decide_action([_caller("эээ")], TEAM, CUR, CUR_DESC, False, {})
+    _mock_run(monkeypatch, ControlAction.ROUTE, target_index=0)
+    out = await decide_action([_caller("эээ")], TEAM, CUR, CUR_DESC, False, {}, False)
     assert out.action == ControlAction.STAY
 
 
 async def test_end_resolves(monkeypatch):
     _mock_run(monkeypatch, ControlAction.END, confidence=0.9)
-    out = await decide_action([_caller("спасибо, всё, до свидания")], TEAM, CUR, CUR_DESC, False, {})
+    out = await decide_action([_caller("спасибо, всё, до свидания")], TEAM, CUR, CUR_DESC, False, {}, False)
     assert out.action == ControlAction.END and out.target is None
 
 
 async def test_end_below_terminal_confidence_stays(monkeypatch):
-    _mock_run(monkeypatch, ControlAction.END, confidence=0.6)  # below TERMINAL_MIN_CONFIDENCE
-    out = await decide_action([_caller("ну наверное всё")], TEAM, CUR, CUR_DESC, False, {})
-    assert out.action == ControlAction.STAY  # guardrail: don't hang up on a shaky goodbye
+    _mock_run(monkeypatch, ControlAction.END, confidence=0.6)
+    out = await decide_action([_caller("ну наверное всё")], TEAM, CUR, CUR_DESC, False, {}, False)
+    assert out.action == ControlAction.STAY
 
 
 async def test_a_question_or_hold_cannot_also_authorize_hangup(monkeypatch):
@@ -117,6 +117,7 @@ async def test_a_question_or_hold_cannot_also_authorize_hangup(monkeypatch):
             CUR_DESC,
             False,
             {},
+            False,
         )
 
         assert outcome.action is (
@@ -129,7 +130,7 @@ async def test_a_question_or_hold_cannot_also_authorize_hangup(monkeypatch):
 
 async def test_escalate_resolves(monkeypatch):
     _mock_run(monkeypatch, ControlAction.ESCALATE, confidence=0.9)
-    out = await decide_action([_caller("соедините с живым человеком")], TEAM, CUR, CUR_DESC, False, {})
+    out = await decide_action([_caller("соедините с живым человеком")], TEAM, CUR, CUR_DESC, False, {}, False)
     assert out.action == ControlAction.ESCALATE and out.target is None
 
 
@@ -143,6 +144,7 @@ async def test_single_assistant_terminal_actions_pass_through_empty_roster(monke
         "помощь по сервису",
         False,
         {},
+        False,
     )
     assert out.action == action and out.target is None
 
@@ -157,6 +159,7 @@ async def test_no_caller_turn_skips_llm(monkeypatch):
         CUR_DESC,
         False,
         {},
+        False,
     )
     assert out.action == ControlAction.STAY and out.usage is None
     spy.assert_not_called()
@@ -164,8 +167,8 @@ async def test_no_caller_turn_skips_llm(monkeypatch):
 
 async def test_agent_error_stays(monkeypatch):
     monkeypatch.setattr(control.control_agent, "run", AsyncMock(side_effect=RuntimeError("boom")))
-    out = await decide_action([_caller("хочу купить")], TEAM, CUR, CUR_DESC, False, {})
-    assert out.action == ControlAction.STAY and out.usage is None  # failure is safe → stay
+    out = await decide_action([_caller("хочу купить")], TEAM, CUR, CUR_DESC, False, {}, False)
+    assert out.action == ControlAction.STAY and out.usage is None
 
 
 async def test_agent_timeout_stays(monkeypatch):
@@ -180,8 +183,9 @@ async def test_agent_timeout_stays(monkeypatch):
         CUR_DESC,
         False,
         {},
+        False,
     )
-    assert out.action == ControlAction.STAY and out.usage is None  # slow supervisor degrades safely to stay
+    assert out.action == ControlAction.STAY and out.usage is None
 
 
 def _mock_actions(
@@ -207,8 +211,8 @@ def _mock_actions(
 
 async def test_side_actions_ride_on_stay(monkeypatch):
     _mock_actions(monkeypatch, ControlAction.STAY, [SideActionEnum.SCHEDULE_CALLBACK])
-    out = await decide_action([_caller("перезвоните мне завтра в три")], TEAM, CUR, CUR_DESC, False, {})
-    assert out.action == ControlAction.STAY and out.actions == [SideActionEnum.SCHEDULE_CALLBACK]  # orthogonal to flow
+    out = await decide_action([_caller("перезвоните мне завтра в три")], TEAM, CUR, CUR_DESC, False, {}, False)
+    assert out.action == ControlAction.STAY and out.actions == [SideActionEnum.SCHEDULE_CALLBACK]
 
 
 async def test_side_actions_ride_on_end(monkeypatch):
@@ -220,6 +224,7 @@ async def test_side_actions_ride_on_end(monkeypatch):
         CUR_DESC,
         False,
         {},
+        False,
     )
     assert out.action == ControlAction.END
     assert set(out.actions) == {SideActionEnum.SCHEDULE_CALLBACK}
@@ -249,25 +254,25 @@ async def test_call_ending_check_fails_closed_without_losing_received_usage(call
 
 async def test_a_callback_is_not_scheduled_off_an_uncertain_turn(monkeypatch):
     _mock_actions(monkeypatch, ControlAction.STAY, [SideActionEnum.SCHEDULE_CALLBACK], confidence=0.5)
-    out = await decide_action([_caller("да, перезвоните")], TEAM, CUR, CUR_DESC, False, {})
+    out = await decide_action([_caller("да, перезвоните")], TEAM, CUR, CUR_DESC, False, {}, False)
     assert out.actions == []
 
 
 async def test_a_confident_callback_still_rides_a_below_floor_flow_decision(monkeypatch):
     _mock_actions(monkeypatch, ControlAction.ROUTE, [SideActionEnum.SCHEDULE_CALLBACK], confidence=0.9)
-    out = await decide_action([_caller("перезвоните завтра в три")], TEAM, CUR, CUR_DESC, False, {})
+    out = await decide_action([_caller("перезвоните завтра в три")], TEAM, CUR, CUR_DESC, False, {}, False)
     assert out.actions == [SideActionEnum.SCHEDULE_CALLBACK]
 
 
 async def test_side_actions_default_empty(monkeypatch):
     _mock_actions(monkeypatch, ControlAction.STAY, [])
-    out = await decide_action([_caller("а во сколько вы открываетесь?")], TEAM, CUR, CUR_DESC, False, {})
+    out = await decide_action([_caller("а во сколько вы открываетесь?")], TEAM, CUR, CUR_DESC, False, {}, False)
     assert out.actions == []
 
 
 async def test_pending_action_is_not_committed(monkeypatch):
     _mock_actions(monkeypatch, ControlAction.STAY, [], pending=[SideActionEnum.SCHEDULE_CALLBACK])
-    out = await decide_action([_caller("перезвоните мне завтра")], TEAM, CUR, CUR_DESC, False, {})
+    out = await decide_action([_caller("перезвоните мне завтра")], TEAM, CUR, CUR_DESC, False, {}, False)
     assert out.actions == []
 
 
@@ -280,7 +285,7 @@ async def test_callback_withdrawal_uses_server_state_before_terminal_actions(mon
         for confidence in (0.5, 0.9):
             for proposed in ([cancel], [opt_out], [opt_out, cancel], [callback, opt_out], [cancel, opt_out, cancel]):
                 _mock_actions(monkeypatch, ControlAction.END, proposed, confidence)
-                out = await decide_action([_caller("Больше не звоните")], TEAM, CUR, CUR_DESC, False, completed)
+                out = await decide_action([_caller("Больше не звоните")], TEAM, CUR, CUR_DESC, False, completed, False)
                 expected = []
                 if confidence >= control.SIDE_ACTION_MIN_CONFIDENCE:
                     if opt_out in proposed:
@@ -308,7 +313,7 @@ def _capture_prompt(monkeypatch) -> dict:
 async def test_current_assistant_identity_is_separate_from_route_destinations(monkeypatch):
     seen = _capture_prompt(monkeypatch)
     for name, specialty in ((CUR, CUR_DESC), ("Техподдержка", "ошибки и настройка"), ("Ассистент", None)):
-        await decide_action([_caller("жду специалиста")], TEAM, name, specialty, False, {})
+        await decide_action([_caller("жду специалиста")], TEAM, name, specialty, False, {}, False)
         current, destinations = seen["prompt"].split("Другие специалисты (номера для route):\n", 1)
         assert f"СЕЙЧАС разговор ведёт: {name}." in current
         assert f"Его собственная зона: {specialty or '—'}." in current
@@ -319,7 +324,7 @@ async def test_current_assistant_identity_is_separate_from_route_destinations(mo
 async def test_choosing_zero_is_a_stay_not_a_swap(monkeypatch):
     _mock_run(monkeypatch, ControlAction.ROUTE, target_index=0)
 
-    out = await decide_action([_caller("жду специалиста")], TEAM, CUR, CUR_DESC, False, {})
+    out = await decide_action([_caller("жду специалиста")], TEAM, CUR, CUR_DESC, False, {}, False)
 
     assert out.action == ControlAction.STAY
     assert out.target is None
@@ -342,7 +347,7 @@ def test_system_lines_do_not_eat_the_classifier_history():
         for i in range(TRANSCRIPT_TURNS)
     ]
     handoff = [MessageInput(speaker=SpeakerEnum.SYSTEM, content="Передано специалисту: X")] * 4
-    with_system = turns[:6] + handoff + turns[6:]  # mid-call, where the slice would keep them
+    with_system = turns[:6] + handoff + turns[6:]
 
     assert _format_transcript(with_system) == _format_transcript(turns)
 
@@ -373,7 +378,7 @@ async def test_a_classifier_timeout_is_reported_as_a_failure_not_a_clean_stay(mo
 
     caller = [MessageInput(speaker=SpeakerEnum.CALLER, content="а сколько стоит?")]
 
-    outcome = await decide_action(caller, [], "Тест", None, False, {})
+    outcome = await decide_action(caller, [], "Тест", None, False, {}, False)
 
     assert outcome.action is ControlAction.STAY
     assert outcome.failed is True
@@ -388,7 +393,7 @@ async def test_classifier_receives_server_receipts_separately_from_speech(monkey
         MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Готово, уже назначен звонок"),
         _caller("Спасибо"),
     ]
-    result = await decide_action(messages, [], CUR, CUR_DESC, False, MappingProxyType(memo))
+    result = await decide_action(messages, [], CUR, CUR_DESC, False, MappingProxyType(memo), False)
     assert not result.failed
     prompt = control.control_agent.run.await_args.args[0]
     encoded = prompt.split("Действия, подтверждённые системой (JSON):\n", 1)[1].split("\n\n", 1)[0]
@@ -404,7 +409,15 @@ async def test_a_classifier_crash_is_reported_as_a_failure_not_a_clean_stay(monk
 
     caller = [MessageInput(speaker=SpeakerEnum.CALLER, content="а сколько стоит?")]
 
-    outcome = await decide_action(caller, [], "Тест", None, False, {})
+    outcome = await decide_action(caller, [], "Тест", None, False, {}, False)
 
     assert outcome.action is ControlAction.STAY
     assert outcome.failed is True
+
+
+async def test_a_cancellation_reaches_the_owner_while_the_booking_is_still_being_written(monkeypatch):
+    cancel = SideActionEnum.CANCEL_CALLBACK
+    for in_flight in (False, True):
+        _mock_actions(monkeypatch, ControlAction.STAY, [cancel], 0.9)
+        out = await decide_action([_caller("Не перезванивайте")], TEAM, CUR, CUR_DESC, False, {}, in_flight)
+        assert out.actions == ([cancel] if in_flight else [])

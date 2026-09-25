@@ -19,7 +19,7 @@
 		isValidE164,
 		resolveEndState,
 		type CallEndState,
-		resolveTurnPlacement
+		mergeTranscriptRow
 	} from '$lib/utils';
 	import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '$lib/components/ui/card';
 	import { Button } from '$lib/components/ui/button';
@@ -240,17 +240,21 @@
 						interrupted: Boolean(data.interrupted),
 						sequence: data.sequence
 					};
-					const placement = resolveTurnPlacement(
+					const merged = mergeTranscriptRow(
 						transcripts,
 						{ speaker: data.speaker, content: data.text, interrupted: data.interrupted, sequence: data.sequence },
 						Boolean(data.replaces_open_turn),
-						(row) => ({ speaker: row.speaker, content: row.text, interrupted: row.interrupted, sequence: row.sequence })
+						(row) => ({
+							speaker: row.speaker,
+							content: row.text,
+							interrupted: row.interrupted,
+							sequence: row.sequence
+						}),
+						msg,
+						() => msg
 					);
-					if (placement.action === 'drop') break;
-					transcripts =
-						placement.action === 'replace'
-							? transcripts.map((row, i) => (i === placement.index ? msg : row))
-							: [...transcripts, msg];
+					if (merged === transcripts) break;
+					transcripts = merged;
 				}
 				break;
 

@@ -1,22 +1,25 @@
 import asyncio
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 
 import orjson
 import websockets
 from websockets.asyncio.client import ClientConnection
 
-from src.ai.prompt_assembler import fence_tool_result, with_tool_capabilities
+from src.ai.prompt_assembler import fence_tool_result
 from src.ai.tool_call_parsing import is_unoffered_tool_error
 from src.enums.integration import IntegrationOutcomeStatusEnum
 from src.handlers.call_helpers.constants import REALTIME_WS
-from src.handlers.call_helpers.tool_classification import ToolClassification
 from src.integrations.base import IntegrationOutcome
 
 logger = logging.getLogger(__name__)
 
+WHISPER_PREFIX = "[УКАЗАНИЕ СУПЕРВАЙЗЕРА — не от собеседника, учти это в следующем ответе]:"
+CONTEXT_PREFIX = "[КОНТЕКСТ — не от собеседника]:"
+DIRECTIVE_ITEM_PREFIX = "directive_"
 EMPTY_TEXT_MARKER = "Empty text"
 ILLEGAL_COMMAND_MARKER = "illegal command"
 RECOVERABLE_ERROR_MARKERS = ("WAITING_FOR_TOOL_RESULT", EMPTY_TEXT_MARKER, ILLEGAL_COMMAND_MARKER)
@@ -113,15 +116,44 @@ def tool_outcome_command(outcome: IntegrationOutcome) -> dict:
     return {"type": "response.create", "response": {"tool_choice": "none", "instructions": instructions}}
 
 
-def with_response_policy(command: dict, system_message: str, tools: ToolClassification) -> dict:
-    response = command.get("response") or {}
-    if command.get("type") != "response.create" or "instructions" not in response:
-        return command
-    policy = with_tool_capabilities(system_message, bool(tools.writes))
+def context_item(text: str) -> dict:
     return {
-        **command,
-        "response": {**response, "instructions": f"{policy}\n\n{response['instructions']}".strip()},
+        "type": "conversation.item.create",
+        "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]},
     }
+
+
+@dataclass(frozen=True)
+class ReplyContext:
+    evidence: str | None
+    directive: str | None
+    request: dict
+
+
+def split_reply_context(command: dict) -> ReplyContext:
+    response = command.get("response") or {}
+    if command.get("type") != "response.create" or not {"evidence", "instructions"} & response.keys():
+        return ReplyContext(None, None, command)
+    kept = {key: value for key, value in response.items() if key not in ("evidence", "instructions")}
+    bare = {key: value for key, value in command.items() if key != "response"}
+    request = {**bare, "response": kept} if kept else bare
+    return ReplyContext(response.get("evidence"), response.get("instructions"), request)
+
+
+def directive_item(directive: str, item_id: str) -> dict:
+    return {
+        "type": "conversation.item.create",
+        "item": {
+            "id": item_id,
+            "type": "message",
+            "role": "user",
+            "content": [{"type": "input_text", "text": f"{WHISPER_PREFIX} {directive}"}],
+        },
+    }
+
+
+def withdraw_directive(item_id: str) -> dict:
+    return {"type": "conversation.item.delete", "item_id": item_id}
 
 
 async def send_tool_response(
@@ -129,13 +161,12 @@ async def send_tool_response(
     tool_call_id: str,
     tool_name: str,
     outcome: IntegrationOutcome,
-    call_id: str,
+    label: str,
     is_current: Callable[[], bool],
-    system_message: str,
-    tools: ToolClassification,
+    send_directive: Callable[[Any, str], Awaitable[bool]],
 ) -> None:
     if not ws or not tool_call_id:
-        logger.warning(f"Call {call_id} - Cannot send tool response: missing ws or call_id")
+        logger.warning(f"{label} - Cannot send tool response: missing ws or call_id")
         return
 
     try:
@@ -155,12 +186,18 @@ async def send_tool_response(
                 }
             ).decode()
         )
+        context = split_reply_context(tool_outcome_command(outcome))
+        if context.directive is not None:
+            if not is_current():
+                return
+            if not await send_directive(ws, context.directive):
+                logger.warning(f"{label} - the outcome rule for {tool_name} was not sent; its reply is not requested")
+                return
         if not is_current():
             return
-        command = with_response_policy(tool_outcome_command(outcome), system_message, tools)
-        await ws.send(orjson.dumps(command).decode())
+        await ws.send(orjson.dumps(context.request).decode())
     except Exception:
-        logger.exception(f"Call {call_id} - Error sending tool response for {tool_name}")
+        logger.exception(f"{label} - Error sending tool response for {tool_name}")
 
 
 def trigger_response() -> dict:

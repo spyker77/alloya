@@ -11,7 +11,6 @@ from src.taskiq.tasks.billing import check_subscription_renewals_task, retry_pas
 BILLING_SOURCE = Path(inspect.getfile(billing))
 BROKER_PACKAGE = Path(inspect.getfile(src.taskiq))
 
-# Tasks that are enqueued by another task or a request, so they carry no cron of their own.
 ON_DEMAND_TASKS = frozenset(
     {
         "process_subscription_renewal_task",

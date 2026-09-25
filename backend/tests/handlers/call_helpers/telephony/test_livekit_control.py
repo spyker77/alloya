@@ -64,7 +64,7 @@ async def test_terminate_returns_false_and_closes_on_error(monkeypatch):
     monkeypatch.setattr(client, "_api", lambda: lk)
 
     assert await client.terminate_call("room-x") is False
-    lk.aclose.assert_awaited_once()  # cleanup runs even when the call raises
+    lk.aclose.assert_awaited_once()
 
 
 async def test_terminate_treats_an_already_gone_room_as_terminated(monkeypatch):
@@ -113,9 +113,9 @@ async def test_transfer_dials_human_into_room(monkeypatch):
     assert req.sip_trunk_id == "ST_outbound"
     assert req.sip_call_to == "+74951234567"
     assert req.room_name == "room-7"
-    assert req.sip_number == ""  # transfer uses the trunk default caller-ID
-    assert req.max_call_duration.seconds > 0  # cost cap on the outbound leg
-    assert lk.aclose.await_count == 3  # occupancy check + resolve + create each open and close a client
+    assert req.sip_number == ""
+    assert req.max_call_duration.seconds > 0
+    assert lk.aclose.await_count == 3
 
 
 async def test_dial_outbound_dials_callee_into_room(monkeypatch):
@@ -128,10 +128,10 @@ async def test_dial_outbound_dials_callee_into_room(monkeypatch):
     req = lk.sip.create_sip_participant.await_args.args[0]
     assert req.sip_trunk_id == "ST_outbound"
     assert req.sip_call_to == "+74951234567"
-    assert req.sip_number == "+74950001100"  # tenant DID as caller-ID
-    assert req.room_name == "call-id-room"  # room == call id so terminate's delete_room matches
-    assert req.max_call_duration.seconds > 0  # cost cap on the outbound leg
-    assert lk.aclose.await_count == 2  # resolve + create each open and close a client
+    assert req.sip_number == "+74950001100"
+    assert req.room_name == "call-id-room"
+    assert req.max_call_duration.seconds > 0
+    assert lk.aclose.await_count == 2
 
 
 @pytest.mark.parametrize("dial", _DIAL_METHODS)
@@ -149,10 +149,10 @@ async def test_a_missing_trunk_stops_the_dial_on_both_paths(dial, monkeypatch):
     lk.sip.create_sip_participant.assert_not_awaited()
 
 
-@pytest.mark.parametrize("bad_number", ["+12025550100", "+7803123456"])  # foreign + RU premium range
+@pytest.mark.parametrize("bad_number", ["+12025550100", "+7803123456"], ids=["foreign", "ru-premium"])
 @pytest.mark.parametrize("dial", _DIAL_METHODS)
 async def test_dial_refuses_disallowed_destination(monkeypatch, dial, bad_number):
-    lk = _fake_lk()  # destination check short-circuits before any trunk resolution
+    lk = _fake_lk()
     client = LiveKitControlClient()
     monkeypatch.setattr(client, "_api", lambda: lk)
 
@@ -206,7 +206,7 @@ async def test_dial_outbound_resolves_per_dial(monkeypatch):
 
     await client.dial_outbound("room-1", "+74951234567", "+74950001100", trunk_id=None)
     await client.dial_outbound("room-2", "+74951234567", "+74950001100", trunk_id=None)
-    assert lk.sip.list_outbound_trunk.await_count == 2  # resolved by name each dial — no cache to go stale
+    assert lk.sip.list_outbound_trunk.await_count == 2
 
 
 async def test_dial_outbound_no_trunk_matching_name(monkeypatch):
@@ -240,5 +240,5 @@ async def test_transfer_always_uses_shared_trunk(monkeypatch):
     monkeypatch.setattr(client, "_api", lambda: lk)
 
     assert await client.transfer_call("room-10", "+74951234567") is True
-    lk.sip.list_outbound_trunk.assert_awaited_once()  # resolved by name, never per-phone
+    lk.sip.list_outbound_trunk.assert_awaited_once()
     assert lk.sip.create_sip_participant.await_args.args[0].sip_trunk_id == "ST_outbound"

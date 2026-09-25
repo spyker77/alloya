@@ -1,6 +1,7 @@
 import asyncio
 
 import pytest
+
 from tests.e2e.caller import speaking_caller
 from tests.e2e.seed import SPECIALIST_NAME, SPECIALIST_ROSTER_INDEX
 

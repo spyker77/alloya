@@ -109,10 +109,13 @@ class CallerTranscription:
         self.new_speech = True
         self.speech_bound = True
 
+    def revises_a_closed_item(self, source: tuple[str, int] | None) -> bool:
+        return source is not None and source != self.open_source and source in self.closed_sources
+
     def reconcile(self, content: str, source: tuple[str, int] | None) -> TranscriptDelta:
         if len(content) > MAX_TRANSCRIPT_CHARS:
             return TranscriptDelta("", True)
-        if source is not None and source != self.open_source and source in self.closed_sources:
+        if self.revises_a_closed_item(source):
             return TranscriptDelta("", False)
         if self.scope is TranscriptScopeEnum.ITEM:
             if source is not None and source == self.open_source and not self.is_open:
@@ -130,6 +133,17 @@ class CallerTranscription:
         if self.cumulative_seen and self.consumed and delta.text == content:
             return TranscriptDelta(content, not self.new_speech)
         return delta
+
+    def repeats_the_span(self, content: str) -> bool:
+        words = _revision_tokens(content)
+        return bool(words) and words == _revision_tokens(self.open_span)
+
+    def extends_open_span(self, content: str, source: tuple[str, int] | None) -> bool:
+        return (
+            content != self.open_text
+            and self.placement(content, source) is TurnPlacementEnum.OPEN_TURN
+            and revises_transcript(self.open_text, content)
+        )
 
     def placement(self, content: str, source: tuple[str, int] | None) -> TurnPlacementEnum:
         if not self.is_open:

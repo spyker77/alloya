@@ -7,10 +7,9 @@ from uuid import uuid4
 
 import orjson
 import pytest
-from fastapi import FastAPI, WebSocketDisconnect
+from fastapi import WebSocketDisconnect
 from httpx2 import ASGITransport, AsyncClient
 
-from src.api import live
 from src.api.live import (
     _handle_subscribe_call,
     _run_with_disconnect_detection,
@@ -22,101 +21,10 @@ from src.enums.common import TokenTypeEnum, WorkspaceRoleEnum
 from src.enums.live import LiveMessageTypeEnum, WhisperDeliveryStatusEnum
 from src.enums.telephony import CallOutcomeEnum, CallStatusEnum, MessageKindEnum, SpeakerEnum
 from src.enums.websocket import WebSocketCloseEnum
-from src.models.call import Call
 from src.models.message import Message
 from src.security.jwt import create_access_token, create_demo_token, issue
 from src.services.live import LiveConnectionManager
 from src.services.user import UserService
-
-
-@pytest.fixture
-def demo_stream(monkeypatch):
-    @asynccontextmanager
-    async def open_stream(call, token, on_subscribe):
-        inbound, outbound, events = asyncio.Queue(), asyncio.Queue(), asyncio.Queue()
-        await inbound.put({"type": "websocket.connect"})
-        execute = AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: call))
-        cleanup = []
-
-        @asynccontextmanager
-        async def database():
-            yield SimpleNamespace(execute=execute)
-
-        class Pubsub:
-            async def subscribe(self, *channels):
-                await on_subscribe()
-
-            async def get_message(self, timeout):
-                return {"type": "subscribe"}
-
-            async def listen(self):
-                while True:
-                    yield {"type": "message", "data": orjson.dumps(await events.get())}
-
-            async def unsubscribe(self):
-                cleanup.append("unsubscribe")
-
-            async def aclose(self):
-                cleanup.append("close")
-
-        @asynccontextmanager
-        async def redis():
-            yield SimpleNamespace(pubsub=Pubsub)
-
-        monkeypatch.setattr(live, "db_context", database)
-        monkeypatch.setattr(live, "redis_context", redis)
-        app = FastAPI()
-        app.include_router(live.router, prefix="/api")
-        call_id = call.id if call else uuid4()
-        path = f"/api/live/ws/demo/{call_id}"
-        scope = {
-            "type": "websocket",
-            "asgi": {"version": "3.0", "spec_version": "2.3"},
-            "http_version": "1.1",
-            "scheme": "ws",
-            "path": path,
-            "raw_path": path.encode(),
-            "root_path": "",
-            "query_string": b"",
-            "headers": [],
-            "client": ("127.0.0.1", 0),
-            "server": ("test", 80),
-            "subprotocols": ["alloya.v1", *([f"access_token.{token}"] if token else [])],
-        }
-        task = asyncio.create_task(app(scope, inbound.get, outbound.put))
-        try:
-            yield SimpleNamespace(task=task, outbound=outbound, events=events, execute=execute)
-        finally:
-            await inbound.put({"type": "websocket.disconnect", "code": 1000})
-            await asyncio.wait_for(task, 2)
-            assert cleanup in ([], ["unsubscribe", "close"])
-            assert all(statement.is_select for (statement,), _kwargs in execute.call_args_list)
-
-    return open_stream
-
-
-@pytest.fixture
-def demo_http(monkeypatch, public_demo_call):
-    call = public_demo_call
-    execute = AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: call))
-
-    @asynccontextmanager
-    async def database():
-        yield SimpleNamespace(execute=execute)
-
-    async def cancel(_db, call_id):
-        assert call_id == call.id
-        if call.status in (CallStatusEnum.QUEUED, CallStatusEnum.SCHEDULED):
-            call.status = CallStatusEnum.CANCELLED
-            return True
-        return False
-
-    cancel = AsyncMock(side_effect=cancel)
-    monkeypatch.setattr(live, "db_context", database)
-    monkeypatch.setattr(live, "cancel_pending_call", cancel)
-    app = FastAPI()
-    app.include_router(live.router, prefix="/api")
-    return SimpleNamespace(app=app, execute=execute, cancel=cancel, call=call)
 
 
 @pytest.mark.parametrize("credential", ["missing", "invalid", "expired", "wrong_call", "api_key", "cookie", "query"])
@@ -227,32 +135,6 @@ async def demo_frame(stream):
             return orjson.loads(message["text"])
         if message["type"] == "websocket.close":
             return {"close": message["code"]}
-
-
-@pytest.fixture
-def public_demo_call():
-    call = Call(id=uuid4(), workspace_id=uuid4(), status=CallStatusEnum.COMPLETED, duration=17)
-    call.messages = [
-        Message(
-            call_id=call.id,
-            speaker=speaker,
-            kind=kind,
-            content=f"row {sequence}",
-            sequence=sequence,
-            interrupted=False,
-        )
-        for sequence, speaker, kind in [
-            (4, SpeakerEnum.ASSISTANT, MessageKindEnum.SPEECH),
-            (0, SpeakerEnum.CALLER, MessageKindEnum.SPEECH),
-            (1, SpeakerEnum.SYSTEM, MessageKindEnum.INTERNAL),
-            (2, SpeakerEnum.ASSISTANT, MessageKindEnum.WHISPER),
-            (3, SpeakerEnum.OPERATOR, MessageKindEnum.SPEECH),
-            (5, SpeakerEnum.SYSTEM, MessageKindEnum.SPEECH),
-            (6, SpeakerEnum.ASSISTANT, MessageKindEnum.INTERNAL),
-            (7, SpeakerEnum.ASSISTANT, MessageKindEnum.ACTION),
-        ]
-    ]
-    return call
 
 
 @pytest.mark.parametrize("status", [CallStatusEnum.COMPLETED, CallStatusEnum.CANCELLED, CallStatusEnum.ERROR])
@@ -473,7 +355,6 @@ async def test_send_processing_calls_from_db_sends_sorted_messages(
     call = await create_call(status=CallStatusEnum.PROCESSING, owner=test_user)
     await create_call_session(call.id, call.phone_number_id, call.workspace_id)
 
-    # Add messages out of order to ensure sorting by sequence.
     message_two = Message(call_id=call.id, speaker=SpeakerEnum.ASSISTANT, content="second", sequence=2)
     message_one = Message(call_id=call.id, speaker=SpeakerEnum.CALLER, content="first", sequence=1)
     db_session.add_all([message_two, message_one])
@@ -549,7 +430,6 @@ async def test_listen_endpoint_rejects_unauthenticated(monkeypatch, mock_websock
 
 
 async def test_listen_endpoint_rejects_user_without_workspace(monkeypatch, mock_websocket):
-    # Auth fails — authenticate_websocket returns None.
     monkeypatch.setattr("src.api.live.authenticate_websocket", AsyncMock(return_value=None))
 
     await listen_to_call(mock_websocket, call_id=uuid4())
@@ -566,10 +446,8 @@ async def test_listen_endpoint_rejects_wrong_workspace(
     create_call,
     create_test_user,
 ):
-    # Create a call owned by test_user.
     call = await create_call(status=CallStatusEnum.PROCESSING, owner=test_user)
 
-    # Create a different user (in a different workspace).
     other_user = await create_test_user()
     assert other_user.workspace_id != test_user.workspace_id
 
@@ -613,13 +491,10 @@ async def test_listen_endpoint_forwards_audio(monkeypatch, mock_websocket, test_
     audio_channel = f"{LiveConnectionManager.AUDIO_CHANNEL_PREFIX}{call.id}"
     live_channel = f"{LiveConnectionManager.CHANNEL_PREFIX}ws:{test_user.workspace_id}"
 
-    # Simulate Pub/Sub messages: one audio, then a call_ended to terminate the loop.
     call_ended_event = orjson.dumps({"type": LiveMessageTypeEnum.CALL_ENDED, "call_id": str(call.id)}).decode()
 
     async def mock_listen():
-        # Audio message.
         yield {"type": "message", "channel": audio_channel, "data": "dGVzdC1hdWRpbw=="}
-        # Call ended via live channel.
         yield {"type": "message", "channel": live_channel, "data": call_ended_event}
 
     acks = [
@@ -646,22 +521,17 @@ async def test_listen_endpoint_forwards_audio(monkeypatch, mock_websocket, test_
 
     await listen_to_call(mock_websocket, call_id=call.id)
 
-    # Should have sent: listening_started, audio, call_ended.
     calls = mock_websocket.send_json.call_args_list
     assert len(calls) == 3
 
-    # First: listening_started.
     assert calls[0][0][0]["type"] == "listening_started"
     assert calls[0][0][0]["call_id"] == str(call.id)
 
-    # Second: audio forwarded.
     assert calls[1][0][0]["type"] == "audio"
     assert calls[1][0][0]["audio"] == "dGVzdC1hdWRpbw=="
 
-    # Third: call_ended.
     assert calls[2][0][0]["type"] == "call_ended"
 
-    # Pub/Sub cleanup was called.
     mock_pubsub.unsubscribe.assert_awaited_once()
     mock_pubsub.aclose.assert_awaited_once()
 
@@ -693,10 +563,8 @@ async def test_listen_endpoint_handles_websocket_disconnect(monkeypatch, mock_we
 
     monkeypatch.setattr("src.api.live.redis_context", mock_redis_ctx)
 
-    # Should not raise — disconnect is handled gracefully.
     await listen_to_call(mock_websocket, call_id=call.id)
 
-    # Pub/Sub cleanup was called despite the disconnect.
     mock_pubsub.unsubscribe.assert_awaited_once()
     mock_pubsub.aclose.assert_awaited_once()
 
@@ -704,10 +572,8 @@ async def test_listen_endpoint_handles_websocket_disconnect(monkeypatch, mock_we
 async def test_websocket_message_loop_breaks_on_non_disconnect_error(mock_websocket, test_user):
     mock_websocket.receive_json.side_effect = RuntimeError("unexpected")
 
-    # Should complete without raising.
     await _websocket_message_loop(mock_websocket, test_user.as_auth_context())
 
-    # No pong sent since we never got a valid message.
     mock_websocket.send_json.assert_not_awaited()
 
 
@@ -745,7 +611,6 @@ async def test_whisper_rejects_wrong_workspace(test_client, create_test_user, cr
     owner = await create_test_user()
     call = await create_call(status=CallStatusEnum.PROCESSING, owner=owner)
 
-    # Different workspace.
     other_user = await create_test_user()
     assert other_user.workspace_id != owner.workspace_id
     headers = auth_headers_for(other_user)
@@ -918,7 +783,6 @@ async def test_subscribe_call_wrong_workspace(db_session, create_call, mock_webs
     other_user = await create_test_user()
     call = await create_call(status=CallStatusEnum.PROCESSING, owner=other_user)
 
-    # test_user's workspace differs from other_user's workspace.
     await _handle_subscribe_call(mock_websocket, test_user.as_auth_context(), {"call_id": str(call.id)})
 
     payload = mock_websocket.send_json.call_args[0][0]
@@ -955,7 +819,6 @@ async def test_websocket_message_loop_handles_subscribe_call(db_session, create_
     with pytest.raises(WebSocketDisconnect):
         await _websocket_message_loop(mock_websocket, test_user.as_auth_context())
 
-    # Should have sent a call_snapshot response.
     mock_websocket.send_json.assert_called_once()
     payload = mock_websocket.send_json.call_args[0][0]
     assert payload["type"] == "call_snapshot"

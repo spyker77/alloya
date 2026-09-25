@@ -1,0 +1,2405 @@
+{
+ "session": "9369efdf-559e-4beb-9f07-81a17118f30f",
+ "turn_tape": [
+  {
+   "kind": "provider",
+   "at_ms": 276145920,
+   "caller_turn": 0,
+   "event": {
+    "type": "session.created"
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276145973,
+   "caller_turn": 0,
+   "event": {
+    "type": "session.updated"
+   }
+  },
+  {
+   "kind": "request",
+   "at_ms": 276145973,
+   "caller_turn": 0
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276146047,
+   "caller_turn": 0,
+   "event": {
+    "type": "session.updated"
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276146067,
+   "caller_turn": 0,
+   "event": {
+    "type": "response.created",
+    "event_id": "bacb3e0d-a272-49a6-99df-ed59ed11e670",
+    "response": {
+     "id": "resp_672a55a9a1b544c489e911667ed9ce96",
+     "object": "realtime.response",
+     "status": "in_progress",
+     "status_details": null,
+     "conversation_id": "conv_1e7c4e65a0d5",
+     "max_output_tokens": "inf",
+     "output_modalities": [
+      "text",
+      "audio"
+     ],
+     "output": [],
+     "audio": {
+      "output": {
+       "format": null,
+       "speed": null,
+       "voice": "kirill",
+       "role": null
+      }
+     },
+     "usage": null
+    }
+   }
+  },
+  {
+   "kind": "response",
+   "at_ms": 276146067,
+   "caller_turn": 0,
+   "response_id": "resp_672a55a9a1b544c489e911667ed9ce96"
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276146068,
+   "caller_turn": 0,
+   "event": {
+    "type": "conversation.item.created",
+    "event_id": "90e148ce-f4f7-43a4-b9f4-96957f030699",
+    "previous_item_id": null,
+    "item": {
+     "type": "message",
+     "id": "5098832f-f36f-40e4-97ec-4a422c88c075",
+     "object": "realtime.item",
+     "status": "in_progress",
+     "role": "assistant",
+     "content": []
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276146261,
+   "caller_turn": 0,
+   "event": {
+    "type": "conversation.item.created",
+    "event_id": "5fe65574-250a-4ca5-ac7e-f59b3d3f770a",
+    "previous_item_id": null,
+    "item": {
+     "type": "message",
+     "id": "5098832f-f36f-40e4-97ec-4a422c88c075",
+     "object": "realtime.item",
+     "status": "in_progress",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "output_audio",
+       "audio": null,
+       "transcript": null
+      },
+      {
+       "type": "output_text",
+       "text": ""
+      }
+     ]
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276146261,
+   "caller_turn": 0,
+   "event": {
+    "type": "response.output_item.added",
+    "event_id": "b8e74aea-28ac-413c-ad42-f33d94b9b719",
+    "response_id": "resp_672a55a9a1b544c489e911667ed9ce96",
+    "output_index": 0,
+    "item": {
+     "type": "message",
+     "id": "5098832f-f36f-40e4-97ec-4a422c88c075",
+     "object": "realtime.item",
+     "status": "in_progress",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "output_audio",
+       "audio": null,
+       "transcript": null
+      },
+      {
+       "type": "output_text",
+       "text": ""
+      }
+     ]
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276146261,
+   "caller_turn": 0,
+   "event": {
+    "type": "response.content_part.added",
+    "event_id": "3d3726c7-9b25-422f-9681-b62ace10708f",
+    "response_id": "resp_672a55a9a1b544c489e911667ed9ce96",
+    "item_id": "5098832f-f36f-40e4-97ec-4a422c88c075",
+    "output_index": 0,
+    "content_index": 0,
+    "part": {
+     "type": "text",
+     "text": ""
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276146261,
+   "caller_turn": 0,
+   "event": {
+    "type": "response.content_part.added",
+    "event_id": "48c05ecb-ab68-4c1c-992f-a10a112749c5",
+    "response_id": "resp_672a55a9a1b544c489e911667ed9ce96",
+    "item_id": "5098832f-f36f-40e4-97ec-4a422c88c075",
+    "output_index": 0,
+    "content_index": 1,
+    "part": {
+     "type": "audio",
+     "audio": null,
+     "transcript": null
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276146261,
+   "caller_turn": 0,
+   "event": {
+    "type": "response.output_text.delta",
+    "event_id": "c0f6d63a-aad2-4385-93c2-a0a61d185c2d",
+    "response_id": "resp_672a55a9a1b544c489e911667ed9ce96",
+    "item_id": "5098832f-f36f-40e4-97ec-4a422c88c075",
+    "output_index": 0,
+    "content_index": 0,
+    "delta": " Салон «Золотой локон», здравствуйте! Чем могу помочь?"
+   },
+   "until_ms": 276146323
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276146503,
+   "caller_turn": 0,
+   "event": {
+    "type": "response.output_audio.delta",
+    "event_id": "d2004ce5-0734-4858-814e-17081b2ad40f",
+    "response_id": "resp_672a55a9a1b544c489e911667ed9ce96",
+    "item_id": "5098832f-f36f-40e4-97ec-4a422c88c075",
+    "output_index": 0,
+    "content_index": 1,
+    "bytes": 203192
+   },
+   "until_ms": 276146519
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276146521,
+   "caller_turn": 0,
+   "event": {
+    "type": "response.content_part.done",
+    "event_id": "f1c40f31-f395-40a4-ab31-b6edf3e0215f",
+    "response_id": "resp_672a55a9a1b544c489e911667ed9ce96",
+    "item_id": "5098832f-f36f-40e4-97ec-4a422c88c075",
+    "output_index": 0,
+    "content_index": 1,
+    "part": {
+     "type": "audio",
+     "audio": null,
+     "transcript": " Салон «Золотой локон», здравствуйте! Чем могу помочь?"
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276146521,
+   "caller_turn": 0,
+   "event": {
+    "type": "response.output_audio.done",
+    "event_id": "7ea0fb61-5d4b-4a84-aa6c-22cfd0ccaf06",
+    "response_id": "resp_672a55a9a1b544c489e911667ed9ce96",
+    "item_id": "5098832f-f36f-40e4-97ec-4a422c88c075",
+    "output_index": 0,
+    "content_index": 1
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276146522,
+   "caller_turn": 0,
+   "event": {
+    "type": "response.output_audio_transcript.done",
+    "event_id": "767876da-40e5-4ace-9dcf-7f2d57f0f13a",
+    "response_id": "resp_672a55a9a1b544c489e911667ed9ce96",
+    "item_id": "5098832f-f36f-40e4-97ec-4a422c88c075",
+    "output_index": 0,
+    "content_index": 1,
+    "transcript": " Салон «Золотой локон», здравствуйте! Чем могу помочь?"
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276146522,
+   "caller_turn": 0,
+   "event": {
+    "type": "response.content_part.done",
+    "event_id": "5b88b9da-cf7a-4d4c-86a2-f745ab2fb1f1",
+    "response_id": "resp_672a55a9a1b544c489e911667ed9ce96",
+    "item_id": "5098832f-f36f-40e4-97ec-4a422c88c075",
+    "output_index": 0,
+    "content_index": 0,
+    "part": {
+     "type": "text",
+     "text": " Салон «Золотой локон», здравствуйте! Чем могу помочь?"
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276146522,
+   "caller_turn": 0,
+   "event": {
+    "type": "response.output_text.done",
+    "event_id": "35bc3246-fb60-469e-a86b-636d6948529a",
+    "response_id": "resp_672a55a9a1b544c489e911667ed9ce96",
+    "item_id": "5098832f-f36f-40e4-97ec-4a422c88c075",
+    "output_index": 0,
+    "content_index": 0,
+    "text": " Салон «Золотой локон», здравствуйте! Чем могу помочь?"
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276146522,
+   "caller_turn": 0,
+   "event": {
+    "type": "response.output_item.done",
+    "event_id": "21ef69a1-a528-48e6-a3e1-22fe3616e3c4",
+    "response_id": "resp_672a55a9a1b544c489e911667ed9ce96",
+    "output_index": 0,
+    "item": {
+     "type": "message",
+     "id": "5098832f-f36f-40e4-97ec-4a422c88c075",
+     "object": "realtime.item",
+     "status": "completed",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "output_audio",
+       "audio": null,
+       "transcript": " Салон «Золотой локон», здравствуйте! Чем могу помочь?"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276146522,
+   "caller_turn": 0,
+   "event": {
+    "type": "response.done",
+    "event_id": "f13c0027-4ea5-49e5-b8c4-b7a284d0ccd0",
+    "response": {
+     "id": "resp_672a55a9a1b544c489e911667ed9ce96",
+     "object": "realtime.response",
+     "status": "completed",
+     "status_details": null,
+     "conversation_id": "conv_1e7c4e65a0d5",
+     "max_output_tokens": "inf",
+     "output_modalities": [
+      "text",
+      "audio"
+     ],
+     "output": [
+      {
+       "type": "message",
+       "id": "5098832f-f36f-40e4-97ec-4a422c88c075",
+       "object": "realtime.item",
+       "status": "completed",
+       "role": "assistant",
+       "content": [
+        {
+         "type": "output_audio",
+         "audio": null,
+         "transcript": " Салон «Золотой локон», здравствуйте! Чем могу помочь?"
+        }
+       ]
+      }
+     ],
+     "audio": {
+      "output": {
+       "format": null,
+       "speed": null,
+       "voice": "kirill",
+       "role": null
+      }
+     },
+     "usage": {
+      "input_tokens": 3601,
+      "output_tokens": 18,
+      "total_tokens": 3619,
+      "input_token_details": {
+       "audio_tokens": null,
+       "text_tokens": 3601,
+       "image_tokens": null,
+       "cached_tokens": 0,
+       "cached_tokens_details": {
+        "audio_tokens": null,
+        "text_tokens": 0,
+        "image_tokens": null
+       }
+      },
+      "output_token_details": {
+       "audio_tokens": 5,
+       "text_tokens": 13
+      }
+     }
+    }
+   }
+  },
+  {
+   "kind": "line",
+   "at_ms": 276146594,
+   "caller_turn": 0,
+   "text": "Секунду, уточняю.",
+   "duration_ms": 2062,
+   "words": [
+    [
+     "секунду",
+     186,
+     929
+    ],
+    [
+     "уточняю",
+     1045,
+     1776
+    ]
+   ]
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276146605,
+   "caller_turn": 0,
+   "event": {
+    "type": "session.updated"
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276146606,
+   "caller_turn": 0,
+   "event": {
+    "type": "session.updated"
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276146614,
+   "caller_turn": 0,
+   "event": {
+    "type": "conversation.item.created",
+    "event_id": "7c5e53cd-4a2f-4af3-b676-7007a0773892",
+    "previous_item_id": null,
+    "item": {
+     "type": "message",
+     "id": "bbd7c0e8-b3a9-41c3-9e7b-52e56ead7c4f",
+     "object": "realtime.item",
+     "status": "completed",
+     "role": "user",
+     "content": [
+      {
+       "type": "input_text",
+       "text": "[УКАЗАНИЕ СУПЕРВАЙЗЕРА — не от собеседника, учти это в следующем ответе]: Приветствие уже прозвучало. Больше НЕ здоровайся и не представляйся в этом звонке — даже если собеседник скажет «привет» или «здравствуйте», отвечай сразу по делу, без «Здравствуйте!» в начале реплики."
+      }
+     ]
+    }
+   }
+  },
+  {
+   "kind": "line",
+   "at_ms": 276146802,
+   "caller_turn": 0,
+   "text": "Минутку, сейчас посмотрю.",
+   "duration_ms": 2305,
+   "words": [
+    [
+     "минутку",
+     186,
+     848
+    ],
+    [
+     "сейчас",
+     975,
+     1428
+    ],
+    [
+     "посмотрю",
+     1428,
+     2020
+    ]
+   ]
+  },
+  {
+   "kind": "line",
+   "at_ms": 276146982,
+   "caller_turn": 0,
+   "text": "Сейчас проверю, секундочку.",
+   "duration_ms": 2538,
+   "words": [
+    [
+     "сейчас",
+     186,
+     673
+    ],
+    [
+     "проверю",
+     673,
+     1265
+    ],
+    [
+     "секундочку",
+     1393,
+     2252
+    ]
+   ]
+  },
+  {
+   "kind": "line",
+   "at_ms": 276147170,
+   "caller_turn": 0,
+   "text": "Не торопитесь, я на связи.",
+   "duration_ms": 2549,
+   "words": [
+    [
+     "не",
+     186,
+     441
+    ],
+    [
+     "тороп+итесь",
+     441,
+     1231
+    ],
+    [
+     "я",
+     1358,
+     1591
+    ],
+    [
+     "на",
+     1591,
+     1718
+    ],
+    [
+     "св+язи",
+     1718,
+     2264
+    ]
+   ]
+  },
+  {
+   "kind": "line",
+   "at_ms": 276147367,
+   "caller_turn": 0,
+   "text": "Секунду, записываю время звонка.",
+   "duration_ms": 2909,
+   "words": [
+    [
+     "секунду",
+     186,
+     940
+    ],
+    [
+     "записываю",
+     1057,
+     1765
+    ],
+    [
+     "время",
+     1765,
+     2090
+    ],
+    [
+     "звонка",
+     2090,
+     2624
+    ]
+   ]
+  },
+  {
+   "kind": "line",
+   "at_ms": 276147548,
+   "caller_turn": 0,
+   "text": "Одну секунду, пожалуйста.",
+   "duration_ms": 2108,
+   "words": [
+    [
+     "одну",
+     186,
+     546
+    ],
+    [
+     "секунду",
+     546,
+     1080
+    ],
+    [
+     "пожалуйста",
+     1115,
+     1823
+    ]
+   ]
+  },
+  {
+   "kind": "line",
+   "at_ms": 276147743,
+   "caller_turn": 0,
+   "text": "Спасибо за звонок, всего доброго!",
+   "duration_ms": 2805,
+   "words": [
+    [
+     "спасибо",
+     186,
+     801
+    ],
+    [
+     "за",
+     801,
+     929
+    ],
+    [
+     "звон+ок",
+     929,
+     1451
+    ],
+    [
+     "всего",
+     1567,
+     1939
+    ],
+    [
+     "доброго",
+     1939,
+     2519
+    ]
+   ]
+  },
+  {
+   "kind": "line",
+   "at_ms": 276147962,
+   "caller_turn": 0,
+   "text": "Извините, связь прерывается. Пожалуйста, перезвоните чуть позже.",
+   "duration_ms": 5278,
+   "words": [
+    [
+     "извините",
+     186,
+     964
+    ],
+    [
+     "связь",
+     1091,
+     1509
+    ],
+    [
+     "прерывается",
+     1509,
+     2392
+    ],
+    [
+     "пожалуйста",
+     2612,
+     3367
+    ],
+    [
+     "перезвоните",
+     3506,
+     4238
+    ],
+    [
+     "чуть",
+     4238,
+     4505
+    ],
+    [
+     "позже",
+     4505,
+     4992
+    ]
+   ]
+  },
+  {
+   "kind": "line",
+   "at_ms": 276148157,
+   "caller_turn": 0,
+   "text": "Секунду, соединяю вас с сотрудником — пожалуйста, не кладите трубку.",
+   "duration_ms": 5185,
+   "words": [
+    [
+     "секунду",
+     186,
+     917
+    ],
+    [
+     "соединяю",
+     1045,
+     1730
+    ],
+    [
+     "вас",
+     1730,
+     1927
+    ],
+    [
+     "с",
+     1927,
+     1962
+    ],
+    [
+     "сотрудником",
+     1962,
+     2717
+    ],
+    [
+     "пожалуйста",
+     2844,
+     3611
+    ],
+    [
+     "не",
+     3727,
+     3924
+    ],
+    [
+     "кладите",
+     3924,
+     4389
+    ],
+    [
+     "трубку",
+     4389,
+     4899
+    ]
+   ]
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276152337,
+   "caller_turn": 0,
+   "event": "speech_started"
+  },
+  {
+   "kind": "speech",
+   "at_ms": 276152337,
+   "caller_turn": 0
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276153171,
+   "caller_turn": 1,
+   "event": "silence_started"
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276153212,
+   "caller_turn": 1,
+   "event": "speech_ended"
+  },
+  {
+   "kind": "eou",
+   "at_ms": 276153264,
+   "caller_turn": 2,
+   "score_id": 1,
+   "rung": 0,
+   "threshold": 0.97,
+   "probability": 0.403,
+   "complete": false,
+   "scoring_ms": 92
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276153502,
+   "caller_turn": 1,
+   "event": "speech_started"
+  },
+  {
+   "kind": "speech",
+   "at_ms": 276153502,
+   "caller_turn": 1
+  },
+  {
+   "kind": "eou",
+   "at_ms": 276153579,
+   "caller_turn": 3,
+   "score_id": 2,
+   "rung": 1,
+   "threshold": 0.96,
+   "probability": 0.01,
+   "complete": false,
+   "scoring_ms": 83
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276156778,
+   "caller_turn": 2,
+   "event": "silence_started"
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276156819,
+   "caller_turn": 2,
+   "event": "speech_ended"
+  },
+  {
+   "kind": "eou",
+   "at_ms": 276156858,
+   "caller_turn": 3,
+   "score_id": 3,
+   "rung": 0,
+   "threshold": 0.97,
+   "probability": 0.76,
+   "complete": false,
+   "scoring_ms": 80
+  },
+  {
+   "kind": "eou",
+   "at_ms": 276157188,
+   "caller_turn": 3,
+   "score_id": 4,
+   "rung": 1,
+   "threshold": 0.96,
+   "probability": 0.7,
+   "complete": false,
+   "scoring_ms": 82
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276157229,
+   "caller_turn": 2,
+   "event": "speech_started"
+  },
+  {
+   "kind": "speech",
+   "at_ms": 276157229,
+   "caller_turn": 2
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276157805,
+   "caller_turn": 3,
+   "event": "silence_started"
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276157846,
+   "caller_turn": 3,
+   "event": "speech_ended"
+  },
+  {
+   "kind": "eou",
+   "at_ms": 276157892,
+   "caller_turn": 4,
+   "score_id": 5,
+   "rung": 0,
+   "threshold": 0.97,
+   "probability": 0.006,
+   "complete": false,
+   "scoring_ms": 86
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276157970,
+   "caller_turn": 3,
+   "event": "speech_started"
+  },
+  {
+   "kind": "speech",
+   "at_ms": 276157970,
+   "caller_turn": 3
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276158885,
+   "caller_turn": 4,
+   "event": "silence_started"
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276158927,
+   "caller_turn": 4,
+   "event": "speech_ended"
+  },
+  {
+   "kind": "eou",
+   "at_ms": 276158970,
+   "caller_turn": 5,
+   "score_id": 6,
+   "rung": 0,
+   "threshold": 0.97,
+   "probability": 0.133,
+   "complete": false,
+   "scoring_ms": 84
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276159010,
+   "caller_turn": 4,
+   "event": "speech_started"
+  },
+  {
+   "kind": "speech",
+   "at_ms": 276159010,
+   "caller_turn": 4
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276159429,
+   "caller_turn": 5,
+   "event": "silence_started"
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276159471,
+   "caller_turn": 5,
+   "event": "speech_ended"
+  },
+  {
+   "kind": "eou",
+   "at_ms": 276159509,
+   "caller_turn": 6,
+   "score_id": 7,
+   "rung": 0,
+   "threshold": 0.97,
+   "probability": 0.016,
+   "complete": false,
+   "scoring_ms": 80
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276159803,
+   "caller_turn": 5,
+   "event": "speech_started"
+  },
+  {
+   "kind": "speech",
+   "at_ms": 276159803,
+   "caller_turn": 5
+  },
+  {
+   "kind": "eou",
+   "at_ms": 276159844,
+   "caller_turn": 7,
+   "score_id": 8,
+   "rung": 1,
+   "threshold": 0.96,
+   "probability": 0.019,
+   "complete": false,
+   "scoring_ms": 82
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276161177,
+   "caller_turn": 6,
+   "event": "silence_started"
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276161219,
+   "caller_turn": 6,
+   "event": "speech_ended"
+  },
+  {
+   "kind": "eou",
+   "at_ms": 276161267,
+   "caller_turn": 7,
+   "score_id": 9,
+   "rung": 0,
+   "threshold": 0.97,
+   "probability": 0.008,
+   "complete": false,
+   "scoring_ms": 89
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276161429,
+   "caller_turn": 6,
+   "event": "speech_started"
+  },
+  {
+   "kind": "speech",
+   "at_ms": 276161429,
+   "caller_turn": 6
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276162300,
+   "caller_turn": 7,
+   "event": "silence_started"
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276162342,
+   "caller_turn": 7,
+   "event": "speech_ended"
+  },
+  {
+   "kind": "eou",
+   "at_ms": 276162385,
+   "caller_turn": 8,
+   "score_id": 10,
+   "rung": 0,
+   "threshold": 0.97,
+   "probability": 0.014,
+   "complete": false,
+   "scoring_ms": 84
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276162467,
+   "caller_turn": 7,
+   "event": "speech_started"
+  },
+  {
+   "kind": "speech",
+   "at_ms": 276162467,
+   "caller_turn": 7
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276163640,
+   "caller_turn": 8,
+   "event": "silence_started"
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276163681,
+   "caller_turn": 8,
+   "event": "speech_ended"
+  },
+  {
+   "kind": "eou",
+   "at_ms": 276163726,
+   "caller_turn": 9,
+   "score_id": 11,
+   "rung": 0,
+   "threshold": 0.97,
+   "probability": 0.981,
+   "complete": true,
+   "scoring_ms": 86
+  },
+  {
+   "kind": "commit",
+   "at_ms": 276163726,
+   "caller_turn": 9,
+   "reason": "model",
+   "provisional": false,
+   "vad_closed_at_ms": 276163681
+  },
+  {
+   "kind": "request",
+   "at_ms": 276163878,
+   "caller_turn": 8
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276163973,
+   "caller_turn": 8,
+   "event": {
+    "type": "input_audio_buffer.committed",
+    "event_id": "69398ddd-78fd-4069-be2f-21c173f2dedb",
+    "item_id": null,
+    "previous_item_id": null
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276163973,
+   "caller_turn": 8,
+   "event": {
+    "type": "conversation.item.input_audio_transcription.completed",
+    "event_id": "45099d0f-ce31-4cd6-97f6-113c83b12d73",
+    "item_id": "b809c6d1-af5a-40ad-88a8-5f5a74a3875c",
+    "content_index": 0,
+    "transcript": "здравствуйте перезвоните пожалуйста как можно скорее на другой номер восемь ноль ноль ноль девятьсот пятьдесят три ноль ноль девяносто восемь",
+    "usage": {
+     "type": "tokens",
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "total_tokens": 0
+    }
+   }
+  },
+  {
+   "kind": "transcript",
+   "at_ms": 276163973,
+   "caller_turn": 8,
+   "source": [
+    "b809c6d1-af5a-40ad-88a8-5f5a74a3875c",
+    0
+   ],
+   "raw": "здравствуйте перезвоните пожалуйста как можно скорее на другой номер восемь ноль ноль ноль девятьсот пятьдесят три ноль ноль девяносто восемь",
+   "delta": "здравствуйте перезвоните пожалуйста как можно скорее на другой номер восемь ноль ноль ноль девятьсот пятьдесят три ноль ноль девяносто восемь",
+   "ambiguous": false,
+   "cumulative_seen": false,
+   "consumed_chars": 0
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276163974,
+   "caller_turn": 9,
+   "event": {
+    "type": "response.created",
+    "event_id": "9d3bc662-9271-4876-8110-4352a624e9ab",
+    "response": {
+     "id": "resp_ff69c8e2a3d44862b7492b2e4edadb6e",
+     "object": "realtime.response",
+     "status": "in_progress",
+     "status_details": null,
+     "conversation_id": "conv_1e7c4e65a0d5",
+     "max_output_tokens": "inf",
+     "output_modalities": [
+      "text",
+      "audio"
+     ],
+     "output": [],
+     "audio": {
+      "output": {
+       "format": null,
+       "speed": null,
+       "voice": "kirill",
+       "role": null
+      }
+     },
+     "usage": null
+    }
+   }
+  },
+  {
+   "kind": "response",
+   "at_ms": 276163974,
+   "caller_turn": 9,
+   "response_id": "resp_ff69c8e2a3d44862b7492b2e4edadb6e"
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276163974,
+   "caller_turn": 9,
+   "event": {
+    "type": "conversation.item.created",
+    "event_id": "cedb733c-6e62-4bd0-978d-1bd4a1033fd5",
+    "previous_item_id": null,
+    "item": {
+     "type": "message",
+     "id": "ca53bb9c-f4c6-489f-a4c5-f6b80b2ec1c6",
+     "object": "realtime.item",
+     "status": "in_progress",
+     "role": "assistant",
+     "content": []
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276164085,
+   "caller_turn": 9,
+   "event": {
+    "type": "conversation.item.created",
+    "event_id": "b1c9cc5e-920e-4ab0-b8ee-14cbe1207fbb",
+    "previous_item_id": null,
+    "item": {
+     "type": "message",
+     "id": "ca53bb9c-f4c6-489f-a4c5-f6b80b2ec1c6",
+     "object": "realtime.item",
+     "status": "in_progress",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "output_text",
+       "text": ""
+      },
+      {
+       "type": "output_audio",
+       "audio": null,
+       "transcript": null
+      }
+     ]
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276164085,
+   "caller_turn": 9,
+   "event": {
+    "type": "response.output_item.added",
+    "event_id": "35736ac0-4169-409f-8d40-d48bb0ce6b17",
+    "response_id": "resp_ff69c8e2a3d44862b7492b2e4edadb6e",
+    "output_index": 0,
+    "item": {
+     "type": "message",
+     "id": "ca53bb9c-f4c6-489f-a4c5-f6b80b2ec1c6",
+     "object": "realtime.item",
+     "status": "in_progress",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "output_text",
+       "text": ""
+      },
+      {
+       "type": "output_audio",
+       "audio": null,
+       "transcript": null
+      }
+     ]
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276164085,
+   "caller_turn": 9,
+   "event": {
+    "type": "response.content_part.added",
+    "event_id": "28306759-0062-4bed-8b9b-5634c783bd31",
+    "response_id": "resp_ff69c8e2a3d44862b7492b2e4edadb6e",
+    "item_id": "ca53bb9c-f4c6-489f-a4c5-f6b80b2ec1c6",
+    "output_index": 0,
+    "content_index": 0,
+    "part": {
+     "type": "text",
+     "text": ""
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276164085,
+   "caller_turn": 9,
+   "event": {
+    "type": "response.content_part.added",
+    "event_id": "5cc997fa-3b3b-4934-896f-cd123f2680b6",
+    "response_id": "resp_ff69c8e2a3d44862b7492b2e4edadb6e",
+    "item_id": "ca53bb9c-f4c6-489f-a4c5-f6b80b2ec1c6",
+    "output_index": 0,
+    "content_index": 1,
+    "part": {
+     "type": "audio",
+     "audio": null,
+     "transcript": null
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276164085,
+   "caller_turn": 9,
+   "event": {
+    "type": "response.output_text.delta",
+    "event_id": "9eaaeb73-4f18-4247-afb0-3f8a5b13312e",
+    "response_id": "resp_ff69c8e2a3d44862b7492b2e4edadb6e",
+    "item_id": "ca53bb9c-f4c6-489f-a4c5-f6b80b2ec1c6",
+    "output_index": 0,
+    "content_index": 0,
+    "delta": " Хорошо, перезвоню на этот номер. Скажите, пожалуйста, в какое время вам удобно будет принять звонок?"
+   },
+   "until_ms": 276164192
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276164275,
+   "caller_turn": 9,
+   "event": {
+    "type": "response.output_audio.delta",
+    "event_id": "1297e128-d497-4294-a835-d16d35237d64",
+    "response_id": "resp_ff69c8e2a3d44862b7492b2e4edadb6e",
+    "item_id": "ca53bb9c-f4c6-489f-a4c5-f6b80b2ec1c6",
+    "output_index": 0,
+    "content_index": 1,
+    "bytes": 328578
+   },
+   "until_ms": 276164362
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276164370,
+   "caller_turn": 9,
+   "event": {
+    "type": "response.content_part.done",
+    "event_id": "c4c976eb-2ccb-459c-9a8f-49d81f609e73",
+    "response_id": "resp_ff69c8e2a3d44862b7492b2e4edadb6e",
+    "item_id": "ca53bb9c-f4c6-489f-a4c5-f6b80b2ec1c6",
+    "output_index": 0,
+    "content_index": 0,
+    "part": {
+     "type": "text",
+     "text": " Хорошо, перезвоню на этот номер. Скажите, пожалуйста, в какое время вам удобно будет принять звонок?"
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276164370,
+   "caller_turn": 9,
+   "event": {
+    "type": "response.output_text.done",
+    "event_id": "166f5e3d-4521-4f2c-b6b8-bd1355dc9006",
+    "response_id": "resp_ff69c8e2a3d44862b7492b2e4edadb6e",
+    "item_id": "ca53bb9c-f4c6-489f-a4c5-f6b80b2ec1c6",
+    "output_index": 0,
+    "content_index": 0,
+    "text": " Хорошо, перезвоню на этот номер. Скажите, пожалуйста, в какое время вам удобно будет принять звонок?"
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276164370,
+   "caller_turn": 9,
+   "event": {
+    "type": "response.content_part.done",
+    "event_id": "2bab8689-4f25-41ea-8b04-d127a303d699",
+    "response_id": "resp_ff69c8e2a3d44862b7492b2e4edadb6e",
+    "item_id": "ca53bb9c-f4c6-489f-a4c5-f6b80b2ec1c6",
+    "output_index": 0,
+    "content_index": 1,
+    "part": {
+     "type": "audio",
+     "audio": null,
+     "transcript": " Хорошо, перезвоню на этот номер. Скажите, пожалуйста, в какое время вам удобно будет принять звонок?"
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276164370,
+   "caller_turn": 9,
+   "event": {
+    "type": "response.output_audio.done",
+    "event_id": "9c73240d-e5e8-455f-8a5f-410900106b0d",
+    "response_id": "resp_ff69c8e2a3d44862b7492b2e4edadb6e",
+    "item_id": "ca53bb9c-f4c6-489f-a4c5-f6b80b2ec1c6",
+    "output_index": 0,
+    "content_index": 1
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276164370,
+   "caller_turn": 9,
+   "event": {
+    "type": "response.output_audio_transcript.done",
+    "event_id": "54fd7742-56e7-4b8c-84c5-15ae194b59d8",
+    "response_id": "resp_ff69c8e2a3d44862b7492b2e4edadb6e",
+    "item_id": "ca53bb9c-f4c6-489f-a4c5-f6b80b2ec1c6",
+    "output_index": 0,
+    "content_index": 1,
+    "transcript": " Хорошо, перезвоню на этот номер. Скажите, пожалуйста, в какое время вам удобно будет принять звонок?"
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276164370,
+   "caller_turn": 9,
+   "event": {
+    "type": "response.output_item.done",
+    "event_id": "57f4c80e-bb1f-4fd8-b6a1-1ec8b481c6c9",
+    "response_id": "resp_ff69c8e2a3d44862b7492b2e4edadb6e",
+    "output_index": 0,
+    "item": {
+     "type": "message",
+     "id": "ca53bb9c-f4c6-489f-a4c5-f6b80b2ec1c6",
+     "object": "realtime.item",
+     "status": "completed",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "output_audio",
+       "audio": null,
+       "transcript": " Хорошо, перезвоню на этот номер. Скажите, пожалуйста, в какое время вам удобно будет принять звонок?"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276164370,
+   "caller_turn": 9,
+   "event": {
+    "type": "response.done",
+    "event_id": "934958ae-d980-4fc7-b548-b9a87d302da6",
+    "response": {
+     "id": "resp_ff69c8e2a3d44862b7492b2e4edadb6e",
+     "object": "realtime.response",
+     "status": "completed",
+     "status_details": null,
+     "conversation_id": "conv_1e7c4e65a0d5",
+     "max_output_tokens": "inf",
+     "output_modalities": [
+      "text",
+      "audio"
+     ],
+     "output": [
+      {
+       "type": "message",
+       "id": "ca53bb9c-f4c6-489f-a4c5-f6b80b2ec1c6",
+       "object": "realtime.item",
+       "status": "completed",
+       "role": "assistant",
+       "content": [
+        {
+         "type": "output_audio",
+         "audio": null,
+         "transcript": " Хорошо, перезвоню на этот номер. Скажите, пожалуйста, в какое время вам удобно будет принять звонок?"
+        }
+       ]
+      }
+     ],
+     "audio": {
+      "output": {
+       "format": null,
+       "speed": null,
+       "voice": "kirill",
+       "role": null
+      }
+     },
+     "usage": {
+      "input_tokens": 3661,
+      "output_tokens": 29,
+      "total_tokens": 3690,
+      "input_token_details": {
+       "audio_tokens": null,
+       "text_tokens": 445,
+       "image_tokens": null,
+       "cached_tokens": 3216,
+       "cached_tokens_details": {
+        "audio_tokens": null,
+        "text_tokens": 3216,
+        "image_tokens": null
+       }
+      },
+      "output_token_details": {
+       "audio_tokens": 7,
+       "text_tokens": 22
+      }
+     }
+    }
+   }
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276172218,
+   "caller_turn": 9,
+   "event": "speech_started"
+  },
+  {
+   "kind": "speech",
+   "at_ms": 276172218,
+   "caller_turn": 9
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276174670,
+   "caller_turn": 10,
+   "event": "silence_started"
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276174752,
+   "caller_turn": 10,
+   "event": "speech_started"
+  },
+  {
+   "kind": "eou",
+   "at_ms": 276174755,
+   "caller_turn": 11,
+   "score_id": 12,
+   "rung": 0,
+   "threshold": 0.97,
+   "probability": 0.99,
+   "complete": true,
+   "scoring_ms": 84
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276175833,
+   "caller_turn": 10,
+   "event": "silence_started"
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276175875,
+   "caller_turn": 10,
+   "event": "speech_ended"
+  },
+  {
+   "kind": "eou",
+   "at_ms": 276175924,
+   "caller_turn": 11,
+   "score_id": 14,
+   "rung": 0,
+   "threshold": 0.97,
+   "probability": 0.987,
+   "complete": true,
+   "scoring_ms": 90
+  },
+  {
+   "kind": "commit",
+   "at_ms": 276175924,
+   "caller_turn": 11,
+   "reason": "model",
+   "provisional": false,
+   "vad_closed_at_ms": 276175875
+  },
+  {
+   "kind": "request",
+   "at_ms": 276176075,
+   "caller_turn": 10
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276176171,
+   "caller_turn": 10,
+   "event": {
+    "type": "input_audio_buffer.committed",
+    "event_id": "21e100b5-3b28-4e14-9341-55c703655adf",
+    "item_id": null,
+    "previous_item_id": null
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276176171,
+   "caller_turn": 10,
+   "event": {
+    "type": "conversation.item.input_audio_transcription.completed",
+    "event_id": "4b2aa1ad-40ee-49c9-92e7-bb4ae72113bf",
+    "item_id": "e3e9efab-b302-4f10-907b-2bf716fade1b",
+    "content_index": 0,
+    "transcript": "здравствуйте перезвоните пожалуйста как можно скорее на другой номер восемь ноль ноль ноль девятьсот пятьдесят три ноль ноль девяносто восемь мне удобно принять звонок прямо сейчас как можно скорее",
+    "usage": {
+     "type": "tokens",
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "total_tokens": 0
+    }
+   }
+  },
+  {
+   "kind": "transcript",
+   "at_ms": 276176171,
+   "caller_turn": 10,
+   "source": [
+    "e3e9efab-b302-4f10-907b-2bf716fade1b",
+    0
+   ],
+   "raw": "здравствуйте перезвоните пожалуйста как можно скорее на другой номер восемь ноль ноль ноль девятьсот пятьдесят три ноль ноль девяносто восемь мне удобно принять звонок прямо сейчас как можно скорее",
+   "delta": "мне удобно принять звонок прямо сейчас как можно скорее",
+   "ambiguous": false,
+   "cumulative_seen": false,
+   "consumed_chars": 141
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276176171,
+   "caller_turn": 11,
+   "event": {
+    "type": "response.created",
+    "event_id": "aa6c6e03-76cb-4507-9cbe-9f64ca416688",
+    "response": {
+     "id": "resp_12601a7656a04e4dbcb17d508004f570",
+     "object": "realtime.response",
+     "status": "in_progress",
+     "status_details": null,
+     "conversation_id": "conv_1e7c4e65a0d5",
+     "max_output_tokens": "inf",
+     "output_modalities": [
+      "text",
+      "audio"
+     ],
+     "output": [],
+     "audio": {
+      "output": {
+       "format": null,
+       "speed": null,
+       "voice": "kirill",
+       "role": null
+      }
+     },
+     "usage": null
+    }
+   }
+  },
+  {
+   "kind": "response",
+   "at_ms": 276176171,
+   "caller_turn": 11,
+   "response_id": "resp_12601a7656a04e4dbcb17d508004f570"
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276176173,
+   "caller_turn": 11,
+   "event": {
+    "type": "conversation.item.created",
+    "event_id": "ae391e74-d4d5-45a8-a791-8e16a361dc67",
+    "previous_item_id": null,
+    "item": {
+     "type": "message",
+     "id": "e4b1cf19-7d31-41e5-8e48-7f1006c56675",
+     "object": "realtime.item",
+     "status": "in_progress",
+     "role": "assistant",
+     "content": []
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276176286,
+   "caller_turn": 11,
+   "event": {
+    "type": "conversation.item.created",
+    "event_id": "89b25ff4-41b1-4cc3-be97-e6a393bf4701",
+    "previous_item_id": null,
+    "item": {
+     "type": "message",
+     "id": "e4b1cf19-7d31-41e5-8e48-7f1006c56675",
+     "object": "realtime.item",
+     "status": "in_progress",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "output_audio",
+       "audio": null,
+       "transcript": null
+      },
+      {
+       "type": "output_text",
+       "text": ""
+      }
+     ]
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276176286,
+   "caller_turn": 11,
+   "event": {
+    "type": "response.output_item.added",
+    "event_id": "1478f35d-7d03-4c31-9603-2be0f9c3522b",
+    "response_id": "resp_12601a7656a04e4dbcb17d508004f570",
+    "output_index": 0,
+    "item": {
+     "type": "message",
+     "id": "e4b1cf19-7d31-41e5-8e48-7f1006c56675",
+     "object": "realtime.item",
+     "status": "in_progress",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "output_audio",
+       "audio": null,
+       "transcript": null
+      },
+      {
+       "type": "output_text",
+       "text": ""
+      }
+     ]
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276176286,
+   "caller_turn": 11,
+   "event": {
+    "type": "response.content_part.added",
+    "event_id": "c195c242-ab8f-43a9-9454-ee3398f092ea",
+    "response_id": "resp_12601a7656a04e4dbcb17d508004f570",
+    "item_id": "e4b1cf19-7d31-41e5-8e48-7f1006c56675",
+    "output_index": 0,
+    "content_index": 0,
+    "part": {
+     "type": "text",
+     "text": ""
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276176286,
+   "caller_turn": 11,
+   "event": {
+    "type": "response.content_part.added",
+    "event_id": "8195ca32-e7f3-48b6-8bd7-9f4c9ed03488",
+    "response_id": "resp_12601a7656a04e4dbcb17d508004f570",
+    "item_id": "e4b1cf19-7d31-41e5-8e48-7f1006c56675",
+    "output_index": 0,
+    "content_index": 1,
+    "part": {
+     "type": "audio",
+     "audio": null,
+     "transcript": null
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276176286,
+   "caller_turn": 11,
+   "event": {
+    "type": "response.output_text.delta",
+    "event_id": "794a5421-1fb5-4ae7-b534-629c5e5f13fa",
+    "response_id": "resp_12601a7656a04e4dbcb17d508004f570",
+    "item_id": "e4b1cf19-7d31-41e5-8e48-7f1006c56675",
+    "output_index": 0,
+    "content_index": 0,
+    "delta": " Я поняла. Перезвоню на номер восемь-ноль-ноль-ноль"
+   },
+   "until_ms": 276176361
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276176419,
+   "caller_turn": 11,
+   "event": {
+    "type": "response.output_audio.delta",
+    "event_id": "8db2ec02-e0dd-4ad2-95ce-23b445006199",
+    "response_id": "resp_12601a7656a04e4dbcb17d508004f570",
+    "item_id": "e4b1cf19-7d31-41e5-8e48-7f1006c56675",
+    "output_index": 0,
+    "content_index": 1,
+    "bytes": 56286
+   },
+   "until_ms": 276176419
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276176422,
+   "caller_turn": 11,
+   "event": {
+    "type": "response.output_text.delta",
+    "event_id": "7a5b0109-871d-4cb4-9a41-d5e91dbd63d0",
+    "response_id": "resp_12601a7656a04e4dbcb17d508004f570",
+    "item_id": "e4b1cf19-7d31-41e5-8e48-7f1006c56675",
+    "output_index": 0,
+    "content_index": 0,
+    "delta": ", девятьсот пятьдесят три, ноль-ноль-девяносто-восемь как можно скорее. Ожидайте звонка."
+   },
+   "until_ms": 276176489
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276176706,
+   "caller_turn": 11,
+   "event": {
+    "type": "response.output_audio.delta",
+    "event_id": "45330f41-73ab-43d9-9eaa-0be47ba2d865",
+    "response_id": "resp_12601a7656a04e4dbcb17d508004f570",
+    "item_id": "e4b1cf19-7d31-41e5-8e48-7f1006c56675",
+    "output_index": 0,
+    "content_index": 1,
+    "bytes": 458424
+   },
+   "until_ms": 276176721
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276176725,
+   "caller_turn": 11,
+   "event": {
+    "type": "response.content_part.done",
+    "event_id": "05dda036-40f3-4f63-b023-351a519f374a",
+    "response_id": "resp_12601a7656a04e4dbcb17d508004f570",
+    "item_id": "e4b1cf19-7d31-41e5-8e48-7f1006c56675",
+    "output_index": 0,
+    "content_index": 1,
+    "part": {
+     "type": "audio",
+     "audio": null,
+     "transcript": " Я поняла. Перезвоню на номер восемь-ноль-ноль-ноль, девятьсот пятьдесят три, ноль-ноль-девяносто-восемь как можно скорее. Ожидайте звонка."
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276176725,
+   "caller_turn": 11,
+   "event": {
+    "type": "response.output_audio.done",
+    "event_id": "f1361f50-41f1-4f18-b877-c2930ff91604",
+    "response_id": "resp_12601a7656a04e4dbcb17d508004f570",
+    "item_id": "e4b1cf19-7d31-41e5-8e48-7f1006c56675",
+    "output_index": 0,
+    "content_index": 1
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276176725,
+   "caller_turn": 11,
+   "event": {
+    "type": "response.output_audio_transcript.done",
+    "event_id": "72f24842-ae27-481b-975c-006d88cc0030",
+    "response_id": "resp_12601a7656a04e4dbcb17d508004f570",
+    "item_id": "e4b1cf19-7d31-41e5-8e48-7f1006c56675",
+    "output_index": 0,
+    "content_index": 1,
+    "transcript": " Я поняла. Перезвоню на номер восемь-ноль-ноль-ноль, девятьсот пятьдесят три, ноль-ноль-девяносто-восемь как можно скорее. Ожидайте звонка."
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276176725,
+   "caller_turn": 11,
+   "event": {
+    "type": "response.content_part.done",
+    "event_id": "d2268cb2-379c-4890-95bf-a52f2c73c16c",
+    "response_id": "resp_12601a7656a04e4dbcb17d508004f570",
+    "item_id": "e4b1cf19-7d31-41e5-8e48-7f1006c56675",
+    "output_index": 0,
+    "content_index": 0,
+    "part": {
+     "type": "text",
+     "text": " Я поняла. Перезвоню на номер восемь-ноль-ноль-ноль, девятьсот пятьдесят три, ноль-ноль-девяносто-восемь как можно скорее. Ожидайте звонка."
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276176725,
+   "caller_turn": 11,
+   "event": {
+    "type": "response.output_text.done",
+    "event_id": "1e4b6d33-c603-4d33-ba05-64ccbd8c5976",
+    "response_id": "resp_12601a7656a04e4dbcb17d508004f570",
+    "item_id": "e4b1cf19-7d31-41e5-8e48-7f1006c56675",
+    "output_index": 0,
+    "content_index": 0,
+    "text": " Я поняла. Перезвоню на номер восемь-ноль-ноль-ноль, девятьсот пятьдесят три, ноль-ноль-девяносто-восемь как можно скорее. Ожидайте звонка."
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276176725,
+   "caller_turn": 11,
+   "event": {
+    "type": "response.output_item.done",
+    "event_id": "e9ac799f-cd5f-4c6a-9c6e-55f8c81a0d77",
+    "response_id": "resp_12601a7656a04e4dbcb17d508004f570",
+    "output_index": 0,
+    "item": {
+     "type": "message",
+     "id": "e4b1cf19-7d31-41e5-8e48-7f1006c56675",
+     "object": "realtime.item",
+     "status": "completed",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "output_audio",
+       "audio": null,
+       "transcript": " Я поняла. Перезвоню на номер восемь-ноль-ноль-ноль, девятьсот пятьдесят три, ноль-ноль-девяносто-восемь как можно скорее. Ожидайте звонка."
+      }
+     ]
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276176725,
+   "caller_turn": 11,
+   "event": {
+    "type": "response.done",
+    "event_id": "98ae9ae7-c8da-437e-9eab-e4dc64792205",
+    "response": {
+     "id": "resp_12601a7656a04e4dbcb17d508004f570",
+     "object": "realtime.response",
+     "status": "completed",
+     "status_details": null,
+     "conversation_id": "conv_1e7c4e65a0d5",
+     "max_output_tokens": "inf",
+     "output_modalities": [
+      "text",
+      "audio"
+     ],
+     "output": [
+      {
+       "type": "message",
+       "id": "e4b1cf19-7d31-41e5-8e48-7f1006c56675",
+       "object": "realtime.item",
+       "status": "completed",
+       "role": "assistant",
+       "content": [
+        {
+         "type": "output_audio",
+         "audio": null,
+         "transcript": " Я поняла. Перезвоню на номер восемь-ноль-ноль-ноль, девятьсот пятьдесят три, ноль-ноль-девяносто-восемь как можно скорее. Ожидайте звонка."
+        }
+       ]
+      }
+     ],
+     "audio": {
+      "output": {
+       "format": null,
+       "speed": null,
+       "voice": "kirill",
+       "role": null
+      }
+     },
+     "usage": {
+      "input_tokens": 3723,
+      "output_tokens": 51,
+      "total_tokens": 3774,
+      "input_token_details": {
+       "audio_tokens": null,
+       "text_tokens": 507,
+       "image_tokens": null,
+       "cached_tokens": 3216,
+       "cached_tokens_details": {
+        "audio_tokens": null,
+        "text_tokens": 3216,
+        "image_tokens": null
+       }
+      },
+      "output_token_details": {
+       "audio_tokens": 11,
+       "text_tokens": 40
+      }
+     }
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276178136,
+   "caller_turn": 11,
+   "event": {
+    "type": "conversation.item.created",
+    "event_id": "7be67426-c297-41f5-9c56-26a09c358aeb",
+    "previous_item_id": null,
+    "item": {
+     "type": "message",
+     "id": "d231600e-0516-4186-adf5-935dd3b81ed3",
+     "object": "realtime.item",
+     "status": "completed",
+     "role": "user",
+     "content": [
+      {
+       "type": "input_text",
+       "text": "[УКАЗАНИЕ СУПЕРВАЙЗЕРА — не от собеседника, учти это в следующем ответе]: Перезвон пока НЕ назначен. Сначала произнеси собеседнику вслух своими словами, когда и куда перезвонить (телефон: 80009530098), и спроси, всё ли верно. Как только собеседник подтвердит, перезвон будет назначен."
+      }
+     ]
+    }
+   }
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276188335,
+   "caller_turn": 11,
+   "event": "speech_started"
+  },
+  {
+   "kind": "speech",
+   "at_ms": 276188335,
+   "caller_turn": 11
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276189041,
+   "caller_turn": 12,
+   "event": "silence_started"
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276189123,
+   "caller_turn": 12,
+   "event": "speech_started"
+  },
+  {
+   "kind": "eou",
+   "at_ms": 276189125,
+   "caller_turn": 13,
+   "score_id": 15,
+   "rung": 0,
+   "threshold": 0.97,
+   "probability": 0.99,
+   "complete": true,
+   "scoring_ms": 83
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276189830,
+   "caller_turn": 12,
+   "event": "silence_started"
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276189872,
+   "caller_turn": 12,
+   "event": "speech_ended"
+  },
+  {
+   "kind": "eou",
+   "at_ms": 276189919,
+   "caller_turn": 13,
+   "score_id": 17,
+   "rung": 0,
+   "threshold": 0.97,
+   "probability": 0.953,
+   "complete": false,
+   "scoring_ms": 89
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276189998,
+   "caller_turn": 12,
+   "event": "speech_started"
+  },
+  {
+   "kind": "speech",
+   "at_ms": 276189998,
+   "caller_turn": 12
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276190742,
+   "caller_turn": 13,
+   "event": "silence_started"
+  },
+  {
+   "kind": "vad",
+   "at_ms": 276190782,
+   "caller_turn": 13,
+   "event": "speech_ended"
+  },
+  {
+   "kind": "eou",
+   "at_ms": 276190828,
+   "caller_turn": 14,
+   "score_id": 18,
+   "rung": 0,
+   "threshold": 0.97,
+   "probability": 0.988,
+   "complete": true,
+   "scoring_ms": 86
+  },
+  {
+   "kind": "commit",
+   "at_ms": 276190828,
+   "caller_turn": 14,
+   "reason": "model",
+   "provisional": false,
+   "vad_closed_at_ms": 276190782
+  },
+  {
+   "kind": "request",
+   "at_ms": 276190979,
+   "caller_turn": 13
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276191073,
+   "caller_turn": 13,
+   "event": {
+    "type": "input_audio_buffer.committed",
+    "event_id": "2efe2233-6d22-4602-bd08-f46d2207c2b4",
+    "item_id": null,
+    "previous_item_id": null
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276191073,
+   "caller_turn": 13,
+   "event": {
+    "type": "conversation.item.input_audio_transcription.completed",
+    "event_id": "16e0cd96-e851-45e7-b58d-d7e745df7586",
+    "item_id": "1243819e-7242-4468-818e-931496c89b40",
+    "content_index": 0,
+    "transcript": "здравствуйте перезвоните пожалуйста как можно скорее на другой номер восемь ноль ноль ноль девятьсот пятьдесят три ноль ноль девяносто восемь мне удобно принять звонок прямо сейчас как можно скорее все верно спасибо до свидания",
+    "usage": {
+     "type": "tokens",
+     "input_tokens": 0,
+     "output_tokens": 0,
+     "total_tokens": 0
+    }
+   }
+  },
+  {
+   "kind": "transcript",
+   "at_ms": 276191073,
+   "caller_turn": 13,
+   "source": [
+    "1243819e-7242-4468-818e-931496c89b40",
+    0
+   ],
+   "raw": "здравствуйте перезвоните пожалуйста как можно скорее на другой номер восемь ноль ноль ноль девятьсот пятьдесят три ноль ноль девяносто восемь мне удобно принять звонок прямо сейчас как можно скорее все верно спасибо до свидания",
+   "delta": "все верно спасибо до свидания",
+   "ambiguous": false,
+   "cumulative_seen": true,
+   "consumed_chars": 197
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276191073,
+   "caller_turn": 14,
+   "event": {
+    "type": "response.created",
+    "event_id": "70979f30-8403-4f80-bf8a-7daa7eb31406",
+    "response": {
+     "id": "resp_3b6f17cb5de840498065fac9db027d5c",
+     "object": "realtime.response",
+     "status": "in_progress",
+     "status_details": null,
+     "conversation_id": "conv_1e7c4e65a0d5",
+     "max_output_tokens": "inf",
+     "output_modalities": [
+      "text",
+      "audio"
+     ],
+     "output": [],
+     "audio": {
+      "output": {
+       "format": null,
+       "speed": null,
+       "voice": "kirill",
+       "role": null
+      }
+     },
+     "usage": null
+    }
+   }
+  },
+  {
+   "kind": "response",
+   "at_ms": 276191073,
+   "caller_turn": 14,
+   "response_id": "resp_3b6f17cb5de840498065fac9db027d5c"
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276191075,
+   "caller_turn": 14,
+   "event": {
+    "type": "conversation.item.created",
+    "event_id": "e9423725-4c6d-4126-a655-4d100a7e9759",
+    "previous_item_id": null,
+    "item": {
+     "type": "message",
+     "id": "9b3bfb01-4096-47f6-aecf-28cdf1eb1ce3",
+     "object": "realtime.item",
+     "status": "in_progress",
+     "role": "assistant",
+     "content": []
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276191186,
+   "caller_turn": 14,
+   "event": {
+    "type": "conversation.item.created",
+    "event_id": "501b1866-7144-4a8c-8814-16d4e9ae351a",
+    "previous_item_id": null,
+    "item": {
+     "type": "message",
+     "id": "9b3bfb01-4096-47f6-aecf-28cdf1eb1ce3",
+     "object": "realtime.item",
+     "status": "in_progress",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "output_text",
+       "text": ""
+      },
+      {
+       "type": "output_audio",
+       "audio": null,
+       "transcript": null
+      }
+     ]
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276191186,
+   "caller_turn": 14,
+   "event": {
+    "type": "response.output_item.added",
+    "event_id": "bf1f0a58-c442-4d7e-86cc-d147f50fd21c",
+    "response_id": "resp_3b6f17cb5de840498065fac9db027d5c",
+    "output_index": 0,
+    "item": {
+     "type": "message",
+     "id": "9b3bfb01-4096-47f6-aecf-28cdf1eb1ce3",
+     "object": "realtime.item",
+     "status": "in_progress",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "output_text",
+       "text": ""
+      },
+      {
+       "type": "output_audio",
+       "audio": null,
+       "transcript": null
+      }
+     ]
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276191186,
+   "caller_turn": 14,
+   "event": {
+    "type": "response.content_part.added",
+    "event_id": "6519e4bc-8101-44ed-b866-59ffb48e24b9",
+    "response_id": "resp_3b6f17cb5de840498065fac9db027d5c",
+    "item_id": "9b3bfb01-4096-47f6-aecf-28cdf1eb1ce3",
+    "output_index": 0,
+    "content_index": 0,
+    "part": {
+     "type": "text",
+     "text": ""
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276191186,
+   "caller_turn": 14,
+   "event": {
+    "type": "response.content_part.added",
+    "event_id": "6ab89251-a180-4735-9387-7d3330370fad",
+    "response_id": "resp_3b6f17cb5de840498065fac9db027d5c",
+    "item_id": "9b3bfb01-4096-47f6-aecf-28cdf1eb1ce3",
+    "output_index": 0,
+    "content_index": 1,
+    "part": {
+     "type": "audio",
+     "audio": null,
+     "transcript": null
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276191186,
+   "caller_turn": 14,
+   "event": {
+    "type": "response.output_text.delta",
+    "event_id": "3b66c68a-60a1-4f29-87db-294e8cad0fac",
+    "response_id": "resp_3b6f17cb5de840498065fac9db027d5c",
+    "item_id": "9b3bfb01-4096-47f6-aecf-28cdf1eb1ce3",
+    "output_index": 0,
+    "content_index": 0,
+    "delta": " Я перезвоню на номер восемь-ноль-ноль-ноль, девятьсот пятьдесят три, ноль-ноль-девяносто-восемь как можно скорее. Ожидайте звонка."
+   },
+   "until_ms": 276191448
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276191746,
+   "caller_turn": 14,
+   "event": {
+    "type": "response.output_audio.delta",
+    "event_id": "3fc2ba1d-e196-4670-9add-ca762ea1dc8a",
+    "response_id": "resp_3b6f17cb5de840498065fac9db027d5c",
+    "item_id": "9b3bfb01-4096-47f6-aecf-28cdf1eb1ce3",
+    "output_index": 0,
+    "content_index": 1,
+    "bytes": 469014
+   },
+   "until_ms": 276191761
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276191764,
+   "caller_turn": 14,
+   "event": {
+    "type": "response.content_part.done",
+    "event_id": "a3bfb113-e5e3-4025-8dba-971f9ce275ef",
+    "response_id": "resp_3b6f17cb5de840498065fac9db027d5c",
+    "item_id": "9b3bfb01-4096-47f6-aecf-28cdf1eb1ce3",
+    "output_index": 0,
+    "content_index": 0,
+    "part": {
+     "type": "text",
+     "text": " Я перезвоню на номер восемь-ноль-ноль-ноль, девятьсот пятьдесят три, ноль-ноль-девяносто-восемь как можно скорее. Ожидайте звонка."
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276191764,
+   "caller_turn": 14,
+   "event": {
+    "type": "response.output_text.done",
+    "event_id": "26a2a95b-d0f3-421c-add3-91b3513f1051",
+    "response_id": "resp_3b6f17cb5de840498065fac9db027d5c",
+    "item_id": "9b3bfb01-4096-47f6-aecf-28cdf1eb1ce3",
+    "output_index": 0,
+    "content_index": 0,
+    "text": " Я перезвоню на номер восемь-ноль-ноль-ноль, девятьсот пятьдесят три, ноль-ноль-девяносто-восемь как можно скорее. Ожидайте звонка."
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276191764,
+   "caller_turn": 14,
+   "event": {
+    "type": "response.content_part.done",
+    "event_id": "06680acb-9b4e-4d0f-9f75-e51074075f98",
+    "response_id": "resp_3b6f17cb5de840498065fac9db027d5c",
+    "item_id": "9b3bfb01-4096-47f6-aecf-28cdf1eb1ce3",
+    "output_index": 0,
+    "content_index": 1,
+    "part": {
+     "type": "audio",
+     "audio": null,
+     "transcript": " Я перезвоню на номер восемь-ноль-ноль-ноль, девятьсот пятьдесят три, ноль-ноль-девяносто-восемь как можно скорее. Ожидайте звонка."
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276191764,
+   "caller_turn": 14,
+   "event": {
+    "type": "response.output_audio.done",
+    "event_id": "4b7ab646-aede-434c-9d6a-6a6ff6b1898f",
+    "response_id": "resp_3b6f17cb5de840498065fac9db027d5c",
+    "item_id": "9b3bfb01-4096-47f6-aecf-28cdf1eb1ce3",
+    "output_index": 0,
+    "content_index": 1
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276191764,
+   "caller_turn": 14,
+   "event": {
+    "type": "response.output_audio_transcript.done",
+    "event_id": "c1cebb6f-3e69-4bc0-afbd-d7db363b2da3",
+    "response_id": "resp_3b6f17cb5de840498065fac9db027d5c",
+    "item_id": "9b3bfb01-4096-47f6-aecf-28cdf1eb1ce3",
+    "output_index": 0,
+    "content_index": 1,
+    "transcript": " Я перезвоню на номер восемь-ноль-ноль-ноль, девятьсот пятьдесят три, ноль-ноль-девяносто-восемь как можно скорее. Ожидайте звонка."
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276191764,
+   "caller_turn": 14,
+   "event": {
+    "type": "response.output_item.done",
+    "event_id": "d51ef9da-f79e-4a12-b2fa-82d312539b67",
+    "response_id": "resp_3b6f17cb5de840498065fac9db027d5c",
+    "output_index": 0,
+    "item": {
+     "type": "message",
+     "id": "9b3bfb01-4096-47f6-aecf-28cdf1eb1ce3",
+     "object": "realtime.item",
+     "status": "completed",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "output_audio",
+       "audio": null,
+       "transcript": " Я перезвоню на номер восемь-ноль-ноль-ноль, девятьсот пятьдесят три, ноль-ноль-девяносто-восемь как можно скорее. Ожидайте звонка."
+      }
+     ]
+    }
+   }
+  },
+  {
+   "kind": "provider",
+   "at_ms": 276191764,
+   "caller_turn": 14,
+   "event": {
+    "type": "response.done",
+    "event_id": "b076e7c6-62b7-425c-a768-c5640881d6ce",
+    "response": {
+     "id": "resp_3b6f17cb5de840498065fac9db027d5c",
+     "object": "realtime.response",
+     "status": "completed",
+     "status_details": null,
+     "conversation_id": "conv_1e7c4e65a0d5",
+     "max_output_tokens": "inf",
+     "output_modalities": [
+      "text",
+      "audio"
+     ],
+     "output": [
+      {
+       "type": "message",
+       "id": "9b3bfb01-4096-47f6-aecf-28cdf1eb1ce3",
+       "object": "realtime.item",
+       "status": "completed",
+       "role": "assistant",
+       "content": [
+        {
+         "type": "output_audio",
+         "audio": null,
+         "transcript": " Я перезвоню на номер восемь-ноль-ноль-ноль, девятьсот пятьдесят три, ноль-ноль-девяносто-восемь как можно скорее. Ожидайте звонка."
+        }
+       ]
+      }
+     ],
+     "audio": {
+      "output": {
+       "format": null,
+       "speed": null,
+       "voice": "kirill",
+       "role": null
+      }
+     },
+     "usage": {
+      "input_tokens": 3885,
+      "output_tokens": 47,
+      "total_tokens": 3932,
+      "input_token_details": {
+       "audio_tokens": null,
+       "text_tokens": 669,
+       "image_tokens": null,
+       "cached_tokens": 3216,
+       "cached_tokens_details": {
+        "audio_tokens": null,
+        "text_tokens": 3216,
+        "image_tokens": null
+       }
+      },
+      "output_token_details": {
+       "audio_tokens": 10,
+       "text_tokens": 37
+      }
+     }
+    }
+   }
+  }
+ ]
+}

@@ -6,7 +6,7 @@
 	import { getLocale } from '$lib/i18n/runtime';
 	import { onDestroy, onMount } from 'svelte';
 	import { browser } from '$app/environment';
-	import { cn, getErrorMessage, isValidE164, resolveTurnPlacement } from '$lib/utils';
+	import { cn, getErrorMessage, isValidE164, mergeTranscriptRow } from '$lib/utils';
 	import { reachGoal, MetrikaGoal } from '$lib/utils/metrika';
 	import { demoCallOrb } from '$lib/stores/demo-call-orb.svelte';
 	import { Button } from '$lib/components/ui/button';
@@ -19,6 +19,9 @@
 		MessageKind,
 		Speaker,
 		PUBLIC_API_TIMEOUT_MS,
+		BASE_RECONNECT_DELAY_MS,
+		MAX_RECONNECT_ATTEMPTS,
+		MAX_RECONNECT_DELAY_MS,
 		LIVE_STREAM_UNAVAILABLE_CODE,
 		WS_CLOSE_AUTH_FAILED,
 		WS_CLOSE_NOT_FOUND,
@@ -81,17 +84,37 @@
 	let ws: WebSocket | null = null;
 	let callId = '';
 	let wsToken = '';
+	let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+	let reconnectAttempts = 0;
 	let cancelSubmission: (() => void) | null = null;
 
 	let dialogOpen = $state(false);
 	let phoneNumber = $state('');
 	const isPhoneValid = $derived(isValidE164(phoneNumber));
 
+	function cancelReconnect() {
+		if (reconnectTimer) {
+			clearTimeout(reconnectTimer);
+			reconnectTimer = null;
+		}
+	}
+
 	function closeWebSocket() {
+		cancelReconnect();
 		if (ws) {
 			closeSocket(ws, 'Demo call closed');
 			ws = null;
 		}
+	}
+
+	function reconnectAfterDrop() {
+		if (reconnectTimer || !callId || !wsToken || reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) return;
+		const delay = Math.min(BASE_RECONNECT_DELAY_MS * 2 ** reconnectAttempts, MAX_RECONNECT_DELAY_MS);
+		reconnectAttempts += 1;
+		reconnectTimer = setTimeout(() => {
+			reconnectTimer = null;
+			connectWebSocket();
+		}, delay);
 	}
 
 	function publicMessage(message: DemoWireMessage): DemoMessage | null {
@@ -155,6 +178,7 @@
 						transcriptUnavailable();
 						return;
 					}
+					reconnectAttempts = 0;
 					callState.messages = (data.call.messages as DemoWireMessage[])
 						.map(publicMessage)
 						.filter((row): row is DemoMessage => row !== null)
@@ -171,17 +195,16 @@
 					const msg = publicMessage(data.message);
 					if (!msg) return;
 
-					const placement = resolveTurnPlacement(
+					const messages = mergeTranscriptRow(
 						callState.messages,
 						msg,
 						Boolean(data.message.replaces_open_turn),
-						(row) => row
+						(row) => row,
+						msg,
+						() => msg
 					);
-					if (placement.action === 'drop') return;
-					callState.messages =
-						placement.action === 'replace'
-							? callState.messages.map((row, i) => (i === placement.index ? msg : row))
-							: [...callState.messages, msg];
+					if (messages === callState.messages) return;
+					callState.messages = messages;
 
 					if (callState.step === 'ringing') {
 						callState.step = 'connected';
@@ -209,8 +232,11 @@
 				)
 			) {
 				transcriptUnavailable();
+				ws = null;
+				return;
 			}
 			ws = null;
+			if (callState.step === 'ringing' || callState.step === 'connected') reconnectAfterDrop();
 		};
 	}
 

@@ -20,9 +20,8 @@ from ._helper import (
 )
 
 PREFIX = "QA"
-MONITOR_TIMEOUT = 240  # AI-to-AI calls run longer than the old 180s
+MONITOR_TIMEOUT = 240
 
-# The assistant under test: a realistic RU clinic front-desk that books appointments and answers FAQ.
 UNDER_TEST = {
     "description": "QA under-test — clinic front desk",
     "system_prompt": (
@@ -47,13 +46,12 @@ def _caller(prompt: str) -> dict:
             "Говори короткими репликами. Когда твоя задача выполнена — вежливо попрощайся и заверши разговор."
         ),
         "voice": "alexander",
-        "first_message_mode": "user-speaks-first",  # wait for the clinic to greet, then react
+        "first_message_mode": "user-speaks-first",
         "enabled_builtin_tools": [],
         "recording_enabled": False,
     }
 
 
-# Each scenario stresses one behaviour of the under-test assistant; `goal` is the judge's rubric.
 SCENARIOS: dict[str, dict] = {
     "happy_path": {
         "caller": "Хочешь записаться на чистку зубов на эту субботу на первую половину дня. Назови своё имя "
@@ -98,7 +96,7 @@ class Verdict(BaseModel):
 
 
 _judge_agent = Agent(
-    build_default_agent_model(),  # Yandex aliceai-llm-flash — prod has no OpenRouter, this is the reflection model
+    build_default_agent_model(),
     output_type=Verdict,
     system_prompt=(
         "Ты — строгий QA-судья голосового ассистента клиники. Тебе дают цель сценария и стенограмму реального "
@@ -161,7 +159,6 @@ def _find_inbound_leg(
     caller_number: str,
     dial_ts: datetime,
 ) -> dict | None:
-    # Match both owned DIDs so unrelated inbound traffic cannot be judged as this paid run.
     for _ in range(15):
         resp = httpx2.get(
             f"{base_url}/api/calls?page_size=25&sort_by=created_at&sort_order=desc", headers=auth_headers, timeout=10
@@ -238,7 +235,7 @@ def run_scenario(
     outbound_id = resp.json().get("call_id")
     print(f"  caller dialled {destination_number} (expected caller-ID {caller_number}); outbound call {outbound_id}")
     success, _ = monitor_call(base_url, auth_headers, outbound_id, timeout=MONITOR_TIMEOUT)
-    time.sleep(12)  # post-call processing (transcript + reflection)
+    time.sleep(12)
 
     inbound = _find_inbound_leg(base_url, auth_headers, destination_number, caller_number, dial_ts)
     if not inbound:

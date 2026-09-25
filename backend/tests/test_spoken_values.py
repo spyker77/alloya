@@ -1,4 +1,5 @@
 import pytest
+
 from tests.manual._spoken import spoken_values
 
 SPOKEN_HITS = [

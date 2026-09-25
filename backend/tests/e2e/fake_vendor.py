@@ -17,8 +17,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 VENDOR_HOST = "e2e.retailcrm.ru"
-TLS_PORT = 443  # the client derives the port from https://, so the fake has to serve the real one
-INTROSPECTION_PORT = 9104  # plain HTTP, off the vendor's own hostname: what the test reads the truth from
+TLS_PORT = 443
+INTROSPECTION_PORT = 9104
 CREATE_ORDER_PATH = "/api/v5/orders/create"
 CUSTOMERS_PATH = "/api/v5/customers"
 KNOWN_CUSTOMER_ID = 5150

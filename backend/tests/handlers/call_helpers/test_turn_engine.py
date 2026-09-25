@@ -18,13 +18,13 @@ from src.handlers.call_helpers.turn_engine import (
 )
 
 _TOOLS = frozenset({"end_call", "transfer_to_assistant"})
-_CHUNK = base64.b64encode(b"\x00\x01" * 240).decode()  # 480 B decoded
+_CHUNK = base64.b64encode(b"\x00\x01" * 240).decode()
 
 
 def _engine(clock_value=None):
     clock = {"t": 100.0} if clock_value is None else {"t": clock_value}
     eng = TurnEngine(clock=lambda: clock["t"])
-    eng._clock_box = clock  # test handle to advance the clock
+    eng._clock_box = clock
     return eng
 
 
@@ -39,7 +39,6 @@ def test_clean_audio_is_forwarded():
 
 def test_leaked_turn_gates_audio():
     eng = _engine()
-    # Text that resolves to a tool-call leak flips the guard; audio for that turn must be dropped.
     for part in ["Соединяю", '{"name":', ' "end_call"}']:
         eng.on_text_delta(part, _TOOLS)
     assert eng.leak_guard.suppress_audio is True
@@ -48,26 +47,24 @@ def test_leaked_turn_gates_audio():
 
 def test_caller_speaking_gates_audio_then_new_response_recovers():
     eng = _engine()
-    eng.on_audio_delta("A", _CHUNK)  # anchor response A
+    eng.on_audio_delta("A", _CHUNK)
     eng.on_speech_started()
     assert eng.caller_speaking is True
-    assert eng.on_audio_delta("A", _CHUNK) == []  # A is now the discarded item → dropped
+    assert eng.on_audio_delta("A", _CHUNK) == []
 
-    # A genuinely new response B resumes audio AND clears a stuck caller_speaking (missing speech_stopped).
     assert eng.on_audio_delta("B", _CHUNK) == [ForwardAudio(_CHUNK)]
     assert eng.caller_speaking is False
 
 
 def test_barge_in_truncates_at_played_time_and_drops_tail():
     eng = _engine()
-    eng.on_audio_delta("A", _CHUNK)  # response A starts at t=100.0
-    _advance(eng, 0.5)  # 500 ms heard
+    eng.on_audio_delta("A", _CHUNK)
+    _advance(eng, 0.5)
 
     intents = eng.on_speech_started()
-    assert intents == [TruncateResponse("A", 500)]  # truncate at what was heard, not what was queued
+    assert intents == [TruncateResponse("A", 500)]
     assert eng.discarded_item_id == "A"
 
-    # A keeps streaming past the truncate (Yandex) → stays dropped.
     assert eng.on_audio_delta("A", _CHUNK) == []
 
 
@@ -81,7 +78,7 @@ def test_speech_stopped_clears_caller_speaking():
 
 def test_speech_started_with_no_active_response_is_noop():
     eng = _engine()
-    assert eng.on_speech_started() == []  # nothing to truncate
+    assert eng.on_speech_started() == []
     assert eng.caller_speaking is True
 
 
@@ -94,17 +91,16 @@ def test_played_ms_tracks_injected_clock():
 
 def test_remaining_playback_ms_for_drain():
     eng = _engine()
-    # Forward 2.0s of audio (PCM16 @ 24kHz → 2*24000*2 bytes) as one response.
     two_seconds = base64.b64encode(b"\x00\x01" * 24000 * 2).decode()
     eng.on_audio_delta("A", two_seconds)
-    _advance(eng, 0.5)  # 0.5s already played → ~1.5s still queued
+    _advance(eng, 0.5)
     assert eng.remaining_playback_ms(BROWSER_BYTES_PER_MS) == 1500
 
 
 def test_clocks_return_zero_with_no_active_response():
     eng = _engine()
-    assert eng.played_ms() == 0  # no response anchored yet
-    assert eng.remaining_playback_ms(BROWSER_BYTES_PER_MS) == 0  # nothing queued → nothing to drain
+    assert eng.played_ms() == 0
+    assert eng.remaining_playback_ms(BROWSER_BYTES_PER_MS) == 0
 
 
 def test_response_done_resets_leak_guard():
@@ -458,7 +454,7 @@ def test_the_browsers_playhead_shrinks_the_playback_window():
 
     assert eng.playback_until == eng.response_start_monotonic + 1.5
     _advance(eng, 3.0)
-    assert eng.played_ms() == 1500  # the truncate uses what the browser really played, not the estimate
+    assert eng.played_ms() == 1500
 
 
 def test_a_playhead_report_never_grows_the_window():
@@ -475,10 +471,68 @@ def test_a_stale_playhead_report_for_a_finished_item_is_ignored():
     eng = _engine()
     eng.on_audio_delta("A", _CHUNK)
     eng.hold_playback_until(eng._clock_box["t"] + 30.0)
-    eng.on_audio_delta("B", _CHUNK)  # a new utterance took the slot
+    eng.on_audio_delta("B", _CHUNK)
     before = eng.playback_until
 
     eng.on_playback_position("A", 100)
     eng.on_playback_position(None, 100)
 
     assert eng.playback_until == before
+
+
+def test_a_reply_awaiting_the_callers_words_is_held_until_they_arrive():
+    engine = _engine()
+    engine.awaiting_words = True
+
+    assert engine.gate_audio("item-1", "AAAA") == []
+    assert engine.release_due() == []
+    engine.awaiting_words = False
+    released = engine.release_due()
+
+    assert [intent.delta for intent in released] == ["AAAA"]
+    assert engine.audio_forwarded is True
+
+
+def test_a_barge_in_during_the_words_hold_discards_the_held_reply_with_a_zero_truncate():
+    engine = _engine()
+    engine.awaiting_words = True
+    engine.gate_audio("item-1", "AAAA")
+
+    truncates = engine.on_speech_started()
+
+    assert truncates == [TruncateResponse("item-1", 0)]
+    assert engine.awaiting_words is False
+    assert engine.held_deltas == []
+
+
+def test_a_new_response_forgets_the_previous_words_hold():
+    engine = _engine()
+    engine.awaiting_words = True
+
+    engine.on_response_started()
+
+    assert engine.awaiting_words is False
+
+
+def test_a_reply_awaiting_the_control_pre_verdict_is_held_until_it_lands():
+    engine = _engine()
+    engine.awaiting_verdict = True
+
+    assert engine.gate_audio("item-1", "AAAA") == []
+    assert engine.release_due() == []
+    engine.awaiting_verdict = False
+    released = engine.release_due()
+
+    assert [intent.delta for intent in released] == ["AAAA"]
+
+
+def test_a_barge_in_during_the_verdict_hold_discards_the_held_reply():
+    engine = _engine()
+    engine.awaiting_verdict = True
+    engine.gate_audio("item-1", "AAAA")
+
+    truncates = engine.discard_reply()
+
+    assert engine.awaiting_verdict is False
+    assert engine.held_deltas == []
+    assert [t.item_id for t in truncates] == ["item-1"]

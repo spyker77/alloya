@@ -185,6 +185,7 @@ class CallOutcomeEnum(StrEnum):
     UNRESOLVED = "unresolved"
     NO_CONNECTION = "no_connection"
     ERROR = "error"
+    ANALYSIS_FAILED = "analysis_failed"
 
 
 class CallSearchFieldEnum(StrEnum):

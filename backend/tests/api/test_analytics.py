@@ -53,7 +53,7 @@ async def test_get_analytics_summary_with_date_filter(test_client, auth_headers,
 
     assert response.status_code == 200
     data = response.json()
-    assert data["total_calls"] == 5  # all calls are from today
+    assert data["total_calls"] == 5
 
 
 async def test_get_analytics_summary_with_assistant_filter(test_client, auth_headers, calls_with_data, test_assistant):
@@ -75,10 +75,8 @@ async def test_get_analytics_calls_hourly(test_client, auth_headers, calls_with_
 
     assert data["granularity"] == "hour"
     assert "items" in data
-    # Default HOUR range: end_date - 1 day to end_date = 2 days x 24h = 48 buckets.
     assert len(data["items"]) == 48
 
-    # Sum across all hourly buckets must match fixture totals.
     assert sum(item["calls"] for item in data["items"]) == 5
     assert sum(item["completed"] for item in data["items"]) == 3
     assert sum(item["errors"] for item in data["items"]) == 2
@@ -93,11 +91,10 @@ async def test_get_analytics_calls_daily(test_client, auth_headers, calls_with_d
 
     assert data["granularity"] == "day"
     assert "items" in data
-    assert len(data["items"]) == 7  # default 7 days
+    assert len(data["items"]) == 7
     assert "start_date" in data
     assert "end_date" in data
 
-    # Check item structure.
     for item in data["items"]:
         assert "date" in item
         assert "calls" in item
@@ -106,7 +103,6 @@ async def test_get_analytics_calls_daily(test_client, auth_headers, calls_with_d
         assert "duration" in item
         assert "cost" in item
 
-    # Sum across daily buckets must match fixture totals.
     assert sum(item["calls"] for item in data["items"]) == 5
     assert sum(item["duration"] for item in data["items"]) == 450
 
@@ -155,7 +151,7 @@ async def test_get_analytics_assistants(test_client, auth_headers, calls_with_da
     data = response.json()
 
     assert "items" in data
-    assert len(data["items"]) == 1  # one assistant with calls
+    assert len(data["items"]) == 1
 
     assistant_stats = data["items"][0]
     assert assistant_stats["assistant_id"] == str(test_assistant.id)
@@ -213,7 +209,6 @@ async def test_calls_analytics_buckets_on_local_day_not_utc(db_session, test_use
     by_day = {item.date: item.calls for item in result.items}
     assert by_day[early_local_day.isoformat()] == 1
     assert by_day[late_local_day.isoformat()] == 1
-    # The late call must NOT sit in its UTC day when that differs from its local day.
     assert late_utc.date().isoformat() != late_local_day.isoformat()
 
 

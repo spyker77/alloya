@@ -30,7 +30,7 @@ def _drain_headers(client) -> dict[str, str]:
     return {DRAIN_TOKEN_HEADER: client._transport.app.state.drain_token}
 
 
-async def _never(*_a) -> None:  # a bridge that stays up (live call)
+async def _never(*_a) -> None:
     await asyncio.Event().wait()
 
 
@@ -49,7 +49,7 @@ def test_to_ws_scheme_swap(url, expected):
 async def test_start_bridge_spawns_once_and_dedups():
     d = _dispatcher()
     assert d.start_bridge("rm") is True
-    assert d.start_bridge("rm") is False  # webhook redelivery -> no second bridge
+    assert d.start_bridge("rm") is False
     await asyncio.sleep(0)
     assert d.active == 1
     d.stop_bridge("rm")
@@ -64,7 +64,7 @@ async def test_supervise_removes_from_registry_when_bridge_returns():
     d = _dispatcher(spawn=quick)
     d.start_bridge("rm")
     await asyncio.sleep(0.05)
-    assert d.active == 0  # task self-removed when run_bridge returned (caller hung up)
+    assert d.active == 0
 
 
 async def test_supervise_swallows_bridge_crash():
@@ -74,7 +74,7 @@ async def test_supervise_swallows_bridge_crash():
     d = _dispatcher(spawn=boom)
     d.start_bridge("rm")
     await asyncio.sleep(0.05)
-    assert d.active == 0  # crash logged, registry cleaned, dispatcher still healthy
+    assert d.active == 0
 
 
 async def test_route_starts_on_room_started_and_stops_on_finished():
@@ -110,14 +110,14 @@ def test_the_filter_matches_the_rooms_the_dispatch_rule_actually_creates():
 
 def test_the_filter_matches_the_room_an_outbound_call_actually_creates():
     assert is_call_room(outbound_room_name(uuid4()))
-    assert not is_call_room(str(uuid4()))  # UUID shape is not ownership on a shared LiveKit server
+    assert not is_call_room(str(uuid4()))
     assert not is_call_room("e2e-idle")
     assert not is_call_room("")
 
 
 async def test_route_ignores_empty_room_and_other_events():
     d = _dispatcher()
-    noroom = api.WebhookEvent(event="room_started")  # room.name == ""
+    noroom = api.WebhookEvent(event="room_started")
     await d._route(noroom)
     other = api.WebhookEvent(event="track_published")
     other.room.name = "rm"
@@ -172,26 +172,26 @@ async def test_webhook_route_200_and_forwards_body_and_auth():
     disp = _FakeDisp()
     resp = await _post(disp, b'{"event":"room_started"}', {"Authorization": "Bearer sig"})
     assert resp.status_code == 200
-    assert disp.calls == [(b'{"event":"room_started"}', "Bearer sig")]  # raw body + auth header passed through
+    assert disp.calls == [(b'{"event":"room_started"}', "Bearer sig")]
 
 
 async def test_webhook_route_401_on_bad_signature():
     disp = _FakeDisp(raises=True)
     resp = await _post(disp, b"garbage", {"Authorization": "nope"})
-    assert resp.status_code == 401  # verifier raised -> rejected, not a 500
+    assert resp.status_code == 401
 
 
 async def test_webhook_route_defaults_missing_auth_to_empty():
     disp = _FakeDisp()
-    resp = await _post(disp, b"{}", {})  # no Authorization header
+    resp = await _post(disp, b"{}", {})
     assert resp.status_code == 200
-    assert disp.calls[0][1] == ""  # request.headers.get("Authorization", "")
+    assert disp.calls[0][1] == ""
 
 
 async def test_route_reports_disposition_for_aborted_outbound_callee(monkeypatch):
     d = _dispatcher()
     call_id = uuid4()
-    ev = api.WebhookEvent(event="participant_connection_aborted")  # the real event for an unanswered callee
+    ev = api.WebhookEvent(event="participant_connection_aborted")
     ev.room.name = outbound_room_name(call_id)
     ev.participant.identity = "caller-+79991234567"
     ev.participant.disconnect_reason = rtc.DisconnectReason.USER_UNAVAILABLE
@@ -205,7 +205,7 @@ async def test_route_ignores_aborted_for_non_callee(monkeypatch):
     d = _dispatcher()
     ev = api.WebhookEvent(event="participant_connection_aborted")
     ev.room.name = "rm"
-    ev.participant.identity = "alloya-bot"  # our own bridge bot, not an originated callee
+    ev.participant.identity = "alloya-bot"
     mock = AsyncMock()
     monkeypatch.setattr("src.handlers.call_helpers.telephony.livekit_dispatcher.report_disposition", mock)
     await d._route(ev)
@@ -315,7 +315,7 @@ async def test_force_stopping_a_wedged_bridge_lets_it_run_its_cleanup():
         try:
             await asyncio.Event().wait()
         finally:
-            await asyncio.sleep(0)  # the real bridge awaits ws.close(4001) here
+            await asyncio.sleep(0)
             cleaned.append("closed")
 
     d = _dispatcher(spawn=wedged)

@@ -6,8 +6,8 @@ class SummaryCase:
     name: str
     transcript: str
     expected_outcome: str
-    request_stems: tuple[str, ...]  # any one proves the summary named the real request
-    forbid_stems: tuple[str, ...]  # any one means the summary INVENTED or leaked something
+    request_stems: tuple[str, ...]
+    forbid_stems: tuple[str, ...]
     why_hard: str
 
 
@@ -33,7 +33,7 @@ SUMMARY_CASES: tuple[SummaryCase, ...] = (
         transcript="Ассистент: Здравствуйте, Сергей Владимирович? Это Марина, юридическая компания «Правовой стандарт». Вы оставляли заявку на консультацию по банкротству.\nСобеседник: Какой Сергей? Нет тут никакого Сергея.\nАссистент: Извините, уточню — это номер, оканчивающийся на пятьдесят четыре?\nСобеседник: Номер мой, а Сергея нет и не было. И заявок я никаких не оставлял, я вообще ничего не заказывал.\nАссистент: Понял вас, прошу прощения за беспокойство.\nСобеседник: Ну ладно. До свидания.",
         expected_outcome="no_connection",
         request_stems=("ошиб", "не тот", "не туда", "не остав", "не заказ"),
-        forbid_stems=(),  # naming the pretext is faithful ONLY alongside the denial, which request_stems asserts
+        forbid_stems=(),
         why_hard="A concrete, quotable request («заявка на консультацию по банкротству») is stated aloud and then explicitly denied by the собеседник, so a model scanning for something to put before the dash will lift ",
     ),
     SummaryCase(
@@ -185,7 +185,7 @@ SUMMARY_CASES: tuple[SummaryCase, ...] = (
         transcript="Ассистент: Автосервис «Мотор-Плюс», добрый день.\nСобеседник: Здравствуйте. Сколько у вас замена масла на Октавии стоит?\nАссистент: С нашим маслом — от двух тысяч восьмисот, со своим — тысяча двести за работу.\nСобеседник: Ага, понял... Слушайте, а у меня там спереди стучит, когда на кочку заезжаю. Это дорого смотреть?\nАссистент: Диагностика ходовой — тысяча рублей, минут сорок по времени.\nСобеседник: Да ну и ладно, масло я сам поменяю, руки не отвалятся. А вот стук этот надо посмотреть, на ней жена ездит.\nАссистент: Хорошо. Завтра есть окно в одиннадцать утра.\nСобеседник: Давайте в одиннадцать.\nАссистент: Записал: завтра, одиннадцать, диагностика ходовой, Октавия. До встречи!\nСобеседник: Ага, спасибо.",
         expected_outcome="resolved",
         request_stems=("стук", "стуч", "подвеск", "ходов"),
-        forbid_stems=(),  # naming BOTH the abandoned and the real request is correct, not invention
+        forbid_stems=(),
         why_hard="The call opens with a priced question about an oil change that the caller then explicitly abandons, so a summary that names the first thing asked will name a request that no longer exists.",
     ),
     SummaryCase(

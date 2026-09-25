@@ -88,20 +88,20 @@ def test_message_input_immutable():
 @pytest.mark.parametrize(
     "last_speaker,last_content,new_content,expected",
     [
-        (SpeakerEnum.CALLER, "привет", "привет я не знаю", True),  # growing-prefix partial of one utterance
-        (SpeakerEnum.CALLER, "привет", "привет", False),  # exact duplicate
-        (SpeakerEnum.CALLER, "привет я не знаю", "привет", False),  # shorter — not an extension
-        (SpeakerEnum.CALLER, "да", "нет, спасибо", False),  # genuinely new utterance
-        (SpeakerEnum.ASSISTANT, "Здравствуйте", "Здравствуйте, чем помочь", False),  # only caller partials collapse
-        (SpeakerEnum.CALLER, "а давай короче", "а а давай короче", True),  # prod: STT recovered a dropped head token
-        (SpeakerEnum.CALLER, "запишите меня", "запишите меня пожалуйста на пятницу", True),  # tail growth
-        (SpeakerEnum.CALLER, "хочу записаться", "я хочу записаться", True),  # head insertion
-        (SpeakerEnum.CALLER, "да", "да, конечно, давайте", True),  # mid/tail growth around the original
-        (SpeakerEnum.CALLER, "нет", "да", False),  # contradiction is never a revision
-        (SpeakerEnum.CALLER, "и ещё вопрос", "да", False),  # unrelated shorter utterance
-        (SpeakerEnum.CALLER, "Привет", "привет ещё раз", True),  # case-insensitive
-        (SpeakerEnum.CALLER, "да", "да, конечно", True),  # STT added punctuation on the revision
-        (SpeakerEnum.CALLER, "да,", "ну да конечно", True),  # punctuation on the OLD text, head insertion
+        (SpeakerEnum.CALLER, "привет", "привет я не знаю", True),
+        (SpeakerEnum.CALLER, "привет", "привет", False),
+        (SpeakerEnum.CALLER, "привет я не знаю", "привет", False),
+        (SpeakerEnum.CALLER, "да", "нет, спасибо", False),
+        (SpeakerEnum.ASSISTANT, "Здравствуйте", "Здравствуйте, чем помочь", False),
+        (SpeakerEnum.CALLER, "а давай короче", "а а давай короче", True),
+        (SpeakerEnum.CALLER, "запишите меня", "запишите меня пожалуйста на пятницу", True),
+        (SpeakerEnum.CALLER, "хочу записаться", "я хочу записаться", True),
+        (SpeakerEnum.CALLER, "да", "да, конечно, давайте", True),
+        (SpeakerEnum.CALLER, "нет", "да", False),
+        (SpeakerEnum.CALLER, "и ещё вопрос", "да", False),
+        (SpeakerEnum.CALLER, "Привет", "привет ещё раз", True),
+        (SpeakerEnum.CALLER, "да", "да, конечно", True),
+        (SpeakerEnum.CALLER, "да,", "ну да конечно", True),
         (SpeakerEnum.CALLER, "…", "Отвечает новый специалист", False),
     ],
     ids=[
@@ -135,25 +135,19 @@ def test_revises_last_caller_handles_empty():
 @pytest.mark.parametrize(
     "method,args,expected_speaker,expected_content_parts",
     [
-        # Basic message types.
         ("system_message", ("Test",), SpeakerEnum.SYSTEM, ["Test"]),
         ("caller_message", ("Hello",), SpeakerEnum.CALLER, ["Hello"]),
         ("assistant_message", ("Hi there",), SpeakerEnum.ASSISTANT, ["Hi there"]),
-        # Tool calls.
         ("tool_call_message", ("hangup",), SpeakerEnum.TOOL_CALL, ["hangup"]),
         ("tool_call_message", ("hangup", '{"reason": "done"}'), SpeakerEnum.TOOL_CALL, ["hangup", "reason"]),
-        # DTMF (inbound reception only).
         ("dtmf_input_message", ("1234",), SpeakerEnum.CALLER, ["DTMF", "1234"]),
-        # Call lifecycle.
         ("hangup_request_message", (1,), SpeakerEnum.SYSTEM, ["завершение звонка", "попытка 1"]),
         ("transfer_message", ("+1234567890",), SpeakerEnum.SYSTEM, ["+1234567890"]),
         ("transfer_failed_message", ("Недопустимо",), SpeakerEnum.SYSTEM, ["Недопустимо"]),
         ("call_terminated_message", ("CA123",), SpeakerEnum.SYSTEM, ["завершён", "CA123"]),
         ("termination_error_message", ("Таймаут",), SpeakerEnum.SYSTEM, ["Ошибка завершения", "Таймаут"]),
-        # Whisper.
         ("whisper_message", ("Offer discount",), SpeakerEnum.SYSTEM, ["Offer discount"]),
         ("handoff_message", ("Техподдержка",), SpeakerEnum.SYSTEM, ["Техподдержка"]),
-        # Static messages.
         ("max_length_reached_message", (), SpeakerEnum.SYSTEM, ["максимальная длительность"]),
         ("emergency_failsafe_message", (), SpeakerEnum.SYSTEM, ["АВАРИЯ", "страховка"]),
     ],

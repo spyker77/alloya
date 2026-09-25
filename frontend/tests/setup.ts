@@ -21,6 +21,12 @@ Object.defineProperty(window, 'matchMedia', {
 	})
 });
 
+for (const layoutMethod of ['scrollTo', 'scrollIntoView'] as const) {
+	if (!(layoutMethod in Element.prototype)) {
+		Object.defineProperty(Element.prototype, layoutMethod, { configurable: true, writable: true, value: () => {} });
+	}
+}
+
 beforeEach(() => {
 	vi.clearAllMocks();
 });

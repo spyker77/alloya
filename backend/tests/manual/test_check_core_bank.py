@@ -3,36 +3,52 @@ from collections import Counter
 from datetime import UTC, datetime
 
 import pytest
+
+from tests.manual import _dev_backend as backend
 from tests.manual import check_core_bank as bank
 
 
 def test_arms_parse_names_and_overrides():
-    assert bank.parse_arm("baseline") == bank.Arm("baseline", {})
-    assert bank.parse_arm("spaced:MANUAL_REPLY_DELAY_MS=400,X=y") == bank.Arm(
+    assert backend.parse_arm("baseline") == backend.Arm("baseline", {}, None)
+    assert backend.parse_arm("spaced:MANUAL_REPLY_DELAY_MS=400,X=y") == backend.Arm(
         "spaced",
         {"MANUAL_REPLY_DELAY_MS": "400", "X": "y"},
+        None,
     )
-    assert bank.parse_arm("rung3:EOU_RUNG_THRESHOLDS=[0.99,0.96,0.90],MANUAL_REPLY_DELAY_MS=250") == bank.Arm(
+    assert backend.parse_arm("rung3:EOU_RUNG_THRESHOLDS=[0.99,0.96,0.90],MANUAL_REPLY_DELAY_MS=250") == backend.Arm(
         "rung3",
         {"EOU_RUNG_THRESHOLDS": "[0.99,0.96,0.90]", "MANUAL_REPLY_DELAY_MS": "250"},
+        None,
     )
     with pytest.raises(ValueError):
-        bank.parse_arm(":A=1")
+        backend.parse_arm(":A=1")
     with pytest.raises(ValueError):
-        bank.parse_arm("arm:novalue")
+        backend.parse_arm("arm:novalue")
+
+
+def test_sources_name_an_arm_and_a_backend_tree(tmp_path):
+    (tmp_path / "src").mkdir()
+
+    assert backend.parse_source(f"baseline={tmp_path}") == ("baseline", tmp_path.resolve())
+    for spec in ("baseline", f"={tmp_path}", "baseline=", f"baseline={tmp_path / 'missing'}"):
+        with pytest.raises(ValueError):
+            backend.parse_source(spec)
 
 
 def test_blocks_alternate_the_arm_order():
-    arms = [bank.Arm("a", {}), bank.Arm("b", {})]
+    arms = [backend.Arm("a", {}, None), backend.Arm("b", {}, None)]
 
-    order = [(block, arm.name) for block, arm in bank.interleave(arms, 3)]
+    order = [(block, arm.name) for block, arm in backend.interleave(arms, 3)]
 
     assert order == [(1, "a"), (1, "b"), (2, "b"), (2, "a"), (3, "a"), (3, "b")]
 
 
-def test_the_override_compose_passes_the_arm_environment():
-    assert bank.override_compose({"MANUAL_REPLY_DELAY_MS": "400"}) == (
+def test_the_override_compose_passes_the_arm_environment_and_source(tmp_path):
+    assert backend.override_compose(backend.Arm("spaced", {"MANUAL_REPLY_DELAY_MS": "400"}, None)) == (
         'services:\n  backend:\n    environment:\n      MANUAL_REPLY_DELAY_MS: "400"\n'
+    )
+    assert backend.override_compose(backend.Arm("committed", {}, tmp_path)) == (
+        f'services:\n  backend:\n    volumes:\n      - "{tmp_path}:/app"\n'
     )
 
 
@@ -109,10 +125,11 @@ def test_the_arm_report_joins_harness_scores_with_log_counts(tmp_path):
 
 
 def test_the_compose_command_uses_absolute_override_paths(tmp_path):
-    command = bank.compose_command(bank.Arm("spaced", {"MANUAL_REPLY_DELAY_MS": "150"}), tmp_path)
+    arm = backend.Arm("spaced", {"MANUAL_REPLY_DELAY_MS": "150"}, None)
+    command = backend.compose_command(arm, tmp_path)
 
     override = tmp_path / "compose.spaced.yml"
-    assert override.read_text() == bank.override_compose({"MANUAL_REPLY_DELAY_MS": "150"})
+    assert override.read_text() == backend.override_compose(arm)
     assert command == [
         "docker",
         "compose",
@@ -126,7 +143,11 @@ def test_the_compose_command_uses_absolute_override_paths(tmp_path):
         "--no-deps",
         "backend",
     ]
-    assert bank.compose_command(bank.Arm("baseline", {}), tmp_path)[4:] == [
+    assert backend.compose_command(backend.Arm("committed", {}, tmp_path), tmp_path)[4:6] == [
+        "-f",
+        str((tmp_path / "compose.committed.yml").resolve()),
+    ]
+    assert backend.compose_command(backend.Arm("baseline", {}, None), tmp_path)[4:] == [
         "up",
         "-d",
         "--force-recreate",
@@ -141,8 +162,12 @@ def test_a_block_is_skipped_when_the_arm_did_not_reach_the_backend(monkeypatch, 
         "run",
         lambda *args, **kwargs: type("Done", (), {"returncode": 0, "stdout": "", "stderr": ""})(),
     )
-    monkeypatch.setattr(bank, "wait_for_backend", lambda: True)
-    monkeypatch.setattr(bank, "backend_environment", lambda: {"MANUAL_REPLY_DELAY_MS": "250"})
+    monkeypatch.setattr(backend, "wait_for_backend", lambda: True)
+    monkeypatch.setattr(backend, "backend_environment", lambda: {"MANUAL_REPLY_DELAY_MS": "250"})
+    monkeypatch.setattr(backend, "backend_app_mount", lambda: str(backend.BACKEND_DIR))
 
-    assert bank.restart_backend(bank.Arm("spaced", {"MANUAL_REPLY_DELAY_MS": "150"}), tmp_path) is False
-    assert bank.restart_backend(bank.Arm("baseline", {}), tmp_path) is True
+    assert backend.restart_backend(backend.Arm("spaced", {"MANUAL_REPLY_DELAY_MS": "150"}, None), tmp_path) is False
+    assert backend.restart_backend(backend.Arm("baseline", {}, None), tmp_path) is True
+    assert backend.restart_backend(backend.Arm("committed", {}, tmp_path), tmp_path) is False
+    monkeypatch.setattr(backend, "backend_app_mount", lambda: str(tmp_path))
+    assert backend.restart_backend(backend.Arm("committed", {}, tmp_path), tmp_path) is True

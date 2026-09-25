@@ -20,6 +20,13 @@ ADD --checksum=sha256:${EOU_MODEL_SHA256} \
 
 RUN chmod 0644 /usr/local/share/alloya/smart-turn-v3.2.onnx
 
+ARG SPEECH_GATE_MODEL_SHA256=1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3
+ADD --checksum=sha256:${SPEECH_GATE_MODEL_SHA256} \
+    https://raw.githubusercontent.com/snakers4/silero-vad/60b7ffa243625ebdc1070275a29f18c87843786a/src/silero_vad/data/silero_vad.onnx \
+    /usr/local/share/alloya/silero-vad.onnx
+
+RUN chmod 0644 /usr/local/share/alloya/silero-vad.onnx
+
 FROM mwader/static-ffmpeg:9.0.1 AS ffmpeg
 
 FROM python:3.14.7-slim AS runner

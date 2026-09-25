@@ -138,10 +138,10 @@ describe('WebSocketStore', () => {
 		sockets[0].onopen?.();
 
 		const handler = vi.fn();
-		const off = ws.on('ping', handler);
+		const off = ws.on('pong', handler);
 		off();
 
-		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'ping', timestamp: 't' }) });
+		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'pong', timestamp: 't' }) });
 		expect(handler).not.toHaveBeenCalled();
 	});
 
@@ -396,6 +396,7 @@ describe('WebSocketStore', () => {
 		expect(sockets[0].send).toHaveBeenCalledTimes(1);
 		const payload = JSON.parse(sockets[0].send.mock.calls[0][0] as string);
 		expect(payload.type).toBe('ping');
+		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'pong', timestamp: '2026-09-25T10:00:00Z' }) });
 
 		await vi.advanceTimersByTimeAsync(15_000);
 		expect(sockets[0].send).toHaveBeenCalledTimes(2);
@@ -411,6 +412,49 @@ describe('WebSocketStore', () => {
 		await vi.advanceTimersByTimeAsync(60_000);
 
 		expect(sockets[0].send).not.toHaveBeenCalled();
+	});
+
+	it('drops a socket that stopped answering its heartbeats and reconnects', async () => {
+		const ws = await loadStore();
+		ws.connect();
+		sockets[0].onopen?.();
+
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(sockets[0].close).toHaveBeenCalled();
+		expect(ws.status).toBe('disconnected');
+
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(sockets).toHaveLength(2);
+	});
+
+	it('keeps a background socket whose throttled heartbeat fires late but is always answered', async () => {
+		const ws = await loadStore();
+		ws.connect();
+		sockets[0].onopen?.();
+
+		for (let beat = 0; beat < 4; beat++) {
+			await vi.advanceTimersByTimeAsync(15_000);
+			sockets[0].onmessage?.({ data: JSON.stringify({ type: 'pong', timestamp: '2026-09-25T10:00:00Z' }) });
+			vi.setSystemTime(Date.now() + 60_000);
+		}
+
+		expect(sockets).toHaveLength(1);
+		expect(sockets[0].close).not.toHaveBeenCalled();
+	});
+
+	it('keeps a socket that keeps answering its heartbeats', async () => {
+		const ws = await loadStore();
+		ws.connect();
+		sockets[0].onopen?.();
+
+		for (let beat = 0; beat < 8; beat++) {
+			await vi.advanceTimersByTimeAsync(15_000);
+			sockets[0].onmessage?.({ data: JSON.stringify({ type: 'pong', timestamp: '2026-09-25T10:00:00Z' }) });
+		}
+
+		expect(sockets).toHaveLength(1);
+		expect(sockets[0].close).not.toHaveBeenCalled();
+		expect(ws.status).toBe('connected');
 	});
 
 	it('connect short-circuits if already connecting', async () => {

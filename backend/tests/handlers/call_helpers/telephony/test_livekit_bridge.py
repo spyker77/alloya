@@ -32,17 +32,17 @@ def test_mark_echo_is_flat_name():
 def test_encode_media_shape_and_mulaw_size():
     pcm = _sine_pcm8k(ms=200)
     ev = lb.encode_media_for_ws(pcm, lb.TRACK_CALLER)
-    assert "event" not in ev  # caller media must be bare {"media": ...}; an "event" key gets dropped
+    assert "event" not in ev
     mulaw = base64.b64decode(ev["media"]["payload"])
-    assert len(mulaw) == len(pcm) // 2  # 1 byte/mulaw sample vs 2 bytes/pcm16 sample, same rate
+    assert len(mulaw) == len(pcm) // 2
 
 
 def test_decode_media_round_trips_and_ignores_non_media():
     pcm = _sine_pcm8k(ms=200)
     back = lb.decode_media_from_ws(lb.encode_media_for_ws(pcm, lb.TRACK_CALLER))
     assert back is not None
-    assert len(back) == len(pcm)  # pure mulaw round-trip — no resampling, same length
-    assert pcm16_rms(back) > pcm16_rms(pcm) * 0.5  # energy preserved through mulaw companding
+    assert len(back) == len(pcm)
+    assert pcm16_rms(back) > pcm16_rms(pcm) * 0.5
     assert lb.decode_media_from_ws({"event": "clear"}) is None
     assert lb.decode_media_from_ws({"event": "mark", "mark": {"name": "x"}}) is None
 
@@ -52,7 +52,7 @@ def test_build_inbound_request_signs_timestamp_and_body(monkeypatch):
     body, headers = lb.build_inbound_request("+79991234567", "+74951234567", "room-9")
     assert orjson.loads(body) == {"caller": "+79991234567", "called": "+74951234567", "session_id": "room-9"}
     ts = headers[TIMESTAMP_HEADER]
-    assert headers[SIGNATURE_HEADER] == compute_signature("s3cr3t", ts, body)  # signature covers ts + body
+    assert headers[SIGNATURE_HEADER] == compute_signature("s3cr3t", ts, body)
 
 
 def test_build_inbound_request_unsigned_when_secret_unset(monkeypatch):

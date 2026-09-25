@@ -108,7 +108,6 @@ async def test_cloudpayments_valid_webhook_returns_code_0(
     monkeypatch.setattr("src.infrastructure.payments.cloudpayments.CONFIG.CLOUDPAYMENTS_API_SECRET", "test-secret")
     monkeypatch.setattr("src.infrastructure.payments.cloudpayments.CONFIG.CLOUDPAYMENTS_PUBLIC_ID", "pk_test")
 
-    # Create a plan so the webhook handler can activate a subscription.
     plan = await create_billing_plan(
         name="CP Webhook Plan",
         slug=f"cp-wh-{uuid4().hex[:8]}",
@@ -116,7 +115,6 @@ async def test_cloudpayments_valid_webhook_returns_code_0(
         monthly_price=990_000,
     )
 
-    # Create a pending payment that the webhook will mark as succeeded.
     payment = await create_payment(
         amount=990_000,
         status=PaymentStatusEnum.PENDING,
@@ -205,7 +203,6 @@ async def test_bepaid_valid_webhook_returns_200(test_client, monkeypatch, create
     )
 
     assert response.status_code == 200
-    # bePaid expects empty 200, not JSON.
     assert response.text == ""
 
 
@@ -279,7 +276,6 @@ async def test_tbank_valid_webhook_marks_payment_succeeded(
     patch_wire_provider,
 ):
     tbank_config()
-    # Wire defense-in-depth: handler calls get_status to confirm with the bank.
     patch_wire_provider(PaymentProviderEnum.TBANK_BUSINESS, {"status": "PAID"})
 
     plan = await create_billing_plan(
@@ -290,13 +286,13 @@ async def test_tbank_valid_webhook_marks_payment_succeeded(
     )
 
     t_bank_invoice_id = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
-    customer_facing_invoice_number = "100500"  # shown on PDF, stored on profile
+    customer_facing_invoice_number = "100500"
 
     payment = await create_payment(
         amount=990_000,
         status=PaymentStatusEnum.PENDING,
         payment_provider=PaymentProviderEnum.TBANK_BUSINESS,
-        provider_transaction_id=t_bank_invoice_id,  # UUID, NOT the invoice number
+        provider_transaction_id=t_bank_invoice_id,
         plan_id=plan.id,
         description="Test T-Bank webhook",
         provider_data={"invoice_number": customer_facing_invoice_number},
@@ -308,7 +304,6 @@ async def test_tbank_valid_webhook_marks_payment_succeeded(
         invoiced_via=PaymentProviderEnum.TBANK_BUSINESS,
     )
 
-    # Real T-API InvoicePaidEvent payload — exactly two fields per the schema.
     body = orjson.dumps({"invoiceId": t_bank_invoice_id, "status": "PAID"})
 
     response = await test_client.post(
@@ -450,13 +445,10 @@ async def test_tbank_webhook_preserves_pdf_url_in_provider_data(
 
     await db_session.refresh(payment)
     assert payment.status == PaymentStatusEnum.SUCCEEDED
-    # pdf_url and other invoice metadata preserved despite the webhook merging
-    # event.metadata in.
     assert payment.provider_data is not None
     assert payment.provider_data["pdf_url"] == "https://business.tbank.ru/sme/invoices/abc.pdf"
     assert payment.provider_data["invoice_number"] == "1700000000000"
     assert payment.provider_data["incoming_invoice_url"] == "https://business.tbank.ru/sme/invoices/incoming/abc"
-    # Plus the webhook event added its own metadata.
     assert payment.provider_data["invoice_id"] == t_bank_invoice_id
     assert payment.provider_data["status"] == "PAID"
 
@@ -496,7 +488,6 @@ async def test_tbank_webhook_duplicate_event_idempotent(
         "Authorization": basic_auth_header("wh_user", "wh_pass")["Authorization"],
     }
 
-    # First delivery
     r1 = await test_client.post("/webhook/payment/tbank", content=body, headers=headers)
     assert r1.status_code == 200
 
@@ -504,12 +495,10 @@ async def test_tbank_webhook_duplicate_event_idempotent(
     first_paid_at = payment.paid_at
     assert payment.status == PaymentStatusEnum.SUCCEEDED
 
-    # Replay — handler short-circuits on already-succeeded check, no second commit.
     r2 = await test_client.post("/webhook/payment/tbank", content=body, headers=headers)
     assert r2.status_code == 200
 
     await db_session.refresh(payment)
-    # paid_at should be unchanged — proof we didn't double-process.
     assert payment.paid_at == first_paid_at
 
 
@@ -543,7 +532,7 @@ async def test_replayed_webhook_cannot_credit_a_different_payment(
             "Amount": 9900.00,
             "Currency": "RUB",
             "Status": "Completed",
-            "InvoiceId": str(victim.id),  # metadata redirected at the victim
+            "InvoiceId": str(victim.id),
             "JsonData": orjson.dumps({"plan_id": str(plan.id), "payment_id": str(victim.id)}).decode(),
         }
     )
@@ -555,5 +544,5 @@ async def test_replayed_webhook_cannot_credit_a_different_payment(
 
     await db_session.refresh(victim)
     await db_session.refresh(paid)
-    assert victim.status == PaymentStatusEnum.PENDING  # never credited by someone else's transaction
+    assert victim.status == PaymentStatusEnum.PENDING
     assert paid.status == PaymentStatusEnum.SUCCEEDED

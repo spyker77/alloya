@@ -3,11 +3,11 @@ import logging
 
 import pytest
 from livekit import api
-from tests.e2e.conftest import await_participant as _await_participant
-from tests.e2e.conftest import room_participants as _participants
 
 from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
 from src.infrastructure.livekit import livekit_api
+from tests.e2e.conftest import await_participant as _await_participant
+from tests.e2e.conftest import room_participants as _participants
 
 logger = logging.getLogger(__name__)
 
@@ -28,11 +28,10 @@ async def test_delete_room_drops_the_transferred_sip_leg(dial_loopback, loopback
     logger.warning("participants BEFORE delete_room: %s (operator joined=%s)", before, joined)
 
     await control.terminate_call(ROOM)
-    await asyncio.sleep(2.0)  # give the server time to propagate the teardown
+    await asyncio.sleep(2.0)
     after = await _participants(ROOM)
     logger.warning("participants AFTER delete_room: %s", after)
 
-    # The verdict this whole investigation hangs on, recorded either way.
     assert after == []
 
 
@@ -68,7 +67,7 @@ async def test_monitor_mode_keeps_caller_operator_and_bridge_together(dial_loopb
     assert await control.transfer_call(room, "+70000000001")
     assert await _await_participant(room, "transfer-+70000000001")
 
-    await asyncio.sleep(3.0)  # the window in which the old code would have deleted the room
+    await asyncio.sleep(3.0)
     survivors = await _participants(room)
     logger.warning("participants after a transfer with NO delete_room: %s", survivors)
     assert "caller" in survivors and "transfer-+70000000001" in survivors

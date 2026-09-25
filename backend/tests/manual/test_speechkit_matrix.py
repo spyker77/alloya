@@ -4,8 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from tests.manual import probe_speechkit_matrix as probe
 from yandex.cloud.ai.tts.v3 import tts_pb2
+
+from tests.manual import probe_speechkit_matrix as probe
 
 
 @pytest.mark.parametrize("rate", [8000, 24000])

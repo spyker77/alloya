@@ -13,7 +13,6 @@ from src.integrations.base import (
 )
 from src.integrations.bnovo.client import BnovoClient
 
-# Vendor-documented paging maxima (bnovo.yaml): bookings limit <= 50, roomtypes limit <= 30.
 DOC_BOOKINGS_MAX_LIMIT = 50
 DOC_ROOM_TYPES_MAX_LIMIT = 30
 
@@ -102,7 +101,6 @@ async def test_auth_request_sends_id_and_password_in_body():
 
     client = BnovoClient(account_id=32145, api_password="secret", transport=httpx2.MockTransport(handler))
     await client.list_bookings(date_from="2026-01-01", date_to="2026-01-10")
-    # The Bnovo auth body MUST use `id` (integer) and `password`, not username.
     assert '"id":32145' in seen["body"].replace(" ", "")
     assert '"password":"secret"' in seen["body"].replace(" ", "")
     assert client.access_token == "tok-1"
@@ -120,7 +118,6 @@ async def test_auth_token_is_cached_across_calls():
     client = BnovoClient(account_id=32145, api_password="secret", transport=httpx2.MockTransport(handler))
     await client.list_bookings(date_from="2026-01-01", date_to="2026-01-10")
     await client.list_bookings(date_from="2026-01-01", date_to="2026-01-10")
-    # /auth must have been hit exactly once across two calls.
     assert sum(auth_calls) == 1
 
 
@@ -244,7 +241,6 @@ async def test_401_after_auth_clears_cached_token():
     client = BnovoClient(account_id=32145, api_password="secret", transport=httpx2.MockTransport(handler))
     with pytest.raises(IntegrationAuthError):
         await client.list_bookings(date_from="2026-01-01", date_to="2026-01-10")
-    # The client should drop the stale token so the next call re-auths.
     assert client.access_token is None
 
 
@@ -331,7 +327,6 @@ async def test_list_bookings_sends_only_documented_query_params():
     await client.list_bookings(date_from="2026-01-01", date_to="2026-01-10", data_type="checkmate")
     assert seen["method"] == "GET"
     assert seen["path"] == "/api/v1/bookings"
-    # bnovo.yaml GET /api/v1/bookings accepts exactly these query params — nothing else.
     assert set(seen["params"]) == {"date_from", "date_to", "data_type", "limit", "offset"}
     assert seen["params"]["date_from"] == "2026-01-01"
     assert seen["params"]["date_to"] == "2026-01-10"

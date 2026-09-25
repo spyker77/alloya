@@ -63,7 +63,6 @@ async def test_reconcile_empty_returns_zero_stats(db_session):
 
 
 async def test_reconcile_skips_recent_pending(create_payment, db_session):
-    # Default `created_at` from `create_payment` is ``now`` — well under the cutoff.
     await create_payment(status=PaymentStatusEnum.PENDING)
     await db_session.commit()
 
@@ -71,7 +70,6 @@ async def test_reconcile_skips_recent_pending(create_payment, db_session):
         stats = await PaymentReconciler().reconcile()
 
     assert stats["checked"] == 0
-    # Provider factory was never invoked because nothing was old enough to reconcile.
     mock_factory.assert_not_called()
 
 
@@ -113,7 +111,6 @@ async def test_reconcile_replays_succeeded_event(create_payment, test_billing_pl
     assert stats["succeeded"] == 1
     assert stats["still_pending"] == 0
 
-    # The replay must have mutated the payment row via the real webhook handler.
     await db_session.refresh(payment)
     assert payment.status == PaymentStatusEnum.SUCCEEDED
 
@@ -298,7 +295,6 @@ async def test_reconcile_swallows_provider_exception(create_payment, db_session)
 
     assert stats["checked"] == 2
     assert stats["errors"] == 1
-    # Good one still went through.
     assert stats["succeeded"] == 1
     await db_session.refresh(good_payment)
     assert good_payment.status == PaymentStatusEnum.SUCCEEDED
@@ -325,7 +321,6 @@ async def test_reconcile_fails_out_aged_orphan_card_payment(db_session, create_p
 
 
 async def test_reconcile_keeps_recent_orphan_card_payment_pending(db_session, create_payment):
-    # Stale enough to be checked, but younger than CARD_MAX_AGE — give it another pass.
     payment = await create_payment(
         status=PaymentStatusEnum.PENDING,
         payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
@@ -436,7 +431,7 @@ async def test_recovery_leaves_the_flag_when_settling_fails_again(
     assert stats["settlement_errors"] == 1
     row = (await db_session.execute(select(Call).where(Call.id == call.id))).scalar_one()
     await db_session.refresh(row)
-    assert row.cost_details[SETTLEMENT_FAILED_KEY] is True  # still marked, so the next sweep retries
+    assert row.cost_details[SETTLEMENT_FAILED_KEY] is True
 
 
 async def test_recovery_does_not_reach_back_beyond_the_lookback_window(

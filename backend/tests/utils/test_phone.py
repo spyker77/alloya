@@ -32,19 +32,24 @@ def call_constructions_storing_a_number() -> list[str]:
 @pytest.mark.parametrize(
     "raw,expected",
     [
-        # Already canonical — unchanged.
         ("+79011234567", "+79011234567"),
-        ("+375291234567", "+375291234567"),  # BY, 12 digits
-        # Inbound from Exolve arrives bare (no +), 7-prefixed.
+        ("+375291234567", "+375291234567"),
         ("79011234567", "+79011234567"),
-        # National trunk 8 -> country code 7.
         ("89011234567", "+79011234567"),
-        ("88001234567", "+78001234567"),  # 8-800 service number
-        # Punctuation / spacing stripped.
+        ("88001234567", "+78001234567"),
         ("+7 (901) 123-45-67", "+79011234567"),
         ("8 901 123 45 67", "+79011234567"),
-        # Bare 10-digit RU number missing the country code.
         ("9011234567", "+79011234567"),
+    ],
+    ids=[
+        "canonical-ru",
+        "canonical-by",
+        "exolve-bare-7",
+        "trunk-8-mobile",
+        "trunk-8-service-800",
+        "punctuation",
+        "spaced-trunk-8",
+        "bare-10-digit",
     ],
 )
 def test_normalizes_ru_variants(raw, expected):
@@ -54,13 +59,12 @@ def test_normalizes_ru_variants(raw, expected):
 @pytest.mark.parametrize(
     "raw,expected",
     [
-        # A leading + is trusted as international form — only punctuation is stripped, no trunk repair,
-        # so real +880 (Bangladesh) / +86 (China) numbers aren't corrupted into +7.
         ("+8801711123456", "+8801711123456"),
         ("+8612345678901", "+8612345678901"),
         ("+1 (555) 000-1111", "+15550001111"),
-        ("+7917012345", "+7917012345"),  # already +, 10 digits — left as written
+        ("+7917012345", "+7917012345"),
     ],
+    ids=["bangladesh-880", "china-86", "us-punctuation", "short-plus-7-left-as-written"],
 )
 def test_plus_prefixed_is_trusted(raw, expected):
     assert normalize_to_e164(raw) == expected
@@ -69,17 +73,22 @@ def test_plus_prefixed_is_trusted(raw, expected):
 @pytest.mark.parametrize(
     "raw,expected",
     [
-        # Belarus national trunk 8 0XX… → +375 (separable: RU/KZ never start "80").
         ("80291234567", "+375291234567"),
         ("8 029 123-45-67", "+375291234567"),
-        # Kazakhstan (8 7XX…) — trunk 8 → 7, stays +7 7…, NOT corrupted to BY.
         ("87011234567", "+77011234567"),
-        # 00 international access prefix → +, no national repair.
         ("00375291234567", "+375291234567"),
         ("001 202 555 0100", "+12025550100"),
-        # An extension must be DROPPED, not folded into the number.
         ("7-958-555-96-11 доб. 5", "+79585559611"),
         ("+7 495 123-45-67, ext 12", "+74951234567"),
+    ],
+    ids=[
+        "by-trunk-8-0",
+        "by-trunk-8-0-spaced",
+        "kz-trunk-8-7",
+        "access-00-by",
+        "access-00-us",
+        "extension-dob-dropped",
+        "extension-ext-dropped",
     ],
 )
 def test_normalizes_national_and_extensions(raw, expected):

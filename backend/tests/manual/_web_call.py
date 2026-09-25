@@ -181,12 +181,12 @@ class WebCall:
                     hook(frame, event)
                 if frame.get("type") == "error":
                     self.error = frame.get("message") or "assistant error frame"
-                if frame.get("type") in TERMINAL_TYPES:
+                if frame.get("type") in TERMINAL_TYPES and not self.ended:
                     self.ended = True
                     self.ended_frame = frame
-                    return
         except websockets.ConnectionClosed as exc:
-            self.error = self.error or f"connection closed: {exc}"
+            if not self.ended:
+                self.error = self.error or f"connection closed: {exc}"
         finally:
             self.closed = True
             self.done.set()

@@ -42,7 +42,7 @@ async def _noop(_call: dict) -> None:
 
 
 async def _capture_turn(ws) -> dict:
-    events: list[tuple[str, str]] = []  # ordered (kind, delta) as they arrived — leak-gating is timing-sensitive
+    events: list[tuple[str, str]] = []
     while True:
         e = orjson.loads(await asyncio.wait_for(ws.recv(), 30))
         t = e.get("type")
@@ -57,7 +57,6 @@ async def _capture_turn(ws) -> dict:
 
 
 async def _check_turn(turn_out: dict, tools: ToolClassification) -> tuple[str, list[str]]:
-    # Replay the real leak-gating + commit logic over the captured events, then assert fidelity.
     turn = TurnEngine(ConversationClock().now)
     audio_total = 0
     for kind, delta in turn_out["events"]:
@@ -65,7 +64,7 @@ async def _check_turn(turn_out: dict, tools: ToolClassification) -> tuple[str, l
             turn.on_text_delta(delta, tools.names)
         else:
             audio_total += 1
-            turn.on_audio_delta("resp", delta)  # one response → one item id; forwarding gated only by suppress_audio
+            turn.on_audio_delta("resp", delta)
     out = await process_response_output(
         parse_completion({"response": {"status": "completed", "output": turn_out["output"]}}),
         tools,
@@ -127,7 +126,7 @@ async def main() -> None:
                     except TimeoutError, websockets.exceptions.ConnectionClosed:
                         break
                     if captured.get("err"):
-                        continue  # Yandex-side flake (Empty text) — not a handler fidelity issue
+                        continue
                     total_turns += 1
                     _committed, violations = await _check_turn(captured, classified)
                     for v in violations:

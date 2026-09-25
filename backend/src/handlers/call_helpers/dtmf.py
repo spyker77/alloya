@@ -96,5 +96,7 @@ class CallDTMFHandler:
                     ],
                 },
             }
-            await provider_ws.send(orjson.dumps(conversation_item).decode())
-            await self.handler._cp_send_provider(provider_ws, {"type": "response.create"})
+            async with self.handler._cp_sending():
+                await self.handler._cp_withdraw_directives(provider_ws)
+                await provider_ws.send(orjson.dumps(conversation_item).decode())
+                await self.handler._cp_send_provider_sequence(provider_ws, {"type": "response.create"})

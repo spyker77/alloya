@@ -4,7 +4,6 @@ from unittest.mock import MagicMock
 import httpx2
 import pytest
 from openai import AsyncOpenAI, BadRequestError
-from tests.services._knowledge_contract import CONTRACT
 
 from src.config import CONFIG
 from src.services.knowledge_backends import (
@@ -17,6 +16,7 @@ from src.services.knowledge_backends import (
     pack_whole_hits,
     strip_spoken_markdown,
 )
+from tests.services._knowledge_contract import CONTRACT
 
 
 async def test_upload_file_returns_yandex_file_id(mock_vs_client):
@@ -150,11 +150,9 @@ async def test_fake_upload_and_create_store_round_trip():
     vs1 = await backend.create_store("assistant_1")
     vs2 = await backend.create_store("assistant_2")
 
-    # Each attach scopes the file to one store
     await backend.attach(vs1, f1)
     await backend.attach(vs2, f2)
 
-    # Multi-store attach works — same file in two stores
     await backend.attach(vs2, f1)
 
     attached_vs1 = await backend.attached_file_ids(vs1)
@@ -280,6 +278,35 @@ async def test_answer_returns_real_content_unchanged():
 
     assert answer.text is not None
     assert "1500" in answer.text
+
+
+PRICE_LIST = (
+    "# Прайс-лист салона\n\n"
+    "## Услуги и цены\n"
+    "Женская стрижка — 1500 рублей. Мужская стрижка — 1200 рублей.\n"
+    "Окрашивание в один тон — 4000 рублей, длительность 90 минут.\n"
+)
+
+
+async def test_the_fake_answer_is_spoken_clean_and_continues_its_own_first_sentence():
+    backend = FakeKnowledgeBackend()
+    store = await backend.create_store("markdown-store")
+    file_id = await backend.upload_file("price.md", PRICE_LIST.encode(), "text/markdown")
+    await backend.attach(store, file_id)
+    progress = KbAnswerProgress()
+
+    answer = await backend.answer(
+        store,
+        "сколько стоит окрашивание",
+        "",
+        "yandex-realtime",
+        "Ты ассистент.",
+        progress,
+    )
+
+    assert answer.text == clean_spoken_kb_answer(progress.text)
+    assert answer.text.startswith(clean_spoken_kb_answer(progress.first_sentence.result()))
+    assert "4000" in answer.text
 
 
 def test_the_founders_markdown_tariff_answer_is_spoken_clean():

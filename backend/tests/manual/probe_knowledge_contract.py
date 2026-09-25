@@ -1,9 +1,8 @@
 import asyncio
 
-from tests.services._knowledge_contract import CONTRACT
-
 from src.config import CONFIG
 from src.services.knowledge_backends import VectorStoreBackend
+from tests.services._knowledge_contract import CONTRACT
 
 
 async def main() -> int:

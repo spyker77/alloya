@@ -6,7 +6,6 @@ from uuid import uuid4
 
 import orjson
 from sqlalchemy import select
-from tests.handlers._factories import make_call_handler, make_telephony_provider, make_web_handler
 
 from src.enums.assistant import YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.telephony import CallDirectionEnum, MessageKindEnum, SpeakerEnum
@@ -22,6 +21,8 @@ from src.handlers.web_call import WebCallState
 from src.models.call import Call
 from src.models.message import Message
 from src.schemas.call import AssistantConfig, TeammateRef
+from tests.handlers._factories import make_call_handler, make_telephony_provider, make_web_handler
+from tests.handlers._wire import directed_requests, wire_frames
 
 
 class CallerEar:
@@ -158,12 +159,11 @@ class ParityLeg:
 
     def kb_recovery_fired(self) -> bool:
         return any(
-            KB_DEAD_TURN_RECOVERY_INSTRUCTIONS
-            in (orjson.loads(c.args[0]).get("response", {}).get("instructions") or "")
-            for c in self.h.provider_ws.send.await_args_list
+            directive is not None and KB_DEAD_TURN_RECOVERY_INSTRUCTIONS in directive
+            for directive in directed_requests(wire_frames(self.h.provider_ws))
         )
 
-    def ended(self) -> bool:  # REAL state on both legs, never a mock counter
+    def ended(self) -> bool:
         return self.h.state.finalized if self.name == "web" else self.h.hangup_state.requested
 
     async def nudge(self, elapsed: float, timeout: float) -> None:
@@ -178,13 +178,13 @@ class ParityLeg:
     async def stream_provider_audio(self, seconds: float) -> None:
         frames = int(seconds / 0.020)
         if self.name == "web":
-            delta = base64.b64encode(b"\x00" * 960).decode()  # 20 ms of PCM16 @ 24 kHz
+            delta = base64.b64encode(b"\x00" * (24000 * 2 * 20 // 1000)).decode()
             for _ in range(frames):
                 await self.h._handle_openai_message(
                     {"type": "response.output_audio.delta", "item_id": "A", "delta": delta}
                 )
             return
-        delta = base64.b64encode(b"\x00" * 160).decode()  # 20 ms of mulaw @ 8 kHz
+        delta = base64.b64encode(b"\x00" * (8000 * 20 // 1000)).decode()
         for _ in range(frames):
             await self.h._handle_audio_delta_event({"item_id": "A", "delta": delta})
 
@@ -201,7 +201,7 @@ class ParityLeg:
         self.h._cp_record_response_usage = AsyncMock(side_effect=RuntimeError("pricing sink down"))
 
     def carrier_still_playing(self, frames: int) -> None:
-        if self.name == "telephony":  # web has no mark queue — its drain reads the playback clock
+        if self.name == "telephony":
             self.h.state.marks_pending = frames
 
     async def drain_playback(self) -> None:
@@ -210,7 +210,7 @@ class ParityLeg:
         else:
             await self.h.lifecycle_manager.drain_playback()
 
-    def discarded_playback(self) -> bool:  # web tells the browser to drop its queue; telephony clears the carrier
+    def discarded_playback(self) -> bool:
         if self.name == "web":
             return any(
                 c.args and isinstance(c.args[0], dict) and c.args[0].get("type") == "stop_playback"
@@ -277,7 +277,7 @@ class ParityLeg:
             await self.h._handle_speech_stopped_event({})
             await self.h._handle_transcription({"transcript": text})
 
-    def speaking_toggles(self) -> list:  # web-only: user_speaking events pushed to the browser
+    def speaking_toggles(self) -> list:
         if self.name != "web":
             return []
         return [
@@ -312,23 +312,23 @@ class ParityLeg:
         else:
             await self.h._handle_provider_error_event(payload)
 
-    async def apply_end(self) -> None:  # the control plane classified the caller's goodbye as END
+    async def apply_end(self) -> None:
         await self.h._apply_end_decision()
 
-    def set_ending(self) -> None:  # the call is mid-END drain (web) / hangup requested (telephony)
+    def set_ending(self) -> None:
         if self.name == "web":
             self.h.state.ending = True
         else:
             self.h.hangup_state.requested = True
 
-    def reconnect_sent(self) -> list[dict]:  # everything the fresh socket received during the reconnect
+    def reconnect_sent(self) -> list[dict]:
         return [orjson.loads(c.args[0]) for c in self.h.provider_ws.send.await_args_list]
 
 
 def _wire_reconnect(leg: ParityLeg) -> ParityLeg:
     h = leg.h
     h.realtime.connection_params = lambda _m: ("ws://fake", {})
-    h._cp_play_reengagement = AsyncMock()  # bridge covered by dedicated tests; here we verify config-on-wire
+    h._cp_play_reengagement = AsyncMock()
     if leg.name == "web":
         h.dispatcher.build_tools = AsyncMock(return_value=[])
     else:
@@ -336,8 +336,8 @@ def _wire_reconnect(leg: ParityLeg) -> ParityLeg:
     return leg
 
 
-def _web_leg() -> ParityLeg:
-    h = make_web_handler()
+def _web_leg(**overrides) -> ParityLeg:
+    h = make_web_handler(**overrides)
     h.session_id = "parity-web"
     h.state = WebCallState(session_id="parity-web")
     h.state.waiting_for_initial_greeting = False
@@ -364,8 +364,8 @@ def _web_leg() -> ParityLeg:
     return ParityLeg("web", h)
 
 
-def _telephony_leg() -> ParityLeg:
-    h = make_call_handler()
+def _telephony_leg(**overrides) -> ParityLeg:
+    h = make_call_handler(**overrides)
     h.call_id = "parity-tel"
     h.turn.discarded_item_id = None
     h.state = CallState()
@@ -381,7 +381,7 @@ def _telephony_leg() -> ParityLeg:
         workspace_id=None,
         currency="RUB",
         direction=CallDirectionEnum.INCOMING,
-        outgoing_number="+79990001122",  # inbound: the caller
+        outgoing_number="+79990001122",
         called_number="+70000000001",
     )
     h.assistant_config = SimpleNamespace(
@@ -403,7 +403,7 @@ def _telephony_leg() -> ParityLeg:
     h.provider_ws.state.name = "OPEN"
     h.telephony = make_telephony_provider()
 
-    async def _append(msg):  # the real one appends to state.messages; a bare mock hides pending-question loss
+    async def _append(msg):
         h.state.messages.append(msg)
         return True
 
@@ -421,7 +421,7 @@ def _telephony_leg() -> ParityLeg:
 
     h._cp_commit_response_history = AsyncMock(side_effect=_append_response)
     h._cp_persist_audio_history = AsyncMock()
-    h.finalize_call_once = AsyncMock()  # real body does DB + billing + recording; the only true seam here
+    h.finalize_call_once = AsyncMock()
     h.tools_executor = SimpleNamespace(
         tools=ToolClassification(frozenset({"end_call"}), frozenset(), frozenset()),
         generation=0,
@@ -495,13 +495,14 @@ D_REF = TeammateRef(assistant_id=D_ID, name="Продажи", description="та�
 COORDINATOR = _cfg("Координатор", A_ID, TEAM, teammates=[B_REF, D_REF])
 
 
-SPECIALIST = _cfg("Техподдержка", B_ID, TEAM, teammates=[D_REF])  # same team → routable, can route onward
+SPECIALIST = _cfg("Техподдержка", B_ID, TEAM, teammates=[D_REF])
 
 
-SALES = _cfg("Продажи", D_ID, TEAM)  # a THIRD same-team specialist, for multi-hop chains
+SALES = _cfg("Продажи", D_ID, TEAM)
 
 
-FOREIGN = _cfg("Чужой", C_ID, FOREIGN_TEAM)  # different team → must be rejected
+FOREIGN = _cfg("Чужой", C_ID, FOREIGN_TEAM)
+TEAM_CONFIG_BY_ID = {B_ID: SPECIALIST, C_ID: FOREIGN, D_ID: SALES}
 
 
 class TeamLeg:
@@ -539,17 +540,17 @@ class TeamLeg:
         return len(self.h.state.messages)
 
     def handoff_announced(self) -> bool:
-        if self.name == "web":  # web pushes a {"type":"handoff"} event to the browser UI
+        if self.name == "web":
             return any(
                 c.args and isinstance(c.args[0], dict) and c.args[0].get("type") == "handoff"
                 for c in self.h.send_to_browser.call_args_list
             )
-        return any(  # telephony records a tagged handoff line in the transcript
+        return any(
             c.args and getattr(c.args[0], "kind", None) == MessageKindEnum.HANDOFF
             for c in self.h.update_call_messages.call_args_list
         )
 
-    def reply_driven(self) -> bool:  # the post-swap response.create that makes the new assistant answer
+    def reply_driven(self) -> bool:
         return any(
             c.args and orjson.loads(c.args[0]).get("type") == "response.create"
             for c in self.h.provider_ws.send.call_args_list
@@ -559,11 +560,20 @@ class TeamLeg:
         sent = [orjson.loads(c.args[0]) for c in self.h.provider_ws.send.call_args_list if c.args]
         return [p for p in sent if p.get("type") == "session.update"]
 
-    def forced_steering(self) -> list[dict]:  # response.create carrying a tool_choice / instructions override
+    def forced_steering(self) -> list[dict]:
         sent = [orjson.loads(c.args[0]) for c in self.h.provider_ws.send.call_args_list if c.args]
         return [p for p in sent if p.get("type") == "response.create" and p.get("response")]
 
-    async def dead_turn(self) -> None:  # a response.done that produced nothing, with no control decision pending
+    def steering_directives(self) -> list[str | None]:
+        sent = [orjson.loads(c.args[0]) for c in self.h.provider_ws.send.call_args_list if c.args]
+        requests = [p for p in sent if p.get("type") == "response.create"]
+        return [
+            directive
+            for directive, request in zip(directed_requests(sent), requests, strict=True)
+            if request.get("response")
+        ]
+
+    async def dead_turn(self) -> None:
         await self.h._cp_apply_control_tail(False, False, None, TurnVerdictEnum.EMPTY, "", None)
 
     async def provider_audio_reaches_caller(self) -> None:
@@ -607,20 +617,20 @@ class TeamLeg:
         self.dispatcher.execute_integration_tool = AsyncMock(return_value=None)
         self.dispatcher.execute_mcp_tool = AsyncMock(return_value=None)
 
-    async def route(self, teammate: TeammateRef) -> None:  # the control plane classified the turn as ROUTE
+    async def route(self, teammate: TeammateRef) -> None:
         await self.h._apply_route(teammate)
 
     @property
-    def reply_pending(self) -> bool:  # the specialist reply is deferred, awaiting the swap's session.updated ack
+    def reply_pending(self) -> bool:
         return self.h._pending_post_swap_reply
 
-    async def session_updated(self) -> None:  # the provider confirms the swap's session.update was applied
+    async def session_updated(self) -> None:
         if self.name == "telephony":
             await self.h._handle_session_debug_event({"type": "session.updated"})
         else:
             await self.h._handle_openai_message({"type": "session.updated"})
 
-    def seed_history(self) -> None:  # a caller question + the coordinator's reply already in the transcript
+    def seed_history(self) -> None:
         self.h.state.messages.append(MessageBuilder.caller_message("хочу узнать про скидку на годовой тариф"))
         self.h.state.messages.append(MessageBuilder.assistant_message("секунду, подключаю специалиста"))
 

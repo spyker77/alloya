@@ -52,11 +52,9 @@ async def test_webhook_payment_succeeded_activates_subscription(
 
     await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
 
-    # Payment should be marked as succeeded.
     assert payment.status == PaymentStatusEnum.SUCCEEDED
     assert payment.paid_at is not None
 
-    # Subscription should be created.
     sub = await service.get_subscription(test_user.workspace_id)
     assert sub is not None
     assert sub.status == SubscriptionStatusEnum.ACTIVE
@@ -483,7 +481,7 @@ async def test_webhook_topup_failure_does_not_suspend_subscription(db_session, c
 
     assert payment.status == PaymentStatusEnum.FAILED
     refreshed = await service.get_subscription(sub.workspace_id)
-    assert refreshed.status == SubscriptionStatusEnum.ACTIVE  # untouched by an unrelated top-up failure
+    assert refreshed.status == SubscriptionStatusEnum.ACTIVE
 
 
 async def test_reactivation_inside_the_usage_month_keeps_the_spend_odometer(db_session, test_user, create_subscription):
@@ -571,7 +569,7 @@ async def test_wire_underpayment_credits_paid_not_invoiced(db_session, create_pa
     service = PaymentService(db_session)
     await service.process_payment_webhook(event, PaymentProviderEnum.TBANK_BUSINESS, skip_cross_check=True)
     refreshed = await service.get_subscription(sub.workspace_id)
-    assert refreshed.credit_balance == 40_000  # paid 40k, not the invoiced 100k
+    assert refreshed.credit_balance == 40_000
 
 
 async def test_tbank_invoice_success_credits_full_amount(db_session, create_payment, create_subscription):
@@ -591,7 +589,7 @@ async def test_tbank_invoice_success_credits_full_amount(db_session, create_paym
     service = PaymentService(db_session)
     await service.process_payment_webhook(event, PaymentProviderEnum.TBANK_BUSINESS, skip_cross_check=True)
     refreshed = await service.get_subscription(sub.workspace_id)
-    assert refreshed.credit_balance == 100_000  # full invoiced amount, not 0
+    assert refreshed.credit_balance == 100_000
 
 
 async def test_refund_webhook_claws_back_and_is_idempotent(db_session, create_payment, create_subscription):
@@ -613,11 +611,11 @@ async def test_refund_webhook_claws_back_and_is_idempotent(db_session, create_pa
     service = PaymentService(db_session)
     await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
     first = await service.get_subscription(sub.workspace_id)
-    assert first.credit_balance == 50_000  # clawed back 50k once
+    assert first.credit_balance == 50_000
 
-    await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)  # duplicate webhook
+    await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
     second = await service.get_subscription(sub.workspace_id)
-    assert second.credit_balance == 50_000  # NOT clawed twice
+    assert second.credit_balance == 50_000
 
 
 async def test_full_plan_refund_cancels_the_subscription(
@@ -697,7 +695,7 @@ def test_bepaid_refund_webhook_maps_to_parent_payment():
         }
     )
     assert event.event_type == WebhookEventType.REFUND
-    assert event.provider_transaction_id == "orig-uid"  # the ORIGINAL payment, not the refund's own uid
+    assert event.provider_transaction_id == "orig-uid"
     assert event.metadata["refund_id"] == "refund-uid"
     assert event.amount == 50_000
 
@@ -712,7 +710,7 @@ def test_cloudpayments_refund_webhook_maps_to_original_payment():
         }
     )
     assert event.event_type == WebhookEventType.REFUND
-    assert event.provider_transaction_id == "111"  # the ORIGINAL payment
+    assert event.provider_transaction_id == "111"
     assert event.metadata["refund_id"] == "222"
     assert event.amount == 50_000
 
@@ -730,7 +728,7 @@ async def test_webhook_refund_succeeded_is_logged_but_not_auto_processed(db_sess
 
     await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
     await db_session.refresh(payment)
-    assert payment.status == PaymentStatusEnum.SUCCEEDED  # unchanged
+    assert payment.status == PaymentStatusEnum.SUCCEEDED
 
 
 async def test_webhook_unknown_event_type_ignored(db_session):
@@ -741,7 +739,6 @@ async def test_webhook_unknown_event_type_ignored(db_session):
         amount=100,
         currency="EUR",
     )
-    # Should not raise.
     await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
 
 
@@ -757,7 +754,6 @@ async def test_webhook_payment_not_found_is_noop(db_session, event_type):
         amount=100,
         currency="EUR",
     )
-    # Should not raise -- just logs a warning.
     await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
 
 
@@ -787,11 +783,8 @@ async def test_idempotency_duplicate_succeeded_webhook_skipped(
         token="tok_should_not_save",
     )
 
-    # Process -- should be a no-op due to idempotency guard.
     await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
 
-    # Signup provisions a TRIALING sub; an idempotent duplicate webhook
-    # must NOT mutate it (no activation, no plan change).
     sub = await service.get_subscription(test_user.workspace_id)
     assert sub is not None
     assert sub.status == SubscriptionStatusEnum.TRIALING
@@ -862,15 +855,14 @@ async def test_find_payment_by_invalid_tracking_id(db_session):
         currency="EUR",
         metadata={"payment_id": "garbage-not-uuid"},
     )
-    # Should not raise -- just returns None for the payment.
     await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
 
 
 @pytest.mark.parametrize(
     "amount,currency",
     [
-        (100, "RUB"),  # wrong amount
-        (990_000, "USD"),  # wrong currency
+        (100, "RUB"),
+        (990_000, "USD"),
     ],
     ids=["amount_mismatch", "currency_mismatch"],
 )
@@ -886,7 +878,6 @@ async def test_mismatch_rejects_webhook(db_session, create_payment, amount, curr
     )
 
     await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
-    # Payment should be marked failed due to mismatch.
     assert payment.status == PaymentStatusEnum.FAILED
 
 
@@ -895,7 +886,7 @@ async def test_plan_price_mismatch_rejects_subscription(db_session, create_payme
     plan = await create_billing_plan(slug="expensive-plan", monthly_price=2_990_000)
     payment = await create_payment(
         provider_transaction_id="txn-price-mismatch",
-        amount=990_000,  # charged 9,900 but plan costs 29,900
+        amount=990_000,
         plan_id=plan.id,
     )
 
@@ -908,10 +899,7 @@ async def test_plan_price_mismatch_rejects_subscription(db_session, create_payme
 
     await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
 
-    # Validation-first: plan price mismatch causes early return — payment marked FAILED.
     assert payment.status == PaymentStatusEnum.FAILED
-    # The pre-existing TRIALING sub must remain untouched — a price-mismatched
-    # charge never activates a plan, and must not clobber the trial either.
     sub = await service.get_subscription(test_user.workspace_id)
     assert sub is not None
     assert sub.status == SubscriptionStatusEnum.TRIALING
@@ -929,7 +917,6 @@ async def test_failed_webhook_for_already_failed_payment(db_session, create_paym
         currency="RUB",
     )
 
-    # Should not raise.
     await service.process_payment_webhook(event, PaymentProviderEnum.CLOUDPAYMENTS)
     assert payment.status == PaymentStatusEnum.FAILED
 

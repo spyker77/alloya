@@ -21,9 +21,8 @@ from src.models.integration import IntegrationConnection
 from src.utils.time_utils import utcnow
 
 
-@pytest.fixture
-def always_current():
-    return lambda: True
+def _always_current() -> bool:
+    return True
 
 
 async def _make_connection(
@@ -56,11 +55,7 @@ async def _make_connection(
 
 
 async def test_dispatch_returns_none_for_unknown_tool(
-    always_current,
-    db_session,
-    test_user,
-    integration_crypto_keys,
-    clean_integration_registry,
+    db_session, test_user, integration_crypto_keys, clean_integration_registry
 ):
     result = await dispatch_integration_tool(
         test_user.workspace_id,
@@ -68,18 +63,13 @@ async def test_dispatch_returns_none_for_unknown_tool(
         {},
         enabled_connection_ids=None,
         direction=None,
-        is_current=always_current,
+        is_current=_always_current,
     )
     assert result is None
 
 
 async def test_dispatch_happy_path(
-    always_current,
-    db_session,
-    test_user,
-    fake_integration_spec_factory,
-    integration_crypto_keys,
-    clean_integration_registry,
+    db_session, test_user, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
 ):
     spec = fake_integration_spec_factory(executor_result="Бронь подтверждена.")
     registry.register(spec)
@@ -91,18 +81,13 @@ async def test_dispatch_happy_path(
         {"service_id": 42},
         enabled_connection_ids=None,
         direction=None,
-        is_current=always_current,
+        is_current=_always_current,
     )
     assert result.text == "Бронь подтверждена."
 
 
 async def test_dispatch_with_no_active_connection_returns_apology(
-    always_current,
-    db_session,
-    test_user,
-    fake_integration_spec_factory,
-    integration_crypto_keys,
-    clean_integration_registry,
+    db_session, test_user, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
 ):
     registry.register(fake_integration_spec_factory())
     result = await dispatch_integration_tool(
@@ -111,10 +96,10 @@ async def test_dispatch_with_no_active_connection_returns_apology(
         {},
         enabled_connection_ids=None,
         direction=None,
-        is_current=always_current,
+        is_current=_always_current,
     )
     assert result is not None
-    assert "yclients" not in result.text.lower()  # the CALLER hears this — never leak the vendor slug
+    assert "yclients" not in result.text.lower()
     assert "сотруднику" in result.text.lower()
 
 
@@ -160,7 +145,6 @@ async def test_dispatch_with_no_active_connection_returns_apology(
     ],
 )
 async def test_dispatch_error_paths(
-    always_current,
     db_session,
     test_user,
     fake_integration_spec_factory,
@@ -183,7 +167,7 @@ async def test_dispatch_error_paths(
                 {},
                 None,
                 None,
-                always_current,
+                _always_current,
             )
         await db_session.refresh(connection)
         assert connection.status == IntegrationStatusEnum.ACTIVE
@@ -196,7 +180,7 @@ async def test_dispatch_error_paths(
         {},
         enabled_connection_ids=None,
         direction=None,
-        is_current=always_current,
+        is_current=_always_current,
     )
 
     assert result is not None
@@ -216,7 +200,6 @@ async def test_dispatch_error_paths(
     ],
 )
 async def test_dispatch_keeps_english_diagnostics_out_of_model_text(
-    always_current,
     db_session,
     test_user,
     fake_integration_spec_factory,
@@ -235,7 +218,7 @@ async def test_dispatch_keeps_english_diagnostics_out_of_model_text(
         {},
         enabled_connection_ids=None,
         direction=None,
-        is_current=always_current,
+        is_current=_always_current,
     )
 
     assert result is not None
@@ -243,12 +226,7 @@ async def test_dispatch_keeps_english_diagnostics_out_of_model_text(
 
 
 async def test_resolve_respects_enabled_connection_ids_allowlist(
-    always_current,
-    db_session,
-    test_user,
-    fake_integration_spec_factory,
-    integration_crypto_keys,
-    clean_integration_registry,
+    db_session, test_user, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
 ):
     registry.register(fake_integration_spec_factory())
     other_account = await _make_connection(db_session, test_user.workspace_id, external_account_id="acct-A")
@@ -266,12 +244,7 @@ async def test_resolve_respects_enabled_connection_ids_allowlist(
 
 
 async def test_resolve_ignores_inactive_connections(
-    always_current,
-    db_session,
-    test_user,
-    fake_integration_spec_factory,
-    integration_crypto_keys,
-    clean_integration_registry,
+    db_session, test_user, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
 ):
     registry.register(fake_integration_spec_factory())
     await _make_connection(
@@ -295,7 +268,6 @@ async def test_resolve_ignores_inactive_connections(
     ],
 )
 async def test_dispatch_load_context_errors(
-    always_current,
     db_session,
     test_user,
     fake_integration_spec_factory,
@@ -317,7 +289,7 @@ async def test_dispatch_load_context_errors(
             {},
             enabled_connection_ids=None,
             direction=None,
-            is_current=always_current,
+            is_current=_always_current,
         )
 
     assert result is not None
@@ -325,12 +297,7 @@ async def test_dispatch_load_context_errors(
 
 
 async def test_resolve_empty_allowlist_returns_none(
-    always_current,
-    db_session,
-    test_user,
-    fake_integration_spec_factory,
-    integration_crypto_keys,
-    clean_integration_registry,
+    db_session, test_user, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
 ):
     registry.register(fake_integration_spec_factory())
     await _make_connection(db_session, test_user.workspace_id)
@@ -353,13 +320,7 @@ async def test_resolve_empty_allowlist_returns_none(
     ],
 )
 async def test_no_failure_path_ever_reports_a_write(
-    always_current,
-    db_session,
-    test_user,
-    fake_integration_spec_factory,
-    integration_crypto_keys,
-    clean_integration_registry,
-    failure,
+    db_session, test_user, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry, failure
 ):
     registry.register(fake_integration_spec_factory(executor_result=failure))
     await _make_connection(db_session, test_user.workspace_id)
@@ -370,7 +331,7 @@ async def test_no_failure_path_ever_reports_a_write(
         {"service_id": 42},
         enabled_connection_ids=None,
         direction=None,
-        is_current=always_current,
+        is_current=_always_current,
     )
 
     assert result is not None
@@ -380,23 +341,18 @@ async def test_no_failure_path_ever_reports_a_write(
 
 
 async def test_a_transient_failure_propagates_instead_of_claiming_nothing_happened(
-    always_current,
-    db_session,
-    test_user,
-    fake_integration_spec_factory,
-    integration_crypto_keys,
-    clean_integration_registry,
+    db_session, test_user, fake_integration_spec_factory, integration_crypto_keys, clean_integration_registry
 ):
     registry.register(fake_integration_spec_factory(executor_result=IntegrationTransientError("upstream down")))
     connection = await _make_connection(db_session, test_user.workspace_id)
 
     with pytest.raises(IntegrationTransientError):
         await dispatch_integration_tool(
-            test_user.workspace_id, "yclients_book_appointment", {"service_id": 42}, None, None, always_current
+            test_user.workspace_id, "yclients_book_appointment", {"service_id": 42}, None, None, _always_current
         )
 
     await db_session.refresh(connection)
-    assert connection.status == IntegrationStatusEnum.ACTIVE  # transient is not the connection's fault
+    assert connection.status == IntegrationStatusEnum.ACTIVE
     assert connection.last_error is None
 
 

@@ -23,7 +23,6 @@ def test_allows_regular_providers():
 
 
 def test_allows_privacy_relays():
-    # Legitimate privacy users — deliberately not screened.
     assert not is_disposable_email("user@simplelogin.io")
     assert not is_disposable_email("user@duck.com")
     assert not is_disposable_email("user@mozmail.com")

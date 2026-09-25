@@ -1,7 +1,6 @@
 import pytest
 from pydantic_ai.models.test import TestModel
 from sqlalchemy import select
-from tests.e2e.seed import KB_ASSISTANT_KB, _attach_price_list
 
 from src.ai.agents.kb_qualifier_agent import kb_qualifier_agent, normalize_knowledge_text
 from src.ai.agents.specialty_agent import specialty_agent
@@ -11,6 +10,7 @@ from src.models.assistant import assistant_knowledge_documents
 from src.models.knowledge_document import KnowledgeDocument
 from src.services.knowledge import KnowledgeService
 from src.services.knowledge_backends import FakeKnowledgeBackend
+from tests.e2e.seed import KB_ASSISTANT_KB, _attach_price_list
 
 
 @pytest.mark.parametrize("processing_fails", [False, True])
@@ -37,9 +37,9 @@ async def test_fake_price_seed_keeps_normalization_local_and_restores_the_agent(
     with kb_qualifier_agent.override(model=original_model):
         if processing_fails:
             with pytest.raises(RuntimeError, match="seed processing failed"):
-                await _attach_price_list(db_session, assistant.workspace_id, assistant)
+                await _attach_price_list(db_session, assistant.workspace_id, assistant, KB_ASSISTANT_KB)
         else:
-            await _attach_price_list(db_session, assistant.workspace_id, assistant)
+            await _attach_price_list(db_session, assistant.workspace_id, assistant, KB_ASSISTANT_KB)
         assert original_model.last_model_request_parameters is None
         await normalize_knowledge_text("Проверка восстановления модели")
         assert original_model.last_model_request_parameters is not None

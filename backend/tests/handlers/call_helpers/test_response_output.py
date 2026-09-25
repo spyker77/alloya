@@ -37,23 +37,20 @@ def unclassified(*tool_names: str) -> ToolClassification:
     return ToolClassification(frozenset(tool_names), frozenset(tool_names), frozenset(tool_names))
 
 
-# muted filler → not shown
-
-
 def test_produced_real_turn():
     heard = ResponseOutput("Здравствуйте", [], False, narrated_search=False)
-    assert heard.produced_real_turn(heard=True) is True  # caller heard an answer
+    assert heard.produced_real_turn(heard=True) is True
     assert heard.produced_real_turn(heard=False) is False
-    assert ResponseOutput("", [], True, narrated_search=False).produced_real_turn(False) is True  # a real tool ran
-    assert ResponseOutput("Секунду.", [], False, narrated_search=True).produced_real_turn(True) is False  # heard filler
-    assert ResponseOutput("", [], False, narrated_search=False).produced_real_turn(False) is False  # nothing
+    assert ResponseOutput("", [], True, narrated_search=False).produced_real_turn(False) is True
+    assert ResponseOutput("Секунду.", [], False, narrated_search=True).produced_real_turn(True) is False
+    assert ResponseOutput("", [], False, narrated_search=False).produced_real_turn(False) is False
 
 
 def test_dead_turn_recovery_command_forbids_tools():
     cmd = dead_turn_recovery_command()
     assert cmd["type"] == "response.create"
-    assert cmd["response"]["tool_choice"] == "none"  # can't re-trigger the flaky server-side tool
-    assert cmd["response"]["instructions"]  # nudge to answer directly out loud
+    assert cmd["response"]["tool_choice"] == "none"
+    assert cmd["response"]["instructions"]
 
 
 def test_every_kb_spoken_arm_forbids_narrating_the_search():
@@ -154,7 +151,7 @@ async def test_process_dispatches_structured_tool_call(output):
 
     dispatch.assert_awaited_once()
     assert dispatch.await_args.args[0]["name"] == "end_call"
-    assert out.dispatched_tool is True  # a real client tool ran → not a dead turn
+    assert out.dispatched_tool is True
 
 
 async def test_process_joins_text_and_dispatches_nothing():
@@ -183,7 +180,7 @@ async def test_process_recovers_leaked_tool_call_from_text():
 
     dispatch.assert_awaited_once()
     assert dispatch.await_args.args[0]["name"] == "end_call"
-    assert "end_call" not in out.text  # the leaked JSON is stripped from the visible text
+    assert "end_call" not in out.text
 
 
 async def test_process_strips_leaked_file_search_without_dispatch():
@@ -192,10 +189,10 @@ async def test_process_strips_leaked_file_search_without_dispatch():
 
     out = await process_response_output(_completed(output), names("file_search"), dispatch)
 
-    assert out.text == ""  # the leaked JSON never reaches the transcript
-    dispatch.assert_not_called()  # server-side tool — not our job to run
+    assert out.text == ""
+    dispatch.assert_not_called()
     assert out.dispatched_tool is False
-    assert out.narrated_search is True  # narrated (not executed) → the handler must re-prompt for a real answer
+    assert out.narrated_search is True
 
 
 async def test_narrated_file_search_after_filler_flags_narrated():
@@ -210,7 +207,7 @@ async def test_narrated_file_search_after_filler_flags_narrated():
 
     out = await process_response_output(_completed(output), names("file_search"), dispatch)
 
-    assert out.text == "Секунду, уточню."  # filler kept, tag + JSON stripped
+    assert out.text == "Секунду, уточню."
     assert out.narrated_search is True
     dispatch.assert_not_called()
 
@@ -256,7 +253,7 @@ async def test_canary_warns_when_tool_name_survives(caplog):
     with caplog.at_level(logging.WARNING, logger="src.handlers.call_helpers.response_output"):
         out = await process_response_output(_completed(output), names("end_call"), dispatch, log_id="T")
     assert "leaked into transcript" in caplog.text
-    assert "end_call" in out.text  # detector only — recovery (the whitelist) is what would strip it
+    assert "end_call" in out.text
     dispatch.assert_not_called()
 
 
@@ -308,7 +305,7 @@ _WRAPS = {"bare": "%s", "prefix": "Минутку. %s", "suffix": "%s Готов
 _SANITIZED = [
     ('{"name":"%s","arguments":{}}', ("end_call", "transfer_to_assistant", "file_search")),
     ("<%s>", ("end_call", "transfer_to_assistant", "file_search")),
-    ('<%s query="возможности">', ("file_search", "tool_search", "поиск_по_базе")),  # query attr → any name
+    ('<%s query="возможности">', ("file_search", "tool_search", "поиск_по_базе")),
     ('```json\n{"name":"%s"}\n```', ("end_call", "file_search")),
 ]
 _NAME_AGNOSTIC = [
@@ -342,9 +339,8 @@ async def test_an_invented_name_json_envelope_is_stripped_from_speech():
     assert not _machinery(await _committable('Минутку. {"name":"tool_search","arguments":{}}'))
 
 
-@pytest.mark.xfail(reason="an invented-name bare tag isn't stripped when unrecoverable", strict=True)
-async def test_grid_invented_name_without_query_known_gap():
-    assert not _machinery(await _committable("Минутку. <tool_search>"))
+async def test_an_invented_name_bare_tag_is_stripped_from_speech():
+    assert await _committable("Минутку. <tool_search>") == "Минутку."
 
 
 async def test_a_narrated_external_write_is_refused():

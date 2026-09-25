@@ -10,7 +10,7 @@ import {
 	type CallStatusType
 } from '$lib/constants';
 import * as m from '$lib/i18n/messages-shared';
-import { callCounterparty, parseUTCDate, resolveTurnPlacement } from '$lib/utils';
+import { callCounterparty, mergeTranscriptRow, parseUTCDate } from '$lib/utils';
 import { liveWebSocket, type WebSocketEvent } from './websocket.svelte';
 
 export interface LiveTranscriptMessage {
@@ -150,14 +150,19 @@ class LiveCallsStore {
 
 	#acceptSnapshot(snapshot: LiveCall) {
 		const current = this.#calls.get(snapshot.id);
-		const messages = [...(current?.messages ?? [])];
+		let messages = current?.messages ?? [];
 		for (const message of snapshot.messages) {
-			const placement = resolveTurnPlacement(messages, message, false, (row) => row);
-			if (placement.action === 'replace') messages[placement.index] = message;
-			else if (placement.action === 'append') messages.push(message);
+			messages = mergeTranscriptRow(
+				messages,
+				message,
+				false,
+				(row) => row,
+				message,
+				() => message
+			);
 		}
 		const call = current && CALL_TERMINAL_STATUS[current.status as CallStatusType] ? current : snapshot;
-		this.#calls.set(snapshot.id, { ...call, messages: messages.sort((a, b) => a.sequence - b.sequence) });
+		this.#calls.set(snapshot.id, { ...call, messages });
 	}
 
 	#onCallStarted(event: Extract<WebSocketEvent, { type: 'call_started' }>) {
@@ -176,48 +181,34 @@ class LiveCallsStore {
 		if (!call) return;
 
 		const content = event.message.message || '';
-		const placement = resolveTurnPlacement(
-			call.messages,
-			{
-				speaker: event.message.speaker,
-				content,
-				interrupted: event.message.interrupted,
-				sequence: event.message.sequence,
-				updated_at: event.message.updated_at
-			},
-			Boolean(event.message.replaces_open_turn),
-			(row) => row
-		);
-		if (placement.action === 'drop') return;
-
-		if (placement.action === 'replace') {
-			const messages = [...call.messages];
-			messages[placement.index] = {
-				...messages[placement.index],
-				content,
-				interrupted: Boolean(event.message.interrupted),
-				updated_at: event.message.updated_at
-			};
-			this.#calls.set(event.call_id, { ...call, messages });
-			return;
-		}
-
-		const newMessage: LiveTranscriptMessage = {
+		const interrupted = Boolean(event.message.interrupted);
+		const created: LiveTranscriptMessage = {
 			speaker: event.message.speaker as SpeakerType,
 			kind: event.message.kind ?? MessageKind.SPEECH,
 			content,
-			interrupted: Boolean(event.message.interrupted),
+			interrupted,
 			sequence: event.message.sequence ?? call.messages.reduce((max, row) => Math.max(max, row.sequence), -1) + 1,
 			created_at: event.message.created_at ?? event.timestamp,
 			updated_at: event.message.updated_at ?? null,
 			audio_offset_ms: event.message.audio_offset_ms ?? null,
 			action_outcome: event.message.action_outcome ?? null
 		};
-
-		this.#calls.set(event.call_id, {
-			...call,
-			messages: [...call.messages, newMessage]
-		});
+		const messages = mergeTranscriptRow(
+			call.messages,
+			{
+				speaker: event.message.speaker,
+				content,
+				interrupted,
+				sequence: event.message.sequence,
+				updated_at: event.message.updated_at
+			},
+			Boolean(event.message.replaces_open_turn),
+			(row) => row,
+			created,
+			(current) => ({ ...current, content, interrupted, updated_at: event.message.updated_at })
+		);
+		if (messages === call.messages) return;
+		this.#calls.set(event.call_id, { ...call, messages });
 	}
 
 	#onCallEnded(event: Extract<WebSocketEvent, { type: 'call_ended' }>) {

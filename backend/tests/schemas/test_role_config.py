@@ -11,8 +11,6 @@ from src.enums.assistant import (
 )
 from src.schemas.role_config import ROLE_CONFIGS
 
-# Roles that handle inbound calls only (never dial out). Auto-retry on missed
-# calls makes no sense for these since there's no prior outbound attempt.
 INBOUND_ONLY_ROLES = {AgentRoleEnum.SUPPORT_AGENT, AgentRoleEnum.CUSTOM}
 
 CYRILLIC_RE = re.compile(r"[а-яА-ЯёЁ]")
@@ -27,7 +25,7 @@ def test_role_has_config(role):
 def test_role_has_non_empty_prompt(role):
     cfg = ROLE_CONFIGS[role]
     assert cfg.default_prompt
-    assert len(cfg.default_prompt) > 100  # substantial guidance, not a placeholder
+    assert len(cfg.default_prompt) > 100
 
 
 @pytest.mark.parametrize("role", list(AgentRoleEnum))
@@ -61,7 +59,6 @@ def test_role_first_message_matches_mode(role):
     if cfg.default_first_message_mode == FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST:
         assert cfg.default_first_message
         assert CYRILLIC_RE.search(cfg.default_first_message)
-    # user-speaks-first roles may have None or empty; no assertion on content.
 
 
 @pytest.mark.parametrize("role", list(AgentRoleEnum))

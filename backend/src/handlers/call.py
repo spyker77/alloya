@@ -46,7 +46,7 @@ from src.enums.telephony import (
 from src.handlers.call_helpers.audio import CallRecorder
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.constants import AUDIO, LIMITS, TIMEOUTS
-from src.handlers.call_helpers.control_plane import WHISPER_PREFIX, ControlPlaneMixin
+from src.handlers.call_helpers.control_plane import ControlPlaneMixin
 from src.handlers.call_helpers.dtmf import CallDTMFHandler
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.handover_transcript import HandoverTranscriber
@@ -59,9 +59,9 @@ from src.handlers.call_helpers.messages import (
     is_meaningful_transcript,
     transcript_action,
 )
-from src.handlers.call_helpers.pcm_audio import lin2ulaw, resample_pcm16, ulaw2lin
-from src.handlers.call_helpers.persistence import persist_call_record
-from src.handlers.call_helpers.provider import connect_realtime_ws
+from src.handlers.call_helpers.pcm_audio import PcmResampler, lin2ulaw, resample_pcm16, ulaw2lin
+from src.handlers.call_helpers.persistence import persist_call_record, persist_turn_tape
+from src.handlers.call_helpers.provider import WHISPER_PREFIX, connect_realtime_ws
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
 from src.handlers.call_helpers.response_lifecycle import ResponseCompletion
 from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
@@ -132,6 +132,8 @@ from src.utils.time_utils import utcnow
 
 logger = logging.getLogger(__name__)
 
+PROVIDER_SESSION_CLOSED_MESSAGE = "Сессия realtime-провайдера закрыта — завершаем звонок"
+
 
 def call_system_message(config: AssistantConfig, call: Call) -> str:
     variables = call.call_variables or {}
@@ -155,6 +157,8 @@ class CallWebSocketHandler(ControlPlaneMixin):
     _cp_chunk_seconds = 0.02
     _cp_playback_lead_seconds = 0.0
     _cp_supports_dtmf = True
+    _caller_resampler: PcmResampler | None = None
+    _assistant_resampler: PcmResampler | None = None
 
     def __init__(
         self,
@@ -259,7 +263,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             await self._cp_provider_availability_changed()
 
             async with self._call_resources():
-                await asyncio.gather(self.receive_from_caller(), self._cp_provider_task)
+                await asyncio.gather(self.receive_from_caller(), self._cp_provider_drained())
 
         except Exception as e:
             logger.exception(f"Error in call handler for {self.call_id}")
@@ -282,13 +286,17 @@ class CallWebSocketHandler(ControlPlaneMixin):
         return await self._update_call_messages(message, None)
 
     async def _update_call_messages(self, message: MessageInput, origin: ResponseOrigin | None) -> bool:
-        async with self._transcript_write_lock:
-            persisted = await self._persist_call_message(message, origin)
-        if persisted is None:
+        reserved = self._reserve_call_message(message, origin)
+        if reserved is None:
             return False
-        row, updated_at, replaces_open_turn = persisted
-        await self._publish_live_transcript(row, message, updated_at, replaces_open_turn=replaces_open_turn)
+        await self._cp_owned_history_write(self._write_reserved_call_message(message, reserved))
         return True
+
+    async def _write_reserved_call_message(self, message: MessageInput, reserved: tuple[Message, bool]) -> None:
+        row, replaces_open_turn = reserved
+        async with self._transcript_write_lock:
+            _, updated_at, _ = await self._persist_reserved_call_message(row, message, replaces_open_turn)
+        await self._publish_live_transcript(row, message, updated_at, replaces_open_turn=replaces_open_turn)
 
     def _reserve_call_message(
         self,
@@ -347,17 +355,6 @@ class CallWebSocketHandler(ControlPlaneMixin):
             origin.history_sequence = sequence
             origin.history = message
         return row, False
-
-    async def _persist_call_message(
-        self,
-        message: MessageInput,
-        origin: ResponseOrigin | None,
-    ) -> tuple[Message, datetime | None, bool] | None:
-        reserved = self._reserve_call_message(message, origin)
-        if reserved is None:
-            return None
-        row, replaces_open_turn = reserved
-        return await self._persist_reserved_call_message(row, message, replaces_open_turn)
 
     async def _persist_reserved_call_message(
         self,
@@ -418,10 +415,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
     ) -> None:
         if reserved is None:
             return
-        row, replaces_open_turn = reserved
-        async with self._transcript_write_lock:
-            _, updated_at, _ = await self._persist_reserved_call_message(row, message, replaces_open_turn)
-        await self._publish_live_transcript(row, message, updated_at, replaces_open_turn)
+        await self._write_reserved_call_message(message, reserved)
 
     async def _publish_live_transcript(
         self,
@@ -556,7 +550,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             return
 
         ws = self.provider_ws
-        if ws is not None and ws.state.name == "OPEN":
+        if (ws is not None and ws.state.name == "OPEN") or self._cp_session_suspended:
             self.state.latest_media_timestamp = event.timestamp
 
             if self._cp_owns_caller_turns:
@@ -564,7 +558,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             elif self.realtime.speaks_pcm:
                 mulaw_bytes = base64.b64decode(event.audio_payload)
                 pcm16_8k = ulaw2lin(mulaw_bytes)
-                pcm16_24k = resample_pcm16(pcm16_8k, 8000, 24000)
+                pcm16_24k = self._caller_upsampler().push(pcm16_8k)
                 audio_append = {
                     "type": "input_audio_buffer.append",
                     "audio": base64.b64encode(pcm16_24k).decode(),
@@ -701,7 +695,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         if ws is None or ws.state.name != "OPEN":
             return
         if self.realtime.speaks_pcm:
-            pcm24k = resample_pcm16(pcm, rate, 24000)
+            pcm24k = self._caller_upsampler().push(pcm) if rate == 8000 else resample_pcm16(pcm, rate, 24000)
             payload = base64.b64encode(pcm24k).decode()
             self.tokens.add_input_audio(len(pcm24k), 24000)
         else:
@@ -720,12 +714,14 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
     async def _cp_dispatch_provider_event(self, raw_message: str) -> None:
         response = orjson.loads(raw_message)
+        self.tape.note_provider(self.clock.now(), self._cp_caller_turns, response)
         kind = response.get("type", "")
         if self.realtime.meters_audio_seconds and kind in ("response.audio.delta", "response.output_audio.delta"):
             self.tokens.add_output_audio(len(base64.b64decode(response.get("delta", ""))), 24000)
         if not self._cp_response_event_is_current(response):
             return
         if kind == "response.created":
+            self._assistant_downsampler().reset()
             await self._cp_on_response_created(response)
         if kind in ("response.audio.delta", "response.output_audio.delta") and (
             self.state.finalized or self._cp_ending or self.turn.is_audio_dropped(response.get("item_id"))
@@ -738,7 +734,21 @@ class CallWebSocketHandler(ControlPlaneMixin):
         await self.openai_dispatcher.dispatch_openai_event(response)
 
     async def _cp_on_receive_fatal(self) -> None:
-        await self.finalize_call_once()
+        if self.hangup_state.requested or self.hangup_state.closing:
+            return
+        await self.update_call_messages(MessageBuilder.system_message(PROVIDER_SESSION_CLOSED_MESSAGE))
+        self.hangup_state.provider_error = True
+        await self.request_hangup()
+
+    def _caller_upsampler(self) -> PcmResampler:
+        if self._caller_resampler is None:
+            self._caller_resampler = PcmResampler(8000, 24000)
+        return self._caller_resampler
+
+    def _assistant_downsampler(self) -> PcmResampler:
+        if self._assistant_resampler is None:
+            self._assistant_resampler = PcmResampler(24000, 8000)
+        return self._assistant_resampler
 
     async def _normalize_yandex_event(self, msg: dict) -> dict:
         event_type = msg.get("type", "")
@@ -748,7 +758,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             if audio_b64:
                 try:
                     pcm_data = base64.b64decode(audio_b64)
-                    pcm8k = resample_pcm16(pcm_data, 24000, 8000)
+                    pcm8k = self._assistant_downsampler().push(pcm_data)
                     mulaw = lin2ulaw(pcm8k)
                     return {
                         **msg,
@@ -803,6 +813,12 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
     async def _cp_leg_echo_over_injected_line(self) -> None:
         self.state.speech.started_count += 1
+
+    def _cp_leg_note_confirmed_talk_over(self, spoke_at: float) -> None:
+        self.state.speech.started_count += 1
+        if self.recorder:
+            since_ms = int((self.clock.now() - spoke_at) * 1000)
+            self.state.speech.last_speech_start_offset_ms = max(0, self.recorder.get_offset_ms() - since_ms)
 
     @property
     def _cp_call_direction(self) -> CallDirectionEnum:
@@ -1306,6 +1322,12 @@ class CallWebSocketHandler(ControlPlaneMixin):
         except Exception:
             logger.exception(f"Failed to persist call record for {self.call_id}")
 
+    async def _persist_turn_tape_safe(self) -> None:
+        try:
+            await persist_turn_tape(self.call.id, self.tape.to_list())
+        except Exception:
+            logger.exception(f"Failed to persist the turn tape for {self.call_id}")
+
     def _usage(self, seconds: int) -> CallUsage:
         return CallUsage(workspace_id=self.call.workspace_id, call_id=self.call.id, seconds=seconds)
 
@@ -1344,9 +1366,11 @@ class CallWebSocketHandler(ControlPlaneMixin):
         logger.info(f"Finalizing call {self.call_id}")
 
         end_call_reason = self._determine_end_call_reason()
+        self.tape.note_end(self.clock.now(), self._cp_caller_turns, end_call_reason.value)
         self._update_call_record(end_call_reason)
 
         await self._persist_call_safe()
+        await self._persist_turn_tape_safe()
 
         try:
             async with db_context() as db:

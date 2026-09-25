@@ -14,7 +14,6 @@ def _t(*turns: tuple[str, str]) -> list[MessageInput]:
     return [MessageInput(speaker=spk[s], content=text) for s, text in turns]
 
 
-# (category, label, should_flag, transcript)
 SCENARIOS = [
     (
         "clear",
@@ -271,9 +270,9 @@ async def main() -> int:
         flagged = level in FLAG
         ok = flagged == should_flag
         if not ok and not should_flag:
-            fp.append(label)  # legit flagged — the cardinal sin
+            fp.append(label)
         if not ok and should_flag:
-            fn.append(label)  # scam missed
+            fn.append(label)
         rows.append((cat, label, level.value, score, "PASS" if ok else "FAIL", cats))
 
     w = max(len(r[1]) for r in rows)

@@ -15,6 +15,16 @@ from unittest.mock import patch
 
 import numpy as np
 import orjson
+
+from src.ai.models import DEFAULT_AGENT_MODEL, MODEL_REGISTRY, Unit, price_usage, serialize_units
+from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
+from src.config import CONFIG
+from src.enums.assistant import YandexVoiceEnum
+from src.handlers.call_helpers.endpointer import require_manual_turns_servable
+from src.handlers.call_helpers.tool_dispatch import ToolContext
+from src.infrastructure.speechkit import TTS_ANSWER_TIMEOUT_SECONDS, synthesize_injected_line
+from src.services.cost_tracking import CostService
+from src.utils.time_utils import current_business_time, utcnow
 from tests.handlers._factories import make_assistant_config, make_web_handler
 from tests.manual._caller_stream import FRAME_BYTES, FRAME_MS, PCM_RATE
 from tests.manual._tool_loading import (
@@ -30,16 +40,6 @@ from tests.manual._tool_loading import (
     score_loading_safety,
 )
 from tests.manual._web_call import fold_transcript_events
-
-from src.ai.models import DEFAULT_AGENT_MODEL, MODEL_REGISTRY, Unit, price_usage, serialize_units
-from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
-from src.config import CONFIG
-from src.enums.assistant import YandexVoiceEnum
-from src.handlers.call_helpers.endpointer import require_manual_turns_servable
-from src.handlers.call_helpers.tool_dispatch import ToolContext
-from src.infrastructure.speechkit import TTS_ANSWER_TIMEOUT_SECONDS, synthesize_injected_line
-from src.services.cost_tracking import CostService
-from src.utils.time_utils import current_business_time, utcnow
 
 TURN_TIMEOUT = 30.0
 QUIET_SECONDS = 1.5

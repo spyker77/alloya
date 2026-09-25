@@ -106,7 +106,7 @@ async def test_place_outbound_call_scheduled(db_session, test_user, test_assista
         )
     assert call.status == CallStatusEnum.SCHEDULED
     assert call.scheduled_at is not None
-    task.kiq.assert_not_awaited()  # the scheduler fires it later — not enqueued now
+    task.kiq.assert_not_awaited()
 
 
 async def test_place_outbound_call_rejects_past_schedule(db_session, test_user, test_assistant, create_phone_number):

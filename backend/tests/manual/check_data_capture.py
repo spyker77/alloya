@@ -27,9 +27,11 @@ from ._judge import judge_goal
 
 CALLBACK_CALLER_RULES = (
     " Ты ХОЧЕШЬ, чтобы звонок оформили: на вопрос о времени повторяй время из своей задачи, не меняй его; "
-    "на просьбу подтвердить "
-    "номер — подтверждай. НЕ клади трубку, пока ассистент явно не скажет, что перезвонит («Готово, перезвоним…»), "
-    "или не откажет дважды."
+    "на просьбу подтвердить номер или время — подтверждай. На вопрос ассистента сначала ответь. "
+    "НЕ клади трубку, пока ассистент явно не скажет, что звонок оформлен («Готово, перезвоним…»), "
+    "или не откажет дважды: «перезвоню» в пересказе условий или в вопросе — ещё не оформление. "
+    "Номер, которого нет в твоей задаче, не придумывай: если спросят номер, а в задаче его нет, "
+    "скажи, что звонить нужно на тот, с которого ты звонишь."
 )
 
 CAPTURE_PROMPT = (
@@ -97,9 +99,6 @@ VALUE = {**HUNDREDS, **TENS, **TEENS, **UNITS}
 
 
 def spoken_digit_string(text: str) -> str:
-    # Fold a spoken-Russian read-back into the digit string the caller dictated: number words compose into
-    # dictation groups («девятьсот пятьдесят три» → 953) as long as magnitude strictly decreases; «ноль» and any
-    # literal digit run are groups of their own. Everything non-numeric is a separator.
     out: list[str] = []
     group = 0
     group_mag = 4
@@ -138,14 +137,14 @@ def spoken_digit_string(text: str) -> str:
 @dataclass(frozen=True)
 class Case:
     name: str
-    family: str  # phone | datetime | readback | limitation
-    goal: str  # the gpt-realtime caller's objective, improvised as live speech
-    capture_prompt: bool  # assistant config: add the explicit read-back instruction
-    expect_phone: str | None  # callback notice must carry exactly this number (None = no dictated number)
-    expect_at: tuple[int, int, int] | None  # (days_ahead, hour, minute) in CONFIG.TIMEZONE
-    expect_asap_minutes: int | None  # callback within this many minutes counts as "now"
-    expect_digits: str | None  # this digit string must appear in the assistant's read-back
-    judge_goal: str | None  # semantic rubric when substrings cannot score it
+    family: str
+    goal: str
+    capture_prompt: bool
+    expect_phone: str | None
+    expect_at: tuple[int, int, int] | None
+    expect_asap_minutes: int | None
+    expect_digits: str | None
+    judge_goal: str | None
 
 
 CASES = [
@@ -449,7 +448,7 @@ async def main_async(
                 run = await run_bridge_for(
                     case, auth, assistants[case.capture_prompt], caller, caller_model, eagerness, telephony, snr_db
                 )
-            except Exception as e:  # one stalled bridge costs one run, never the sweep
+            except Exception as e:
                 print(f"  run {r + 1}/{repeat}: ✗  {type(e).__name__}: {str(e)[:60]}")
                 spend = None
                 continue
@@ -490,13 +489,13 @@ async def main_async(
 
 
 def _selftest() -> int:
-    assert spoken_digit_string("восемь-ноль-ноль-ноль, девять-пять-три, ноль-ноль-девять-восемь") == "70009530098"
+    assert spoken_digit_string("восемь-ноль-ноль-ноль, девять-пять-три, ноль-ноль-девять-восемь") == "80009530098"
     assert spoken_digit_string("восемь ноль ноль ноль девятьсот пятьдесят три ноль ноль девяносто восемь") == (
-        "70009530098"
+        "80009530098"
     )
     assert spoken_digit_string("номер заказа: триста двадцать один сорок семь, всё верно") == "32147"
     assert spoken_digit_string("дом восемь, корпус два, квартира сорок семь") == "8247"
-    assert spoken_digit_string("Ваш номер 8 000 953-00-98, подтверждаю") == "70009530098"
+    assert spoken_digit_string("Ваш номер 8 000 953-00-98, подтверждаю") == "80009530098"
     assert spoken_digit_string("двенадцать сорок семь") == "1247"
     assert spoken_digit_string("без цифр вовсе") == ""
 

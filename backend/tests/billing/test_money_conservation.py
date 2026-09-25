@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import select, update
-from tests.conftest import MONEY_TEST_AREAS
 
 from src.enums.billing import (
     BalanceReasonEnum,
@@ -20,6 +19,7 @@ from src.services.payment import PaymentService
 from src.services.payment_errors import TopupAmountTooHigh
 from src.services.payment_purchase import TOPUP_MAX_KOPECKS
 from src.taskiq.tasks.billing import reconcile_wallet_ledger_task
+from tests.conftest import MONEY_TEST_AREAS
 
 from ._money_debt import UNTRIAGED_MONEY_SPECIFICATION_DEBT
 from ._spec import (
@@ -396,7 +396,7 @@ def test_the_money_specification_debt_list_only_names_files_that_still_exist():
 
 MONEY_GATE_EXEMPT = {
     "tests/handlers/test_call.py": "reads a Subscription for entitlement; writes no money",
-    "tests/services/test_webhooks.py": "outbound webhook delivery; the Subscription is only a fixture",
+    "tests/services/test_webhook.py": "outbound webhook delivery; the Subscription is only a fixture",
 }
 
 

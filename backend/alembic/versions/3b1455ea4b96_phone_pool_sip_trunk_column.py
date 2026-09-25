@@ -34,7 +34,6 @@ def downgrade() -> None:
             f"{pooled_count} pooled phone number(s) still exist — these are real DIDs owned at the carrier. "
             "Deprovision them at the provider before downgrading."
         )
-    # Pooled rows have no workspace and cannot survive the NOT NULL restore.
     op.execute("DELETE FROM phone_numbers WHERE workspace_id IS NULL")
     op.alter_column("phone_numbers", "workspace_id", existing_type=sa.UUID(), nullable=False)
     op.add_column("phone_numbers", sa.Column("sip_register_required", sa.Boolean(), nullable=True))

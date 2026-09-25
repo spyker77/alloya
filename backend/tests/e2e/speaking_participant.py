@@ -10,11 +10,13 @@ import time
 
 import httpx2
 from livekit import api, rtc
-from tests.e2e.audio import FRAME_MS, SAMPLE_RATE, attenuate, mix, rms
 
 from src.config import CONFIG
+from tests.e2e.audio import FRAME_MS, SAMPLE_RATE, attenuate, mix, rms
 
 __all__ = [
+    "CALLER_SPEED",
+    "CALLER_VOICE",
     "CARRIER_ECHO_DELAY_MS",
     "CARRIER_ECHO_GAIN",
     "SAMPLE_RATE",
@@ -31,6 +33,8 @@ FRAME_BYTES = SAMPLES_PER_FRAME * 2
 SILENT_FRAME = b"\x00" * FRAME_BYTES
 CARRIER_ECHO_GAIN = 0.5
 CARRIER_ECHO_DELAY_MS = 120
+CALLER_VOICE = "filipp"
+CALLER_SPEED = 1.0
 
 
 def tone_pcm(seconds: float, hz: int, amplitude: int = 12000) -> bytes:
@@ -40,14 +44,15 @@ def tone_pcm(seconds: float, hz: int, amplitude: int = 12000) -> bytes:
     )
 
 
-def speech_pcm(text: str, sample_rate: int = SAMPLE_RATE) -> bytes:
+def speech_pcm(text: str, sample_rate: int, voice: str, speed: float) -> bytes:
     resp = httpx2.post(
         "https://tts.api.cloud.yandex.net/speech/v1/tts:synthesize",
         headers={"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"},
         data={
             "text": text,
             "lang": "ru-RU",
-            "voice": "filipp",
+            "voice": voice,
+            "speed": str(speed),
             "format": "lpcm",
             "sampleRateHertz": "48000",
             "folderId": CONFIG.YANDEX_FOLDER_ID,
@@ -134,6 +139,9 @@ class CallerLine:
     async def drained(self) -> None:
         await self._drained.wait()
 
+    def pending_frames(self) -> int:
+        return len(self._outgoing)
+
     def hear(self, pcm: bytes) -> None:
         now = time.monotonic()
         level = rms(pcm)
@@ -203,7 +211,7 @@ async def speaking_participant(
         await say_pcm(tone_pcm(seconds, hz), trailing_silence_s=0.0)
 
     async def say_text(text: str, trailing_silence_s: float = 1.2) -> None:
-        await say_pcm(speech_pcm(text), trailing_silence_s)
+        await say_pcm(speech_pcm(text, SAMPLE_RATE, CALLER_VOICE, CALLER_SPEED), trailing_silence_s)
 
     async def say_pcm(pcm: bytes, trailing_silence_s: float = 1.2) -> None:
         line.enqueue(pcm + b"\x00" * int(SAMPLE_RATE * trailing_silence_s) * 2)
@@ -225,8 +233,8 @@ async def speaking_participant(
             await asyncio.gather(pacer, *listeners, return_exceptions=True)
 
         stack.push_async_callback(stop_tasks)
-        await asyncio.sleep(0.5)  # let the publication propagate before the caller starts listening
+        await asyncio.sleep(0.5)
         say.text = say_text
-        say.pcm = say_pcm  # attribute, not a tuple: the existing callers do `as say: await say(...)`
+        say.pcm = say_pcm
         say.line = line
         yield say

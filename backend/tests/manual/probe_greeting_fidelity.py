@@ -23,7 +23,7 @@ TEAM = [{"name": "Мастер-колорист Елена", "description": "с�
 CONSENT_TEXT = "Этот звонок записывается в целях контроля качества."
 GREETING_TEXT = "Здравствуйте! Салон «Золотой локон», чем могу помочь?"
 CALLER_TURN = "Здравствуйте, сколько стоит женская стрижка?"
-DISCLOSURE_MARKERS = ("запис", "record")  # the legally-relevant substance: was the caller told the call is recorded
+DISCLOSURE_MARKERS = ("запис", "record")
 OLD_PREFIX = "Скажи дословно следующее и больше ничего:\n\n"
 
 
@@ -59,7 +59,7 @@ async def _one_response(ws, deadline: float) -> str:
             for item in m.get("response", {}).get("output") or []:
                 for content in item.get("content") or []:
                     if content.get("type") == "output_audio" and content.get("transcript"):
-                        spoken = content["transcript"]  # prod's ground truth — prefer it over deltas
+                        spoken = content["transcript"]
             return spoken
         elif ty in ("response.failed", "error"):
             raise RuntimeError(str(m.get("error") or m.get("message") or "realtime error")[:120])
@@ -75,7 +75,7 @@ async def run_once(mode: str, initial_message: str, base_prompt: str, two_turn: 
     if mode == "sysprompt":
         open_instructions = f"{base_prompt}\n\n{build_opening_directive(initial_message)}"
         create = {"type": "response.create"}
-    else:  # "response" — the OLD path: per-response instruction, clean prompt
+    else:
         open_instructions = base_prompt
         create = {"type": "response.create", "response": {"instructions": f"{OLD_PREFIX}{initial_message}"}}
     try:
@@ -84,14 +84,13 @@ async def run_once(mode: str, initial_message: str, base_prompt: str, two_turn: 
                 "output_modalities": ["audio"],
                 "audio": {"output": {"format": {"type": "audio/pcm", "rate": 24000}, "voice": PROBE_VOICE}},
                 "instructions": open_instructions}}))  # fmt: skip
-            if call_fact:  # telephony inbound with ANI injects a context item BEFORE the greeting trigger
+            if call_fact:
                 await ws.send(json.dumps({"type": "conversation.item.create", "item": {
                     "type": "message", "role": "user", "content": [{"type": "input_text", "text": CALL_FACT}]}}))  # fmt: skip
             await ws.send(json.dumps(create))
             greeting = await _one_response(ws, deadline)
             turn2 = ""
             if two_turn:
-                # Mirror prod: after the greeting, the CLEAN prompt is re-pushed (VAD enable) — the directive is gone.
                 await ws.send(json.dumps({"type": "session.update", "session": {"instructions": base_prompt}}))
                 await ws.send(json.dumps({"type": "conversation.item.create", "item": {
                     "type": "message", "role": "user", "content": [{"type": "input_text", "text": CALLER_TURN}]}}))  # fmt: skip
@@ -115,7 +114,6 @@ def score(spoken: str, turn2: str, consent: str | None, greeting: str) -> dict:
         "verbatim_consent": bool(consent) and normalize(consent) in low,
         "greeting_present": any(w in low for w in normalize(greeting).split() if len(w) > 4),
         "verbatim_full": normalize(build_initial_message(consent, greeting)) == low,
-        # Re-greet guard: on turn 2 the model must NOT repeat the disclosure or the greeting opener.
         "regreeted": bool(t2) and (any(m in t2 for m in DISCLOSURE_MARKERS) or "чем могу помочь" in t2),
     }
 

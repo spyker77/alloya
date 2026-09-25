@@ -3,9 +3,9 @@ import json
 from pathlib import Path
 
 import numpy as np
-from tests.manual._speechkit_probe import to_wav
 
 from src.infrastructure.speechkit import get_ai_studio, synthesize_injected_line
+from tests.manual._speechkit_probe import to_wav
 
 from ._audio import decode_to_16k
 

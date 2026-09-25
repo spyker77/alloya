@@ -10,7 +10,7 @@ from src.handlers.call_helpers.constants import AUDIO
 
 LEVELS = [1, 5, 10, 25, 50, 100]
 FRAME = b"\x10\x00" * (AUDIO.FRAME_BYTES // 2)
-DRIFT_BUDGET = 0.10  # a tape 10% off the wall time it lived is no longer a faithful record
+DRIFT_BUDGET = 0.10
 
 
 def feed(recorder: CallRecorder, seconds: float, stop: threading.Event) -> None:

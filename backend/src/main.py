@@ -3,10 +3,12 @@ import logging
 import re
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
+from typing import Any
 
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.routing import APIRoute
+from pydantic.json_schema import models_json_schema
 
 from src.ai.models import MODEL_REGISTRY, REALTIME_TO_CHAT_MODEL
 from src.api.analytics import router as analytics_router
@@ -57,6 +59,7 @@ from src.middleware import (
     setup_exception_handlers,
 )
 from src.schemas.campaign import MAX_CALL_LIST_CONTACTS
+from src.schemas.live_events import live_event_models
 from src.services.assistant import MAX_AVATAR_SIZE
 from src.services.demo import ensure_demo_assistant
 from src.services.knowledge import MAX_FILE_SIZE
@@ -203,5 +206,23 @@ api_router.include_router(playground_router, include_in_schema=False)
 api_router.include_router(live_router, include_in_schema=False)
 
 app.include_router(api_router)
+
+_route_openapi = app.openapi
+
+
+def _openapi_with_live_events() -> dict[str, Any]:
+    if app.openapi_schema is None:
+        schema = _route_openapi()
+        _, definitions = models_json_schema(
+            [(model, "serialization") for model in live_event_models()],
+            ref_template="#/components/schemas/{model}",
+        )
+        components = schema.setdefault("components", {}).setdefault("schemas", {})
+        for name, definition in definitions["$defs"].items():
+            components.setdefault(name, definition)
+    return app.openapi_schema
+
+
+app.openapi = _openapi_with_live_events
 
 app.mount("/mcp", build_mcp_app())

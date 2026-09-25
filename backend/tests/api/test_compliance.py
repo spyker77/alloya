@@ -181,7 +181,6 @@ async def test_export_cross_workspace_isolation(
     )
     await db_session.commit()
 
-    # The owner of the call can see it.
     response = await test_client.get(
         "/compliance/export",
         params={"phone_number": "+7917012345"},
@@ -190,7 +189,6 @@ async def test_export_cross_workspace_isolation(
     assert response.status_code == 200
     assert response.json()["total_calls"] == 1
 
-    # A user in a different workspace cannot.
     third_user = await create_test_user()
     response2 = await test_client.get(
         "/compliance/export",
@@ -236,8 +234,8 @@ async def test_erase_deletes_calls_and_recordings(test_client, auth_headers, cre
 @pytest.mark.parametrize(
     "has_matching_calls,expected_calls_deleted",
     [
-        (True, 0),  # campaign has the phone but no calls match — still scrubs
-        (False, 0),  # no calls at all — still scrubs campaigns
+        (True, 0),
+        (False, 0),
     ],
     ids=["with_unrelated_calls", "without_any_calls"],
 )
@@ -253,7 +251,6 @@ async def test_erase_scrubs_campaigns(
 ):
     monkeypatch.setattr("src.services.compliance.delete_file", AsyncMock())
     if has_matching_calls:
-        # Create a call that does NOT match the target phone.
         await create_call(
             direction=CallDirectionEnum.OUTGOING,
             called_number="+1555999999",
@@ -342,7 +339,6 @@ async def test_erase_cross_workspace_isolation(
     await db_session.commit()
 
     with patch("src.services.compliance.delete_file", new_callable=AsyncMock) as mock_delete_file:
-        # Erase from the default test_user's workspace — should not touch the other workspace's call.
         response = await test_client.post(
             "/compliance/erase", json={"phone_number": "+7917012345"}, headers=auth_headers
         )

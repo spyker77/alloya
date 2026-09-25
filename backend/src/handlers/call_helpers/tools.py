@@ -5,7 +5,6 @@ import orjson
 
 from src.handlers.call_helpers.lines import TRANSFER_FAILED_LINE, SpokenLineEnum
 from src.handlers.call_helpers.messages import MessageBuilder
-from src.handlers.call_helpers.provider import send_tool_response
 from src.handlers.call_helpers.response_output import ResponsePurposeEnum
 from src.handlers.call_helpers.state import HeardSourceEnum
 from src.handlers.call_helpers.tool_classification import NO_TOOLS, ToolClassification, classify_tools
@@ -87,13 +86,13 @@ class CallToolsExecutor:
                     return
                 if outcome.readback_missing:
                     await self.handler._cp_request_readback(name or "", args, outcome.readback_missing)
-                await self._send_tool_response(tool_call_id, name, outcome, is_current)
+                await self.handler._cp_send_tool_response(tool_call_id, name, outcome, is_current)
                 return
 
             if not is_current():
                 return
             logger.warning(f"Call {self.handler.call_id} - unknown tool '{name}' — no provider claimed it")
-            await self._send_tool_response(
+            await self.handler._cp_send_tool_response(
                 tool_call_id,
                 name,
                 IntegrationOutcome.blocked(orjson.dumps({"status": "not_available"}).decode()),
@@ -146,21 +145,3 @@ class CallToolsExecutor:
                 HeardSourceEnum.NOTICE,
                 ResponsePurposeEnum.CONTROL,
             )
-
-    async def _send_tool_response(
-        self,
-        tool_call_id: str | None,
-        tool_name: str,
-        outcome: IntegrationOutcome,
-        is_current: Callable[[], bool],
-    ):
-        await send_tool_response(
-            ws=self.handler.provider_ws,
-            tool_call_id=tool_call_id or "",
-            tool_name=tool_name,
-            outcome=outcome,
-            call_id=str(self.handler.call_id),
-            is_current=is_current,
-            system_message=self.handler._cp_session_policy(self.handler.system_message),
-            tools=self.handler._cp_tools,
-        )

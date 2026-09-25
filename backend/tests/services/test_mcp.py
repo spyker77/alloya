@@ -39,7 +39,7 @@ async def test_create_validates_and_stores_encrypted_token(db_session, test_user
     assert conn.id is not None
     assert conn.auth_type == McpAuthTypeEnum.BEARER
     assert conn.encrypted_credentials != b"secret-token"
-    assert svc.auth_headers(conn) == {"Authorization": "Bearer secret-token"}  # round-trips
+    assert svc.auth_headers(conn) == {"Authorization": "Bearer secret-token"}
 
 
 async def test_create_sse_transport(db_session, test_user):
@@ -56,7 +56,7 @@ async def test_create_client_error_502_no_row(db_session, test_user):
     with pytest.raises(HTTPException) as exc:
         await svc.create_connection(test_user.workspace_id, _payload())
     assert exc.value.status_code == 502
-    assert await svc.list_connections(test_user.workspace_id) == []  # validation failed → nothing stored
+    assert await svc.list_connections(test_user.workspace_id) == []
 
 
 async def test_create_url_not_allowed_400(db_session, test_user):
@@ -132,12 +132,20 @@ async def test_bearer_without_a_token_is_rejected(db_session, test_user):
 @pytest.mark.parametrize(
     "headers",
     [
-        {},  # nothing to authenticate with
-        {"Host": "evil.example.com"},  # transport-owned, would rewrite our own request
+        {},
+        {"Host": "evil.example.com"},
         {"Content-Length": "0"},
-        {"X Bad Name": "v"},  # not a valid header token
-        {"X-Auth": "line-one\r\nX-Injected: 1"},  # header splitting
+        {"X Bad Name": "v"},
+        {"X-Auth": "line-one\r\nX-Injected: 1"},
         {"X-Auth": ""},
+    ],
+    ids=[
+        "no-headers",
+        "host-is-transport-owned",
+        "content-length-is-transport-owned",
+        "invalid-header-name",
+        "header-splitting",
+        "empty-value",
     ],
 )
 async def test_custom_headers_are_validated(db_session, test_user, headers):

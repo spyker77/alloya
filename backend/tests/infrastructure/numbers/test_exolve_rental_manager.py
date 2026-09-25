@@ -42,7 +42,7 @@ async def test_list_catalog_folds_type_and_category():
         }
     )
     catalog = await _manager(api).list_catalog("RU")
-    assert catalog.categories[0].name == "1104:10000"  # type+category encoded so attach() can recover them
+    assert catalog.categories[0].name == "1104:10000"
 
 
 async def test_list_regions_maps_reference_regions():
@@ -57,9 +57,9 @@ async def test_quote_returns_live_getfree_price():
         **{"v1/GetFree": {"numbers": [{"number_code": "79300655934", "subscription_fee": 150, "install_fee": 590}]}}
     )
     q = await _manager(api).quote(_SPEC)
-    assert q.monthly_fee_minor == 15000  # 150 RUB -> kopecks
+    assert q.monthly_fee_minor == 15000
     assert q.setup_fee_minor == 59000
-    api.post_non_idempotent.assert_not_awaited()  # quote is read-only — no Lock/Buy, no spend
+    api.post_non_idempotent.assert_not_awaited()
 
 
 async def test_list_available_returns_browseable_pool():
@@ -75,7 +75,7 @@ async def test_list_available_returns_browseable_pool():
     )
     nums = await _manager(api).list_available(_SPEC, limit=5)
     assert [n.e164_number for n in nums] == ["+79300655934", "+79300655935"]
-    assert nums[0].monthly_fee_minor == 15000  # 150 RUB -> kopecks
+    assert nums[0].monthly_fee_minor == 15000
     assert nums[1].setup_fee_minor == 99000
 
 
@@ -90,8 +90,8 @@ async def test_attach_is_gated_off_by_default(monkeypatch):
     api = _api()
     with pytest.raises(NumberManagementError, match="purchase is disabled"):
         await _manager(api).attach(_SPEC)
-    api.post_idempotent.assert_not_awaited()  # GetFree never reached
-    api.post_non_idempotent.assert_not_awaited()  # Lock/Buy never reached -> no spend
+    api.post_idempotent.assert_not_awaited()
+    api.post_non_idempotent.assert_not_awaited()
 
 
 async def test_attach_buys_when_enabled(monkeypatch):
@@ -108,7 +108,7 @@ async def test_attach_buys_when_enabled(monkeypatch):
     attached = await _manager(api).attach(_SPEC)
     assert attached.e164_number == "+79300655934"
     assert attached.provider_resource_id == "79300655934"
-    assert attached.monthly_fee_minor == 15000  # 150 RUB -> kopecks
+    assert attached.monthly_fee_minor == 15000
     assert attached.setup_fee_minor == 59000
     api.post_non_idempotent.assert_any_await("v1/Buy", {"number_code": 79300655934, "reserve_uid": 1001884})
 
@@ -128,7 +128,7 @@ async def test_attach_buys_the_chosen_number(monkeypatch):
             "v1/GetFree": {
                 "numbers": [
                     {"number_code": "79300655934", "subscription_fee": 150, "install_fee": 590},
-                    {"number_code": "79300655999", "subscription_fee": 990, "install_fee": 990},  # the pick
+                    {"number_code": "79300655999", "subscription_fee": 990, "install_fee": 990},
                 ]
             },
             "v1/Lock": {"Id": 1001884},
@@ -139,7 +139,7 @@ async def test_attach_buys_the_chosen_number(monkeypatch):
     spec = RentalAttachSpec(country_code="RU", category_name="1104:10000", region_id="10230", number_code="79300655999")
     attached = await _manager(api).attach(spec)
     assert attached.e164_number == "+79300655999"
-    assert attached.monthly_fee_minor == 99000  # the chosen number's price, not the first-free 150
+    assert attached.monthly_fee_minor == 99000
     api.post_non_idempotent.assert_any_await("v1/Buy", {"number_code": 79300655999, "reserve_uid": 1001884})
 
 
@@ -162,13 +162,12 @@ async def test_attach_unlocks_reservation_when_buy_fails(monkeypatch):
             return {"Id": 1001884}
         if path == "v1/Buy":
             raise NumberManagementError("Exolve v1/Buy server error: HTTP 500", status_code=500)
-        return {}  # v1/Unlock
+        return {}
 
     api.post_non_idempotent = AsyncMock(side_effect=_non_idem)
 
     with pytest.raises(NumberManagementError, match="Buy"):
         await _manager(api).attach(_SPEC)
-    # The reservation is released instead of held for the full Lock window.
     api.post_non_idempotent.assert_any_await("v1/Unlock", {"number_code": 79300655934, "uid": 1001884})
 
 
@@ -180,7 +179,7 @@ async def test_attach_buy_error_survives_unlock_failure(monkeypatch):
     async def _non_idem(path, body):
         if path == "v1/Lock":
             return {"Id": 1001884}
-        raise NumberManagementError(f"Exolve {path} server error: HTTP 500", status_code=500)  # Buy + Unlock both fail
+        raise NumberManagementError(f"Exolve {path} server error: HTTP 500", status_code=500)
 
     api.post_non_idempotent = AsyncMock(side_effect=_non_idem)
 
@@ -200,7 +199,6 @@ async def test_attach_forwards_the_bought_did_to_livekit_sip(monkeypatch):
         }
     )
     await _manager(api).attach(_SPEC)
-    # Every bought DID is auto-routed to livekit-sip — without this it's inbound-dead (SIP 603).
     api.post_idempotent.assert_any_await(
         "v1/SetCallForwarding",
         {
@@ -213,7 +211,7 @@ async def test_attach_forwards_the_bought_did_to_livekit_sip(monkeypatch):
 
 async def test_attach_raises_without_delete_when_forwarding_fails(monkeypatch):
     monkeypatch.setattr(_PURCHASE_FLAG, True)
-    monkeypatch.setattr(_STATIC_IP_CFG, "203.0.113.9")  # forwarding must be attempted for the failure path
+    monkeypatch.setattr(_STATIC_IP_CFG, "203.0.113.9")
     api = MagicMock()
     api.post_non_idempotent = AsyncMock(side_effect=lambda path, body: {"Id": 1001884} if path == "v1/Lock" else {})
 
@@ -228,13 +226,12 @@ async def test_attach_raises_without_delete_when_forwarding_fails(monkeypatch):
 
     with pytest.raises(NumberManagementError, match="SetCallForwarding"):
         await _manager(api).attach(_SPEC)
-    # The bought-but-unrouted number stays owned at Exolve — the monthly manual report reconciles it.
     assert _delete_awaits(api) == []
 
 
 async def test_attach_raises_without_delete_when_target_ip_unset(monkeypatch):
     monkeypatch.setattr(_PURCHASE_FLAG, True)
-    monkeypatch.setattr(_STATIC_IP_CFG, "")  # misconfig: no SIP route target
+    monkeypatch.setattr(_STATIC_IP_CFG, "")
     api = _api(
         **{
             "v1/GetFree": {"numbers": [{"number_code": "79300655934", "subscription_fee": 150}]},
@@ -244,4 +241,4 @@ async def test_attach_raises_without_delete_when_target_ip_unset(monkeypatch):
     )
     with pytest.raises(NumberManagementError, match="LIVEKIT_SIP_STATIC_IP"):
         await _manager(api).attach(_SPEC)
-    assert _delete_awaits(api) == []  # bought number kept; nothing may ever call v1/Delete
+    assert _delete_awaits(api) == []

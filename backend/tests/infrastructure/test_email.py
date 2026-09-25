@@ -5,8 +5,6 @@ from email.utils import parseaddr
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from aiohttp import web
-from aiohttp.test_utils import TestServer
 
 from src import logging_config
 from src.enums.telephony import CallStatusEnum, MessageKindEnum, SpeakerEnum
@@ -17,38 +15,6 @@ from src.taskiq.tasks.email import (
     send_transcript_email_task,
     send_verification_email_task,
 )
-
-
-@pytest.fixture
-async def postbox_server(monkeypatch):
-    state = {
-        "requests": [],
-        "responses": [(200, {"MessageId": "postbox-test-message"})],
-        "received": asyncio.Event(),
-        "release": None,
-    }
-
-    async def receive(request):
-        state["requests"].append({"body": await request.json(), "headers": dict(request.headers)})
-        state["received"].set()
-        if state["release"] is not None:
-            await state["release"].wait()
-        status, body = state["responses"][min(len(state["requests"]) - 1, len(state["responses"]) - 1)]
-        if status == 0:
-            request.transport.close()
-            return web.Response()
-        return web.json_response(body, status=status)
-
-    app = web.Application()
-    app.router.add_post("/v2/email/outbound-emails", receive)
-    async with TestServer(app) as server:
-        monkeypatch.setattr(email.CONFIG, "EMAIL_ENABLED", True)
-        monkeypatch.setattr(email.CONFIG, "POSTBOX_ACCESS_KEY", "postbox-test-access")
-        monkeypatch.setattr(email.CONFIG, "POSTBOX_SECRET_KEY", "postbox-test-secret")
-        monkeypatch.setattr(email.CONFIG, "POSTBOX_ENDPOINT", str(server.make_url("/")).rstrip("/"))
-        monkeypatch.setattr(email.CONFIG, "POSTBOX_REGION", "ru-central1")
-        monkeypatch.setattr(email.CONFIG, "EMAIL_DOMAIN", "alloya.ru")
-        yield state
 
 
 @pytest.mark.parametrize(

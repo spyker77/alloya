@@ -22,7 +22,7 @@ async def test_stop_campaign_cancels_undialed_calls(db_session, test_user, creat
         await db_session.refresh(call)
     assert queued.status == CallStatusEnum.CANCELLED
     assert scheduled.status == CallStatusEnum.CANCELLED
-    assert completed.status == CallStatusEnum.COMPLETED  # terminal calls untouched
+    assert completed.status == CallStatusEnum.COMPLETED
 
 
 async def test_create_campaign_with_calling_hours_round_trips(db_session, test_user, create_assistant):
@@ -38,8 +38,8 @@ async def test_create_campaign_with_calling_hours_round_trips(db_session, test_u
     campaign = await CampaignService(db_session).create_campaign(data, test_user.workspace_id, test_user.user.id)
 
     reloaded = (await db_session.execute(select(Campaign).where(Campaign.id == campaign.id))).scalar_one()
-    assert isinstance(reloaded.calling_hours["start"], str)  # JSON-safe string, not a time object
-    assert is_within_calling_hours(reloaded.calling_hours, "UTC") is True  # 00:00–23:59 every day → always open
+    assert isinstance(reloaded.calling_hours["start"], str)
+    assert is_within_calling_hours(reloaded.calling_hours, "UTC") is True
 
 
 async def test_update_campaign_calling_hours_round_trips(db_session, test_user, create_campaign):

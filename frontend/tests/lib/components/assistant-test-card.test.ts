@@ -158,3 +158,11 @@ it.each(['stop_playback', 'user_speaking', 'natural'])(
 		expect(sent.at(-2)).toMatchObject({ type: 'playback_position', item_id: 'next', played_ms: 1000 });
 	}
 );
+
+it('places a turn published after the reply that interrupted it at its own sequence', () => {
+	emit({ type: 'transcript', speaker: 'assistant', text: 'Добрый день', sequence: 0 });
+	emit({ type: 'transcript', speaker: 'user', text: 'Перебиваю', sequence: 2 });
+	emit({ type: 'transcript', speaker: 'assistant', text: 'Ответ, который перебили', sequence: 1, interrupted: true });
+	const text = document.body.textContent ?? '';
+	expect(text.indexOf('Ответ, который перебили')).toBeLessThan(text.indexOf('Перебиваю'));
+});

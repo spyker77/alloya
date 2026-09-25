@@ -24,10 +24,15 @@ These suites are deliberately a **risk-triggered local gate**, not part of `make
 target after changing the path it owns (telephony signalling, media teardown/playback, VAD, control-plane
 recovery, provider protocol, recording or deployment wiring). Run `make e2e-matrix` when a cross-cutting
 change spans several of those seams. This keeps the fast gate fast without pretending the expensive stack
-has no value. The matrix is two stacks: `make e2e-all` runs every fake-provider suite on one stack, because
-each test shapes the fake provider, classifier and SpeechKit per call, and `e2e-replyecho-noaec` keeps its own
-stack for the app-level echo-cancellation switch. Caller-driven tapes publish real audio; there is no second
-server-VAD matrix pass.
+has no value. The matrix is five stacks that run at the same time: `e2e-core`, `e2e-faults`, `e2e-journeys`
+and `e2e-carrier` partition the fake-provider suites by marker (`E2E_*_MARKERS` in the Makefile; `e2e-all` is
+their union on one stack, sequentially, for a machine that cannot host five), and `e2e-replyecho-noaec` keeps its
+own stack for the app-level echo-cancellation switch. Each stack is its own compose project with no published
+host ports, and everything a stack writes through the `./backend` bind mount — the spoken ledger, the fake
+knowledge store, the fake vendor's TLS certificate — lives under `backend/output/e2e/<project>/` (`E2E_STACK`),
+because a fake that resets or re-mints a shared file would reach into a neighbouring stack. The matrix builds the
+image once, prints one verdict line per stack and keeps a failed stack's log. Caller-driven tapes publish real
+audio; there is no second server-VAD matrix pass.
 
 `conftest.py:finalized_call` waits for the completed call and its ended media session,
 then applies the caller's selection predicate. A completed status alone precedes
@@ -65,14 +70,16 @@ provider shapes (`stall`, `acksilent`, `webstall`, `shapes`) in `test_provider_s
 | `make e2e-live` | Live-event conformance: a REAL inbound call watched on the dashboard socket — proves Мониторинг is fed |
 | `make e2e-manualturn` | Manual-turn e2e: real caller audio into the room -> bridge APM -> our endpointer -> commit -> answer. |
 | `make e2e-manualhandoff` | Manual-turn routing e2e: real caller audio -> our endpointer -> classifier ROUTE -> specialist. |
-| `make e2e-all` | Every fake-provider suite on ONE stack (the matrix minus the no-AEC variant) |
-| `make e2e-matrix` | The pre-release gate: `e2e-all`, then the no-AEC reply-echo stack |
+| `make e2e-all` | Every fake-provider suite on ONE stack, sequentially (the matrix minus the no-AEC variant) |
+| `make e2e-matrix` | The pre-release gate: `e2e-core`, `e2e-faults`, `e2e-journeys`, `e2e-carrier` and `e2e-replyecho-noaec`, concurrently, one stack each |
+| `make e2e-core` | Telephony, media loss, transfer, write, chain and recording journeys on one stack |
 | `make e2e-medialoss` | Media-loss e2e: the bridge is torn out from under a live caller; the call must record MEDIA_LOST, and a real hangup must NOT |
 | `make e2e-playback` | Playback-clock e2e: a LONG answer must not trip the idle check-in while the carrier is still playing it |
 | `make e2e-recording` | Recording e2e on its OWN stack: full ~31s call → mp3 → S3 → billed duration |
 | `make e2e-reroute` | Two-turn caller tape: routes once, then a waiting caller must NOT be routed again |
 | `make e2e-stall` | Stalled-provider e2e: caller speaks, model answers nothing → watchdog re-drives, reconnects, then ends |
 | `make e2e-telephony` | Full telephony e2e: real backend+dispatcher+livekit, fake Yandex only (no PSTN/Exolve) |
+| `make e2e-benchmark` | Turn-taking benchmark against real Yandex: the telephony noise bank per arm (alloya vs Yandex's own turn detection), 20 calls per condition on concurrent stacks, one comparison report (`tests/manual/noise_bank/README.md`) |
 | `make e2e-transfer` | Probe LiveKit teardown on a transferred SIP leg: does delete_room drop the bridged call? |
 | `make e2e-webstall` | Web-leg stall e2e: drives the real /web-call socket against a provider that answers nothing |
 | `make e2e-webbarge` | Web-leg barge-in over an INJECTED clip on the manual engine: the caller's voice must stop our check-in within a second |
@@ -81,7 +88,7 @@ provider shapes (`stall`, `acksilent`, `webstall`, `shapes`) in `test_provider_s
 
 ## Shared-stack rules
 
-One stack runs the whole matrix, so every suite is written as if another suite ran just before it:
+One stack runs a whole marker group, so every suite is written as if another suite ran just before it:
 
 - Seed and claim the shared number right before dialing (the write and chain module fixtures do); a seed made
   earlier loses the number to the next claimant and the call reaches the wrong assistant.
@@ -110,7 +117,7 @@ with the isolated backend test services through `make backend-test`.
 - **`test_fake_yandex.py`** — verifies `fake_yandex.py` (the offline Yandex realtime stand-in) emits the real
   event shapes and the `GREETING` transcript, and that a scripted tool tape puts a `function_call` item in
   `response.done` and then speaks the turn that follows the app's `function_call_output`.
-- The `YANDEX_REALTIME_BASE_URL` seam, covered by `tests/handlers/test_realtime_connect.py`.
+- The `YANDEX_REALTIME_BASE_URL` seam, covered by `tests/handlers/call_helpers/test_provider.py`.
 
 ## Layer 1 — signalling (`test_inbound_signalling.py`)
 
@@ -152,6 +159,12 @@ sits on `/api/live/ws` — the same socket `LiveCallsStore` consumes — and the
 (`active_calls` → `call_started` → `transcript_update` → `call_ended`), that the assistant's real greeting
 arrives on it, and that every field path the store reads is still emitted. Before this layer the only live-WS
 coverage was auth rejection, so a rename on the publisher side could have silently blanked Мониторинг.
+
+The frames are also a typed contract: every `BaseLiveEvent` model (`src/schemas/live_events.py`, a `Literal`
+`type`, wire fields required) is published as an OpenAPI component by `src/main.py:_openapi_with_live_events`
+(`tests/test_main.py` fails when an event is missing or not discriminable), so
+`frontend/src/lib/stores/websocket.svelte.ts:WebSocketEvent` is a union of generated types and a renamed or
+removed field fails `make frontend-check` before any call runs.
 
 It also owns `tapes/live_events.json`, recorded from a real call with `RECORD_LIVE_TAPE=1 make e2e-live` and
 replayed against the real store by `frontend/tests/lib/stores/live-calls-tape.test.ts`. That tape is the wire

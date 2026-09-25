@@ -1,11 +1,11 @@
 import asyncio
 
 import pytest
+
+from src.config import CONFIG
 from tests.e2e.caller import caller_speech_pcm, speaking_caller
 from tests.e2e.fake_yandex import ANSWER, ORDER_TURNS
 from tests.e2e.speaking_participant import SAMPLE_RATE, speaking_participant
-
-from src.config import CONFIG
 
 pytestmark = [pytest.mark.e2e, pytest.mark.manualturn]
 

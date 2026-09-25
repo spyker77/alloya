@@ -21,8 +21,6 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     op.alter_column("call_sessions", "phone_number_id", existing_type=postgresql.UUID(as_uuid=True), nullable=True)
-    # Only one live lifecycle row may own a call. Preserve history; if old data contains duplicate
-    # live rows, retain the newest and close the rest before installing the partial unique index.
     op.execute(
         """
         WITH ranked AS (
@@ -43,8 +41,6 @@ def upgrade() -> None:
         postgresql_where=sa.text("status IN ('CONNECTING', 'ACTIVE')"),
     )
 
-    # A legal evidence journal must not cascade with editable product state and a fresh attestation
-    # must append, not overwrite the statement that covered already-placed calls.
     op.drop_constraint("uq_attestation_campaign_version", "campaign_attestations", type_="unique")
     op.drop_constraint("campaign_attestations_campaign_id_fkey", "campaign_attestations", type_="foreignkey")
     op.drop_constraint("campaign_attestations_workspace_id_fkey", "campaign_attestations", type_="foreignkey")
@@ -124,7 +120,6 @@ def downgrade() -> None:
     op.drop_index("ix_compliance_audit_events_action", table_name="compliance_audit_events")
     op.drop_table("compliance_audit_events")
 
-    # Collapse the append-only journal only for a legacy downgrade that requires one row/version.
     op.execute(
         """
         DELETE FROM campaign_attestations a

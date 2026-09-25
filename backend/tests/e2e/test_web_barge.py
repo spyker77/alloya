@@ -4,9 +4,9 @@ import time
 
 import orjson
 import pytest
-from tests.e2e.caller import caller_speech_pcm
 
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
+from tests.e2e.caller import caller_speech_pcm
 
 pytestmark = [pytest.mark.e2e, pytest.mark.webbarge]
 

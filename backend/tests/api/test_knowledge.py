@@ -89,7 +89,6 @@ async def test_upload_document_member_forbidden(test_client, create_auth_headers
 
 
 async def test_sync_knowledge_queued(test_client, auth_headers, create_assistant):
-    # Per-assistant sync — endpoint iterates workspace assistants and dispatches one task each.
     await create_assistant()
     with patch("src.api.knowledge.sync_knowledge_assistant_task") as mock_task:
         mock_task.kiq = AsyncMock()
@@ -114,7 +113,6 @@ async def test_sync_knowledge_force_reason(test_client, auth_headers, create_ass
         data = response.json()
         assert data["reason"] == "force"
         assert mock_task.kiq.await_count >= 1
-        # Each kiq call is (assistant_id_str, reason_str).
         assert mock_task.kiq.call_args.args[1] == "force"
 
 
@@ -191,7 +189,6 @@ async def test_knowledge_mutations_share_retryable_cleanup_error(method, path, s
 
 
 async def test_get_document_success(test_client, auth_headers, db_session, test_user):
-    # Create a document directly in the database.
     doc = KnowledgeDocument(
         filename="test.pdf",
         original_filename="test.pdf",
@@ -236,7 +233,6 @@ async def test_download_document_success(test_client, auth_headers, db_session, 
     await db_session.commit()
     await db_session.refresh(doc)
 
-    # Put a real file in storage so get_file_url returns a presigned URL.
     await save_file(doc.storage_key, b"pdf-content", content_type="application/pdf")
 
     response = await test_client.get(f"/knowledge/{doc.id}/download", headers=auth_headers)

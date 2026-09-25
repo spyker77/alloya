@@ -1,14 +1,11 @@
 import asyncio
 import logging
 import time
+from pathlib import Path
 
 import pytest
 from livekit import api
 from sqlalchemy import select
-from tests.e2e.caller import speaking_caller
-from tests.e2e.conftest import ESCALATE_OPERATOR, await_participant, room_names
-from tests.e2e.fake_speechkit import FINAL_TEXT, PARTIAL_TEXT
-from tests.e2e.speaking_participant import speaking_participant
 
 from src.config import CONFIG
 from src.enums.billing import CostCategoryEnum
@@ -21,6 +18,10 @@ from src.models.call_session import CallSession
 from src.models.cost_event import CostEvent
 from src.models.message import Message
 from src.services.call_session import HEARTBEAT_INTERVAL_SECONDS
+from tests.e2e.caller import speaking_caller
+from tests.e2e.conftest import ESCALATE_OPERATOR, await_participant, room_names
+from tests.e2e.fake_speechkit import FINAL_TEXT, PARTIAL_TEXT
+from tests.e2e.speaking_participant import SAMPLE_RATE, decode_to_pcm, speaking_participant
 
 logger = logging.getLogger(__name__)
 
@@ -28,13 +29,15 @@ logger = logging.getLogger(__name__)
 pytestmark = [pytest.mark.e2e, pytest.mark.escalate]
 
 OPERATOR = ESCALATE_OPERATOR
-OPERATOR_IDENTITY = f"transfer-{OPERATOR}"  # LiveKitControlClient.transfer_call names the leg it dials in
+OPERATOR_IDENTITY = f"transfer-{OPERATOR}"
 OPERATOR_HANGUP_GRACE_SECONDS = 60.0
 SPEAKING_IDENTITY = "operator-voice"
 CONVERSATION_SECONDS = HEARTBEAT_INTERVAL_SECONDS + 5
 SPEECH_SECONDS = 6.0
 PAUSE_SECONDS = 4.0
-SPEECH_HZ = 1777
+SPEECH_CLIP = decode_to_pcm((Path(__file__).parent / "hesitant-monologue.mp3").read_bytes())[
+    : int(SAMPLE_RATE * SPEECH_SECONDS) * 2
+]
 
 
 async def test_escalated_call_survives_and_bills_the_whole_conversation(
@@ -73,7 +76,7 @@ async def test_escalated_call_survives_and_bills_the_whole_conversation(
         assert await await_participant(call_room, SPEAKING_IDENTITY)
         conversation_over = time.monotonic() + CONVERSATION_SECONDS
         while time.monotonic() < conversation_over:
-            await say(SPEECH_SECONDS, SPEECH_HZ)
+            await say.pcm(SPEECH_CLIP, 0.0)
             await asyncio.sleep(PAUSE_SECONDS)
 
     after = await _session_heartbeat(live.id)
@@ -126,11 +129,10 @@ async def test_escalated_call_survives_and_bills_the_whole_conversation(
 
 async def _await_finalized(finalized_call, workspace_id, call_room):
     lk = livekit_api()
-    try:  # ONLY the operator hangs up; the caller keeps holding the line, as a real caller would
+    try:
         await lk.room.remove_participant(api.RoomParticipantIdentity(room=call_room, identity=OPERATOR_IDENTITY))
     finally:
         await lk.aclose()
-    # transfer_leg lands on the COMPLETED row before the recording finishes encoding, so wait for both.
     return await finalized_call(
         workspace_id,
         lambda row: (

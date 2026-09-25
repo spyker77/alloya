@@ -42,7 +42,7 @@ def should_reflect(
 ) -> bool:
     if message_count < 2:
         return False
-    if outcome in (CallOutcomeEnum.NO_CONNECTION, CallOutcomeEnum.ERROR):
+    if outcome in (CallOutcomeEnum.NO_CONNECTION, CallOutcomeEnum.ERROR, CallOutcomeEnum.ANALYSIS_FAILED):
         return False
     if outcome == CallOutcomeEnum.RESOLVED:
         if sentiment == SentimentEnum.NEGATIVE:

@@ -24,8 +24,11 @@ from src.schemas.live_events import (
     DemoCallSnapshotData,
     DemoCallSnapshotEvent,
     DemoTranscriptMessage,
+    LiveActiveCallsEvent,
+    LiveCallSnapshotEvent,
     LiveCallStartedData,
     LiveCallStartedEvent,
+    LivePongEvent,
 )
 from src.security.auth import (
     AuthContext,
@@ -122,7 +125,7 @@ async def live_monitoring_websocket(websocket: WebSocket) -> None:
     await live_manager.connect(websocket, workspace_id)
 
     try:
-        await websocket.send_json({"type": "active_calls", "calls": [], "timestamp": utcnow_iso()})
+        await websocket.send_json(LiveActiveCallsEvent().model_dump(mode="json"))
 
         await _send_processing_calls_from_db(websocket, workspace_id)
 
@@ -151,18 +154,12 @@ async def _send_processing_calls_from_db(websocket: WebSocket, workspace_id) -> 
 
 async def _handle_subscribe_call(websocket: WebSocket, auth: AuthContext, data: dict) -> None:
     call_id_str = data.get("call_id", "")
-    snapshot_base = {
-        "type": LiveMessageTypeEnum.CALL_SNAPSHOT.value,
-        "call_id": call_id_str,
-        "call": None,
-        "found": False,
-        "timestamp": utcnow_iso(),
-    }
+    not_found = LiveCallSnapshotEvent(call_id=str(call_id_str), call=None, found=False).model_dump(mode="json")
 
     try:
         call_uuid = UUID(call_id_str)
     except ValueError, AttributeError:
-        await websocket.send_json(snapshot_base)
+        await websocket.send_json(not_found)
         return
 
     async with db_context() as db:
@@ -174,20 +171,12 @@ async def _handle_subscribe_call(websocket: WebSocket, auth: AuthContext, data: 
         call = result.scalar_one_or_none()
 
         if not call:
-            await websocket.send_json(snapshot_base)
+            await websocket.send_json(not_found)
             return
 
-        call_data = CallResponse.model_validate(call).model_dump(mode="json")
+        snapshot = LiveCallSnapshotEvent(call_id=str(call.id), call=CallResponse.model_validate(call), found=True)
 
-    await websocket.send_json(
-        {
-            "type": LiveMessageTypeEnum.CALL_SNAPSHOT.value,
-            "call_id": str(call_data["id"]),
-            "call": call_data,
-            "found": True,
-            "timestamp": utcnow_iso(),
-        }
-    )
+    await websocket.send_json(snapshot.model_dump(mode="json"))
 
 
 async def _websocket_message_loop(websocket: WebSocket, auth: AuthContext) -> None:
@@ -201,7 +190,7 @@ async def _websocket_message_loop(websocket: WebSocket, auth: AuthContext) -> No
                     logger.warning(f"Live WebSocket authorization revoked for user {auth.user.id}")
                     await reject_websocket(websocket, WebSocketCloseEnum.AUTH_FAILED)
                     return
-                await websocket.send_json({"type": "pong", "timestamp": utcnow_iso()})
+                await websocket.send_json(LivePongEvent().model_dump(mode="json"))
             elif msg_type == "subscribe_call":
                 try:
                     await _handle_subscribe_call(websocket, auth, data)

@@ -52,7 +52,6 @@ async def main(apply: bool) -> int:
     for s in stores:
         if s.id not in live_stores:
             continue
-        # Bind store_id via default arg so the closure doesn't loop-capture the var.
         sf = await _list_all(lambda store_id=s.id, **kw: c.vector_stores.files.list(vector_store_id=store_id, **kw))
         for f in sf:
             if f.id in file_ids:

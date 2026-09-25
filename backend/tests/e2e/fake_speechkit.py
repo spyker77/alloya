@@ -13,9 +13,10 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
-from tests.e2e.audio import INJECTED_VOICE_HZ, speech_like_pcm
 from yandex.cloud.ai.stt.v3 import stt_pb2, stt_service_pb2_grpc
 from yandex.cloud.ai.tts.v3 import tts_pb2, tts_service_pb2_grpc
+
+from tests.e2e.audio import INJECTED_VOICE_HZ, speech_like_pcm
 
 SILENT_FRAME = b"\x00" * 640
 CHUNK_BYTES = len(SILENT_FRAME)

@@ -34,9 +34,7 @@ async def test_create_api_key_with_expiry(db_session, redis_client, test_user):
     )
 
     assert api_key.expires_at is not None
-    # Verify the expiry is approximately 30 days from now.
     expected_expiry = utcnow() + timedelta(days=30)
-    # Allow 1 minute tolerance.
     assert abs((api_key.expires_at - expected_expiry).total_seconds()) < 60
 
 
@@ -63,12 +61,10 @@ async def test_validate_api_key_cache_hit(db_session, redis_client, test_user):
         created_by_user_id=test_user.user.id,
     )
 
-    # First validation - caches in Valkey.
     validated1 = await api_key_service.validate_api_key(plain_key)
     assert validated1 is not None
     assert validated1.id == api_key.id
 
-    # Second validation - should hit cache.
     validated2 = await api_key_service.validate_api_key(plain_key)
     assert validated2 is not None
     assert validated2.id == api_key.id
@@ -81,14 +77,13 @@ async def test_validate_api_key_throttles_recent_last_used(db_session, redis_cli
         "Throttle Recent",
         created_by_user_id=test_user.user.id,
     )
-    recent = utcnow() - timedelta(seconds=5)  # inside the 1-minute throttle window
+    recent = utcnow() - timedelta(seconds=5)
     api_key.last_used_at = recent
     await db_session.commit()
 
     validated = await api_key_service.validate_api_key(plain_key)
 
     assert validated is not None
-    # Within the window → no UPDATE; last_used_at stays the ~5s-old value, not bumped to now.
     assert validated.last_used_at < utcnow() - timedelta(seconds=1)
 
 
@@ -99,13 +94,13 @@ async def test_validate_api_key_updates_stale_last_used(db_session, redis_client
         "Stale Update",
         created_by_user_id=test_user.user.id,
     )
-    api_key.last_used_at = utcnow() - timedelta(minutes=5)  # older than the throttle window
+    api_key.last_used_at = utcnow() - timedelta(minutes=5)
     await db_session.commit()
 
     validated = await api_key_service.validate_api_key(plain_key)
 
     assert validated is not None
-    assert validated.last_used_at > utcnow() - timedelta(seconds=10)  # bumped to ~now
+    assert validated.last_used_at > utcnow() - timedelta(seconds=10)
 
 
 async def test_validate_api_key_invalid(db_session, redis_client):
@@ -137,7 +132,6 @@ async def test_validate_api_key_expired(redis_client, test_user, db_session):
         expires_in_days=1,
         created_by_user_id=test_user.user.id,
     )
-    # Manually set expiration to the past.
     api_key.expires_at = utcnow() - timedelta(days=1)
     await db_session.commit()
 
@@ -314,7 +308,6 @@ async def test_rotate_api_key_invalidates_old_key(db_session, redis_client, test
     )
     await api_key_service.rotate_api_key(api_key.id, test_user.workspace_id)
 
-    # Old key should no longer work.
     validated = await api_key_service.validate_api_key(old_plain_key)
 
     assert validated is None

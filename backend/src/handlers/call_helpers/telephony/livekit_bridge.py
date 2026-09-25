@@ -18,6 +18,7 @@ from src.handlers.call_helpers.audio_echo import FarEndReference, build_echo_can
 from src.handlers.call_helpers.caller_vad import APM_CHUNK_MS, CallerVad, VadEvent
 from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, ulaw2lin
+from src.handlers.call_helpers.speech_gate import SpeechGate, admitted_onset, speech_gate_model
 from src.handlers.call_helpers.telephony.livekit_backend import livekit_backend_url
 from src.handlers.call_helpers.telephony.livekit_control import LiveKitControlClient
 from src.utils.webhook_signing import SIGNATURE_HEADER, TIMESTAMP_HEADER, compute_signature
@@ -300,6 +301,7 @@ async def run_bridge(
         canceller = build_echo_canceller()
         far_end = FarEndReference(clock=time.monotonic)
         caller_vad = CallerVad()
+        speech_gate = SpeechGate(SAMPLE_RATE, speech_gate_model())
         caller_frames = 0
         started_at = time.monotonic()
 
@@ -311,9 +313,13 @@ async def run_bridge(
                 if canceller is not None:
                     near = canceller.process(near, far_end.frame_at(time.monotonic()))
                 frame, voiced = suppressor.process_with_voice(near)
+                speech_gate.observe(near)
                 await ws.send(orjson.dumps(encode_media_for_ws(frame, TRACK_CALLER)).decode())
                 for is_speech in voiced:
-                    event = caller_vad.observe(is_speech, APM_CHUNK_MS)
+                    event = caller_vad.observe(
+                        admitted_onset(is_speech, speech_gate.open, caller_vad.speaking),
+                        APM_CHUNK_MS,
+                    )
                     if event is VadEvent.SILENCE_STARTED:
                         await ws.send(orjson.dumps(silence_began_event()).decode())
                     elif event is not None:

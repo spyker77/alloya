@@ -1,9 +1,9 @@
 import json
 
 import pytest
-from tests.manual import check_call_kpis as kpis
 
 from src.handlers.call_helpers.state import HeardSourceEnum, TurnLatencyTracker
+from tests.manual import check_call_kpis as kpis
 
 OLD_SHAPE = {
     "type": "call_ended",

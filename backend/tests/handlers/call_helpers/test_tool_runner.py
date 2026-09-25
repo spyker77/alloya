@@ -68,7 +68,7 @@ async def test_a_failing_tool_does_not_escape_into_the_receive_loop():
 
     runner = ToolCallRunner(boom, "test", lambda: 0, lambda: lambda: True)
     await runner.spawn({"name": "bad", "call_id": "c1"}, 0)
-    await runner.drain()  # must not raise
+    await runner.drain()
 
 
 async def test_a_cancelled_tool_does_not_cancel_call_finalization():

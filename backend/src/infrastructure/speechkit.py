@@ -11,6 +11,7 @@ from yandex_ai_studio_sdk import AsyncAIStudio
 from yandex_ai_studio_sdk.retry import NoRetryPolicy
 
 from src.config import CONFIG
+from src.infrastructure.yandex import YANDEX_DATA_LOGGING_HEADER
 from src.infrastructure.yandex_sdk_compat import install_yandex_stream_callback_compatibility
 
 TTS_SERVICE_NAME = "ai-tts-v3"
@@ -167,6 +168,7 @@ def get_ai_studio() -> AsyncAIStudio:
         },
         verify=CONFIG.SPEECHKIT_TLS,
         retry_policy=NoRetryPolicy(),
+        enable_server_data_logging=False,
     )
 
 
@@ -201,7 +203,7 @@ async def synthesize(
                     metadata=(
                         ("authorization", f"Api-Key {CONFIG.YANDEX_API_KEY}"),
                         ("x-folder-id", CONFIG.YANDEX_FOLDER_ID),
-                        ("x-data-logging-enabled", "false"),
+                        (YANDEX_DATA_LOGGING_HEADER, "false"),
                     ),
                     timeout=max(0, deadline - loop.time()),
                     wait_for_ready=True,

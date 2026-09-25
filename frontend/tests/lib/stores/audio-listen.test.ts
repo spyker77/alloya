@@ -141,6 +141,24 @@ describe('AudioListenStore', () => {
 		vi.useRealTimers();
 	});
 
+	it('an ended call draining its audio never stops listening to the next call', () => {
+		vi.useFakeTimers();
+		remainingSeconds.mockReturnValue(2);
+		const store = new AudioListenStore();
+		store.connect('call-1');
+		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-1' }) });
+		sockets[0].onmessage?.({ data: JSON.stringify({ type: 'call_ended' }) });
+
+		store.connect('call-2');
+		sockets[1].onmessage?.({ data: JSON.stringify({ type: 'listening_started', call_id: 'call-2' }) });
+		vi.advanceTimersByTime(2200);
+
+		expect(store.isListening).toBe(true);
+		expect(sockets[1].close).not.toHaveBeenCalled();
+		remainingSeconds.mockReturnValue(0);
+		vi.useRealTimers();
+	});
+
 	it('disconnects when receiving call_ended', () => {
 		const store = new AudioListenStore();
 		store.connect('call-1');

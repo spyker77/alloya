@@ -14,6 +14,7 @@ from src.services.fx import (
     refresh_usd_rate,
 )
 from src.utils.time_utils import utcnow
+from tests.conftest import TEST_USD_TO_RUB
 
 SAMPLE_XML = (
     '<?xml version="1.0" encoding="utf-8"?>'
@@ -118,7 +119,7 @@ async def test_failover_to_next_source(monkeypatch):
 
 
 async def test_insane_rate_skips_to_next_source(monkeypatch):
-    monkeypatch.setattr(fx, "_fetch_cbr", lambda: _rate(2.0))  # below sanity floor — not trusted
+    monkeypatch.setattr(fx, "_fetch_cbr", lambda: _rate(2.0))
     monkeypatch.setattr(fx, "_fetch_cbr_mirror", lambda: _rate(93.5))
     rate, source = await fetch_usd_rate()
     assert rate == pytest.approx(93.5)
@@ -140,7 +141,7 @@ async def test_refresh_stores_and_get_returns(monkeypatch):
 
 
 async def test_get_uses_stored_rate():
-    assert await get_usd_to_rub() == 77.0  # the autouse conftest seed
+    assert await get_usd_to_rub() == TEST_USD_TO_RUB
 
 
 async def test_get_fetches_live_on_miss(monkeypatch):

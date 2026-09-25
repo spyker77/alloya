@@ -53,6 +53,7 @@ from src.services.ledger import apply_balance_delta
 from src.services.payment import PaymentService
 from src.services.user import UserService
 from src.utils.billing_dates import add_months
+from src.utils.phone_geo import country_for_e164
 from src.utils.time_utils import utcnow
 
 
@@ -75,10 +76,9 @@ ATTESTED_CAMPAIGN_STATUSES = {
     CampaignStatusEnum.COMPLETED,
 }
 
-NUM_CALLS = 90  # ~60 days of SMB volume; several pages at 20 per page
-NUM_ASSISTANTS = 8  # the named role-based assistants — keeps assistant/call ratios believable
+NUM_CALLS = 90
+NUM_ASSISTANTS = 8
 
-# Load test audio file for seeding recordings.
 TEST_AUDIO_PATH = Path(__file__).parent.parent / "tests" / "test-audio.mp3"
 TEST_AUDIO_DATA: bytes | None = None
 TEST_AUDIO_PEAKS: list[float] | None = None
@@ -88,7 +88,6 @@ if TEST_AUDIO_PATH.exists():
     TEST_AUDIO_DATA = TEST_AUDIO_PATH.read_bytes()
     print(f"Loaded test audio file: {len(TEST_AUDIO_DATA)} bytes")
 
-    # Decode MP3 → PCM16 to compute peaks for seed data.
     ffmpeg_bin = shutil.which("ffmpeg")
     if ffmpeg_bin:
         try:
@@ -151,50 +150,49 @@ MOCK_ASSISTANTS = [
         role=AgentRoleEnum.SUPPORT_AGENT,
         name="Алексей из поддержки",
         description="Входящие обращения клиентов и поддержка",
-        voice="zahar",  # м
+        voice="zahar",
     ),
     _build_role_based_assistant(
         role=AgentRoleEnum.SUPPORT_AGENT,
         name="Ольга из справочной",
         description="Консультации по тарифам, доставке и возвратам",
-        voice="alena",  # ж
+        voice="alena",
     ),
     _build_role_based_assistant(
         role=AgentRoleEnum.SALES_AGENT,
         name="Мария из продаж",
         description="Исходящие звонки по продажам",
-        voice="marina",  # ж
+        voice="marina",
     ),
     _build_role_based_assistant(
         role=AgentRoleEnum.SALES_AGENT,
         name="Дмитрий из отдела продаж",
         description="Холодные звонки и отработка заявок с сайта",
-        voice="zahar",  # м
+        voice="zahar",
     ),
     _build_role_based_assistant(
         role=AgentRoleEnum.SATISFACTION_AGENT,
         name="Нина из отдела качества",
         description="Опросы удовлетворённости, сбор NPS и обратной связи",
-        voice="jane",  # ж
+        voice="jane",
     ),
-    # Квалификация лидов
     _build_role_based_assistant(
         role=AgentRoleEnum.QUALIFICATION_AGENT,
         name="Иван из квалификации",
         description="Квалификация входящих лидов и сбор ключевой информации",
-        voice="ermil",  # м
+        voice="ermil",
     ),
     _build_role_based_assistant(
         role=AgentRoleEnum.REACTIVATION_AGENT,
         name="Агент реактивации",
         description="Возврат неактивных клиентов и актуализация контактов",
-        voice="omazh",  # ж
+        voice="omazh",
     ),
     _build_role_based_assistant(
         role=AgentRoleEnum.CUSTOM,
         name="Пользовательский ассистент",
         description="Полностью настраиваемый агент под сценарий заказчика",
-        voice="alexander",  # м
+        voice="alexander",
     ),
 ]
 
@@ -383,7 +381,6 @@ MOCK_MESSAGES = [
         {"speaker": "caller", "message": "Нет, это всё. Спасибо!"},
         {"speaker": "assistant", "message": "Всего доброго, до свидания!"},
     ],
-    # QA — проверка системы
     [
         {
             "speaker": "assistant",
@@ -400,8 +397,7 @@ MOCK_MESSAGES = [
     ],
 ]
 
-# Demo caller numbers. A random +79XXXXXXXXX collides with a real subscriber, and these rows end up
-# in marketing screenshots — patterned bodies in the +7 999 range read as placeholders, not people.
+OWNED_EXOLVE_DID = "+79011297161"
 DEMO_CALLER_NUMBERS = [
     "+79990010001",
     "+79990010002",
@@ -417,8 +413,6 @@ DEMO_CALLER_NUMBERS = [
     "+79990040003",
 ]
 
-# Enums for random data generation.
-# ~5% errors: enough to show the error badge exists without making the product look broken.
 CALL_STATUSES = [CallStatusEnum.COMPLETED] * 19 + [CallStatusEnum.ERROR]
 
 CALL_DIRECTIONS = [
@@ -479,7 +473,6 @@ MOCK_MESSAGES.append(
     ]
 )
 
-# (dialog_idx, assistant_name, direction, summary, sentiment, score, weight)
 SCENARIOS = [
     (
         0,
@@ -597,7 +590,7 @@ TURN_GAP_SECONDS = 1.4
 
 
 def _scenario_timeline(turns: list[dict]) -> tuple[list[int], int]:
-    offsets, t = [], 2.0  # гудок и приветствие
+    offsets, t = [], 2.0
     for turn in turns:
         offsets.append(int(t * 1000))
         words = len(turn["message"].split())
@@ -718,7 +711,6 @@ async def seed_assistants(session, workspace_id: str):
     print(f"\nCreating assistants (target: {NUM_ASSISTANTS})...")
     new_assistants = []
 
-    # Add predefined assistants first.
     for config in MOCK_ASSISTANTS:
         if len(existing_assistants) + len(new_assistants) >= NUM_ASSISTANTS:
             break
@@ -728,51 +720,49 @@ async def seed_assistants(session, workspace_id: str):
         new_assistants.append(assistant)
         print(f"  Created assistant: {config['name']}")
 
-    # Fill remaining with additional role-based assistants.
     if len(existing_assistants) + len(new_assistants) < NUM_ASSISTANTS:
         additional_role_configs = [
-            # (role, name, description, voice_override)
             (
                 AgentRoleEnum.SUPPORT_AGENT,
                 "Кирилл из поддержки",
                 "Общая клиентская поддержка",
-                "kirill",  # м
+                "kirill",
             ),
             (
                 AgentRoleEnum.SUPPORT_AGENT,
                 "Татьяна из службы заботы",
                 "Первичная линия поддержки и маршрутизация обращений",
-                "dasha",  # ж
+                "dasha",
             ),
             (
                 AgentRoleEnum.QUALIFICATION_AGENT,
                 "Светлана из квалификации",
                 "Квалификация входящих лидов и скрининг заявок",
-                "julia",  # ж
+                "julia",
             ),
             (
                 AgentRoleEnum.CUSTOM,
                 "Кастомный ассистент под задачу",
                 "Полностью настраиваемый агент под сценарий заказчика",
-                "anton",  # м
+                "anton",
             ),
             (
                 AgentRoleEnum.QUALIFICATION_AGENT,
                 "Лукас из квалификации",
                 "Квалификация лидов и скрининг потенциальных клиентов",
-                "zahar",  # м
+                "zahar",
             ),
             (
                 AgentRoleEnum.SALES_AGENT,
                 "Эмма из продаж",
                 "Исходящие коммерческие звонки",
                 "lera",
-            ),  # ж
+            ),
             (
                 AgentRoleEnum.REACTIVATION_AGENT,
                 "Агент по возврату клиентов",
                 "Звонки для возврата неактивных клиентов",
-                "masha",  # ж
+                "masha",
             ),
             (
                 AgentRoleEnum.CUSTOM,
@@ -857,15 +847,13 @@ async def seed_calls(
     now = datetime.now(UTC)
     calls_to_create = NUM_CALLS - len(existing_calls)
 
-    # RU CallerIDs — demo is RU-locale.
     outgoing_numbers = [
-        "+74951234567",  # Москва (495)
-        "+78121234567",  # Санкт-Петербург (812)
-        "+74992001020",  # Москва (499)
-        "+78007005060",  # 8-800 toll-free
+        "+74951234567",
+        "+78121234567",
+        "+74992001020",
+        "+78007005060",
     ]
 
-    # Round-robin so every assistant row has realistic stats (random.choice skews).
     assistant_pool = list(assistants) if assistants else [None]
     random.shuffle(assistant_pool)
 
@@ -879,7 +867,6 @@ async def seed_calls(
         assistant = assistants_by_name.get(assistant_name) or assistant_pool[i % len(assistant_pool)]
         status = CALL_STATUSES[i % len(CALL_STATUSES)]
 
-        # Weighted distribution: 50% last 7 days, 50% older (up to 60 days).
         days_ago = random.randint(0, 6) if random.random() < 0.5 else random.randint(7, 60)
         hours_ago = random.randint(0, 23)
         minutes_ago = random.randint(0, 59)
@@ -892,7 +879,6 @@ async def seed_calls(
 
         cost_details = None
         if status == CallStatusEnum.COMPLETED:
-            # Latency synthesized; turn count and audio seconds come from the actual transcript.
             turn_count = sum(1 for t in turns if t["speaker"] == "assistant")
             latency_median = random.randint(260, 420)
             cost_details = {
@@ -926,7 +912,6 @@ async def seed_calls(
         outgoing = random.choice(outgoing_numbers)
         called = DEMO_CALLER_NUMBERS[dialog_idx % len(DEMO_CALLER_NUMBERS)]
 
-        # Add call_variables for ~30% of outbound calls to demo personalization feature.
         call_variables = None
         if dialog_idx in (3, 4) and random.random() < 0.5:
             sample_variables = [
@@ -1007,7 +992,6 @@ async def seed_calls(
         session.add(call)
         await session.flush()
 
-        # Create message records.
         if messages:
             for seq, msg in enumerate(messages):
                 speaker = SpeakerEnum(msg.get("speaker", "system"))
@@ -1021,7 +1005,6 @@ async def seed_calls(
                 )
                 session.add(message_record)
 
-        # Upload recording.
         if has_recording:
             looped = _looped_audio(duration)
             recording_key = recording_storage_key(call.id)
@@ -1044,13 +1027,11 @@ async def seed_calls(
     if TEST_AUDIO_DATA:
         print("  🎵 All completed calls have audio recordings")
 
-    # Refresh calls list.
     result = await session.execute(select(Call).where(Call.workspace_id == workspace_id))
     return list(result.scalars().all())
 
 
 async def seed_phone_numbers(session, workspace_id: str, assistants: list[Assistant]):
-    # Check if phone number already exists.
     result = await session.execute(select(PhoneNumber).where(PhoneNumber.workspace_id == workspace_id))
     existing_phones = list(result.scalars().all())
 
@@ -1060,16 +1041,12 @@ async def seed_phone_numbers(session, workspace_id: str, assistants: list[Assist
 
     print("\nCreating default phone number record...")
 
-    # Use the first assistant as the default for inbound calls.
     default_assistant = assistants[0] if assistants else None
 
     by_name = {a.name: a for a in assistants}
-    # +79011297161 is the real МТС Exolve DID we own (mobile, carried over LiveKit; +79585559611 was
-    # lost to the orphan-sweep incident 2026-07-02). The other two are illustrative demo placeholders
-    # so the numbers list shows variety (city + 8-800).
     specs = [
         (
-            "+79011297161",
+            OWNED_EXOLVE_DID,
             "Мобильный номер — Exolve",
             TelephonyProviderEnum.LIVEKIT,
             21000,
@@ -1090,7 +1067,6 @@ async def seed_phone_numbers(session, workspace_id: str, assistants: list[Assist
             by_name.get("Алексей из поддержки") or default_assistant,
         ),
     ]
-    real_dids = {"+79011297161"}  # only numbers we actually own at Exolve carry a resource id
     phones = []
     for number, name, provider, fee, assigned in specs:
         phone = PhoneNumber(
@@ -1103,8 +1079,8 @@ async def seed_phone_numbers(session, workspace_id: str, assistants: list[Assist
             status=PhoneNumberStatusEnum.ACTIVE,
             capabilities={"voice": True, "sms": False},
             monthly_fee_minor=fee,
-            country_code="RU" if number.startswith("+7") else None,  # ISO code, matching _country_code_for
-            sip_provider_resource_id=number.lstrip("+") if number in real_dids else None,
+            country_code=country.value if (country := country_for_e164(number)) else None,
+            sip_provider_resource_id=number.lstrip("+") if number == OWNED_EXOLVE_DID else None,
         )
         session.add(phone)
         phones.append(phone)
@@ -1262,7 +1238,6 @@ async def seed_campaigns(session, workspace_id: str, assistants: list[Assistant]
     now = datetime.now(UTC)
     russian_named = [a for a in assistants if not a.name.lower().startswith("alloya")]
     pool = russian_named or assistants
-    # Campaign tuples: (name, description, status, schedule_type, started_offset_days, completed_offset_days, list_size)
     campaigns_spec = [
         (
             "Возврат клиентов после паузы",
@@ -1358,7 +1333,6 @@ async def seed_billing_data(session, workspace_id: str) -> None:
 
     print("\nSeeding billing data (subscription, payment methods, payments)...")
 
-    # Route through prod path so demo sub matches customer-converted sub.
     subscription = await PaymentService(session)._activate_or_create_subscription(
         workspace_id=workspace_id,
         plan_id=tree_plan.id,
@@ -1460,7 +1434,7 @@ def _pick_team_members(assistants: list[Assistant]) -> list[Assistant]:
         if match:
             members.append(match)
             used.add(match.id)
-    for a in assistants:  # backfill to 3 from whatever remains
+    for a in assistants:
         if len(members) >= 3:
             break
         if a.id not in used:
@@ -1528,7 +1502,6 @@ async def seed_team_call(session, workspace_id: str, team: Team | None, members:
         print("Team handoff call already exists, skipping")
         return
 
-    # members is an unordered filter when an existing team is reused — anchor `entry` to the real entry.
     entry = next((m for m in members if m.is_team_entry), members[0])
     specialist = next((m for m in members if m.id != entry.id), members[1])
     minute_rate = await _demo_minute_rate(session)
@@ -1593,30 +1566,22 @@ async def seed_database() -> None:
         await init_storage()
 
         async with async_session_maker() as session:
-            # Step 1: Ensure demo user exists.
             demo_user, workspace_id = await ensure_demo_user(session)
 
-            # Step 2: Create assistants.
             assistants = await seed_assistants(session, workspace_id)
 
-            # Step 3: Create phone numbers.
             await seed_phone_numbers(session, workspace_id, assistants)
 
-            # Step 3.5: Workspace knowledge documents (display-only, never attached).
             await seed_knowledge_documents(session, workspace_id)
 
-            # Step 4: Create calls with messages and recordings.
             await seed_calls(session, workspace_id, assistants)
 
-            # Step 4.5: A demo team + one team-handoff call (showcases the call-detail config timeline).
             team, team_members = await seed_team(session, workspace_id, assistants)
             await seed_team_call(session, workspace_id, team, team_members)
             await seed_extra_teams(session, workspace_id, assistants)
 
-            # Step 5: campaigns (cosmetic metadata only).
             await seed_campaigns(session, workspace_id, assistants, demo_user.id)
 
-            # Step 6: Billing data.
             await seed_billing_data(session, workspace_id)
 
             print("\n✅ Seed data complete!")

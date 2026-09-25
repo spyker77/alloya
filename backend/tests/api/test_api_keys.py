@@ -39,7 +39,6 @@ async def test_create_api_key_unauthenticated(test_client):
 
 async def test_list_api_keys(test_client, auth_headers, db_session, redis_client, test_user):
     api_key_service = APIKeyService(db_session, redis_client)
-    # Create a few API keys.
     await api_key_service.create_api_key(test_user.workspace_id, "Key 1", created_by_user_id=test_user.user.id)
     await api_key_service.create_api_key(test_user.workspace_id, "Key 2", created_by_user_id=test_user.user.id)
 
@@ -50,7 +49,6 @@ async def test_list_api_keys(test_client, auth_headers, db_session, redis_client
     assert "items" in data
     assert "total" in data
     assert data["total"] >= 2
-    # Keys in list should NOT have the full key.
     for item in data["items"]:
         assert "key" not in item
         assert "key_prefix" in item
@@ -91,7 +89,6 @@ async def test_get_api_key(test_client, auth_headers, db_session, redis_client, 
     data = response.json()
     assert data["id"] == str(api_key.id)
     assert data["name"] == "Single Key"
-    # Should NOT return the full key on get.
     assert "key" not in data or data.get("key") is None
 
 
@@ -165,7 +162,6 @@ async def test_deactivate_api_key(test_client, auth_headers, db_session, redis_c
 
     assert response.status_code == 204
 
-    # Verify the key is no longer in the list.
     list_response = await test_client.get("/api-keys", headers=auth_headers)
     key_ids = [k["id"] for k in list_response.json()["items"]]
     assert str(api_key.id) not in key_ids

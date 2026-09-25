@@ -3,7 +3,6 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import select, update
-from tests.conftest import FakeRentalManager, _rolled_back_session
 
 from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
@@ -26,6 +25,7 @@ from src.services.numbers import (
 from src.services.phone_number import PhoneNumberService
 from src.utils.billing_dates import next_billing_date
 from src.utils.time_utils import utcnow
+from tests.conftest import FakeRentalManager, rolled_back_session
 
 
 def _make_service(db_session, manager: FakeRentalManager) -> PhoneNumberService:
@@ -161,8 +161,6 @@ async def test_rent_rolls_back_provider_attach_when_balance_runs_out(db_session,
     with pytest.raises(InsufficientBalanceError):
         await service.rent_phone_number(_make_request(), workspace_id)
 
-    # Saga's Phase 1 catches insufficient balance during the pre-debit, before
-    # any HTTP call. ``attach`` is never invoked, so no compensation is needed.
     assert manager.attach_calls == []
     rows = (
         (await db_session.execute(select(PhoneNumber).where(PhoneNumber.workspace_id == workspace_id))).scalars().all()
@@ -177,8 +175,8 @@ async def test_rent_rolls_back_provider_attach_when_balance_runs_out(db_session,
 async def test_rent_blocks_overdraft_when_catalog_underprices(db_session, test_user, create_subscription):
     await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=10_000)
     manager = FakeRentalManager(
-        regions=[RentalRegion(region_id="1", name="Moscow", monthly_fee_minor=0, setup_fee_minor=0)],  # catalog: free
-        quote=RentalQuote(monthly_fee_minor=50_000),  # GetFree: the real price the wallet can't cover
+        regions=[RentalRegion(region_id="1", name="Moscow", monthly_fee_minor=0, setup_fee_minor=0)],
+        quote=RentalQuote(monthly_fee_minor=50_000),
         attach=AttachedRental(provider_resource_id="x", e164_number="+74951234567", monthly_fee_minor=50_000),
     )
     service = _make_service(db_session, manager)
@@ -186,7 +184,7 @@ async def test_rent_blocks_overdraft_when_catalog_underprices(db_session, test_u
     with pytest.raises(InsufficientBalanceError):
         await service.rent_phone_number(_make_request(), test_user.workspace_id)
 
-    assert manager.attach_calls == []  # guarded before any spend — the number is never bought
+    assert manager.attach_calls == []
     rows = (
         (await db_session.execute(select(PhoneNumber).where(PhoneNumber.workspace_id == test_user.workspace_id)))
         .scalars()
@@ -196,7 +194,7 @@ async def test_rent_blocks_overdraft_when_catalog_underprices(db_session, test_u
     sub = (
         await db_session.execute(select(Subscription).where(Subscription.workspace_id == test_user.workspace_id))
     ).scalar_one()
-    assert sub.credit_balance == 10_000  # untouched — no negative balance
+    assert sub.credit_balance == 10_000
 
 
 @pytest.mark.parametrize(
@@ -285,8 +283,8 @@ async def test_release_workspace_rented_phones_pools_rented_and_releases_forward
         assert pooled.assistant_id is None
         assert pooled.friendly_name is None
         assert pooled.next_charged_at is None
-        assert pooled.sip_provider_resource_id is not None  # keeps the provider handle for the claim
-    assert forwarding.status == PhoneNumberStatusEnum.RELEASED  # tombstone only — the DID stays owned at the provider
+        assert pooled.sip_provider_resource_id is not None
+    assert forwarding.status == PhoneNumberStatusEnum.RELEASED
     assert byoc.source == PhoneNumberSourceEnum.BYOC_SIP
     assert byoc.status != PhoneNumberStatusEnum.RELEASED
 
@@ -386,9 +384,7 @@ async def test_rent_raises_without_provider_delete_when_reservation_released_mid
             await self._db.commit()
             return attached
 
-    manager = ReleasingMidAttachManager(
-        db_session
-    )  # FakeRentalManager has no deactivate — a provider delete would crash
+    manager = ReleasingMidAttachManager(db_session)
     service = _make_service(db_session, manager)
 
     with pytest.raises(RuntimeError, match="reconciled away"):
@@ -436,7 +432,7 @@ async def test_release_expired_suspended_recheck_spares_phone_revived_mid_sweep(
         )
     await db_session.commit()
 
-    async def _publish_and_revive(workspace_id, phone_id, status):  # concurrent revive lands between the sweep's rows
+    async def _publish_and_revive(workspace_id, phone_id, status):
         await db_session.execute(
             update(PhoneNumber)
             .where(PhoneNumber.status == PhoneNumberStatusEnum.SUSPENDED, PhoneNumber.id != phone_id)
@@ -449,7 +445,7 @@ async def test_release_expired_suspended_recheck_spares_phone_revived_mid_sweep(
 
     released = await service.release_expired_suspended_phones()
 
-    assert len(released) == 1  # the revived phone is re-checked under lock and spared
+    assert len(released) == 1
     statuses = {
         p.status
         for p in (
@@ -464,11 +460,8 @@ async def test_release_expired_suspended_recheck_spares_phone_revived_mid_sweep(
 @pytest.mark.parametrize(
     "catalog_fee,actual_fee,expected_balance_after",
     [
-        # Provider charged MORE than catalog quoted: extra debit on top of Phase 1 reservation.
         (37_000, 40_000, 100_000 - 40_000),
-        # Provider charged LESS than catalog quoted: refund the difference.
         (37_000, 35_000, 100_000 - 35_000),
-        # No drift: no fee-delta adjustment.
         (37_000, 37_000, 100_000 - 37_000),
     ],
     ids=["upward-drift", "downward-drift", "exact"],
@@ -507,13 +500,13 @@ async def test_rent_refuses_a_number_the_provider_did_not_price(db_session, test
         await service.rent_phone_number(_make_request(), test_user.workspace_id)
 
     await db_session.refresh(sub)
-    assert sub.credit_balance == 100_000  # refused before Reserve — nothing charged
+    assert sub.credit_balance == 100_000
     rows = (
         (await db_session.execute(select(PhoneNumber).where(PhoneNumber.workspace_id == test_user.workspace_id)))
         .scalars()
         .all()
     )
-    assert rows == []  # and no phone row left behind
+    assert rows == []
 
 
 async def test_rent_holds_the_quote_when_the_provider_attaches_without_a_fee(
@@ -531,7 +524,7 @@ async def test_rent_holds_the_quote_when_the_provider_attaches_without_a_fee(
 
     phone = await service.rent_phone_number(_make_request(), test_user.workspace_id)
 
-    assert phone.monthly_fee_minor == 37_000  # the quoted price stands; the number is never free
+    assert phone.monthly_fee_minor == 37_000
     await db_session.refresh(sub)
     assert sub.credit_balance == 100_000 - 37_000
 
@@ -571,7 +564,7 @@ def _pooled_overrides(**overrides) -> dict:
         "friendly_name": None,
         "source": PhoneNumberSourceEnum.PROVIDER_RENTED,
         "status": PhoneNumberStatusEnum.POOLED,
-        "pooled_at": utcnow() - timedelta(days=10),  # past the 7-day quarantine
+        "pooled_at": utcnow() - timedelta(days=10),
         "country_code": "RU",
         "monthly_fee_minor": 21_000,
     }
@@ -597,10 +590,8 @@ async def test_rent_claims_pooled_number_before_buying(db_session, test_user, cr
     assert phone.friendly_name == "Reused"
     assert phone.pooled_at is None
     assert phone.next_charged_at is not None
-    assert manager.attach_calls == []  # nothing bought
-    # Forwarding re-pointed at our SIP edge before money moved.
+    assert manager.attach_calls == []
     assert [a.provider_resource_id for a in manager.ensure_forwarding_calls] == ["74950009001"]
-    # Monthly fee only — no setup fee for a reclaimed number.
     await db_session.refresh(sub)
     assert sub.credit_balance == 100_000 - 21_000
     event = (
@@ -622,7 +613,7 @@ async def test_rent_claims_specific_pooled_number_by_code(
     await create_phone_number(
         phone_number="+74950009002",
         sip_provider_resource_id="74950009002",
-        **_pooled_overrides(pooled_at=utcnow() - timedelta(days=30)),  # older — would win oldest-first
+        **_pooled_overrides(pooled_at=utcnow() - timedelta(days=30)),
     )
     picked = await create_phone_number(
         phone_number="+74950009003",
@@ -634,7 +625,7 @@ async def test_rent_claims_specific_pooled_number_by_code(
 
     phone = await service.rent_phone_number(_make_request(number_code="74950009003"), test_user.workspace_id)
 
-    assert phone.id == picked.id  # browse-and-pick beats oldest-first
+    assert phone.id == picked.id
     assert manager.attach_calls == []
 
 
@@ -660,7 +651,7 @@ async def test_rent_with_provider_number_code_buys_and_leaves_pool_alone(
     assert phone.phone_number == "+79001112233"
     assert len(manager.attach_calls) == 1
     await db_session.refresh(pooled)
-    assert pooled.status == PhoneNumberStatusEnum.POOLED  # untouched
+    assert pooled.status == PhoneNumberStatusEnum.POOLED
 
 
 async def test_rent_skips_quarantined_pooled_number(db_session, test_user, create_phone_number, create_subscription):
@@ -676,7 +667,7 @@ async def test_rent_skips_quarantined_pooled_number(db_session, test_user, creat
     phone = await service.rent_phone_number(_make_request(), test_user.workspace_id)
 
     assert phone.id != fresh.id
-    assert len(manager.attach_calls) == 1  # bought new instead
+    assert len(manager.attach_calls) == 1
     await db_session.refresh(fresh)
     assert fresh.status == PhoneNumberStatusEnum.POOLED
 
@@ -701,11 +692,11 @@ async def test_rent_claim_forwarding_failure_restores_pool_and_buys(
     phone = await service.rent_phone_number(_make_request(), test_user.workspace_id)
 
     assert phone.id != pooled.id
-    assert len(manager.attach_calls) == 1  # fell through to the provider buy
+    assert len(manager.attach_calls) == 1
     await db_session.refresh(pooled)
-    assert pooled.status == PhoneNumberStatusEnum.POOLED  # claim rolled back, nothing debited for it
+    assert pooled.status == PhoneNumberStatusEnum.POOLED
     await db_session.refresh(sub)
-    assert sub.credit_balance == 100_000 - 37_000  # only the bought number's fee
+    assert sub.credit_balance == 100_000 - 37_000
 
 
 async def test_rent_claim_reserves_and_commits_before_forwarding_call(
@@ -722,7 +713,7 @@ async def test_rent_claim_reserves_and_commits_before_forwarding_call(
     )
     seen: dict = {}
 
-    async def _observe():  # runs mid-claim, in place of the provider HTTP
+    async def _observe():
         row = (
             await db_session.execute(
                 select(PhoneNumber.status, PhoneNumber.workspace_id).where(PhoneNumber.id == pooled.id)
@@ -741,7 +732,6 @@ async def test_rent_claim_reserves_and_commits_before_forwarding_call(
     phone = await service.rent_phone_number(_make_request(), test_user.workspace_id)
 
     assert phone.id == pooled.id
-    # The reserve was committed before the provider call (locks released), and no money moved yet.
     assert seen["status"] == PhoneNumberStatusEnum.PROVISIONING
     assert seen["workspace_id"] == test_user.workspace_id
     assert seen["balance"] == 100_000
@@ -766,7 +756,7 @@ async def test_rent_claim_insufficient_balance_raises_monthly_fee_only(
     with pytest.raises(InsufficientBalanceError) as exc:
         await service.rent_phone_number(_make_request(), test_user.workspace_id)
 
-    assert exc.value.required_minor == 21_000  # no setup fee in the claim quote
+    assert exc.value.required_minor == 21_000
     assert manager.attach_calls == []
 
 
@@ -811,7 +801,7 @@ async def test_pool_claim_rechecks_cap_after_forwarding(
     )
 
     async def exhaust_cap():
-        async with _rolled_back_session(db_connection) as other:
+        async with rolled_back_session(db_connection) as other:
             await other.execute(update(Subscription).where(Subscription.id == sub.id).values(cycle_debit_minor=10_000))
             await other.commit()
 
@@ -844,10 +834,9 @@ async def test_trial_workspace_claims_pooled_but_cannot_buy(
 
     phone = await service.rent_phone_number(_make_request(), test_user.workspace_id)
 
-    assert phone.id == pooled.id  # trial MAY claim reclaimed numbers
+    assert phone.id == pooled.id
     assert manager.attach_calls == []
 
-    # Pool exhausted → trial still cannot BUY a new number.
     with pytest.raises(PermissionError):
         await service.rent_phone_number(_make_request(), test_user.workspace_id)
     assert manager.attach_calls == []
@@ -898,7 +887,7 @@ async def test_claimed_number_is_gone_from_pool_for_the_next_rent(
 
     assert first.id == pooled.id
     assert second.id != pooled.id
-    assert len(manager.attach_calls) == 1  # only the second rent bought a number
+    assert len(manager.attach_calls) == 1
 
 
 async def test_byoc_forwarding_claims_pooled_receiver(db_session, test_user, create_phone_number, create_subscription):
@@ -930,7 +919,7 @@ async def test_list_available_numbers_surfaces_pooled_first_with_zero_setup(db_s
         sip_provider_resource_id="74950009012",
         **_pooled_overrides(),
     )
-    await create_phone_number(  # quarantined — must NOT be offered yet
+    await create_phone_number(
         phone_number="+74950009013",
         sip_provider_resource_id="74950009013",
         **_pooled_overrides(pooled_at=utcnow() - timedelta(days=2)),
@@ -946,7 +935,7 @@ async def test_list_available_numbers_surfaces_pooled_first_with_zero_setup(db_s
     assert numbers[0].setup_fee_minor == 0
     offered = {n.e164_number for n in numbers}
     assert "+74950009013" not in offered
-    assert len(numbers) == 3  # 1 pooled + the fake manager's 2 provider numbers
+    assert len(numbers) == 3
 
 
 async def test_a_price_drift_refund_revives_suspended_phones_in_the_same_transaction(
@@ -1003,7 +992,7 @@ async def test_the_finalize_guard_sees_a_release_committed_by_another_session(
 
         async def attach(self, spec):
             attached = await super().attach(spec)
-            async with _rolled_back_session(db_connection) as other:
+            async with rolled_back_session(db_connection) as other:
                 await other.execute(
                     update(PhoneNumber)
                     .where(PhoneNumber.status == PhoneNumberStatusEnum.PROVISIONING)

@@ -7,8 +7,8 @@ from src.utils.time_utils import is_within_calling_hours, parse_local_future_iso
 
 
 def test_parse_local_future_iso_accepts_aware_future():
-    future = (utcnow() + timedelta(hours=1)).replace(microsecond=0)  # aware UTC
-    assert parse_local_future_iso(future.isoformat(), "Europe/Moscow") == future  # aware input keeps its instant
+    future = (utcnow() + timedelta(hours=1)).replace(microsecond=0)
+    assert parse_local_future_iso(future.isoformat(), "Europe/Moscow") == future
 
 
 def test_parse_local_future_iso_rejects_past():
@@ -51,7 +51,6 @@ def test_utcnow_iso_returns_string():
 def test_utcnow_iso_format():
     result = utcnow_iso()
 
-    # Should be parseable as ISO format with timezone.
     parsed = datetime.fromisoformat(result)
     assert parsed.tzinfo is not None
     assert "+00:00" in result or "Z" in result
@@ -103,16 +102,16 @@ def test_is_within_calling_hours(moment, start, end, days, expected):
 
 
 def test_is_within_calling_hours_window_evaluated_in_local_tz():
-    mock_time = datetime(2025, 1, 15, 7, 0, 0, tzinfo=UTC)  # Wednesday
+    mock_time = datetime(2025, 1, 15, 7, 0, 0, tzinfo=UTC)
     calling_hours = {"start": "09:00", "end": "18:00", "days": [1, 2, 3, 4, 5]}
     with patch("src.utils.time_utils.utcnow", return_value=mock_time):
         assert is_within_calling_hours(calling_hours, "Europe/Moscow") is True
-        assert is_within_calling_hours(calling_hours, "UTC") is False  # the old UTC-clock behaviour, now wrong
+        assert is_within_calling_hours(calling_hours, "UTC") is False
 
 
 def test_is_within_calling_hours_weekday_gate_uses_local_day():
-    mock_time = datetime(2025, 1, 17, 22, 0, 0, tzinfo=UTC)  # Friday 22:00 UTC
+    mock_time = datetime(2025, 1, 17, 22, 0, 0, tzinfo=UTC)
     calling_hours = {"start": "00:00", "end": "23:59", "days": [1, 2, 3, 4, 5]}
     with patch("src.utils.time_utils.utcnow", return_value=mock_time):
-        assert is_within_calling_hours(calling_hours, "Europe/Moscow") is False  # Saturday locally
-        assert is_within_calling_hours(calling_hours, "UTC") is True  # Friday on the UTC clock — the old bug
+        assert is_within_calling_hours(calling_hours, "Europe/Moscow") is False
+        assert is_within_calling_hours(calling_hours, "UTC") is True

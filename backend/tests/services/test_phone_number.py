@@ -147,7 +147,6 @@ async def test_delete_phone_number(db_session, create_phone_number, test_user):
 
     assert deleted is True
 
-    # Rented rows become invisible tombstones: gone from customer reads, kept in the DB.
     result = await phone_number_service.get_phone_number_by_id(phone.id, test_user.workspace_id)
     assert result is None
     row = (await db_session.execute(select(PhoneNumber).where(PhoneNumber.id == phone.id))).scalar_one()
@@ -169,7 +168,7 @@ async def test_delete_rented_phone_with_provider_handle_goes_to_pool(db_session,
 
     assert deleted is True
     row = (await db_session.execute(select(PhoneNumber).where(PhoneNumber.id == phone.id))).scalar_one()
-    assert row.status == PhoneNumberStatusEnum.POOLED  # kept at the provider for reuse
+    assert row.status == PhoneNumberStatusEnum.POOLED
     assert row.pooled_at is not None
     assert row.workspace_id is None
     assert row.friendly_name is None
@@ -177,7 +176,7 @@ async def test_delete_rented_phone_with_provider_handle_goes_to_pool(db_session,
 
 
 async def test_delete_forwarding_phone_tombstones_without_provider_call(db_session, create_phone_number, test_user):
-    phone_number_service = PhoneNumberService(db_session)  # no rental manager wired — any provider call would blow up
+    phone_number_service = PhoneNumberService(db_session)
     phone = await create_phone_number(
         phone_number="+74950004001",
         source=PhoneNumberSourceEnum.BYOC_FORWARDING,
@@ -190,7 +189,7 @@ async def test_delete_forwarding_phone_tombstones_without_provider_call(db_sessi
 
     assert deleted is True
     row = (await db_session.execute(select(PhoneNumber).where(PhoneNumber.id == phone.id))).scalar_one()
-    assert row.status == PhoneNumberStatusEnum.RELEASED  # tombstone; the DID stays owned at Exolve
+    assert row.status == PhoneNumberStatusEnum.RELEASED
     assert row.released_at is not None
     assert row.sip_provider_resource_id == "74950004001"
 
@@ -232,7 +231,6 @@ async def test_delete_phone_number_wrong_workspace(db_session, create_phone_numb
 
     assert deleted is False
 
-    # Verify not deleted.
     result = await phone_number_service.get_phone_number_by_id(phone.id, user1.workspace_id)
     assert result is not None
 

@@ -26,7 +26,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # NOT NULL in the initial schema, so restoring needs server_default or it fails on a non-empty table.
     op.add_column(
         "assistants",
         sa.Column("auto_retry_delay_minutes", sa.Integer(), nullable=False, server_default="60"),

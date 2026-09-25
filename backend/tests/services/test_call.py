@@ -152,7 +152,7 @@ async def test_list_calls_filter_by_assistant_id(test_user, create_call, create_
     assistant = await create_assistant()
     await create_call(assistant_id=assistant.id)
     await create_call(assistant_id=assistant.id)
-    await create_call()  # no assistant_id override, defaults to None
+    await create_call()
     await db_session.commit()
 
     calls, total = await call_service.list_calls_for_workspace(test_user.workspace_id, assistant_id=assistant.id)
@@ -286,7 +286,7 @@ async def test_a_specialist_with_no_documents_is_told_it_has_no_knowledge_base(
     config = await CallService(db_session).load_assistant_config(specialist.id, test_user.workspace_id)
 
     assert config is not None
-    assert "поиск по подключённой базе знаний" not in config.system_prompt  # never claims a lookup it cannot do
+    assert "поиск по подключённой базе знаний" not in config.system_prompt
 
 
 async def test_load_assistant_config_nonexistent_assistant(db_session, test_user):
@@ -318,7 +318,6 @@ async def test_hangup_call_provider_failure(create_call, db_session):
     with patch("src.services.call.terminate_call_leg", new=AsyncMock(return_value=False)):
         result = await call_service.hangup_call(call)
 
-    # Should still mark as completed locally.
     assert result.status == CallStatusEnum.COMPLETED
     assert result.provider_terminated is False
 
@@ -441,7 +440,7 @@ async def test_process_inbound_call_billing_inactive(create_assistant, create_ph
 
 
 async def test_get_outbound_call_for_bridge_attaches_processing_outbound(create_call, db_session):
-    call = await create_call(status=CallStatusEnum.PROCESSING)  # OUTGOING by default
+    call = await create_call(status=CallStatusEnum.PROCESSING)
     found = await CallService(db_session).get_outbound_call_for_bridge(outbound_room_name(call.id))
     assert found is not None and found.id == call.id
 
@@ -495,18 +494,18 @@ async def test_finalize_unanswered_is_idempotent(db_session, test_user, test_ass
     call = await _processing_outbound(db_session, test_user.workspace_id, test_assistant.id)
     first = await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.NO_ANSWER)
     second = await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.NO_ANSWER)
-    assert first is True and second is False  # the PROCESSING-guarded UPDATE wins exactly once
+    assert first is True and second is False
 
 
 async def test_finalize_unanswered_skips_connected_call(db_session, test_user, test_assistant):
     call = _outbound_call(test_user.workspace_id, test_assistant.id)
-    call.status = CallStatusEnum.COMPLETED  # already connected + finalized in-band
+    call.status = CallStatusEnum.COMPLETED
     db_session.add(call)
     await db_session.commit()
     won = await CallService.finalize_unanswered_outbound(db_session, call.id, EndCallReasonEnum.NO_ANSWER)
     assert won is False
     await db_session.refresh(call)
-    assert call.end_call_reason is None  # untouched
+    assert call.end_call_reason is None
 
 
 async def test_finalize_unanswered_records_busy_disposition(db_session, test_user, test_assistant):
@@ -538,7 +537,7 @@ async def test_a_blocked_inbound_call_is_recorded_not_silently_dropped(
     rows = (await db_session.execute(select(Call).where(Call.call_sid == "CA_blocked_1"))).scalars().all()
     assert len(rows) == 1
     assert rows[0].status == CallStatusEnum.REJECTED
-    assert rows[0].duration == 0  # nothing was answered, so nothing is billable
+    assert rows[0].duration == 0
     assert "Баланс" in (rows[0].error or "")
 
 

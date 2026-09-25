@@ -99,6 +99,7 @@ markers = [
     "telephony: the baseline e2e subset (no special fakes/env); run via `make e2e-telephony`",
     "handoff: e2e subset that also needs the scripted caller + fake classifier; run via `make e2e-handoff`",
     "kbgrounding: e2e subset driving a REAL inbound call against REAL Yandex to measure ANSWER QUALITY on the telephony leg — every other KB measurement drives the web leg; run via `make e2e-kb-grounding`",
+    "noisebank: e2e subset driving the noise bank conditions (DEMAND beds, bystander lines) through livekit-sip into the real bridge against REAL Yandex — the 8 kHz leg the web bank cannot reach; run via `make e2e-noisebank`",
     "concurrency: e2e load probe firing CALL_CONCURRENCY simultaneous inbound calls to find where the media edge sheds them; run via `make e2e-concurrency`",
     "recording: e2e subset that makes a full ~31s recording call; runs on its OWN stack via `make e2e-recording` so it never contends with the trunk canary",
     "transfer: e2e subset probing LiveKit teardown semantics on a transferred SIP leg; run via `make e2e-transfer`",

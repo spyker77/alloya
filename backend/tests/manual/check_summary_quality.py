@@ -7,13 +7,13 @@ from datetime import UTC, datetime
 
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
-from tests.manual._summary_cases import SUMMARY_CASES, SummaryCase
 
 from src.ai.agents.post_call_agent import INSTRUCTIONS, build_post_call_prompt, post_call_agent
 from src.enums.assistant import AgentRoleEnum
 from src.enums.telephony import CallOutcomeEnum
 from src.infrastructure.yandex import build_default_agent_model
 from src.schemas.role_config import ROLE_CONFIGS
+from tests.manual._summary_cases import SUMMARY_CASES, SummaryCase
 
 CONTROL_DESCRIPTION = (
     "Одно короткое предложение о том, что реально произошло в разговоре — "

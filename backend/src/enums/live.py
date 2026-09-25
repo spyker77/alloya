@@ -11,6 +11,8 @@ class LiveMessageTypeEnum(StrEnum):
     DOCUMENT_FAILED = "document_failed"
     CALL_SNAPSHOT = "call_snapshot"
     PHONE_STATUS_CHANGED = "phone_status_changed"
+    ACTIVE_CALLS = "active_calls"
+    PONG = "pong"
 
 
 class WhisperDeliveryStatusEnum(StrEnum):

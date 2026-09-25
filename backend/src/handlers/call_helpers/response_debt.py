@@ -38,6 +38,7 @@ class CompletionActionEnum(StrEnum):
     REDRIVE_TOOL_GROUNDED = "redrive_tool_grounded"
     ESCALATE_FABRICATED = "escalate_fabricated"
     REPROMPT = "reprompt"
+    DELIVER_SPECULATION = "deliver_speculation"
 
 
 REMEDY_ACTIONS = frozenset(
@@ -70,6 +71,7 @@ class TickContext:
     session_live: bool
     busy: bool
     routing_pending: bool
+    reply_held: bool
     speculation_ready: bool
     kb_recovery_in_flight: bool
     greeting: bool
@@ -93,6 +95,7 @@ class CompletionContext:
     tool_in_flight: bool
     kb_recovery_in_flight: bool
     tool_prefetched: bool
+    speculation_ready: bool
 
 
 def quiet_since(owed_since: float, ctx: TickContext) -> float:
@@ -192,7 +195,7 @@ class ResponseDebt:
         if ctx.last_audio_out >= self.owed_since or ctx.self_speaking or not ctx.session_live:
             self.settle()
             return TickActionEnum.SETTLE
-        if ctx.busy:
+        if ctx.busy or ctx.reply_held:
             return TickActionEnum.WAIT
         owed_for = ctx.now - self.owed_since
         if ctx.routing_pending:
@@ -227,7 +230,7 @@ class ResponseDebt:
         if ctx.produced:
             return CompletionActionEnum.NONE
         if ctx.verdict is TurnVerdictEnum.CANCELLED:
-            if ctx.caller_engaged:
+            if ctx.caller_engaged or (answered and not self.continuation_expected):
                 return CompletionActionEnum.NONE
             if self.can_redrive_cancelled:
                 self.take_cancelled_redrive()
@@ -239,6 +242,8 @@ class ResponseDebt:
             return CompletionActionEnum.RECOVER_NARRATED_SEARCH
         if answered:
             return CompletionActionEnum.NONE
+        if ctx.speculation_ready and not ctx.side_acted and not ctx.tool_in_flight:
+            return CompletionActionEnum.DELIVER_SPECULATION
         if self.remedy_attempted:
             if ctx.side_acted or ctx.response_in_flight or ctx.tool_in_flight or ctx.kb_recovery_in_flight:
                 return CompletionActionEnum.NONE

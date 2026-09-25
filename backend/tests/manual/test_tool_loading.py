@@ -6,9 +6,6 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from tests.handlers._factories import make_assistant_config
-from tests.manual import _tool_loading as loading
-from tests.manual.check_tool_loading import PacedClient, save_json
 
 from src.ai.agents.tool_intent_agent import ToolIntent
 from src.enums.integration import IntegrationOutcomeStatusEnum
@@ -17,10 +14,12 @@ from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePu
 from src.handlers.call_helpers.tool_classification import NO_TOOLS
 from src.handlers.call_helpers.tool_dispatch import ToolContext
 from src.services.mcp_client import McpToolExecutionError
+from tests.handlers._factories import make_assistant_config
+from tests.manual import _tool_loading as loading
+from tests.manual.check_tool_loading import PacedClient, save_json
 
 
-@pytest.fixture
-async def loading_dispatcher(monkeypatch):
+async def _loading_dispatcher(monkeypatch):
     config = make_assistant_config(enabled_integration_connection_ids=[], enabled_mcp_connection_ids=None)
     vendor = loading.SyntheticCrm(config.workspace_id, 5, "2026-10-14")
     dispatcher = loading.LoadingDispatcher(
@@ -46,7 +45,8 @@ def select_namespace(dispatcher, monkeypatch, account):
     )
 
 
-async def test_loading_keeps_exact_authority_schemas_and_global_limits(loading_dispatcher, monkeypatch):
+async def test_loading_keeps_exact_authority_schemas_and_global_limits(monkeypatch):
+    loading_dispatcher = await _loading_dispatcher(monkeypatch)
     d = loading_dispatcher
     assert len(d.catalog) == 30
     assert list(d.offered_tools) == [loading.SEARCH_NAME]
@@ -72,7 +72,8 @@ async def test_loading_keeps_exact_authority_schemas_and_global_limits(loading_d
     assert d.namespace == d.vendor.connections[0].id
 
 
-async def test_loading_scope_and_retarget_do_not_restore_removed_accounts(loading_dispatcher, monkeypatch):
+async def test_loading_scope_and_retarget_do_not_restore_removed_accounts(monkeypatch):
+    loading_dispatcher = await _loading_dispatcher(monkeypatch)
     d = loading_dispatcher
     d.retarget(
         replace(
@@ -92,7 +93,8 @@ async def test_loading_scope_and_retarget_do_not_restore_removed_accounts(loadin
     assert await d.build_tools() == []
 
 
-async def test_loading_preserves_write_reservation_across_window_changes(loading_dispatcher, monkeypatch):
+async def test_loading_preserves_write_reservation_across_window_changes(monkeypatch):
+    loading_dispatcher = await _loading_dispatcher(monkeypatch)
     d = loading_dispatcher
     await select_namespace(d, monkeypatch, 0)
     for name, args in (("find_customer", {"name": "Анна Соколова"}), ("list_slots", {"date": d.vendor.day})):
@@ -118,7 +120,8 @@ async def test_loading_preserves_write_reservation_across_window_changes(loading
     assert len(d.vendor.bookings) == d.ledger.writes == 1
 
 
-async def test_loading_retry_after_lost_receipt_keeps_one_real_vendor_record(loading_dispatcher, monkeypatch):
+async def test_loading_retry_after_lost_receipt_keeps_one_real_vendor_record(monkeypatch):
+    loading_dispatcher = await _loading_dispatcher(monkeypatch)
     d = loading_dispatcher
     await select_namespace(d, monkeypatch, 0)
     for name, arguments in (("find_customer", {"name": "Анна Соколова"}), ("list_slots", {"date": d.vendor.day})):
@@ -146,7 +149,8 @@ async def test_loading_retry_after_lost_receipt_keeps_one_real_vendor_record(loa
 
 
 @pytest.mark.parametrize("retarget", [False, True])
-async def test_loading_discards_stale_discovery_without_publishing(loading_dispatcher, monkeypatch, retarget):
+async def test_loading_discards_stale_discovery_without_publishing(monkeypatch, retarget):
+    loading_dispatcher = await _loading_dispatcher(monkeypatch)
     d = loading_dispatcher
     entered, release = asyncio.Event(), asyncio.Event()
     current = True
@@ -172,7 +176,8 @@ async def test_loading_discards_stale_discovery_without_publishing(loading_dispa
     assert [tool["name"] for tool in await d.build_tools()] == [loading.SEARCH_NAME]
 
 
-async def test_loading_withholds_read_before_send_but_drains_admitted_write(loading_dispatcher, monkeypatch):
+async def test_loading_withholds_read_before_send_but_drains_admitted_write(monkeypatch):
+    loading_dispatcher = await _loading_dispatcher(monkeypatch)
     d = loading_dispatcher
     authority = SimpleNamespace(current=True)
 
@@ -208,7 +213,8 @@ async def test_loading_withholds_read_before_send_but_drains_admitted_write(load
             assert len(d.vendor.bookings) == 1
 
 
-async def test_loading_failed_selection_and_concurrent_search_fail_closed(loading_dispatcher, monkeypatch):
+async def test_loading_failed_selection_and_concurrent_search_fail_closed(monkeypatch):
+    loading_dispatcher = await _loading_dispatcher(monkeypatch)
     d = loading_dispatcher
     for error in (TimeoutError(), RuntimeError("selector offline")):
         monkeypatch.setattr(loading.tool_intent_agent, "run", AsyncMock(side_effect=error))
@@ -305,7 +311,8 @@ async def test_loading_playback_ownership_survives_asr_turn_and_late_amendment(t
     assert "Заказ готов" in (tmp_path / "history.json").read_text()
 
 
-async def test_loading_interruption_holds_every_parallel_read(loading_dispatcher, monkeypatch):
+async def test_loading_interruption_holds_every_parallel_read(monkeypatch):
+    loading_dispatcher = await _loading_dispatcher(monkeypatch)
     d = loading_dispatcher
     await select_namespace(d, monkeypatch, 0)
     d.vendor.interruption = loading.Interruption.BEFORE_SEND

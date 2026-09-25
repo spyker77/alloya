@@ -49,7 +49,7 @@
 		formatLatency,
 		formatRelativeTime,
 		parseUTCDate,
-		isConversationMessage,
+		isConversationTurn,
 		isDisplayableMessage,
 		buildTranscriptRows,
 		computeAllOffsets,
@@ -58,7 +58,7 @@
 		formatCostMinor,
 		type MessageOffset,
 		speakerRole,
-		resolveTurnPlacement
+		mergeTranscriptRow
 	} from '$lib/utils';
 	import {
 		CallDirection,
@@ -250,17 +250,22 @@
 
 		function acceptSnapshot(data: Call, acceptDetails: boolean) {
 			if (disposed || data.id !== callId || page.params.id !== callId) return;
-			const messages = [...(call?.messages ?? [])];
+			let messages = call?.messages ?? [];
 			for (const message of data.messages) {
-				const placement = resolveTurnPlacement(messages, message, false, (row) => row);
-				if (placement.action === 'replace') messages[placement.index] = message;
-				else if (placement.action === 'append') messages.push(message);
+				messages = mergeTranscriptRow(
+					messages,
+					message,
+					false,
+					(row) => row,
+					message,
+					() => message
+				);
 			}
 			const current =
 				call && (!acceptDetails || (CALL_TERMINAL_STATUS[call.status] && !CALL_TERMINAL_STATUS[data.status]))
 					? call
 					: data;
-			call = { ...current, messages: messages.sort((a, b) => a.sequence - b.sequence) };
+			call = { ...current, messages };
 			syncLiveState();
 		}
 
@@ -296,40 +301,29 @@
 			replaces_open_turn?: boolean;
 		}) {
 			if (!call || !msg.speaker) return;
-			const messages = call.messages || [];
+			const rows = call.messages || [];
 			const content = msg.message || '';
-			const placement = resolveTurnPlacement(
-				messages,
-				{
-					speaker: msg.speaker,
-					content,
-					interrupted: msg.interrupted,
-					sequence: msg.sequence,
-					updated_at: msg.updated_at
-				},
+			const interrupted = Boolean(msg.interrupted);
+			const messages = mergeTranscriptRow(
+				rows,
+				{ speaker: msg.speaker, content, interrupted, sequence: msg.sequence, updated_at: msg.updated_at },
 				Boolean(msg.replaces_open_turn),
-				(row) => row
+				(row) => row,
+				{
+					speaker: msg.speaker as CallMessage['speaker'],
+					kind: (msg.kind ?? MessageKind.SPEECH) as CallMessage['kind'],
+					content,
+					interrupted,
+					sequence: msg.sequence ?? rows.reduce((max, row) => Math.max(max, row.sequence), -1) + 1,
+					created_at: msg.created_at ?? new Date().toISOString(),
+					updated_at: msg.updated_at ?? null,
+					audio_offset_ms: msg.audio_offset_ms ?? null,
+					action_outcome: msg.action_outcome ?? null
+				},
+				(current) => ({ ...current, content, interrupted, updated_at: msg.updated_at ?? null })
 			);
-			if (placement.action === 'drop') return;
-			const replaceAt = placement.action === 'replace' ? placement.index : -1;
-			const replaced = replaceAt >= 0 ? messages[replaceAt] : null;
-			const newMessage: CallMessage = replaced
-				? { ...replaced, content, interrupted: Boolean(msg.interrupted), updated_at: msg.updated_at ?? null }
-				: {
-						speaker: msg.speaker as CallMessage['speaker'],
-						kind: (msg.kind ?? MessageKind.SPEECH) as CallMessage['kind'],
-						content,
-						interrupted: Boolean(msg.interrupted),
-						sequence: msg.sequence ?? messages.reduce((max, row) => Math.max(max, row.sequence), -1) + 1,
-						created_at: msg.created_at ?? new Date().toISOString(),
-						updated_at: msg.updated_at ?? null,
-						audio_offset_ms: msg.audio_offset_ms ?? null,
-						action_outcome: msg.action_outcome ?? null
-					};
-			call = {
-				...call,
-				messages: replaced ? messages.map((row, i) => (i === replaceAt ? newMessage : row)) : [...messages, newMessage]
-			};
+			if (messages === rows) return;
+			call = { ...call, messages };
 		}
 
 		function handleEvent(type: string, evt: unknown) {
@@ -499,7 +493,7 @@
 			lines.push('-'.repeat(50));
 			lines.push('');
 
-			const conversationMessages = call.messages.filter(isConversationMessage);
+			const conversationMessages = call.messages.filter(isConversationTurn);
 			for (const message of conversationMessages) {
 				const speaker = speakerLabel(message.speaker);
 				const timestamp = parseUTCDate(message.created_at).toLocaleTimeString(locale, {
@@ -552,7 +546,7 @@
 	});
 
 	const convMessages = $derived.by(() => {
-		return call?.messages?.filter(isConversationMessage) ?? [];
+		return call?.messages?.filter(isConversationTurn) ?? [];
 	});
 
 	const displayMessages = $derived.by(() => {
@@ -600,7 +594,7 @@
 	const messageOffsets = $derived.by((): MessageOffset[] => {
 		const c = call;
 		if (!c?.started_at || !c.recording_duration || !c.messages) return [];
-		return computeAllOffsets(c.messages.filter(isConversationMessage), c.started_at, c.ended_at, c.recording_duration);
+		return computeAllOffsets(c.messages.filter(isConversationTurn), c.started_at, c.ended_at, c.recording_duration);
 	});
 
 	$effect(() => {
@@ -633,7 +627,7 @@
 		if (raw === null) return;
 		if (call?.recording_duration && !isAudioSyncEnabled) return;
 		momentCued = true;
-		const turns = (call?.messages ?? []).filter(isConversationMessage);
+		const turns = (call?.messages ?? []).filter(isConversationTurn);
 		const idx = findMessageIndexByOffset(turns, Number(raw));
 		if (idx >= 0) handleMessageClick(idx);
 	});

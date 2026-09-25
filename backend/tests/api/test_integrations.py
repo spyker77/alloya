@@ -12,8 +12,6 @@ def _register_fake(
     validator_result: ConnectResult | Exception | None = None,
 ) -> ProviderSpec:
     if validator_result is None:
-        # Unique account id avoids unique-constraint collisions across tests
-        # that call _register_fake without pinning an explicit result.
         validator_result = ConnectResult(
             external_account_id=f"acct-{uuid4()}",
             external_account_name="Test Salon",
@@ -79,8 +77,6 @@ async def test_create_connection_happy_path(
     integration_crypto_keys,
     clean_integration_registry,
 ):
-    # Pin the account id so we can assert the validator result flows through
-    # to the API response.
     validator_result = ConnectResult(
         external_account_id="acct-pinned-happy-path",
         external_account_name="Test Salon",
@@ -359,9 +355,6 @@ async def test_marketplace_install_callback_forwards_full_query_string(
     integration_crypto_keys,
     clean_integration_registry,
 ):
-    # Providers (e.g. YCLIENTS) sign a subset of query params (user_data + user_data_sign).
-    # The route MUST forward every query param verbatim — anything stripped breaks signature
-    # verification.
     captured: dict = {}
     install_result = MarketplaceInstall(
         external_account_id="42", external_account_name="X", config={"company_id": 42}, credentials={}

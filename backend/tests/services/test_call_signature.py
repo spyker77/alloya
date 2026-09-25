@@ -69,13 +69,13 @@ def test_the_documented_resource_id_spelling_parses_too():
 
 def test_a_malformed_row_never_takes_down_the_whole_list():
     assert _parse("not a row") is None
-    assert _parse({**LIVE_ROW, "activation_date": 1234}) is not None  # a number, not a string
+    assert _parse({**LIVE_ROW, "activation_date": 1234}) is not None
 
 
 def test_a_row_missing_its_identity_is_skipped_rather_than_guessed():
     assert _parse({**LIVE_ROW, "id": None, "resource_id": None}) is None
     assert _parse({**LIVE_ROW, "label": "  "}) is None
-    assert _parse({**LIVE_ROW, "status": 7}) is None  # a status we have no meaning for
+    assert _parse({**LIVE_ROW, "status": 7}) is None
 
 
 def test_an_unparseable_activation_date_does_not_lose_the_signature():
@@ -149,7 +149,7 @@ async def test_a_cached_signature_never_calls_the_provider():
         result = await get_platform_call_signature("RU")
 
     assert result is cached
-    api.return_value.list_signatures.assert_not_awaited()  # a cache hit costs no upstream call
+    api.return_value.list_signatures.assert_not_awaited()
 
 
 async def test_the_wire_contract_is_the_documented_endpoint_and_envelope():

@@ -16,12 +16,9 @@ from src.services.knowledge import SUPPORTED_MIMES
 
 API_BASE_URL = "http://localhost:8000"
 
-# Default credentials: demo user with real phone number.
 DEFAULT_EMAIL = "demo@alloya.ru"
 DEFAULT_PASSWORD = "DemoPass0+"
 
-# Default DB URL: prefer DATABASE_URL env var (works inside Docker),
-# fall back to localhost (works from host machine).
 DEFAULT_DB_URL = os.environ.get("DATABASE_URL", "postgresql+asyncpg://postgres:postgres@localhost:5432/alloya")
 
 TEST_PHONE_ENV_VAR = "ALLOYA_TEST_PHONE"
@@ -65,12 +62,10 @@ def check_server(base_url: str) -> None:
 
 
 class AuthHeaders(dict):
-    # Access tokens live 15 min; refresh well before expiry.
-    _REFRESH_AFTER_SECS = 12 * 60  # 12 minutes
+    _REFRESH_AFTER_SECS = 12 * 60
 
     def __init__(self, token: str, base_url: str, email: str, password: str) -> None:
         super().__init__({"Authorization": f"Bearer {token}"})
-        # Stored as regular attributes — not dict keys — so httpx never sends them.
         self._base_url = base_url
         self._email = email
         self._password = password
@@ -78,7 +73,7 @@ class AuthHeaders(dict):
 
     def refresh_if_needed(self) -> None:
         if time.monotonic() - self._obtained_at < self._REFRESH_AFTER_SECS:
-            return  # still fresh
+            return
 
         resp = httpx2.post(
             f"{self._base_url}/api/auth/login",
@@ -135,7 +130,6 @@ def get_auth_headers(base_url: str, email: str = DEFAULT_EMAIL, password: str = 
         ensure_email_verified(email, base_url)
         return AuthHeaders(token, base_url, email, password)
 
-    # User doesn't exist, register first.
     register_response = httpx2.post(
         f"{base_url}/api/auth/register",
         json={"email": email, "password": password},
@@ -166,7 +160,6 @@ def get_or_create_assistant_by_name(
             if assistant.get("name") == name:
                 assistant_id = assistant["id"]
                 if update_existing:
-                    # Update the existing assistant with the new config.
                     print(f"📝 Updating existing assistant: {name} ({assistant_id})...")
                     config["name"] = name
                     update_response = httpx2.patch(
@@ -183,7 +176,6 @@ def get_or_create_assistant_by_name(
                     print(f"✅ Using existing assistant: {name} ({assistant_id})")
                 return assistant_id
 
-    # Create new assistant.
     print(f"📝 Creating assistant: {name}...")
     config["name"] = name
     create_response = httpx2.post(f"{base_url}/api/assistants", headers=auth_headers, json=config, timeout=10)
@@ -219,13 +211,11 @@ def monitor_call(
             status = data.get("status", "unknown")
             messages = data.get("messages", [])
 
-            # Process new messages.
             if on_message:
                 for message in messages[last_message_count:]:
                     on_message(message)
             last_message_count = len(messages)
 
-            # Check completion.
             if status == "completed":
                 return True, data
             elif status == "error":
@@ -363,7 +353,6 @@ def default_message_printer(message: dict) -> None:
 
 
 def get_realtime_pricing_ref(model_id: str) -> dict:
-    # Per-million USD token rates for the cost-profiling display, read from the rate book.
 
     spec = MODEL_REGISTRY.get(model_id)
     if not spec:
@@ -630,10 +619,8 @@ def validate_self_improve_results(
         else:
             failed.append(f"No enhanced prompt generated for '{scenario_name}'")
 
-        # Check guideline quality.
         for g in guidelines[:new_count]:
             text_lower = g["guideline"].lower()
-            # Should not contain business facts.
             fact_words = ["€", "$", "price", "preis", "9:00", "17:00", "montag bis", "monday to"]
             if any(w in text_lower for w in fact_words):
                 failed.append(f"Guideline contains business fact: '{g['guideline'][:60]}'")
@@ -641,9 +628,7 @@ def validate_self_improve_results(
                 passed.append("Guideline is behavioral (no business facts)")
 
     else:
-        # Control: should NOT generate guidelines.
-
-        time.sleep(15)  # wait for async pipeline
+        time.sleep(15)
         guidelines = poll_guidelines(assistant_id)
         new_count = len(guidelines) - baseline_count
 

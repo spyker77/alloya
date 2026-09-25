@@ -1,8 +1,17 @@
 import struct
 
+import numpy as np
 import pytest
 
-from src.handlers.call_helpers.pcm_audio import compute_peaks, lin2ulaw, pcm16_mix, pcm16_rms, resample_pcm16, ulaw2lin
+from src.handlers.call_helpers.pcm_audio import (
+    PcmResampler,
+    compute_peaks,
+    lin2ulaw,
+    pcm16_mix,
+    pcm16_rms,
+    resample_pcm16,
+    ulaw2lin,
+)
 
 
 def _pcm16_bytes(*samples: int) -> bytes:
@@ -27,11 +36,10 @@ def test_ulaw2lin_output_length_is_double_input():
 @pytest.mark.parametrize(
     "ulaw_byte,expected_pcm",
     [
-        # 0xFF = µ-law silence (maps to 0 in linear PCM).
         (0xFF, 0),
-        # 0x7F = µ-law negative silence (maps to 0 in linear PCM).
         (0x7F, 0),
     ],
+    ids=["mulaw-silence", "mulaw-negative-silence"],
 )
 def test_ulaw2lin_known_silence_values(ulaw_byte, expected_pcm):
     result = ulaw2lin(bytes([ulaw_byte]))
@@ -266,17 +274,17 @@ def test_resample_empty_input():
 
 
 def test_resample_downsample_reduces_length():
-    data = _pcm16_bytes(*([1000] * 240))  # 240 samples at 24kHz = 10ms
+    data = _pcm16_bytes(*([1000] * 240))
     result = resample_pcm16(data, 24000, 8000)
     result_samples = len(result) // 2
-    assert result_samples == 80  # 80 samples at 8kHz = 10ms
+    assert result_samples == 80
 
 
 def test_resample_upsample_increases_length():
-    data = _pcm16_bytes(*([1000] * 80))  # 80 samples at 8kHz = 10ms
+    data = _pcm16_bytes(*([1000] * 80))
     result = resample_pcm16(data, 8000, 16000)
     result_samples = len(result) // 2
-    assert result_samples == 160  # 160 samples at 16kHz = 10ms
+    assert result_samples == 160
 
 
 def test_resample_output_within_int16_range():
@@ -284,3 +292,71 @@ def test_resample_output_within_int16_range():
     result = resample_pcm16(data, 24000, 8000)
     samples = struct.unpack(f"<{len(result) // 2}h", result)
     assert all(-32768 <= s <= 32767 for s in samples)
+
+
+def _tone(rate: int, seconds: float, hz: float) -> bytes:
+    n = int(rate * seconds)
+    return (np.sin(2 * np.pi * hz * np.arange(n) / rate) * 12000).astype(np.int16).tobytes()
+
+
+def _frames(pcm: bytes, frame_bytes: int) -> list[bytes]:
+    return [pcm[i : i + frame_bytes] for i in range(0, len(pcm) - frame_bytes + 1, frame_bytes)]
+
+
+def _boundary_jumps(pcm: bytes, frame_samples: int) -> float:
+    samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float64)
+    edges = np.arange(frame_samples, len(samples), frame_samples)
+    return float(np.max(np.abs(samples[edges] - samples[edges - 1])))
+
+
+def test_the_streaming_resampler_is_continuous_where_one_shot_frames_are_not():
+    tone = _tone(8000, 1.0, 440.0)
+    frames = _frames(tone, 160 * 2)
+    stream = PcmResampler(8000, 16000)
+    streamed = b"".join(stream.push(frame) for frame in frames)
+    one_shot = b"".join(resample_pcm16(frame, 8000, 16000) for frame in frames)
+
+    inner_step = float(np.max(np.abs(np.diff(np.frombuffer(streamed, dtype=np.int16).astype(np.float64)))))
+    assert _boundary_jumps(streamed, 320) <= inner_step
+    assert _boundary_jumps(one_shot, 320) > 2 * inner_step
+    assert len(streamed) == len(tone) * 2
+
+
+def test_the_streaming_resampler_is_exact_deterministic_and_resettable():
+    tone = _tone(24000, 0.48, 300.0)
+    whole = PcmResampler(24000, 16000).push(tone)
+    framed = PcmResampler(24000, 16000)
+    concatenated = b"".join(framed.push(frame) for frame in _frames(tone, 960 * 2))
+
+    assert len(concatenated) == len(whole) == len(tone) * 2 // 3
+    lsb = np.abs(
+        np.frombuffer(concatenated, dtype=np.int16).astype(np.int32)
+        - np.frombuffer(whole, dtype=np.int16).astype(np.int32)
+    )
+    assert int(lsb.max()) <= 1
+    framed.reset()
+    assert framed.push(tone[: 960 * 2]) == PcmResampler(24000, 16000).push(tone[: 960 * 2])
+    assert PcmResampler(8000, 8000).push(tone[:100]) == tone[:100]
+    assert PcmResampler(8000, 16000).push(b"") == b""
+
+
+def _spectrum_db(pcm: bytes, rate: int) -> tuple[np.ndarray, np.ndarray]:
+    samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float64)[rate // 10 :]
+    spectrum = np.abs(np.fft.rfft(samples * np.hanning(len(samples))))
+    return np.fft.rfftfreq(len(samples), 1 / rate), 20 * np.log10(spectrum + 1e-9)
+
+
+@pytest.mark.parametrize(
+    ("from_rate", "to_rate"), [(8000, 16000), (8000, 24000), (24000, 16000), (24000, 8000), (16000, 8000)]
+)
+def test_the_streaming_resampler_keeps_the_tone_and_rejects_images_and_aliases(from_rate, to_rate):
+    tone = _tone(from_rate, 1.0, 1000.0)
+    out = PcmResampler(from_rate, to_rate).push(tone)
+    frequencies, spectrum = _spectrum_db(out, to_rate)
+    peak = frequencies[int(np.argmax(spectrum))]
+    assert abs(peak - 1000.0) < 5.0
+    in_rms = pcm16_rms(tone[from_rate // 10 * 2 :])
+    out_rms = pcm16_rms(out[to_rate // 10 * 2 :])
+    assert abs(out_rms - in_rms) / in_rms < 0.02
+    floor = spectrum[(frequencies > 1500) & (frequencies < to_rate / 2 - 100)]
+    assert float(spectrum.max() - floor.max()) > 60.0

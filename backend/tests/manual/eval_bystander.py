@@ -32,7 +32,7 @@ ARMS = {
     "prod": f"{PERSONA}\n\n{CONVERSATIONAL_RULES}",
     "strengthened": f"{PERSONA}\n\n{CONVERSATIONAL_RULES}{STRENGTHEN}",
 }
-OPENER = "Здравствуйте, я хотел бы записаться на приём к врачу."  # elicits a clarifying question → mid-call context
+OPENER = "Здравствуйте, я хотел бы записаться на приём к врачу."
 VAD = {"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": 500}
 
 JUDGE_PROMPT = """Ассистент записи в клинику задал собеседнику вопрос, но в ОТВЕТ услышал НЕРАЗБОРЧИВУЮ фоновую \
@@ -71,9 +71,9 @@ async def _collect(ws) -> str:
 async def _drive(instructions: str, opener8k, babble8k) -> str:
     async with websockets.connect(URL, additional_headers=HEADERS, max_size=None) as ws:
         await ws.send(orjson.dumps(session_update(instructions, VAD)).decode())
-        await stream_8k(ws, opener8k)  # turn 1: real opener -> model asks a question
-        await _collect(ws)  # context (discarded)
-        await stream_8k(ws, babble8k)  # turn 2: bystander babble as the "answer"
+        await stream_8k(ws, opener8k)
+        await _collect(ws)
+        await stream_8k(ws, babble8k)
         return await _collect(ws)
 
 

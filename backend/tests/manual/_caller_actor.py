@@ -1,14 +1,18 @@
 import importlib
+import re
 import subprocess
+import wave
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 
-MODEL = "gemini-3.1-flash-tts-preview"
+MODEL = "gemini-3.8-flash-tts"
 OUTPUT_DIR = Path(__file__).parents[1] / "e2e" / "actors"
 TARGET_RATE = 8000
-PREAMBLE = (
-    "Synthesize the following as natural spoken Russian for a phone call. Director's notes, then the transcript.\n\n"
-)
+DEFAULT_RATE = 24000
+DIRECTION = re.compile(r"\[([^\]]+)\]")
+PAUSE_TAGS = {"pause": "<long pause>"}
+RAW_PCM_MIMES = ("audio/l16", "audio/pcm")
 
 
 @dataclass(frozen=True)
@@ -17,6 +21,12 @@ class Actor:
     voice: str
     note: str
     script: str
+
+
+@dataclass(frozen=True)
+class Line:
+    text: str
+    style: str
 
 
 CORPUS = (
@@ -119,11 +129,28 @@ CORPUS = (
 )
 
 
+def lines(actor: Actor) -> list[Line]:
+    script = DIRECTION.sub(lambda match: PAUSE_TAGS.get(match.group(1), match.group(0)), actor.script)
+    result: list[Line] = []
+    style = actor.note
+    for index, piece in enumerate(DIRECTION.split(script)):
+        if index % 2:
+            style = f"{actor.note}; {piece}"
+            continue
+        text = piece.strip()
+        if text:
+            result.append(Line(text, style))
+    return result
+
+
 def synthesize(client, actor: Actor, model: str) -> tuple[bytes, str]:
     types = importlib.import_module("google.genai.types")
+    parts = [
+        types.Part(text=line.text, speech_metadata=types.SpeechMetadata(style=line.style)) for line in lines(actor)
+    ]
     response = client.models.generate_content(
         model=model,
-        contents=f"{PREAMBLE}Director's notes: {actor.note}\n\nTranscript: {actor.script}",
+        contents=types.Content(role="user", parts=parts),
         config=types.GenerateContentConfig(
             response_modalities=["AUDIO"],
             speech_config=types.SpeechConfig(
@@ -141,10 +168,23 @@ def source_rate(mime_type: str) -> int:
     for token in mime_type.split(";"):
         if token.strip().startswith("rate="):
             return int(token.strip()[5:])
-    return 24000
+    return DEFAULT_RATE
 
 
-def save_mp3(pcm: bytes, rate: int, target: Path) -> None:
+def source_args(mime_type: str) -> list[str]:
+    if mime_type.split(";")[0].strip().lower() not in RAW_PCM_MIMES:
+        return []
+    return ["-f", "s16le", "-ar", str(source_rate(mime_type)), "-ac", "1"]
+
+
+def clip_seconds(payload: bytes, mime_type: str) -> float:
+    if source_args(mime_type):
+        return len(payload) / 2 / source_rate(mime_type)
+    with wave.open(BytesIO(payload)) as clip:
+        return clip.getnframes() / clip.getframerate()
+
+
+def save_mp3(payload: bytes, source: list[str], target: Path) -> None:
     subprocess.run(
         [
             "ffmpeg",
@@ -152,12 +192,7 @@ def save_mp3(pcm: bytes, rate: int, target: Path) -> None:
             "-hide_banner",
             "-loglevel",
             "error",
-            "-f",
-            "s16le",
-            "-ar",
-            str(rate),
-            "-ac",
-            "1",
+            *source,
             "-i",
             "pipe:0",
             "-ar",
@@ -166,6 +201,6 @@ def save_mp3(pcm: bytes, rate: int, target: Path) -> None:
             "48k",
             str(target),
         ],
-        input=pcm,
+        input=payload,
         check=True,
     )

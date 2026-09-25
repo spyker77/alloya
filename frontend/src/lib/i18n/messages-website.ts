@@ -820,6 +820,7 @@ export const website_nav_partners = (): string => 'Партнёрам';
 export const website_nav_platform = (): string => 'Платформа';
 export const website_nav_pricing = (): string => 'Цены';
 export const website_nav_solutions = (): string => 'Решения';
+export const website_nav_technology = (): string => 'Технологии';
 export const website_platform_analytics_description = (): string =>
 	'Каждый звонок — как на ладони. Запись, полная расшифровка, кривая настроения и краткое резюме на одной странице. Клик по сообщению прокручивает запись к нужному моменту.';
 export const website_platform_analytics_feature1 = (): string => 'Кривая настроения на протяжении звонка';
@@ -1185,6 +1186,85 @@ export const website_sections_verticalroles = (): string => 'Подходящи�
 export const website_sections_verticalstats = (): string => 'Статистика отрасли';
 export const website_sections_verticaltrust = (): string => 'Безопасность и соответствие';
 export const website_sections_verticalusecases = (): string => 'Сценарии использования';
+export const website_technology_alloya_f1 = (): string => 'Дожидается, пока собеседник договорит, даже с паузами';
+export const website_technology_alloya_f2 = (): string => 'Слышит, когда его перебивают';
+export const website_technology_alloya_f3 = (): string => 'Не отвечает сам себе на линиях с эхом';
+export const website_technology_alloya_f4 = (): string => 'Не сбивается от шума улицы и метро';
+export const website_technology_alloya_f5 = (): string => 'Продолжает разговор после сбоя связи с нейросетью';
+export const website_technology_alloya_f6 = (): string => 'Решает, когда завершить звонок или позвать человека';
+export const website_technology_alloya_f7 = (): string => 'Проверяет ответ по вашим документам, прежде чем произнести';
+export const website_technology_alloya_label = (): string => 'Движок аллоя';
+export const website_technology_alloya_title = (): string => 'Ведёт разговор';
+export const website_technology_benchmark_subtitle = (): string =>
+	'В каждой паре звонков одинаковые вопрос, голос и шум. Конец фразы определяет либо наш движок, либо встроенное определение голосовой модели.';
+export const website_technology_benchmark_title = (): string => 'Проверено на звонках в шуме.';
+export const website_technology_calls = (p: { count: number }): string =>
+	`${p.count} ${plural(p.count, { one: 'звонок', few: 'звонка', many: 'звонков', other: 'звонка' })}`;
+export const website_technology_cta_subtitle = (): string =>
+	'Оставьте номер на главной, и ассистент позвонит. Перебейте его на полуслове — он услышит.';
+export const website_technology_cta_title = (): string => 'Услышьте сами.';
+export const website_technology_hero_subtitle = (): string =>
+	'Яндекс распознаёт речь, формулирует ответ и произносит его. Мы решаем, когда ассистенту говорить, а когда слушать, — и проверяем это на звонках в шуме.';
+export const website_technology_hero_title = (): string => 'Нейросети Яндекса. Разговор ведём мы.';
+export const website_technology_limits_cafe_answers = (p: { alloya: string; baseline: string }): string =>
+	`В шумном кафе, где рядом разговаривают, ассистент отвечает на вопрос примерно в половине звонков: ${p.alloya}, у встроенного определения — ${p.baseline}; такая разница в пределах разброса`;
+export const website_technology_limits_sample = (p: { calls: number }): string =>
+	`${p.calls} ${plural(p.calls, { one: 'звонок', few: 'звонка', many: 'звонков', other: 'звонка' })} на условие дают разброс до ±15 процентных пунктов — меньшие различия мы не выдаём за преимущество`;
+export const website_technology_limits_silent_caller = (p: { alloya: string; baseline: string }): string =>
+	`Если собеседник молчит, а рядом разговаривают, ассистент чаще всего отвечает соседям: ${p.alloya}, у встроенного определения — ${p.baseline}`;
+export const website_technology_limits_tail = (): string =>
+	'В шуме улицы, метро и кафе заметного выигрыша в скорости нет, а самые долгие 10% ответов у нас медленнее';
+export const website_technology_limits_title = (): string => 'Где мы пока не лучше.';
+export const website_technology_meta_description = (): string =>
+	'Нейросети Яндекса и движок разговора аллоя: когда ИИ-ассистенту говорить, а когда слушать. Замеры на звонках в шуме — с методикой и ограничениями.';
+export const website_technology_meta_title = (): string => 'Технологии голосового ИИ-ассистента · аллоя';
+export const website_technology_method_body = (p: { date: string; calls: string; pairs: number }): string =>
+	`${p.date}: ${p.calls} через телефонную линию тестового стенда в голосовую модель Яндекса, ${p.pairs} ${plural(p.pairs, { one: 'пара', few: 'пары', many: 'пар', other: 'пары' })}. Звонящий задаёт один из 16 вопросов о салоне — цены, адрес, часы работы, оплата, парковка — одним из 12 голосов синтезатора речи (шесть голосов на двух скоростях) поверх записи шума улицы, метро или кафе; вопрос, голос и шум в паре одинаковы. Ассистент салона отвечает по своей базе знаний, и ответ засчитан, если в нём прозвучал нужный факт из базы. Звонки пары отличаются только тем, кто решает, что собеседник договорил: наш движок или встроенное определение голосовой модели. Время — от конца фразы собеседника до первого звука ответа. Абсолютные значения зависят от линии стенда, поэтому показываем разницу.`;
+export const website_technology_method_title = (): string => 'Как мерили';
+export const website_technology_outof = (p: { hits: number; total: number }): string => `${p.hits} из ${p.total}`;
+export const website_technology_row_cafe = (): string => 'Кафе: шум и разговор за соседним столиком';
+export const website_technology_row_clean = (): string => 'Тишина';
+export const website_technology_row_metro = (): string => 'Метро, шум на 5 дБ тише голоса';
+export const website_technology_row_street0 = (): string => 'Улица, шум громкостью с голос';
+export const website_technology_row_street10 = (): string => 'Улица, шум на 10 дБ тише голоса';
+export const website_technology_row_talkover = (): string => 'Вопрос поверх приветствия ассистента';
+export const website_technology_split_subtitle = (): string =>
+	'Нейросеть умеет слушать и говорить. Разговаривать по телефону её учим мы.';
+export const website_technology_split_title = (): string => 'Кто что делает.';
+export const website_technology_stat_bystander_label = (p: { baseline: string }): string =>
+	`ответа соседям за звонок, когда вопрос звучит на фоне чужого разговора, — против ${p.baseline} у встроенного определения`;
+export const website_technology_stat_quiet_speed_label = (): string => 'раньше первый ответ в тишине — медиана';
+export const website_technology_stat_source = (p: { date: string; calls: string }): string =>
+	`Замеры ${p.date}, ${p.calls}. Как мерили — ниже.`;
+export const website_technology_stat_speed_label = (): string => 'раньше первый ответ — медиана по всем условиям';
+export const website_technology_table_caption = (p: { total: number }): string =>
+	`Ответил на вопрос — звонков из ${p.total}; время — насколько раньше прозвучал первый ответ, прочерк — разница в пределах разброса`;
+export const website_technology_table_col_alloya = (): string => 'Движок аллоя';
+export const website_technology_table_col_baseline = (): string => 'Встроенное определение';
+export const website_technology_table_col_condition = (): string => 'Условие';
+export const website_technology_table_col_sooner = (): string => 'Первый ответ раньше на';
+export const website_technology_table_title = (): string => 'По условиям';
+export const website_technology_testing_live_description = (): string =>
+	'Звоним ассистенту по телефонной линии под шум улицы, метро и кафе и проверяем, что он услышал и что ответил.';
+export const website_technology_testing_live_title = (): string => 'Живые звонки в шуме';
+export const website_technology_testing_paired_description = (): string =>
+	'Новое поведение сравниваем со старым на одних и тех же вопросах и одинаковом шуме, а не на удачных примерах.';
+export const website_technology_testing_paired_title = (): string => 'Сравнение на одинаковых звонках';
+export const website_technology_testing_redfirst_description = (): string =>
+	'Каждую найденную ошибку сначала воспроизводим тестом и только потом чиним — так она не вернётся незаметно.';
+export const website_technology_testing_redfirst_title = (): string => 'Сначала тест, потом исправление';
+export const website_technology_testing_simulated_description = (): string =>
+	'Каждое изменение проходит тысячи разговоров с паузами, перебиваниями, шумом и сбоями связи — до того, как попадёт к вам.';
+export const website_technology_testing_simulated_title = (): string => 'Тысячи смоделированных звонков';
+export const website_technology_testing_subtitle = (): string =>
+	'Ошибку в разговоре дешевле поймать до звонка вашего клиента.';
+export const website_technology_testing_title = (): string => 'Как мы проверяем.';
+export const website_technology_yandex_f1 = (): string => 'Распознавание русской речи';
+export const website_technology_yandex_f2 = (): string => 'Языковая модель, которая формулирует ответ';
+export const website_technology_yandex_f3 = (): string => 'Синтез естественного голоса';
+export const website_technology_yandex_f4 = (): string => 'Поиск по вашим документам';
+export const website_technology_yandex_label = (): string => 'Нейросети Яндекса';
+export const website_technology_yandex_title = (): string => 'Слышит и говорит';
 export const website_testcall_callended = (): string => 'Звонок завершён';
 export const website_testcall_consent = (): string =>
 	'Позвонит через пару секунд — спрашивайте о чём угодно. Один звонок, без спама.';

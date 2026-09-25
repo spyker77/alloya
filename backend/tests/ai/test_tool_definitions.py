@@ -25,7 +25,7 @@ def test_transfer_to_human_to_realtime_format():
     assert result["name"] == "transfer_to_human"
     assert "Перевести звонок" in result["description"]
     assert "молча" in result["description"].lower()
-    assert "сообщит собеседнику" in result["description"].lower()  # system announces, not the model
+    assert "сообщит собеседнику" in result["description"].lower()
     assert result["parameters"]["type"] == "object"
     assert result["parameters"]["properties"] == {}
 

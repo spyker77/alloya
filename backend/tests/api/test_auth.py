@@ -40,7 +40,6 @@ async def test_register_existing_user(test_client, test_user):
     response = await test_client.post("/auth/register", json=user_data)
 
     assert response.status_code == 400
-    # Generic message — must not reveal that the email is already registered.
     assert "не удалось завершить" in response.json()["error"]["message"].lower()
 
 
@@ -54,7 +53,6 @@ async def test_register_blocks_disposable_email(test_client):
     response = await test_client.post("/auth/register", json=user_data)
 
     assert response.status_code == 400
-    # Indistinguishable from the duplicate-email rejection — no blocklist oracle.
     assert "не удалось завершить" in response.json()["error"]["message"].lower()
 
 
@@ -98,7 +96,6 @@ async def test_register_with_invalid_invite_code(test_client, db_session):
 
 async def test_register_with_expired_invite_code(test_client, create_test_user, db_session):
     owner = await create_test_user()
-    # Create an expired invite directly in DB.
     invite = WorkspaceInvite(
         workspace_id=owner.workspace_id,
         code="expired-invite-code",
@@ -124,7 +121,6 @@ async def test_register_with_expired_invite_code(test_client, create_test_user, 
 
 async def test_register_with_max_uses_reached_invite(test_client, create_test_user, db_session):
     owner = await create_test_user()
-    # Create an invite that has reached max uses.
     invite = WorkspaceInvite(
         workspace_id=owner.workspace_id,
         code="maxed-invite-code",
@@ -153,8 +149,8 @@ async def test_register_with_max_uses_reached_invite(test_client, create_test_us
 @pytest.mark.parametrize(
     "payload",
     [
-        {"email": "no-consent@example.com", "password": "newpassword123"},  # pd_consent missing
-        {"email": "declined@example.com", "password": "newpassword123", "pd_consent": False},  # explicitly declined
+        {"email": "no-consent@example.com", "password": "newpassword123"},
+        {"email": "declined@example.com", "password": "newpassword123", "pd_consent": False},
     ],
     ids=["missing_pd_consent", "declined_pd_consent"],
 )
@@ -208,10 +204,11 @@ async def test_register_records_marketing_consent_when_opted_in(test_client):
 @pytest.mark.parametrize(
     "email, password, expected_status",
     [
-        (None, "testpassword123", 200),  # None = use test_user's email
+        (None, "testpassword123", 200),
         (None, "wrongpassword", 401),
         ("nonexistent@example.com", "testpassword123", 401),
     ],
+    ids=["test-user-email", "wrong-password", "unknown-email"],
 )
 async def test_login(test_client, test_user, email, password, expected_status):
     response = await test_client.post(
@@ -239,7 +236,6 @@ async def test_refresh_valid(test_client, refresh_cookie):
     data = response.json()
     assert "access_token" in data
     assert data["token_type"] == "bearer"
-    # Refresh should also rotate the cookie.
     assert "refresh_token" in response.cookies
 
 
@@ -247,7 +243,6 @@ async def test_refresh_returns_working_access_token(test_client, test_user, refr
     refresh_response = await test_client.post("/auth/refresh", headers={"Cookie": f"refresh_token={refresh_cookie}"})
     new_access_token = refresh_response.json()["access_token"]
 
-    # Use the new access token to call a protected endpoint.
     me_response = await test_client.get("/users/me", headers={"Authorization": f"Bearer {new_access_token}"})
 
     assert me_response.status_code == 200
@@ -316,7 +311,6 @@ async def test_logout_clears_cookie(test_client, test_user):
     response = await test_client.post("/auth/logout")
 
     assert response.status_code == 204
-    # Cookie should be cleared via Set-Cookie header with max-age=0.
     set_cookie_header = response.headers.get("set-cookie", "")
     assert "refresh_token" in set_cookie_header
     assert "max-age=0" in set_cookie_header.lower() or '""' in set_cookie_header
@@ -330,7 +324,6 @@ async def test_password_change_revokes_refresh(test_client, test_user, auth_head
     )
     assert change_response.status_code == 204
 
-    # Old refresh token should now be invalid.
     response = await test_client.post("/auth/refresh", headers={"Cookie": f"refresh_token={refresh_cookie}"})
 
     assert response.status_code == 401
@@ -339,7 +332,7 @@ async def test_password_change_revokes_refresh(test_client, test_user, auth_head
 
 @pytest.mark.parametrize(
     "email,expect_dispatch",
-    [(None, True), ("nobody-exists@example.com", False)],  # None = use test_user's email
+    [(None, True), ("nobody-exists@example.com", False)],
     ids=["existing_email", "nonexistent_email"],
 )
 async def test_forgot_password(test_client, test_user, email, expect_dispatch):
@@ -402,11 +395,9 @@ async def test_reset_password_full_flow(test_client, create_test_user, db_sessio
     assert response.status_code == 200
     assert "успешно" in response.json()["message"].lower()
 
-    # Verify login works with new password.
     login_resp = await test_client.post("/auth/login", json={"email": user.user.email, "password": "mynewpassword42"})
     assert login_resp.status_code == 200
 
-    # Verify login fails with old password.
     login_old = await test_client.post("/auth/login", json={"email": user.user.email, "password": user.password})
     assert login_old.status_code == 401
 
@@ -426,11 +417,9 @@ async def test_reset_password_reused_token(test_client, create_test_user, db_ses
     user = await create_test_user()
     raw_token = await user_service.create_reset_token(user.user.email)
 
-    # First use — success.
     resp1 = await test_client.post("/auth/password/reset", json={"token": raw_token, "password": "firstnewpass123"})
     assert resp1.status_code == 200
 
-    # Second use — fail.
     resp2 = await test_client.post("/auth/password/reset", json={"token": raw_token, "password": "secondnewpass123"})
     assert resp2.status_code == 400
     assert "недействительная или просроченная" in resp2.json()["error"]["message"].lower()
@@ -442,25 +431,20 @@ async def test_reset_password_session_invalidation(test_client, create_test_user
     original_version = user.user.token_version
     user_id = user.user.id
 
-    # Get a refresh token before reset.
     login_resp = await test_client.post("/auth/login", json={"email": user.user.email, "password": user.password})
     assert login_resp.status_code == 200
     old_refresh = login_resp.cookies.get("refresh_token")
     assert old_refresh is not None
 
-    # Reset password.
     raw_token = await user_service.create_reset_token(user.user.email)
     resp = await test_client.post("/auth/password/reset", json={"token": raw_token, "password": "afterreset456"})
     assert resp.status_code == 200
 
-    # The API endpoint committed in its own session, which is invisible to the
-    # test's session under REPEATABLE READ.  Use a fresh session to verify.
     async with db_context() as fresh_session:
         fresh_user_service = UserService(fresh_session)
         updated_user = await fresh_user_service.get_user_by_id(user_id)
     assert updated_user.token_version == original_version + 1
 
-    # Old refresh token should be rejected.
     refresh_resp = await test_client.post("/auth/refresh", headers={"Cookie": f"refresh_token={old_refresh}"})
     assert refresh_resp.status_code == 401
     assert "отозван" in refresh_resp.json()["error"]["message"].lower()
@@ -469,11 +453,12 @@ async def test_reset_password_session_invalidation(test_client, create_test_user
 @pytest.mark.parametrize(
     "password,expected_status",
     [
-        ("short", 422),  # too short (< 8 chars)
-        ("", 422),  # empty
-        ("a" * 101, 422),  # too long (> 100 chars)
-        ("validpw8", 400),  # valid length but token will be invalid
+        ("short", 422),
+        ("", 422),
+        ("a" * 101, 422),
+        ("validpw8", 400),
     ],
+    ids=["too-short", "empty", "too-long", "valid-length-invalid-token"],
 )
 async def test_reset_password_validation(test_client, password, expected_status):
     response = await test_client.post("/auth/password/reset", json={"token": "some-token", "password": password})
@@ -493,7 +478,6 @@ async def test_reset_password_missing_fields(test_client, payload):
 
 
 async def test_switch_workspace_success(test_client, auth_headers, test_user, create_test_user, db_session):
-    # Make test_user a member of another user's workspace, then switch into it.
     other = await create_test_user()
     workspace_service = WorkspaceService(db_session)
     await workspace_service.add_member(other.workspace_id, test_user.user.id, WorkspaceRoleEnum.MEMBER)

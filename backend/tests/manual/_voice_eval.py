@@ -10,7 +10,9 @@ import orjson
 import websockets
 
 from src.config import CONFIG
+from src.handlers.call_helpers.constants import AUDIO
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, resample_pcm16, ulaw2lin
+from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
 from src.infrastructure.speechkit import TTS_PREVIEW_TIMEOUT_SECONDS, get_ai_studio
 
 from ._web_call import TTS_RATE, synth
@@ -20,14 +22,12 @@ SYNTH_V3 = "v3"
 SYNTH_BACKEND = os.environ.get("VOICE_EVAL_SYNTH", SYNTH_V1)
 
 STT_URL = "https://stt.api.cloud.yandex.net/speech/v1/stt:recognize"
-RATE = 8000  # telephony G.711
-RT_RATE = 24000  # Yandex realtime input/output PCM
-FRAME_BYTES = int(RT_RATE * 2 * 0.04)  # 40 ms @24k
-URL = f"wss://ai.api.cloud.yandex.net/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{CONFIG.REALTIME_MODEL}/latest"
-HEADERS = {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
+RATE = AUDIO.SAMPLE_RATE
+RT_RATE = YandexRealtimeProvider.audio_rate
+FRAME_BYTES = int(RT_RATE * 2 * 0.04)
+URL, HEADERS = YandexRealtimeProvider().connection_params(CONFIG.REALTIME_MODEL)
 LISTEN = "Ты — ассистент. Внимательно слушай собеседника."
 
-# Realistic RU booking-domain utterances (clinics / salons / services).
 UTTERANCES = [
     "Здравствуйте, я хочу записаться на приём к стоматологу",
     "Запишите меня к врачу на завтра в три часа дня",
@@ -74,7 +74,6 @@ _NUMWORDS = {**_UNITS, **_TEENS, **_TENS, **_HUNDREDS}
 
 
 def _words_to_digits(tokens: list[str]) -> list[str]:
-    # Fold runs of RU number-words into a digit token so "три"/"3" compare equal (applied to both ref and hyp).
     out: list[str] = []
     acc, active = 0, False
     for tok in tokens:
@@ -131,7 +130,7 @@ def _pink(n: int, seed: int) -> np.ndarray:
     rng = np.random.default_rng(seed)
     spec = np.fft.rfft(rng.normal(0, 1, n))
     f = np.fft.rfftfreq(n, 1 / RATE)
-    spec /= np.sqrt(np.maximum(f, 1.0))  # 1/f power
+    spec /= np.sqrt(np.maximum(f, 1.0))
     return np.fft.irfft(spec, n)
 
 
@@ -164,7 +163,6 @@ def _noise_int16(kind: str, n: int, dbfs: float, seed: int, babble_src: list[np.
 
 
 def _mulaw_channel(pcm8k: np.ndarray) -> np.ndarray:
-    # Round-trip G.711 mu-law: production decodes the carrier's mu-law, so evals must run on mu-law-shaped audio.
     return np.frombuffer(ulaw2lin(lin2ulaw(pcm8k.tobytes())), dtype=np.int16)
 
 

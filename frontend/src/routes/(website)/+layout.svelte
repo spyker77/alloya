@@ -12,7 +12,7 @@
 	import { SOLUTIONS_NAV_GROUPS } from '$lib/data/solutions-nav';
 	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
 	import { BottomTabBar } from '$lib/components/ui/bottom-tab-bar';
-	import { House, Layers, Briefcase, Users, CreditCard, LayoutDashboard, LogIn } from '@lucide/svelte';
+	import { House, Layers, Cpu, Briefcase, Users, CreditCard, LayoutDashboard, LogIn } from '@lucide/svelte';
 	import { ThemeIcon, ThemeLabel } from '$lib/components/ui/theme';
 	import { LEGAL } from '$lib/legal';
 	import { BRAND, CONTACTS } from '$lib/identity';
@@ -52,6 +52,12 @@
 			label: () => m.website_nav_platform(),
 			icon: Layers,
 			isActive: () => page.url.pathname === '/platform'
+		},
+		{
+			href: '/technology',
+			label: () => m.website_nav_technology(),
+			icon: Cpu,
+			isActive: () => page.url.pathname === '/technology'
 		},
 		{
 			key: 'solutions',

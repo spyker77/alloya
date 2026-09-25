@@ -1,47 +1,3 @@
-# Empirical probe: can an app-layer EOU model plug into Yandex realtime endpointing?
-#
-# Two candidate integration points, tested against the REAL Yandex realtime API (env creds via .env):
-#   A) EXTERNAL COMMIT — input_audio_buffer.commit to force a turn early. (Dead if the server_vad ignores it.)
-#   B) ADAPTIVE WINDOW — session.update the turn_detection.silence_duration_ms mid-call, per an EOU prediction.
-#      Needs ALL of: (B1) the mid-call change is accepted without destabilizing, (B2) it actually changes the
-#      endpoint latency, AND (B3) dropping it DURING a live trailing silence commits that in-flight turn early —
-#      B3 is the operation the Smart Turn controller actually performs; B1/B2 alone do not imply it.
-#
-# A background task receives events CONCURRENTLY with streaming so arrival times are real, and the synth's trailing
-# silence is trimmed so the measured gap is the pure VAD window. B2 uses TWO separate sessions (700ms vs 200ms) to
-# avoid turn overlap.
-#
-#   B4) PRE-SILENCE RE-ARM — B3 only ever tested changing the window INSIDE a live trailing silence, and its verdict
-#      ("the adaptive-window design is dead") is broader than what it measured: it kills a PAUSE-triggered controller,
-#      which fires at exactly the forbidden moment. A SPEECH-triggered controller re-arms BEFORE the caller stops.
-#      B4 measures whether that is safe and HOW LATE it can be — and since Smart Turn only sees the trailing-off
-#      prosody at a small lead, the minimum safe lead IS the ceiling on tier-3 semantic VAD.
-#
-#   C) MANUAL TURN-TAKING — turn_detection: null for the session's WHOLE life, and WE send commit + response.create.
-#      Untested until now: probe A only showed commit is ignored while a server_vad owns the turn, and B3/B4 only
-#      mutated the window mid-call. This is the one configuration where nothing on the server owns the endpoint.
-#      It is scored on FOUR things, not one — the server has to honour turn_detection: null, every turn has to be
-#      answered (turns 2+ catch the B3 wedge), replies must not come back clipped, AND commit-to-first-audio has to
-#      actually beat the control. That last one is the point: B5 found Yandex endpointing is wall-clock, so the wait
-#      may simply move to after the commit, in which case manual turns are reliable and still worth nothing.
-#   D/E) BARGE-IN UNDER MANUAL TURNS — the question C's latency win depends on. Under turn_detection: null the
-#      server no longer hears the caller during playback, so interrupting has to be rebuilt. `--cancel` shows the
-#      obvious instrument is a trap: `response.cancel` returns a server-side NPE and closes the socket. `--bargein`
-#      runs the gesture prod actually performs instead — `conversation.item.truncate` plus streaming the
-#      interruption straight through — and it survives, because the appends only wedge a reply we already abandoned.
-#
-#
-# Run: `make manual M=probe_yandex_endpointing`  → the A/B1/B2/B3 verdicts (re-tests the bet Smart Turn is parked on)
-#      `make manual M=probe_yandex_endpointing ARGS="--sweep ..."`          → prices the VAD window; how to retune CALL_VAD_SILENCE_MS
-#      `make manual M=probe_yandex_endpointing ARGS="--b4 ..."`          → B4: the minimum safe re-arm lead (decides tier-2 vs tier-3)
-#      `make manual M=probe_yandex_endpointing ARGS="--manual"`        → C: does closing the turn ourselves remove the 900ms wait?
-#      `make manual M=probe_yandex_endpointing ARGS="--bargein"`       → E: can the caller still interrupt (use this, not --cancel)
-#      `make manual M=probe_yandex_endpointing ARGS="--cancel"`        → D: why response.cancel must never be sent from prod
-#
-# Re-run BOTH after any Yandex realtime model roll: this file's findings are claims about a THIRD PARTY, and unlike
-# our-code findings they expire silently. It targets CONFIG.REALTIME_MODEL on purpose — a pinned literal would
-# "reconfirm" a stale verdict against a model we no longer run, which is worse than having no probe at all.
-
 import argparse
 import asyncio
 import base64
@@ -121,7 +77,7 @@ async def _adaptive_gap(pcm: bytes, base_ms: int, drop_ms: int, drop_after: floa
 
     end = await stream(ws, pcm) - t0
     pump = asyncio.create_task(_pump_silence(ws, drop_after + 3.0))
-    await asyncio.sleep(drop_after)  # let real trailing silence accumulate, then shrink the window under it
+    await asyncio.sleep(drop_after)
     await send(ws, {"type": "session.update", "session": {"audio": {"input": {"turn_detection": server_vad(drop_ms)}}}})
     await asyncio.sleep(3.0)
     first = next((dt - end for dt, ev, _ in events if "speech_stopped" in ev and dt > end), None)
@@ -129,7 +85,7 @@ async def _adaptive_gap(pcm: bytes, base_ms: int, drop_ms: int, drop_after: floa
     with contextlib.suppress(asyncio.CancelledError):
         await pump
 
-    end2 = await stream(ws, pcm) - t0  # a second utterance, same session: does the VAD ever recover?
+    end2 = await stream(ws, pcm) - t0
     pump2 = asyncio.create_task(_pump_silence(ws, 3.0))
     await asyncio.sleep(3.0)
     second = next((dt - end2 for dt, ev, _ in events if "speech_stopped" in ev and dt > end2), None)
@@ -199,7 +155,7 @@ async def _presilence_gap(
 
     end = await _stream_with_update(ws, pcm, drop_ms, lead_ms) - t0
     pump = asyncio.create_task(_pump_silence(ws, 5.0))
-    if lead_ms is not None and lead_ms <= 0:  # fire INTO the trailing silence — lead_ms=0 is the instant of the stop
+    if lead_ms is not None and lead_ms <= 0:
         await asyncio.sleep(-lead_ms / 1000)
         await send(
             ws, {"type": "session.update", "session": {"audio": {"input": {"turn_detection": server_vad(drop_ms)}}}}
@@ -210,7 +166,7 @@ async def _presilence_gap(
     with contextlib.suppress(asyncio.CancelledError):
         await pump
 
-    end2 = await stream(ws, pcm) - t0  # a second utterance, same session: did the VAD survive?
+    end2 = await stream(ws, pcm) - t0
     pump2 = asyncio.create_task(_pump_silence(ws, 3.5))
     await asyncio.sleep(3.5)
     second = next((dt - end2 for dt, ev, _ in events if "speech_stopped" in ev and dt > end2), None)
@@ -237,7 +193,7 @@ async def _between_turns_gap(pcm: bytes, base_ms: int, drop_ms: int) -> tuple[fl
     pump = asyncio.create_task(_pump_silence(ws, 4.0))
     stopped = await _first_after(events, "speech_stopped", end, 4.0)
     first = (stopped - end) if stopped else None
-    await asyncio.sleep(0.8)  # turn is CLOSED and the line is idle — the tier-2 moment
+    await asyncio.sleep(0.8)
     await send(ws, {"type": "session.update", "session": {"audio": {"input": {"turn_detection": server_vad(drop_ms)}}}})
     await asyncio.sleep(0.5)
     pump.cancel()
@@ -297,8 +253,6 @@ async def run_b4(leads: list[int], repeats: int) -> None:
             where = f"{lead:>5}ms" if lead > 0 else f"{-lead:>5}ms after"
             print(f"  {where:>7}{f(first):>12}{f(second):>12}   {verdict}")
 
-    # Tier 2 lives or dies here, and nothing else tests it: if even a between-turns re-arm wedges, the static
-    # constant is the ONLY option left and there is no adaptive tier at all.
     print("\n  Tier-2 check — re-arm BETWEEN turns (endpoint fired, line idle):")
     t2_ok = 0
     for _ in range(repeats):
@@ -365,7 +319,6 @@ async def main() -> None:
     pcm = trim_trailing_silence(raw)
     print(f"synth ~{len(raw) / (RATE * 2):.1f}s -> trimmed ~{len(pcm) / (RATE * 2):.1f}s of RU speech PCM")
 
-    # ---- B2: does silence_duration_ms actually move the endpoint? Two fresh sessions. ----
     print("\n=== B2: endpoint latency vs window (separate sessions, trimmed audio) ===")
     gap700, c7, e7 = await _endpoint_gap(pcm, 700)
     gap200, c2, e2 = await _endpoint_gap(pcm, 200)
@@ -378,7 +331,6 @@ async def main() -> None:
     b2 = gap700 is not None and gap200 is not None and gap200 < gap700 - 0.15
     print(f"   => window knob actually shortens EoU: {'YES' if b2 else 'NO / inconclusive'}")
 
-    # ---- B1: is a mid-call session.update to turn_detection accepted without destabilizing? ----
     print("\n=== B1: mid-call session.update(turn_detection) accepted? ===")
     events: list[Event] = []
     ws = await open_session(700)
@@ -397,10 +349,6 @@ async def main() -> None:
     with contextlib.suppress(Exception):
         await ws.close()
 
-    # ---- B3: THE controller operation — drop the window under a live trailing silence; does THIS turn fire early?
-    # Baseline 900ms (our LOW preset) vs the same session dropped to 100ms at 300ms of silence. Either semantics
-    # is a win: applied-to-elapsed fires ~immediately (~300ms), timer-restart fires ~400ms; both << 900ms. A ~900ms
-    # gap means the change only takes effect NEXT turn => the adaptive design is dead on Yandex.
     print("\n=== B3: mid-silence window drop — does the IN-FLIGHT turn commit early? ===")
     base_gap, cb, eb = await _endpoint_gap(pcm, 900)
     drop_gap, next_gap = await _adaptive_gap(pcm, 900, 200, 0.3)
@@ -409,7 +357,6 @@ async def main() -> None:
     print(f"   next turn, same session: {f'{next_gap * 1000:.0f}ms' if next_gap else 'NONE — session wedged'}")
     b3 = base_gap is not None and drop_gap is not None and drop_gap < base_gap - 0.25
     print(f"   => the in-flight turn commits early: {'YES' if b3 else 'NO / inconclusive'}")
-    # (so a ~100ms turn can ONLY be the manual commit, never the 3000ms auto-commit). ----
     print("\n=== A: input_audio_buffer.commit at speech-end, FRESH session window=3000ms ===")
     evA: list[Event] = []
     wsA = await open_session(3000)
@@ -421,7 +368,7 @@ async def main() -> None:
     await send(wsA, {"type": "input_audio_buffer.commit"})
     fired = await _first_after(evA, "speech_stopped", endA, 4.5)
     closedA = any("CLOSED" in ev for _, ev, _ in evA)
-    a_early = fired is not None and (fired - endA) < 1.0  # << 3000ms auto-commit => the commit did it
+    a_early = fired is not None and (fired - endA) < 1.0
     print(
         f"   speech_stopped at {f'gap {(fired - endA) * 1000:.0f}ms after last audio' if fired else 'NONE within 4.5s'}; killed={closedA}"
     )
@@ -456,7 +403,7 @@ async def _withhold_gap(
     recv = asyncio.create_task(recv_loop(ws, t0, events, stop))
     await asyncio.sleep(0.5)
     end = await stream(ws, pcm) - t0
-    during = await _first_after(events, "speech_stopped", end, withhold_s)  # doubles as the withhold delay
+    during = await _first_after(events, "speech_stopped", end, withhold_s)
     resume = time.monotonic() - t0
     pump = asyncio.create_task(_pump_silence(ws, 3.0))
     after = await _first_after(events, "speech_stopped", resume, 4.0)
@@ -481,7 +428,7 @@ async def _burst_gap(pcm: bytes, silence_ms: int, burst_ms: int) -> tuple[float 
     await asyncio.sleep(0.5)
     end = await stream(ws, pcm) - t0
     frame = base64.b64encode(b"\x00" * int(RATE * 2 * CHUNK_MS / 1000)).decode()
-    for _ in range(int(burst_ms / CHUNK_MS)):  # no sleep between frames — that IS the experiment
+    for _ in range(int(burst_ms / CHUNK_MS)):
         await send(ws, {"type": "input_audio_buffer.append", "audio": frame})
     stopped = await _first_after(events, "speech_stopped", end, 4.0)
     stop.set()
@@ -565,7 +512,7 @@ async def _inject_probe(pcm: bytes, code_word: str) -> tuple[bool, str, bool]:
         },
     )
     await asyncio.sleep(0.4)
-    await stream(ws, pcm)  # "повтори кодовое слово"
+    await stream(ws, pcm)
     await _pump_silence(ws, 7.0)
     stop.set()
     await task
@@ -580,8 +527,6 @@ async def _inject_probe(pcm: bytes, code_word: str) -> tuple[bool, str, bool]:
         except Exception:
             continue
         etype = str(ev.get("type", ""))
-        # SIDE-EFFECT CHECK: if the injected text ever comes back as a CALLER transcription, it would be persisted
-        # as a caller message and shown in the customer's transcript. It must not.
         if "input_audio_transcription" in etype and code_word.lower() in orjson.dumps(ev).decode().lower():
             leaked_as_caller = True
         if etype.startswith("response."):
@@ -629,7 +574,6 @@ async def _measure_reply(ws, events: list[Event], since: float, keep_mic_open: b
     pump = asyncio.create_task(_pump_silence(ws, 20.0)) if keep_mic_open else None
     try:
         audio = await _first_after(events, "audio.delta", since, timeout=15.0)
-        # Anchored to the audio, not to `since`: a reply still finishing from the previous turn reads as this one.
         done = await _first_after(events, "response.done", audio if audio is not None else since, timeout=15.0)
     finally:
         if pump is not None:
@@ -641,13 +585,10 @@ async def _measure_reply(ws, events: list[Event], since: float, keep_mic_open: b
         "first_audio": None if audio is None else audio - since,
         "done": None if done is None else done - since,
         "text": text,
-        # Kept apart: the text-shape heuristic fires on every reply ending in an emoji, so ORing them hides regressions.
         "incomplete": _incomplete(events, since),
         "ends_mid_sentence": bool(text) and ends_mid_sentence(text),
         "started": await _first_after(events, "response.created", since, timeout=0.01) is not None,
         "errors": [orjson.dumps(p).decode()[:120] for dt, e, p in events if dt > since and e == "error"],
-        # A turn that emits text but no audio is the known empty-text phenomenon, not a new failure
-        # mode introduced by manual turn-taking. The two look identical unless you check for text.
         "text_only": audio is None and any(dt > since and "output_text" in e for dt, e, _ in events),
     }
 
@@ -664,12 +605,9 @@ async def _manual_turn(
     since = await stream(ws, pcm) - t0
     await send(ws, {"type": "input_audio_buffer.commit"})
     if await_commit:
-        # Costs the LAZY ack (~2.2s) — the create is what forces the flush, so waiting for it is a trap.
         await _first_after(events, "input_audio_buffer.committed", since, timeout=3.0)
     await send(ws, {"type": "response.create"})
 
-    # A stall still emits response.created, so "created" is not itself the stall signal — but anchoring the
-    # re-ask to it takes the commit-ack jitter out of the budget, which buys a tighter threshold for free.
     if anchor == "created":
         created = await _first_after(events, "response.created", since, timeout=3.0)
         base = created if created is not None else since
@@ -716,7 +654,6 @@ async def _run_session(
     recv = asyncio.create_task(recv_loop(ws, t0, events, stop))
     await asyncio.sleep(0.6)
 
-    # Everything below is meaningless if the server substituted its own default, so read back what it echoed.
     echoed = next(
         (
             p.get("session", {}).get("audio", {}).get("input", {}).get("turn_detection")
@@ -763,7 +700,7 @@ async def run_manual(
     pcm = trim_trailing_silence(raw)
     print(
         f"utterance ~{len(pcm) / (RATE * 2):.1f}s, trailing silence trimmed;  "
-        f"prompt={'PRODUCTION ' + str(len(production_prompt())) + ' chars' if realistic else 'toy'}\n"
+        f"prompt={'PRODUCTION ' + str(len(production_prompt(True))) + ' chars' if realistic else 'toy'}\n"
     )
 
     async def arm(label: str, silence_ms: int | None) -> tuple[list[dict], list[bool], list[bool]]:
@@ -830,8 +767,6 @@ async def run_manual(
         lat = [r["first_audio"] for r in rows if r["first_audio"] is not None]
         return sum(lat) / len(lat) * 1000
 
-    # The median flatters the arm: it hides the re-asked turns entirely. The MEAN is what a caller feels
-    # across a call, and it is the number the win has to survive.
     print(f"   mean first-audio incl. re-asks:  vad={mean_ms(c_rows):.0f}ms  manual={mean_ms(m_rows):.0f}ms")
     print(f"   -> the window IS removable: {c_med - m_med:.0f}ms per turn.")
     if stalled:
@@ -899,7 +834,6 @@ async def _cancel_session(pcm: bytes, wedge_first: bool) -> dict:
         row["recovered"] = audio2 is not None
         row["next_turn_latency"] = None if audio2 is None else audio2 - since2
     except websockets.ConnectionClosed as e:
-        # Not a rig failure: the server hanging up IS the measurement. Record where it happened.
         row["died_on"] = f"send after cancel (code={e.code})"
     finally:
         stop.set()
@@ -922,7 +856,7 @@ async def run_retry_sweep(repeats: int, turns: int, configs: list[tuple[str, int
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
     pcm = trim_trailing_silence(raw)
-    prompt_chars = len(production_prompt()) if realistic else 0
+    prompt_chars = len(production_prompt(True)) if realistic else 0
     print(
         f"utterance ~{len(pcm) / (RATE * 2):.1f}s;  {repeats} sessions x {turns} turns per config;  "
         f"prompt={'PRODUCTION ' + str(prompt_chars) + ' chars' if realistic else 'toy'}\n"
@@ -953,8 +887,6 @@ async def run_retry_sweep(repeats: int, turns: int, configs: list[tuple[str, int
         lat = sorted(r["first_audio"] * 1000 for r in rows if r["first_audio"] is not None)
         doubles = sum(r["replies"] > 1 for r in rows)
         mean = sum(lat) / len(lat)
-        # A re-ask on a turn that then completes ONCE is the outcome we want, whether it rescued a
-        # stillborn response or merely superseded a slow one. Two completions is the caller hearing it twice.
         clean = sum(r["retried"] and r["replies"] == 1 for r in rows)
         print(
             f"   {anchor + '+' + str(retry_ms) + 'ms':<16}{f'{len(lat)}/{len(rows)}':>10}"
@@ -1063,7 +995,7 @@ async def _bargein_session(pcm: bytes, truncate: bool) -> dict:
         await send(ws, {"type": "response.create"})
         audio1 = await _first_after(events, "audio.delta", since1, timeout=15.0)
         row["reply_started"] = audio1 is not None
-        await asyncio.sleep(0.35)  # the caller lets it start, then talks over it
+        await asyncio.sleep(0.35)
 
         if truncate:
             item_id = _live_item_id(events, since1)

@@ -3,9 +3,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from tests.e2e.speaking_participant import SAMPLE_RATE, decode_to_pcm, speaking_participant
-
 from src.config import CONFIG
+from tests.e2e.speaking_participant import SAMPLE_RATE, decode_to_pcm, speaking_participant
 
 CALLER_SPEECH_MS = 1200
 TRAILING_SILENCE_S = 0.5

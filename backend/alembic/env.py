@@ -15,14 +15,11 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata
+RAW_DDL_INDEX_SUFFIXES = ("_trgm", "_search_vector")
 
 
 def include_object(obj, name, type_, reflected, compare_to) -> bool:
-    # GIN / trigram / tsvector indexes are created as raw DDL (not in Base.metadata) because
-    # SQLAlchemy can't model them reliably; without this, autogenerate proposes dropping them on
-    # every run. Skip indexes following the manual-index naming convention — name new raw-DDL
-    # indexes with a "_trgm" or "_search_vector" suffix to opt them out too.
-    return not (type_ == "index" and bool(name) and (name.endswith("_trgm") or name.endswith("_search_vector")))
+    return not (type_ == "index" and bool(name) and name.endswith(RAW_DDL_INDEX_SUFFIXES))
 
 
 def run_migrations_offline() -> None:

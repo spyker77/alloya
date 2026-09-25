@@ -88,7 +88,7 @@ async def test_book_record_sends_the_documented_contract():
         None,
         [{"id": 1, "services": [1], "staff_id": 0, "datetime": "2026-04-15T11:00:00"}],
     )
-    assert seen["phone"] == "79991234567"  # the API wants it without the +
+    assert seen["phone"] == "79991234567"
     assert seen["fullname"] == "Иван"
     appointment = seen["appointments"][0]
     assert "staff_id" in appointment
@@ -162,13 +162,14 @@ async def test_get_request_retried_once_on_network_error():
 @pytest.mark.parametrize(
     "status,code,expected",
     [
-        (422, 433, "уже заняли"),  # the common one: someone took the slot between quoting and booking
-        (422, 436, "нет свободных мастеров"),  # reachable now that we send staff_id=0 for "any master"
-        (403, 434, "чёрном списке"),  # arrives as 403 — must NOT be read as our credentials failing
+        (422, 433, "уже заняли"),
+        (422, 436, "нет свободных мастеров"),
+        (403, 434, "чёрном списке"),
         (422, 431, "неверном формате"),
         (422, 435, "имя клиента"),
         (422, 437, "пересекаются"),
     ],
+    ids=["slot-taken", "no-free-masters", "blacklisted-as-403", "wrong-format", "client-name", "overlapping"],
 )
 async def test_documented_booking_errors_are_caller_actionable(status, code, expected):
     def handler(_request: httpx2.Request) -> httpx2.Response:

@@ -9,6 +9,7 @@ TABLE_END = "<!-- probe-verdicts:end -->"
 HEADER = (
     "# Provider evidence: live probes and primary contracts\n\n"
     "Rows prefixed `contract-` are dated checks of linked primary documentation, not live observations.\n"
+    "Rows prefixed `observation-` describe retained production events, not controlled experiments.\n"
     "Rows prefixed `experiment-` name their own reproducer and scope. "
     "Other rows were produced by `check_realtime_conformance.py`; re-derive them with\n"
     '`make manual M=check_realtime_conformance ARGS="gaps <probe>"`.\n\n'
@@ -24,8 +25,12 @@ COLUMNS = "| probe | question | answer | measured |\n|---|---|---|---|\n"
 recorded: list[tuple[str, str, str]] = []
 
 
+def table_cell(text: str) -> str:
+    return " ".join(text.replace("|", "/").split())
+
+
 def record_fact(probe: str, question: str, answer: str) -> None:
-    recorded.append((probe, question, answer))
+    recorded.append((probe, table_cell(question), table_cell(answer)))
 
 
 def _existing_rows() -> dict[str, str]:

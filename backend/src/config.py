@@ -114,6 +114,7 @@ class Config(BaseSettings):
     TELEPHONY_ECHO_CANCELLATION: bool = Field(default=True)
     REALTIME_MODEL: str = Field(default="speech-realtime-260528")
     EOU_MODEL_PATH: str = Field(default="/usr/local/share/alloya/smart-turn-v3.2.onnx")
+    SPEECH_GATE_MODEL_PATH: str = Field(default="/usr/local/share/alloya/silero-vad.onnx")
     EOU_RUNG_THRESHOLDS: tuple[float, ...] = Field(default=(0.97, 0.96, 0.77))
     MANUAL_REPLY_DELAY_MS: int = Field(default=150)
     SILENCE_TIMEOUT_SECONDS: int = Field(default=30, ge=18)

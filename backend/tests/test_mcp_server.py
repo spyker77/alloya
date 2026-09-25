@@ -37,10 +37,10 @@ from src.utils.time_utils import utcnow
 
 def test_bearer_token():
     assert _bearer_token({"authorization": "Bearer k2"}) == "k2"
-    assert _bearer_token({"authorization": "bearer k3"}) == "k3"  # case-insensitive scheme
+    assert _bearer_token({"authorization": "bearer k3"}) == "k3"
     assert _bearer_token({}) is None
     assert _bearer_token({"authorization": "Basic abc"}) is None
-    assert _bearer_token({"x-api-key": "k1"}) is None  # MCP uses the Authorization header, not X-API-Key
+    assert _bearer_token({"x-api-key": "k1"}) is None
 
 
 async def test_unauthenticated_request_is_rejected_401():
@@ -55,8 +55,8 @@ async def test_unauthenticated_request_is_rejected_401():
 
     await app({"type": "http", "method": "POST", "path": "/", "headers": []}, receive, send)
     assert sent[0]["type"] == "http.response.start"
-    assert sent[0]["status"] == 401  # no bearer token -> rejected before reaching the MCP app
-    assert dict(sent[0]["headers"]).get(b"www-authenticate") == b'Bearer realm="alloya"'  # RFC 6750
+    assert sent[0]["status"] == 401
+    assert dict(sent[0]["headers"]).get(b"www-authenticate") == b'Bearer realm="alloya"'
 
 
 async def test_list_calls_is_workspace_scoped(create_call, create_test_user, test_user):
@@ -73,7 +73,7 @@ async def test_list_calls_is_workspace_scoped(create_call, create_test_user, tes
     out = await list_calls(limit=50)
     ids = {c.id for c in out}
     assert str(mine.id) in ids
-    assert str(foreign.id) not in ids  # tenant isolation — never see another workspace's calls
+    assert str(foreign.id) not in ids
 
 
 async def test_list_assistants_is_workspace_scoped(create_assistant, create_test_user, test_user):
@@ -90,7 +90,7 @@ async def test_list_assistants_is_workspace_scoped(create_assistant, create_test
     out = await list_assistants()
     ids = {a.id for a in out}
     assert str(mine.id) in ids
-    assert str(foreign.id) not in ids  # tenant isolation — never see another workspace's assistants
+    assert str(foreign.id) not in ids
     got = next(a for a in out if a.id == str(mine.id))
     assert got.name == mine.name
     assert got.role == mine.role_type.value
@@ -132,7 +132,7 @@ async def test_get_call_foreign_with_transcript_is_none(create_call, create_test
         )
     )
     foreign = await create_call(owner=await create_test_user())
-    assert await get_call(str(foreign.id), include_transcript=True) is None  # tenancy holds with the flag too
+    assert await get_call(str(foreign.id), include_transcript=True) is None
 
 
 async def test_get_call_includes_ordered_transcript_on_request(create_call, create_message, test_user):
@@ -152,11 +152,11 @@ async def test_get_call_includes_ordered_transcript_on_request(create_call, crea
         ("assistant", "Здравствуйте!"),
         ("caller", "Хочу записаться."),
     ]
-    assert (await get_call(str(call.id))).transcript is None  # omitted unless requested
+    assert (await get_call(str(call.id))).transcript is None
 
 
 async def test_tool_requires_workspace_context():
-    _principal_ctx.set(None)  # the auth middleware never ran → tools must refuse, not run unscoped
+    _principal_ctx.set(None)
     with pytest.raises(PermissionError):
         await list_calls()
 
@@ -169,9 +169,9 @@ async def test_get_call_includes_recording_when_requested(create_call, test_call
             email_verified=True,
         )
     )
-    with_rec = await get_call(str(test_call.id), include_recording=True)  # test_call has a recording
+    with_rec = await get_call(str(test_call.id), include_recording=True)
     assert with_rec.recording_url is not None
-    assert (await get_call(str(test_call.id))).recording_url is None  # omitted unless requested
+    assert (await get_call(str(test_call.id))).recording_url is None
     no_rec = await get_call(str((await create_call()).id), include_recording=True)
     assert no_rec.recording_url is None
 
@@ -191,7 +191,7 @@ async def test_make_call_queues_and_persists(test_assistant, create_phone_number
 
     assert result.status == "queued"
     mock_task.kiq.assert_awaited_once_with(result.call_id)
-    detail = await get_call(result.call_id)  # the queued call is persisted, outgoing, in this workspace
+    detail = await get_call(result.call_id)
     assert detail is not None
     assert detail.direction == "outgoing"
     assert detail.status == "queued"
@@ -395,7 +395,7 @@ async def test_make_call_blocks_foreign_destination(test_assistant, test_user):
         mock_task.kiq = AsyncMock()
         with pytest.raises(ValueError, match="only allowed"):
             await make_call(called_number="+12025551234", assistant_id=str(test_assistant.id))
-    mock_task.kiq.assert_not_awaited()  # blocked before any resource is touched
+    mock_task.kiq.assert_not_awaited()
 
 
 async def test_make_call_blocks_premium_destination(test_assistant, test_user):
@@ -422,7 +422,7 @@ async def test_make_call_rejects_foreign_assistant(create_assistant, create_test
     foreign = await create_assistant(owner=await create_test_user())
     with patch("src.services.dial.process_call_task") as mock_task:
         mock_task.kiq = AsyncMock()
-        with pytest.raises(ValueError, match="not found"):  # tenant isolation on the write path
+        with pytest.raises(ValueError, match="not found"):
             await make_call(called_number="+79991234567", assistant_id=str(foreign.id))
     mock_task.kiq.assert_not_awaited()
 
@@ -479,7 +479,7 @@ async def test_make_call_schedules_for_future(test_user, test_assistant, create_
             scheduled_at=utcnow() + timedelta(days=1),
         )
     assert placed.status == "scheduled"
-    task.kiq.assert_not_awaited()  # held for the scheduler, not dialed now
+    task.kiq.assert_not_awaited()
 
 
 async def test_make_call_rejects_past_schedule(test_user, test_assistant, create_phone_number):
@@ -534,10 +534,9 @@ async def test_mcp_protocol_end_to_end(db_session, test_user, test_assistant, cr
     app = FastAPI()
     app.mount("/mcp", build_mcp_app())
     key = await _api_key(db_session, test_user)
-    await create_phone_number()  # make_call needs an available workspace number
+    await create_phone_number()
 
     async with telephony_mcp.session_manager.run():
-        # Authenticated client: discovery + read + write, all through the real /mcp transport.
         async with (
             _http_client(app, key) as http_client,
             streamable_http_client("http://localhost/mcp", http_client=http_client) as (read, write),
@@ -546,7 +545,7 @@ async def test_mcp_protocol_end_to_end(db_session, test_user, test_assistant, cr
             await session.initialize()
 
             tools = await session.list_tools()
-            assert {t.name for t in tools.tools} == EXPECTED_TOOLS  # exactly the curated surface, no extras
+            assert {t.name for t in tools.tools} == EXPECTED_TOOLS
 
             assistants = await session.call_tool("list_assistants", {})
             assert assistants.is_error is False
@@ -564,16 +563,14 @@ async def test_mcp_protocol_end_to_end(db_session, test_user, test_assistant, cr
             blocked = await session.call_tool(
                 "make_call", {"called_number": "+12025551234", "assistant_id": str(test_assistant.id)}
             )
-            assert blocked.is_error is True  # guard rejection surfaces as a tool error, not a transport crash
+            assert blocked.is_error is True
 
-        # DNS-rebinding protection: an authenticated request with a disallowed Host is refused (421).
         async with _http_client(app, key) as bad_host_client:
             resp = await bad_host_client.post(
                 "/mcp/", headers={"Host": "evil.example"}, json={"jsonrpc": "2.0", "id": 1, "method": "ping"}
             )
         assert resp.status_code == 421
 
-        # Unauthenticated client cannot complete the handshake (401 at the transport).
         with pytest.raises(Exception):  # noqa: B017 — any failure is acceptable; the point is it does NOT connect
             async with (
                 _http_client(app) as http_client,
@@ -619,7 +616,6 @@ async def test_member_and_above_may_still_call(test_user, role):
     ):
         await make_call(called_number="+79991234567", assistant_id=uuid4())
 
-    # It got PAST the role gate and into the real dialling path — that is what we are asserting.
     assert not isinstance(exc_info.value, PermissionError)
 
 

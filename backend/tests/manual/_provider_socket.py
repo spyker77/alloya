@@ -27,13 +27,13 @@ def server_vad(silence_ms: int) -> dict:
     return {"type": "server_vad", "threshold": 0.5, "prefix_padding_ms": 300, "silence_duration_ms": silence_ms}
 
 
-def production_prompt() -> str:
+def production_prompt(has_knowledge_base: bool) -> str:
     return assemble_system_prompt(
         user_prompt=(
             "Ты — администратор стоматологической клиники «Практика» на Ленинском проспекте 45. "
             "Работаем ежедневно с 9:00 до 21:00. Записываем на приём, консультируем по услугам и ценам."
         ),
-        has_knowledge_base=True,
+        has_knowledge_base=has_knowledge_base,
         can_transfer_to_human=True,
         can_schedule_callback=True,
         mode=PromptModeEnum.VOICE,
@@ -83,7 +83,7 @@ async def open_session(silence_ms: int | None, realistic: bool = False):
         build_yandex_session_update(
             voice="marina",
             amplua="neutral",
-            system_message=production_prompt() if realistic else PLAIN_PROMPT,
+            system_message=production_prompt(True) if realistic else PLAIN_PROMPT,
             tools=[],
             turn_detection=None if silence_ms is None else server_vad(silence_ms),
             arm_turn_detection=True,

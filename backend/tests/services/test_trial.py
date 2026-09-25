@@ -84,15 +84,10 @@ async def test_invited_user_does_not_get_own_trial_subscription(db_session, crea
 @pytest.mark.parametrize(
     "usage_seconds,included_minutes,expected_allowed,reason_substr",
     [
-        # Fresh trial, no prior usage.
         (0, 60, True, ""),
-        # Just under the cap — still allowed.
         (3599, 60, True, ""),
-        # Exactly at the cap — blocked.
         (3600, 60, False, "пробн"),
-        # Well over — blocked.
         (4200, 60, False, "пробн"),
-        # included_minutes = 0 means trial is disabled at the plan level.
         (0, 0, False, "пробн"),
     ],
 )
@@ -272,7 +267,6 @@ async def test_get_trial_summary_returns_usage_payload(db_session, test_user):
 
 
 async def test_get_trial_summary_rounds_used_minutes_up(test_user, db_session):
-    # 1 second of usage → should read as "1 minute used" / "59 remaining".
     await db_session.execute(
         update(Subscription)
         .where(Subscription.workspace_id == test_user.workspace_id)
@@ -299,7 +293,7 @@ async def test_get_trial_summary_flags_at_cap(db_session, test_user, create_subs
         plan=trial_plan,
         status=SubscriptionStatusEnum.TRIALING,
         payment_provider=None,
-        cycle_bundle_seconds_used=600,  # 10 min exactly
+        cycle_bundle_seconds_used=600,
     )
 
     subscription = await PaymentService(db_session).get_subscription(test_user.workspace_id)

@@ -22,7 +22,7 @@
 	import { HandoverDivider } from '$lib/components/ui/handover-divider';
 	import {
 		formatDuration,
-		isConversationMessage,
+		isConversationTurn,
 		isDisplayableMessage,
 		buildTranscriptRows,
 		speakerRole
@@ -64,7 +64,7 @@
 
 	function getLastConversationMessage(messages: LiveCall['messages']): LiveCall['messages'][number] | undefined {
 		for (let i = messages.length - 1; i >= 0; i--) {
-			if (isConversationMessage(messages[i])) {
+			if (isConversationTurn(messages[i])) {
 				return messages[i];
 			}
 		}
@@ -320,7 +320,7 @@
 				{/if}
 
 				{#if selectedCall && selectedCall.status !== CallStatus.PROCESSING}
-					{@const conversationMessageCount = selectedCall.messages?.filter(isConversationMessage).length || 0}
+					{@const conversationMessageCount = selectedCall.messages?.filter(isConversationTurn).length || 0}
 					<div class="mt-4 grid grid-cols-1 gap-3 @xl:grid-cols-3 @xl:gap-4">
 						<div class="bg-muted/30 rounded-xl p-3 text-center">
 							<div class="text-foreground text-2xl font-bold">

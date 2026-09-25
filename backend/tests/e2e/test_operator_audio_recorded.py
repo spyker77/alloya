@@ -1,11 +1,11 @@
 import logging
 
 import pytest
-from tests.e2e.conftest import await_participant
-from tests.e2e.speaking_participant import decode_to_pcm, speaking_participant, tone_energy_ratio
 
 from src.config import CONFIG
 from src.infrastructure.storage import get_file
+from tests.e2e.conftest import await_participant
+from tests.e2e.speaking_participant import decode_to_pcm, speaking_participant, tone_energy_ratio
 
 logger = logging.getLogger(__name__)
 

@@ -11,10 +11,6 @@ from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, get_auth_hea
 from ._scripted_call import DepthResult, Turn, run_scripted_call
 from ._web_call import bearer_token
 
-# A skipped native search surfaces in two shapes: the model NARRATES the call (structurally detectable, free), or
-# it denies outright without searching (detectable only by re-querying the store). Both are the same defect.
-# kb_dead_turn is the RESCUE — it fires only after an eight-clause gauntlet decides one is due, so metering it
-# would mean a skip nobody rescued, the worst caller outcome, counts as zero.
 KB_DEFECT_KINDS = ("kb_native_search_skipped", "kb_unsearched_denial", "kb_off_band_answer")
 KB_RESCUE_KINDS = ("kb_dead_turn",)
 KB_SKIP_REGRESSION_CEILING = 0.75

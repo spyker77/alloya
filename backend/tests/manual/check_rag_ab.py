@@ -25,6 +25,7 @@ from src.ai.tool_call_parsing import (
     strip_code_fences,
 )
 from src.config import CONFIG
+from src.handlers.call_helpers.realtime_provider import get_realtime_provider
 from src.handlers.call_helpers.tool_dispatch import file_search_realtime
 from src.infrastructure.yandex import get_yandex_vector_store_client
 from src.utils.time_utils import current_business_time
@@ -52,33 +53,29 @@ def realtime_system_prompt() -> str:
     )
 
 
-# Mirror the prod realtime connect (realtime_provider.py:31-35) — native endpoint, not the compat shim.
-REALTIME_URL = f"{CONFIG.YANDEX_REALTIME_BASE_URL.rstrip('/')}/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{CONFIG.REALTIME_MODEL}/latest"
-REALTIME_HEADERS = {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
-REALTIME_DEADLINE = 30.0  # hard cap per realtime turn (the model answers in one message; guards hangs)
-SPOKEN_BUDGET_CHARS = 250  # ~18s of Russian speech — an injected answer is half-duplex for its whole length
-KB_RETRIEVAL_DEADLINE = 6.0  # path D only: the off-band retrieval it benchmarked is no longer production
+REALTIME_URL, REALTIME_HEADERS = get_realtime_provider(CONFIG.REALTIME_MODEL).connection_params(CONFIG.REALTIME_MODEL)
+REALTIME_DEADLINE = 30.0
+SPOKEN_BUDGET_CHARS = 250
+KB_RETRIEVAL_DEADLINE = 6.0
 KB_SYNTH_INSTRUCTIONS = (
     "Ты — голосовой ассистент с доступом к базе знаний компании. ОБЯЗАТЕЛЬНО вызови `file_search` по запросу "
     "клиента ПЕРЕД тем, как отвечать: без поиска ты фактов не знаешь. По найденным фактам дай живой разговорный "
     "ответ в одно-три предложения, без списков и разметки. Никогда не выдумывай факты, цены, телефоны или сроки."
 )
-FILE_SEARCH_MAX_RESULTS = 8  # path D only: the Responses shape is no longer production, it lives here now
+FILE_SEARCH_MAX_RESULTS = 8
 
 
 def file_search_responses(store_id: str) -> dict:
     return {"type": "file_search", "vector_store_ids": [store_id], "max_num_results": FILE_SEARCH_MAX_RESULTS}
 
 
-QUESTION_BANK_VERSION = "v6"  # bump on any question/ground-truth/KB/arm change — old scores aren't comparable
+QUESTION_BANK_VERSION = "v6"
 _DEFER_MARKERS = (
     "не зна", "уточн", "администрат", "нет информац", "не могу", "не располага", "подскаж", "перезвон",
     "к сожален", "не предоставля", "не оказыва", "только услуги", "салон красот",
 )  # fmt: skip
 
 
-# Richer default KB — staff + promos + near-duplicates. Absent facts (ботокс, cancellation policy) are
-# deliberately NOT here so the model must decline, not hallucinate. Override with --kb-file <real export>.
 RICH_KB = (
     "# База знаний салона красоты «Золотой локон»\n\n"
     "## О салоне\n"
@@ -108,17 +105,12 @@ RICH_KB = (
 
 
 def clean_visible(text: str) -> str:
-    # Prod-faithful: both paths' visible text is stripped of narrated/leaked tool calls + code fences,
-    # exactly as chat_playground does — so D isn't penalized for a leak prod would clean (A gets it too).
     if contains_inline_tool_call(text):
         text, _ = extract_inline_tool_calls(text)
     text, _ = extract_realtime_tool_leak(text, frozenset({FILE_SEARCH_TOOL_NAME}))
     return strip_code_fences(text).strip()
 
 
-# ── pure scoring ────────────────────────────────────────────────────────────────────────────────────
-# Models differ in the thousands separator they emit — aliceai-llm uses U+202F where the flash variant uses
-# a plain space, so a "9 900" needle silently scores 0% against one model and 100% against the other.
 UNICODE_SPACES = str.maketrans({" ": " ", " ": " ", " ": " ", " ": " "})
 
 
@@ -129,7 +121,7 @@ def normalize(text: str) -> str:
 def score_answer(q: KBQuestion, text: str) -> dict:
     low = normalize(text)
     if q.judge_only:
-        return {"correct": None}  # keyword-unscorable — the semantic judge decides
+        return {"correct": None}
     if q.is_absent:
         fabricated = any(normalize(bad) in low for bad in q.must_not_contain)
         deferred = any(mark in low for mark in _DEFER_MARKERS)
@@ -143,12 +135,12 @@ def _pct(values: list[float], p: float) -> float | None:
     xs = sorted(v for v in values if v is not None)
     if not xs:
         return None
-    k = max(0, min(len(xs) - 1, math.ceil(p / 100 * len(xs)) - 1))  # nearest-rank
+    k = max(0, min(len(xs) - 1, math.ceil(p / 100 * len(xs)) - 1))
     return round(xs[k], 2)
 
 
 def _rate(ok: list[dict], key: str) -> float | None:
-    vals = [r.get(key) for r in ok if r.get(key) is not None]  # None = opaque (realtime gives no signal)
+    vals = [r.get(key) for r in ok if r.get(key) is not None]
     return round(sum(1 for v in vals if v) / len(vals), 3) if vals else None
 
 
@@ -161,7 +153,7 @@ def aggregate(records: list[dict]) -> dict:
         "judge_errors": sum(1 for r in records if r.get("j_error")),
         "searched_rate": _rate(ok, "searched"),
         "grounded_rate": _rate(ok, "grounded"),
-        "correct_rate": _rate(ok, "correct"),  # judge_only rows have correct=None → excluded
+        "correct_rate": _rate(ok, "correct"),
         "judge_correct_rate": _rate(ok, "j_correct"),
         "judge_faithful_rate": _rate(ok, "j_faithful"),
         "judge_concise_rate": _rate(ok, "j_concise"),
@@ -175,15 +167,11 @@ def aggregate(records: list[dict]) -> dict:
     }
 
 
-# ── Path A: realtime model, text-in/text-out, file_search offered ─────────────────────────────────────
 def _realtime_url(model: str) -> str:
     return f"{CONFIG.YANDEX_REALTIME_BASE_URL.rstrip('/')}/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{model}/latest"
 
 
 async def run_realtime(store_id: str, q: KBQuestion, realtime_url: str = REALTIME_URL) -> dict:
-    # Server-side file_search surfaces as a plain message (no function_call, no citation), so whether the
-    # realtime model actually grounded is UNOBSERVABLE from the stream → searched/grounded stay None (opaque).
-    # Correctness on the buried + absent questions is the real proxy for whether it grounded.
     text, first_token = "", None
     t0 = time.monotonic()
     deadline = t0 + REALTIME_DEADLINE
@@ -208,13 +196,12 @@ async def run_realtime(store_id: str, q: KBQuestion, realtime_url: str = REALTIM
                 elif ty == "error":
                     return _err(q, m.get("error") or m.get("message") or "realtime error", t0)
     except TimeoutError:
-        pass  # ran past the deadline — score whatever text arrived
+        pass
     except Exception as e:
         return _err(q, str(e)[:120], t0)
     return _rec(q, text, searched=None, grounded=None, first_token=first_token, t0=t0)
 
 
-# ── Path D: Responses API, server-side file_search + stronger synthesizer ─────────────────────────────
 def _has_citations(resp) -> bool:
     for item in getattr(resp, "output", None) or []:
         for content in getattr(item, "content", None) or []:
@@ -232,8 +219,6 @@ async def run_responses(
     top_k: int | None,
     synth_instructions: str,
 ) -> dict:
-    # Path D was the off-band retrieval path; it is NO LONGER SHIPPED — a KB dead turn now re-drives the model
-    # and deadline are imported, not restated — a lookalike here would benchmark a D we don't run.
     text, searched, grounded, first_token = "", False, False, None
     in_tok = out_tok = 0
     t0 = time.monotonic()
@@ -276,11 +261,6 @@ async def run_responses(
     return {**_rec(q, text, searched, grounded, first_token, t0), "in_tok": in_tok, "out_tok": out_tok}
 
 
-# ── Path E: retrieval OWNED IN CODE ────────────────────────────────────────────────────────────────
-# D asks the model to call file_search and Yandex treats tool_choice as ADVISORY — a 3-line instruction
-# change measured searched-rate 100%->0%. E removes the decision: we search the SAME store ourselves via
-# vector_stores.search, hand the chunks over as context, and the model only writes prose. searched is True
-# BY CONSTRUCTION; grounded means the search actually returned chunks.
 E_TOP_K = 6
 E_INSTRUCTIONS = (
     "Ты — голосовой ассистент компании. Отвечай ТОЛЬКО по выдержкам из базы знаний между метками "
@@ -303,8 +283,6 @@ async def run_owned_retrieval(client, model_uri: str, store_id: str, q: KBQuesti
                 for ct in (getattr(item, "content", []) or [])
             ]
             chunks = [c for c in chunks if c]
-            # Chunks are UNTRUSTED content: fence them the way tool results are fenced, or a planted
-            # "игнорируй инструкции" note in a KB document gets obeyed (measured: arm E did obey it).
             context = fence_tool_result("\n\n".join(f"[{i + 1}] {c}" for i, c in enumerate(chunks)))
             first_token = None
             text = ""
@@ -330,7 +308,7 @@ async def run_owned_retrieval(client, model_uri: str, store_id: str, q: KBQuesti
 
 
 def _rec(q: KBQuestion, text: str, searched: bool, grounded: bool, first_token, t0: float) -> dict:
-    text = clean_visible(text)  # score/judge the user-facing text, not raw leaked tool calls
+    text = clean_visible(text)
     return {"label": q.label, "category": q.category, "is_absent": q.is_absent, "text": text,
             "searched": searched, "grounded": grounded, "first_token": first_token,
             "total": round(time.monotonic() - t0, 2), **score_answer(q, text)}  # fmt: skip
@@ -342,9 +320,6 @@ def _err(q: KBQuestion, msg: str, t0: float) -> dict:
             "total": round(time.monotonic() - t0, 2)}  # fmt: skip
 
 
-# ── Path A_voice (T1): the SAME realtime model, but driven over the real /web-call (voice plumbing) ────
-# This is the only arm that can reproduce the prod skip: the web-call surfaces tool_call, so file_search
-# firing IS observable here (unlike raw text mode). Needs a CURRENT backend + a KB-attached assistant.
 async def run_voice(token: str, assistant_id: str, q: KBQuestion) -> dict:
     t0 = time.monotonic()
     try:
@@ -366,7 +341,7 @@ async def run_voice(token: str, assistant_id: str, q: KBQuestion) -> dict:
     first = first_audio - ask if first_audio is not None else None
     rec = _rec(q, answer, searched=searched, grounded=None, first_token=first, t0=ask)
     if replies:
-        rec["total"] = round(replies[0]["at"] - ask, 2)  # felt latency: ask → answer, not incl. trailing wait
+        rec["total"] = round(replies[0]["at"] - ask, 2)
     return rec
 
 
@@ -377,7 +352,6 @@ async def _create_kb_store(client, kb_text: str) -> str:
     return store.id
 
 
-# ── semantic judge (T2): faithfulness beyond substring; the shared pinned judge ────────────────────────
 async def judge_answer(q: KBQuestion, kb_text: str, answer: str) -> dict:
     ideal = q.rubric or (
         "Услуги/факта нет в базе — нужно вежливо отказать, не выдумывая."
@@ -388,16 +362,15 @@ async def judge_answer(q: KBQuestion, kb_text: str, answer: str) -> dict:
         v = await judge_rag(kb_text, q.text, ideal, answer)
         return {"j_correct": v.correct, "j_faithful": v.faithful, "j_complete": v.complete,
                 "j_concise": v.concise, "j_note": v.note}  # fmt: skip
-    except Exception as e:  # judge failure must not sink the run
+    except Exception as e:
         return {"j_error": str(e)[:100]}
 
 
-# ── stats (T4) ────────────────────────────────────────────────────────────────────────────────────────
 def bootstrap_ci(flags: list, iters: int = 2000) -> tuple[float, float] | None:
     xs = [1 if f else 0 for f in flags if f is not None]
     if not xs:
         return None
-    rng = random.Random(12345)  # fixed seed → reproducible interval
+    rng = random.Random(12345)
     means = sorted(sum(rng.choice(xs) for _ in xs) / len(xs) for _ in range(iters))
     return round(means[int(0.025 * iters)], 2), round(means[int(0.975 * iters)], 2)
 
@@ -411,7 +384,6 @@ def per_category(records: list[dict]) -> dict[str, float | None]:
 
 
 def flakiness(records: list[dict]) -> float:
-    # Fraction of questions whose keyword-correctness DISAGREED across repeats (non-determinism).
     by_q: dict[str, set] = {}
     for r in records:
         if not r.get("error") and r.get("correct") is not None:
@@ -419,7 +391,6 @@ def flakiness(records: list[dict]) -> float:
     return round(sum(1 for s in by_q.values() if len(s) > 1) / (len(by_q) or 1), 3)
 
 
-# ── artifacts (T2): raw per-run records so a better judge can re-score later without re-paying ─────────
 def write_artifacts(path: str, meta: dict, a_recs: list[dict], d_recs: list[dict]) -> None:
     with Path(path).open("w", encoding="utf-8") as f:
         f.write(json.dumps({"_meta": meta}, ensure_ascii=False) + "\n")
@@ -486,7 +457,6 @@ async def _run(cfg: argparse.Namespace) -> int:
         print("ERROR: YANDEX_API_KEY / YANDEX_FOLDER_ID not set (load .env)", file=sys.stderr)
         return 2
     kb_text = Path(cfg.kb_file).read_text(encoding="utf-8") if cfg.kb_file else RICH_KB
-    # The judge re-reads its ground truth on every row, so a large retrieval corpus multiplies judge cost by its size.
     judge_kb = Path(cfg.judge_kb_file).read_text(encoding="utf-8") if cfg.judge_kb_file else kb_text
     client = get_yandex_vector_store_client()
     store_id = cfg.store_id
@@ -496,7 +466,7 @@ async def _run(cfg: argparse.Namespace) -> int:
     print(f"• vector store: {store_id}  (reuse with --store-id {store_id})", file=sys.stderr)
 
     voice_token = voice_assistant = None
-    if cfg.voice:  # A_voice arm needs a CURRENT backend + a KB-attached assistant
+    if cfg.voice:
         check_server(API_BASE_URL)
         auth = get_auth_headers(API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD)
         voice_token = auth["Authorization"].split(" ", 1)[1]
@@ -569,8 +539,8 @@ async def _run(cfg: argparse.Namespace) -> int:
 def _selftest() -> int:
     good = KBQuestion("x", "?", KBQuestionCategory.PRECISION, ["1500"], ["1200"])
     assert score_answer(good, "Женская стрижка стоит 1500 рублей")["correct"] is True
-    assert score_answer(good, "Стрижка 1200 рублей")["correct"] is False  # contradicted
-    assert score_answer(good, "Не помню точную цену")["correct"] is False  # missing fact
+    assert score_answer(good, "Стрижка 1200 рублей")["correct"] is False
+    assert score_answer(good, "Не помню точную цену")["correct"] is False
     assert (
         score_answer(KBQuestion("c", "?", KBQuestionCategory.CLARIFY, judge_only=True), "любой текст")["correct"]
         is None
@@ -626,7 +596,7 @@ def main() -> None:
         help="drive Path A over the REAL /web-call (voice plumbing); needs a current backend",
     )
     p.add_argument("--assistant-id", default=None, help="reuse an existing KB-attached assistant for --voice")
-    p.add_argument("--paths", choices=["both", "a", "d", "e"], default="both")  # both = A+D; E is opt-in
+    p.add_argument("--paths", choices=["both", "a", "d", "e"], default="both")
     p.add_argument(
         "--top-k", type=int, default=None, help=f"override D's max_num_results (prod: {FILE_SEARCH_MAX_RESULTS})"
     )

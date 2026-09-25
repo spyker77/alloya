@@ -5,13 +5,6 @@ from unittest.mock import AsyncMock
 import grpc
 import pytest
 from fastapi import FastAPI
-from tests.e2e.fake_speechkit import (
-    EXPECTED_AUDIO,
-    RETRY_AUDIO_CHUNKS,
-    FakeSynthesizer,
-    FaultingSynthesizer,
-    build_server,
-)
 from yandex.cloud.ai.tts.v3 import tts_pb2
 from yandex.cloud.ai.tts.v3.tts_service_pb2_grpc import SynthesizerStub
 from yandex_ai_studio_sdk._utils.grpc import StreamResponseIteratorMixin
@@ -30,10 +23,36 @@ from src.infrastructure.speechkit import (
     synthesize_timed_line,
 )
 from src.infrastructure.yandex_sdk_compat import install_yandex_stream_callback_compatibility
+from tests.e2e.fake_speechkit import (
+    EXPECTED_AUDIO,
+    RETRY_AUDIO_CHUNKS,
+    FakeSynthesizer,
+    FaultingSynthesizer,
+    build_server,
+)
 
 
 def hints_of(request) -> dict:
     return {hint.WhichOneof("Hint"): getattr(hint, hint.WhichOneof("Hint")) for hint in request.hints}
+
+
+class MetadataSynthesizer(FakeSynthesizer):
+    def __init__(self) -> None:
+        super().__init__()
+        self.metadata: dict[str, str] = {}
+
+    async def UtteranceSynthesis(self, request, context):
+        self.metadata = dict(context.invocation_metadata())
+        async for response in super().UtteranceSynthesis(request, context):
+            yield response
+
+
+async def test_speech_synthesis_asks_yandex_not_to_log_the_text(start_synthesizer):
+    synthesizer = await start_synthesizer(MetadataSynthesizer())
+
+    await synthesize_injected_line("привет", "alena", "neutral", 8000, TTS_INJECTED_TIMEOUT_SECONDS)
+
+    assert synthesizer.metadata["x-data-logging-enabled"] == "false"
 
 
 async def test_a_preview_asks_for_an_mp3_container(synthesizer):

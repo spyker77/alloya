@@ -54,7 +54,6 @@ async def test_create_assistant(db_session, assistant_create_factory, test_user)
 
     assistant = await assistant_service.create_assistant(data, test_user.workspace_id)
 
-    # Assert ALL fields are set correctly.
     assert assistant.id is not None
     assert assistant.workspace_id == test_user.workspace_id
     assert assistant.name == data.name
@@ -269,7 +268,6 @@ async def test_create_assistant_coerces_integration_allowlist_uuids(test_user, d
 
     assert assistant is not None
     assert assistant.enabled_integration_connection_ids == [str(connection_id)]
-    # Every element must be a plain string — no UUID objects leaking into JSONB.
     assert all(isinstance(cid, str) for cid in assistant.enabled_integration_connection_ids)
 
 
@@ -481,12 +479,10 @@ async def test_get_leaderboard_top_performer(create_assistant, create_call, test
     good_assistant = await create_assistant(name="Good Assistant")
     bad_assistant = await create_assistant(name="Bad Assistant")
 
-    # Good assistant: 4 completed, 1 error = 80% success rate.
     for _ in range(4):
         await create_call(assistant_id=good_assistant.id, status=CallStatusEnum.COMPLETED)
     await create_call(assistant_id=good_assistant.id, status=CallStatusEnum.ERROR)
 
-    # Bad assistant: 2 completed, 2 error = 50% success rate.
     for _ in range(2):
         await create_call(assistant_id=bad_assistant.id, status=CallStatusEnum.COMPLETED)
     for _ in range(2):
@@ -507,11 +503,9 @@ async def test_get_leaderboard_fastest_resolver(create_assistant, create_call, t
     fast_assistant = await create_assistant(name="Fast Assistant")
     slow_assistant = await create_assistant(name="Slow Assistant")
 
-    # Fast assistant: avg 30 seconds.
     for _ in range(3):
         await create_call(assistant_id=fast_assistant.id, status=CallStatusEnum.COMPLETED, duration=30)
 
-    # Slow assistant: avg 120 seconds.
     for _ in range(3):
         await create_call(assistant_id=slow_assistant.id, status=CallStatusEnum.COMPLETED, duration=120)
 
@@ -530,11 +524,9 @@ async def test_get_leaderboard_most_cost_effective(create_assistant, create_call
     cheap_assistant = await create_assistant(name="Cheap Assistant")
     expensive_assistant = await create_assistant(name="Expensive Assistant")
 
-    # Cheap assistant: avg 500 kopecks (= 5.00 ₽) per call.
     for _ in range(3):
         await create_call(assistant_id=cheap_assistant.id, status=CallStatusEnum.COMPLETED, billed_cost=500)
 
-    # Expensive assistant: avg 5000 kopecks (= 50.00 ₽) per call.
     for _ in range(3):
         await create_call(assistant_id=expensive_assistant.id, status=CallStatusEnum.COMPLETED, billed_cost=5000)
 
@@ -553,11 +545,9 @@ async def test_get_leaderboard_busiest(create_assistant, create_call, test_user,
     busy_assistant = await create_assistant(name="Busy Assistant")
     quiet_assistant = await create_assistant(name="Quiet Assistant")
 
-    # Busy assistant: 10 calls.
     for _ in range(10):
         await create_call(assistant_id=busy_assistant.id, status=CallStatusEnum.COMPLETED)
 
-    # Quiet assistant: 2 calls.
     for _ in range(2):
         await create_call(assistant_id=quiet_assistant.id, status=CallStatusEnum.COMPLETED)
 
@@ -575,7 +565,6 @@ async def test_get_leaderboard_needs_attention_low_success(create_assistant, cre
     assistant_service = AssistantService(db_session)
     bad_assistant = await create_assistant(name="Struggling Assistant")
 
-    # 2 completed, 3 errors = 40% success rate.
     for _ in range(2):
         await create_call(assistant_id=bad_assistant.id, status=CallStatusEnum.COMPLETED)
     for _ in range(3):
@@ -599,7 +588,6 @@ async def test_get_leaderboard_needs_attention_high_negative_sentiment(
     assistant_service = AssistantService(db_session)
     negative_assistant = await create_assistant(name="Negative Feedback Assistant")
 
-    # 5 calls with 2 negative sentiments = 40% negative ratio.
     for _ in range(3):
         await create_call(
             assistant_id=negative_assistant.id,
@@ -617,7 +605,6 @@ async def test_get_leaderboard_needs_attention_high_negative_sentiment(
 
     result = await assistant_service.get_leaderboard(test_user.workspace_id, days=0)
 
-    # Should be flagged due to high negative sentiment even with 100% completion.
     assert result.needs_attention is not None
     assert result.needs_attention.assistant_id == negative_assistant.id
 
@@ -626,17 +613,14 @@ async def test_get_leaderboard_with_period_filter(create_assistant, create_call,
     assistant_service = AssistantService(db_session)
     assistant = await create_assistant(name="Filtered Assistant")
 
-    # Create 3 recent calls (within 7 days).
     for _ in range(3):
         await create_call(assistant_id=assistant.id, status=CallStatusEnum.COMPLETED)
 
     await db_session.commit()
 
-    # All time should include all calls.
     result_all = await assistant_service.get_leaderboard(test_user.workspace_id, days=0)
     assert result_all.total_calls == 3
 
-    # 7 days should include recent calls.
     result_7d = await assistant_service.get_leaderboard(test_user.workspace_id, days=7)
     assert result_7d.total_calls == 3
 
@@ -646,11 +630,9 @@ async def test_get_leaderboard_min_calls_threshold(create_assistant, create_call
     few_calls_assistant = await create_assistant(name="Few Calls")
     many_calls_assistant = await create_assistant(name="Many Calls")
 
-    # Few calls assistant: 2 calls (below threshold), 100% success.
     for _ in range(2):
         await create_call(assistant_id=few_calls_assistant.id, status=CallStatusEnum.COMPLETED)
 
-    # Many calls assistant: 4 calls, 75% success.
     for _ in range(3):
         await create_call(assistant_id=many_calls_assistant.id, status=CallStatusEnum.COMPLETED)
     await create_call(assistant_id=many_calls_assistant.id, status=CallStatusEnum.ERROR)
@@ -659,7 +641,6 @@ async def test_get_leaderboard_min_calls_threshold(create_assistant, create_call
 
     result = await assistant_service.get_leaderboard(test_user.workspace_id, days=0)
 
-    # Top performer should be many_calls_assistant (75%) not few_calls_assistant (100% but only 2 calls).
     assert result.top_performer is not None
     assert result.top_performer.assistant_id == many_calls_assistant.id
 
@@ -672,7 +653,6 @@ async def test_get_leaderboard_workspace_isolation(create_assistant, create_call
     assistant1 = await create_assistant(owner=user1, name="User1 Assistant")
     assistant2 = await create_assistant(owner=user2, name="User2 Assistant")
 
-    # Create calls for each workspace.
     for _ in range(5):
         await create_call(owner=user1, assistant_id=assistant1.id, status=CallStatusEnum.COMPLETED)
     for _ in range(3):
@@ -694,11 +674,9 @@ async def test_get_leaderboard_duration_formatting(create_assistant, create_call
     fast_assistant = await create_assistant(name="Fast")
     medium_assistant = await create_assistant(name="Medium")
 
-    # Fast: 45 seconds average.
     for _ in range(3):
         await create_call(assistant_id=fast_assistant.id, status=CallStatusEnum.COMPLETED, duration=45)
 
-    # Medium: 90 seconds (1m 30s) average.
     for _ in range(3):
         await create_call(assistant_id=medium_assistant.id, status=CallStatusEnum.COMPLETED, duration=90)
 
@@ -706,7 +684,6 @@ async def test_get_leaderboard_duration_formatting(create_assistant, create_call
 
     result = await assistant_service.get_leaderboard(test_user.workspace_id, days=0)
 
-    # Fastest should be the 45s one.
     assert result.fastest_resolver is not None
     assert result.fastest_resolver.assistant_id == fast_assistant.id
     assert "45с" in result.fastest_resolver.formatted_value
@@ -738,7 +715,6 @@ async def test_sync_knowledge_documents_clears_on_empty(
     assistant = await create_assistant()
     doc = await create_knowledge_document()
 
-    # First assign, then clear.
     await assistant_service._sync_knowledge_documents(assistant, [doc.id], test_user.workspace_id)
     assert len(assistant.knowledge_documents) == 1
 
@@ -750,12 +726,10 @@ async def test_update_system_prompt_clears_enhanced_prompt(db_session, create_as
     assistant_service = AssistantService(db_session)
     assistant = await create_assistant()
 
-    # Simulate an existing enhanced prompt.
     assistant.enhanced_system_prompt = "Enhanced version of the prompt."
     assistant.self_improve_enabled = True
     await db_session.commit()
 
-    # Update system_prompt → should clear enhanced_system_prompt.
     update_data = AssistantUpdate(system_prompt="New system prompt.")
     updated = await assistant_service.update_assistant(assistant.id, update_data, test_user.workspace_id)
 
@@ -768,12 +742,10 @@ async def test_disabling_self_improve_preserves_enhanced_prompt(db_session, crea
     assistant_service = AssistantService(db_session)
     assistant = await create_assistant()
 
-    # Simulate an existing enhanced prompt.
     assistant.enhanced_system_prompt = "Enhanced version."
     assistant.self_improve_enabled = True
     await db_session.commit()
 
-    # Disable self-improve → should keep enhanced_system_prompt (freeze, not reset).
     update_data = AssistantUpdate(self_improve_enabled=False)
     updated = await assistant_service.update_assistant(assistant.id, update_data, test_user.workspace_id)
 
@@ -786,12 +758,10 @@ async def test_unrelated_update_preserves_enhanced_prompt(db_session, create_ass
     assistant_service = AssistantService(db_session)
     assistant = await create_assistant()
 
-    # Simulate an existing enhanced prompt.
     assistant.enhanced_system_prompt = "Enhanced version."
     assistant.self_improve_enabled = True
     await db_session.commit()
 
-    # Update only name → enhanced_system_prompt should survive.
     update_data = AssistantUpdate(name="New Name")
     updated = await assistant_service.update_assistant(assistant.id, update_data, test_user.workspace_id)
 
@@ -821,7 +791,6 @@ async def test_delete_assistant_drops_yandex_vector_store(
     assistant_service = AssistantService(db_session)
     await assistant_service.delete_assistant(assistant.id, test_user.workspace_id)
 
-    # The store should be gone from the fake backend's state, mirroring Yandex delete_store().
     assert not FakeKnowledgeBackend._store_path(store_id).exists()
 
 
@@ -831,8 +800,6 @@ async def test_update_knowledge_documents_enqueues_attach_task_and_commits_m2m(
     create_knowledge_document,
     test_user,
 ):
-    # Adds are deferred to background task so PATCH /assistants returns fast.
-    # M2M edge must commit synchronously; attach task picks it up asynchronously.
     knowledge_service = KnowledgeService(db_session)
     doc = await create_knowledge_document(content_type="text/plain")
     await knowledge_service.process_document(doc, b"content")
@@ -861,8 +828,6 @@ async def test_update_knowledge_documents_does_not_fail_if_kiq_errors(
     test_user,
     caplog,
 ):
-    # If the broker is unreachable, PATCH /assistants must still succeed —
-    # M2M commits, reconciler repairs the missed attach on the next 30-min sweep.
     knowledge_service = KnowledgeService(db_session)
     doc = await create_knowledge_document(content_type="text/plain")
     await knowledge_service.process_document(doc, b"content")
@@ -889,7 +854,6 @@ async def test_update_knowledge_documents_does_not_fail_if_kiq_errors(
 
 async def test_clone_assistant_does_not_inherit_source_vector_store_id(db_session, create_assistant, test_user):
     source = await create_assistant()
-    # Pre-populate source.vector_store_id to ensure the clone path doesn't accidentally copy it.
     source.vector_store_id = "fake-vs-source-stub"
     await db_session.commit()
 
@@ -898,7 +862,6 @@ async def test_clone_assistant_does_not_inherit_source_vector_store_id(db_sessio
 
     assert clone is not None
     assert clone.id != source.id
-    # Without linked docs, the clone gets no store (lazy creation only on first attach).
     assert clone.vector_store_id is None
 
 

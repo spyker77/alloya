@@ -13,6 +13,11 @@ HOUR_LEAD_WORDS = frozenset({"в", "на", "к"})
 HOUR_TAIL_WORDS = frozenset({"час", "часа", "часов", "утра", "дня", "вечера", "ночи"})
 CLOCK_TIME_PATTERN = re.compile(r"(?<!\d)([01]?\d|2[0-3]):[0-5]\d(?!\d)")
 
+SENTENCE_BREAK = re.compile(r"(?<=[.!?…])\s+")
+CONFIRMATION_WORDS = frozenset({"верно", "правильно", "согласны", "согласен", "согласна"})
+CONFIRMATION_STEM = "подтвер"
+CONFIRMATION_PHRASE = "все так"
+
 CALLBACK_NOT_BOOKED_PREFIX = "Перезвон пока НЕ назначен."
 READBACK_REQUIRED_MESSAGE = (
     "Прежде чем оформлять, повтори собеседнику вслух то, что записал, и дождись подтверждения. "
@@ -201,3 +206,17 @@ def missing_readbacks(arguments: dict, spoken: str) -> list[str]:
 def retained_assistant_speech(messages: list[MessageInput]) -> str:
     said = [m for m in messages if m.speaker is SpeakerEnum.ASSISTANT and m.kind is MessageKindEnum.SPEECH]
     return " ".join(m.content for m in said[-READBACK_WINDOW_TURNS:])
+
+
+def asks_to_confirm(values: dict[str, str], reply: str) -> bool:
+    text = reply.strip()
+    if not text.endswith("?") or missing_readbacks(values, text):
+        return False
+    question = SENTENCE_BREAK.split(text)[-1]
+    words = re.findall(r"\w+", question.lower().replace("ё", "е"))
+    if any(word in CONFIRMATION_WORDS or word.startswith(CONFIRMATION_STEM) for word in words):
+        return True
+    if f" {CONFIRMATION_PHRASE} " in f" {' '.join(words)} ":
+        return True
+    named = [name for name in READBACK_FIELDS if values.get(name) is not None]
+    return len(missing_readbacks(values, question)) < len(named)

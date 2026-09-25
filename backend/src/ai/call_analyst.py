@@ -1,8 +1,10 @@
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
 from pydantic_ai.usage import RunUsage
+from tenacity import AsyncRetrying, RetryCallState, retry_if_exception, stop_after_attempt, wait_fixed
 
 from src.ai.agents.post_call_agent import (
     ExtractedData,
@@ -64,6 +66,9 @@ OUTCOME_BY_END_REASON: dict[EndCallReasonEnum, tuple[CallOutcomeEnum, str]] = {
     EndCallReasonEnum.UNKNOWN: (CallOutcomeEnum.NO_CONNECTION, "Абонент не ответил"),
 }
 NO_METADATA_OUTCOME = (CallOutcomeEnum.NO_CONNECTION, "Абонент не ответил")
+ANALYSIS_FAILED_SUMMARY = "Разговор состоялся, итог определить не удалось"
+ANALYSIS_MAX_ATTEMPTS = 3
+ANALYSIS_RETRY_DELAY_SECONDS = 1.0
 
 
 def _classify_from_metadata(end_reason: EndCallReasonEnum | None) -> tuple[CallOutcomeEnum, str]:
@@ -85,6 +90,24 @@ def _fallback_result(end_reason: EndCallReasonEnum | None) -> PostCallResult:
         mood_curve=[],
         usage=None,
     )
+
+
+def _unanalyzed_result(end_reason: EndCallReasonEnum | None) -> PostCallResult:
+    fallback = _fallback_result(end_reason)
+    if fallback.outcome is CallOutcomeEnum.ERROR:
+        return fallback
+    return replace(fallback, outcome=CallOutcomeEnum.ANALYSIS_FAILED, outcome_summary=ANALYSIS_FAILED_SUMMARY)
+
+
+def _is_transient(error: BaseException) -> bool:
+    if isinstance(error, ModelHTTPError):
+        return error.status_code == 429 or error.status_code >= 500
+    return isinstance(error, ModelAPIError | TimeoutError)
+
+
+def _log_retry(state: RetryCallState) -> None:
+    error = state.outcome.exception() if state.outcome else None
+    logger.warning(f"Post-call analysis attempt {state.attempt_number} failed ({error!r}); retrying")
 
 
 def reconcile_mood_curve(curve: list[MoodPoint], conversation: list[MessageInput]) -> list[MoodPoint]:
@@ -125,7 +148,7 @@ async def analyze_post_call(
 
     analysis, usage = await _analyze_with_llm(conversation, system_prompt)
     if analysis is None:
-        return _fallback_result(end_reason)
+        return _unanalyzed_result(end_reason)
     return PostCallResult(
         outcome=analysis.outcome,
         outcome_summary=analysis.outcome_summary,
@@ -145,8 +168,16 @@ async def _analyze_with_llm(
 ) -> tuple[PostCallAnalysis | None, RunUsage | None]:
     try:
         prompt = build_post_call_prompt(_format_transcript(conversation), utcnow(), system_prompt)
-        async with asyncio.timeout(LIMITS.OUTCOME_TIMEOUT):
-            result = await post_call_agent.run(prompt)
+        async for attempt in AsyncRetrying(
+            retry=retry_if_exception(_is_transient),
+            stop=stop_after_attempt(ANALYSIS_MAX_ATTEMPTS),
+            wait=wait_fixed(ANALYSIS_RETRY_DELAY_SECONDS),
+            before_sleep=_log_retry,
+            reraise=True,
+        ):
+            with attempt:
+                async with asyncio.timeout(LIMITS.OUTCOME_TIMEOUT):
+                    result = await post_call_agent.run(prompt)
         analysis = result.output
         logger.info(
             f"Post-call analysis: outcome={analysis.outcome.value} (confidence={analysis.confidence:.2f}), "

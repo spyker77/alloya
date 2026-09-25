@@ -3,7 +3,9 @@ from unittest.mock import AsyncMock
 
 import orjson
 import pytest
+import websockets
 from httpx import ASGITransport, AsyncClient
+
 from tests.e2e.fake_yandex import (
     CANCELLED_STATUS_DETAILS,
     FakeYandexRealtime,
@@ -44,6 +46,12 @@ def test_shape_parsing_validates_faults_counts_and_fields(monkeypatch):
         SessionShape.parse({"fault": "silent", "fault_count": 0})
     with pytest.raises(ValueError):
         SessionShape.parse({"volume": 11})
+    assert SessionShape.parse({"cumulative": 1, "stream_ms": "20"}) == SessionShape(cumulative=True, stream_ms=20)
+    assert SessionShape.parse({"implicit_commit": 0}).implicit_commit is False
+    with pytest.raises(ValueError):
+        SessionShape.parse({"wordless": "meteor"})
+    with pytest.raises(ValueError):
+        SessionShape.parse({"stream_ms": -1})
 
 
 async def test_a_cancelled_shape_cancels_the_configured_responses_then_answers():
@@ -163,3 +171,20 @@ async def test_the_control_endpoint_applies_reports_and_rejects_shapes():
         assert current.json()["shape"]["fault_count"] == 2
         reset = await client.post("/shape", json={})
         assert reset.json()["shape"]["fault"] == ""
+
+
+class _ClosingSocket(_Socket):
+    async def send(self, raw: str) -> None:
+        if len(self.sent) == 3:
+            raise websockets.ConnectionClosedError(None, None)
+        await super().send(raw)
+
+
+async def test_a_streaming_reply_whose_socket_closes_ends_quietly():
+    fake = _fake(stream_ms=1, audio_ms=200)
+    ws = _ClosingSocket()
+
+    await fake._stream_reply(ws, True)
+
+    assert [event["type"] for event in ws.sent] == ["response.created", *["response.output_text.delta"] * 2]
+    assert fake._voice_task is None

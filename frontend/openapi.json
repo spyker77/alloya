@@ -10415,7 +10415,8 @@
           "partial",
           "unresolved",
           "no_connection",
-          "error"
+          "error",
+          "analysis_failed"
         ],
         "title": "CallOutcomeEnum"
       },
@@ -18221,6 +18222,887 @@
           "anton"
         ],
         "title": "YandexVoiceEnum"
+      },
+      "DemoCallSnapshotData": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/CallStatusEnum"
+          },
+          "duration": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Duration"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Summary"
+          },
+          "sentiment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SentimentEnum"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "sentiment_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sentiment Score"
+          },
+          "mood_curve": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MoodPointResponse"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Mood Curve"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/DemoTranscriptMessage"
+            },
+            "title": "Messages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "duration",
+          "summary",
+          "sentiment",
+          "sentiment_score",
+          "mood_curve",
+          "messages"
+        ],
+        "title": "DemoCallSnapshotData",
+        "type": "object"
+      },
+      "DemoCallSnapshotEvent": {
+        "properties": {
+          "type": {
+            "const": "call_snapshot",
+            "default": "call_snapshot",
+            "title": "Type",
+            "type": "string"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "call_id": {
+            "title": "Call Id",
+            "type": "string"
+          },
+          "call": {
+            "$ref": "#/components/schemas/DemoCallSnapshotData"
+          },
+          "found": {
+            "default": true,
+            "title": "Found",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "timestamp",
+          "call_id",
+          "call",
+          "found"
+        ],
+        "title": "DemoCallSnapshotEvent",
+        "type": "object"
+      },
+      "DemoTranscriptMessage": {
+        "properties": {
+          "speaker": {
+            "$ref": "#/components/schemas/SpeakerEnum"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MessageKindEnum"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "interrupted": {
+            "default": false,
+            "title": "Interrupted",
+            "type": "boolean"
+          },
+          "sequence": {
+            "minimum": 0,
+            "title": "Sequence",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "speaker",
+          "kind",
+          "message",
+          "interrupted",
+          "sequence",
+          "updated_at"
+        ],
+        "title": "DemoTranscriptMessage",
+        "type": "object"
+      },
+      "LiveActiveCallsEvent": {
+        "properties": {
+          "type": {
+            "const": "active_calls",
+            "default": "active_calls",
+            "title": "Type",
+            "type": "string"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/LiveCallData"
+            },
+            "title": "Calls",
+            "type": "array"
+          }
+        },
+        "required": [
+          "type",
+          "timestamp",
+          "calls"
+        ],
+        "title": "LiveActiveCallsEvent",
+        "type": "object"
+      },
+      "LiveCallEndedData": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/CallStatusEnum"
+          },
+          "duration": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Duration"
+          },
+          "billed_cost": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Billed Cost"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CurrencyEnum"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "messages_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Messages Count"
+          },
+          "sentiment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SentimentEnum"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Summary"
+          },
+          "sentiment_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sentiment Score"
+          },
+          "mood_curve": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MoodPointResponse"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Mood Curve"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Outcome"
+          },
+          "recording_peaks": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recording Peaks"
+          },
+          "recording_duration": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Recording Duration"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error"
+          }
+        },
+        "required": [
+          "status",
+          "duration",
+          "billed_cost",
+          "currency",
+          "messages_count",
+          "sentiment",
+          "summary",
+          "sentiment_score",
+          "mood_curve",
+          "outcome",
+          "recording_peaks",
+          "recording_duration",
+          "error"
+        ],
+        "title": "LiveCallEndedData",
+        "type": "object"
+      },
+      "LiveCallEndedEvent": {
+        "properties": {
+          "type": {
+            "const": "call_ended",
+            "default": "call_ended",
+            "title": "Type",
+            "type": "string"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "call_id": {
+            "title": "Call Id",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/LiveCallEndedData"
+          }
+        },
+        "required": [
+          "type",
+          "timestamp",
+          "call_id",
+          "data"
+        ],
+        "title": "LiveCallEndedEvent",
+        "type": "object"
+      },
+      "LiveCallSnapshotEvent": {
+        "properties": {
+          "type": {
+            "const": "call_snapshot",
+            "default": "call_snapshot",
+            "title": "Type",
+            "type": "string"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "call_id": {
+            "title": "Call Id",
+            "type": "string"
+          },
+          "call": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "found": {
+            "title": "Found",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "timestamp",
+          "call_id",
+          "call",
+          "found"
+        ],
+        "title": "LiveCallSnapshotEvent",
+        "type": "object"
+      },
+      "LiveCallStartedData": {
+        "properties": {
+          "called_number": {
+            "title": "Called Number",
+            "type": "string"
+          },
+          "outgoing_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Outgoing Number"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/CallDirectionEnum"
+          },
+          "assistant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Assistant Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Started At"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallStatusEnum"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/LiveTranscriptMessage"
+            },
+            "title": "Messages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "called_number",
+          "outgoing_number",
+          "direction",
+          "assistant_id",
+          "started_at",
+          "status",
+          "messages"
+        ],
+        "title": "LiveCallStartedData",
+        "type": "object"
+      },
+      "LiveCallStartedEvent": {
+        "properties": {
+          "type": {
+            "const": "call_started",
+            "default": "call_started",
+            "title": "Type",
+            "type": "string"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "call_id": {
+            "title": "Call Id",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/LiveCallStartedData"
+          }
+        },
+        "required": [
+          "type",
+          "timestamp",
+          "call_id",
+          "data"
+        ],
+        "title": "LiveCallStartedEvent",
+        "type": "object"
+      },
+      "LiveCallStatusUpdateData": {
+        "properties": {
+          "billed_cost": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Billed Cost"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CurrencyEnum"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "billed_cost",
+          "currency"
+        ],
+        "title": "LiveCallStatusUpdateData",
+        "type": "object"
+      },
+      "LiveCallStatusUpdateEvent": {
+        "properties": {
+          "type": {
+            "const": "call_status_update",
+            "default": "call_status_update",
+            "title": "Type",
+            "type": "string"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "call_id": {
+            "title": "Call Id",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/LiveCallStatusUpdateData"
+          }
+        },
+        "required": [
+          "type",
+          "timestamp",
+          "call_id",
+          "data"
+        ],
+        "title": "LiveCallStatusUpdateEvent",
+        "type": "object"
+      },
+      "LiveDocumentFailedEvent": {
+        "properties": {
+          "type": {
+            "const": "document_failed",
+            "default": "document_failed",
+            "title": "Type",
+            "type": "string"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "document_id": {
+            "title": "Document Id",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "timestamp",
+          "document_id",
+          "filename",
+          "error"
+        ],
+        "title": "LiveDocumentFailedEvent",
+        "type": "object"
+      },
+      "LiveDocumentReadyEvent": {
+        "properties": {
+          "type": {
+            "const": "document_ready",
+            "default": "document_ready",
+            "title": "Type",
+            "type": "string"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "document_id": {
+            "title": "Document Id",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "timestamp",
+          "document_id",
+          "filename"
+        ],
+        "title": "LiveDocumentReadyEvent",
+        "type": "object"
+      },
+      "LivePhoneStatusChangedEvent": {
+        "properties": {
+          "type": {
+            "const": "phone_status_changed",
+            "default": "phone_status_changed",
+            "title": "Type",
+            "type": "string"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "phone_id": {
+            "title": "Phone Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "timestamp",
+          "phone_id",
+          "status"
+        ],
+        "title": "LivePhoneStatusChangedEvent",
+        "type": "object"
+      },
+      "LivePongEvent": {
+        "properties": {
+          "type": {
+            "const": "pong",
+            "default": "pong",
+            "title": "Type",
+            "type": "string"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "timestamp"
+        ],
+        "title": "LivePongEvent",
+        "type": "object"
+      },
+      "LiveTranscriptMessage": {
+        "properties": {
+          "speaker": {
+            "$ref": "#/components/schemas/SpeakerEnum"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MessageKindEnum",
+            "default": "speech"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "interrupted": {
+            "default": false,
+            "title": "Interrupted",
+            "type": "boolean"
+          },
+          "sequence": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sequence"
+          },
+          "audio_offset_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Audio Offset Ms"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Created At"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Updated At"
+          },
+          "action_outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActionOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "replaces_open_turn": {
+            "default": false,
+            "title": "Replaces Open Turn",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "speaker",
+          "kind",
+          "message",
+          "interrupted",
+          "sequence",
+          "audio_offset_ms",
+          "created_at",
+          "updated_at",
+          "action_outcome",
+          "replaces_open_turn"
+        ],
+        "title": "LiveTranscriptMessage",
+        "type": "object"
+      },
+      "LiveTranscriptUpdateEvent": {
+        "properties": {
+          "type": {
+            "const": "transcript_update",
+            "default": "transcript_update",
+            "title": "Type",
+            "type": "string"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "call_id": {
+            "title": "Call Id",
+            "type": "string"
+          },
+          "message": {
+            "$ref": "#/components/schemas/LiveTranscriptMessage"
+          }
+        },
+        "required": [
+          "type",
+          "timestamp",
+          "call_id",
+          "message"
+        ],
+        "title": "LiveTranscriptUpdateEvent",
+        "type": "object"
+      },
+      "LiveWhisperAvailabilityEvent": {
+        "properties": {
+          "type": {
+            "const": "whisper_availability",
+            "default": "whisper_availability",
+            "title": "Type",
+            "type": "string"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "call_id": {
+            "title": "Call Id",
+            "type": "string"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "timestamp",
+          "call_id",
+          "available"
+        ],
+        "title": "LiveWhisperAvailabilityEvent",
+        "type": "object"
       }
     },
     "securitySchemes": {

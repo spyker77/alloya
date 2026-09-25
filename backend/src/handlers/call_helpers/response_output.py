@@ -12,14 +12,13 @@ from src.ai.tool_call_parsing import (
     extract_realtime_tool_leak,
     heal_excision_seam,
     strip_code_fences,
-    strip_narrated_control_tags,
+    strip_narrated_tags,
     strip_spoken_json_blobs,
     strip_tool_result_tags,
     visible_prefix_len,
 )
 from src.handlers.call_helpers.lines import ROUTE_UNAVAILABLE_LINE
 from src.handlers.call_helpers.messages import MessageInput
-from src.handlers.call_helpers.readback import callback_readback_whisper
 from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum, ResponseCompletion
 from src.handlers.call_helpers.speech_playback import SpeechPlayback
 from src.handlers.call_helpers.tool_classification import ToolClassification
@@ -48,6 +47,7 @@ class ResponseOrigin:
     playback: SpeechPlayback | None = None
     recovery_started: bool = False
     item_id: str | None = None
+    provisional: bool = False
 
 
 class TurnVerdictEnum(StrEnum):
@@ -132,19 +132,16 @@ def route_recovery_command() -> dict:
     }
 
 
-def callback_readback_command(values: dict[str, str]) -> dict:
-    return {
-        "type": "response.create",
-        "response": {"tool_choice": "none", "instructions": callback_readback_whisper(values)},
-    }
+def control_reply_command() -> dict:
+    return {"type": "response.create", "response": {"tool_choice": "none"}}
 
 
 FRAGMENT_CONTINUATION_INSTRUCTIONS = (
     "Реплика собеседника, возможно, оборвалась на полуслове: пауза затянулась, и её приняли за конец фразы. "
-    "Ответь ОДНОЙ короткой репликой-приглашением договорить — подхвати последнее слово и дай понять, что слушаешь "
-    "(например: «…ремонтом? Слушаю вас»). Максимум пять слов. Не повторяй свой предыдущий вопрос и не отвечай на "
-    "догадку о том, что собеседник хотел сказать. Даже если его фраза звучит законченной и ты знаешь ответ — не "
-    "отвечай на неё сейчас: собеседник ещё говорит, и ответ прозвучит поверх его слов."
+    "Скажи ОДНУ короткую реплику-приглашение договорить: подхвати последнее слово собеседника и закончи словами "
+    "«Слушаю вас» (например: «…ремонтом? Слушаю вас»). Максимум пять слов. Не отвечай на его фразу, даже если она "
+    "звучит законченной и ты знаешь ответ, не обещай ничего уточнить или проверить и не повторяй свой предыдущий "
+    "вопрос: собеседник ещё говорит, и ответ прозвучит поверх его слов."
 )
 
 
@@ -180,8 +177,8 @@ def kb_dead_turn_recovery_command(can_transfer_to_human: bool) -> dict:
 
 KB_GROUNDED_FACTS_HEADING = "ФАКТЫ ИЗ БАЗЫ ЗНАНИЙ:"
 KB_GROUNDED_RECOVERY_INSTRUCTIONS = (
-    "Ответь собеседнику вслух на его последний вопрос, опираясь ТОЛЬКО на факты ниже — они уже найдены в "
-    "базе знаний, искать больше не нужно. Одно-три предложения, живой речью, с конкретными цифрами и "
+    "Ответь собеседнику вслух на его последний вопрос, опираясь ТОЛЬКО на факты из базы знаний выше — они уже "
+    "найдены, искать больше не нужно. Одно-три предложения, живой речью, с конкретными цифрами и "
     "названиями из этих фактов. Если фактов больше, чем помещается в три предложения, — назови главное, "
     "сохрани существенные условия и не добавляй вопрос ради продолжения разговора. "
     "Не говори, что у тебя нет информации. Не проговаривай поиск, не пиши "
@@ -200,7 +197,7 @@ KB_CONTINUE_RULE = (
 
 TOOL_RESULT_HEADING = "РЕЗУЛЬТАТ ИНСТРУМЕНТА (уже выполнен, вызывать заново не нужно):"
 TOOL_GROUNDED_RECOVERY_INSTRUCTIONS = (
-    "Ответь собеседнику вслух на его последний вопрос, опираясь ТОЛЬКО на результат инструмента ниже — "
+    "Ответь собеседнику вслух на его последний вопрос, опираясь ТОЛЬКО на результат инструмента выше — "
     "он уже выполнен по-настоящему. Одно-три предложения, живой речью, с конкретными цифрами и названиями "
     "из результата. Не проговаривай вызовы, не пиши теги, JSON или названия инструментов. Не начинай с "
     "«Результат:», «По данным запроса», «Система вернула» — говори как человек, который только что "
@@ -208,15 +205,22 @@ TOOL_GROUNDED_RECOVERY_INSTRUCTIONS = (
 )
 
 
-def tool_grounded_recovery_command(result_text: str, already_heard: str) -> dict:
-    parts = [TOOL_GROUNDED_RECOVERY_INSTRUCTIONS]
+def _grounded_recovery_command(instructions: str, evidence: str, already_heard: str) -> dict:
+    parts = [instructions]
     if already_heard.strip():
         parts.append(f"{KB_CONTINUE_RULE}\n\n{KB_ALREADY_HEARD_HEADING}\n{already_heard.strip()}")
-    parts.append(f"{TOOL_RESULT_HEADING}\n{result_text}")
     return {
         "type": "response.create",
-        "response": {"tool_choice": "none", "instructions": "\n\n".join(parts)},
+        "response": {"tool_choice": "none", "evidence": evidence, "instructions": "\n\n".join(parts)},
     }
+
+
+def tool_grounded_recovery_command(result_text: str, already_heard: str) -> dict:
+    return _grounded_recovery_command(
+        TOOL_GROUNDED_RECOVERY_INSTRUCTIONS,
+        f"{TOOL_RESULT_HEADING}\n{result_text}",
+        already_heard,
+    )
 
 
 MIDSTREAM_CONTINUE_INSTRUCTIONS = (
@@ -237,14 +241,11 @@ def midstream_continue_command(already_heard: str) -> dict:
 
 
 def kb_grounded_recovery_command(facts: str, already_heard: str) -> dict:
-    parts = [KB_GROUNDED_RECOVERY_INSTRUCTIONS]
-    if already_heard.strip():
-        parts.append(f"{KB_CONTINUE_RULE}\n\n{KB_ALREADY_HEARD_HEADING}\n{already_heard.strip()}")
-    parts.append(f"{KB_GROUNDED_FACTS_HEADING}\n{facts}")
-    return {
-        "type": "response.create",
-        "response": {"tool_choice": "none", "instructions": "\n\n".join(parts)},
-    }
+    return _grounded_recovery_command(
+        KB_GROUNDED_RECOVERY_INSTRUCTIONS,
+        f"{KB_GROUNDED_FACTS_HEADING}\n{facts}",
+        already_heard,
+    )
 
 
 def extract_file_citations(output_items: Sequence[dict]) -> list[dict]:
@@ -278,7 +279,7 @@ def visible_response_text(text: str, tool_names: frozenset[str]) -> str:
     if contains_tool_result_tag(text) or contains_spoken_json_object(text):
         text = text[: visible_prefix_len(text)].rstrip()
     visible, _ = extract_realtime_tool_leak(text, tool_names)
-    return strip_spoken_json_blobs(strip_narrated_control_tags(strip_tool_result_tags(strip_code_fences(visible))))
+    return strip_spoken_json_blobs(strip_narrated_tags(strip_tool_result_tags(strip_code_fences(visible))))
 
 
 async def process_response_output(

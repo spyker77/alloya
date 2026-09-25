@@ -37,6 +37,7 @@ export {
 
 export {
 	isConversationMessage,
+	isConversationTurn,
 	isDisplayableMessage,
 	parseHandover,
 	isWhisperMessage,
@@ -48,6 +49,9 @@ export {
 	findActiveMessageIndex,
 	ownTurnIndex,
 	resolveTurnPlacement,
+	insertBySequence,
+	mergeTranscriptRow,
+	type PlacementView,
 	speakerRole,
 	buildMoodSyncData,
 	type MessageOffset,

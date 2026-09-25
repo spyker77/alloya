@@ -4,6 +4,10 @@ import time
 from pathlib import Path
 
 import pytest
+
+from src.config import CONFIG
+from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
+from src.handlers.call_helpers.lines import IDLE_REENGAGE_LINE
 from tests.e2e.actors.corpus import ACTORS_BY_ID
 from tests.e2e.audio import INJECTED_VOICE_HZ, REPLY_VOICE_HZ
 from tests.e2e.caller import CALLER_RECORDING
@@ -23,10 +27,6 @@ from tests.e2e.turn_tape import (
     longest_run_from,
     tone_levels,
 )
-
-from src.config import CONFIG
-from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
-from src.handlers.call_helpers.lines import IDLE_REENGAGE_LINE
 
 pytestmark = [pytest.mark.e2e]
 logger = logging.getLogger(__name__)
@@ -126,6 +126,18 @@ async def test_our_check_in_plays_through_its_own_echo_on_the_carrier(
     assert sum(call.cost_details["caller_turns"].values()) == 1
 
 
+def caller_segments(transcripts: list[dict]) -> list[str]:
+    segments = []
+    heard = ""
+    for event in transcripts:
+        text = event["text"]
+        words = text[len(heard) :].strip() if heard and text.startswith(heard) else text
+        heard = text
+        if event["caller"]:
+            segments.append(words)
+    return segments
+
+
 @pytest.mark.echotalk
 async def test_a_caller_who_talks_over_the_check_in_on_the_carrier_is_still_answered(
     seeded_workspace,
@@ -199,7 +211,8 @@ async def test_a_caller_who_talks_over_the_check_in_on_the_carrier_is_still_answ
     caller_index = next(i for i, message in enumerate(messages) if ORDER_TURNS[1] in message)
     assert any(followup in message for message in messages[caller_index + 1 :])
     caller_rows = [
-        next((i for i, message in enumerate(messages) if event["text"] in message), -1) for event in caller_transcripts
+        next((i for i, message in enumerate(messages) if words in message), -1)
+        for words in caller_segments(provider["transcripts"])
     ]
     assert caller_rows and caller_rows[0] >= 0 and caller_rows == sorted(set(caller_rows))
     assert any(followup in message for message in messages[caller_rows[-1] + 1 :])
@@ -365,10 +378,10 @@ async def test_a_directed_caller_clip_is_not_cut_into_half_replies(
         f"{say.line.describe()}; answers: {seen[before:]!r}; caller rows: {caller_rows}"
     )
 
-    assert first_audio is not None, "answer transcript arrived without answer audio"
     assert say.line.echoed_frames > 0
     if len(during) > tolerated_interjections:
         raise PrematureReplyError(f"assistant interrupted the caller {len(during)} times")
+    assert first_audio is not None, "answer transcript arrived without answer audio"
     assert len(seen) == before + 1
     assert caller_rows <= tolerated_caller_rows
 
