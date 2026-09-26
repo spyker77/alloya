@@ -223,6 +223,8 @@ class BillingOverviewResponse(BaseModel):
     can_topup: bool
     can_cancel: bool
     can_resume: bool
+    cancel_is_immediate: bool
+    numbers_released_by_cancel: int
     scheduled_change: ScheduledPlanChangeResponse | None
     usage_cycle_end: datetime | None
     card_provider: PaymentProviderEnum

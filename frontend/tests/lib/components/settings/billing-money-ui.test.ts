@@ -352,6 +352,8 @@ describe('billing overview readiness', () => {
 		scheduled_change: null,
 		can_cancel: true,
 		can_resume: false,
+		cancel_is_immediate: false,
+		numbers_released_by_cancel: 0,
 		usage_cycle_end: '2026-10-06T12:00:00Z'
 	};
 
@@ -612,6 +614,32 @@ describe('billing overview readiness', () => {
 		);
 	});
 
+	it('tells a customer whose paid time is over that cancelling stops calls now and releases suspended numbers too', async () => {
+		vi.mocked(api.getBillingOverview).mockResolvedValue({
+			...overview,
+			subscription: { ...subscription, status: 'past_due', current_period_end: '2026-09-05T12:00:00Z' },
+			monthly_burn_minor: 0,
+			cancel_is_immediate: true,
+			numbers_released_by_cancel: 2
+		});
+		const target = show(BillingTab, {});
+		await vi.waitFor(() =>
+			expect(
+				[...target.querySelectorAll('button')].find(
+					(button) => button.textContent?.trim() === m.settings_cancelsubscription()
+				)
+			).toBeDefined()
+		);
+		[...target.querySelectorAll('button')]
+			.find((button) => button.textContent?.trim() === m.settings_cancelsubscription())!
+			.click();
+		await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
+		const shown = document.querySelector('[role="dialog"]')!.textContent;
+
+		expect(shown).toContain(m.settings_cancel_immediate_desc());
+		expect(shown).toContain(m.settings_cancel_releases_numbers());
+	});
+
 	it('keeps a failed overview non-actionable and recovers through retry', async () => {
 		vi.mocked(api.getBillingOverview).mockRejectedValueOnce(new Error('offline')).mockResolvedValue(overview);
 		const target = show(BillingTab, {});
@@ -758,6 +786,8 @@ describe('admission banners', () => {
 		scheduled_change: null,
 		can_cancel: true,
 		can_resume: false,
+		cancel_is_immediate: false,
+		numbers_released_by_cancel: 0,
 		usage_cycle_end: '2026-10-06T12:00:00Z'
 	};
 	it('describes admitted grace as available even with an empty wallet', () => {

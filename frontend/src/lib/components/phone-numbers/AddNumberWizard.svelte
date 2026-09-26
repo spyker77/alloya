@@ -24,6 +24,7 @@
 	let { open = false, embedded = false, initialStep = 'goal', assistants, onAttached, onClose }: Props = $props();
 
 	let step = $state<Step>('goal');
+	let busy = $state(false);
 
 	let wasOpen = $state(false);
 	$effect(() => {
@@ -46,7 +47,7 @@
 		forwarding: 'connect',
 		sip: 'connect'
 	};
-	const canBack = $derived(step !== 'goal');
+	const canBack = $derived(step !== 'goal' && !busy);
 	const wide = $derived(step === 'goal' || step === 'connect');
 
 	function back() {
@@ -114,11 +115,25 @@
 			{@render choice(Cable, m.settings_phonenumber_addbyoc(), m.settings_phonebyoc_descshort(), () => (step = 'sip'))}
 		</div>
 	{:else if step === 'rental'}
-		<RentalDialog embedded open={true} {assistants} onAttached={handleAttached} onClose={() => onClose?.()} />
+		<RentalDialog embedded open={true} {assistants} onAttached={handleAttached} onClose={() => onClose?.()} bind:busy />
 	{:else if step === 'forwarding'}
-		<ByocForwardingDialog embedded open={true} {assistants} onAttached={handleAttached} onClose={() => onClose?.()} />
+		<ByocForwardingDialog
+			embedded
+			open={true}
+			{assistants}
+			onAttached={handleAttached}
+			onClose={() => onClose?.()}
+			bind:busy
+		/>
 	{:else if step === 'sip'}
-		<ByocSipDialog embedded open={true} {assistants} onAttached={handleAttached} onClose={() => onClose?.()} />
+		<ByocSipDialog
+			embedded
+			open={true}
+			{assistants}
+			onAttached={handleAttached}
+			onClose={() => onClose?.()}
+			bind:busy
+		/>
 	{/if}
 {/snippet}
 
@@ -140,6 +155,7 @@
 {:else}
 	<Dialog
 		{open}
+		dismissible={!busy}
 		title={titles[step]}
 		onBack={canBack ? back : undefined}
 		backLabel={m.settings_addnumber_back()}

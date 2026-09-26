@@ -1287,6 +1287,7 @@ async def test_suppressed_audio_does_not_refresh_silence_activity():
 
 async def test_max_duration_ends_session(monkeypatch):
     handler = make_openai_web_handler()
+    handler._cp_synthesize_line = AsyncMock(return_value=SynthesizedSpeech(b"\x00\x00" * 240, ()))
     monkeypatch.setattr("asyncio.sleep", AsyncMock())
 
     await handler._max_duration_loop(300)

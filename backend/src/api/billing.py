@@ -44,7 +44,9 @@ from src.services.billing import (
     renewal_price,
     resolve_entitlement,
 )
+from src.services.payment_plan_change import cancellation_is_immediate
 from src.services.payment_recovery import payment_response
+from src.services.phone_number import PhoneNumberService
 from src.services.plan_catalog import plan_price
 from src.services.subscription_period import effective_plan, period_is_prepaid
 from src.services.subscription_renewal import WIRE_RENEWAL_GRACE_DAYS
@@ -91,6 +93,7 @@ async def get_billing_overview(ws: WorkspaceOwner, payment_service: PaymentSvc) 
         SubscriptionStatusEnum.PAST_DUE,
     )
     pending_renewal = await payment_service.pending_renewal(subscription) if subscription else None
+    renewal_awaiting_customer = await payment_service.renewal_awaiting_customer(subscription) if subscription else None
     unresolved_card_payment = await payment_service.unresolved_card_payment(ws.workspace_id)
     blocking_payment = unresolved_card_payment or pending_renewal
     scheduled_change = (
@@ -131,7 +134,7 @@ async def get_billing_overview(ws: WorkspaceOwner, payment_service: PaymentSvc) 
             and not period_is_prepaid(subscription, utcnow())
         ),
         can_subscribe=not (managed_subscription and paid_through)
-        and not pending_renewal
+        and not renewal_awaiting_customer
         and not unresolved_card_payment,
         can_topup=bool(
             subscription
@@ -150,6 +153,10 @@ async def get_billing_overview(ws: WorkspaceOwner, payment_service: PaymentSvc) 
             and subscription.status == SubscriptionStatusEnum.ACTIVE
             and paid_through
             and subscription.cancel_at_period_end
+        ),
+        cancel_is_immediate=bool(subscription and cancellation_is_immediate(subscription, utcnow())),
+        numbers_released_by_cancel=await PhoneNumberService(payment_service.db).count_releasable_phones(
+            ws.workspace_id
         ),
         scheduled_change=scheduled_change,
         usage_cycle_end=cycle_end_for(subscription, utcnow()) if subscription else None,
@@ -294,7 +301,9 @@ async def set_spend_cap(
 
 @router.post("/cancel")
 async def cancel_subscription(ws: WorkspaceOwner, payment_service: PaymentSvc) -> SubscriptionWithPlanResponse:
-    """Отменяет активную подписку. Подписка действует до конца оплаченного периода."""
+    """Отменяет подписку. Пока оплаченный период идёт, подписка действует до его конца; если он уже закончился,
+    отмена наступает сразу и арендованные номера отключаются. Что именно произойдёт, заранее сообщает сводка
+    `/billing/overview` в полях `cancel_is_immediate` и `numbers_released_by_cancel`."""
     subscription = await payment_service.cancel_subscription(ws.workspace_id)
     if not subscription:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Активная подписка не найдена")

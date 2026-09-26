@@ -48,7 +48,7 @@ uv lock                       # Update uv.lock after changes
 ## App structure (high level)
 
 - `src/main.py` — App setup, lifespan startup/shutdown hooks
-- `src/mcp_server.py` — Telephony MCP server (FastMCP) for external AI agents, mounted at `/mcp`; Bearer-token auth, workspace-scoped tools — `make_call`, `list_calls`, `get_call` (with optional transcript/recording), `list_assistants`
+- `src/mcp_server.py` — Telephony MCP server (FastMCP) for external AI agents, mounted at `/mcp`; API-key auth (`X-API-Key` or Bearer), workspace-scoped tools — `make_call`, `list_calls`, `get_call` (with optional transcript/recording), `list_assistants`
 - `src/api/` — REST and WebSocket endpoints (auth, assistants, calls, campaigns, knowledge, analytics, integrations, billing, phone numbers, webhooks)
 - `src/ai/` — PydanticAI agents (sentiment, mood, outcome) + tool definitions
 - `src/handlers/` — Call handlers (LiveKit media over Exolve SIP, behind a unified TelephonyProvider seam ↔ Yandex Realtime bridge)

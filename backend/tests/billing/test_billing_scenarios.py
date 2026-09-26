@@ -3,6 +3,8 @@ from datetime import timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+import httpx2
+import orjson
 import pytest
 from sqlalchemy import select
 
@@ -15,12 +17,13 @@ from src.enums.billing import (
 )
 from src.enums.notification import NotificationEventEnum
 from src.infrastructure.payments.base import WebhookEvent, WebhookEventType
+from src.infrastructure.payments.cloudpayments import CloudPaymentsProvider
 from src.models.billing import Subscription
 from src.services import subscription_cancel
 from src.services.billing import CallUsage, can_workspace_make_calls, capture_call_billing, settle_call_usage
 from src.services.ledger import apply_balance_delta
 from src.services.payment import PaymentService
-from src.services.payment_errors import ActiveSubscriptionExists, PaymentRequestError
+from src.services.payment_errors import ActiveSubscriptionExists
 from src.services.subscription_cancel import cancel_subscription, suspend_subscription
 from src.services.subscription_renewal import process_subscription_renewal
 from src.services.subscription_state import ALLOWED_TRANSITIONS, IllegalTransition, transition
@@ -102,20 +105,42 @@ def _failed_event(transaction_id: str):
     [SubscriptionStatusEnum.PAST_DUE, SubscriptionStatusEnum.CANCELLED],
     ids=lambda s: s.value,
 )
-async def test_a_lapsed_customer_can_still_start_a_checkout(db_session, create_subscription, test_user, lapsed):
+async def test_a_lapsed_customer_can_still_start_a_checkout(
+    db_session,
+    create_subscription,
+    test_user,
+    lapsed,
+    monkeypatch,
+):
     sub = await create_subscription(status=lapsed, current_period_end=utcnow() - timedelta(days=3))
+    orders = []
 
-    with pytest.raises(PaymentRequestError) as refused:
-        await PaymentService(db_session).create_checkout(
-            workspace_id=sub.workspace_id,
-            plan_id=sub.plan_id,
-            payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
-            customer_email=test_user.user.email,
-            success_url="https://alloya.ru/ok",
-            fail_url="https://alloya.ru/fail",
+    def cloudpayments(request: httpx2.Request) -> httpx2.Response:
+        orders.append(orjson.loads(request.content))
+        return httpx2.Response(
+            200,
+            json={
+                "Success": True,
+                "Model": {"Id": "cp-order-1", "Url": "https://orders.cloudpayments.ru/d/cp-order-1"},
+            },
         )
 
-    assert "активная подписка" not in str(refused.value)
+    monkeypatch.setattr(
+        "src.services.payment_purchase.create_card_provider",
+        lambda _: CloudPaymentsProvider(transport=httpx2.MockTransport(cloudpayments)),
+    )
+
+    checkout = await PaymentService(db_session).create_checkout(
+        workspace_id=sub.workspace_id,
+        plan_id=sub.plan_id,
+        payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
+        customer_email=test_user.user.email,
+        success_url="https://alloya.ru/ok",
+        fail_url="https://alloya.ru/fail",
+    )
+
+    assert checkout.redirect_url == "https://orders.cloudpayments.ru/d/cp-order-1"
+    assert [order["InvoiceId"] for order in orders] == [str(checkout.payment_id)]
 
 
 async def test_an_active_subscription_is_sent_to_change_plan_instead(db_session, create_subscription, test_user):

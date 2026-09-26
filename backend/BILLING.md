@@ -24,6 +24,11 @@ partner allocations. A valid large bank transfer must not overflow a 32-bit invo
 The ledger clamps a debit to the available wallet, records the uncovered amount as
 `BalanceEntry.shortfall_minor`, and returns the actual movement. A shortfall is evidence requiring
 reconciliation, not permission to charge a saved card or silently write off a customer obligation.
+A system credit (`ledger.py:SHORTFALL_RECOVERING_REASONS`: plan-change credit or refund, renewal-reserve
+release, rental refund) pays down the outstanding shortfall before any of it reaches the wallet and records
+the payback as a negative `shortfall_minor` on its own entry, so `ledger.py:outstanding_shortfall` (the
+column's sum) is what the customer still owes. A customer top-up is never taken for it. The financial
+archive, the daily digest and the wallet check read that outstanding amount, not the historical debits.
 `taskiq/tasks/billing.py:reconcile_wallet_ledger_task` checks active wallets against their ledgers.
 
 ## Calls, cycles and the spend cap
@@ -123,15 +128,19 @@ A cancellation scheduled within paid coverage still permits fulfillment; an ende
 subscription does not receive an active number. Clean failed-delivery compensation returns the
 reservation once. An already acquired carrier number is pooled, with its real resource identity
 and provider-reported or quoted rental estimate retained; customer compensation is not a vendor
-refund. A late return after operational deletion can preserve only the unowned asset and reopen
+refund. That includes a number bought whose routing then failed: the carrier adapter raises
+`numbers.py:RentalAcquiredUnrouted` with the bought number, and `PhoneNumberService._record_acquired_identity`
+writes it onto the provisional row before compensation, so it is pooled rather than deleted and left paid for at
+the carrier. A late return after operational deletion can preserve only the unowned asset and reopen
 the financial archive.
 
-A refund clawback shortfall recorded after the rental reservation holds that compensation for
-manual reconciliation instead of creating spendable credit against already returned cash.
-The originating payments carry `rental_compensation_pending` keyed by phone UUID; the same
-reservation on several payments is one obligation, not several refunds. Historical shortfalls
-predating the reservation do not block unrelated later rentals. See
-[the financial retention runbook](../legal/financial-retention-runbook.md) for handling these holds.
+Rental compensation is a system credit: when a refund clawback left a shortfall, the returned
+reservation pays it down first, so cash the bank already returned never becomes spendable again. The
+manual hold that used to park such compensation is gone; legacy payments may still carry
+`rental_compensation_pending`, which `resolve_receipt_review` keeps honouring. Account and workspace
+deletion wait while a billable rental is still PROVISIONING (`compliance.py:RentalInFlightPreventsDeletion`,
+409 on `DELETE /users/me`): the attach saga compensates against the row it reserved for, and deleting it
+mid-flight stranded that reservation or left a bought number with no record.
 
 ## Payment attempts and actual receipts
 
@@ -150,8 +159,11 @@ payment already settled by a webhook.
 overview and history. Browser success/fail return parameters are navigation hints, never receipts.
 The overview exposes the actual unresolved card attempt or blocking renewal separately from its
 ten recent payments, and the UI pins it once in history. `can_topup` retains the existing non-trial,
-non-cancelled UI eligibility and applies the unresolved-card guard; a normal pending renewal
-does not by itself forbid a wallet top-up. Settling the blocker restores only actions the next DB
+non-cancelled UI eligibility and applies the unresolved-card guard to the customer's own attempts
+(`payment_purchase.py:unresolved_card_payment` excludes renewal charges); a normal pending renewal
+does not by itself forbid a wallet top-up, and a renewal charge whose outcome is unknown no longer
+stops the customer paying another way (`PlanChangeMixin.renewal_awaiting_customer` gates the recovery
+checkout and invoice only on renewals that still await the customer). Settling the blocker restores only actions the next DB
 overview allows. Multiple unresolved attempts are surfaced one at a time, oldest card attempt first.
 `api/billing.py:check_payment_status` is an owner-only, rate-limited check of the existing attempt;
 it cannot create a checkout or charge. `PaymentService.check_payment_status` releases the read
@@ -195,9 +207,15 @@ Settlement distinguishes these cases:
   foreign-currency cash as an amount denominated in the expected currency.
 - A matching, sufficiently funded tariff purchase/renewal grants service; only excess cash goes to
   the wallet. Renewal must still match the subscription, its current or scheduled tariff, and the target period. Rented numbers keep their `rental_anchor_day` across February clamps (`rental_period.py:start_rental_month`).
-- An underpayment, redundant purchase or stale/cancelled renewal that cannot fund its intended
-  service returns any reserved wallet credit and credits actual received cash to the existing wallet.
-  It does not grant a partially funded period or replace independently paid service.
+- A short bank transfer against a tariff invoice keeps the invoice PENDING. Same-currency receipts
+  accumulate (`payment_receipts.py:collected_receipts`) until they reach the invoice amount; the invoice
+  then settles once, excess cash goes to the wallet and every receipt is recognized. A stranger's small
+  transfer quoting the invoice number cannot close it, and the daily digest lists the open receipts.
+  An invoice that fails or expires with cash collected settles that cash to the wallet
+  (`SettlementMixin._handle_payment_failed`) rather than stranding it. Top-up invoices credit what arrived.
+- A redundant purchase or stale/cancelled renewal that cannot fund its intended service returns any
+  reserved wallet credit and credits actual received cash to the existing wallet. It does not grant a
+  partially funded period or replace independently paid service.
 - A top-up credits cash without granting service. Trial top-up is blocked.
 - If the workspace/wallet no longer exists, receipt is retained for financial review. There is no
   account resurrection, invented wallet credit or automatic bank refund.
@@ -250,7 +268,25 @@ replenishment or a tariff-upgrade charge**. A token is retained only from a succ
 service grant on the same provider; top-up does not replace it. Cancellation clears it.
 `ChargeOutcome.UNKNOWN` leaves the payment PENDING and applies the explicit
 `UNRESOLVED_CHARGE_HOLD`: no new charge key, no decline ladder. The reconciler does not expire an
-unknown outcome into a failure merely because no bank record is returned; ops must resolve it.
+unknown outcome into a failure merely because no bank record is returned; ops must resolve it, and do so by recording
+the provider cabinet's verdict with `scripts/resolve_unknown_charge.py`, which feeds it through the normal settlement
+(`payment_settlement.py:SettlementMixin.resolve_unknown_charge`): `--charged` settles the renewal under the cabinet's
+transaction id without charging the card again; `--not-charged` fails the attempt through the decline ladder, so the card
+is retried under a new key instead of the customer staying blocked behind a payment nobody can settle. The owner's
+notice follows the provider's `declined` flag: a bank decline says so, a charge that never reached the bank says the
+payment could not be taken. Meanwhile the customer may top up or pay the tariff by another method; a renewal settled
+for the same period never supersedes the unknown charge (`renewal_settlement.py:supersede_pending_renewals` skips it),
+so a late bank success still settles — as wallet credit, since the period is already paid.
+A payment the bank reported but we could not apply — `amount_currency_mismatch`, `plan_price_mismatch` or
+`plan_not_found` (`payment_metadata.py:FINANCIAL_REVIEW_ERRORS`) — fails and waits for one recorded verdict, and until
+then it holds a closed account's financial archive open and sits in the digest's own section. Ops records it with
+`scripts/resolve_payment_review.py` (`payment_settlement.py:SettlementMixin.resolve_payment_review`), which refuses a
+verdict the ledger contradicts: `refunded` needs refunds covering the captured cash and can record the bank refund
+itself; `applied_to_wallet` settles the captured cash through the normal success tail as a top-up, without granting
+the tariff, and only in the workspace's currency while the account exists and nothing was refunded; `not_captured`
+needs no recorded refund or receipt. The verdict is financial metadata (`PAYMENT_REVIEW_VERDICT_KEY`), so it survives
+the archive's trimming, and a later receipt review does not re-flag the payment
+(`payment_receipts.py:payment_needs_reconciliation`).
 Both card and wire reconciliation counters describe the persisted payment state after settlement,
 not the provider's incoming success label. `reconciliation_required` is counted separately: a
 reported receipt can leave a payment failed or pending when its amount or currency is inconsistent.
@@ -323,7 +359,11 @@ An unpaid selection remains cancellable after coverage expires; the overview's
 The upcoming funded tariff remains visible in the overview. Cancelling within actual paid coverage
 schedules termination at the end of all paid coverage; after it
 ends, cancellation is immediate even if grace still permits calls. Resumption only clears a
-scheduled cancellation while the paid period remains. Neither action executes a refund.
+scheduled cancellation while the paid period remains. Neither action executes a refund. The overview
+tells the customer which of the two a cancellation will be before they confirm it:
+`cancel_is_immediate` comes from the same `payment_plan_change.py:cancellation_is_immediate` rule the
+endpoint applies, and `numbers_released_by_cancel` counts the rented and forwarding numbers, suspended
+ones included, through the query the release itself uses (`phone_number.py:releasable_phones`).
 
 `services/invoice.py:InvoiceService` records service and applied credits separately. Wallet-funded
 renewals/upgrades finalize with zero remaining external amount; this is not an unpaid invoice.

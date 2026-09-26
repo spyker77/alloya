@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 import time_machine
 from pydantic import ValidationError
-from sqlalchemy import delete
+from sqlalchemy import delete, func, select
 
 from src.enums.billing import (
     EntitlementHoldReasonEnum,
@@ -15,9 +15,11 @@ from src.enums.billing import (
     SubscriptionStatusEnum,
 )
 from src.enums.common import CurrencyEnum, WorkspaceRoleEnum
+from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.payments.base import CardProvider, CheckoutResult
 from src.infrastructure.payments.cloudpayments import CloudPaymentsProvider
 from src.models.billing import Invoice, Subscription
+from src.models.phone_number import PhoneNumber
 from src.schemas.billing import BillingOverviewResponse
 from src.services.payment import PaymentService
 from src.services.payment_lifetime import UNKNOWN_OUTCOME_KEY
@@ -35,6 +37,8 @@ from src.utils.time_utils import utcnow
         "can_cancel",
         "can_resume",
         "usage_cycle_end",
+        "cancel_is_immediate",
+        "numbers_released_by_cancel",
     ],
 )
 async def test_billing_overview_requires_explicit_policy(test_client, auth_headers, field):
@@ -434,6 +438,46 @@ async def test_overview_actions_and_plan_preview_follow_paid_coverage_not_access
         json={"new_plan_id": str(target.id)},
     )
     assert preview.status_code == (200 if actions[0] else 400)
+
+
+async def test_the_overview_foretells_what_a_cancellation_does_when_the_paid_time_is_over(
+    test_client,
+    auth_headers,
+    db_session,
+    create_subscription,
+    create_phone_number,
+):
+    await create_subscription(
+        status=SubscriptionStatusEnum.PAST_DUE,
+        current_period_end=utcnow() - timedelta(days=2),
+        next_retry_at=utcnow() + timedelta(days=5),
+        entitlement_hold_until=utcnow() + timedelta(days=5),
+        entitlement_hold_reason=EntitlementHoldReasonEnum.CARD_RETRY,
+    )
+    for number, status in (
+        ("+74950000811", PhoneNumberStatusEnum.SUSPENDED),
+        ("+74950000812", PhoneNumberStatusEnum.ACTIVE),
+    ):
+        await create_phone_number(
+            phone_number=number,
+            source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+            status=status,
+            sip_provider_resource_id=f"exolve-{number[-3:]}",
+        )
+    await db_session.commit()
+
+    foretold = (await test_client.get("/billing/overview", headers=auth_headers)).json()
+    cancelled = await test_client.post("/billing/cancel", headers=auth_headers)
+    released = (
+        await db_session.execute(select(func.count()).where(PhoneNumber.status == PhoneNumberStatusEnum.POOLED))
+    ).scalar_one()
+
+    assert cancelled.status_code == 200
+    assert (foretold["cancel_is_immediate"], foretold["numbers_released_by_cancel"]) == (
+        cancelled.json()["status"] == SubscriptionStatusEnum.CANCELLED.value,
+        released,
+    )
+    assert released == 2
 
 
 async def test_subscribe_success(test_client, auth_headers, create_billing_plan):

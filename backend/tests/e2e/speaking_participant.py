@@ -4,6 +4,7 @@ import collections
 import contextlib
 import logging
 import math
+import re
 import struct
 import subprocess
 import time
@@ -20,7 +21,9 @@ __all__ = [
     "CARRIER_ECHO_DELAY_MS",
     "CARRIER_ECHO_GAIN",
     "SAMPLE_RATE",
+    "decode_channel_to_pcm",
     "decode_to_pcm",
+    "recording_channels",
     "speaking_participant",
     "speech_pcm",
     "tone_pcm",
@@ -91,6 +94,42 @@ def decode_to_pcm(audio_bytes: bytes, sample_rate: int = SAMPLE_RATE) -> bytes:
     )
     result.check_returncode()
     return result.stdout
+
+
+def decode_channel_to_pcm(audio_bytes: bytes, channel: int, sample_rate: int) -> bytes:
+    result = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            "pipe:0",
+            "-af",
+            f"pan=mono|c0=c{channel}",
+            "-f",
+            "s16le",
+            "-ar",
+            str(sample_rate),
+            "pipe:1",
+        ],
+        input=audio_bytes,
+        capture_output=True,
+        timeout=60,
+    )
+    result.check_returncode()
+    return result.stdout
+
+
+def recording_channels(audio_bytes: bytes) -> int:
+    described = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-i", "pipe:0", "-f", "null", "-"],
+        input=audio_bytes,
+        capture_output=True,
+        timeout=60,
+    ).stderr.decode()
+    layout = re.search(r"Audio: [^,]+, \d+ Hz, (mono|stereo)", described)
+    return {"mono": 1, "stereo": 2}[layout.group(1)] if layout else 0
 
 
 def tone_energy_ratio(pcm_bytes: bytes, hz: int, sample_rate: int = SAMPLE_RATE) -> float:

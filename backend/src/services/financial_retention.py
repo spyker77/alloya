@@ -19,7 +19,7 @@ from src.models.user import User
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
 from src.services.call_billing import checkpoint_usage_cycle
-from src.services.payment_metadata import FINANCIAL_REVIEW_ERRORS, retain_financial_metadata
+from src.services.payment_metadata import awaiting_payment_review_expression, retain_financial_metadata
 from src.services.payment_receipts import received_amount_expression
 
 logger = logging.getLogger(__name__)
@@ -80,10 +80,7 @@ async def has_unsettled_financial_rows(db: AsyncSession, workspace_id: UUID) -> 
             Payment.reconciliation_required.is_(True),
             Payment.status == PaymentStatusEnum.PENDING,
             (Payment.status == PaymentStatusEnum.FAILED)
-            & or_(
-                Payment.received_amount > Payment.refunded_amount,
-                Payment.provider_data["error"].as_string().in_(FINANCIAL_REVIEW_ERRORS),
-            ),
+            & or_(Payment.received_amount > Payment.refunded_amount, awaiting_payment_review_expression()),
         ),
     )
     unpaid_partner = exists().where(
@@ -124,7 +121,9 @@ async def stage_financial_archive(db: AsyncSession, workspace: Workspace, now: d
     unsettled = await has_unsettled_financial_rows(db, workspace.id)
     shortfall = (
         await db.execute(
-            select(exists().where(BalanceEntry.workspace_id == workspace.id, BalanceEntry.shortfall_minor > 0))
+            select(func.coalesce(func.sum(BalanceEntry.shortfall_minor), 0) > 0).where(
+                BalanceEntry.workspace_id == workspace.id
+            )
         )
     ).scalar_one()
     unallocated_cash = (

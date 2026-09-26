@@ -32,9 +32,10 @@
 		onAttached: (phone: PhoneNumber) => void;
 		onClose: () => void;
 		embedded?: boolean;
+		busy?: boolean;
 	}
 
-	let { open, assistants, onAttached, onClose, embedded = false }: Props = $props();
+	let { open, assistants, onAttached, onClose, embedded = false, busy = $bindable(false) }: Props = $props();
 
 	const COUNTRY = 'RU';
 	const NUMBER_LIMIT = 50;
@@ -62,6 +63,9 @@
 	let isLoadingRegions = $state(false);
 	let isLoadingNumbers = $state(false);
 	let isSubmitting = $state(false);
+	$effect(() => {
+		busy = isSubmitting;
+	});
 	let numbersSeq = 0;
 
 	let tierCode = $state('REGULAR');
@@ -425,6 +429,7 @@
 {:else}
 	<Dialog
 		{open}
+		dismissible={!isSubmitting}
 		title={m.settings_phonerental_title()}
 		onOpenChange={(v) => {
 			if (!v) handleClose();

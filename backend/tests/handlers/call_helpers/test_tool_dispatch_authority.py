@@ -16,6 +16,7 @@ from src.handlers.call_helpers.tool_classification import classify_tools
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.write_ledger import write_key
 from src.infrastructure.db import db_context
+from src.infrastructure.speechkit import SynthesizedSpeech
 from src.integrations import registry
 from src.integrations.base import IntegrationOutcome
 from src.models.message import Message
@@ -431,6 +432,7 @@ async def test_response_started_before_retarget_cannot_finish_with_new_tool_auth
         handler.dispatcher = dispatcher
     handler._cp_record_response_usage = AsyncMock()
     handler._cp_spawn_control_tail = Mock()
+    handler._cp_synthesize_line = AsyncMock(return_value=SynthesizedSpeech(b"\x00\x00" * 240, ()))
     contacted = []
 
     async def vendor(**kwargs):

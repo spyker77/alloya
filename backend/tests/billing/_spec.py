@@ -29,6 +29,7 @@ PARTNER_TIER_FIELDS = ("partner_tier", "partner_tier_below_since")
 PARTNER_CLOSE_FIELD = "partner_closed_through"
 BLOCKING_STATES = (
     ("reconciliation_required", "observe_bank_receipt", "resolve_receipt_review"),
+    ("reconciliation_required", "_handle_payment_succeeded", "resolve_payment_review"),
     ("access_suspended_at", "suspend_access", "restore_access"),
     ("entitlement_hold_until", "hold_entitlement", "clear_entitlement_hold"),
     ("suspended_until", "suspend_workspace_rented_phones", "revive_suspended_phones"),

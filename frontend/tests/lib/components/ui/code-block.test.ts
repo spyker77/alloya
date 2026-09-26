@@ -31,7 +31,7 @@ it('preserves every published configuration and command byte-for-byte through hi
 		...MCP_CLIENT_CONFIGS,
 		...MCP_INTEGRATIONS.flatMap((integration) => [
 			{ code: integration.configCode, language: integration.configLanguage },
-			{ code: integration.verifyCommand, language: 'bash' as const }
+			...(integration.verifyCommand === null ? [] : [{ code: integration.verifyCommand, language: 'bash' as const }])
 		]),
 		{ code: MCP_API_KEY_ENV, language: 'bash' as const },
 		{ code: 'npx @modelcontextprotocol/inspector', language: 'bash' as const }

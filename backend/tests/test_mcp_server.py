@@ -10,12 +10,21 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.types import ToolAnnotations
 
 from src.ai.prompt_assembler import CALL_CONTEXT_VARIABLE
+from src.enums.assistant import AgentRoleEnum
 from src.enums.common import WorkspaceRoleEnum
-from src.enums.telephony import CallStatusEnum, PhoneNumberSourceEnum, SpeakerEnum
+from src.enums.telephony import (
+    CallDirectionEnum,
+    CallOutcomeEnum,
+    CallStatusEnum,
+    PhoneNumberSourceEnum,
+    PhoneNumberStatusEnum,
+    SentimentEnum,
+    SpeakerEnum,
+)
 from src.infrastructure.redis import redis_context
 from src.mcp_server import (
     McpPrincipal,
-    _bearer_token,
+    _presented_api_key,
     _principal_ctx,
     build_mcp_app,
     cancel_call,
@@ -32,15 +41,57 @@ from src.models.call import Call
 from src.security.auth import resolve_workspace_from_api_key
 from src.services.api_key import APIKeyService
 from src.services.dial import NoPhoneNumber
+from src.services.do_not_call import OPT_OUT_REASON_CALLER_REQUEST, record_do_not_call
 from src.utils.time_utils import utcnow
 
 
-def test_bearer_token():
-    assert _bearer_token({"authorization": "Bearer k2"}) == "k2"
-    assert _bearer_token({"authorization": "bearer k3"}) == "k3"
-    assert _bearer_token({}) is None
-    assert _bearer_token({"authorization": "Basic abc"}) is None
-    assert _bearer_token({"x-api-key": "k1"}) is None
+@pytest.mark.parametrize(
+    ("tool", "field", "values"),
+    [
+        ("list_calls", "status", CallStatusEnum),
+        ("list_calls", "direction", CallDirectionEnum),
+        ("get_call", "status", CallStatusEnum),
+        ("get_call", "outcome", CallOutcomeEnum),
+        ("get_call", "sentiment", SentimentEnum),
+        ("list_phone_numbers", "status", PhoneNumberStatusEnum),
+        ("list_assistants", "role", AgentRoleEnum),
+    ],
+)
+async def test_every_status_an_agent_can_receive_is_named_in_the_tool_schema(tool, field, values):
+    listed = {t.name: t for t in await telephony_mcp.list_tools()}
+    schema = listed[tool].output_schema
+
+    def resolve(node):
+        return schema["$defs"][node["$ref"].rsplit("/", 1)[-1]] if "$ref" in node else node
+
+    def find(node):
+        node = resolve(node)
+        properties = node.get("properties", {})
+        if field in properties:
+            return properties[field]
+        for child in [*properties.values(), node.get("items", {}), *node.get("anyOf", [])]:
+            found = find(child) if child else None
+            if found is not None:
+                return found
+        return None
+
+    def enum_of(node):
+        node = resolve(node)
+        if "enum" in node:
+            return set(node["enum"])
+        return set().union(*(enum_of(option) for option in node.get("anyOf", [])))
+
+    assert enum_of(find(schema)) == {value.value for value in values}
+
+
+def test_the_key_is_read_from_a_bearer_token_or_the_x_api_key_header():
+    assert _presented_api_key({"authorization": "Bearer k2"}) == "k2"
+    assert _presented_api_key({"authorization": "bearer k3"}) == "k3"
+    assert _presented_api_key({"x-api-key": " k1 "}) == "k1"
+    assert _presented_api_key({"authorization": "Bearer k2", "x-api-key": "k1"}) == "k2"
+    assert _presented_api_key({"authorization": "Basic abc"}) is None
+    assert _presented_api_key({"x-api-key": " "}) is None
+    assert _presented_api_key({}) is None
 
 
 async def test_unauthenticated_request_is_rejected_401():
@@ -398,6 +449,29 @@ async def test_make_call_blocks_foreign_destination(test_assistant, test_user):
     mock_task.kiq.assert_not_awaited()
 
 
+async def test_make_call_names_a_number_that_asked_not_to_be_called(
+    test_assistant,
+    create_phone_number,
+    test_user,
+    db_session,
+):
+    await create_phone_number(source=PhoneNumberSourceEnum.PROVIDER_RENTED)
+    await record_do_not_call(db_session, test_user.workspace_id, "+79161234567", None, OPT_OUT_REASON_CALLER_REQUEST)
+    await db_session.commit()
+    _principal_ctx.set(
+        McpPrincipal(
+            workspace_id=test_user.workspace_id,
+            role=WorkspaceRoleEnum.OWNER,
+            email_verified=True,
+        )
+    )
+    with patch("src.services.dial.process_call_task") as mock_task:
+        mock_task.kiq = AsyncMock()
+        with pytest.raises(ValueError, match="asked not to be called"):
+            await make_call(called_number="+79161234567", assistant_id=test_assistant.id)
+    mock_task.kiq.assert_not_awaited()
+
+
 async def test_make_call_blocks_premium_destination(test_assistant, test_user):
     _principal_ctx.set(
         McpPrincipal(
@@ -510,11 +584,11 @@ EXPECTED_TOOLS = {
 }
 
 
-def _http_client(app, key: str | None = None) -> httpx2.AsyncClient:
+def _http_client(app, headers: dict[str, str]) -> httpx2.AsyncClient:
     return httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=app),
         base_url="http://localhost",
-        headers={"Authorization": f"Bearer {key}"} if key else {},
+        headers=headers,
         follow_redirects=True,
         timeout=httpx2.Timeout(30.0),
     )
@@ -538,7 +612,7 @@ async def test_mcp_protocol_end_to_end(db_session, test_user, test_assistant, cr
 
     async with telephony_mcp.session_manager.run():
         async with (
-            _http_client(app, key) as http_client,
+            _http_client(app, {"Authorization": f"Bearer {key}"}) as http_client,
             streamable_http_client("http://localhost/mcp", http_client=http_client) as (read, write),
             ClientSession(read, write) as session,
         ):
@@ -565,7 +639,7 @@ async def test_mcp_protocol_end_to_end(db_session, test_user, test_assistant, cr
             )
             assert blocked.is_error is True
 
-        async with _http_client(app, key) as bad_host_client:
+        async with _http_client(app, {"Authorization": f"Bearer {key}"}) as bad_host_client:
             resp = await bad_host_client.post(
                 "/mcp/", headers={"Host": "evil.example"}, json={"jsonrpc": "2.0", "id": 1, "method": "ping"}
             )
@@ -573,11 +647,28 @@ async def test_mcp_protocol_end_to_end(db_session, test_user, test_assistant, cr
 
         with pytest.raises(Exception):  # noqa: B017 — any failure is acceptable; the point is it does NOT connect
             async with (
-                _http_client(app) as http_client,
+                _http_client(app, {}) as http_client,
                 streamable_http_client("http://localhost/mcp", http_client=http_client) as (read, write),
                 ClientSession(read, write) as session,
             ):
                 await session.initialize()
+
+
+async def test_the_key_the_rest_api_reads_from_x_api_key_opens_an_mcp_session(db_session, test_user):
+    app = FastAPI()
+    app.mount("/mcp", build_mcp_app())
+    key = await _api_key(db_session, test_user)
+
+    async with (
+        telephony_mcp.session_manager.run(),
+        _http_client(app, {"X-API-Key": key}) as http_client,
+        streamable_http_client("http://localhost/mcp", http_client=http_client) as (read, write),
+        ClientSession(read, write) as session,
+    ):
+        await session.initialize()
+        tools = await session.list_tools()
+
+    assert {t.name for t in tools.tools} == EXPECTED_TOOLS
 
 
 async def test_a_demoted_key_can_no_longer_place_calls(test_user):
@@ -619,7 +710,7 @@ async def test_member_and_above_may_still_call(test_user, role):
     assert not isinstance(exc_info.value, PermissionError)
 
 
-async def test_the_annotation_is_what_arms_the_guard(test_user):
+async def test_the_annotation_is_what_arms_the_guard(test_user, mcp_probe_tools):
     ran: list[str] = []
 
     @workspace_tool(annotations=ToolAnnotations(readOnlyHint=False))
@@ -645,7 +736,7 @@ async def test_the_annotation_is_what_arms_the_guard(test_user):
     assert ran == ["reader"]
 
 
-async def test_an_unannotated_tool_counts_as_a_write(test_user):
+async def test_an_unannotated_tool_counts_as_a_write(test_user, mcp_probe_tools):
     @workspace_tool(annotations=ToolAnnotations())
     async def probe_unannotated() -> None:
         return None

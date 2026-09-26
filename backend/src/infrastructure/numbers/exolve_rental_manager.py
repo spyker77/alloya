@@ -9,6 +9,7 @@ from src.services.numbers import (
     AttachedRental,
     AvailableNumber,
     NumberManagementError,
+    RentalAcquiredUnrouted,
     RentalAttachSpec,
     RentalCatalog,
     RentalCategory,
@@ -154,22 +155,20 @@ class ExolveRentalManager:
             await self._unlock(number_code, reserve_uid)
             raise
 
-        try:
-            await self._set_call_forwarding(int(number_code))
-        except Exception:
-            logger.warning(
-                f"Exolve DID {number_code} bought but forwarding setup failed — owned at Exolve, unrouted; "
-                f"the Exolve dashboard's owned-numbers list will surface it"
-            )
-            raise
-
-        return AttachedRental(
+        attached = AttachedRental(
             provider_resource_id=str(number_code),
             e164_number=_e164(number_code),
             monthly_fee_minor=_major_to_minor(chosen.get("subscription_fee")),
             setup_fee_minor=_major_to_minor(chosen.get("install_fee")),
             extra={"raw": chosen},
         )
+        try:
+            await self._set_call_forwarding(int(number_code))
+        except Exception as error:
+            logger.warning(f"Exolve DID {number_code} bought but forwarding setup failed — owned at Exolve, unrouted")
+            raise RentalAcquiredUnrouted(attached, f"Exolve DID {number_code} bought but unrouted: {error}") from error
+
+        return attached
 
     async def _unlock(self, number_code: Any, reserve_uid: Any) -> None:
         try:

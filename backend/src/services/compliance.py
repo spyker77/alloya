@@ -6,14 +6,20 @@ from datetime import timedelta
 from uuid import UUID
 
 from fastapi import Depends
-from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy import and_, delete, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.config import CONFIG
 from src.enums.compliance import ComplianceAuditActionEnum, ExternalObjectKindEnum
-from src.enums.telephony import CALL_TERMINAL_STATUSES, CallDirectionEnum, CallStatusEnum
+from src.enums.telephony import (
+    BILLABLE_RENTED_SOURCES,
+    CALL_TERMINAL_STATUSES,
+    CallDirectionEnum,
+    CallStatusEnum,
+    PhoneNumberStatusEnum,
+)
 from src.infrastructure.db import get_db, lock_rows
 from src.infrastructure.storage import delete_file
 from src.infrastructure.yandex import get_yandex_vector_store_client
@@ -24,6 +30,7 @@ from src.models.compliance_audit_event import ComplianceAuditEvent
 from src.models.do_not_call import DoNotCallNumber
 from src.models.knowledge_document import KnowledgeDocument
 from src.models.pending_external_deletion import PendingExternalDeletion
+from src.models.phone_number import PhoneNumber
 from src.models.workspace import Workspace
 from src.schemas.user import ProcessingInfo
 from src.services.campaign import CampaignService
@@ -35,6 +42,10 @@ logger = logging.getLogger(__name__)
 
 
 class ActiveCallsPreventDeletion(RuntimeError):
+    pass
+
+
+class RentalInFlightPreventsDeletion(RuntimeError):
     pass
 
 
@@ -294,6 +305,19 @@ async def lock_workspaces_for_deletion(db: AsyncSession, workspace_ids: list[UUI
     )
     if any(call.status == CallStatusEnum.PROCESSING for call in call_result.scalars()):
         raise ActiveCallsPreventDeletion()
+    connecting = (
+        await db.execute(
+            select(
+                exists().where(
+                    PhoneNumber.workspace_id.in_(ordered_ids),
+                    PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
+                    PhoneNumber.status == PhoneNumberStatusEnum.PROVISIONING,
+                )
+            )
+        )
+    ).scalar_one()
+    if connecting:
+        raise RentalInFlightPreventsDeletion()
     return workspaces
 
 

@@ -36,7 +36,7 @@ from src.services.payment_errors import (
     SamePlanSelected,
     SubscriptionNotCancelling,
 )
-from src.services.payment_lifetime import pending_can_still_settle
+from src.services.payment_lifetime import UNKNOWN_OUTCOME_KEY, pending_can_still_settle
 from src.services.phone_number import publish_phone_statuses
 from src.services.plan_catalog import plan_price
 from src.services.subscription_cancel import cancel_subscription
@@ -100,6 +100,28 @@ def compute_plan_change_quote(
     )
 
 
+def cancellation_is_immediate(subscription: Subscription, now: datetime) -> bool:
+    return subscription.status in (
+        SubscriptionStatusEnum.ACTIVE,
+        SubscriptionStatusEnum.PAST_DUE,
+    ) and not has_paid_coverage(subscription, now)
+
+
+def pending_renewals(subscription: Subscription):
+    return (
+        select(Payment)
+        .where(
+            Payment.subscription_id == subscription.id,
+            Payment.plan_id.isnot(None),
+            Payment.status == PaymentStatusEnum.PENDING,
+            Payment.created_at >= subscription.current_period_start,
+            pending_can_still_settle(utcnow()),
+        )
+        .order_by(Payment.created_at.desc(), Payment.id.desc())
+        .limit(1)
+    )
+
+
 def plan_change_direction(old_plan: BillingPlan, new_plan: BillingPlan) -> PlanChangeDirectionEnum:
     if plan_price(new_plan) > plan_price(old_plan):
         return PlanChangeDirectionEnum.UPGRADE
@@ -131,11 +153,11 @@ class PlanChangeMixin:
         released = []
         if subscription.status in (SubscriptionStatusEnum.ACTIVE, SubscriptionStatusEnum.PAST_DUE):
             clear_scheduled_plan_change(subscription)
-            if has_paid_coverage(subscription, utcnow()):
+            if cancellation_is_immediate(subscription, utcnow()):
+                released = await cancel_subscription(self.db, subscription, "customer cancelled unpaid subscription")
+            else:
                 subscription.cancel_at_period_end = True
                 subscription.cancelled_at = utcnow()
-            else:
-                released = await cancel_subscription(self.db, subscription, "customer cancelled unpaid subscription")
         await self.db.commit()
         await publish_phone_statuses(workspace_id, released)
 
@@ -160,18 +182,12 @@ class PlanChangeMixin:
         return await self.pending_renewal(subscription) is not None
 
     async def pending_renewal(self, subscription: Subscription) -> Payment | None:
+        return (await self.db.execute(pending_renewals(subscription))).scalar_one_or_none()
+
+    async def renewal_awaiting_customer(self, subscription: Subscription) -> Payment | None:
         return (
             await self.db.execute(
-                select(Payment)
-                .where(
-                    Payment.subscription_id == subscription.id,
-                    Payment.plan_id.isnot(None),
-                    Payment.status == PaymentStatusEnum.PENDING,
-                    Payment.created_at >= subscription.current_period_start,
-                    pending_can_still_settle(utcnow()),
-                )
-                .order_by(Payment.created_at.desc(), Payment.id.desc())
-                .limit(1)
+                pending_renewals(subscription).where(Payment.provider_data[UNKNOWN_OUTCOME_KEY].astext.is_(None))
             )
         ).scalar_one_or_none()
 

@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 
 import orjson
 from fastapi import Depends
-from sqlalchemy import Select, String, func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import CONFIG
@@ -25,7 +25,6 @@ from src.infrastructure.redis import redis_context
 from src.infrastructure.tenancy import CROSS_WORKSPACE
 from src.integrations.crypto import IntegrationCrypto, get_default_crypto
 from src.models.balance_entry import BalanceEntry
-from src.models.billing import Payment
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
 from src.models.usage_cycle import SubscriptionUsageCycle
@@ -56,6 +55,7 @@ from src.services.numbers import (
     PhoneNumberProvisioningError,
     PlatformNumberProtectedError,
     RentablePhoneNumberManager,
+    RentalAcquiredUnrouted,
     RentalAttachSpec,
     RentalCatalog,
     RentalCategory,
@@ -65,7 +65,6 @@ from src.services.numbers import (
     SipTestResult,
     UnsupportedCountryError,
 )
-from src.services.payment_metadata import RENTAL_COMPENSATION_PENDING_KEY
 from src.services.phone_number_state import set_phone_status
 from src.services.rental_period import start_rental_month
 from src.utils.db_utils import paginate
@@ -75,6 +74,18 @@ from src.utils.time_utils import utcnow
 logger = logging.getLogger(__name__)
 
 PHONE_POOL_MIN_AGE_DAYS = 7
+
+
+def releasable_phones(workspace_id: UUID):
+    return (
+        select(PhoneNumber)
+        .where(
+            PhoneNumber.workspace_id == workspace_id,
+            PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
+            PhoneNumber.status.in_([PhoneNumberStatusEnum.ACTIVE, PhoneNumberStatusEnum.SUSPENDED]),
+        )
+        .order_by(PhoneNumber.id)
+    )
 
 
 def is_platform_number(phone_number: str | None) -> bool:
@@ -704,6 +715,10 @@ class PhoneNumberService:
         )
         try:
             attached = await manager.attach(spec)
+        except RentalAcquiredUnrouted as error:
+            await self._record_acquired_identity(phone_id, error.attached)
+            await self._compensate_provisional_attach(phone_id, workspace_id, cost_source)
+            raise
         except Exception:
             await self._compensate_provisional_attach(phone_id, workspace_id, cost_source)
             raise
@@ -1008,53 +1023,17 @@ class PhoneNumberService:
         ).scalar_one_or_none()
         return (debit, cycle) if cycle is not None else None
 
-    async def _hold_disputed_rental_compensation(self, phone: PhoneNumber, debit: BalanceEntry) -> bool:
-        workspace_id = phone.workspace_id
-        phone_id = phone.id
-        refund_minor = -debit.delta_minor
-        shortfalls = select(BalanceEntry.detail["payment_id"].astext).where(
-            BalanceEntry.workspace_id == workspace_id,
-            BalanceEntry.reason == BalanceReasonEnum.REFUND_CLAWBACK,
-            BalanceEntry.shortfall_minor > 0,
-            BalanceEntry.created_at >= debit.created_at,
-        )
-        if not (await self.db.execute(shortfalls)).all():
-            return False
-        payments = list(
-            (
-                await lock_and_refresh(
-                    self.db,
-                    select(Payment).where(
-                        Payment.workspace_id == workspace_id,
-                        Payment.id.cast(String).in_(shortfalls),
-                    ),
-                )
-            ).scalars()
-        )
-        for payment in payments:
-            metadata = payment.provider_data or {}
-            pending = {**metadata.get(RENTAL_COMPENSATION_PENDING_KEY, {}), str(phone_id): refund_minor}
-            payment.provider_data = {**metadata, RENTAL_COMPENSATION_PENDING_KEY: pending}
-            payment.reconciliation_required = True
-        cost = await self.db.scalar(
-            select(CostEvent)
-            .where(
-                CostEvent.workspace_id == workspace_id,
-                CostEvent.detail["phone_id"].astext == str(phone_id),
-                CostEvent.detail["reason"].astext == "rental_attach_provisional",
-            )
-            .limit(1)
-        )
-        if cost is not None:
-            cost.detail = {
-                **(cost.detail or {}),
-                "pending_compensation_minor": refund_minor,
-                "pending_compensation_payment_ids": [str(payment.id) for payment in payments],
-            }
-        logger.error(
-            f"Rental compensation {phone_id} held for refund-shortfall review: {refund_minor}, workspace={workspace_id}"
-        )
-        return True
+    async def _record_acquired_identity(self, phone_id: UUID, attached: AttachedRental) -> None:
+        phone = (
+            await lock_and_refresh(self.db, select(PhoneNumber).where(PhoneNumber.id == phone_id))
+        ).scalar_one_or_none()
+        if phone is None or phone.status != PhoneNumberStatusEnum.PROVISIONING:
+            return
+        phone.phone_number = attached.e164_number
+        phone.sip_provider_resource_id = attached.provider_resource_id
+        if attached.monthly_fee_minor > 0:
+            phone.monthly_fee_minor = attached.monthly_fee_minor
+        await self.db.flush()
 
     async def _compensate_provisional_attach(
         self,
@@ -1072,16 +1051,14 @@ class PhoneNumberService:
         refund_minor = 0
         if reservation is not None and subscription is not None:
             debit, cycle = reservation
-            held = await self._hold_disputed_rental_compensation(phone, debit)
-            if not held:
-                refund_minor = await apply_cycle_balance_delta(
-                    self.db,
-                    subscription,
-                    -debit.delta_minor,
-                    BalanceReasonEnum.PHONE_RENTAL_REFUND,
-                    cycle,
-                    {"phone_id": str(phone_id), "rental_reservation_entry_id": str(debit.id)},
-                )
+            refund_minor = await apply_cycle_balance_delta(
+                self.db,
+                subscription,
+                -debit.delta_minor,
+                BalanceReasonEnum.PHONE_RENTAL_REFUND,
+                cycle,
+                {"phone_id": str(phone_id), "rental_reservation_entry_id": str(debit.id)},
+            )
         elif phone.rental_reservation_id is not None or phone.sip_provider_resource_id is None:
             logger.error(
                 f"Rental reservation {phone_id} has no complete debit/cycle evidence; compensation held for review"
@@ -1186,18 +1163,13 @@ class PhoneNumberService:
         await self.db.flush()
         return suspended
 
+    async def count_releasable_phones(self, workspace_id: UUID) -> int:
+        phones = (await self.db.execute(releasable_phones(workspace_id))).scalars().all()
+        return sum(1 for phone in phones if not is_platform_number(phone.phone_number))
+
     async def release_workspace_rented_phones(self, workspace_id: UUID) -> list[PhoneNumber]:
         await lock_workspace_subscription(self.db, workspace_id)
-        result = await lock_and_refresh(
-            self.db,
-            select(PhoneNumber)
-            .where(
-                PhoneNumber.workspace_id == workspace_id,
-                PhoneNumber.source.in_(BILLABLE_RENTED_SOURCES),
-                PhoneNumber.status.in_([PhoneNumberStatusEnum.ACTIVE, PhoneNumberStatusEnum.SUSPENDED]),
-            )
-            .order_by(PhoneNumber.id),
-        )
+        result = await lock_and_refresh(self.db, releasable_phones(workspace_id))
         phones = list(result.scalars().all())
         released_phones: list[PhoneNumber] = []
         for phone in phones:

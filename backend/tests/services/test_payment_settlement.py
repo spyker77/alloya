@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
+import time_machine
 from sqlalchemy import select
 
 from src.enums.billing import (
@@ -16,11 +17,13 @@ from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.payments.base import WebhookEvent, WebhookEventType
 from src.infrastructure.payments.bepaid import BePaidProvider
 from src.infrastructure.payments.cloudpayments import CloudPaymentsProvider
-from src.models.billing import Invoice, PaymentRefund, Subscription
+from src.models.billing import Invoice, PaymentReceipt, PaymentRefund, Subscription
 from src.models.workspace import Workspace
 from src.services.ledger import apply_balance_delta
 from src.services.payment import PaymentService
+from src.services.payment_lifetime import WIRE_MAX_AGE
 from src.services.payment_metadata import PARTNER_ATTRIBUTION_CAPTURED_KEY
+from src.services.payment_reconciler import mark_payment_failed
 from src.services.renewal_settlement import SUPERSEDED_REASON, reserve_renewal_credit
 from src.taskiq.tasks.notification import dispatch_notification_task
 from src.utils.billing_dates import add_months
@@ -570,6 +573,98 @@ async def test_wire_underpayment_credits_paid_not_invoiced(db_session, create_pa
     await service.process_payment_webhook(event, PaymentProviderEnum.TBANK_BUSINESS, skip_cross_check=True)
     refreshed = await service.get_subscription(sub.workspace_id)
     assert refreshed.credit_balance == 40_000
+
+
+def _wire_receipt(payment, amount: int, receipt_id: str) -> WebhookEvent:
+    return WebhookEvent(
+        event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+        provider_transaction_id=payment.provider_transaction_id,
+        amount=amount,
+        currency="RUB",
+        metadata={"payment_id": str(payment.id), "provider_receipt_id": receipt_id},
+    )
+
+
+async def _receipts(db_session, payment) -> list[tuple[int, int, bool]]:
+    rows = (
+        await db_session.execute(
+            select(PaymentReceipt).where(PaymentReceipt.payment_id == payment.id).order_by(PaymentReceipt.amount_minor)
+        )
+    ).scalars()
+    return [(row.amount_minor, row.recognized_minor, row.resolved_at is not None) for row in rows]
+
+
+async def test_a_short_transfer_keeps_the_invoice_open_until_the_rest_arrives(
+    db_session,
+    create_payment,
+    create_subscription,
+    test_billing_plan,
+):
+    subscription = await create_subscription(status=SubscriptionStatusEnum.TRIALING, credit_balance=0)
+    price = test_billing_plan.monthly_price
+    invoice = await create_payment(
+        provider_transaction_id="0000000000123",
+        amount=price,
+        plan_id=test_billing_plan.id,
+        payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
+    )
+    service = PaymentService(db_session)
+
+    for event in (_wire_receipt(invoice, 100, "stranger"), _wire_receipt(invoice, 100, "stranger")):
+        await service.process_payment_webhook(event, PaymentProviderEnum.TOCHKA_BUSINESS, skip_cross_check=True)
+    await db_session.refresh(invoice)
+    await db_session.refresh(subscription)
+    held = (invoice.status, invoice.received_amount, subscription.status, subscription.credit_balance)
+    await service.process_payment_webhook(
+        _wire_receipt(invoice, price, "customer"),
+        PaymentProviderEnum.TOCHKA_BUSINESS,
+        skip_cross_check=True,
+    )
+    await db_session.refresh(invoice)
+    await db_session.refresh(subscription)
+
+    assert held == (PaymentStatusEnum.PENDING, 100, SubscriptionStatusEnum.TRIALING, 0)
+    assert (invoice.status, invoice.received_amount, invoice.wallet_credit_minor) == (
+        PaymentStatusEnum.SUCCEEDED,
+        price + 100,
+        100,
+    )
+    assert (subscription.status, subscription.credit_balance) == (SubscriptionStatusEnum.ACTIVE, 100)
+    assert await _receipts(db_session, invoice) == [(100, 100, True), (price, price, True)]
+
+
+async def test_an_invoice_that_expires_short_hands_the_collected_cash_to_the_wallet(
+    db_session,
+    create_payment,
+    create_subscription,
+    test_billing_plan,
+):
+    subscription = await create_subscription(status=SubscriptionStatusEnum.TRIALING, credit_balance=0)
+    invoice = await create_payment(
+        provider_transaction_id="0000000000124",
+        amount=test_billing_plan.monthly_price,
+        plan_id=test_billing_plan.id,
+        payment_provider=PaymentProviderEnum.TOCHKA_BUSINESS,
+    )
+    service = PaymentService(db_session)
+    await service.process_payment_webhook(
+        _wire_receipt(invoice, 40_000, "partial"),
+        PaymentProviderEnum.TOCHKA_BUSINESS,
+        skip_cross_check=True,
+    )
+
+    with time_machine.travel(utcnow() + WIRE_MAX_AGE + timedelta(days=1), tick=False):
+        assert await mark_payment_failed(invoice.id, "grace_exceeded") is False
+    await db_session.refresh(invoice)
+    await db_session.refresh(subscription)
+
+    assert (invoice.status, invoice.received_amount, invoice.wallet_credit_minor) == (
+        PaymentStatusEnum.SUCCEEDED,
+        40_000,
+        40_000,
+    )
+    assert (subscription.status, subscription.credit_balance) == (SubscriptionStatusEnum.TRIALING, 40_000)
+    assert await _receipts(db_session, invoice) == [(40_000, 40_000, True)]
 
 
 async def test_tbank_invoice_success_credits_full_amount(db_session, create_payment, create_subscription):

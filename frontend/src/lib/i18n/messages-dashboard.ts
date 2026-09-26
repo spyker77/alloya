@@ -916,10 +916,10 @@ export const settings_apikeysdesc = (): string =>
 export const settings_apikeystitle = (): string => 'API-ключи';
 export const settings_billing = (): string => 'Оплата';
 export const settings_cancel_confirm_action = (): string => 'Подтвердить отмену';
+export const settings_cancel_immediate_desc = (): string =>
+	'Оплаченный период уже закончился, поэтому подписка отменится сразу и звонки остановятся. Оплаченные суммы не возвращаются автоматически — возврат можно запросить по условиям оферты.';
 export const settings_cancel_option_period_end_desc = (p: { date: string | number }): string =>
 	`Автопродление отключится. До ${p.date} сохраняются условия тарифа, включённые минуты и лимит расходов.`;
-export const settings_cancel_option_period_end_desc_nodate = (): string =>
-	'Новых продлений не будет. Оплаченные суммы не возвращаются автоматически — возврат можно запросить по условиям оферты.';
 export const settings_cancelatperiodend = (): string => 'Отмена в конце расчётного периода';
 export const settings_cancelsubscription = (): string => 'Отменить подписку';
 export const settings_cancelsubscription_success = (): string => 'Подписка отменена';

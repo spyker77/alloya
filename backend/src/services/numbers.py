@@ -93,6 +93,12 @@ class AttachedRental:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
+class RentalAcquiredUnrouted(NumberManagementError):
+    def __init__(self, attached: AttachedRental, message: str) -> None:
+        super().__init__(message)
+        self.attached = attached
+
+
 @dataclass(frozen=True)
 class RentalQuote:
     monthly_fee_minor: int

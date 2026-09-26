@@ -28,6 +28,12 @@ class PaymentStatusEnum(StrEnum):
     FAILED = "failed"
 
 
+class PaymentReviewVerdictEnum(StrEnum):
+    REFUNDED = "refunded"
+    APPLIED_TO_WALLET = "applied_to_wallet"
+    NOT_CAPTURED = "not_captured"
+
+
 class PaymentRecoveryStateEnum(StrEnum):
     AWAITING_PAYMENT = "awaiting_payment"
     PROCESSING = "processing"

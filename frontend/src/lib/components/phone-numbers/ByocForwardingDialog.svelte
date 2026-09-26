@@ -32,9 +32,10 @@
 		onAttached: (phone: PhoneNumber) => void;
 		onClose: () => void;
 		embedded?: boolean;
+		busy?: boolean;
 	}
 
-	let { open, assistants, onAttached, onClose, embedded = false }: Props = $props();
+	let { open, assistants, onAttached, onClose, embedded = false, busy = $bindable(false) }: Props = $props();
 
 	const COUNTRY = 'RU';
 	const NUMBER_LIMIT = 50;
@@ -47,6 +48,9 @@
 	let isLoadingCatalog = $state(false);
 	let isLoadingRegions = $state(false);
 	let isSubmitting = $state(false);
+	$effect(() => {
+		busy = isSubmitting;
+	});
 
 	let marketedNumber = $state('');
 	let categoryName = $state<string>('');
@@ -324,6 +328,7 @@
 {:else}
 	<Dialog
 		{open}
+		dismissible={!isSubmitting}
 		title={m.settings_phonefwd_title()}
 		onOpenChange={(v) => {
 			if (!v) handleClose();

@@ -28,9 +28,10 @@
 		onAttached: (phone: PhoneNumber) => void;
 		onClose: () => void;
 		embedded?: boolean;
+		busy?: boolean;
 	}
 
-	let { open, assistants, onAttached, onClose, embedded = false }: Props = $props();
+	let { open, assistants, onAttached, onClose, embedded = false, busy = $bindable(false) }: Props = $props();
 
 	let phoneNumber = $state('');
 	let friendlyName = $state('');
@@ -47,6 +48,9 @@
 	});
 
 	let isSubmitting = $state(false);
+	$effect(() => {
+		busy = isSubmitting;
+	});
 
 	let wasOpen = $state(false);
 	$effect(() => {
@@ -313,6 +317,7 @@
 {:else}
 	<Dialog
 		{open}
+		dismissible={!isSubmitting}
 		title={m.settings_phonebyoc_title()}
 		onOpenChange={(v) => {
 			if (!v) handleClose();

@@ -33,7 +33,7 @@
 					>
 						{stat.value}
 					</div>
-					<p class="text-muted-foreground mt-1.5 text-sm leading-snug">{stat.label}</p>
+					<p class="text-muted-foreground mt-1.5 text-sm leading-snug text-balance">{stat.label}</p>
 				</div>
 			{/each}
 		</div>

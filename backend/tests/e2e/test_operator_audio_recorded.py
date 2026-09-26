@@ -5,7 +5,7 @@ import pytest
 from src.config import CONFIG
 from src.infrastructure.storage import get_file
 from tests.e2e.conftest import await_participant
-from tests.e2e.speaking_participant import decode_to_pcm, speaking_participant, tone_energy_ratio
+from tests.e2e.speaking_participant import SAMPLE_RATE, decode_channel_to_pcm, speaking_participant, tone_energy_ratio
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +42,15 @@ async def test_a_second_participants_voice_reaches_the_recording(
     )
     assert call.call_sid == room
 
-    ratio = tone_energy_ratio(decode_to_pcm(await get_file(call.recording_key)), OPERATOR_TONE_HZ)
-    logger.warning("OPERATOR AUDIO: room=%s recording=%.2fs tone_ratio=%.4f", room, call.recording_duration, ratio)
+    recording = await get_file(call.recording_key)
+    ours = tone_energy_ratio(decode_channel_to_pcm(recording, 1, SAMPLE_RATE), OPERATOR_TONE_HZ)
+    caller = tone_energy_ratio(decode_channel_to_pcm(recording, 0, SAMPLE_RATE), OPERATOR_TONE_HZ)
+    logger.warning(
+        "OPERATOR AUDIO: room=%s recording=%.2fs our_side_tone_ratio=%.4f caller_side_tone_ratio=%.4f",
+        room,
+        call.recording_duration,
+        ours,
+        caller,
+    )
 
-    assert ratio > OPERATOR_TONE_MIN_RATIO
+    assert ours > OPERATOR_TONE_MIN_RATIO
