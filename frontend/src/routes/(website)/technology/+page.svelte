@@ -4,7 +4,6 @@
 		AudioLines,
 		Brain,
 		Bug,
-		CircleAlert,
 		Ear,
 		FileSearch,
 		FlaskConical,
@@ -19,7 +18,7 @@
 		Volume2
 	} from '@lucide/svelte';
 
-	import { formatDate, formatLatency, formatNumber } from '$lib/utils';
+	import { cn, formatDate, formatLatency, formatNumber } from '$lib/utils';
 	import { TURN_TAKING_BENCHMARK, benchmarkCondition, type BenchmarkOutcome } from '$lib/data/turn-taking-benchmark';
 	import PageMeta from '$lib/components/website/PageMeta.svelte';
 	import PageHero from '$lib/components/website/PageHero.svelte';
@@ -32,7 +31,6 @@
 
 	const benchmark = TURN_TAKING_BENCHMARK;
 	const clean = benchmarkCondition('clean');
-	const cafe = benchmarkCondition('cafe');
 	const measuredOn = formatDate(benchmark.measuredOn, 'date');
 	const calls = m.website_technology_calls({ count: benchmark.calls });
 
@@ -40,15 +38,19 @@
 		return m.website_technology_outof(outcome);
 	}
 
+	function soonerClass(soonerMs: number | null): string {
+		return soonerMs === null ? 'text-muted-foreground' : 'text-primary font-medium';
+	}
+
+	const bystander = {
+		alloya: formatNumber(benchmark.cafeBystanderRepliesPerCall.alloya, 1),
+		baseline: formatNumber(benchmark.cafeBystanderRepliesPerCall.baseline, 1)
+	};
+
 	const stats = [
-		{ value: formatLatency(benchmark.soonerMs), label: m.website_technology_stat_speed_label() },
+		{ value: bystander.alloya, label: m.website_technology_stat_bystander_label({ baseline: bystander.baseline }) },
 		{ value: formatLatency(clean.soonerMs), label: m.website_technology_stat_quiet_speed_label() },
-		{
-			value: formatNumber(benchmark.cafeBystanderRepliesPerCall.alloya, 1),
-			label: m.website_technology_stat_bystander_label({
-				baseline: formatNumber(benchmark.cafeBystanderRepliesPerCall.baseline, 1)
-			})
-		}
+		{ value: formatLatency(benchmark.soonerMs), label: m.website_technology_stat_speed_label() }
 	];
 
 	const yandexCapabilities = [
@@ -66,16 +68,6 @@
 		{ icon: RefreshCw, text: m.website_technology_alloya_f5 },
 		{ icon: Route, text: m.website_technology_alloya_f6 },
 		{ icon: ShieldCheck, text: m.website_technology_alloya_f7 }
-	];
-
-	const limits = [
-		m.website_technology_limits_cafe_answers({ alloya: outOf(cafe.alloya), baseline: outOf(cafe.baseline) }),
-		m.website_technology_limits_silent_caller({
-			alloya: outOf(benchmark.silentCallerAnsweredBystander.alloya),
-			baseline: outOf(benchmark.silentCallerAnsweredBystander.baseline)
-		}),
-		m.website_technology_limits_tail(),
-		m.website_technology_limits_sample({ calls: benchmark.callsPerCondition })
 	];
 
 	const testing = [
@@ -102,11 +94,11 @@
 	];
 </script>
 
-<PageMeta title={m.website_technology_meta_title()} description={m.website_technology_meta_description()} />
+<PageMeta title={m.website_technology_meta_title()} description={m.website_technology_meta_description(bystander)} />
 
 <PageHero title={m.website_technology_hero_title()} subtitle={m.website_technology_hero_subtitle()} />
 
-<Section pad="bottom" ariaLabel={m.website_technology_split_title()}>
+<Section ariaLabel={m.website_technology_split_title()}>
 	<div class="website-container">
 		<SectionHeading>
 			{#snippet title()}{m.website_technology_split_title()}{/snippet}
@@ -121,7 +113,7 @@
 					{#each yandexCapabilities as capability (capability.text)}
 						<li class="flex items-start gap-3">
 							<capability.icon class="text-muted-foreground mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-							<span class="text-muted-foreground">{capability.text()}</span>
+							<span class="text-muted-foreground text-pretty">{capability.text()}</span>
 						</li>
 					{/each}
 				</ul>
@@ -134,7 +126,7 @@
 					{#each alloyaCapabilities as capability (capability.text)}
 						<li class="flex items-start gap-3">
 							<capability.icon class="text-primary mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-							<span class="text-foreground">{capability.text()}</span>
+							<span class="text-foreground text-pretty">{capability.text()}</span>
 						</li>
 					{/each}
 				</ul>
@@ -171,15 +163,19 @@
 							<dd class="text-foreground text-right font-medium">{outOf(condition.alloya)}</dd>
 							<dt class="text-muted-foreground">{m.website_technology_table_col_baseline()}</dt>
 							<dd class="text-foreground text-right">{outOf(condition.baseline)}</dd>
-							<dt class="text-muted-foreground">{m.website_technology_table_col_sooner()}</dt>
-							<dd class="text-primary text-right font-medium">{formatLatency(condition.soonerMs)}</dd>
+							{#if !condition.callerSilent}
+								<dt class="text-muted-foreground">{m.website_technology_table_col_sooner()}</dt>
+								<dd class={cn('text-right', soonerClass(condition.soonerMs))}>
+									{formatLatency(condition.soonerMs)}
+								</dd>
+							{/if}
 						</dl>
 					</div>
 				{/each}
 			</div>
 
 			<div class="hidden md:block">
-				<table class="mt-5 w-full text-sm tabular-nums">
+				<table class="mt-5 w-full text-sm">
 					<thead>
 						<tr class="text-muted-foreground text-left">
 							<th class="pr-4 pb-3 font-medium">{m.website_technology_table_col_condition()}</th>
@@ -192,9 +188,13 @@
 						{#each benchmark.conditions as condition (condition.key)}
 							<tr class="border-border/50 border-t">
 								<td class="py-3 pr-4">{condition.label()}</td>
-								<td class="py-3 pr-4 text-right font-medium">{outOf(condition.alloya)}</td>
-								<td class="text-muted-foreground py-3 pr-4 text-right">{outOf(condition.baseline)}</td>
-								<td class="text-primary py-3 text-right font-medium">{formatLatency(condition.soonerMs)}</td>
+								<td class="py-3 pr-4 text-right font-medium tabular-nums">{outOf(condition.alloya)}</td>
+								<td class="text-muted-foreground py-3 pr-4 text-right tabular-nums">
+									{outOf(condition.baseline)}
+								</td>
+								<td class={cn('py-3 text-right tabular-nums', soonerClass(condition.soonerMs))}>
+									{#if !condition.callerSilent}{formatLatency(condition.soonerMs)}{/if}
+								</td>
 							</tr>
 						{/each}
 					</tbody>
@@ -202,26 +202,11 @@
 			</div>
 		</div>
 
-		<div class="mx-auto mt-8 grid max-w-5xl grid-cols-1 gap-6 md:grid-cols-2">
-			<div class="surface border-surface-border shadow-soft rounded-2xl border p-6 sm:p-8">
-				<h3 class="text-foreground text-lg font-bold">{m.website_technology_limits_title()}</h3>
-				<ul class="border-border mt-5 space-y-3 border-t pt-5 text-sm">
-					{#each limits as limit (limit)}
-						<li class="flex items-start gap-2">
-							<CircleAlert class="text-warning-700 mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-							<span class="text-muted-foreground">{limit}</span>
-						</li>
-					{/each}
-				</ul>
-			</div>
-
-			<div class="surface border-surface-border shadow-soft rounded-2xl border p-6 sm:p-8">
-				<h3 class="text-foreground text-lg font-bold">{m.website_technology_method_title()}</h3>
-				<p class="text-muted-foreground border-border mt-5 border-t pt-5 text-sm leading-relaxed">
-					{m.website_technology_method_body({ date: measuredOn, calls, pairs: benchmark.pairs })}
-				</p>
-			</div>
-		</div>
+		<p class="text-muted-foreground mx-auto mt-8 max-w-2xl text-center text-sm">
+			{m.website_technology_method_body({
+				perCondition: m.website_technology_calls({ count: benchmark.callsPerCondition })
+			})}
+		</p>
 	</div>
 </Section>
 

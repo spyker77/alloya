@@ -15,6 +15,7 @@ from src.models.workspace import Workspace
 from src.services.billing_invariants import billing_violations
 from src.services.partner_tier import month_start
 from src.services.payment_lifetime import UNKNOWN_OUTCOME_KEY, pending_can_still_settle
+from src.services.payment_metadata import awaiting_payment_review_expression
 from src.services.subscription_state import RETRY_DELAYS_DAYS, TERMINATION_FLOOR
 from src.utils.currency import format_amount
 
@@ -56,12 +57,24 @@ async def _section(db: AsyncSession, key: str, title: str, query, row) -> Review
 async def collect_financial_review(db: AsyncSession, now: datetime) -> FinancialReview:
     sections: list[ReviewSection] = []
 
+    awaiting_verdict = (Payment.status == PaymentStatusEnum.FAILED) & awaiting_payment_review_expression()
+    sections.append(
+        await _section(
+            db,
+            "payments_awaiting_verdict",
+            "Неуспешные платежи на разборе: решение через scripts/resolve_payment_review.py",
+            select(Payment).where(awaiting_verdict).order_by(Payment.updated_at.desc()),
+            _payment_row,
+        )
+    )
     sections.append(
         await _section(
             db,
             "payments_review",
             "Платежи, требующие сверки",
-            select(Payment).where(Payment.reconciliation_required.is_(True)).order_by(Payment.updated_at.desc()),
+            select(Payment)
+            .where(Payment.reconciliation_required.is_(True), ~awaiting_verdict)
+            .order_by(Payment.updated_at.desc()),
             _payment_row,
         )
     )

@@ -956,7 +956,7 @@ async def test_operator_bank_receipt_uses_existing_intent_and_cannot_double_fund
     assert receipts[0].provider_receipt_id == args.receipt_id
     invoices = list((await db_session.execute(select(Invoice).where(Invoice.payment_id == payment.id))).scalars())
     if partial:
-        assert sub.credit_balance == amount
+        assert (payment.status, sub.credit_balance) == (PaymentStatusEnum.PENDING, 0)
         assert sub.current_period_end == original_end
         assert invoices == []
     else:

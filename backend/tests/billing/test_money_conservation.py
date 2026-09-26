@@ -366,7 +366,12 @@ async def test_a_topup_can_never_overflow_the_balance_column(db_session, create_
         await service._ensure_topup_allowed(subscription.workspace_id, TOPUP_MAX_KOPECKS + 1)
 
 
-OPS_CLEARED_FLAGS = ("resolve_receipt_review", "resolve_archive_obligations")
+OPS_CLEARED_FLAGS = (
+    "resolve_receipt_review",
+    "resolve_archive_obligations",
+    "resolve_unknown_charge",
+    "resolve_payment_review",
+)
 
 
 @pytest.mark.parametrize("freer", OPS_CLEARED_FLAGS)
@@ -376,7 +381,9 @@ def test_an_operator_can_clear_a_reconciliation_flag_from_an_ops_script(freer):
     assert from_a_script != []
 
 
-@pytest.mark.parametrize(("field", "blocker", "freer"), BLOCKING_STATES, ids=[s[0] for s in BLOCKING_STATES])
+@pytest.mark.parametrize(
+    ("field", "blocker", "freer"), BLOCKING_STATES, ids=[f"{s[0]}:{s[2]}" for s in BLOCKING_STATES]
+)
 def test_every_state_that_can_block_a_customer_has_a_reachable_way_out(field, blocker, freer):
     writers = _functions_writing(field)
 

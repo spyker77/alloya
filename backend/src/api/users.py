@@ -16,7 +16,11 @@ from src.schemas.user import (
     UserUpdate,
 )
 from src.security.disposable_email import is_disposable_email
-from src.services.compliance import ActiveCallsPreventDeletion, build_account_processing_info
+from src.services.compliance import (
+    ActiveCallsPreventDeletion,
+    RentalInFlightPreventsDeletion,
+    build_account_processing_info,
+)
 from src.services.workspace import LastOwnerError
 from src.taskiq.tasks.email import send_verification_email_task
 from src.utils.time_utils import utcnow
@@ -121,6 +125,11 @@ async def delete_my_account(current_user: IdentityUser, user_service: UserSvc) -
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Дождитесь завершения активных звонков и повторите удаление аккаунта",
+        ) from exc
+    except RentalInFlightPreventsDeletion as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Дождитесь подключения номера и повторите удаление аккаунта",
         ) from exc
     except LastOwnerError as exc:
         raise HTTPException(

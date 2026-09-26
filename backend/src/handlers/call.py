@@ -1463,17 +1463,15 @@ class CallWebSocketHandler(ControlPlaneMixin):
             return
 
         try:
-            recording_data, recording_peaks, recording_duration = await asyncio.to_thread(
-                self.recorder.stop_and_get_mp3
-            )
-            if recording_data:
+            recording = await asyncio.to_thread(self.recorder.stop)
+            if recording.mp3:
                 recording_key = recording_storage_key(self.call_id)
-                await save_file(recording_key, recording_data, content_type="audio/mpeg")
+                await save_file(recording_key, recording.mp3, content_type="audio/mpeg")
                 self.call.recording_key = recording_key
-                self.call.recording_peaks = recording_peaks
-                self.call.recording_duration = recording_duration
+                self.call.recording_peaks = recording.peaks
+                self.call.recording_duration = recording.duration
                 await persist_call_record(self.call)
-                logger.info(f"Recording saved to storage for call {self.call_id} ({len(recording_data)} bytes)")
+                logger.info(f"Recording saved to storage for call {self.call_id} ({len(recording.mp3)} bytes)")
             else:
                 logger.warning(f"No recording data for call {self.call_id} (no mp3 produced)")
         except Exception:

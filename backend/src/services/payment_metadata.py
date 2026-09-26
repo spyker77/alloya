@@ -1,14 +1,21 @@
 import re
 from uuid import UUID
 
+from sqlalchemy import and_, func
+
+from src.models.billing import Payment
 from src.services.payment_lifetime import UNKNOWN_OUTCOME_KEY
 
 RENTAL_COMPENSATION_PENDING_KEY = "rental_compensation_pending"
 PARTNER_ATTRIBUTION_CAPTURED_KEY = "partner_attribution_captured"
+PAYMENT_REVIEW_VERDICT_KEY = "review_verdict"
+PAYMENT_REVIEW_REFERENCE_KEY = "review_reference"
 FINANCIAL_REVIEW_ERRORS = frozenset({"amount_currency_mismatch", "plan_price_mismatch", "plan_not_found"})
 FINANCIAL_METADATA_KEYS = frozenset(
     {
         PARTNER_ATTRIBUTION_CAPTURED_KEY,
+        PAYMENT_REVIEW_VERDICT_KEY,
+        PAYMENT_REVIEW_REFERENCE_KEY,
         "workspace_id",
         "payment_id",
         "plan_id",
@@ -38,6 +45,20 @@ FINANCIAL_METADATA_KEYS = frozenset(
 )
 FINANCIAL_ERROR_KEYS = frozenset({"error", "reconcile_reason"})
 ERROR_CODE_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,127}\Z")
+
+
+def awaiting_payment_review(data: dict) -> bool:
+    return data.get("error") in FINANCIAL_REVIEW_ERRORS and data.get(PAYMENT_REVIEW_VERDICT_KEY) is None
+
+
+def awaiting_payment_review_expression():
+    return func.coalesce(
+        and_(
+            Payment.provider_data["error"].as_string().in_(FINANCIAL_REVIEW_ERRORS),
+            Payment.provider_data[PAYMENT_REVIEW_VERDICT_KEY].as_string().is_(None),
+        ),
+        False,
+    )
 
 
 def retain_financial_metadata(data: dict) -> dict:

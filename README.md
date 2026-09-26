@@ -12,7 +12,7 @@ AI-powered voice assistant platform on **self-hosted LiveKit + Exolve telephony*
 - **Playground** - Test assistant configurations with simulated calls
 - **AI Analysis** - Automatic call summaries, sentiment analysis, mood curve (per-turn caller mood), and outcome classification
 - **Integration Hub** - Per-workspace connectors (e.g. Bitrix24) the assistant can invoke as tools during a call
-- **MCP server** - Model Context Protocol endpoint at `/mcp` so external AI agents (Claude Desktop, Cursor, OpenClaw, Hermes) can place calls and read history, transcripts, recordings, and numbers; Bearer-token auth, workspace-scoped
+- **MCP server** - Model Context Protocol endpoint at `/mcp` so external AI agents (Yandex AI Studio, Claude Desktop, Cursor, OpenClaw, Hermes) can place calls and read history, transcripts, recordings, and numbers; API-key auth (`X-API-Key` or Bearer), workspace-scoped
 - **Live monitoring** - WebSocket stream of real-time call events (Valkey pub/sub for multi-instance)
 - **Object Storage** - Recordings stored in managed S3-compatible object storage (SeaweedFS locally)
 - **Dashboard UI** - SvelteKit frontend (single Russian locale today; i18n scaffolding lives in `frontend/src/lib/i18n/` for future locales) and WCAG 2.2 AA accessibility
@@ -169,7 +169,7 @@ delete, export), consents, password change, session switching — requires the J
 - Live: `WS /api/live/ws`
 - Webhooks: `/api/webhook/*` (LiveKit / Exolve call events, payment provider, notification channel callbacks)
 
-The **MCP server** (Model Context Protocol, for external AI agents) is mounted separately at `/mcp` — not under `/api`. Agents authenticate with a workspace API key as a Bearer token (`Authorization: Bearer …`) and call self-documenting tools (`make_call`, `list_calls`, `get_call` — with optional transcript/recording — and `list_assistants`); the public setup page is at `/mcp` (frontend). See `src/mcp_server.py`.
+The **MCP server** (Model Context Protocol, for external AI agents) is mounted separately at `/mcp` — not under `/api`. Agents authenticate with a workspace API key, in `X-API-Key` as on the REST API or as a Bearer token (`Authorization: Bearer …`), and call self-documenting tools (`make_call`, `list_calls`, `get_call` — with optional transcript/recording — and `list_assistants`); the public setup page is at `/mcp` (frontend). See `src/mcp_server.py`.
 
 Outbound destinations (dial, test calls, campaigns) are allowlisted to +7/+375
 with premium ranges blocked (`src/security/destination_filter.py`); registration

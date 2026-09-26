@@ -46,7 +46,7 @@ def run_level(calls: int, seconds: float) -> dict:
     drifts = []
     for i, r in enumerate(recorders):
         lived = time.monotonic() - live_from[i]
-        _, _, duration = r.stop_and_get_mp3()
+        duration = r.stop().duration
         if lived > 0:
             drifts.append(abs(duration - lived) / lived)
     wall = time.monotonic() - outer

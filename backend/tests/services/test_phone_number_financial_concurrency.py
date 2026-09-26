@@ -16,19 +16,19 @@ from src.enums.common import CurrencyEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.infrastructure.db import async_session_maker
 from src.models.balance_entry import BalanceEntry
-from src.models.billing import Payment, PaymentReceipt, Subscription
+from src.models.billing import Payment, Subscription
 from src.models.financial_archive import FinancialArchive
 from src.models.phone_number import PhoneNumber
 from src.models.usage_cycle import SubscriptionUsageCycle
 from src.models.workspace import Workspace
 from src.schemas.phone_number import ByocForwardingCreate, PhoneNumberRentalRequest
+from src.services.compliance import RentalInFlightPreventsDeletion
 from src.services.cost_tracking import record_rental_cost
 from src.services.financial_lock import lock_workspace_subscription
-from src.services.ledger import apply_balance_delta
+from src.services.ledger import apply_balance_delta, outstanding_shortfall
 from src.services.numbers import AttachedRental, NumberManagementError, RentalQuote
 from src.services.payment import PaymentService
 from src.services.payment_metadata import RENTAL_COMPENSATION_PENDING_KEY
-from src.services.payment_receipts import resolve_receipt_review
 from src.services.phone_number import PhoneNumberService
 from src.services.subscription_period import grant_period
 from src.services.subscription_state import transition
@@ -262,7 +262,7 @@ async def test_provider_return_respects_cancellation_and_keeps_acquired_asset(
     source,
 ):
     world = committed_billing_world
-    continued = event in {"future_cancel", "historical_refund"}
+    continued = event in {"future_cancel", "historical_refund", "delete"}
     notifications = []
 
     async def publish(workspace_id, phone_id, status):
@@ -349,13 +349,8 @@ async def test_provider_return_respects_cancellation_and_keeps_acquired_asset(
                         if event == "refund_shortfall":
                             await PaymentService(other).cancel_subscription(world.workspace_id)
                     else:
-                        await WorkspaceService(other).delete_workspace(world.workspace_id)
-                        archive = await other.scalar(
-                            select(FinancialArchive).where(FinancialArchive.workspace_id == world.workspace_id)
-                        )
-                        archive.obligations_resolved_at = utcnow()
-                        archive.resolution_reference = "test-prior-resolution"
-                        await other.commit()
+                        with pytest.raises(RentalInFlightPreventsDeletion):
+                            await WorkspaceService(other).delete_workspace(world.workspace_id)
                 return await super().attach(spec)
 
         manager = EventDuringAttach(quote=RentalQuote(monthly_fee_minor=37_000), attach=attached)
@@ -373,7 +368,7 @@ async def test_provider_return_respects_cancellation_and_keeps_acquired_asset(
             if continued:
                 await purchase
             else:
-                with pytest.raises(RuntimeError if event == "delete" else PermissionError):
+                with pytest.raises(PermissionError):
                     await purchase
             for _ in range(2):
                 if continued:
@@ -416,47 +411,25 @@ async def test_provider_return_respects_cancellation_and_keeps_acquired_asset(
             )
             assert reservation is not None
             if event == "delete":
-                assert await session.get(Workspace, world.workspace_id) is None
-                assert await session.get(Subscription, world.subscription_id) is None
-                archive = await session.scalar(
-                    select(FinancialArchive).where(FinancialArchive.workspace_id == world.workspace_id)
+                assert await session.get(Workspace, world.workspace_id) is not None
+                assert (
+                    await session.scalar(
+                        select(FinancialArchive).where(FinancialArchive.workspace_id == world.workspace_id)
+                    )
+                    is None
                 )
-                assert archive.obligations_resolved_at is None
-                assert archive.resolution_reference is None
-                assert await world.cost_events() == []
-                return
 
             costs = await world.cost_events()
             assert sum(cost.amount_minor for cost in costs) == monthly_fee + 1_000
             assert all(cost.detail["reason"] != "rental_attach_compensation" for cost in costs)
             subscription = await world.subscription()
             expected_balance = 10_000_000 - (monthly_fee + 1_000) if continued else 10_000_000
-            if event == "historical_shortfall":
+            if event in {"refund_shortfall", "historical_shortfall"}:
+                expected_balance = 0 if event == "refund_shortfall" else 10_000_000 - 37_000
                 payment = await session.get(Payment, payment_id)
                 assert payment.reconciliation_required is False
                 assert not (payment.provider_data or {}).get(RENTAL_COMPENSATION_PENDING_KEY)
-            if event == "refund_shortfall":
-                expected_balance = 0
-                payment = await session.get(Payment, payment_id)
-                assert payment.provider_data[RENTAL_COMPENSATION_PENDING_KEY] == {str(captured_phone_id): 37_000}
-                assert payment.reconciliation_required is True
-                held = [cost for cost in costs if cost.detail.get("pending_compensation_minor") == 37_000]
-                assert len(held) == 1
-                assert held[0].detail["pending_compensation_payment_ids"] == [str(payment_id)]
-                receipt = PaymentReceipt(
-                    payment_id=payment_id,
-                    payment_provider=PaymentProviderEnum.CLOUDPAYMENTS,
-                    provider_receipt_id=f"separate-review-{uuid4().hex}",
-                    amount_minor=37_000,
-                    currency=CurrencyEnum.RUB,
-                    recognized_minor=0,
-                )
-                session.add(receipt)
-                await session.flush()
-                await resolve_receipt_review(session, receipt.id, "bank-receipt-reviewed", utcnow())
-                await session.commit()
-                assert payment.reconciliation_required is True
-                assert payment.provider_data[RENTAL_COMPENSATION_PENDING_KEY] == {str(captured_phone_id): 37_000}
+                assert await outstanding_shortfall(session, world.subscription_id) == 0
             assert subscription.credit_balance == expected_balance
 
 

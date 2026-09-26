@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from src.config import CONFIG
 from src.enums.billing import (
@@ -130,7 +130,7 @@ class PurchaseMixin:
     async def _refuse_if_already_subscribed(self, workspace_id: UUID) -> None:
         await self._lock_purchase_workspace(workspace_id)
         existing = await lock_workspace_subscription(self.db, workspace_id)
-        if existing is not None and await self.has_pending_renewal(existing):
+        if existing is not None and await self.renewal_awaiting_customer(existing) is not None:
             raise RenewalPaymentPending()
         if await self.has_unresolved_card_payment(workspace_id):
             raise PaymentOutcomePending()
@@ -153,6 +153,7 @@ class PurchaseMixin:
                     Payment.status == PaymentStatusEnum.PENDING,
                     Payment.payment_provider.in_(CARD_PROVIDERS),
                     Payment.provider_data[UNKNOWN_OUTCOME_KEY].astext.is_not(None),
+                    or_(Payment.subscription_id.is_(None), Payment.plan_id.is_(None)),
                 )
                 .order_by(Payment.created_at, Payment.id)
                 .limit(1)

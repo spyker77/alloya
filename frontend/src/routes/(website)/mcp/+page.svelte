@@ -4,6 +4,7 @@
 
 	import { BRAND } from '$lib/identity';
 	import { buildFaqJsonLd } from '$lib/seo';
+	import { cn } from '$lib/utils';
 	import {
 		PhoneOutgoing,
 		PhoneOff,
@@ -158,7 +159,6 @@
 
 			<TabNavigation tabs={configTabs} activeTab={activeConfig} onTabChange={(id) => (activeConfig = id)} />
 			<CodeBlock code={active.code} language={active.language} label={active.hint} variant="block" class="mt-4" />
-			<p class="text-muted-foreground mt-4 text-sm leading-relaxed">{m.website_mcp_access_guidance()}</p>
 
 			<div class="surface border-surface-border shadow-soft mt-6 rounded-3xl border p-6 sm:p-8">
 				<div class="flex items-start gap-4">
@@ -189,10 +189,13 @@
 			{#snippet subtitle()}{m.website_mcp_integrations_subtitle()}{/snippet}
 		</SectionHeading>
 		<div class="mx-auto grid max-w-3xl gap-6 sm:grid-cols-2">
-			{#each integrations as it (it.slug)}
+			{#each integrations as it, index (it.slug)}
 				<a
 					href={`/mcp/${it.slug}`}
-					class="surface border-surface-border shadow-soft hover:shadow-soft-lg group card-interactive flex items-center justify-between gap-4 rounded-3xl border p-6"
+					class={cn(
+						'surface border-surface-border shadow-soft hover:shadow-soft-lg group card-interactive flex items-center justify-between gap-4 rounded-3xl border p-6',
+						index === 0 && integrations.length % 2 === 1 && 'sm:col-span-2'
+					)}
 				>
 					<div>
 						<h3 class="text-foreground text-lg font-semibold">{it.name}</h3>

@@ -10,6 +10,7 @@ from src.models.billing import BillingPlan, Invoice, Payment, Subscription
 from src.services.call_billing import checkpoint_usage_cycle
 from src.services.invoice import InvoiceService
 from src.services.ledger import apply_balance_delta
+from src.services.payment_lifetime import UNKNOWN_OUTCOME_KEY
 from src.services.phone_number import PhoneNumberService
 from src.services.subscription_period import preserve_prepaid_terms, renew_period
 from src.services.subscription_schedule import clear_scheduled_plan_change
@@ -91,6 +92,7 @@ async def supersede_pending_renewals(
         Payment.plan_id.is_not(None),
         Payment.status == PaymentStatusEnum.PENDING,
         Payment.service_period_start == period_start,
+        Payment.provider_data[UNKNOWN_OUTCOME_KEY].astext.is_(None),
     )
     if funding_payment_id is not None:
         query = query.where(Payment.id != funding_payment_id)

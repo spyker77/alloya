@@ -11,6 +11,7 @@ from src.enums.billing import (
     BalanceReasonEnum,
     LegalEntityProfileStatusEnum,
     PaymentProviderEnum,
+    PaymentReviewVerdictEnum,
     PaymentStatusEnum,
     SubscriptionStatusEnum,
 )
@@ -43,13 +44,24 @@ from src.services.financial_lock import lock_payment
 from src.services.financial_retention import refresh_archive_obligations
 from src.services.invoice import InvoiceService
 from src.services.ledger import apply_balance_delta
-from src.services.payment_lifetime import UNKNOWN_OUTCOME_KEY
+from src.services.payment_lifetime import UNKNOWN_OUTCOME_KEY, pending_payment_expires_at
 from src.services.payment_metadata import (
     PARTNER_ATTRIBUTION_CAPTURED_KEY,
+    PAYMENT_REVIEW_REFERENCE_KEY,
+    PAYMENT_REVIEW_VERDICT_KEY,
     RENTAL_COMPENSATION_PENDING_KEY,
+    awaiting_payment_review,
     retain_financial_metadata,
 )
-from src.services.payment_receipts import observe_bank_receipt, received_amount
+from src.services.payment_receipts import (
+    collected_receipts,
+    observe_bank_receipt,
+    payment_needs_reconciliation,
+    received_amount,
+    recognize_payment_receipts,
+    resolve_receipt_review,
+    review_captured_cash,
+)
 from src.services.payment_recovery import PAYMENT_PROGRESS_KEY
 from src.services.phone_number import PhoneNumberService, publish_phone_statuses
 from src.services.plan_catalog import plan_price
@@ -79,9 +91,133 @@ logger = logging.getLogger(__name__)
 
 
 REFUND_WITHOUT_ID_REASON = "refund_without_provider_id"
+UNKNOWN_OUTCOME_RESOLUTION_KEY = "unknown_outcome_resolution"
+UNKNOWN_OUTCOME_NOT_CHARGED = "unknown_outcome_not_charged"
 
 
 class SettlementMixin:
+    async def resolve_unknown_charge(
+        self,
+        payment_id: UUID,
+        charged: bool,
+        provider_transaction_id: str,
+        reference: str,
+    ) -> Payment:
+        if not reference.strip():
+            raise ValueError("resolution_reference_required")
+        if charged and not provider_transaction_id.strip():
+            raise ValueError("provider_transaction_id_required")
+        payment = await lock_payment(self.db, payment_id)
+        if (
+            payment is None
+            or payment.status != PaymentStatusEnum.PENDING
+            or payment.payment_provider not in CARD_PROVIDERS
+            or (payment.provider_data or {}).get(UNKNOWN_OUTCOME_KEY) is None
+        ):
+            raise ValueError("not_an_unresolved_card_charge")
+        payment.provider_data = {**(payment.provider_data or {}), UNKNOWN_OUTCOME_RESOLUTION_KEY: reference.strip()}
+        await self.process_payment_webhook(
+            WebhookEvent(
+                event_type=WebhookEventType.PAYMENT_SUCCEEDED if charged else WebhookEventType.PAYMENT_FAILED,
+                provider_transaction_id=provider_transaction_id.strip() or payment.provider_transaction_id or "",
+                amount=payment.amount,
+                currency=payment.currency.value,
+                metadata={
+                    "payment_id": str(payment.id),
+                    "error": None if charged else UNKNOWN_OUTCOME_NOT_CHARGED,
+                    "declined": False,
+                },
+            ),
+            payment.payment_provider,
+            skip_cross_check=True,
+        )
+        return payment
+
+    async def resolve_payment_review(
+        self,
+        payment_id: UUID,
+        verdict: PaymentReviewVerdictEnum,
+        refund_id: str,
+        reference: str,
+    ) -> Payment:
+        if not reference.strip():
+            raise ValueError("resolution_reference_required")
+        payment = await lock_payment(self.db, payment_id)
+        if (
+            payment is None
+            or payment.status != PaymentStatusEnum.FAILED
+            or not awaiting_payment_review(payment.provider_data or {})
+        ):
+            raise ValueError("not_a_payment_under_review")
+        captured, currency = await review_captured_cash(self.db, payment)
+        unresolved_receipts = list(
+            (
+                await self.db.execute(
+                    select(PaymentReceipt.id).where(
+                        PaymentReceipt.payment_id == payment.id,
+                        PaymentReceipt.resolved_at.is_(None),
+                    )
+                )
+            ).scalars()
+        )
+        if verdict is PaymentReviewVerdictEnum.NOT_CAPTURED and (payment.refunded_amount > 0 or unresolved_receipts):
+            raise ValueError("cash_is_recorded_for_this_payment")
+        if verdict is not PaymentReviewVerdictEnum.NOT_CAPTURED and captured <= 0:
+            raise ValueError("nothing_was_captured")
+        if verdict is PaymentReviewVerdictEnum.APPLIED_TO_WALLET:
+            workspace = await self.db.get(Workspace, payment.workspace_id)
+            subscription = (
+                await self.db.execute(
+                    select(Subscription)
+                    .options(selectinload(Subscription.plan))
+                    .where(Subscription.workspace_id == payment.workspace_id)
+                )
+            ).scalar_one_or_none()
+            if (
+                payment.refunded_amount > 0
+                or workspace is None
+                or subscription is None
+                or currency != payment.currency.value
+                or workspace.billing_currency != payment.currency
+                or subscription.plan.currency != payment.currency
+            ):
+                raise ValueError("captured_cash_cannot_reach_the_wallet")
+        owed = captured - payment.refunded_amount if verdict is PaymentReviewVerdictEnum.REFUNDED else 0
+        if owed > 0 and not refund_id.strip():
+            raise ValueError("bank_refund_id_required")
+        if owed > 0:
+            await self._apply_refund(payment, owed, refund_id.strip())
+            payment = await lock_payment(self.db, payment_id)
+        payment.provider_data = {
+            **(payment.provider_data or {}),
+            PAYMENT_REVIEW_VERDICT_KEY: verdict.value,
+            PAYMENT_REVIEW_REFERENCE_KEY: reference.strip(),
+        }
+        if verdict is PaymentReviewVerdictEnum.REFUNDED:
+            for receipt_id in unresolved_receipts:
+                await resolve_receipt_review(self.db, receipt_id, reference, utcnow())
+        if verdict is PaymentReviewVerdictEnum.APPLIED_TO_WALLET:
+            await self._settle_succeeded_payment(
+                payment,
+                WebhookEvent(
+                    event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+                    provider_transaction_id=payment.provider_transaction_id or "",
+                    amount=captured,
+                    currency=currency,
+                    metadata={"payment_id": str(payment.id)},
+                ),
+                payment.payment_provider,
+                None,
+                None,
+            )
+            payment = await lock_payment(self.db, payment_id)
+        payment.reconciliation_required = await payment_needs_reconciliation(self.db, payment)
+        if await refresh_archive_obligations(self.db, payment.workspace_id, utcnow()):
+            payment.provider_data = retain_financial_metadata(payment.provider_data or {})
+        await self.db.commit()
+        logger.info(f"Payment {payment.id} review closed as {verdict.value} ({reference.strip()})")
+        return payment
+
     async def record_refund(
         self,
         payment_provider: PaymentProviderEnum,
@@ -109,7 +245,9 @@ class SettlementMixin:
     async def _plan_change_adjustment(self, payment: Payment) -> int:
         minted = (
             await self.db.execute(
-                select(func.coalesce(func.sum(BalanceEntry.delta_minor), 0)).where(
+                select(
+                    func.coalesce(func.sum(BalanceEntry.delta_minor - func.least(BalanceEntry.shortfall_minor, 0)), 0)
+                ).where(
                     BalanceEntry.workspace_id == payment.workspace_id,
                     BalanceEntry.reason.in_(
                         (
@@ -458,6 +596,17 @@ class SettlementMixin:
                     f"{payment.amount} {payment.currency.value}; leaving PENDING for ops rather than granting a period"
                 )
                 return
+            if payment.plan_id is not None and receipt is not None:
+                collected = await collected_receipts(self.db, payment)
+                expires_at = pending_payment_expires_at(payment)
+                if collected < payment.amount and expires_at is not None and utcnow() < expires_at:
+                    payment.received_amount = collected
+                    await self.db.commit()
+                    logger.warning(
+                        f"Wire payment {payment.id} received {collected} of {payment.amount}; the invoice stays open"
+                    )
+                    return
+                event = replace(event, amount=collected)
         elif event.amount != payment.amount or event.currency.upper() != payment.currency.value:
             payment.status = PaymentStatusEnum.FAILED
             payment.reconciliation_required = event.amount > 0
@@ -512,6 +661,16 @@ class SettlementMixin:
                     )
                     return
 
+        await self._settle_succeeded_payment(payment, event, payment_provider, receipt, plan)
+
+    async def _settle_succeeded_payment(
+        self,
+        payment: Payment,
+        event: WebhookEvent,
+        payment_provider: PaymentProviderEnum,
+        receipt: PaymentReceipt | None,
+        plan: BillingPlan | None,
+    ) -> None:
         payment.status = PaymentStatusEnum.SUCCEEDED
         if payment_provider in CARD_PROVIDERS or not payment.provider_transaction_id:
             payment.provider_transaction_id = event.provider_transaction_id or payment.provider_transaction_id
@@ -568,7 +727,7 @@ class SettlementMixin:
         credited_amount = 0
         granted_service = False
         renewed_service = False
-        if plan_uuid and plan:
+        if payment.plan_id and plan:
             renewal = payment.subscription_id is not None
             matches_renewal = subscription is not None and (
                 subscription.id == payment.subscription_id
@@ -604,7 +763,7 @@ class SettlementMixin:
             elif not renewal and not already_covered and can_fund_service:
                 subscription = await self._activate_or_create_subscription(
                     workspace_id=payment.workspace_id,
-                    plan_id=plan_uuid,
+                    plan_id=payment.plan_id,
                     payment_provider=payment_provider,
                 )
                 payment.subscription_id = subscription.id
@@ -651,12 +810,10 @@ class SettlementMixin:
             credited_amount = 0
 
         released = await self._settle_refunded_service(payment, subscription)
-        if receipt is not None:
-            if granted_service or payment.wallet_credit_minor > 0:
-                receipt.recognized_minor = receipt.amount_minor
-                receipt.resolved_at = utcnow()
-            else:
-                payment.reconciliation_required = True
+        if granted_service or payment.wallet_credit_minor > 0:
+            await recognize_payment_receipts(self.db, payment, utcnow())
+        elif receipt is not None:
+            payment.reconciliation_required = True
         if (
             event.token
             and subscription is not None
@@ -715,10 +872,27 @@ class SettlementMixin:
                 f"Late FAILED webhook for non-PENDING payment {payment.id} (status={payment.status.value}); ignoring"
             )
             return
+        if payment.payment_provider in WIRE_PROVIDERS and payment.plan_id is not None:
+            collected = await collected_receipts(self.db, payment)
+            if collected > 0:
+                logger.warning(f"Wire payment {payment.id} closes with {collected} collected; settling what arrived")
+                await self._handle_payment_succeeded(
+                    WebhookEvent(
+                        event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+                        provider_transaction_id=payment.provider_transaction_id or "",
+                        amount=collected,
+                        currency=payment.currency.value,
+                        metadata={"payment_id": str(payment.id)},
+                    ),
+                    payment_provider,
+                    skip_cross_check=True,
+                )
+                return
 
         released: list[PhoneNumber] = []
         dunned_owner: UUID | None = None
         technical_owner: UUID | None = None
+        declined = event.metadata.get("declined") is True
         payment.status = PaymentStatusEnum.FAILED
         if not payment.provider_transaction_id and event.provider_transaction_id:
             payment.provider_transaction_id = event.provider_transaction_id
@@ -787,7 +961,7 @@ class SettlementMixin:
         if released:
             await publish_phone_statuses(payment.workspace_id, released)
         if dunned_owner is not None:
-            await notify_dunning_started(dunned_owner, payment.payment_provider)
+            await notify_dunning_started(dunned_owner, payment.payment_provider, declined)
         if technical_owner is not None:
             await notify_billing_event(
                 technical_owner,

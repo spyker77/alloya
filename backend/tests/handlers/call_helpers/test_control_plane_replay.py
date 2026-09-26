@@ -150,7 +150,7 @@ def _load_capture(name: str) -> list[dict]:
 
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])
-async def test_replay_real_captured_yandex_session(tmp_path, leg):
+async def test_replay_real_captured_yandex_session(tmp_path, leg, silent_line_synthesis):
     original = Path(__file__).parent / "fixtures" / "yandex_capture_bargein.json"
     events = _load_capture(original.name)
     capture = tmp_path / "replay.json"

@@ -77,7 +77,7 @@ async def notify_phone_released(owner_id: UUID | None, phone_number: str, grace_
     )
 
 
-async def notify_dunning_started(owner_id: UUID | None, provider: PaymentProviderEnum) -> None:
+async def notify_dunning_started(owner_id: UUID | None, provider: PaymentProviderEnum, declined: bool) -> None:
     if provider in WIRE_PROVIDERS:
         subject = "Счёт за подписку не оплачен"
         body_text = (
@@ -85,9 +85,14 @@ async def notify_dunning_started(owner_id: UUID | None, provider: PaymentProvide
         )
     else:
         subject = "Не удалось продлить подписку"
+        failure = (
+            "Платёж по сохранённой карте отклонён банком."
+            if declined
+            else "Не удалось списать оплату с сохранённой карты."
+        )
         body_text = (
-            "Платёж по сохранённой карте отклонён банком. Мы попробуем ещё раз, "
-            "а быстрее всего — оплатить продление в личном кабинете: карта привяжется заново."
+            f"{failure} Мы попробуем ещё раз, а быстрее всего — оплатить продление в личном кабинете: "
+            "карта привяжется заново."
         )
     await notify_billing_event(
         owner_id,

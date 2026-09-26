@@ -4197,7 +4197,7 @@
           "calls"
         ],
         "summary": "Get Call Recording",
-        "description": "Возвращает подписанный URL для скачивания аудиозаписи звонка. Ссылка\nдействует ограниченное время; для звонков без сохранённой записи\nвозвращается ошибка «не найдено».",
+        "description": "Возвращает подписанный URL для скачивания аудиозаписи звонка. Ссылка\nдействует ограниченное время; для звонков без сохранённой записи\nвозвращается ошибка «не найдено». Запись стереофоническая: в левом канале\nсобеседник, в правом — ассистент, а после перевода и сотрудник.",
         "operationId": "get_call_recording",
         "security": [
           {
@@ -6856,7 +6856,7 @@
           "billing"
         ],
         "summary": "Cancel Subscription",
-        "description": "Отменяет активную подписку. Подписка действует до конца оплаченного периода.",
+        "description": "Отменяет подписку. Пока оплаченный период идёт, подписка действует до его конца; если он уже закончился,\nотмена наступает сразу и арендованные номера отключаются. Что именно произойдёт, заранее сообщает сводка\n`/billing/overview` в полях `cancel_is_immediate` и `numbers_released_by_cancel`.",
         "operationId": "cancel_subscription",
         "responses": {
           "200": {
@@ -9993,6 +9993,14 @@
             "type": "boolean",
             "title": "Can Resume"
           },
+          "cancel_is_immediate": {
+            "type": "boolean",
+            "title": "Cancel Is Immediate"
+          },
+          "numbers_released_by_cancel": {
+            "type": "integer",
+            "title": "Numbers Released By Cancel"
+          },
           "scheduled_change": {
             "anyOf": [
               {
@@ -10047,6 +10055,8 @@
           "can_topup",
           "can_cancel",
           "can_resume",
+          "cancel_is_immediate",
+          "numbers_released_by_cancel",
           "scheduled_change",
           "usage_cycle_end",
           "card_provider",

@@ -3,6 +3,7 @@ import logging
 import pytest
 
 from src.infrastructure.storage import get_file
+from tests.e2e.speaking_participant import recording_channels
 
 pytestmark = [pytest.mark.e2e, pytest.mark.recording]
 
@@ -25,6 +26,7 @@ async def test_recording_enabled_call_records_the_whole_call_and_bills_it(
     assert call.recording_peaks
     stored = await get_file(call.recording_key)
     assert stored and stored[:2] in (b"\xff\xfb", b"\xff\xf3", b"ID")
+    assert recording_channels(stored) == 2
 
     wallclock = (call.ended_at - call.started_at).total_seconds()
     ratio = call.recording_duration / wallclock

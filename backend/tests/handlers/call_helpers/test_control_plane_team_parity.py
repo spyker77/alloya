@@ -66,7 +66,7 @@ from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle
 from tests.handlers._tool_catalog import offer_integrations
 from tests.handlers._wire import whisper_text, wire_frames
 
-pytestmark = pytest.mark.usefixtures("team_swap_leaves", "parity_boundaries")
+pytestmark = pytest.mark.usefixtures("team_swap_leaves", "parity_boundaries", "silent_line_synthesis")
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)

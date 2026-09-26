@@ -23,6 +23,7 @@ from src.security.jwt import create_reset_token, create_verify_token, decode_res
 from src.security.password import get_password_hash, verify_password
 from src.services.compliance import (
     ActiveCallsPreventDeletion,
+    RentalInFlightPreventsDeletion,
     WorkspaceStorageKeys,
     collect_workspace_file_ids,
     collect_workspace_storage_keys,
@@ -242,7 +243,7 @@ class UserService:
 
         try:
             workspaces = await lock_workspaces_for_deletion(self.db, workspaces_to_delete)
-        except ActiveCallsPreventDeletion:
+        except ActiveCallsPreventDeletion, RentalInFlightPreventsDeletion:
             await self.db.rollback()
             raise
 

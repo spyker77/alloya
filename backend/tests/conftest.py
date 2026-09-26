@@ -28,6 +28,7 @@ from httpx2 import ASGITransport, AsyncClient
 from openai import AsyncOpenAI
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 from redis.asyncio import Redis
 from redis.asyncio.lock import Lock
@@ -50,7 +51,9 @@ from src.ai.agents.call_end_agent import CallEnding, call_end_agent
 from src.ai.agents.callback_extract_agent import ExtractedCallback, callback_extract_agent
 from src.ai.agents.control_agent import CallerIntentEnum, ControlAction, control_agent
 from src.ai.agents.kb_answer_agent import KbAnswerKindEnum, KbAnswerVerdict, kb_answer_agent
+from src.ai.agents.kb_qualifier_agent import kb_qualifier_agent
 from src.ai.agents.reflection_agent import ExcerptTurn
+from src.ai.agents.specialty_agent import specialty_agent
 from src.ai.control import ControlOutcome, IntentOutcome
 from src.ai.eou.detector import end_of_utterance_detector
 from src.ai.tool_definitions import ToolDefinition
@@ -99,6 +102,7 @@ from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
 from src.handlers.call_helpers.state import CallState, HangupState
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.infrastructure.db import CONNECT_ARGS, async_session_maker, db_context, engine, get_db
+from src.infrastructure.payments.base import WebhookEvent, WebhookEventType
 from src.infrastructure.payments.factory import create_card_provider, create_payment_provider, create_wire_provider
 from src.infrastructure.payments.tbank_business import TBankBusinessProvider
 from src.infrastructure.payments.tochka_business import TochkaBusinessProvider
@@ -119,6 +123,7 @@ from src.integrations.base import (
 from src.integrations.crypto import get_default_crypto
 from src.integrations.yclients import provider as yclients_provider
 from src.main import app
+from src.mcp_server import telephony_mcp
 from src.models._base import Base
 from src.models.assistant import Assistant, assistant_knowledge_documents
 from src.models.balance_entry import BalanceEntry
@@ -164,6 +169,7 @@ from src.services.numbers import (
     RentalQuote,
     RentalRegion,
 )
+from src.services.payment import PaymentService
 from src.services.plan_catalog import reconcile_plan_catalog
 from src.services.renewal_settlement import settle_renewal_from_credit
 from src.services.subscription_state import hold_until
@@ -174,6 +180,7 @@ from src.taskiq import broker
 from src.utils.billing_dates import next_billing_date
 from src.utils.time_utils import utcnow
 from tests._bind_typing import install as install_bind_typing
+from tests._network_guard import EGRESS, GRPC_CHANNEL_FACTORIES
 from tests._webhook_receiver import Receiver
 from tests.billing._money_debt import UNTRIAGED_MONEY_SPECIFICATION_DEBT
 from tests.e2e.fake_speechkit import FakeSynthesizer
@@ -186,7 +193,8 @@ MONEY_TEST_AREAS = re.compile(
     r"|taskiq/tasks/test_billing_"
     r"|api/test_(billing|payment|partner|phone|sbp|request_invoice)"
     r"|services/test_(payment|billing|card_renewal|subscription|partner|prepaid|usage|phone|tbank|retention"
-    r"|credit|unit_economics|trial|invoice|sbp_settlement|dual_bank_failover|large_payment_receipts|workspace))"
+    r"|credit|unit_economics|trial|invoice|sbp_settlement|dual_bank_failover|large_payment_receipts|workspace"
+    r"|ledger|renewal_settlement))"
 )
 RETRY_DUE_SLACK = timedelta(minutes=1)
 TEST_USD_TO_RUB = 77.0
@@ -267,6 +275,19 @@ def enforce_bind_typing():
 @pytest.fixture(scope="session", autouse=True)
 async def setup_plan_catalog():
     await reconcile_plan_catalog()
+
+
+@pytest.fixture(autouse=True)
+def _block_network_egress(request, monkeypatch):
+    if request.node.get_closest_marker("e2e") is not None:
+        yield []
+        return
+    EGRESS.install()
+    for name in GRPC_CHANNEL_FACTORIES:
+        monkeypatch.setattr(grpc.aio, name, EGRESS.guarded_channel_factory(getattr(grpc.aio, name)))
+    with EGRESS.refusing() as refused:
+        yield refused
+    assert list(dict.fromkeys(refused)) == []
 
 
 @pytest.fixture(autouse=True)
@@ -362,6 +383,18 @@ def _control_plane_provider_seams(monkeypatch):
         ),
     )
     monkeypatch.setattr(control_plane_module, "transcribe_clip", AsyncMock(return_value=""))
+
+
+@pytest.fixture(autouse=True)
+def _offline_agent_model_seams(request, monkeypatch):
+    if request.node.get_closest_marker("e2e") is not None:
+        return
+    monkeypatch.setattr(
+        specialty_agent,
+        "model",
+        TestModel(call_tools=[], custom_output_args={"specialty": "Запись на приём"}),
+    )
+    monkeypatch.setattr(kb_qualifier_agent, "model", TestModel(call_tools=[], custom_output_args={"links": []}))
 
 
 @pytest.fixture(autouse=True)
@@ -631,11 +664,9 @@ async def committed_assistant_documents(committed_billing_assistant):
 
 @pytest.fixture
 def assistant_update_provider_mocks(monkeypatch):
-    specialty = AsyncMock(return_value="Запись на приём")
     attach = AsyncMock()
-    monkeypatch.setattr("src.services.assistant.derive_specialty", specialty)
     monkeypatch.setattr("src.services.assistant.attach_documents_to_assistant_task.kiq", attach)
-    return specialty, attach
+    return attach
 
 
 @pytest.fixture
@@ -1413,6 +1444,28 @@ async def create_payment(db_session, test_user):
         return payment
 
     return _create
+
+
+@pytest.fixture
+def hold_payment_for_review(db_session):
+    async def _hold(payment: Payment, amount: int, currency: str) -> Payment:
+        await PaymentService(db_session).process_payment_webhook(
+            WebhookEvent(
+                event_type=WebhookEventType.PAYMENT_SUCCEEDED,
+                provider_transaction_id=f"cp-txn-{payment.id}",
+                amount=amount,
+                currency=currency,
+                metadata={"payment_id": str(payment.id)},
+            ),
+            payment.payment_provider,
+        )
+        return (
+            await db_session.execute(
+                select(Payment).where(Payment.id == payment.id).execution_options(populate_existing=True)
+            )
+        ).scalar_one()
+
+    return _hold
 
 
 @pytest.fixture
@@ -2767,3 +2820,12 @@ async def replay_boundaries(monkeypatch):
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.CostService.record_chat_completion", AsyncMock())
     yield
     await drain_handlers(handlers)
+
+
+@pytest.fixture
+async def mcp_probe_tools():
+    registered = {tool.name for tool in await telephony_mcp.list_tools()}
+    yield
+    for tool in await telephony_mcp.list_tools():
+        if tool.name not in registered:
+            telephony_mcp.remove_tool(tool.name)

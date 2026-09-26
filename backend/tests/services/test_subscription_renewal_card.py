@@ -36,6 +36,7 @@ from src.services.billing import resolve_entitlement
 from src.services.ledger import apply_balance_delta
 from src.services.payment import PaymentService
 from src.services.payment_errors import RenewalPaymentPending
+from src.services.payment_lifetime import UNKNOWN_OUTCOME_KEY
 from src.services.payment_metadata import PARTNER_ATTRIBUTION_CAPTURED_KEY
 from src.services.payment_reconciler import PaymentReconciler, mark_payment_failed
 from src.services.subscription_cancel import cancel_subscription
@@ -248,6 +249,7 @@ async def test_card_renewal_decline_walks_the_retry_ladder(db_session, test_user
     payment = (await db_session.execute(select(Payment).where(Payment.subscription_id == sub.id))).scalar_one()
     assert payment.status == PaymentStatusEnum.FAILED
     assert mock_kiq.await_args.kwargs["event"] == NotificationEventEnum.BILLING_PAST_DUE.value
+    assert mock_kiq.await_args.kwargs["body_text"].startswith("Платёж по сохранённой карте отклонён банком.")
 
 
 async def test_card_renewal_decline_after_exhausted_ladder_suspends_access_for_the_contract_floor(
@@ -548,6 +550,37 @@ async def test_an_unknown_charge_outcome_never_duns_and_leaves_the_payment_for_t
 
     payment = (await db_session.execute(select(Payment).where(Payment.subscription_id == sub.id))).scalar_one()
     assert payment.status == PaymentStatusEnum.PENDING
+
+
+async def test_an_unknown_charge_verdict_is_committed_before_the_renewal_returns(committed_billing_world):
+    world = committed_billing_world
+    async with db_context() as db:
+        sub = await db.get(Subscription, world.subscription_id)
+        sub.provider_token = "tok-timeout"
+        sub.current_period_end = utcnow() + timedelta(hours=1)
+        await apply_balance_delta(
+            db,
+            sub,
+            -sub.credit_balance,
+            BalanceReasonEnum.PLAN_CHANGE_CHARGE,
+            {"fixture": "renewal"},
+        )
+        await db.commit()
+
+    result, _ = await _run_renewal(
+        world.subscription_id,
+        _charging_provider(ChargeResult(ChargeOutcome.UNKNOWN, error="read timeout")),
+    )
+    async with db_context() as db:
+        payment = await db.get(Payment, UUID(result["payment_id"]))
+        sub = await db.get(Subscription, world.subscription_id)
+        durable = (payment.status, payment.provider_data.get(UNKNOWN_OUTCOME_KEY), sub.entitlement_hold_reason)
+
+    assert durable == (
+        PaymentStatusEnum.PENDING,
+        "read timeout",
+        EntitlementHoldReasonEnum.CHARGE_OUTCOME_UNKNOWN,
+    )
 
 
 @pytest.mark.parametrize("prior_retries", [0, len(RETRY_DELAYS_DAYS)])

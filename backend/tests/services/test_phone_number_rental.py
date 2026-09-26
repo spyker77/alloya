@@ -1,4 +1,5 @@
 from datetime import timedelta
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
@@ -7,6 +8,7 @@ from sqlalchemy import select, update
 from src.enums.billing import CostCategoryEnum, SubscriptionStatusEnum
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
+from src.infrastructure.numbers.exolve_rental_manager import ExolveRentalManager
 from src.models.billing import Subscription
 from src.models.cost_event import CostEvent
 from src.models.phone_number import PhoneNumber
@@ -1027,3 +1029,59 @@ async def test_a_reclaimed_number_is_billed_a_month_from_the_claim_not_from_its_
     now = utcnow()
     assert phone.next_charged_at.date() == next_billing_date(now.day, now).date()
     assert phone.next_charged_at - now >= timedelta(days=27)
+
+
+async def test_a_number_bought_but_left_unrouted_is_pooled_with_its_identity_not_forgotten(
+    db_session,
+    test_user,
+    create_subscription,
+    monkeypatch,
+):
+    sub = await create_subscription(status=SubscriptionStatusEnum.ACTIVE, credit_balance=100_000)
+    monkeypatch.setattr("src.infrastructure.numbers.exolve_rental_manager.CONFIG.EXOLVE_ALLOW_NUMBER_PURCHASE", True)
+    monkeypatch.setattr("src.infrastructure.numbers.exolve_rental_manager.CONFIG.LIVEKIT_SIP_STATIC_IP", "203.0.113.9")
+    calls = []
+
+    async def non_idempotent(path, body):
+        calls.append(path)
+        return {"Id": 1001884} if path == "v1/Lock" else {}
+
+    async def idempotent(path, body):
+        calls.append(path)
+        if path == "reference/v1/GetList":
+            return {
+                "categories": [
+                    {"type_id": 1104, "category_id": 10000, "type_name": "Мобильный", "category_name": "Обычный"}
+                ],
+                "regions": [{"region_id": 10230, "description": "Москва"}],
+            }
+        if path == "v1/GetFree":
+            return {"numbers": [{"number_code": "79300655934", "subscription_fee": 150}]}
+        if path == "v1/SetCallForwarding":
+            raise NumberManagementError("Exolve v1/SetCallForwarding client error: HTTP 400", status_code=400)
+        raise AssertionError(f"unexpected Exolve call {path}")
+
+    manager = ExolveRentalManager(http_client=MagicMock())
+    manager._api = MagicMock(
+        post_non_idempotent=AsyncMock(side_effect=non_idempotent),
+        post_idempotent=AsyncMock(side_effect=idempotent),
+    )
+    service = _make_service(db_session, manager)
+
+    with pytest.raises(NumberManagementError):
+        await service.rent_phone_number(
+            _make_request(category_name="1104:10000", region_id="10230"),
+            test_user.workspace_id,
+        )
+
+    bought = (
+        await db_session.execute(select(PhoneNumber).where(PhoneNumber.sip_provider_resource_id == "79300655934"))
+    ).scalar_one_or_none()
+    await db_session.refresh(sub)
+    assert "v1/Buy" in calls
+    assert (bought.status, bought.workspace_id, bought.monthly_fee_minor) == (
+        PhoneNumberStatusEnum.POOLED,
+        None,
+        15_000,
+    )
+    assert sub.credit_balance == 100_000

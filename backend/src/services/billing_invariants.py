@@ -1,5 +1,4 @@
 from dataclasses import dataclass
-from itertools import pairwise
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -90,21 +89,6 @@ async def billing_violations(db: AsyncSession, workspace_id: UUID) -> list[Viola
             )
         ).scalars()
     )
-    periods_billed = [invoice for invoice in invoices if bills_a_period(invoice)]
-    for earlier, later in pairwise(periods_billed):
-        if earlier.period_end != later.period_start:
-            found.append(
-                Violation(
-                    "invoice_chain_contiguous",
-                    f"invoice {earlier.number} ends {earlier.period_end} but {later.number} starts "
-                    f"{later.period_start} — the customer was billed for a gap or an overlap",
-                )
-            )
-
-    periods = [invoice.period_start for invoice in periods_billed]
-    if len(periods) != len(set(periods)):
-        found.append(Violation("one_invoice_per_period", f"two invoices share a period start in {periods}"))
-
     settled = list(
         (
             await db.execute(
@@ -116,17 +100,41 @@ async def billing_violations(db: AsyncSession, workspace_id: UUID) -> list[Viola
             )
         ).scalars()
     )
+    refunded_in_full = {
+        payment.id
+        for payment in settled
+        if received_amount(payment) > 0 and payment.refunded_amount >= received_amount(payment)
+    }
+    periods_kept = [
+        invoice for invoice in invoices if bills_a_period(invoice) and invoice.payment_id not in refunded_in_full
+    ]
+    covering: Invoice | None = None
+    for invoice in periods_kept:
+        if covering is not None and invoice.period_start < covering.period_end:
+            found.append(
+                Violation(
+                    "period_billed_once",
+                    f"invoice {invoice.number} starts {invoice.period_start}, inside {covering.number} which runs "
+                    f"to {covering.period_end} — the customer paid twice for the same time",
+                )
+            )
+        if covering is None or invoice.period_end > covering.period_end:
+            covering = invoice
+
+    periods = [invoice.period_start for invoice in periods_kept]
+    if len(periods) != len(set(periods)):
+        found.append(Violation("one_invoice_per_period", f"two invoices share a period start in {periods}"))
     invoiced_payments = {i.payment_id for i in invoices if i.payment_id is not None}
     for payment in settled:
         if payment.id in invoiced_payments:
             continue
         accounted = payment.wallet_credit_minor + payment.refunded_amount
-        if accounted >= payment.amount:
+        if accounted >= received_amount(payment):
             continue
         found.append(
             Violation(
                 "settled_plan_payment_is_accounted_for",
-                f"payment {payment.id} took {payment.amount} for a plan but no invoice records it and only "
+                f"payment {payment.id} took {received_amount(payment)} for a plan but no invoice records it and only "
                 f"{accounted} reached the wallet or came back",
             )
         )

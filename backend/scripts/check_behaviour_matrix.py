@@ -1,5 +1,6 @@
 import ast
 import re
+import subprocess
 import sys
 from functools import cache
 from pathlib import Path
@@ -75,8 +76,22 @@ def resolve_bare(reference: str) -> Path | None:
     return matching[0] if len(matching) == 1 else None
 
 
+def ignored_by_git(root: Path, paths: set[str]) -> set[str]:
+    listed = subprocess.run(
+        ["git", "check-ignore", "--stdin"],
+        cwd=root,
+        input="\n".join(sorted(paths)),
+        capture_output=True,
+        text=True,
+    )
+    if listed.returncode not in (0, 1):
+        raise subprocess.CalledProcessError(listed.returncode, listed.args, listed.stdout, listed.stderr)
+    return set(listed.stdout.splitlines())
+
+
 def main() -> int:
     problems: list[str] = []
+    ignored = ignored_by_git(ROOT, {match.group(1) for doc in DOCS for match in FILE_MENTION.finditer(doc.read_text())})
     if (ROOT / "AGENTS.md").stat().st_size > GUIDE_BYTE_LIMIT:
         problems.append("AGENTS.md: keep the working guide within 16 KiB; move detail to the linked references")
     symbols_by_file: dict[Path, set[str]] = {}
@@ -101,7 +116,14 @@ def main() -> int:
         problems.extend(
             f"{where}: {path} — the file no longer exists" for path in sorted(files) if not (ROOT / path).is_file()
         )
+        problems.extend(
+            f"{where}: {path} — git ignores this file, so CI and every other checkout lack it"
+            for path in sorted(files & ignored)
+            if (ROOT / path).is_file()
+        )
         for path, symbol in sorted(symbols):
+            if path in ignored:
+                continue
             if (ROOT / path).is_file() and not symbol_exists(ROOT / path, symbol, symbols_by_file):
                 problems.append(f"{where}: {path}:{symbol} — no such symbol in that file")
         problems.extend(f"{where}: {citation} — a line number; AGENTS.md asks for file:symbol" for citation in by_line)

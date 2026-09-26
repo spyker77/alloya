@@ -4,12 +4,13 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from src.config import CONFIG
-from src.enums.billing import PaymentProviderEnum, PaymentStatusEnum, SubscriptionStatusEnum
+from src.enums.billing import PaymentProviderEnum, PaymentReviewVerdictEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.enums.common import CountryCodeEnum, CurrencyEnum
 from src.enums.telephony import PhoneNumberSourceEnum, PhoneNumberStatusEnum
 from src.models.financial_archive import FinancialArchive
 from src.services.email import send_financial_review_email
 from src.services.financial_review import ROW_LIMIT, FinancialReview, ReviewSection, collect_financial_review
+from src.services.payment import PaymentService
 from src.services.payment_lifetime import UNKNOWN_OUTCOME_KEY
 from src.taskiq.tasks.billing import financial_review_digest_task
 from src.utils.time_utils import utcnow
@@ -87,6 +88,29 @@ async def test_every_open_obligation_reaches_ops_in_one_digest(
     assert delivered_html.count('<html lang="ru"') == 1
     assert delivered_html.count('class="card"') == 1
     assert f"Требуют внимания: {review.open_items}" in delivered_html
+
+
+async def test_a_payment_held_for_review_is_listed_until_its_verdict(
+    db_session,
+    create_payment,
+    hold_payment_for_review,
+):
+    payment = await hold_payment_for_review(await create_payment(), 2_000, "BYN")
+
+    async def listed() -> dict[str, int]:
+        review = await collect_financial_review(db_session, utcnow())
+        return {section.key: section.total for section in review.sections if section.key.startswith("payments_")}
+
+    before = await listed()
+    await PaymentService(db_session).resolve_payment_review(
+        payment.id,
+        PaymentReviewVerdictEnum.REFUNDED,
+        "cp-refund-digest",
+        "ticket-12",
+    )
+
+    assert before == {"payments_awaiting_verdict": 1}
+    assert await listed() == {}
 
 
 async def test_a_clean_book_sends_ops_nothing(mock_send_email):

@@ -44,6 +44,7 @@ function overview(patch = {}, subPatch = {}, planPatch = {}) {
 		can_subscribe: !(managed && paidThrough) && !pendingRenewal,
 		can_cancel: managed && !sub.cancel_at_period_end,
 		can_resume: status === 'active' && paidThrough && sub.cancel_at_period_end,
+		cancel_is_immediate: managed && !paidThrough,
 		renewal_price_minor: managed && !sub.cancel_at_period_end ? renewalPlan.monthly_price : 0,
 		scheduled_change: scheduledChange
 	};
@@ -54,6 +55,7 @@ function overview(patch = {}, subPatch = {}, planPatch = {}) {
 		cycle_seconds_used: 1000 * 60,
 		cycle_billed_minor: 0,
 		monthly_burn_minor: 21000,
+		numbers_released_by_cancel: 1,
 		calls_admitted: true,
 		calls_blocked_i18n_key: null,
 		renewal_credit_minor: 0,

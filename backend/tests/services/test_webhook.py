@@ -40,6 +40,7 @@ from src.services.webhook import (
 from src.taskiq.tasks.webhook import dispatch_webhooks_task
 from src.utils.ssrf import SafeResolvingTransport, UnsafeUrlError
 from src.utils.time_utils import utcnow
+from tests._servers import free_port
 from tests._webhook_receiver import Receiver
 
 
@@ -1221,7 +1222,7 @@ async def test_a_delivery_deleted_mid_flight_does_not_roll_back_the_rest_of_the_
     receiver,
     plain_transport,
 ):
-    doomed, _ = await make_endpoint(db_session, test_user.workspace_id, "https://doomed.example.com/hook")
+    doomed, _ = await make_endpoint(db_session, test_user.workspace_id, f"http://127.0.0.1:{free_port()}/hook")
     await make_endpoint(db_session, test_user.workspace_id, await receiver.start())
     await create_call(status=CallStatusEnum.COMPLETED, ended_at=utcnow())
     await db_session.commit()

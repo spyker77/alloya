@@ -3,20 +3,19 @@ import asyncio
 import sys
 from collections import defaultdict
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 
+from src.config import CONFIG
 from src.enums.common import WorkspaceRoleEnum
 from src.enums.partner import PartnerStatementStatusEnum
 from src.infrastructure.db import db_context
-from src.models.billing import LegalEntityProfile, Payment, PaymentRefund
-from src.models.partner import PartnerStatement
+from src.models.billing import LegalEntityProfile, PaymentRefund
+from src.models.partner import PartnerCommissionAllocation, PartnerStatement
 from src.models.user import User
 from src.models.workspace import Workspace
 from src.models.workspace_membership import WorkspaceMembership
-from src.services.partner import PARTNER_TIERS
-
-TIER_PCT = {tier.key: tier.pct for tier in PARTNER_TIERS}
 
 PUBLIC_EMAIL_DOMAINS = frozenset(
     {
@@ -86,37 +85,19 @@ def _signals(partner_id: UUID, referred_id: UUID, owners, tax_ids) -> list[str]:
 
 
 async def _post_close_refunds(db, partner_id: UUID) -> list[tuple]:
-    stmts = list(
-        (
-            await db.execute(
-                select(PartnerStatement).where(
-                    PartnerStatement.partner_workspace_id == partner_id,
-                    PartnerStatement.status == PartnerStatementStatusEnum.CONFIRMED,
-                )
-            )
-        ).scalars()
+    rows = await db.execute(
+        select(PartnerStatement, func.sum(PaymentRefund.amount_minor))
+        .join(PartnerCommissionAllocation, PartnerCommissionAllocation.statement_id == PartnerStatement.id)
+        .join(PaymentRefund, PaymentRefund.payment_id == PartnerCommissionAllocation.payment_id)
+        .where(
+            PartnerStatement.partner_workspace_id == partner_id,
+            PartnerStatement.status == PartnerStatementStatusEnum.CONFIRMED,
+            PaymentRefund.created_at > PartnerStatement.confirmed_at,
+        )
+        .group_by(PartnerStatement.id)
+        .order_by(PartnerStatement.period_start)
     )
-    flags = []
-    for s in stmts:
-        refunded = (
-            await db.execute(
-                select(func.coalesce(func.sum(PaymentRefund.amount_minor), 0))
-                .select_from(Payment)
-                .join(Workspace, Payment.workspace_id == Workspace.id)
-                .join(PaymentRefund, PaymentRefund.payment_id == Payment.id)
-                .where(
-                    Workspace.partner_id == partner_id,
-                    Payment.currency == s.currency,
-                    Payment.paid_at >= s.period_start,
-                    Payment.paid_at < s.period_end,
-                    PaymentRefund.created_at > s.confirmed_at,
-                )
-            )
-        ).scalar_one()
-        if refunded > 0:
-            overstatement = refunded * TIER_PCT.get(s.tier, 0) // 100
-            flags.append((s, refunded, overstatement))
-    return flags
+    return [(statement, refunded) for statement, refunded in rows.all()]
 
 
 def _parse_args() -> argparse.Namespace:
@@ -158,11 +139,11 @@ async def _run(args: argparse.Namespace) -> int:
                 else:
                     clean += 1
             print(f"  clean: {clean}")
-            for s, refunded, overstatement in await _post_close_refunds(db, partner_id):
-                period = s.period_start.strftime("%Y-%m")
+            for statement, refunded in await _post_close_refunds(db, partner_id):
+                period = statement.period_start.astimezone(ZoneInfo(CONFIG.TIMEZONE)).strftime("%Y-%m")
                 print(
-                    f"  REFUND {period} {s.currency.value}: {refunded / 100:.2f} refunded after freeze "
-                    f"→ statement overstated ≈{overstatement / 100:.2f} — reduce payout"
+                    f"  REFUND {period} {statement.currency.value}: {refunded / 100:.2f} refunded after the "
+                    f"statement froze — pay it as frozen; the close of the refund's month reverses the commission"
                 )
 
         if flagged:

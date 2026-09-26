@@ -284,15 +284,15 @@
 		<div class="space-y-4">
 			<p class="text-muted-foreground text-sm">{m.settings_confirmcancelsubscription()}</p>
 			<p class="text-muted-foreground text-sm">
-				{#if subscription?.current_period_end && new Date(subscription.current_period_end) > new Date()}
+				{#if billing.data?.cancel_is_immediate}
+					{m.settings_cancel_immediate_desc()}
+				{:else if subscription?.current_period_end}
 					{m.settings_cancel_option_period_end_desc({
 						date: formatDateShort(subscription.current_period_end, true)
 					})}
-				{:else}
-					{m.settings_cancel_option_period_end_desc_nodate()}
 				{/if}
 			</p>
-			{#if (billing.data?.monthly_burn_minor ?? 0) > 0}
+			{#if (billing.data?.numbers_released_by_cancel ?? 0) > 0}
 				<p class="text-warning-700 text-sm">{m.settings_cancel_releases_numbers()}</p>
 			{/if}
 		</div>

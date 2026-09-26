@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import select, update
 
 from src.config import CONFIG
-from src.enums.billing import BalanceReasonEnum, InvoiceStatusEnum, PaymentStatusEnum
+from src.enums.billing import BalanceReasonEnum, InvoiceStatusEnum, PaymentStatusEnum, SubscriptionStatusEnum
 from src.enums.common import CountryCodeEnum, CurrencyEnum
 from src.enums.partner import PartnerStatementStatusEnum, PartnerTierEnum
 from src.models.balance_entry import BalanceEntry
@@ -25,6 +25,7 @@ from src.services.financial_retention import (
     refresh_archive_obligations,
     resolve_archive_obligations,
 )
+from src.services.ledger import apply_balance_delta
 from src.services.partner import PartnerService
 from src.services.partner_tier import add_months, month_start
 from src.services.payment_metadata import PARTNER_ATTRIBUTION_CAPTURED_KEY, retain_financial_metadata
@@ -253,6 +254,52 @@ async def test_archive_failure_rolls_back_operational_deletion(db_session, test_
             select(FinancialArchive.id).where(FinancialArchive.workspace_id == test_user.workspace_id)
         )
     ).scalar_one_or_none() is None
+
+
+@pytest.mark.parametrize(("paid_back", "settled"), [(10_000, True), (4_000, False)])
+async def test_the_archive_holds_only_a_shortfall_that_is_still_owed(
+    db_session,
+    test_user,
+    create_subscription,
+    paid_back,
+    settled,
+):
+    subscription = await create_subscription(
+        status=SubscriptionStatusEnum.CANCELLED,
+        current_period_end=utcnow() - timedelta(days=1),
+    )
+    await apply_balance_delta(db_session, subscription, 10_000, BalanceReasonEnum.TOPUP, {"payment_id": "topup"})
+    await apply_balance_delta(
+        db_session,
+        subscription,
+        -10_000,
+        BalanceReasonEnum.PLAN_CHANGE_CHARGE,
+        {"payment_id": "x"},
+    )
+    await apply_balance_delta(
+        db_session,
+        subscription,
+        -10_000,
+        BalanceReasonEnum.REFUND_CLAWBACK,
+        {"payment_id": "topup", "scope": "topup"},
+    )
+    await apply_balance_delta(
+        db_session,
+        subscription,
+        paid_back,
+        BalanceReasonEnum.RENEWAL_CHARGE_REFUND,
+        {"payment_id": "renewal"},
+    )
+    await db_session.commit()
+
+    await WorkspaceService(db_session).delete_workspace(test_user.workspace_id)
+    archive = (
+        await db_session.execute(
+            select(FinancialArchive).where(FinancialArchive.workspace_id == test_user.workspace_id)
+        )
+    ).scalar_one()
+
+    assert (archive.wallet_balance_minor, archive.obligations_resolved_at is not None) == (0, settled)
 
 
 async def test_empty_trial_does_not_create_a_financial_identity_archive(db_session, test_user):

@@ -10,7 +10,7 @@ from src.enums.common import CurrencyEnum
 from src.infrastructure.payments.base import WIRE_PROVIDERS, WebhookEvent
 from src.models.billing import Payment, PaymentReceipt
 from src.services.financial_lock import lock_payment
-from src.services.payment_metadata import FINANCIAL_REVIEW_ERRORS, RENTAL_COMPENSATION_PENDING_KEY
+from src.services.payment_metadata import RENTAL_COMPENSATION_PENDING_KEY, awaiting_payment_review
 from src.utils.time_utils import utcnow
 
 
@@ -28,6 +28,34 @@ def received_amount_expression():
         case((legacy.regexp_match(r"^[0-9]{1,10}$"), cast(legacy, BigInteger))),
         Payment.amount,
     )
+
+
+async def collected_receipts(db: AsyncSession, payment: Payment) -> int:
+    return int(
+        (
+            await db.execute(
+                select(func.coalesce(func.sum(PaymentReceipt.amount_minor), 0)).where(
+                    PaymentReceipt.payment_id == payment.id,
+                    PaymentReceipt.currency == payment.currency,
+                )
+            )
+        ).scalar_one()
+    )
+
+
+async def recognize_payment_receipts(db: AsyncSession, payment: Payment, now: datetime) -> None:
+    receipts = (
+        await db.execute(
+            select(PaymentReceipt).where(
+                PaymentReceipt.payment_id == payment.id,
+                PaymentReceipt.currency == payment.currency,
+                PaymentReceipt.resolved_at.is_(None),
+            )
+        )
+    ).scalars()
+    for receipt in receipts:
+        receipt.recognized_minor = receipt.amount_minor
+        receipt.resolved_at = now
 
 
 async def observe_bank_receipt(
@@ -110,21 +138,34 @@ async def resolve_receipt_review(db: AsyncSession, receipt_id: UUID, reference: 
         return receipt
     receipt.resolved_at = now
     receipt.resolution_reference = reference.strip()
+    payment.reconciliation_required = await payment_needs_reconciliation(db, payment)
+    return receipt
+
+
+async def payment_needs_reconciliation(db: AsyncSession, payment: Payment) -> bool:
     await db.flush()
     unresolved = (
         await db.execute(
             select(PaymentReceipt.id)
             .where(
-                PaymentReceipt.payment_id == payment_id,
+                PaymentReceipt.payment_id == payment.id,
                 PaymentReceipt.resolved_at.is_(None),
             )
             .limit(1)
         )
     ).first()
-    payment.reconciliation_required = (
+    return (
         unresolved is not None
         or (payment.received_amount is not None and payment.refunded_amount > payment.received_amount)
-        or (payment.provider_data or {}).get("error") in FINANCIAL_REVIEW_ERRORS
+        or awaiting_payment_review(payment.provider_data or {})
         or bool((payment.provider_data or {}).get(RENTAL_COMPENSATION_PENDING_KEY))
     )
-    return receipt
+
+
+async def review_captured_cash(db: AsyncSession, payment: Payment) -> tuple[int, str]:
+    data = payment.provider_data or {}
+    if data.get("error") == "amount_currency_mismatch":
+        return int(data.get("received_amount") or 0), str(data.get("received_currency") or payment.currency).upper()
+    if payment.payment_provider in WIRE_PROVIDERS:
+        return await collected_receipts(db, payment), payment.currency.value
+    return payment.amount, payment.currency.value

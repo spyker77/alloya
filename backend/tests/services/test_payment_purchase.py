@@ -548,8 +548,42 @@ async def test_checkout_debounce_matches_the_whole_purchase_intent(
     assert payment.currency == test_billing_plan.currency
 
 
+async def test_an_unknown_renewal_charge_does_not_stop_the_customer_paying_another_way(
+    db_session,
+    test_user,
+    test_billing_plan,
+    create_subscription,
+    create_payment,
+):
+    sub = await create_subscription(
+        status=SubscriptionStatusEnum.PAST_DUE,
+        current_period_end=utcnow() - timedelta(days=10),
+    )
+    unknown = await create_payment(
+        subscription_id=sub.id,
+        plan_id=test_billing_plan.id,
+        service_period_start=sub.current_period_end,
+        provider_data={"unknown_outcome": "timeout"},
+    )
+    await db_session.commit()
+    provider = AsyncMock(spec=CardProvider)
+    provider.create_checkout.return_value = CheckoutResult(success=True, checkout_token="recovery-widget")
+    with patch("src.services.payment_purchase.create_card_provider", return_value=provider):
+        result = await PaymentService(db_session).create_checkout(
+            test_user.workspace_id,
+            test_billing_plan.id,
+            PaymentProviderEnum.CLOUDPAYMENTS,
+            "payer@example.com",
+            "https://example.com/ok",
+            "https://example.com/fail",
+        )
+
+    assert (result.payment_id != unknown.id, result.checkout_token) == (True, "recovery-widget")
+    assert (await db_session.get(Payment, unknown.id)).status == PaymentStatusEnum.PENDING
+
+
 @pytest.mark.parametrize("rail", ["card", "invoice", "sbp"])
-async def test_recovery_checkout_waits_for_an_unresolved_renewal(
+async def test_recovery_checkout_waits_for_a_renewal_still_in_flight(
     db_session,
     test_user,
     test_billing_plan,
@@ -565,7 +599,6 @@ async def test_recovery_checkout_waits_for_an_unresolved_renewal(
         subscription_id=sub.id,
         plan_id=test_billing_plan.id,
         service_period_start=sub.current_period_end,
-        provider_data={"unknown_outcome": True},
     )
     await db_session.commit()
     service = PaymentService(db_session)

@@ -45,6 +45,7 @@ from src.services.dial import (
     BillingNotAllowed,
     ClientReferenceConflict,
     DestinationBlocked,
+    DoNotCall,
     NoPhoneNumber,
     ScheduledInPast,
     place_outbound_call,
@@ -130,9 +131,9 @@ def workspace_tool(annotations: ToolAnnotations):
 def _call_summary(call) -> CallSummary:
     return CallSummary(
         id=str(call.id),
-        direction=call.direction.value,
+        direction=call.direction,
         called_number=call.called_number,
-        status=call.status.value,
+        status=call.status,
         duration_seconds=call.duration or 0,
         created_at=call.created_at.isoformat(),
         summary=call.summary,
@@ -149,8 +150,8 @@ def _transcript_turns(call) -> list[TranscriptTurn]:
     return turns
 
 
-def _bearer_token(headers: dict[str, str]) -> str | None:
-    return bearer_token(headers) or None
+def _presented_api_key(headers: dict[str, str]) -> str | None:
+    return bearer_token(headers) or headers.get("x-api-key", "").strip() or None
 
 
 async def _send_unauthorized(send) -> None:
@@ -218,14 +219,14 @@ async def get_call(
             return None
         detail = CallDetail(
             id=str(call.id),
-            direction=call.direction.value,
+            direction=call.direction,
             called_number=call.called_number,
-            status=call.status.value,
+            status=call.status,
             duration_seconds=call.duration or 0,
             created_at=call.created_at.isoformat(),
             summary=call.summary,
-            outcome=call.outcome.value if call.outcome else None,
-            sentiment=call.sentiment.value if call.sentiment else None,
+            outcome=call.outcome,
+            sentiment=call.sentiment,
             transcript=_transcript_turns(call) if include_transcript else None,
         )
         recording_key = call.recording_key if include_recording else None
@@ -313,6 +314,11 @@ async def make_call(
                     f"Calls are only allowed to numbers with country code {allowed_country_codes_list()}."
                 ) from e
             raise ValueError("Calls to this number are not supported.") from e
+        except DoNotCall as e:
+            raise ValueError(
+                f"{called_number} asked not to be called and is on this workspace's do-not-call list — "
+                "do not retry; only the workspace can remove it."
+            ) from e
         except AssistantNotFound as e:
             raise ValueError(f"Assistant {assistant_id} not found in this workspace.") from e
         except BillingNotAllowed as e:
@@ -456,7 +462,7 @@ async def list_phone_numbers(
                 id=str(n.id),
                 phone_number=n.phone_number,
                 friendly_name=n.friendly_name,
-                status=n.status.value,
+                status=n.status,
                 can_place_calls=(
                     n.status == PhoneNumberStatusEnum.ACTIVE and n.source != PhoneNumberSourceEnum.BYOC_FORWARDING
                 ),
@@ -479,8 +485,7 @@ async def list_assistants(
     async with db_context() as db:
         assistants, _ = await AssistantService(db).list_assistants(_workspace_id(), page=1, page_size=limit)
         return [
-            AssistantInfo(id=str(a.id), name=a.name, description=a.description, role=a.role_type.value)
-            for a in assistants
+            AssistantInfo(id=str(a.id), name=a.name, description=a.description, role=a.role_type) for a in assistants
         ]
 
 
@@ -500,7 +505,7 @@ def build_mcp_app():
             return
 
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
-        resolved = await resolve_workspace_from_api_key(_bearer_token(headers))
+        resolved = await resolve_workspace_from_api_key(_presented_api_key(headers))
         if resolved is None:
             await _send_unauthorized(send)
             return

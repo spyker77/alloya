@@ -4,11 +4,11 @@ export interface McpIntegration {
 	slug: string;
 	name: string;
 	i18nKey: string;
-	envHint: string;
+	envHint: string | null;
 	configHint: string;
 	configCode: string;
 	configLanguage: CodeLanguage;
-	verifyCommand: string;
+	verifyCommand: string | null;
 	docsLabel: string;
 	docsUrl: string;
 }
@@ -16,6 +16,22 @@ export interface McpIntegration {
 export const MCP_API_KEY_ENV = 'ALLOYA_API_KEY="<ваш ключ>"';
 
 export const MCP_INTEGRATIONS: McpIntegration[] = [
+	{
+		slug: 'yandex-ai-studio',
+		name: 'Yandex AI Studio',
+		i18nKey: 'aistudio',
+		envHint: null,
+		configHint: 'MCP Hub → Внешний MCP-сервер',
+		configLanguage: 'yaml',
+		configCode: `URL: https://alloya.ru/mcp
+Транспорт: Streamable HTTP
+Тип авторизации: Токен доступа
+Заголовок: X-API-Key
+Значение: <ваш ключ>`,
+		verifyCommand: null,
+		docsLabel: 'внешний MCP-сервер в Yandex AI Studio',
+		docsUrl: 'https://aistudio.yandex.ru/ru/docs/ai-studio/operations/mcp-servers/connect-external'
+	},
 	{
 		slug: 'openclaw',
 		name: 'OpenClaw',

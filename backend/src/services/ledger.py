@@ -19,6 +19,12 @@ CAPPED_SPEND_REASONS = {
     BalanceReasonEnum.PHONE_RENTAL,
     BalanceReasonEnum.PHONE_RENTAL_REFUND,
 }
+SHORTFALL_RECOVERING_REASONS = {
+    BalanceReasonEnum.PLAN_CHANGE_CREDIT,
+    BalanceReasonEnum.PLAN_CHANGE_REFUND,
+    BalanceReasonEnum.RENEWAL_CHARGE_REFUND,
+    BalanceReasonEnum.PHONE_RENTAL_REFUND,
+}
 
 
 async def apply_balance_delta(
@@ -86,11 +92,14 @@ async def _apply_balance_delta(
     if delta_minor < 0:
         applied = -min(balance, -delta_minor)
         shortfall = -delta_minor + applied
+    elif reason in SHORTFALL_RECOVERING_REASONS:
+        shortfall = -min(delta_minor, await outstanding_shortfall(db, subscription.id))
+        applied = delta_minor + shortfall
 
     subscription.credit_balance = balance + applied
     if reason in CAPPED_SPEND_REASONS:
         detail = {**(detail or {}), "usage_cycle_start": spending_cycle.starts_at.isoformat()}
-        spending_cycle.debit_minor -= applied
+        spending_cycle.debit_minor -= applied if delta_minor < 0 else delta_minor
         if spending_cycle.starts_at == subscription.usage_cycle_start:
             subscription.cycle_debit_minor = spending_cycle.debit_minor
     db.add(
@@ -105,11 +114,25 @@ async def _apply_balance_delta(
             detail=detail,
         )
     )
-    if shortfall:
+    if shortfall > 0:
         logger.warning(
             f"Wallet short by {shortfall} on {reason.value} for workspace {subscription.workspace_id}",
         )
+    elif shortfall < 0:
+        logger.info(
+            f"{reason.value} paid down {-shortfall} of shortfall for workspace {subscription.workspace_id}",
+        )
     return applied
+
+
+async def outstanding_shortfall(db: AsyncSession, subscription_id) -> int:
+    await db.flush()
+    total = await db.execute(
+        select(func.coalesce(func.sum(BalanceEntry.shortfall_minor), 0)).where(
+            BalanceEntry.subscription_id == subscription_id
+        )
+    )
+    return int(total.scalar_one())
 
 
 async def ledger_balance(db: AsyncSession, subscription_id) -> int:

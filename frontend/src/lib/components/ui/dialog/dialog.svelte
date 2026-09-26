@@ -17,6 +17,7 @@
 		onBack?: () => void;
 		backLabel?: string;
 		onOpenChange?: (open: boolean) => void;
+		dismissible?: boolean;
 	}
 
 	let {
@@ -29,7 +30,8 @@
 		footer,
 		onBack,
 		backLabel,
-		onOpenChange
+		onOpenChange,
+		dismissible = true
 	}: Props = $props();
 
 	function handleOpenChange(value: boolean) {
@@ -48,6 +50,8 @@
 			class="glass-overlay data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out fixed inset-0 z-(--z-modal)"
 		/>
 		<Dialog.Content
+			escapeKeydownBehavior={dismissible ? 'close' : 'ignore'}
+			interactOutsideBehavior={dismissible ? 'close' : 'ignore'}
 			class={cn(
 				'glass border-border shadow-soft-lg @container fixed top-[max(5dvh,env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] bottom-[max(5dvh,env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] z-(--z-modal) m-auto h-fit max-h-[calc(100dvh-max(5dvh,env(safe-area-inset-top))-max(5dvh,env(safe-area-inset-bottom)))] max-w-md overflow-y-auto rounded-xl border p-6',
 				className
@@ -80,7 +84,8 @@
 						</div>
 					</div>
 					<Dialog.Close
-						class="text-muted-foreground hover:bg-muted hover:text-foreground inline-flex shrink-0 items-center justify-center rounded-lg p-1.5 transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
+						disabled={!dismissible}
+						class="text-muted-foreground hover:bg-muted hover:text-foreground inline-flex shrink-0 items-center justify-center rounded-lg p-1.5 transition-colors disabled:pointer-events-none disabled:opacity-50 pointer-coarse:h-11 pointer-coarse:w-11"
 					>
 						<X class="h-4 w-4" />
 						<span class="sr-only">{m.common_close()}</span>

@@ -114,7 +114,8 @@ class PaymentReconciler:
                         logger.error(
                             f"Card charge for payment {payment_id} returned UNKNOWN and the provider still has "
                             f"no record of it. Leaving it PENDING so the subscription cannot be charged again "
-                            f"under a new key — resolve it in the provider cabinet."
+                            f"under a new key — check the provider cabinet, then record the verdict with "
+                            f"scripts/resolve_unknown_charge.py."
                         )
                         continue
                     if created_at <= max_age_cutoff:

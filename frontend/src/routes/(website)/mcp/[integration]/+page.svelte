@@ -20,26 +20,23 @@
 		heroSubtitle={msgs.heroSubtitle()}
 		intro={msgs.intro()}
 		steps={[
-			{
-				text: m.website_mcp_integration_step_key(),
-				hint: it.envHint,
-				code: MCP_API_KEY_ENV,
-				language: 'bash',
-				note: m.website_mcp_integration_key_private()
-			},
+			it.envHint === null
+				? { text: msgs.stepKey() }
+				: {
+						text: msgs.stepKey(),
+						code: { value: MCP_API_KEY_ENV, language: 'bash', hint: it.envHint },
+						note: m.website_mcp_integration_key_private()
+					},
 			{
 				text: msgs.stepAdd(),
-				hint: it.configHint,
-				code: it.configCode,
-				language: it.configLanguage,
-				note: m.website_mcp_access_guidance()
+				code: { value: it.configCode, language: it.configLanguage, hint: it.configHint }
 			},
-			{
-				text: msgs.stepUse(),
-				hint: m.website_mcp_integration_check(),
-				code: it.verifyCommand,
-				language: 'bash'
-			}
+			it.verifyCommand === null
+				? { text: msgs.stepUse() }
+				: {
+						text: msgs.stepUse(),
+						code: { value: it.verifyCommand, language: 'bash', hint: m.website_mcp_integration_check() }
+					}
 		]}
 		docsLabel={it.docsLabel}
 		docsUrl={it.docsUrl}

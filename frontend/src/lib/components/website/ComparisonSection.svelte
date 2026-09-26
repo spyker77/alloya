@@ -1,6 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/i18n/messages-website';
-	import { CircleAlert, CircleCheck, CircleX } from '@lucide/svelte';
+	import { ArrowRight, CircleAlert, CircleCheck, CircleX } from '@lucide/svelte';
 	import SectionHeading from './SectionHeading.svelte';
 
 	type Verdict = 'win' | 'loss' | 'caveat';
@@ -78,5 +78,15 @@
 				</div>
 			{/each}
 		</div>
+
+		<p class="mt-8 text-center text-sm">
+			<a
+				href="/technology"
+				class="text-primary hover:text-primary/80 inline-flex items-center gap-1 font-medium transition-colors"
+			>
+				{m.website_vslegacy_technology_link()}
+				<ArrowRight class="h-3.5 w-3.5" aria-hidden="true" />
+			</a>
+		</p>
 	</div>
 </section>

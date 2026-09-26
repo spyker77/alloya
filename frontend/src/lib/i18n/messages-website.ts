@@ -1196,7 +1196,7 @@ export const website_technology_alloya_f7 = (): string => 'Проверяет о
 export const website_technology_alloya_label = (): string => 'Движок аллоя';
 export const website_technology_alloya_title = (): string => 'Ведёт разговор';
 export const website_technology_benchmark_subtitle = (): string =>
-	'В каждой паре звонков одинаковые вопрос, голос и шум. Конец фразы определяет либо наш движок, либо встроенное определение голосовой модели.';
+	'Пары одинаковых звонков: конец фразы определяет движок аллоя или сама модель.';
 export const website_technology_benchmark_title = (): string => 'Проверено на звонках в шуме.';
 export const website_technology_calls = (p: { count: number }): string =>
 	`${p.count} ${plural(p.count, { one: 'звонок', few: 'звонка', many: 'звонков', other: 'звонка' })}`;
@@ -1204,41 +1204,32 @@ export const website_technology_cta_subtitle = (): string =>
 	'Оставьте номер на главной, и ассистент позвонит. Перебейте его на полуслове — он услышит.';
 export const website_technology_cta_title = (): string => 'Услышьте сами.';
 export const website_technology_hero_subtitle = (): string =>
-	'Яндекс распознаёт речь, формулирует ответ и произносит его. Мы решаем, когда ассистенту говорить, а когда слушать, — и проверяем это на звонках в шуме.';
-export const website_technology_hero_title = (): string => 'Нейросети Яндекса. Разговор ведём мы.';
-export const website_technology_limits_cafe_answers = (p: { alloya: string; baseline: string }): string =>
-	`В шумном кафе, где рядом разговаривают, ассистент отвечает на вопрос примерно в половине звонков: ${p.alloya}, у встроенного определения — ${p.baseline}; такая разница в пределах разброса`;
-export const website_technology_limits_sample = (p: { calls: number }): string =>
-	`${p.calls} ${plural(p.calls, { one: 'звонок', few: 'звонка', many: 'звонков', other: 'звонка' })} на условие дают разброс до ±15 процентных пунктов — меньшие различия мы не выдаём за преимущество`;
-export const website_technology_limits_silent_caller = (p: { alloya: string; baseline: string }): string =>
-	`Если собеседник молчит, а рядом разговаривают, ассистент чаще всего отвечает соседям: ${p.alloya}, у встроенного определения — ${p.baseline}`;
-export const website_technology_limits_tail = (): string =>
-	'В шуме улицы, метро и кафе заметного выигрыша в скорости нет, а самые долгие 10% ответов у нас медленнее';
-export const website_technology_limits_title = (): string => 'Где мы пока не лучше.';
-export const website_technology_meta_description = (): string =>
-	'Нейросети Яндекса и движок разговора аллоя: когда ИИ-ассистенту говорить, а когда слушать. Замеры на звонках в шуме — с методикой и ограничениями.';
+	'Яндекс распознаёт речь, формулирует ответ и произносит его. Когда ассистенту говорить, а когда слушать, решает аллоя.';
+export const website_technology_hero_title = (): string => 'Нейросети Яндекса. Разговор ведёт аллоя.';
+export const website_technology_meta_description = (p: { alloya: string; baseline: string }): string =>
+	`Нейросети Яндекса и движок аллоя: когда ИИ-ассистенту говорить, а когда слушать. В кафе реже отвечает на чужие разговоры: ${p.alloya} ответа за звонок против ${p.baseline}.`;
 export const website_technology_meta_title = (): string => 'Технологии голосового ИИ-ассистента · аллоя';
-export const website_technology_method_body = (p: { date: string; calls: string; pairs: number }): string =>
-	`${p.date}: ${p.calls} через телефонную линию тестового стенда в голосовую модель Яндекса, ${p.pairs} ${plural(p.pairs, { one: 'пара', few: 'пары', many: 'пар', other: 'пары' })}. Звонящий задаёт один из 16 вопросов о салоне — цены, адрес, часы работы, оплата, парковка — одним из 12 голосов синтезатора речи (шесть голосов на двух скоростях) поверх записи шума улицы, метро или кафе; вопрос, голос и шум в паре одинаковы. Ассистент салона отвечает по своей базе знаний, и ответ засчитан, если в нём прозвучал нужный факт из базы. Звонки пары отличаются только тем, кто решает, что собеседник договорил: наш движок или встроенное определение голосовой модели. Время — от конца фразы собеседника до первого звука ответа. Абсолютные значения зависят от линии стенда, поэтому показываем разницу.`;
-export const website_technology_method_title = (): string => 'Как мерили';
+export const website_technology_method_body = (p: { perCondition: string }): string =>
+	`Звонящий задаёт один из 16 вопросов о салоне одним из 12 синтезированных голосов. Ответ засчитан, если прозвучал нужный факт из базы знаний. Время — от конца фразы до первого звука ответа; оно зависит от линии стенда, поэтому показываем разницу. ${p.perCondition} на условие дают разброс до ±15 процентных пунктов — меньшие различия не выдаём за преимущество.`;
 export const website_technology_outof = (p: { hits: number; total: number }): string => `${p.hits} из ${p.total}`;
 export const website_technology_row_cafe = (): string => 'Кафе: шум и разговор за соседним столиком';
+export const website_technology_row_cafesilent = (): string => 'Кафе: звонящий молчит, рядом громко говорят';
 export const website_technology_row_clean = (): string => 'Тишина';
 export const website_technology_row_metro = (): string => 'Метро, шум на 5 дБ тише голоса';
 export const website_technology_row_street0 = (): string => 'Улица, шум громкостью с голос';
 export const website_technology_row_street10 = (): string => 'Улица, шум на 10 дБ тише голоса';
 export const website_technology_row_talkover = (): string => 'Вопрос поверх приветствия ассистента';
 export const website_technology_split_subtitle = (): string =>
-	'Нейросеть умеет слушать и говорить. Разговаривать по телефону её учим мы.';
+	'Нейросети умеют слушать и говорить. Разговаривать по телефону их учит аллоя.';
 export const website_technology_split_title = (): string => 'Кто что делает.';
 export const website_technology_stat_bystander_label = (p: { baseline: string }): string =>
-	`ответа соседям за звонок, когда вопрос звучит на фоне чужого разговора, — против ${p.baseline} у встроенного определения`;
+	`ответа на чужие разговоры за звонок в кафе — против ${p.baseline} у встроенного определения`;
 export const website_technology_stat_quiet_speed_label = (): string => 'раньше первый ответ в тишине — медиана';
 export const website_technology_stat_source = (p: { date: string; calls: string }): string =>
-	`Замеры ${p.date}, ${p.calls}. Как мерили — ниже.`;
+	`Замеры ${p.date}, ${p.calls}.`;
 export const website_technology_stat_speed_label = (): string => 'раньше первый ответ — медиана по всем условиям';
 export const website_technology_table_caption = (p: { total: number }): string =>
-	`Ответил на вопрос — звонков из ${p.total}; время — насколько раньше прозвучал первый ответ, прочерк — разница в пределах разброса`;
+	`В колонках — сколько звонков из ${p.total} получили ответ на вопрос, а когда звонящий молчит — в скольких ассистент не ответил на чужие разговоры. Прочерк — разница в пределах разброса.`;
 export const website_technology_table_col_alloya = (): string => 'Движок аллоя';
 export const website_technology_table_col_baseline = (): string => 'Встроенное определение';
 export const website_technology_table_col_condition = (): string => 'Условие';
@@ -1254,7 +1245,7 @@ export const website_technology_testing_redfirst_description = (): string =>
 	'Каждую найденную ошибку сначала воспроизводим тестом и только потом чиним — так она не вернётся незаметно.';
 export const website_technology_testing_redfirst_title = (): string => 'Сначала тест, потом исправление';
 export const website_technology_testing_simulated_description = (): string =>
-	'Каждое изменение проходит тысячи разговоров с паузами, перебиваниями, шумом и сбоями связи — до того, как попадёт к вам.';
+	'Каждое изменение проходит тысячи разговоров с паузами, перебиваниями, шумом и сбоями связи.';
 export const website_technology_testing_simulated_title = (): string => 'Тысячи смоделированных звонков';
 export const website_technology_testing_subtitle = (): string =>
 	'Ошибку в разговоре дешевле поймать до звонка вашего клиента.';
@@ -1264,7 +1255,7 @@ export const website_technology_yandex_f2 = (): string => 'Языковая мо
 export const website_technology_yandex_f3 = (): string => 'Синтез естественного голоса';
 export const website_technology_yandex_f4 = (): string => 'Поиск по вашим документам';
 export const website_technology_yandex_label = (): string => 'Нейросети Яндекса';
-export const website_technology_yandex_title = (): string => 'Слышит и говорит';
+export const website_technology_yandex_title = (): string => 'Слышат и говорят';
 export const website_testcall_callended = (): string => 'Звонок завершён';
 export const website_testcall_consent = (): string =>
 	'Позвонит через пару секунд — спрашивайте о чём угодно. Один звонок, без спама.';
@@ -1557,7 +1548,7 @@ export const website_verticals_kliniki_hero_subtitle = (): string =>
 export const website_verticals_kliniki_hero_title = (): string =>
 	'Пациент дозванивается с первого раза — даже в пиковый час.';
 export const website_verticals_kliniki_meta_description = (): string =>
-	'ИИ-ассистент для клиники и стоматологии: отвечает на звонки пациентов круглосуточно, рассказывает о приёме по вашей базе знаний, принимает просьбу перезвонить и передаёт итог звонка администратору.';
+	'ИИ-ассистент для клиники и стоматологии: круглосуточно отвечает пациентам, рассказывает о приёме по вашей базе знаний и передаёт итог звонка администратору.';
 export const website_verticals_kliniki_meta_title = (): string =>
 	'ИИ-телефонный ассистент для клиник и стоматологий · аллоя';
 export const website_verticals_kliniki_nav_label = (): string => 'Медицина';
@@ -1894,6 +1885,7 @@ export const website_vslegacy_legacy_point4 = (): string => 'Любая прав
 export const website_vslegacy_legacy_point5 = (): string => 'Реклама привела звонок — бот его слил';
 export const website_vslegacy_legacy_point6 = (): string => 'Зато предсказуем: скажет ровно то, что заложили';
 export const website_vslegacy_subtitle = (): string => 'Скрипт против разговора.';
+export const website_vslegacy_technology_link = (): string => 'Как мы это проверяем';
 export const website_vslegacy_title = (): string => 'Не из тех роботов.';
 
 export const website_nav_mcp = (): string => 'MCP';
@@ -1932,8 +1924,6 @@ export const website_mcp_tool_search_desc = (): string => 'Полнотекст�
 export const website_mcp_connect_title = (): string => 'Как подключить.';
 export const website_mcp_connect_desc = (): string =>
 	'Создайте API-ключ в настройках аллоя и добавьте сервер в конфигурацию агента.';
-export const website_mcp_access_guidance = (): string =>
-	'Доступ агента определяется ролью API-ключа. По запросу он получает данные звонков, включая расшифровки и ссылки на записи. Учитывайте, где агент и его модель обрабатывают эти данные.';
 export const website_mcp_inspector_title = (): string => 'Проверьте подключение.';
 export const website_mcp_inspector_desc = (): string =>
 	'Откройте официальный MCP Inspector, укажите адрес сервера и ключ — увидите доступные инструменты и сможете вызвать их вручную, ещё до подключения агента.';
@@ -1947,10 +1937,10 @@ export const website_mcp_faq_a1 = (): string =>
 	'Это подключение вашего ИИ-агента к телефонии аллоя. Агент передаёт задачу, голосовой ассистент аллоя проводит звонок. Через MCP агент получает результаты и может запросить расшифровку или запись.';
 export const website_mcp_faq_q2 = (): string => 'Каких ИИ-агентов можно подключить?';
 export const website_mcp_faq_a2 = (): string =>
-	'Любого MCP-совместимого: Claude Desktop, Cursor, VS Code, Gemini CLI, DeepSeek Harness, а также агентов на базе OpenClaw, Hermes и собственных решений.';
+	'Любого MCP-совместимого: Yandex AI Studio, Claude Desktop, Cursor, VS Code, Gemini CLI, DeepSeek Harness, а также агентов на базе OpenClaw, Hermes и собственных решений.';
 export const website_mcp_faq_q3 = (): string => 'Как агент аутентифицируется?';
 export const website_mcp_faq_a3 = (): string =>
-	'По API-ключу рабочего пространства — как Bearer-токен в заголовке Authorization. Создайте ключ в настройках и укажите адрес MCP-сервера в конфигурации агента.';
+	'По API-ключу рабочего пространства — в заголовке X-API-Key, как в REST API, или как Bearer-токен в заголовке Authorization. Создайте ключ в настройках и укажите адрес MCP-сервера в конфигурации агента.';
 export const website_mcp_faq_q4 = (): string => 'Может ли агент совершать настоящие звонки?';
 export const website_mcp_faq_a4 = (): string =>
 	'Да, через инструмент make_call. Действуют те же проверки, что и в панели: разрешённые направления, баланс и подключённый номер рабочего пространства.';
@@ -1960,6 +1950,7 @@ export const website_mcp_faq_a5 = (): string =>
 
 export const website_mcp_integrations_title = (): string => 'Подключите своего агента.';
 export const website_mcp_integrations_subtitle = (): string => 'Пошаговые инструкции для популярных ИИ-агентов.';
+export const website_mcp_integration_aistudio_desc = (): string => 'Платформа ИИ-агентов Яндекса.';
 export const website_mcp_integration_openclaw_desc = (): string => 'Автономный ИИ-агент OpenClaw.';
 export const website_mcp_integration_hermes_desc = (): string => 'Открытый ИИ-агент от Nous Research.';
 
@@ -1969,6 +1960,21 @@ export const website_mcp_integration_step_key = (): string =>
 export const website_mcp_integration_key_private = (): string => 'Замените <ваш ключ> на API-ключ. Не публикуйте его.';
 export const website_mcp_integration_check = (): string => 'Проверка подключения';
 export const website_mcp_integration_docs_prefix = (): string => 'Подробнее — в документации:';
+
+export const website_mcp_aistudio_meta_title = (): string => 'Голосовая телефония для Yandex AI Studio · аллоя';
+export const website_mcp_aistudio_meta_description = (): string =>
+	'Подключите агентов Yandex AI Studio к телефонии аллоя через MCP Hub. Поручайте звонки голосовому ассистенту и получайте результаты. Настройка и проверка.';
+export const website_mcp_aistudio_hero_title = (): string => 'Подключите Yandex AI Studio к телефонии.';
+export const website_mcp_aistudio_hero_subtitle = (): string =>
+	'Звонки, расшифровки и результаты — прямо в агентах AI Studio.';
+export const website_mcp_aistudio_intro = (): string =>
+	'Поручите агенту AI Studio телефонную задачу и получите результат. Сам разговор ведёт выбранный вами голосовой ассистент аллоя, а сервер подключается к агенту через MCP Hub.';
+export const website_mcp_aistudio_step_key = (): string =>
+	'Создайте API-ключ в настройках аллоя. В AI Studio он станет токеном доступа — не публикуйте его.';
+export const website_mcp_aistudio_step_add = (): string =>
+	'В AI Studio откройте Agent Atelier → «MCP-серверы», нажмите «Создать MCP-сервер» и выберите «Внешний MCP-сервер». Задайте имя латиницей, например alloya. Нажмите «Создать» и укажите параметры подключения со своим ключом:';
+export const website_mcp_aistudio_step_use = (): string =>
+	'Нажмите «Подключиться», отметьте инструменты аллоя и сохраните сервер. Подключите его к агенту и попросите показать список ассистентов — эта проверка никому не звонит.';
 
 export const website_mcp_openclaw_meta_title = (): string => 'Голосовая телефония для OpenClaw · аллоя';
 export const website_mcp_openclaw_meta_description = (): string =>

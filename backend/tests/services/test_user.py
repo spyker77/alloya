@@ -15,6 +15,7 @@ from src.models.workspace_membership import WorkspaceMembership
 from src.models.workspace_membership_event import WorkspaceMembershipEvent
 from src.schemas.user import UserUpdate
 from src.security.jwt import RESET_TOKEN_TTL, create_access_token, create_refresh_token, decode_reset_token
+from src.services.compliance import RentalInFlightPreventsDeletion
 from src.services.email import send_password_reset_email
 from src.services.user import UserService
 from src.services.workspace import LastOwnerError, WorkspaceService
@@ -301,6 +302,28 @@ async def test_delete_solo_owner_pools_rented_phones_before_cascade(
     pooled = (await db_session.execute(select(PhoneNumber).where(PhoneNumber.id == rented.id))).scalar_one()
     assert pooled.status == PhoneNumberStatusEnum.POOLED
     assert pooled.workspace_id is None
+
+
+async def test_deleting_the_account_waits_for_a_number_still_being_connected(
+    db_session,
+    create_test_user,
+    create_phone_number,
+):
+    user = await create_test_user()
+    connecting = await create_phone_number(
+        owner=user,
+        phone_number="+74950000702",
+        source=PhoneNumberSourceEnum.PROVIDER_RENTED,
+        status=PhoneNumberStatusEnum.PROVISIONING,
+        country_code="RU",
+    )
+    connecting_id = connecting.id
+
+    with pytest.raises(RentalInFlightPreventsDeletion):
+        await UserService(db_session).delete_user(user.user.id)
+
+    assert await db_session.get(Workspace, user.workspace_id) is not None
+    assert await db_session.get(PhoneNumber, connecting_id) is not None
 
 
 async def test_delete_co_owner_retains_workspace(db_session, create_test_user, member_in_workspace):

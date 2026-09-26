@@ -3,6 +3,9 @@ import queue
 import subprocess
 import threading
 import time
+from dataclasses import dataclass
+
+import numpy as np
 
 from src.config import CONFIG
 from src.enums.telephony import AudioSourceEnum
@@ -12,9 +15,26 @@ from src.handlers.call_helpers.pcm_audio import compute_peaks, pcm16_mix
 logger = logging.getLogger(__name__)
 
 FRAME_SECONDS = AUDIO.FRAME_BYTES / (AUDIO.SAMPLE_RATE * 2)
+RECORDING_CHANNELS = 2
 
 
-def encode_pcm_to_mp3(pcm_bytes: bytes) -> bytes | None:
+@dataclass(frozen=True)
+class CallRecording:
+    mp3: bytes | None
+    peaks: list[float]
+    duration: float
+
+
+def interleave_channels(caller_pcm: bytes, ours_pcm: bytes) -> bytes:
+    length = max(len(caller_pcm), len(ours_pcm)) // 2
+    tracks = np.zeros((length, RECORDING_CHANNELS), dtype=np.int16)
+    for channel, pcm in enumerate((caller_pcm, ours_pcm)):
+        samples = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype=np.int16)
+        tracks[: len(samples), channel] = samples
+    return tracks.tobytes()
+
+
+def encode_call_recording(caller_pcm: bytes, ours_pcm: bytes) -> bytes | None:
     result = subprocess.run(
         [
             "ffmpeg",
@@ -27,7 +47,7 @@ def encode_pcm_to_mp3(pcm_bytes: bytes) -> bytes | None:
             "-ar",
             str(AUDIO.SAMPLE_RATE),
             "-ac",
-            "1",
+            str(RECORDING_CHANNELS),
             "-i",
             "pipe:0",
             "-ar",
@@ -35,14 +55,14 @@ def encode_pcm_to_mp3(pcm_bytes: bytes) -> bytes | None:
             "-b:a",
             AUDIO.MP3_BITRATE,
             "-metadata",
-            f"comment=AI-generated voice call recorded by {CONFIG.PUBLIC_LEGAL_ENTITY_NAME_LATIN}. This audio contains synthetic speech produced by an AI system.",
+            f"comment=AI-generated voice call recorded by {CONFIG.PUBLIC_LEGAL_ENTITY_NAME_LATIN}. This audio contains synthetic speech produced by an AI system. Left channel: the caller. Right channel: the assistant and, after a transfer, the employee.",
             "-metadata",
             "artist=аллоя AI Assistant",
             "-f",
             "mp3",
             "pipe:1",
         ],
-        input=pcm_bytes,
+        input=interleave_channels(caller_pcm, ours_pcm),
         capture_output=True,
         timeout=60,
     )
@@ -53,16 +73,13 @@ def encode_pcm_to_mp3(pcm_bytes: bytes) -> bytes | None:
 
 
 class CallRecorder:
-    @staticmethod
-    def compute_peaks(pcm_data: bytes | bytearray, num_peaks: int) -> list[float]:
-        return compute_peaks(pcm_data, num_peaks)
-
     def __init__(self):
         self.in_queue: queue.Queue[bytes] = queue.Queue()
         self.out_queue: queue.Queue[bytes] = queue.Queue()
         self._in_buf = bytearray()
         self._out_buf = bytearray()
-        self._record_buf = bytearray()
+        self._caller_track = bytearray()
+        self._ours_track = bytearray()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -85,17 +102,12 @@ class CallRecorder:
         return frame + b"\x00" * (AUDIO.FRAME_BYTES - len(frame))
 
     def _write_frame(self) -> None:
-        in_frame = self._take_frame(self._in_buf)
-        out_frame = self._take_frame(self._out_buf)
-        try:
-            mixed = pcm16_mix(in_frame, out_frame)
-        except Exception:
-            mixed = in_frame if in_frame.strip(b"\x00") else out_frame
-        self._record_buf.extend(mixed)
+        self._caller_track.extend(self._take_frame(self._in_buf))
+        self._ours_track.extend(self._take_frame(self._out_buf))
 
     def _advance_timeline(self, elapsed: float) -> None:
         due = int(elapsed / FRAME_SECONDS)
-        while len(self._record_buf) // AUDIO.FRAME_BYTES < due:
+        while len(self._caller_track) // AUDIO.FRAME_BYTES < due:
             self._write_frame()
 
     def start(self) -> None:
@@ -117,7 +129,7 @@ class CallRecorder:
         self._thread.start()
 
     def get_offset_ms(self) -> int:
-        return len(self._record_buf) // 16
+        return len(self._caller_track) // 16
 
     def enqueue(self, source: AudioSourceEnum, pcm16_bytes: bytes) -> None:
         if not pcm16_bytes:
@@ -127,7 +139,7 @@ class CallRecorder:
             return
         self.out_queue.put(pcm16_bytes)
 
-    def stop_and_get_mp3(self) -> tuple[bytes | None, list[float], float]:
+    def stop(self) -> CallRecording:
         self._stop_event.set()
 
         if self._thread:
@@ -135,18 +147,16 @@ class CallRecorder:
             if self._thread.is_alive():
                 logger.warning("Call recorder thread did not shut down gracefully")
 
-        if not self._record_buf:
-            return None, [], 0.0
+        if not self._caller_track:
+            return CallRecording(None, [], 0.0)
 
-        peaks = self.compute_peaks(self._record_buf, AUDIO.WAVEFORM_PEAKS)
+        caller = bytes(self._caller_track)
+        ours = bytes(self._ours_track)
+        self._caller_track.clear()
+        self._ours_track.clear()
 
-        pcm_bytes = bytes(self._record_buf)
-        self._record_buf.clear()
-
-        duration = len(pcm_bytes) / (AUDIO.SAMPLE_RATE * 2)
-
-        mp3 = encode_pcm_to_mp3(pcm_bytes)
-        if mp3 is None:
-            return None, peaks, duration
-
-        return mp3, peaks, duration
+        return CallRecording(
+            mp3=encode_call_recording(caller, ours),
+            peaks=compute_peaks(pcm16_mix(caller, ours), AUDIO.WAVEFORM_PEAKS),
+            duration=len(caller) / (AUDIO.SAMPLE_RATE * 2),
+        )
