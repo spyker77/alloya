@@ -153,7 +153,7 @@ DISFLUENT_UTTERANCES = [
     "Расскажите какие у вас есть варианты по... ну... по чистке лица для чувствительной кожи",
 ]
 
-VOICES = [("marina", "neutral"), ("alexander", "neutral"), ("julia", "strict"), ("dasha", "friendly")]
+VOICES = [("sofia", "casual"), ("denis", "neutral"), ("irina", "formal"), ("vera", "casual")]
 
 
 def stt_handle():

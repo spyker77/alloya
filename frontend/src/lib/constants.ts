@@ -98,34 +98,11 @@ export type SubscriptionStatusType = SubscriptionStatusEnum;
 
 export type PaymentStatusType = PaymentStatusEnum;
 
-export const VOICES = [
-	'marina',
-	'dasha',
-	'alena',
-	'jane',
-	'julia',
-	'lera',
-	'masha',
-	'omazh',
-	'ermil',
-	'zahar',
-	'alexander',
-	'kirill',
-	'anton'
-] as const;
+export const VOICES = ['sofia', 'vera', 'vasily', 'sergey', 'denis', 'irina'] as const;
 export type VoiceType = (typeof VOICES)[number];
 
-export const FEMININE_VOICES: readonly VoiceType[] = [
-	'marina',
-	'dasha',
-	'alena',
-	'jane',
-	'julia',
-	'lera',
-	'masha',
-	'omazh'
-] as const;
-export const MASCULINE_VOICES: readonly VoiceType[] = ['ermil', 'zahar', 'alexander', 'kirill', 'anton'] as const;
+export const FEMININE_VOICES: readonly VoiceType[] = ['sofia', 'vera', 'irina'] as const;
+export const MASCULINE_VOICES: readonly VoiceType[] = ['vasily', 'sergey', 'denis'] as const;
 
 export const STATUS_PRIORITY: Record<string, number> = {
 	[CallStatus.COMPLETED]: 1,
@@ -152,7 +129,7 @@ export function validateCron(expression: string): boolean {
 
 export const COMPLETED_CALL_REMOVAL_DELAY_MS = 60000;
 
-export const DEFAULT_VOICE: VoiceType = 'marina';
+export const DEFAULT_VOICE: VoiceType = 'sofia';
 
 export function coerceVoice(v: string | null | undefined): VoiceType {
 	return (VOICES as readonly string[]).includes(v ?? '') ? (v as VoiceType) : DEFAULT_VOICE;

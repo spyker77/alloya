@@ -4,11 +4,11 @@ import { integrationStatusLabel, translateKey, voiceLabel } from '$lib/i18n/look
 
 describe('voiceLabel', () => {
 	it('renders Yandex voices in Cyrillic', () => {
-		expect(voiceLabel('masha')).toBe('Маша');
-		expect(voiceLabel('dasha')).toBe('Даша');
-		expect(voiceLabel('alena')).toBe('Алёна');
-		expect(voiceLabel('alexander')).toBe('Александр');
-		expect(voiceLabel('anton')).toBe('Антон');
+		expect(voiceLabel('sofia')).toBe('Софья');
+		expect(voiceLabel('vera')).toBe('Вера');
+		expect(voiceLabel('irina')).toBe('Ирина');
+		expect(voiceLabel('denis')).toBe('Денис');
+		expect(voiceLabel('sergey')).toBe('Сергей');
 	});
 
 	it('case-insensitive for Yandex map lookup', () => {

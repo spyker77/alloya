@@ -194,7 +194,13 @@ const YANDEX_VOICE_LABELS: Record<string, string> = {
 	zahar: 'Захар',
 	alexander: 'Александр',
 	kirill: 'Кирилл',
-	anton: 'Антон'
+	anton: 'Антон',
+	sofia: 'Софья',
+	vera: 'Вера',
+	vasily: 'Василий',
+	sergey: 'Сергей',
+	denis: 'Денис',
+	irina: 'Ирина'
 };
 
 export function voiceLabel(voice: string): string {
@@ -210,7 +216,12 @@ const AMPLUA_LABELS: Record<string, () => string> = {
 	friendly: m.assistants_form_amplua_friendly,
 	strict: m.assistants_form_amplua_strict,
 	evil: m.assistants_form_amplua_evil,
-	whisper: m.assistants_form_amplua_whisper
+	whisper: m.assistants_form_amplua_whisper,
+	casual: m.assistants_form_amplua_casual,
+	support: m.assistants_form_amplua_support,
+	sales: m.assistants_form_amplua_sales,
+	formal: m.assistants_form_amplua_formal,
+	narrator: m.assistants_form_amplua_narrator
 };
 
 export function ampluaLabel(amplua: string): string {

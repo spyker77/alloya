@@ -893,7 +893,7 @@ def _assistant_defaults(**overrides) -> dict:
     data = {
         "name": f"Assistant {uuid4()}",
         "system_prompt": "You are a helpful AI assistant with full context.",
-        "voice": YandexVoiceEnum.MARINA.value,
+        "voice": YandexVoiceEnum.SOFIA.value,
         "first_message_mode": FirstMessageModeEnum.USER_SPEAKS_FIRST.value,
         "recording_enabled": True,
         "recording_consent_message": "This call is being recorded for quality assurance.",
@@ -923,7 +923,7 @@ def assistant_config_factory(test_user):
             "name": "Test Assistant",
             "system_prompt": "You are a helpful assistant.",
             "raw_system_prompt": "You are a helpful assistant.",
-            "voice": YandexVoiceEnum.MARINA,
+            "voice": YandexVoiceEnum.SOFIA,
             "enabled_builtin_tools": [],
             "first_message_mode": FirstMessageModeEnum.USER_SPEAKS_FIRST,
         }
@@ -1013,7 +1013,7 @@ async def create_call(db_session, test_user):
             "assistant_config": {
                 "workspace_id": str(target_user.workspace_id),
                 "name": "Test Assistant",
-                "voice": YandexVoiceEnum.MARINA.value,
+                "voice": YandexVoiceEnum.SOFIA.value,
                 "system_prompt": "You are a helpful assistant.",
                 "raw_system_prompt": "You are a helpful assistant.",
             },
@@ -2581,7 +2581,7 @@ async def control_handler():
         name="Координатор",
         specialty=None,
         description="Принимаю входящие звонки",
-        voice="marina",
+        voice="sofia",
     )
     handler.call = SimpleNamespace(
         workspace_id=uuid4(),

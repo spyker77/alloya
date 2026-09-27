@@ -24,9 +24,9 @@ These suites are deliberately a **risk-triggered local gate**, not part of `make
 target after changing the path it owns (telephony signalling, media teardown/playback, VAD, control-plane
 recovery, provider protocol, recording or deployment wiring). Run `make e2e-matrix` when a cross-cutting
 change spans several of those seams. This keeps the fast gate fast without pretending the expensive stack
-has no value. The matrix is five stacks that run at the same time: `e2e-core`, `e2e-faults`, `e2e-journeys`
-and `e2e-carrier` partition the fake-provider suites by marker (`E2E_*_MARKERS` in the Makefile; `e2e-all` is
-their union on one stack, sequentially, for a machine that cannot host five), and `e2e-replyecho-noaec` keeps its
+has no value. The matrix is six stacks that run at the same time: `e2e-core`, `e2e-faults`, `e2e-journeys`,
+`e2e-carrier-echo` and `e2e-carrier-monologue` partition the fake-provider suites by marker (`E2E_*_MARKERS` in the Makefile; `e2e-all` is
+their union on one stack, sequentially, for a machine that cannot host six), and `e2e-replyecho-noaec` keeps its
 own stack for the app-level echo-cancellation switch. Each stack is its own compose project with no published
 host ports, and everything a stack writes through the `./backend` bind mount — the spoken ledger, the fake
 knowledge store, the fake vendor's TLS certificate — lives under `backend/output/e2e/<project>/` (`E2E_STACK`),
@@ -103,6 +103,8 @@ One stack runs a whole marker group, so every suite is written as if another sui
   operator leg's own watchdog ended.
 
 What the fake provider «hears» on a commit: `caller_speech_present` looks at the committed audio — energy outside the fake voices' tones (120 Hz base; 700 Hz injected speech or 1100 Hz realtime reply) above a floor means a caller spoke. Only that evidence consumes the next scripted caller line. Without caller speech, a recent voiced reply or a clip in `FAKE_SPOKEN_LEDGER` supplies the echoed words; otherwise the transcript is empty. Expiry of `ECHO_WINDOW_S` cannot turn silence or unidentified echo into a caller sentence. Wire controls cover delayed greeting echo followed by real caller audio; the monologue suite requires one opening greeting and one answer. This deterministic stand-in is not a real-STT accuracy measurement.
+
+Short transport probes also need plausible script lengths. `fake_yandex.py:DEFAULT_CALLER_SCRIPT` fits the 1.2-second caller clip without borrowing trailing silence; `test_fake_yandex.py:test_the_original_single_utterance_marker_still_works` checks that bound. Longer semantic scenarios supply their own speech. Do not relax production transcript plausibility to accommodate an impossible fake utterance.
 
 `caller.py:caller_speech_pcm` decodes the frozen `caller-phrase.mp3` at the transport's rate. Recorded with SpeechKit v1, `filipp`, speed 1.0 on 2026-09-22: «Подскажите стоимость установки системы видеонаблюдения» (4.1055 s after decoding; recognition verified through SpeechKit at 8 kHz). Short transport probes use its opening; carrier talk-over uses the complete phrase. The old storage fixture `tests/test-audio.mp3` is an English whisper/ASMR demo, not a complete Russian caller question. The longer hesitation/echo tapes retain their dedicated recordings. `audio.py:speech_like_pcm` belongs to fake assistant voices, not the caller. Default-suite controls check the caller recording against the fake ASR discriminator at 8 kHz and 24 kHz, including mixed assistant echo.
 

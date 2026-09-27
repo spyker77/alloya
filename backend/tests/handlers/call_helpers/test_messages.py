@@ -13,10 +13,25 @@ from src.handlers.call_helpers.messages import (
     _rewind_offset,
     caller_transcript_delta,
     is_meaningful_transcript,
+    is_self_echo,
     revises_last_caller,
     revises_open_transcript,
 )
 from src.integrations.base import IntegrationOutcome
+
+
+@pytest.mark.parametrize(
+    ("heard", "spoken", "echo"),
+    [
+        ("хорошо", "Хорошо, добавил в список.", False),
+        ("да конечно", "Да, конечно, чем могу помочь?", False),
+        ("хорошо добавил в", "Хорошо, добавил в список.", True),
+        ("одну секунду", "Одну секунду.", True),
+        ("нет спасибо", "Хорошо, добавил в список.", False),
+    ],
+)
+def test_echo_needs_a_complete_line_or_substantial_overlap(heard, spoken, echo):
+    assert is_self_echo(heard, spoken) is echo
 
 
 def test_tool_actions_preserve_every_outcome_without_exposing_vendor_content():

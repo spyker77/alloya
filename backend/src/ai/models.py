@@ -74,6 +74,23 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
             Unit.INPUT_AUDIO_SECOND: 0.0264,
             Unit.OUTPUT_AUDIO_SECOND: 0.0203,
         },
+    ),
+    "speech-realtime-max-tts-live": ModelSpec(
+        id="speech-realtime-max-tts-live",
+        display_name="Speech Realtime Max TTS Live",
+        provider=ModelProviderEnum.YANDEX,
+        kind=ModelKind.REALTIME,
+        rpm=100,
+        currency=CurrencyEnum.RUB,
+        rates={
+            Unit.INPUT_TEXT_TOKEN: 300 / PER_M,
+            Unit.OUTPUT_TEXT_TOKEN: 500 / PER_M,
+            Unit.CACHED_INPUT_TEXT_TOKEN: 75 / PER_M,
+            Unit.TOOL_TEXT_TOKEN: 75 / PER_M,
+            Unit.FILE_SEARCH_REQUEST: 0.3,
+            Unit.INPUT_AUDIO_SECOND: 0.0264,
+            Unit.OUTPUT_AUDIO_SECOND: 0.05,
+        },
         voices=tuple(YandexVoiceEnum),
     ),
     "speechkit-stt-streaming": ModelSpec(
@@ -93,6 +110,15 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
         rpm=100,
         currency=CurrencyEnum.RUB,
         rates={Unit.SYNTHESIS_REQUEST: 0.1626},
+    ),
+    "speechkit-livetts-v3": ModelSpec(
+        id="speechkit-livetts-v3",
+        display_name="SpeechKit LiveTTS v3",
+        provider=ModelProviderEnum.YANDEX,
+        kind=ModelKind.SYNTHESIS,
+        rpm=100,
+        currency=CurrencyEnum.RUB,
+        rates={Unit.SYNTHESIS_REQUEST: 0.25},
     ),
     "gpt-6-sol": ModelSpec(
         id="gpt-6-sol",
@@ -142,12 +168,12 @@ DEFAULT_CHAT_MODEL = "gpt-6-sol"
 DEFAULT_AGENT_MODEL = "aliceai-llm-flash"
 DEFAULT_TRANSCRIPTION_MODEL = "gpt-transcribe"
 STREAMING_STT_MODEL = "speechkit-stt-streaming"
-SYNTHESIS_MODEL = "speechkit-tts-v3"
+SYNTHESIS_MODEL = "speechkit-livetts-v3"
 SYNTHESIS_CHARS_PER_REQUEST = 250
 
 REALTIME_TO_CHAT_MODEL: dict[str, str] = {
     "gpt-realtime-2.1": "gpt-6-sol",
-    "speech-realtime-260528": "aliceai-llm-flash",
+    "speech-realtime-max-tts-live": "aliceai-llm-flash",
 }
 
 

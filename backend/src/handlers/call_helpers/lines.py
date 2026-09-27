@@ -28,7 +28,7 @@ CALLBACK_CONFIRM_PREFIX = "Готово, перезвоним вам "
 CALLBACK_CONFIRM_DICTATED_PREFIX = "Готово, перезвоним на продиктованный номер "
 CALLBACK_MOVED_PREFIX = "Перенесли, перезвоним вам "
 CALLBACK_MOVED_DICTATED_PREFIX = "Перенесли, перезвоним на продиктованный номер "
-CALLBACK_SOON_WORDING = "в ближайшие минуты."
+CALLBACK_SOON_WORDING = "в ближайшие минуты"
 CALLBACK_NUMBER_REPEAT_LINE = "Я не расслышала номер полностью. Продиктуйте его, пожалуйста, ещё раз."
 CALLBACK_NUMBER_REPEAT_LINE_DTMF = (
     "Я не расслышала номер полностью. Продиктуйте его ещё раз — или наберите прямо на клавиатуре телефона, "

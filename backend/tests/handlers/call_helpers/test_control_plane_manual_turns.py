@@ -62,7 +62,7 @@ from src.handlers.call_helpers.realtime_provider import (
     YandexRealtimeProvider,
     resolve_turn_detection,
 )
-from src.handlers.call_helpers.response_output import FRAGMENT_CONTINUATION_INSTRUCTIONS
+from src.handlers.call_helpers.response_output import ENDPOINT_UNCERTAIN_INSTRUCTIONS
 from src.handlers.call_helpers.state import HeardSourceEnum
 from src.handlers.call_helpers.telephony.events import TelephonyMediaReceived
 from src.infrastructure.speechkit import SynthesizedSpeech
@@ -80,6 +80,7 @@ from tests.handlers._parity import (
     _wire_reconnect,
 )
 from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle_event
+from tests.handlers._turn_replay import spoken_turn
 from tests.handlers._wire import directed_requests, whisper_text
 
 FRAME_MS = 10
@@ -218,7 +219,7 @@ def test_every_configured_voice_survives_a_provider_switch(voice):
 
 
 def test_the_home_provider_leaves_its_own_voices_alone():
-    assert YandexRealtimeProvider().voice(YandexVoiceEnum.MARINA.value) == "marina"
+    assert YandexRealtimeProvider().voice(YandexVoiceEnum.SOFIA.value) == "sofia"
     assert OpenAIRealtimeProvider().voice(OpenAIVoiceEnum.ALLOY.value) == "alloy"
 
 
@@ -1177,7 +1178,7 @@ async def test_the_monitor_settles_a_detected_pause_after_audio_frames_stop(
     try:
         await asyncio.wait_for(handler._cp_silence_monitor_loop(), 2)
         assert sent(handler) == ["input_audio_buffer.commit", "conversation.item.create", "response.create"]
-        assert directed_requests(_provider_messages(handler)) == [FRAGMENT_CONTINUATION_INSTRUCTIONS]
+        assert directed_requests(_provider_messages(handler)) == [ENDPOINT_UNCERTAIN_INSTRUCTIONS]
         assert handler.caller_turn.state is CallerTurnState.AWAITING_REPLY
         assert handler.caller_turn.committed_reason is EndpointReasonEnum.CAP
     finally:
@@ -1310,6 +1311,77 @@ async def test_a_talk_over_that_lapsed_is_never_replayed_into_the_new_session(mo
     assert "input_audio_buffer.commit" not in wire_types(fresh)
     assert "response.create" not in wire_types(fresh)
     assert handler._cp_compensations[CompensationEnum.CALLER_AUDIO_REPLAYED.value] == 0
+
+
+@BOTH_LEGS
+async def test_reconnect_counts_only_audio_still_retained_after_configuration(monkeypatch, make):
+    handler, fresh = reconnecting(monkeypatch, make)
+    handler._cp_replay.max_seconds = 0.2
+    await spoken_turn(handler, 1.0, 0.99)
+    configure = handler._cp_send_reconnect_config
+
+    async def speak_during_configuration(ws, message):
+        await configure(ws, message)
+        await spoken_turn(handler, 1.0, 0.99)
+
+    handler._cp_send_reconnect_config = speak_during_configuration
+    await handler._cp_reconnect_session()
+    await settle(handler)
+
+    assert 0 < len(appended_audio(fresh)) <= 24000 * 2 * 0.2
+    assert wire_types(fresh).count("input_audio_buffer.commit") == 1
+    before = handler.update_call_messages.await_count
+    await provider_sends(
+        handler,
+        {
+            "type": "conversation.item.input_audio_transcription.completed",
+            "item_id": "item_unheard_reconnect_prefix",
+            "transcript": "Нужен мастер на завтра",
+        },
+    )
+    await settle(handler)
+
+    assert handler.update_call_messages.await_count == before
+    assert not any(row.speaker is SpeakerEnum.CALLER for row in handler.state.messages)
+    assert handler._cp_compensations[CompensationEnum.WORDLESS_TURN_RETRACTED.value] == 1
+
+
+@BOTH_LEGS
+async def test_a_reconnect_cannot_treat_potentially_coalesced_speech_as_a_new_instruction(monkeypatch, make):
+    handler, fresh = reconnecting(monkeypatch, make)
+    handler._launch_control_decision = MagicMock()
+    handler._cp_repeat_unclear_transcript = AsyncMock()
+    for _ in range(2):
+        await _feed_a_turn(handler)
+    await provider_sends(
+        handler,
+        {
+            "type": "conversation.item.input_audio_transcription.completed",
+            "item_id": "item-coalesced",
+            "transcript": "нужно пять лицензий нет десять",
+        },
+    )
+    assert len(handler._cp_replay.segments()) == 1
+    before = handler.update_call_messages.await_count
+    decisions = handler._launch_control_decision.call_count
+
+    await handler._cp_reconnect_session()
+    await settle(handler)
+    assert "input_audio_buffer.commit" in wire_types(fresh)
+    await provider_sends(
+        handler,
+        {
+            "type": "conversation.item.input_audio_transcription.completed",
+            "item_id": "item-replayed",
+            "transcript": "нет десять",
+        },
+    )
+    await handler._cp_await_tail()
+
+    handler._cp_repeat_unclear_transcript.assert_awaited_once()
+    assert handler.update_call_messages.await_count == before
+    assert handler._launch_control_decision.call_count == decisions
+    assert handler._cp_compensations[CompensationEnum.TRANSCRIPT_AMBIGUOUS.value] == 1
 
 
 @pytest.mark.parametrize("forced", [False, True])
@@ -1653,7 +1725,7 @@ def _provider_messages(handler) -> list[dict]:
     return [orjson.loads(c.args[0]) for c in handler.provider_ws.send.call_args_list]
 
 
-async def test_a_turn_cut_by_the_cap_is_answered_with_an_invitation_to_finish_not_a_re_ask(monkeypatch):
+async def test_a_cap_marks_endpoint_uncertainty_without_disabling_normal_tools(monkeypatch):
     handler = manual_handler(monkeypatch, complete=False, make=lambda: make_call_handler(clock=DrivenClock()))
 
     await handler._cp_caller_vad_event(VadEvent.SPEECH_STARTED)
@@ -1666,27 +1738,27 @@ async def test_a_turn_cut_by_the_cap_is_answered_with_an_invitation_to_finish_no
     await settle(handler)
 
     requests = [m for m in _provider_messages(handler) if m["type"] == "response.create"]
-    assert requests == [{"type": "response.create", "response": {"tool_choice": "none"}}]
-    assert directed_requests(_provider_messages(handler)) == [FRAGMENT_CONTINUATION_INSTRUCTIONS]
-    assert handler._cp_compensations[CompensationEnum.FRAGMENT_CONTINUATION.value] == 1
+    assert requests == [{"type": "response.create", "response": {"tool_choice": "auto"}}]
+    assert directed_requests(_provider_messages(handler)) == [ENDPOINT_UNCERTAIN_INSTRUCTIONS]
+    assert handler._cp_compensations[CompensationEnum.ENDPOINT_UNCERTAIN.value] == 1
 
 
 @pytest.mark.parametrize("make", [make_call_handler, make_web_handler], ids=["telephony", "web"])
-async def test_an_invitation_to_finish_is_withdrawn_before_the_callers_next_commit(monkeypatch, make):
+async def test_endpoint_uncertainty_is_withdrawn_before_the_callers_next_commit(monkeypatch, make):
     handler = manual_handler(monkeypatch, complete=True, make=lambda: make(clock=DrivenClock()))
     rate = handler._cp_audio_rate
     frame = b"\x00\x00" * (rate // 50)
 
     await handler._cp_run_caller_intent(NotifyCallerSpeaking(True))
-    await handler._cp_run_caller_intent(ForwardCallerAudio((frame,) * 50, rate))
+    await handler._cp_run_caller_intent(ForwardCallerAudio((frame,) * 50, rate, 50))
     await handler._cp_run_caller_intent(CommitCallerTurn(EndpointReasonEnum.CAP, 0.0, 0.0, 0, False))
     await handler._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, True))
     await handler._cp_run_caller_intent(NotifyCallerSpeaking(True))
-    await handler._cp_run_caller_intent(ForwardCallerAudio((frame,) * 40, rate))
+    await handler._cp_run_caller_intent(ForwardCallerAudio((frame,) * 40, rate, 40))
     await handler._cp_run_caller_intent(CommitCallerTurn(EndpointReasonEnum.MODEL, 0.99, 1.0, 0, False))
 
     wire = [m for m in _provider_messages(handler) if m["type"] != "input_audio_buffer.append"]
-    invitation = next(m for m in wire if whisper_text(m) == FRAGMENT_CONTINUATION_INSTRUCTIONS)
+    invitation = next(m for m in wire if whisper_text(m) == ENDPOINT_UNCERTAIN_INSTRUCTIONS)
     assert [m["type"] for m in wire] == [
         "input_audio_buffer.commit",
         "conversation.item.create",

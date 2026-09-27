@@ -112,7 +112,7 @@ class Config(BaseSettings):
     PRIMARY_CARD_PROVIDER: PaymentProviderEnum = Field(default=PaymentProviderEnum.CLOUDPAYMENTS)
 
     TELEPHONY_ECHO_CANCELLATION: bool = Field(default=True)
-    REALTIME_MODEL: str = Field(default="speech-realtime-260528")
+    REALTIME_MODEL: str = Field(default="speech-realtime-max-tts-live")
     EOU_MODEL_PATH: str = Field(default="/usr/local/share/alloya/smart-turn-v3.2.onnx")
     SPEECH_GATE_MODEL_PATH: str = Field(default="/usr/local/share/alloya/silero-vad.onnx")
     EOU_RUNG_THRESHOLDS: tuple[float, ...] = Field(default=(0.97, 0.96, 0.77))

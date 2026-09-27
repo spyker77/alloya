@@ -3215,6 +3215,40 @@
         }
       }
     },
+    "/api/voices": {
+      "get": {
+        "tags": [
+          "voices"
+        ],
+        "summary": "List Voices",
+        "description": "Возвращает голоса, совместимые с текущей моделью звонков.",
+        "operationId": "list_voices",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "title": "Response List Voices"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          },
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/voices/samples/{voice}/{amplua}": {
       "get": {
         "tags": [
@@ -8872,12 +8906,23 @@
               },
               {
                 "$ref": "#/components/schemas/YandexVoiceEnum"
+              },
+              {
+                "$ref": "#/components/schemas/RetiredYandexVoiceEnum"
               }
             ],
             "title": "Voice"
           },
           "amplua": {
-            "$ref": "#/components/schemas/YandexAmpluaEnum",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/YandexAmpluaEnum"
+              },
+              {
+                "$ref": "#/components/schemas/RetiredYandexAmpluaEnum"
+              }
+            ],
+            "title": "Amplua",
             "default": "neutral"
           },
           "enabled_builtin_tools": {
@@ -9033,7 +9078,7 @@
           "amplua": {
             "$ref": "#/components/schemas/YandexAmpluaEnum",
             "description": "Yandex voice persona (амплуа); must be compatible with the selected voice.",
-            "default": "neutral"
+            "default": "casual"
           },
           "first_message": {
             "anyOf": [
@@ -16080,6 +16125,36 @@
         ],
         "title": "ResetPasswordResponse"
       },
+      "RetiredYandexAmpluaEnum": {
+        "type": "string",
+        "enum": [
+          "good",
+          "friendly",
+          "strict",
+          "evil",
+          "whisper"
+        ],
+        "title": "RetiredYandexAmpluaEnum"
+      },
+      "RetiredYandexVoiceEnum": {
+        "type": "string",
+        "enum": [
+          "alena",
+          "alexander",
+          "anton",
+          "dasha",
+          "ermil",
+          "jane",
+          "julia",
+          "kirill",
+          "lera",
+          "marina",
+          "masha",
+          "omazh",
+          "zahar"
+        ],
+        "title": "RetiredYandexVoiceEnum"
+      },
       "RoleDefinitionResponse": {
         "properties": {
           "role": {
@@ -18206,30 +18281,23 @@
         "type": "string",
         "enum": [
           "neutral",
-          "good",
-          "friendly",
-          "strict",
-          "evil",
-          "whisper"
+          "casual",
+          "support",
+          "sales",
+          "formal",
+          "narrator"
         ],
         "title": "YandexAmpluaEnum"
       },
       "YandexVoiceEnum": {
         "type": "string",
         "enum": [
-          "marina",
-          "dasha",
-          "alena",
-          "jane",
-          "julia",
-          "lera",
-          "masha",
-          "omazh",
-          "ermil",
-          "zahar",
-          "alexander",
-          "kirill",
-          "anton"
+          "sofia",
+          "vera",
+          "vasily",
+          "sergey",
+          "denis",
+          "irina"
         ],
         "title": "YandexVoiceEnum"
       },

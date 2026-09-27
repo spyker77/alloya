@@ -19,47 +19,47 @@ _BASE = {
 
 
 def _payload(**overrides) -> dict:
-    data = {**_BASE, "voice": "marina", "amplua": "neutral"}
+    data = {**_BASE, "voice": "sofia", "amplua": "casual"}
     data.update(overrides)
     return data
 
 
-def test_default_amplua_neutral_with_compatible_voice_passes():
+def test_default_amplua_with_compatible_voice_passes():
     a = AssistantCreate(**_payload())
-    assert a.amplua == YandexAmpluaEnum.NEUTRAL
+    assert a.amplua == YandexAmpluaEnum.CASUAL
 
 
 def test_explicit_compatible_voice_amplua_passes():
-    a = AssistantCreate(**_payload(voice="dasha", amplua="good"))
-    assert a.voice == YandexVoiceEnum.DASHA
-    assert a.amplua == YandexAmpluaEnum.GOOD
+    a = AssistantCreate(**_payload(voice="sergey", amplua="sales"))
+    assert a.voice == YandexVoiceEnum.SERGEY
+    assert a.amplua == YandexAmpluaEnum.SALES
 
 
 def test_incompatible_voice_amplua_raises():
     with pytest.raises(ValidationError) as exc_info:
-        AssistantCreate(**_payload(voice="zahar", amplua="whisper"))
+        AssistantCreate(**_payload(voice="sofia", amplua="neutral"))
 
     assert "Выбранное амплуа не поддерживается этим голосом. Выберите другое амплуа" in str(exc_info.value)
 
 
-def test_whisper_only_on_marina():
-    AssistantCreate(**_payload(voice="marina", amplua="whisper"))
+def test_narrator_only_on_irina():
+    AssistantCreate(**_payload(voice="irina", amplua="narrator"))
     with pytest.raises(ValidationError):
-        AssistantCreate(**_payload(voice="dasha", amplua="whisper"))
+        AssistantCreate(**_payload(voice="sofia", amplua="narrator"))
 
 
-def test_masha_lacks_neutral_requires_explicit_amplua():
+def test_sofia_lacks_neutral():
     with pytest.raises(ValidationError):
-        AssistantCreate(**_payload(voice="masha", amplua="neutral"))
-    AssistantCreate(**_payload(voice="masha", amplua="good"))
+        AssistantCreate(**_payload(voice="sofia", amplua="neutral"))
+    AssistantCreate(**_payload(voice="sofia", amplua="support"))
 
 
 def test_an_openai_voice_is_rejected_unless_an_openai_model_is_deployed(monkeypatch):
     with pytest.raises(ValidationError):
-        AssistantCreate(**_payload(voice="alloy", amplua="whisper"))
+        AssistantCreate(**_payload(voice="alloy", amplua="casual"))
 
     monkeypatch.setattr(CONFIG, "REALTIME_MODEL", "gpt-realtime-2.1")
-    a = AssistantCreate(**_payload(voice="alloy", amplua="whisper"))
+    a = AssistantCreate(**_payload(voice="alloy", amplua="casual"))
 
     assert a.voice.value == "alloy"
 
@@ -68,6 +68,14 @@ def test_an_openai_voice_is_rejected_unless_an_openai_model_is_deployed(monkeypa
 def test_each_voice_default_amplua_is_compatible(voice):
     default = default_amplua_for_voice(voice)
     AssistantCreate(**_payload(voice=voice.value, amplua=default.value))
+
+
+def test_retired_voices_are_not_accepted_for_active_assistants():
+    AssistantCreate(**_payload(voice="sofia", amplua="casual"))
+    with pytest.raises(ValidationError):
+        AssistantCreate(**_payload(voice="marina", amplua="neutral"))
+    with pytest.raises(ValidationError):
+        AssistantCreate(**_payload(voice="sofia", amplua="neutral"))
 
 
 def test_compatibility_map_covers_every_yandex_voice():
@@ -88,14 +96,14 @@ def test_union_of_compatibility_equals_full_amplua_enum():
 
 
 def test_update_with_voice_only_skips_validation():
-    u = AssistantUpdate(voice="dasha")
-    assert u.voice == YandexVoiceEnum.DASHA
+    u = AssistantUpdate(voice="vera")
+    assert u.voice == YandexVoiceEnum.VERA
     assert u.amplua is None
 
 
 def test_update_with_amplua_only_skips_validation():
-    u = AssistantUpdate(amplua="good")
-    assert u.amplua == YandexAmpluaEnum.GOOD
+    u = AssistantUpdate(amplua="sales")
+    assert u.amplua == YandexAmpluaEnum.SALES
     assert u.voice is None
 
 

@@ -5,14 +5,14 @@ from pathlib import Path
 from src.handlers.call_helpers.telephony.livekit_bridge import REJECTION_ASSET, REJECTION_LINE, SAMPLE_RATE
 from src.infrastructure.speechkit import TTS_ANSWER_TIMEOUT_SECONDS, synthesize_injected_line
 
-REJECTION_VOICE = "marina"
+REJECTION_VOICE = "sofia"
 
 
 async def main() -> int:
     pcm = await synthesize_injected_line(
         REJECTION_LINE,
         REJECTION_VOICE,
-        "neutral",
+        "casual",
         SAMPLE_RATE,
         TTS_ANSWER_TIMEOUT_SECONDS,
     )

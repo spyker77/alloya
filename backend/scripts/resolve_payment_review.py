@@ -10,6 +10,7 @@ from src.enums.billing import PaymentReviewVerdictEnum
 from src.infrastructure.db import db_context
 from src.models.billing import Payment
 from src.services.payment import PaymentService
+from src.services.payment_metadata import retain_financial_metadata
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("resolve_payment_review")
@@ -50,7 +51,7 @@ async def _run(args: argparse.Namespace) -> int:
         logger.info(
             f"Payment {payment.id}: provider={payment.payment_provider} status={payment.status} "
             f"amount={payment.amount} {payment.currency} refunded={payment.refunded_amount} "
-            f"provider_data={payment.provider_data}"
+            f"provider_data={retain_financial_metadata(payment.provider_data or {})}"
         )
         if args.dry_run:
             logger.info("Dry run: no financial state changed")

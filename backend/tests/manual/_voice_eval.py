@@ -196,7 +196,7 @@ def session_update(instructions: str, vad: dict, tools: list[dict] | None = None
             "output_modalities": ["audio"],
             "audio": {
                 "input": {"format": {"type": "audio/pcm", "rate": RT_RATE}, "turn_detection": vad},
-                "output": {"format": {"type": "audio/pcm", "rate": RT_RATE}, "voice": "marina"},
+                "output": {"format": {"type": "audio/pcm", "rate": RT_RATE}, "voice": "sofia", "role": "casual"},
             },
             "instructions": instructions,
             "tools": tools or [],

@@ -68,7 +68,7 @@ def _assemble(team_members, mode=PromptModeEnum.VOICE):
         can_transfer_to_human=True,
         can_schedule_callback=True,
         mode=mode,
-        voice="marina",
+        voice="sofia",
         team_members=team_members,
         now=NOW,
     )

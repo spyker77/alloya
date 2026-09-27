@@ -82,6 +82,22 @@ def test_a_finished_utterance_commits_once_and_asks_for_the_reply():
     assert e.state is CallerTurnState.AWAITING_REPLY
 
 
+@pytest.mark.parametrize("awaiting_reply", [False, True])
+def test_only_speech_and_onset_lookback_fund_transcription(awaiting_reply):
+    e = engine()
+    if awaiting_reply:
+        e.reply_started()
+    for _ in range(100):
+        assert all(intent.speech_frames == 0 for intent in take(e.caller_audio(FRAME, RATE), ForwardCallerAudio))
+    e.voice_started()
+    forwarded = take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0]
+
+    assert forwarded.speech_frames == (17 if awaiting_reply else 1)
+    assert len(forwarded.frames) == (101 if awaiting_reply else 1)
+    e.voice_ended()
+    assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].speech_frames == 0
+
+
 def test_an_unfinished_utterance_is_left_open_and_rescored_rather_than_cut_off(monkeypatch):
     monkeypatch.setattr(CONFIG, "EOU_RUNG_THRESHOLDS", (0.5, 0.7, 0.9))
     clock = FakeClock()
@@ -1583,7 +1599,7 @@ def test_a_resume_forgets_the_last_verdict_so_the_next_pause_starts_from_the_pla
     assert e.cap_at == e._cap_at
 
 
-def test_only_a_cap_cut_turn_asks_the_model_to_continue_the_fragment():
+def test_only_a_cap_marks_endpoint_uncertainty():
     clock = FakeClock()
     e = engine(clock)
     reach_endpointing(e)
@@ -1593,7 +1609,7 @@ def test_only_a_cap_cut_turn_asks_the_model_to_continue_the_fragment():
     capped = e.tick()
 
     assert take(capped, CommitCallerTurn)[0].reason is EndpointReasonEnum.CAP
-    assert take(capped, RequestReply)[0].continues_a_cut_fragment is True
+    assert take(capped, RequestReply)[0].endpoint_uncertain is True
 
 
 def test_a_turn_the_detector_ended_is_answered_as_a_whole_thought():
@@ -1602,7 +1618,7 @@ def test_a_turn_the_detector_ended_is_answered_as_a_whole_thought():
     scored = e.endpoint_scored(e.score_in_flight, True, 0.88)
 
     assert take(scored, CommitCallerTurn)[0].reason is not EndpointReasonEnum.CAP
-    assert take(scored, RequestReply)[0].continues_a_cut_fragment is False
+    assert take(scored, RequestReply)[0].endpoint_uncertain is False
 
 
 def test_a_replaced_session_frees_a_turn_that_awaited_the_old_session_s_reply():

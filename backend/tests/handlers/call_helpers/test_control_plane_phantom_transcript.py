@@ -16,16 +16,15 @@ from src.handlers.call_helpers.caller_turn_engine import (
 from src.handlers.call_helpers.compensation import CompensationEnum
 from src.handlers.call_helpers.control_plane import (
     MAX_SPOKEN_CHARS_PER_SECOND,
-    PHANTOM_REPEAT_WINDOW_S,
     TRANSCRIPT_CHARS_SLACK,
     CutClip,
     transcript_outruns_forwarded_speech,
 )
-from src.handlers.call_helpers.response_output import ResponsePurposeEnum
+from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
 from src.handlers.call_helpers.state import HeardSourceEnum
 from src.infrastructure.speechkit import SpeechWord, SynthesizedSpeech
 from tests.handlers._factories import DrivenClock, make_call_handler, make_web_handler
-from tests.handlers._turn_replay import spoken_turn
+from tests.handlers._turn_replay import hear, spoken_turn
 
 QUESTION = "сколько бесплатных минут я получу после регистрации"
 
@@ -56,7 +55,8 @@ async def caller_says(h, text: str, item_id: str) -> None:
 async def forward(h, seconds: float) -> None:
     rate = h._cp_audio_rate
     frame = b"\x00\x00" * (rate // 50)
-    await h._cp_run_caller_intent(ForwardCallerAudio((frame,) * int(seconds * 50), rate))
+    count = int(seconds * 50)
+    await h._cp_run_caller_intent(ForwardCallerAudio((frame,) * count, rate, count))
 
 
 async def commit(h) -> None:
@@ -73,7 +73,8 @@ def test_the_bound_follows_the_fastest_human_speech_and_judges_only_forwarded_sp
     assert transcript_outruns_forwarded_speech("да", 40) is False
     assert transcript_outruns_forwarded_speech("да да да", 200) is False
     assert transcript_outruns_forwarded_speech("х" * (TRANSCRIPT_CHARS_SLACK + 1), 20) is True
-    assert transcript_outruns_forwarded_speech(QUESTION, 0) is False
+    assert transcript_outruns_forwarded_speech(QUESTION, None) is False
+    assert transcript_outruns_forwarded_speech(QUESTION, 0) is True
     assert (
         transcript_outruns_forwarded_speech("х" * (MAX_SPOKEN_CHARS_PER_SECOND + TRANSCRIPT_CHARS_SLACK), 1000) is False
     )
@@ -96,13 +97,32 @@ async def test_on_the_real_engine_a_breath_cannot_borrow_a_whole_question_but_a_
     assert h._cp_caller_transcript.open_source == ("item-1", 0)
 
     h._cp_mark_turn_answered(h._cp_last_accepted_turn)
-    h.clock.advance(PHANTOM_REPEAT_WINDOW_S + 1)
+    h.clock.advance(9.0)
     await spoken_turn(h, 3.5, 0.99)
     await caller_says(h, QUESTION, "item-3")
 
     assert caller_rows(h) == [QUESTION, QUESTION]
     assert h._launch_control_decision.call_count == 2
     assert h._cp_compensations[CompensationEnum.WORDLESS_TURN_RETRACTED.value] == 1
+
+
+@LEGS
+@pytest.mark.parametrize("awaiting_reply", [False, True])
+async def test_idle_audio_cannot_fund_a_reissued_question(factory, awaiting_reply):
+    h = quiet(factory(clock=DrivenClock()))
+    await spoken_turn(h, 3.5, 0.99)
+    await caller_says(h, QUESTION, "item-question")
+    if not awaiting_reply:
+        h.caller_turn.reply_finished()
+    await hear(h, 3.0)
+
+    for index in range(8):
+        await spoken_turn(h, 0.2, 0.99)
+        await caller_says(h, QUESTION, f"item-reissued-{index}")
+
+    assert caller_rows(h) == [QUESTION]
+    assert h._launch_control_decision.call_count == 1
+    assert h._cp_compensations[CompensationEnum.WORDLESS_TURN_RETRACTED.value] == 8
 
 
 @LEGS
@@ -226,29 +246,18 @@ def requests(h) -> int:
 
 
 @LEGS
-async def test_an_exact_repeat_while_the_reply_is_still_owed_is_the_providers_echo(factory):
+async def test_a_spoken_repeat_while_the_reply_is_still_owed_is_a_new_caller_turn(factory):
     h = quiet(factory(clock=DrivenClock()))
-    await onset(h)
-    await forward(h, 3.5)
-    await commit(h)
+    await spoken_turn(h, 3.5, 0.99)
     await caller_says(h, QUESTION, "item-1")
     assert h.debt.owed is True
 
-    await onset(h)
-    await forward(h, 3.5)
-    await commit(h)
+    await spoken_turn(h, 3.5, 0.99)
     await caller_says(h, QUESTION, "item-2")
 
-    assert caller_rows(h) == [QUESTION]
-    assert h._cp_compensations[CompensationEnum.WORDLESS_TURN_RETRACTED.value] == 1
-
-    h._cp_mark_turn_answered(h._cp_last_accepted_turn)
-    await onset(h)
-    await forward(h, 3.5)
-    await commit(h)
-    await caller_says(h, QUESTION, "item-3")
-
     assert caller_rows(h) == [QUESTION, QUESTION]
+    assert h._launch_control_decision.call_count == 2
+    assert CompensationEnum.WORDLESS_TURN_RETRACTED.value not in (h._cp_compensations or {})
 
 
 @LEGS
@@ -270,14 +279,14 @@ async def test_the_providers_own_commit_reissuing_the_owed_question_never_retrac
 
 
 @LEGS
-async def test_a_repeat_outside_the_window_is_a_real_repeat(factory):
+async def test_a_delayed_spoken_repeat_is_a_new_caller_turn(factory):
     h = quiet(factory(clock=DrivenClock()))
     await onset(h)
     await forward(h, 3.5)
     await commit(h)
     await caller_says(h, QUESTION, "item-1")
 
-    h.clock.advance(PHANTOM_REPEAT_WINDOW_S + 1)
+    h.clock.advance(9.0)
     await onset(h)
     await forward(h, 3.5)
     await commit(h)
@@ -332,7 +341,7 @@ async def test_a_noise_turn_after_a_delivered_answer_owes_nothing_back(factory):
 
 
 @LEGS
-async def test_a_repeat_while_the_answer_is_still_playing_is_the_providers_echo(factory):
+async def test_a_spoken_repeat_while_the_answer_is_still_playing_is_a_new_caller_turn(factory):
     h = quiet(factory(clock=DrivenClock()))
     await onset(h)
     await forward(h, 3.5)
@@ -346,9 +355,9 @@ async def test_a_repeat_while_the_answer_is_still_playing_is_the_providers_echo(
     await commit(h)
     await caller_says(h, QUESTION, "item-2")
 
-    assert caller_rows(h) == [QUESTION]
-    assert CompensationEnum.OWED_REPLY_REDRIVEN.value not in h._cp_compensations
-    assert h._cp_compensations[CompensationEnum.WORDLESS_TURN_RETRACTED.value] == 1
+    assert caller_rows(h) == [QUESTION, QUESTION]
+    assert h._launch_control_decision.call_count == 2
+    assert CompensationEnum.WORDLESS_TURN_RETRACTED.value not in (h._cp_compensations or {})
 
 
 CALLBACK_NUMBER = (
@@ -518,9 +527,8 @@ async def test_a_cut_filler_never_stands_in_for_the_answer_a_retraction_owes(fac
         "Секунду, уточняю.",
         played_ms,
         HeardSourceEnum.FILLER,
-        ResponsePurposeEnum.CONTROL,
+        ResponseOrigin(h._cp_tool_generation(), h._cp_caller_turns, h._cp_tools, ResponsePurposeEnum.CONTROL),
         h.clock.now(),
-        h._cp_caller_turns,
         0,
     )
     await forward(h, 0.5)

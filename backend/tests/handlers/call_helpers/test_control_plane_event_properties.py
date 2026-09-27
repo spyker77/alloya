@@ -222,7 +222,7 @@ async def test_an_injected_line_meters_its_synthesis_as_vendor_spend(monkeypatch
     handler = _replay.make_call_handler()
     handler.assistant_config.workspace_id = uuid4()
     handler.assistant_config.amplua = SimpleNamespace(value="neutral")
-    handler.assistant_config.voice = SimpleNamespace(value="marina")
+    handler.assistant_config.voice = SimpleNamespace(value="sofia")
     handler._cp_audio_rate = 8000
     handler._cp_speech_in_flight = 0
     handler._cp_caller_turns = 0
@@ -253,7 +253,7 @@ async def test_synthesis_is_metered_even_when_the_caller_takes_the_turn(monkeypa
     handler = _replay.make_call_handler()
     handler.assistant_config.workspace_id = uuid4()
     handler.assistant_config.amplua = SimpleNamespace(value="neutral")
-    handler.assistant_config.voice = SimpleNamespace(value="marina")
+    handler.assistant_config.voice = SimpleNamespace(value="sofia")
     handler._cp_audio_rate = 8000
     handler._cp_speech_in_flight = 0
     handler._cp_caller_turns = 0
@@ -290,7 +290,7 @@ async def test_a_failed_synthesis_is_never_metered(monkeypatch):
     handler = _replay.make_call_handler()
     handler.assistant_config.workspace_id = uuid4()
     handler.assistant_config.amplua = SimpleNamespace(value="neutral")
-    handler.assistant_config.voice = SimpleNamespace(value="marina")
+    handler.assistant_config.voice = SimpleNamespace(value="sofia")
     handler._cp_audio_rate = 8000
     handler._cp_speech_in_flight = 0
     handler._cp_caller_turns = 0

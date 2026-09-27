@@ -372,6 +372,32 @@ A release tag (`refs/tags/v*`) **skips lint + test** and runs build + deploy onl
 `preStop` calls `/health/drain` with the token the pod issued at startup (`handlers/drain_token.py`);
 without it the route is a 404, so no proxy header or peer address can drain a pod. `forwardedAllowIPs` is documented beside its value.
 
+## LiveTTS voice cutover
+
+Revision `a6b3d8f91e20` converts active assistant voices and scheduled/queued/processing
+call configurations to the separate LiveTTS family. Completed/failed call
+profiles and historical prices are unchanged. Several old voices map to one
+new voice, so downgrade cannot recover the original selection.
+
+This is not a rolling-compatible data change: old pods cannot read the new
+amplua values, while new pods cannot serve retired voices. Do not run the
+pre-upgrade migration while old backends or workers can admit calls or mutate
+assistants. Stage tested images first; capture the existing configuration and
+pending call snapshots in an access-controlled RU backup. Pause admission and
+dial producers, drain live calls, and suspend autoscaling before stopping the
+old application pods. Run the migration and replace backend, workers,
+dispatcher and frontend together, then restore their recorded replica counts,
+autoscaling and admission. Keep the database, storage and carrier services up.
+
+Verify the six-voice catalog, role compatibility, a native reply, injected
+speech, interruptions, team handoff, billing metering and a controlled owned
+PSTN call before closing the maintenance window. If rollback is necessary,
+stop new admission and drain again, then restore the saved active voice
+configuration and migration revision together with the old images. New
+assistants or pending calls created after cutover need explicit reconciliation;
+never claim a blind `helm rollback` reverses this migration. Production audio
+and configuration backups stay in RU.
+
 ## Rolling back
 
 Helm-level rollback (rolls chart values too):

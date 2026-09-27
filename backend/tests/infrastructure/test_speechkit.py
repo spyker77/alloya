@@ -50,13 +50,13 @@ class MetadataSynthesizer(FakeSynthesizer):
 async def test_speech_synthesis_asks_yandex_not_to_log_the_text(start_synthesizer):
     synthesizer = await start_synthesizer(MetadataSynthesizer())
 
-    await synthesize_injected_line("привет", "alena", "neutral", 8000, TTS_INJECTED_TIMEOUT_SECONDS)
+    await synthesize_injected_line("привет", "irina", "neutral", 8000, TTS_INJECTED_TIMEOUT_SECONDS)
 
     assert synthesizer.metadata["x-data-logging-enabled"] == "false"
 
 
 async def test_a_preview_asks_for_an_mp3_container(synthesizer):
-    audio = await synthesize_preview_clip("привет", "alena", "neutral")
+    audio = await synthesize_preview_clip("привет", "irina", "neutral")
 
     assert audio == EXPECTED_AUDIO
     assert synthesizer.requests[0].output_audio_spec.WhichOneof("AudioFormat") == "container_audio"
@@ -64,7 +64,7 @@ async def test_a_preview_asks_for_an_mp3_container(synthesizer):
 
 @pytest.mark.parametrize("sample_rate", [8000, 24000])
 async def test_an_injected_line_asks_for_raw_pcm_at_exactly_that_rate(synthesizer, sample_rate):
-    await synthesize_injected_line("привет", "alena", "neutral", sample_rate, TTS_INJECTED_TIMEOUT_SECONDS)
+    await synthesize_injected_line("привет", "irina", "neutral", sample_rate, TTS_INJECTED_TIMEOUT_SECONDS)
 
     raw = synthesizer.requests[0].output_audio_spec.raw_audio
     assert raw.sample_rate_hertz == sample_rate
@@ -72,27 +72,37 @@ async def test_an_injected_line_asks_for_raw_pcm_at_exactly_that_rate(synthesize
 
 
 async def test_voice_and_role_reach_the_service(synthesizer):
-    await synthesize_preview_clip("привет", "ermil", "good")
+    await synthesize_preview_clip("привет", "vasily", "good")
 
     hints = hints_of(synthesizer.requests[0])
-    assert hints["voice"] == "ermil"
+    assert hints["voice"] == "vasily"
     assert hints["role"] == "good"
 
 
+@pytest.mark.parametrize("voice,role", [("sofia", "casual"), ("denis", "neutral")])
+async def test_every_injected_voice_uses_livetts(synthesizer, voice, role):
+    speech = await synthesize_timed_line("Здравствуйте", voice, role, 24000, 2.0)
+    assert speech.data == EXPECTED_AUDIO
+    assert speech.words == ()
+    request = synthesizer.requests[0]
+    assert request.model == "livetts"
+    assert hints_of(request) == {"voice": voice, "role": role}
+
+
 async def test_the_text_reaches_the_service_intact(synthesizer):
-    await synthesize_injected_line("Вы на связи?", "alena", "neutral", 8000, TTS_INJECTED_TIMEOUT_SECONDS)
+    await synthesize_injected_line("Вы на связи?", "irina", "neutral", 8000, TTS_INJECTED_TIMEOUT_SECONDS)
 
     assert synthesizer.requests[0].text == "Вы на связи?"
 
 
 async def test_loudness_is_normalised_so_injected_lines_match_the_call(synthesizer):
-    await synthesize_injected_line("привет", "alena", "neutral", 8000, TTS_INJECTED_TIMEOUT_SECONDS)
+    await synthesize_injected_line("привет", "irina", "neutral", 8000, TTS_INJECTED_TIMEOUT_SECONDS)
 
     assert synthesizer.requests[0].loudness_normalization_type == tts_pb2.UtteranceSynthesisRequest.LUFS
 
 
 async def test_every_streamed_chunk_is_concatenated(synthesizer):
-    audio = await synthesize_injected_line("привет", "alena", "neutral", 8000, TTS_INJECTED_TIMEOUT_SECONDS)
+    audio = await synthesize_injected_line("привет", "irina", "neutral", 8000, TTS_INJECTED_TIMEOUT_SECONDS)
 
     assert audio == EXPECTED_AUDIO
 
@@ -111,7 +121,7 @@ class TimedSynthesizer(FakeSynthesizer):
 
 async def test_synthesis_timings_and_audio_belong_to_the_successful_attempt(start_synthesizer):
     service = await start_synthesizer(TimedSynthesizer())
-    speech = await synthesize_timed_line("Стоимость 3000", "alena", "neutral", 8000, 2.0)
+    speech = await synthesize_timed_line("Стоимость 3000", "irina", "neutral", 8000, 2.0)
     assert len(service.requests) == 2
     assert speech.data == b"".join(RETRY_AUDIO_CHUNKS[:2])
     assert speech.words == (speechkit.SpeechWord("Стоимость", 0, 150), speechkit.SpeechWord("3000", 200, 350))
@@ -147,7 +157,7 @@ def test_overlapping_word_estimates_retain_only_the_completed_prefix():
 @pytest.mark.parametrize("sample_rate", [8000, 24000])
 async def test_a_retry_discards_every_chunk_of_the_failed_attempt(start_synthesizer, fail_after, sample_rate):
     synthesizer = await start_synthesizer(FaultingSynthesizer(fail_after, 1, grpc.StatusCode.UNAVAILABLE))
-    audio = await synthesize_injected_line("Проверка", "alena", "neutral", sample_rate, 2.0)
+    audio = await synthesize_injected_line("Проверка", "irina", "neutral", sample_rate, 2.0)
 
     assert audio == b"".join(RETRY_AUDIO_CHUNKS)
     assert len(synthesizer.requests) == 2
@@ -156,7 +166,7 @@ async def test_a_retry_discards_every_chunk_of_the_failed_attempt(start_synthesi
 async def test_a_preview_also_discards_the_failed_attempt(start_synthesizer):
     synthesizer = await start_synthesizer(FaultingSynthesizer(1, 1, grpc.StatusCode.UNAVAILABLE))
 
-    audio = await synthesize_preview_clip("Проверка", "alena", "neutral")
+    audio = await synthesize_preview_clip("Проверка", "irina", "neutral")
 
     assert audio == b"".join(RETRY_AUDIO_CHUNKS)
     assert len(synthesizer.requests) == 2
@@ -166,7 +176,7 @@ async def test_two_failed_attempts_raise_without_returning_partial_audio(start_s
     synthesizer = await start_synthesizer(FaultingSynthesizer(1, 2, grpc.StatusCode.UNAVAILABLE))
 
     with pytest.raises(grpc.aio.AioRpcError) as error:
-        await synthesize_preview_clip("Проверка", "alena", "neutral")
+        await synthesize_preview_clip("Проверка", "irina", "neutral")
 
     assert error.value.code() == grpc.StatusCode.UNAVAILABLE
     assert len(synthesizer.requests) == 2
@@ -185,7 +195,7 @@ async def test_a_permanent_failure_never_retries_even_after_audio(start_synthesi
     synthesizer = await start_synthesizer(FaultingSynthesizer(1, 1, code))
 
     with pytest.raises(grpc.aio.AioRpcError) as error:
-        await synthesize_preview_clip("Проверка", "alena", "neutral")
+        await synthesize_preview_clip("Проверка", "irina", "neutral")
 
     assert error.value.code() == code
     assert len(synthesizer.requests) == 1
@@ -193,7 +203,7 @@ async def test_a_permanent_failure_never_retries_even_after_audio(start_synthesi
 
 async def test_the_raw_sdk_stream_propagates_a_partial_failure_without_replaying_it(start_synthesizer):
     synthesizer = await start_synthesizer(FaultingSynthesizer(1, 1, grpc.StatusCode.UNAVAILABLE))
-    tts = get_ai_studio().speechkit.text_to_speech(voice="alena", audio_format="mp3")
+    tts = get_ai_studio().speechkit.text_to_speech(voice="irina", audio_format="mp3")
     stream = tts.run_stream("Проверка", timeout=2.0)
     first = await anext(stream)
 
@@ -257,10 +267,10 @@ async def test_concurrent_synthesis_failures_are_request_scoped(start_synthesize
     for code in (None, grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED):
         for failure_first in (True, False):
             service = await start_synthesizer(ConcurrentSynthesizer(code))
-            healthy = asyncio.create_task(synthesize_preview_clip("Ответ", "alena", "neutral"))
+            healthy = asyncio.create_task(synthesize_preview_clip("Ответ", "irina", "neutral"))
             await asyncio.wait_for(service.started["Ответ"].wait(), 1.0)
             failed = asyncio.create_task(
-                synthesize_injected_line("Сбой", "alena", "neutral", 8000, 0.5 if code is None else 2.0)
+                synthesize_injected_line("Сбой", "irina", "neutral", 8000, 0.5 if code is None else 2.0)
             )
             try:
                 await asyncio.wait_for(service.started["Сбой"].wait(), 1.0)
@@ -275,7 +285,7 @@ async def test_concurrent_synthesis_failures_are_request_scoped(start_synthesize
                 service.release["Ответ"].set()
                 assert await asyncio.gather(healthy, return_exceptions=True) == [EXPECTED_AUDIO]
                 assert (
-                    await synthesize_injected_line("Следующий ответ", "alena", "neutral", 24000, 1.0) == EXPECTED_AUDIO
+                    await synthesize_injected_line("Следующий ответ", "irina", "neutral", 24000, 1.0) == EXPECTED_AUDIO
                 )
                 assert sum(request.text == "Сбой" for request in service.requests) == (
                     speechkit.TTS_MAX_ATTEMPTS if code is grpc.StatusCode.UNAVAILABLE else 1
@@ -289,7 +299,7 @@ async def test_concurrent_synthesis_failures_are_request_scoped(start_synthesize
 async def test_empty_audio_raises_without_retrying(start_synthesizer):
     synthesizer = await start_synthesizer(SilentSynthesizer())
     with pytest.raises(RuntimeError):
-        await synthesize_preview_clip("привет", "alena", "neutral")
+        await synthesize_preview_clip("привет", "irina", "neutral")
 
     assert len(synthesizer.requests) == 1
 
@@ -298,7 +308,7 @@ async def test_the_deadline_actually_fires_on_a_hung_service(start_synthesizer):
     synthesizer = await start_synthesizer(HungSynthesizer())
     started = time.monotonic()
     with pytest.raises((TimeoutError, grpc.RpcError)):
-        await speechkit.synthesize("привет", "alena", "neutral", speechkit.MP3_FORMAT, 0.4)
+        await speechkit.synthesize("привет", "irina", "neutral", speechkit.MP3_FORMAT, 0.4)
 
     assert time.monotonic() - started < 1.0
     await asyncio.wait_for(synthesizer.cancelled.wait(), 1.0)
@@ -314,8 +324,8 @@ async def test_synthesis_reuses_one_channel_instead_of_a_handshake_per_line(synt
         lambda target, *args, **kwargs: built.append(target) or real(target, *args, **kwargs),
     )
 
-    await synthesize_injected_line("раз", "alena", "neutral", 8000, TTS_INJECTED_TIMEOUT_SECONDS)
-    await synthesize_injected_line("два", "alena", "neutral", 8000, TTS_INJECTED_TIMEOUT_SECONDS)
+    await synthesize_injected_line("раз", "irina", "neutral", 8000, TTS_INJECTED_TIMEOUT_SECONDS)
+    await synthesize_injected_line("два", "irina", "neutral", 8000, TTS_INJECTED_TIMEOUT_SECONDS)
 
     assert len(built) == 1
     assert len(synthesizer.requests) == 2
@@ -340,17 +350,17 @@ async def test_a_reused_channel_recovers_after_the_server_restarts(monkeypatch):
     await server.start()
     try:
         channel = speechkit.tts_channel()
-        assert await synthesize_preview_clip("До сбоя", "alena", "neutral") == EXPECTED_AUDIO
+        assert await synthesize_preview_clip("До сбоя", "irina", "neutral") == EXPECTED_AUDIO
         await server.stop(None)
         with pytest.raises((TimeoutError, grpc.aio.AioRpcError)):
-            await synthesize_injected_line("Во время сбоя", "alena", "neutral", 8000, 0.1)
+            await synthesize_injected_line("Во время сбоя", "irina", "neutral", 8000, 0.1)
         assert speechkit.tts_channel() is channel
 
         replacement, replacement_port, service = build_server(port, "127.0.0.1")
         assert replacement_port == port
         await replacement.start()
         try:
-            assert await synthesize_preview_clip("После сбоя", "alena", "neutral") == EXPECTED_AUDIO
+            assert await synthesize_preview_clip("После сбоя", "irina", "neutral") == EXPECTED_AUDIO
             assert [request.text for request in service.requests] == ["После сбоя"]
             assert speechkit.tts_channel() is channel
         finally:
@@ -374,12 +384,12 @@ async def test_application_drains_calls_before_closing_synthesis(synthesizer, mo
 
     async def drain(_manager):
         assert channel.get_state() is not grpc.ChannelConnectivity.SHUTDOWN
-        assert await synthesize_preview_clip("При завершении", "alena", "neutral") == EXPECTED_AUDIO
+        assert await synthesize_preview_clip("При завершении", "irina", "neutral") == EXPECTED_AUDIO
 
     monkeypatch.setattr(main.ShutdownManager, "graceful_shutdown", drain)
     async with main.lifespan(FastAPI()):
         channel = speechkit.tts_channel()
-        assert await synthesize_preview_clip("До завершения", "alena", "neutral") == EXPECTED_AUDIO
+        assert await synthesize_preview_clip("До завершения", "irina", "neutral") == EXPECTED_AUDIO
     assert channel.get_state() is grpc.ChannelConnectivity.SHUTDOWN
     assert [request.text for request in synthesizer.requests] == ["До завершения", "При завершении"]
 
@@ -387,8 +397,8 @@ async def test_application_drains_calls_before_closing_synthesis(synthesizer, mo
 async def test_a_live_call_gets_a_far_tighter_deadline_than_a_dashboard_preview(start_synthesizer):
     synthesizer = await start_synthesizer(HungSynthesizer())
     for call in (
-        synthesize_injected_line("привет", "alena", "neutral", 8000, TTS_INJECTED_TIMEOUT_SECONDS),
-        synthesize_preview_clip("привет", "alena", "neutral"),
+        synthesize_injected_line("привет", "irina", "neutral", 8000, TTS_INJECTED_TIMEOUT_SECONDS),
+        synthesize_preview_clip("привет", "irina", "neutral"),
     ):
         synthesizer.started.clear()
         task = asyncio.create_task(call)
@@ -405,8 +415,8 @@ async def test_a_live_call_gets_a_far_tighter_deadline_than_a_dashboard_preview(
 async def test_cancelling_a_call_cancels_synthesis_without_retrying(start_synthesizer):
     for cancelled_first in (True, False) * 20:
         service = await start_synthesizer(ConcurrentSynthesizer(None))
-        task = asyncio.create_task(synthesize_preview_clip("Сбой", "alena", "neutral"))
-        healthy = asyncio.create_task(synthesize_preview_clip("Ответ", "alena", "neutral"))
+        task = asyncio.create_task(synthesize_preview_clip("Сбой", "irina", "neutral"))
+        healthy = asyncio.create_task(synthesize_preview_clip("Ответ", "irina", "neutral"))
         try:
             for started in service.started.values():
                 await asyncio.wait_for(started.wait(), 1.0)
@@ -432,7 +442,7 @@ async def test_the_original_deadline_includes_retry_backoff(start_synthesizer, m
     started = time.monotonic()
 
     with pytest.raises(TimeoutError):
-        await speechkit.synthesize("Проверка", "alena", "neutral", speechkit.MP3_FORMAT, 0.2)
+        await speechkit.synthesize("Проверка", "irina", "neutral", speechkit.MP3_FORMAT, 0.2)
 
     assert time.monotonic() - started < 0.8
     assert len(synthesizer.requests) == 1
@@ -450,7 +460,7 @@ async def test_a_retry_receives_only_the_remaining_deadline(start_synthesizer):
                 yield chunk
 
     synthesizer = await start_synthesizer(RetrySynthesizer())
-    await speechkit.synthesize("Проверка", "alena", "neutral", speechkit.MP3_FORMAT, 2.0)
+    await speechkit.synthesize("Проверка", "irina", "neutral", speechkit.MP3_FORMAT, 2.0)
 
     first, retry = synthesizer.deadlines
     assert 0 < retry < first - 0.1

@@ -110,10 +110,10 @@ CASES = (
 
 YandexSettings = tuple[str, str]
 SETTINGS: tuple[YandexSettings, ...] = (
-    ("lera", "friendly"),
-    ("lera", "neutral"),
-    ("marina", "neutral"),
-    ("marina", "friendly"),
+    ("sofia", "casual"),
+    ("sofia", "support"),
+    ("denis", "neutral"),
+    ("irina", "support"),
 )
 
 

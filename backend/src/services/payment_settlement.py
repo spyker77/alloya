@@ -188,6 +188,8 @@ class SettlementMixin:
         if owed > 0:
             await self._apply_refund(payment, owed, refund_id.strip())
             payment = await lock_payment(self.db, payment_id)
+        if verdict is PaymentReviewVerdictEnum.REFUNDED and payment.refunded_amount < captured:
+            raise ValueError("captured_cash_not_fully_refunded")
         payment.provider_data = {
             **(payment.provider_data or {}),
             PAYMENT_REVIEW_VERDICT_KEY: verdict.value,

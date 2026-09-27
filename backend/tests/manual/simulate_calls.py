@@ -35,7 +35,7 @@ def percentile(values: list[float], share: float) -> float:
     return ordered[min(len(ordered) - 1, int(share * len(ordered)))] if ordered else 0.0
 
 
-def report(results: list[dict], wall: float, output: Path) -> None:
+def report(results: list[dict], wall: float, output: Path) -> int:
     kinds: dict[str, list[tuple[str, int]]] = defaultdict(list)
     compensations: Counter[str] = Counter()
     gaps: list[float] = []
@@ -62,15 +62,16 @@ def report(results: list[dict], wall: float, output: Path) -> None:
     print("compensations:", ", ".join(f"{kind}={count}" for kind, count in compensations.most_common()) or "none")
     if not kinds:
         print("every invariant held")
-        return
+        return 0
     for kind, found in sorted(kinds.items()):
         seeds = ", ".join(f"{leg}:{seed}" for leg, seed in found[:12])
         label = "OPEN FINDING" if kind in OPEN_FINDINGS else "VIOLATION"
         print(f"{label} {kind}: {len(found)} calls — {seeds}{' …' if len(found) > 12 else ''}")
     print(f"failing calls written to {output}")
+    return int(bool(kinds.keys() - OPEN_FINDINGS.keys()))
 
 
-def main() -> None:
+def main() -> int:
     parser = argparse.ArgumentParser(description="Seeded deterministic simulation of the voice engine")
     parser.add_argument("--seeds", type=int, default=1000)
     parser.add_argument("--start", type=int, default=0)
@@ -78,6 +79,8 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     args = parser.parse_args()
     legs = [leg for leg in args.legs.split(",") if leg]
+    if args.seeds <= 0 or args.workers <= 0 or not legs:
+        parser.error("seeds and workers must be positive; select at least one leg")
     unknown = sorted(set(legs) - set(LEGS))
     if unknown:
         parser.error(f"unknown legs {unknown}; known: {list(LEGS)}")
@@ -85,8 +88,8 @@ def main() -> None:
     started = time.perf_counter()
     with ProcessPoolExecutor(args.workers) as pool:
         results = list(pool.map(run, jobs, chunksize=CHUNK_SIZE))
-    report(results, time.perf_counter() - started, OUTPUT)
+    return report(results, time.perf_counter() - started, OUTPUT)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -16,7 +16,7 @@ class CompensationEnum(StrEnum):
     ASIDE_HELD = "aside_held"
     ASIDE_CHECK_IN = "aside_check_in"
     KB_DENIAL_SUPPRESSED = "kb_denial_suppressed"
-    FRAGMENT_CONTINUATION = "fragment_continuation"
+    ENDPOINT_UNCERTAIN = "endpoint_uncertain"
     WORDLESS_TURN_RETRACTED = "wordless_turn_retracted"
     PROVISIONAL_TURN_RETRACTED = "provisional_turn_retracted"
     TRANSCRIPT_AMBIGUOUS = "transcript_ambiguous"

@@ -28,7 +28,7 @@ class Assistant(AbstractBase):
     amplua: Mapped[YandexAmpluaEnum] = mapped_column(
         Enum(YandexAmpluaEnum, native_enum=False, length=64),
         nullable=False,
-        default=YandexAmpluaEnum.NEUTRAL,
+        default=YandexAmpluaEnum.CASUAL,
     )
     enabled_builtin_tools: Mapped[list] = mapped_column(JSONB(none_as_null=True), default=list)
     first_message_mode: Mapped[FirstMessageModeEnum] = mapped_column(

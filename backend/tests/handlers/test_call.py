@@ -74,7 +74,7 @@ from tests.conftest import TEST_USD_TO_RUB
 from tests.handlers._factories import DrivenClock, make_call_handler
 from tests.handlers._wire import directed_requests, wire_frames
 
-_YANDEX_MODEL = "speech-realtime-260528"
+_YANDEX_MODEL = "speech-realtime-max-tts-live"
 _YANDEX_FIRST_TURN = {
     "input_token_details": {"cached_tokens_details": {"text_tokens": 0}, "text_tokens": 1185},
     "output_token_details": {"audio_tokens": 3, "text_tokens": 7},
@@ -102,7 +102,7 @@ def _make_closing_handler() -> CallWebSocketHandler:
     handler.assistant_config = SimpleNamespace(
         forward_phone_number="+79991112233",
         teammates=[],
-        voice="marina",
+        voice="sofia",
     )
     handler.update_call_messages = AsyncMock()
     handler.update_token_usage = AsyncMock()
@@ -148,7 +148,7 @@ def _make_leak_handler() -> CallWebSocketHandler:
     handler.state = CallState()
     handler.recorder = None
     handler.call = SimpleNamespace(workspace_id=None, call_variables=None, direction=CallDirectionEnum.INCOMING)
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
     handler.tools_executor = CallToolsExecutor(handler)
     handler.tools_executor.tools = ToolClassification(
         frozenset({"transfer_to_assistant", "end_call"}),
@@ -499,14 +499,14 @@ async def test_finalize_records_realtime_cost_with_token_component(create_call, 
 
     event = await _single_event(db_session, call.id)
     assert event.source == _YANDEX_MODEL
-    assert event.detail["provider_cost_usd"] == pytest.approx(2.1099 / TEST_USD_TO_RUB, abs=5e-7)
-    assert event.amount_minor == 211
+    assert event.detail["provider_cost_usd"] == pytest.approx(2.943 / TEST_USD_TO_RUB, abs=5e-7)
+    assert event.amount_minor == 294
     assert event.detail["usage"]["input_text_token"] == 1185
     assert event.detail["usage"]["output_text_token"] == 7
     assert event.detail["usage"]["input_audio_second"] == 60.0
     assert event.detail["usage"]["output_audio_second"] == 20.0
     assert "output_audio_token" in event.detail["usage"]
-    assert event.amount_minor > round(1.99 * 100)
+    assert event.amount_minor > round(2.584 * 100)
 
 
 async def test_finalize_handles_yandex_exclusive_cached_turn(create_call, test_user, db_session):
@@ -1117,7 +1117,7 @@ def _make_lifecycle_handler():
     handler.state = CallState()
     handler.hangup_state = HangupState()
     handler.tasks = TaskState()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
     handler.call = SimpleNamespace(
         id=uuid4(),
         workspace_id=None,
@@ -2336,7 +2336,7 @@ async def test_telephony_reconnect_ends_call_if_reopen_fails(monkeypatch):
     handler.state.messages = []
     handler.hangup_state = HangupState()
     handler.system_message = "BASE"
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
     handler.realtime = _offline_provider()
     handler._cp_play_reengagement = AsyncMock()
     handler.finalize_call_once = AsyncMock()
@@ -2363,8 +2363,8 @@ async def test_telephony_reconnect_redrives_pending_despite_persisted_bridge_lin
     handler.state.waiting_for_initial_greeting = True
     handler.hangup_state = HangupState()
     handler.system_message = "BASE PROMPT"
-    handler.assistant_config.voice = YandexVoiceEnum.LERA
-    handler.assistant_config.amplua = YandexAmpluaEnum.FRIENDLY
+    handler.assistant_config.voice = YandexVoiceEnum.SOFIA
+    handler.assistant_config.amplua = YandexAmpluaEnum.CASUAL
     handler.assistant_config.workspace_id = uuid4()
     record_cost = AsyncMock()
     monkeypatch.setattr(control_plane_module.CostService, "record_cost", record_cost)
@@ -2408,7 +2408,7 @@ async def test_telephony_reconnect_ends_gracefully_if_config_send_fails(monkeypa
     handler.state.messages = []
     handler.hangup_state = HangupState()
     handler.system_message = "BASE"
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
     handler.realtime = _offline_provider()
     handler._cp_play_reengagement = AsyncMock()
     handler.finalize_call_once = AsyncMock()
@@ -2617,7 +2617,7 @@ async def test_a_route_records_why_it_chose_that_specialist(monkeypatch, control
         name="Техподдержка",
         system_prompt="p",
         raw_system_prompt="p",
-        voice=YandexVoiceEnum.MARINA,
+        voice=YandexVoiceEnum.SOFIA,
     )
     with patch("src.handlers.call.persist_call_record", new=AsyncMock()):
         await handler._record_config_segment(routed_to, "новый вопрос про настройку, зона специалиста номер 1", 0.92)
@@ -2677,7 +2677,7 @@ async def test_an_injected_line_is_stamped_where_it_was_actually_spoken(monkeypa
     handler.state.response_start_offset_ms = 11845
     handler._cp_send_audio_chunk = AsyncMock(return_value=True)
     handler.clock.wait = AsyncMock()
-    handler.assistant_config.voice = YandexVoiceEnum.MARINA
+    handler.assistant_config.voice = YandexVoiceEnum.SOFIA
     handler.assistant_config.amplua = YandexAmpluaEnum.NEUTRAL
     handler.assistant_config.workspace_id = uuid4()
     record_cost = AsyncMock()

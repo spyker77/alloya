@@ -75,8 +75,8 @@ DEMO_ASSISTANT_SYSTEM_PROMPT = (
     "фактического ответа направь к документам на сайте. "
     "Если чего-то не знаешь — честно скажи и предложи связаться с командой аллоя."
 )
-DEMO_ASSISTANT_VOICE = YandexVoiceEnum.LERA
-DEMO_ASSISTANT_AMPLUA = YandexAmpluaEnum.FRIENDLY
+DEMO_ASSISTANT_VOICE = YandexVoiceEnum.SOFIA
+DEMO_ASSISTANT_AMPLUA = YandexAmpluaEnum.CASUAL
 
 
 DEMO_CALLS_PER_NUMBER_PER_DAY = 3

@@ -14,7 +14,7 @@ it('renders historical instructions and learning as safe Markdown, with settings
 	const config: Snapshot = {
 		workspace_id: 'workspace',
 		name: 'Мария',
-		voice: 'marina',
+		voice: 'sofia',
 		raw_system_prompt:
 			'# Инструкции\n\n- Уточняйте **имя**\n\n## Усвоенные рекомендации\n\nНе обещайте скидку\n\n<script>alert(1)</script><img src="https://tracker.invalid/pixel" onerror="alert(1)"><a href="javascript:alert(1)">ссылка</a>',
 		enabled_integration_connection_ids: null,

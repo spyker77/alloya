@@ -57,7 +57,7 @@ const config: AssistantConfigSnapshot = {
 	assistant_id: 'sales',
 	name: 'Продажи',
 	raw_system_prompt: 'Исторические инструкции',
-	voice: 'alexander',
+	voice: 'denis',
 	recording_enabled: false
 };
 function message(sequence: number, content: string, kind: MessageResponse['kind'] = 'speech'): MessageResponse {
@@ -225,6 +225,27 @@ it('uses native back only for its own list origin and keeps fallback and modifie
 	link().dispatchEvent(event);
 	expect(intercepted).toBe(true);
 	expect(back).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+	{ duration: null, enabled: false, downloadable: false },
+	{ duration: null, enabled: true, downloadable: false },
+	{ duration: 0, enabled: false, downloadable: true },
+	{ duration: 65, enabled: false, downloadable: true },
+	{ duration: 65, enabled: true, downloadable: true }
+])('offers audio download only for a saved recording: %j', async ({ duration, enabled, downloadable }) => {
+	await show(
+		fixture({
+			status: 'completed',
+			recording_duration: duration,
+			assistant_config: { ...config, recording_enabled: enabled }
+		})
+	);
+	const download = [...target.querySelectorAll('button')].find(
+		(button) => button.textContent?.trim() === m.calls_details_downloadaudio()
+	);
+	expect(!!download).toBe(downloadable);
+	if (!downloadable) expect(api.getCallRecording).not.toHaveBeenCalled();
 });
 
 it('restores a captured playback position before or after ready without autoplay', async () => {

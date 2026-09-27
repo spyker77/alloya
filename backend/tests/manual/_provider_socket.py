@@ -37,7 +37,7 @@ def production_prompt(has_knowledge_base: bool) -> str:
         can_transfer_to_human=True,
         can_schedule_callback=True,
         mode=PromptModeEnum.VOICE,
-        voice="marina",
+        voice="sofia",
         team_members=[{"name": "Ольга", "specialty": "ортодонтия"}],
         now=utcnow(),
     )
@@ -81,8 +81,8 @@ async def open_session(silence_ms: int | None, realistic: bool = False):
     await send(
         ws,
         build_yandex_session_update(
-            voice="marina",
-            amplua="neutral",
+            voice="sofia",
+            amplua="casual",
             system_message=production_prompt(True) if realistic else PLAIN_PROMPT,
             tools=[],
             turn_detection=None if silence_ms is None else server_vad(silence_ms),

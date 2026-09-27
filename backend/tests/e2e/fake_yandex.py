@@ -153,7 +153,7 @@ class SessionShape:
 
 
 BARGE_UTTERANCE = "подождите, я вас перебью"
-DEFAULT_CALLER_SCRIPT = "переведите меня на техподдержку, приложение выдаёт ошибку при входе"
+DEFAULT_CALLER_SCRIPT = "переведите в техподдержку"
 WAITING_FOLLOWUP = "спасибо, я на линии, жду специалиста"
 ORDER_TURNS = [
     "здравствуйте, хочу оформить заказ",

@@ -47,7 +47,7 @@ from src.handlers.call_helpers.response_output import (
     KB_GROUNDED_RECOVERY_INSTRUCTIONS,
     control_reply_command,
     dead_turn_recovery_command,
-    fragment_continuation_command,
+    endpoint_uncertain_command,
     kb_dead_turn_recovery_command,
     kb_grounded_recovery_command,
     route_recovery_command,
@@ -1763,8 +1763,8 @@ async def _reply_text(session_prompt: str, response: dict) -> str:
         await send(
             ws,
             build_yandex_session_update(
-                voice="marina",
-                amplua="neutral",
+                voice="sofia",
+                amplua="casual",
                 system_message=session_prompt,
                 tools=[],
                 turn_detection=None,
@@ -1887,8 +1887,8 @@ DIRECTIVE_CASES = (
         DIRECTIVE_FRAGMENT,
         None,
         None,
-        fragment_continuation_command(),
-        fragment_continuation_command(),
+        endpoint_uncertain_command(),
+        endpoint_uncertain_command(),
         _invites_to_continue,
         DIRECTIVE_FRAGMENT_FOLLOW_UP,
     ),
@@ -1977,8 +1977,8 @@ async def _directive_session(prompt: str, tools: list[dict]):
     await send(
         ws,
         build_yandex_session_update(
-            voice="marina",
-            amplua="neutral",
+            voice="sofia",
+            amplua="casual",
             system_message=prompt,
             tools=tools,
             turn_detection=None,
@@ -2110,7 +2110,7 @@ async def _fragment_after_commit(arm: str, clip: bytes, prompt: str) -> dict:
     try:
         await stream_manual_audio(ws, clip)
         await send(ws, {"type": "input_audio_buffer.commit"})
-        frames = _shipped_frames(fragment_continuation_command(), "directive_fragment")
+        frames = _shipped_frames(endpoint_uncertain_command(), "directive_fragment")
         for frame in frames if arm == "shipped" else frames[-1:]:
             await send(ws, frame)
         with contextlib.suppress(TimeoutError):
@@ -2190,7 +2190,7 @@ async def _reply_after_a_cancelled_invitation(arm: str, first: bytes, rest: byte
     try:
         await stream_manual_audio(ws, first)
         await send(ws, {"type": "input_audio_buffer.commit"})
-        frames = _shipped_frames(fragment_continuation_command(), CANCELLED_DIRECTIVE_ID)
+        frames = _shipped_frames(endpoint_uncertain_command(), CANCELLED_DIRECTIVE_ID)
         for frame in frames if arm != "bare" else frames[-1:]:
             await send(ws, frame)
         with contextlib.suppress(TimeoutError):
@@ -2267,8 +2267,8 @@ async def _readback_session(prompt: str, server_vad: bool):
     await send(
         ws,
         build_yandex_session_update(
-            voice="marina",
-            amplua="neutral",
+            voice="sofia",
+            amplua="casual",
             system_message=prompt,
             tools=[],
             turn_detection=build_vad_config() if server_vad else None,
@@ -2496,8 +2496,8 @@ async def _kb_reply_to_frames(frames: list[dict], prompt: str, store_id: str) ->
         await send(
             ws,
             build_yandex_session_update(
-                voice="marina",
-                amplua="neutral",
+                voice="sofia",
+                amplua="casual",
                 system_message=prompt,
                 tools=[file_search_realtime(store_id)],
                 turn_detection=None,
@@ -2644,7 +2644,7 @@ async def _delete_case(case: str, prompt: str) -> dict:
     reader = asyncio.create_task(recv_loop(ws, time.monotonic(), events, stop))
     try:
         await send(ws, context_item(DELETE_QUESTION))
-        await send(ws, directive_item(fragment_continuation_command()["response"]["instructions"], "directive_case"))
+        await send(ws, directive_item(endpoint_uncertain_command()["response"]["instructions"], "directive_case"))
         await send(ws, {"type": "response.create"})
         if case == "streaming_reply":
             async with asyncio.timeout(IDENTITY_WAIT_S):

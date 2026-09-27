@@ -30,7 +30,8 @@ UNDER_TEST = {
         "зубов стоит 3500 рублей, консультация бесплатна. Отвечай кратко и естественно, по-русски. Если "
         "ответ собеседника неразборчив или не по теме твоего вопроса — переспроси, ничего не придумывай."
     ),
-    "voice": "marina",
+    "voice": "sofia",
+    "amplua": "casual",
     "first_message": "Клиника «Улыбка», здравствуйте! Чем могу помочь?",
     "first_message_mode": "assistant-speaks-first",
     "enabled_builtin_tools": [],
@@ -45,7 +46,8 @@ def _caller(prompt: str) -> dict:
             f"Ты — ЗВОНЯЩИЙ в клинику (не администратор). Веди себя как настоящий клиент по-русски. {prompt} "
             "Говори короткими репликами. Когда твоя задача выполнена — вежливо попрощайся и заверши разговор."
         ),
-        "voice": "alexander",
+        "voice": "denis",
+        "amplua": "neutral",
         "first_message_mode": "user-speaks-first",
         "enabled_builtin_tools": [],
         "recording_enabled": False,

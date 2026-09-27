@@ -354,7 +354,7 @@ def _web_leg(**overrides) -> ParityLeg:
         name="Parity",
         raw_system_prompt="",
         description=None,
-        voice=YandexVoiceEnum.MARINA,
+        voice=YandexVoiceEnum.SOFIA,
         amplua=YandexAmpluaEnum.NEUTRAL,
     )
     h.provider_ws = AsyncMock()
@@ -392,7 +392,7 @@ def _telephony_leg(**overrides) -> ParityLeg:
         raw_system_prompt="",
         workspace_id=h.call.workspace_id,
         description=None,
-        voice=YandexVoiceEnum.MARINA,
+        voice=YandexVoiceEnum.SOFIA,
         amplua=YandexAmpluaEnum.NEUTRAL,
     )
     h._control_task = None
@@ -478,7 +478,7 @@ def _cfg(name: str, assistant_id, team_id, teammates=()) -> AssistantConfig:
         name=name,
         system_prompt=f"Ты — {name}.",
         raw_system_prompt=f"Ты — {name}.",
-        voice=YandexVoiceEnum.MARINA,
+        voice=YandexVoiceEnum.SOFIA,
         teammates=list(teammates),
     )
 

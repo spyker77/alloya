@@ -180,6 +180,7 @@ async def synthesize(
     timeout: float,
 ) -> SynthesizedSpeech:
     request = tts_pb2.UtteranceSynthesisRequest(
+        model="livetts",
         text=text,
         hints=[tts_pb2.Hints(voice=voice), tts_pb2.Hints(role=role)],
         output_audio_spec=audio_format,

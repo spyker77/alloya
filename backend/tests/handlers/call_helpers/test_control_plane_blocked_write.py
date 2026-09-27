@@ -16,7 +16,7 @@ from src.handlers.call_helpers.provider import (
 from src.handlers.call_helpers.readback import READBACK_REQUIRED_MESSAGE
 from src.handlers.call_helpers.response_output import (
     dead_turn_recovery_command,
-    fragment_continuation_command,
+    endpoint_uncertain_command,
     kb_dead_turn_recovery_command,
     kb_grounded_recovery_command,
     midstream_continue_command,
@@ -77,7 +77,7 @@ async def test_recovery_directives_leave_the_session_policy_in_charge_and_the_co
     assert policy
     commands = (
         dead_turn_recovery_command(),
-        fragment_continuation_command(),
+        endpoint_uncertain_command(),
         kb_dead_turn_recovery_command(False),
         kb_grounded_recovery_command("Адрес: улица Ленина, 5", ""),
         midstream_continue_command("Адрес:"),

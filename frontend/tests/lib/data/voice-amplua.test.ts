@@ -8,26 +8,30 @@ import {
 
 describe('voice-amplua', () => {
 	it('defaultAmpluaForVoice returns neutral for voices that support it', () => {
-		expect(defaultAmpluaForVoice('marina')).toBe('neutral');
-		expect(defaultAmpluaForVoice('zahar')).toBe('neutral');
+		expect(defaultAmpluaForVoice('irina')).toBe('neutral');
+		expect(defaultAmpluaForVoice('denis')).toBe('neutral');
 	});
 
 	it('defaultAmpluaForVoice falls back to the first allowed amplua when neutral missing', () => {
-		// masha lacks NEUTRAL; first allowed is GOOD.
-		expect(defaultAmpluaForVoice('masha')).toBe('good');
+		expect(defaultAmpluaForVoice('sofia')).toBe('casual');
+		expect(defaultAmpluaForVoice('vasily')).toBe('support');
 	});
 
 	it('isAmpluaCompatible accepts known combinations and rejects others', () => {
-		expect(isAmpluaCompatible('marina', 'neutral')).toBe(true);
-		expect(isAmpluaCompatible('marina', 'whisper')).toBe(true);
-		expect(isAmpluaCompatible('zahar', 'whisper')).toBe(false);
+		expect(isAmpluaCompatible('irina', 'neutral')).toBe(true);
+		expect(isAmpluaCompatible('sofia', 'support')).toBe(true);
+		expect(isAmpluaCompatible('denis', 'narrator')).toBe(false);
+		expect(isAmpluaCompatible('sofia', 'casual')).toBe(true);
+		expect(isAmpluaCompatible('sofia', 'neutral')).toBe(false);
+		expect(defaultAmpluaForVoice('sofia')).toBe('casual');
+		expect(defaultAmpluaForVoice('denis')).toBe('neutral');
 	});
 
 	it('isAmpluaCompatible is permissive for non-Yandex voices', () => {
-		expect(isAmpluaCompatible('alloy', 'whisper')).toBe(true);
+		expect(isAmpluaCompatible('alloy', 'casual')).toBe(true);
 	});
 
 	it('compatibleAmpluaFor returns the catalog list for known voices', () => {
-		expect(compatibleAmpluaFor('marina')).toEqual(VOICE_AMPLUA_COMPATIBILITY.marina);
+		expect(compatibleAmpluaFor('sofia')).toEqual(VOICE_AMPLUA_COMPATIBILITY.sofia);
 	});
 });

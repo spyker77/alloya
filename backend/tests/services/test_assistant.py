@@ -47,7 +47,7 @@ async def test_get_assistant_by_id_wrong_user(db_session, create_assistant, crea
 async def test_create_assistant(db_session, assistant_create_factory, test_user):
     assistant_service = AssistantService(db_session)
     data = assistant_create_factory(
-        voice=YandexVoiceEnum.DASHA,
+        voice=YandexVoiceEnum.VERA,
         first_message="Hello!",
         first_message_mode="assistant-speaks-first",
     )
@@ -66,13 +66,13 @@ async def test_create_assistant(db_session, assistant_create_factory, test_user)
 async def test_update_assistant(db_session, create_assistant, test_user):
     assistant_service = AssistantService(db_session)
     assistant = await create_assistant(name="Original")
-    update_data = AssistantUpdate(name="Updated", voice=YandexVoiceEnum.DASHA)
+    update_data = AssistantUpdate(name="Updated", voice=YandexVoiceEnum.VERA)
 
     updated = await assistant_service.update_assistant(assistant.id, update_data, test_user.workspace_id)
 
     assert updated is not None
     assert updated.name == "Updated"
-    assert updated.voice == YandexVoiceEnum.DASHA
+    assert updated.voice == YandexVoiceEnum.VERA
 
 
 async def test_update_assistant_not_found(db_session, test_user):
@@ -191,26 +191,26 @@ async def test_list_assistants_filter_by_search(db_session, create_assistant, te
 
 async def test_list_assistants_filter_by_voice(db_session, create_assistant, test_user):
     assistant_service = AssistantService(db_session)
-    await create_assistant(voice="marina")
-    await create_assistant(voice="dasha")
-    await create_assistant(voice="marina")
+    await create_assistant(voice="sofia")
+    await create_assistant(voice="vera")
+    await create_assistant(voice="sofia")
 
-    results, total = await assistant_service.list_assistants(test_user.workspace_id, voice="marina")
+    results, total = await assistant_service.list_assistants(test_user.workspace_id, voice="sofia")
 
     assert total == 2
-    assert all(a.voice == "marina" for a in results)
+    assert all(a.voice == "sofia" for a in results)
 
 
 async def test_list_assistants_filter_combined(db_session, create_assistant, test_user):
     assistant_service = AssistantService(db_session)
-    await create_assistant(name="Sales Bot", voice="marina")
-    await create_assistant(name="Support Bot", voice="dasha")
-    await create_assistant(name="Sales Agent", voice="marina")
+    await create_assistant(name="Sales Bot", voice="sofia")
+    await create_assistant(name="Support Bot", voice="vera")
+    await create_assistant(name="Sales Agent", voice="sofia")
 
-    results, total = await assistant_service.list_assistants(test_user.workspace_id, search="Sales", voice="marina")
+    results, total = await assistant_service.list_assistants(test_user.workspace_id, search="Sales", voice="sofia")
 
     assert total == 2
-    assert all("Sales" in a.name and a.voice == "marina" for a in results)
+    assert all("Sales" in a.name and a.voice == "sofia" for a in results)
 
 
 async def test_check_name_exists(db_session, create_assistant, test_user):
@@ -257,7 +257,7 @@ async def test_create_assistant_coerces_integration_allowlist_uuids(test_user, d
     data = AssistantCreate(
         name="Integration Allowlist Bot",
         system_prompt="You are a test bot.",
-        voice=YandexVoiceEnum.DASHA,
+        voice=YandexVoiceEnum.VERA,
         first_message_mode=FirstMessageModeEnum.USER_SPEAKS_FIRST,
         recording_enabled=True,
         recording_consent_message="This call is recorded.",
@@ -276,7 +276,7 @@ async def test_update_assistant_coerces_integration_allowlist_uuids(test_user, d
     data = AssistantCreate(
         name="Update Allowlist Bot",
         system_prompt="You are a test bot.",
-        voice=YandexVoiceEnum.DASHA,
+        voice=YandexVoiceEnum.VERA,
         first_message_mode=FirstMessageModeEnum.USER_SPEAKS_FIRST,
         recording_enabled=True,
         recording_consent_message="This call is recorded.",
@@ -298,7 +298,7 @@ async def test_update_assistant_clears_integration_allowlist(test_user, db_sessi
     data = AssistantCreate(
         name="Clear Allowlist Bot",
         system_prompt="You are a test bot.",
-        voice=YandexVoiceEnum.DASHA,
+        voice=YandexVoiceEnum.VERA,
         first_message_mode=FirstMessageModeEnum.USER_SPEAKS_FIRST,
         recording_enabled=True,
         recording_consent_message="This call is recorded.",
@@ -317,7 +317,7 @@ async def test_update_assistant_clears_integration_allowlist(test_user, db_sessi
 async def test_clone_assistant(db_session, create_assistant, test_user):
     assistant_service = AssistantService(db_session)
     source = await create_assistant(
-        voice=YandexVoiceEnum.DASHA,
+        voice=YandexVoiceEnum.VERA,
         first_message="Hello!",
         first_message_mode="assistant-speaks-first",
     )
@@ -959,29 +959,29 @@ async def test_an_incompatible_voice_amplua_pair_is_rejected(db_session, create_
     with pytest.raises(ValueError):
         await service.update_assistant(
             assistant.id,
-            AssistantUpdate(voice=YandexVoiceEnum.JULIA, amplua=YandexAmpluaEnum.EVIL),
+            AssistantUpdate(voice=YandexVoiceEnum.SOFIA, amplua=YandexAmpluaEnum.FORMAL),
             test_user.workspace_id,
         )
 
 
 async def test_changing_only_the_voice_is_judged_against_the_stored_amplua(db_session, create_assistant, test_user):
     service = AssistantService(db_session)
-    assistant = await create_assistant(voice=YandexVoiceEnum.JANE, amplua=YandexAmpluaEnum.EVIL)
+    assistant = await create_assistant(voice=YandexVoiceEnum.DENIS, amplua=YandexAmpluaEnum.FORMAL)
 
     with pytest.raises(ValueError):
         await service.update_assistant(
             assistant.id,
-            AssistantUpdate(voice=YandexVoiceEnum.JULIA),
+            AssistantUpdate(voice=YandexVoiceEnum.SOFIA),
             test_user.workspace_id,
         )
 
     updated = await service.update_assistant(
         assistant.id,
-        AssistantUpdate(voice=YandexVoiceEnum.OMAZH),
+        AssistantUpdate(voice=YandexVoiceEnum.IRINA),
         test_user.workspace_id,
     )
     assert updated is not None
-    assert updated.voice == YandexVoiceEnum.OMAZH
+    assert updated.voice == YandexVoiceEnum.IRINA
 
 
 async def test_an_update_cannot_smuggle_a_voice_the_deployed_model_does_not_serve(
@@ -1000,4 +1000,4 @@ async def test_an_update_cannot_smuggle_a_voice_the_deployed_model_does_not_serv
         )
 
     refreshed = await assistant_service.get_assistant_by_id(assistant.id, test_user.workspace_id)
-    assert refreshed.voice == "marina"
+    assert refreshed.voice == "sofia"

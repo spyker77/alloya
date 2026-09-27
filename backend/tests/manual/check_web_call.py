@@ -5,6 +5,8 @@ import sys
 import time
 from pathlib import Path
 
+from src.config import CONFIG
+
 from ._helper import (
     API_BASE_URL,
     DEFAULT_EMAIL,
@@ -134,8 +136,8 @@ async def run_session(token: str, assistant_id: str, pcm: bytes | None, require_
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Headless web-call probe (STT→LLM→TTS realtime pipeline).")
-    parser.add_argument("--model", default="speech-realtime-260528", help="Realtime model id from the registry.")
-    parser.add_argument("--voice", default="marina")
+    parser.add_argument("--model", default=CONFIG.REALTIME_MODEL, help="Realtime model id from the registry.")
+    parser.add_argument("--voice", default="sofia")
     parser.add_argument("--system-prompt", help="Override the assistant system prompt (e.g. to probe tool calling).")
     parser.add_argument("--first-message", help="Override the assistant first message.")
     parser.add_argument("--audio", default=DEFAULT_AUDIO, help="Audio file for the STT leg; 'none' to skip.")

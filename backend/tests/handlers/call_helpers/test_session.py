@@ -166,7 +166,7 @@ def test_initial_message_assistant_speaks_first_but_no_message(first_message):
 
 def test_yandex_session_includes_role():
     update = build_yandex_session_update(
-        voice="marina",
+        voice="sofia",
         amplua="neutral",
         system_message="x",
         tools=[],
@@ -174,7 +174,7 @@ def test_yandex_session_includes_role():
         arm_turn_detection=True,
     )
     output = update["session"]["audio"]["output"]
-    assert output["voice"] == "marina"
+    assert output["voice"] == "sofia"
     assert output["role"] == "neutral"
 
 
@@ -216,7 +216,7 @@ def test_every_provider_session_carries_the_effective_catalog_policy():
         }
         expected = policy if can_write else f"{policy}\n\n{NO_EXTERNAL_WRITES_RULE}"
         updates = (
-            build_yandex_session_update(voice="marina", amplua="neutral", **common),
+            build_yandex_session_update(voice="sofia", amplua="neutral", **common),
             build_openai_session_update(
                 model="gpt-realtime", voice="alloy", audio_format=BROWSER_AUDIO_FORMAT, **common
             ),
@@ -301,7 +301,7 @@ def test_session_tools_carry_no_internal_annotation(build):
     ]
     common = {"system_message": "policy", "tools": tools, "turn_detection": None, "arm_turn_detection": False}
     update = (
-        build(voice="marina", amplua="neutral", **common)
+        build(voice="sofia", amplua="neutral", **common)
         if build is build_yandex_session_update
         else build(model="gpt-realtime-2.1", voice="alloy", audio_format=BROWSER_AUDIO_FORMAT, **common)
     )

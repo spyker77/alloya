@@ -40,7 +40,7 @@ SALON_PROMPT = (
 def _salon_config(**overrides) -> dict:
     base = {
         "system_prompt": SALON_PROMPT,
-        "voice": "marina",
+        "voice": "sofia",
         "first_message": "Салон «Золотой локон», здравствуйте! Чем могу помочь?",
         "first_message_mode": "assistant-speaks-first",
         "enabled_builtin_tools": [],

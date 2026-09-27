@@ -54,7 +54,7 @@ SYSTEM_PROMPT = assemble_system_prompt(
     can_transfer_to_human=True,
     can_schedule_callback=True,
     mode=PromptModeEnum.VOICE,
-    voice=YandexVoiceEnum.MARINA,
+    voice=YandexVoiceEnum.SOFIA,
     team_members=[],
     now=utcnow(),
 )
@@ -154,8 +154,8 @@ def _fake_result(scenario: Scenario, tool: str) -> str:
 
 def _session_update() -> dict:
     return build_yandex_session_update(
-        voice=YandexVoiceEnum.MARINA,
-        amplua=default_amplua_for_voice(YandexVoiceEnum.MARINA),
+        voice=YandexVoiceEnum.SOFIA,
+        amplua=default_amplua_for_voice(YandexVoiceEnum.SOFIA),
         system_message=SYSTEM_PROMPT,
         tools=SALON_TOOLS,
         turn_detection=VAD,

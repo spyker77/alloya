@@ -8,6 +8,7 @@ import pytest
 from src.config import CONFIG
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.lines import IDLE_REENGAGE_LINE
+from src.handlers.call_helpers.messages import is_meaningful_transcript
 from tests.e2e.actors.corpus import ACTORS_BY_ID
 from tests.e2e.audio import INJECTED_VOICE_HZ, REPLY_VOICE_HZ
 from tests.e2e.caller import CALLER_RECORDING
@@ -274,7 +275,7 @@ async def test_a_hesitant_monologue_on_an_echoing_line_is_one_turn_answered_once
             await asyncio.sleep(0.1)
         runs = audio_runs(say.line.heard)
         during = [(s - speech_started, e - s) for s, e in runs if speech_started <= s <= speech_ended]
-        first_audio = first_audible_at(say.line.heard, speech_ended)
+        first_audio = first_audible_at(tone_levels(say.line.heard_pcm, REPLY_VOICE_HZ), speech_ended, MARKER_RMS_FLOOR)
         logger.info(
             f"monologue tape: our audio during the caller's turn {[(round(at, 1), round(length, 2)) for at, length in during]}, "
             f"first audio after speech {round(first_audio - speech_ended, 2) if first_audio is not None else None}s, "
@@ -283,12 +284,14 @@ async def test_a_hesitant_monologue_on_an_echoing_line_is_one_turn_answered_once
         )
 
     assert len(seen) == before + 1
+    assert is_meaningful_transcript(seen[-1]), "no meaningful answer was delivered"
     assert first_audio is not None, "answer transcript arrived without answer audio"
     assert during == []
 
     call = await finalized_call(seeded_workspace, lambda c: c.call_sid == dispatch_room)
     assert say.line.echoed_frames > 0
     assert sum(call.cost_details["caller_turns"].values()) == 1
+    assert call.cost_details["caller_audio"]["transcripts"] == 1, "no caller words were recognized"
 
 
 DIRECTED_CLIPS = {
@@ -364,7 +367,7 @@ async def test_a_directed_caller_clip_is_not_cut_into_half_replies(
             await asyncio.sleep(0.1)
         runs = audio_runs(say.line.heard)
         during = [(s - speech_started, e - s) for s, e in runs if speech_started <= s <= speech_ended]
-        first_audio = first_audible_at(say.line.heard, speech_ended)
+        first_audio = first_audible_at(tone_levels(say.line.heard_pcm, REPLY_VOICE_HZ), speech_ended, MARKER_RMS_FLOOR)
 
     call = await finalized_call(seeded_workspace, lambda c: c.call_sid == dispatch_room)
     caller_rows = call.cost_details["caller_audio"]["transcripts"]
@@ -383,7 +386,8 @@ async def test_a_directed_caller_clip_is_not_cut_into_half_replies(
         raise PrematureReplyError(f"assistant interrupted the caller {len(during)} times")
     assert first_audio is not None, "answer transcript arrived without answer audio"
     assert len(seen) == before + 1
-    assert caller_rows <= tolerated_caller_rows
+    assert is_meaningful_transcript(seen[-1]), "no meaningful answer was delivered"
+    assert 1 <= caller_rows <= tolerated_caller_rows, "caller history is missing or fragmented"
 
 
 GREETING_SETTLE_S = 3.0

@@ -10,6 +10,7 @@ vi.mock('$lib/api/generated', async (original) => ({
 	listDocuments: vi.fn().mockResolvedValue({ items: [] }),
 	listConnections: vi.fn().mockResolvedValue({ items: [] }),
 	listProviders: vi.fn().mockResolvedValue({ items: [] }),
+	listVoices: vi.fn().mockResolvedValue(['sofia', 'vera', 'denis']),
 	listMcpConnections: vi.fn().mockResolvedValue({ items: [] })
 }));
 
@@ -22,15 +23,15 @@ const roles: api.RoleDefinitionResponse[] = [api.AgentRoleEnum.CUSTOM, api.Agent
 	default_prompt: `Instructions for ${role}`,
 	default_first_message: null,
 	default_first_message_mode: api.FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
-	default_voice: api.YandexVoiceEnum.MARINA,
-	default_amplua: api.YandexAmpluaEnum.NEUTRAL,
+	default_voice: api.YandexVoiceEnum.SOFIA,
+	default_amplua: api.YandexAmpluaEnum.CASUAL,
 	default_enabled_builtin_tools: []
 }));
 
 let target: HTMLDivElement;
 let component: ReturnType<typeof mount>;
 
-beforeEach(() => {
+beforeEach(async () => {
 	vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
 	vi.stubGlobal(
 		'AudioContext',
@@ -58,6 +59,9 @@ beforeEach(() => {
 	document.body.append(target);
 	component = mount(AssistantNew, { target, props: { data: { roles } } });
 	flushSync();
+	await vi.waitFor(() => expect(target.querySelector('button[aria-pressed]')?.textContent).toBeTruthy());
+	await Promise.resolve();
+	flushSync();
 });
 
 afterEach(async () => {
@@ -81,7 +85,7 @@ it('exposes the applied role and keeps exactly one role selected after changing 
 
 it('shows a non-colour selection indicator for the chosen voice and amplua, including after preview failure', () => {
 	const options = [...target.querySelectorAll<HTMLButtonElement>('form button[aria-pressed]')];
-	for (const label of [voiceLabel('marina'), ampluaLabel('neutral')]) {
+	for (const label of [voiceLabel('sofia'), ampluaLabel('casual')]) {
 		const option = options.find((item) => item.textContent?.trim() === label)!;
 		expect(option.getAttribute('aria-pressed')).toBe('true');
 		expect(option.querySelector('svg.lucide-check')).not.toBeNull();
@@ -91,12 +95,12 @@ it('shows a non-colour selection indicator for the chosen voice and amplua, incl
 		expect(option.getAttribute('aria-pressed')).toBe('true');
 		expect(option.querySelector('svg.lucide-check')).not.toBeNull();
 	}
-	const neutral = options.find((item) => item.textContent?.trim() === ampluaLabel('neutral'))!;
-	const friendly = options.find((item) => item.textContent?.trim() === ampluaLabel('friendly'))!;
-	friendly.click();
+	const casual = options.find((item) => item.textContent?.trim() === ampluaLabel('casual'))!;
+	const support = options.find((item) => item.textContent?.trim() === ampluaLabel('support'))!;
+	support.click();
 	flushSync();
-	expect(neutral.getAttribute('aria-pressed')).toBe('false');
-	expect(friendly.getAttribute('aria-pressed')).toBe('true');
-	expect(neutral.querySelector('.lucide-check')?.classList.contains('invisible')).toBe(true);
-	expect(friendly.querySelector('.lucide-check')?.classList.contains('invisible')).toBe(false);
+	expect(casual.getAttribute('aria-pressed')).toBe('false');
+	expect(support.getAttribute('aria-pressed')).toBe('true');
+	expect(casual.querySelector('.lucide-check')?.classList.contains('invisible')).toBe(true);
+	expect(support.querySelector('.lucide-check')?.classList.contains('invisible')).toBe(false);
 });

@@ -1,22 +1,15 @@
-export type YandexAmpluaType = 'neutral' | 'good' | 'friendly' | 'strict' | 'evil' | 'whisper';
+export type YandexAmpluaType = 'neutral' | 'casual' | 'support' | 'sales' | 'formal' | 'narrator';
 
 export const VOICE_AMPLUA_COMPATIBILITY: Record<string, readonly YandexAmpluaType[]> = {
-	marina: ['neutral', 'whisper', 'friendly'],
-	dasha: ['neutral', 'good', 'friendly'],
-	alena: ['neutral', 'good'],
-	jane: ['neutral', 'good', 'evil'],
-	julia: ['neutral', 'strict'],
-	lera: ['neutral', 'friendly'],
-	masha: ['good', 'strict', 'friendly'],
-	omazh: ['neutral', 'evil'],
-	ermil: ['neutral', 'good'],
-	zahar: ['neutral', 'good'],
-	alexander: ['neutral', 'good'],
-	kirill: ['neutral', 'strict', 'good'],
-	anton: ['neutral', 'good']
+	sofia: ['casual', 'support'],
+	vera: ['casual', 'support'],
+	vasily: ['support', 'sales'],
+	sergey: ['support', 'sales'],
+	denis: ['neutral', 'casual', 'formal', 'sales'],
+	irina: ['neutral', 'formal', 'support', 'narrator', 'sales']
 } as const;
 
-export const DEFAULT_AMPLUA: YandexAmpluaType = 'neutral';
+export const DEFAULT_AMPLUA: YandexAmpluaType = 'casual';
 
 export function defaultAmpluaForVoice(voice: string): YandexAmpluaType {
 	const allowed = VOICE_AMPLUA_COMPATIBILITY[voice];

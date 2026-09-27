@@ -40,6 +40,7 @@ class ReplyKindEnum(StrEnum):
 class ForwardCallerAudio:
     frames: tuple[bytes, ...]
     rate: int
+    speech_frames: int
 
 
 @dataclass(frozen=True)
@@ -71,7 +72,7 @@ class ConfirmCallerTurn:
 @dataclass(frozen=True)
 class RequestReply:
     kind: ReplyKindEnum
-    continues_a_cut_fragment: bool
+    endpoint_uncertain: bool
 
 
 @dataclass(frozen=True)
@@ -190,10 +191,11 @@ class CallerTurnEngine:
         if self.state in HOLDING_STATES:
             self._held.append(pcm)
             return self.tick()
+        speech_frames = len(self._onset_frames()) + 1 if self.state is CallerTurnState.SPEAKING else 0
         frames = (*self._take_held(), pcm)
         for frame in frames:
             self._remember(frame, rate)
-        return [ForwardCallerAudio(frames, rate), *self.tick()]
+        return [ForwardCallerAudio(frames, rate, speech_frames), *self.tick()]
 
     def _release_pending_speech(self, rate: int) -> list[CallerIntent]:
         frames = tuple(self._barge)
@@ -206,7 +208,7 @@ class CallerTurnEngine:
         self._window.clear()
         for frame in frames:
             self._remember(frame, rate)
-        return [NotifyCallerSpeaking(True), ForwardCallerAudio(frames, rate), *resumed]
+        return [NotifyCallerSpeaking(True), ForwardCallerAudio(frames, rate, len(frames)), *resumed]
 
     def _open_barge(self) -> None:
         self._barge_started_at = self.clock()

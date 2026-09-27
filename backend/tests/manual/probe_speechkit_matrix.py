@@ -106,7 +106,11 @@ async def measure_tts(mode: TtsMode, text: str, voice: str, role: str, sample_ra
     async def requests():
         yield tts_pb2.StreamSynthesisRequest(
             options=tts_pb2.SynthesisOptions(
-                voice=voice, role=role, output_audio_spec=audio_format, loudness_normalization_type=tts_pb2.LUFS
+                model="livetts",
+                voice=voice,
+                role=role,
+                output_audio_spec=audio_format,
+                loudness_normalization_type=tts_pb2.LUFS,
             )
         )
         parts = sentences(text) if mode is TtsMode.INCREMENTAL else [text]
@@ -122,6 +126,7 @@ async def measure_tts(mode: TtsMode, text: str, voice: str, role: str, sample_ra
         events.append({"kind": "input", "at_s": time.monotonic() - started, "text": text})
         call = stub.UtteranceSynthesis(
             tts_pb2.UtteranceSynthesisRequest(
+                model="livetts",
                 text=text,
                 hints=[tts_pb2.Hints(voice=voice), tts_pb2.Hints(role=role)],
                 output_audio_spec=audio_format,
@@ -298,15 +303,15 @@ async def run_stt_lane() -> list[dict]:
     print("synthesising ground truth at 8 kHz via our own TTS...")
     caller = await synthesize_injected_line(
         CALLER_LINE,
-        YandexVoiceEnum.ALENA.value,
+        YandexVoiceEnum.IRINA.value,
         "neutral",
         SAMPLE_RATE,
         TTS_INJECTED_TIMEOUT_SECONDS,
     )
     operator = await synthesize_injected_line(
         OPERATOR_LINE,
-        YandexVoiceEnum.ERMIL.value,
-        "neutral",
+        YandexVoiceEnum.VASILY.value,
+        "support",
         SAMPLE_RATE,
         TTS_INJECTED_TIMEOUT_SECONDS,
     )
@@ -388,7 +393,7 @@ async def main() -> int:
     parser.add_argument(
         "--voice",
         choices=[voice.value for voice in YandexVoiceEnum],
-        default=YandexVoiceEnum.ALENA.value,
+        default=YandexVoiceEnum.IRINA.value,
     )
     parser.add_argument("--role", default="neutral")
     parser.add_argument("--sample-rates", type=int, nargs="+", default=[8000, 24000])

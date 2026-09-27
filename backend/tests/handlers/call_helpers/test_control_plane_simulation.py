@@ -28,6 +28,13 @@ GIVE_UP_SEEDS = [("telephony", 6657)]
 CUT_LINE_SEEDS = [("telephony", 2684)]
 
 
+@pytest.mark.parametrize("seed", [20387, 21778, 21873, 21896, 22063, 22695, 24026, 24683])
+def test_delayed_and_overlapping_caller_words_reach_history(seed):
+    outcome = simulate(seed, "telephony")
+
+    assert [v for v in outcome.violations if v.kind not in OPEN_FINDINGS] == []
+
+
 @pytest.mark.parametrize("leg", LEGS)
 @pytest.mark.parametrize("block", range(BLOCKS))
 def test_seeded_calls_keep_every_invariant(leg, block):

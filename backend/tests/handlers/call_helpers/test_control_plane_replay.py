@@ -1594,7 +1594,7 @@ async def test_a_manual_reply_survives_its_own_late_transcript(leg, transcript_f
         name="Координатор",
         system_prompt="Адрес офиса — Лесная, восемь.",
         raw_system_prompt="Адрес офиса — Лесная, восемь.",
-        voice="marina",
+        voice="sofia",
     )
     h._cp_record_response_usage = AsyncMock()
     monkeypatch.setattr(

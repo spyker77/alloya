@@ -218,8 +218,8 @@ async def _between_turns_gap(pcm: bytes, base_ms: int, drop_ms: int) -> tuple[fl
 async def run_b4(leads: list[int], repeats: int) -> None:
     raw = await synthesize_injected_line(
         UTTERANCE,
-        voice="marina",
-        role="neutral",
+        voice="sofia",
+        role="casual",
         sample_rate=RATE,
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
@@ -290,8 +290,8 @@ async def run_b4(leads: list[int], repeats: int) -> None:
 async def sweep_windows(windows: list[int], repeats: int) -> None:
     raw = await synthesize_injected_line(
         UTTERANCE,
-        voice="marina",
-        role="neutral",
+        voice="sofia",
+        role="casual",
         sample_rate=RATE,
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
@@ -311,8 +311,8 @@ async def main() -> None:
     print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
         UTTERANCE,
-        voice="marina",
-        role="neutral",
+        voice="sofia",
+        role="casual",
         sample_rate=RATE,
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
@@ -444,8 +444,8 @@ async def run_b56(repeats: int, window_ms: int = 900) -> None:
     print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
         UTTERANCE,
-        voice="marina",
-        role="neutral",
+        voice="sofia",
+        role="casual",
         sample_rate=RATE,
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
@@ -692,8 +692,8 @@ async def run_manual(
     print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
         UTTERANCE,
-        voice="marina",
-        role="neutral",
+        voice="sofia",
+        role="casual",
         sample_rate=RATE,
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
@@ -850,8 +850,8 @@ async def run_retry_sweep(repeats: int, turns: int, configs: list[tuple[str, int
     print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
         UTTERANCE,
-        voice="marina",
-        role="neutral",
+        voice="sofia",
+        role="casual",
         sample_rate=RATE,
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
@@ -912,8 +912,8 @@ async def run_cancel(repeats: int) -> None:
     print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
         UTTERANCE,
-        voice="marina",
-        role="neutral",
+        voice="sofia",
+        role="casual",
         sample_rate=RATE,
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
@@ -1093,8 +1093,8 @@ async def run_soak(turns: int, barge_every: int, retry_ms: int) -> None:
     print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
         UTTERANCE,
-        voice="marina",
-        role="neutral",
+        voice="sofia",
+        role="casual",
         sample_rate=RATE,
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
@@ -1132,8 +1132,8 @@ async def run_bargein(repeats: int) -> None:
     print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
         UTTERANCE,
-        voice="marina",
-        role="neutral",
+        voice="sofia",
+        role="casual",
         sample_rate=RATE,
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )
@@ -1179,8 +1179,8 @@ async def run_inject(repeats: int) -> None:
     print(f"model={CONFIG.REALTIME_MODEL}  endpoint={CONFIG.YANDEX_REALTIME_BASE_URL}")
     raw = await synthesize_injected_line(
         "Повтори, пожалуйста, кодовое слово, которое тебе передали.",
-        voice="marina",
-        role="neutral",
+        voice="sofia",
+        role="casual",
         sample_rate=RATE,
         timeout=TTS_INJECTED_TIMEOUT_SECONDS,
     )

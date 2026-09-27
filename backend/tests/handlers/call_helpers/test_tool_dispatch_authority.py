@@ -58,7 +58,7 @@ async def _authority():
         name="Первый",
         system_prompt="Первый",
         raw_system_prompt="Первый",
-        voice="marina",
+        voice="sofia",
         enabled_integration_connection_ids=[uuid4()],
         enabled_mcp_connection_ids=[uuid4()],
     )

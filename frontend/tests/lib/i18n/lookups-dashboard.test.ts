@@ -3,9 +3,9 @@ import { voiceLabel, legalFormLabel, integrationStatusLabel } from '$lib/i18n/lo
 
 describe('voiceLabel', () => {
 	it.each([
-		['marina', 'Марина'],
-		['dasha', 'Даша'],
-		['anton', 'Антон']
+		['sofia', 'Софья'],
+		['vera', 'Вера'],
+		['sergey', 'Сергей']
 	])('returns Russian label for known Yandex voice %j', (voice, expected) => {
 		expect(voiceLabel(voice)).toBe(expected);
 	});

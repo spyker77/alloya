@@ -207,7 +207,14 @@ def controlled_carrier(monkeypatch, heard: list[tuple[float, float]]) -> tuple:
     async def send_pcm(*args, **kwargs):
         clock.now = 110.0
 
-    line = SimpleNamespace(heard=heard, echoed_frames=1, describe=lambda: "controlled carrier audio")
+    line = SimpleNamespace(
+        heard=heard,
+        heard_pcm=[
+            (at, speech_like_pcm(FRAME_MS, SAMPLE_RATE, REPLY_VOICE_HZ)) for at, level in heard if level >= AUDIBLE_RMS
+        ],
+        echoed_frames=1,
+        describe=lambda: "controlled carrier audio",
+    )
 
     @asynccontextmanager
     async def speaking(*args, **kwargs):
@@ -256,3 +263,22 @@ async def test_a_reply_played_over_the_caller_that_left_no_answer_is_the_prematu
 
     with pytest.raises(carrier.PrematureReplyError):
         await carrier.test_a_directed_caller_clip_is_not_cut_into_half_replies("hesitant-open-verb", *args)
+
+
+@pytest.mark.parametrize("fixture_id", ["monologue", *carrier.DIRECTED_CLIPS])
+@pytest.mark.parametrize("fault", ["no_caller", "empty_answer", "idle_audio"])
+async def test_monologue_scenarios_reject_vacuous_success(monkeypatch, fixture_id, fault):
+    args = controlled_carrier(monkeypatch, _frames(111.0, 1.0, 1000.0))
+    if fault == "no_caller":
+        args[3].return_value.cost_details["caller_audio"]["transcripts"] = 0
+    elif fault == "empty_answer":
+        args[2].side_effect = [["greeting"], ["greeting", ""]]
+    else:
+        monkeypatch.setattr(carrier, "tone_levels", lambda *args: [])
+    with pytest.raises(AssertionError):
+        if fixture_id == "monologue":
+            await carrier.test_a_hesitant_monologue_on_an_echoing_line_is_one_turn_answered_once_and_never_talked_over(
+                *args
+            )
+        else:
+            await carrier.test_a_directed_caller_clip_is_not_cut_into_half_replies(fixture_id, *args)

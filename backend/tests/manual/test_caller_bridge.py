@@ -560,7 +560,7 @@ def test_capture_rejects_adverse_actions_despite_an_earlier_successful_notice():
             run = deepcopy(successful)
             terminal = run.events[-1]
             terminal["reason"] = terminal["frame"]["reason"] = "assistant_request"
-            terminal["frame"]["compensations"] = {"fragment_continuation": 1, action: 1}
+            terminal["frame"]["compensations"] = {"endpoint_uncertain": 1, action: 1}
             if source != "later":
                 run.termination = terminal
                 run.events = [terminal, *run.events[:-1]] if source == "first" else []
@@ -714,7 +714,7 @@ def test_openai_bridge_retains_full_terminal_before_or_after_caller_hangup(monke
             terminal = {
                 "type": "call_ended",
                 "reason": "assistant_request" if first == "server" else "client_end",
-                "compensations": {"fragment_continuation": 1, **({action: 1} if action else {})},
+                "compensations": {"endpoint_uncertain": 1, **({action: 1} if action else {})},
                 "tools": {"read": 1},
                 "turn_latency": {"turn_count": 3},
                 "caller_turns": {"rescore": 2, "cap": 1},

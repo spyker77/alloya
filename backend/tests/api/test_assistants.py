@@ -268,7 +268,7 @@ async def test_create_assistant_duplicate_name(test_client, auth_headers, create
     data = {
         "name": assistant.name,
         "system_prompt": "Different prompt",
-        "voice": YandexVoiceEnum.MARINA.value,
+        "voice": YandexVoiceEnum.SOFIA.value,
         "first_message_mode": FirstMessageModeEnum.USER_SPEAKS_FIRST.value,
         "recording_enabled": True,
         "recording_consent_message": "This call is recorded.",
@@ -292,7 +292,7 @@ async def test_create_assistant_same_name_different_users(
     data = {
         "name": "Shared Name",
         "system_prompt": "Different user prompt",
-        "voice": YandexVoiceEnum.MARINA.value,
+        "voice": YandexVoiceEnum.SOFIA.value,
         "first_message_mode": FirstMessageModeEnum.USER_SPEAKS_FIRST.value,
         "recording_enabled": True,
         "recording_consent_message": "This call is recorded.",
@@ -529,14 +529,14 @@ async def test_update_assistant(test_client, auth_headers, create_assistant):
 
 async def test_update_assistant_partial(test_client, auth_headers, create_assistant):
     assistant = await create_assistant(name="Original Name")
-    update_data = {"voice": YandexVoiceEnum.DASHA.value}
+    update_data = {"voice": YandexVoiceEnum.VERA.value}
 
     response = await test_client.patch(f"/assistants/{assistant.id}", json=update_data, headers=auth_headers)
 
     assert response.status_code == 200
     data = response.json()
     assert data["name"] == "Original Name"
-    assert data["voice"] == YandexVoiceEnum.DASHA.value
+    assert data["voice"] == YandexVoiceEnum.VERA.value
 
 
 @pytest.mark.parametrize("field", ["name", "recording_enabled"])
@@ -549,27 +549,27 @@ async def test_update_assistant_explicit_null_returns_422(test_client, auth_head
 
 
 async def test_create_incompatible_voice_amplua_returns_422(test_client, auth_headers, assistant_payload):
-    data = assistant_payload(voice=YandexVoiceEnum.ZAHAR.value, amplua=YandexAmpluaEnum.WHISPER.value)
+    data = assistant_payload(voice=YandexVoiceEnum.DENIS.value, amplua=YandexAmpluaEnum.SUPPORT.value)
     response = await test_client.post("/assistants", json=data, headers=auth_headers)
     assert response.status_code == 422
 
 
 async def test_update_amplua_only_incompatible_returns_422(test_client, auth_headers, create_assistant):
-    assistant = await create_assistant(voice=YandexVoiceEnum.ZAHAR.value, amplua=YandexAmpluaEnum.NEUTRAL.value)
+    assistant = await create_assistant(voice=YandexVoiceEnum.DENIS.value, amplua=YandexAmpluaEnum.NEUTRAL.value)
     response = await test_client.patch(
-        f"/assistants/{assistant.id}", json={"amplua": YandexAmpluaEnum.WHISPER.value}, headers=auth_headers
+        f"/assistants/{assistant.id}", json={"amplua": YandexAmpluaEnum.SUPPORT.value}, headers=auth_headers
     )
     assert response.status_code == 422
 
 
 async def test_update_assistant_same_name(test_client, auth_headers, create_assistant):
     assistant = await create_assistant(name="My Assistant")
-    update_data = {"name": "My Assistant", "voice": YandexVoiceEnum.DASHA.value}
+    update_data = {"name": "My Assistant", "voice": YandexVoiceEnum.VERA.value}
 
     response = await test_client.patch(f"/assistants/{assistant.id}", json=update_data, headers=auth_headers)
 
     assert response.status_code == 200
-    assert response.json()["voice"] == YandexVoiceEnum.DASHA.value
+    assert response.json()["voice"] == YandexVoiceEnum.VERA.value
 
 
 async def test_update_assistant_duplicate_name(test_client, auth_headers, create_assistant):

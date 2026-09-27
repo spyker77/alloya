@@ -3,7 +3,14 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
-from src.enums.assistant import AgentRoleEnum, FirstMessageModeEnum, VoiceEnum, YandexAmpluaEnum
+from src.enums.assistant import (
+    AgentRoleEnum,
+    FirstMessageModeEnum,
+    RetiredYandexAmpluaEnum,
+    RetiredYandexVoiceEnum,
+    VoiceEnum,
+    YandexAmpluaEnum,
+)
 from src.enums.common import CurrencyEnum
 from src.enums.integration import IntegrationOutcomeStatusEnum
 from src.enums.telephony import (
@@ -41,8 +48,8 @@ class AssistantConfigSnapshot(BaseModel):
     description: str | None = None
     specialty: str | None = None
     raw_system_prompt: str
-    voice: VoiceEnum
-    amplua: YandexAmpluaEnum = YandexAmpluaEnum.NEUTRAL
+    voice: VoiceEnum | RetiredYandexVoiceEnum
+    amplua: YandexAmpluaEnum | RetiredYandexAmpluaEnum = YandexAmpluaEnum.NEUTRAL
     enabled_builtin_tools: list[str] = Field(default_factory=list)
     first_message_mode: FirstMessageModeEnum = FirstMessageModeEnum.USER_SPEAKS_FIRST
     first_message: str | None = None
@@ -59,6 +66,8 @@ class AssistantConfigSnapshot(BaseModel):
 
 class AssistantConfig(AssistantConfigSnapshot):
     system_prompt: str
+    voice: VoiceEnum
+    amplua: YandexAmpluaEnum = YandexAmpluaEnum.CASUAL
 
 
 class CallMessage(BaseModel):

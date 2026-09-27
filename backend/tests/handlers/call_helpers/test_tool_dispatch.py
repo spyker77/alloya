@@ -128,7 +128,7 @@ async def test_prompt_never_promises_a_tool_the_model_is_not_given(assistant_con
         can_transfer_to_human=True,
         can_schedule_callback=True,
         mode=PromptModeEnum.VOICE,
-        voice="marina",
+        voice="sofia",
         team_members=None,
         now=datetime(2026, 7, 10, 12, 0, tzinfo=UTC),
     )

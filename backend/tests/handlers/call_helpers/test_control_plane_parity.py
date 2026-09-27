@@ -79,17 +79,21 @@ from src.handlers.call_helpers.provider import (
     context_item,
     split_reply_context,
 )
-from src.handlers.call_helpers.readback import CALLBACK_NOT_BOOKED_PREFIX, READBACK_REQUIRED_MESSAGE
+from src.handlers.call_helpers.readback import (
+    CALLBACK_NOT_BOOKED_PREFIX,
+    READBACK_REQUIRED_MESSAGE,
+    value_was_read_back,
+)
 from src.handlers.call_helpers.response_output import (
     DEAD_TURN_RECOVERY_INSTRUCTIONS,
-    FRAGMENT_CONTINUATION_INSTRUCTIONS,
+    ENDPOINT_UNCERTAIN_INSTRUCTIONS,
     KB_GROUNDED_FACTS_HEADING,
     TOOL_RESULT_HEADING,
     ResponseOutput,
     ResponsePurposeEnum,
     TurnVerdictEnum,
     dead_turn_recovery_command,
-    fragment_continuation_command,
+    endpoint_uncertain_command,
     kb_dead_turn_recovery_command,
     kb_grounded_recovery_command,
     midstream_continue_command,
@@ -702,7 +706,7 @@ async def test_parity_control_acted_suppresses_dead_turn_recovery(make_leg):
 
 
 REMEDY_COMMANDS = {
-    "fragment_continuation": fragment_continuation_command(),
+    "endpoint_uncertain": endpoint_uncertain_command(),
     "route_recovery": route_recovery_command(),
     "dead_turn": dead_turn_recovery_command(),
     "kb_dead_turn": kb_dead_turn_recovery_command(True),
@@ -3499,28 +3503,108 @@ async def test_callback_request_recovery_cannot_outlive_its_delivery_authority(m
             await task
 
 
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_a_fire_without_the_hour_read_back_asks_for_it_first(monkeypatch, make_leg):
+@pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
+async def test_parity_a_fire_without_the_hour_read_back_asks_for_it_first(
+    monkeypatch, make_leg, lifecycle_leg, db_session
+):
     _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
-    leg = _attach_callback(make_leg())
+    lifecycle = await lifecycle_leg(make_leg)
+    leg = _attach_callback(ParityLeg(lifecycle.name, lifecycle.h))
     leg.seed_messages(
         [
             MessageInput(speaker=SpeakerEnum.CALLER, content="перезвоните завтра в три"),
             MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Хорошо, записала."),
             MessageInput(speaker=SpeakerEnum.CALLER, content="да"),
+            MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Отлично, перезвоню. Ожидайте."),
         ]
     )
-    leg.h._control_task = _callback_fire()
 
-    await leg.h._cp_drain_side_actions()
+    await _replied_tail(
+        leg,
+        ControlOutcome(ControlAction.STAY, None, None, actions=[SideActionEnum.SCHEDULE_CALLBACK]),
+        TurnVerdictEnum.COMPLETE,
+        "Отлично, перезвоню. Ожидайте.",
+    )
 
     leg.h._cp_create_callback.assert_not_awaited()
     assert leg.h._cp_drain_compensations()["callback_readback_required"] == 1
     assert any("15:00" in text for text in _injected(leg))
+    assert not _reply_requests(leg)
+    [correction] = await leg.assistant_lines()
+    assert "не назначен" in correction
+    assert "15:00" in correction
+    assert leg.h.state.messages[-1].content == correction
+    if leg.name == "web":
+        assert any(call.args[0].get("type") == "audio" for call in leg.h.send_to_browser.call_args_list)
+    else:
+        assert leg.h.telephony.send_audio.await_count
+        assert await db_session.scalar(select(Message.content).where(Message.call_id == leg.h.call.id)) == correction
+        assert await db_session.scalar(select(Call.id).where(Call.parent_call_id == leg.h.call.id)) is None
 
-    await _agree_on_a_later_turn(leg, "Перезвонить завтра в три часа дня, верно?")
+    leg.h._cp_caller_turns += 1
+    leg.h.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content="да, всё верно"))
+    leg.h._control_task = _callback_fire()
+    await leg.h._cp_drain_side_actions()
 
     leg.h._cp_create_callback.assert_awaited_once()
+
+
+@pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
+async def test_a_wrong_callback_number_gets_an_exact_audible_correction(
+    monkeypatch,
+    make_leg,
+    lifecycle_leg,
+    db_session,
+):
+    lifecycle = await lifecycle_leg(make_leg)
+    leg = _attach_callback(ParityLeg(lifecycle.name, lifecycle.h))
+    h = leg.h
+    h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
+    number = "+70009530098"
+    _stub_callback_extract(
+        monkeypatch,
+        ExtractedCallback(
+            request_turn=2,
+            request_state=CallbackRequestEnum.CONFIRMED,
+            destination=CallbackDestinationEnum.ALTERNATE,
+            phone=number,
+            asap=True,
+        ),
+    )
+    promise = "Перезвоню на этот номер в ближайшее время. До связи!"
+    leg.seed_messages(
+        [
+            MessageInput(speaker=SpeakerEnum.CALLER, content=f"Перезвоните скорее на {number}"),
+            MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Перезвонить на 8009530098, верно?"),
+            MessageInput(speaker=SpeakerEnum.CALLER, content="Да, всё верно"),
+            MessageInput(speaker=SpeakerEnum.ASSISTANT, content=promise),
+        ]
+    )
+    await _replied_tail(
+        leg,
+        ControlOutcome(ControlAction.STAY, None, None, actions=[SideActionEnum.SCHEDULE_CALLBACK]),
+        TurnVerdictEnum.COMPLETE,
+        promise,
+    )
+
+    h._cp_create_callback.assert_not_awaited()
+    assert not _reply_requests(leg)
+    [correction] = await leg.assistant_lines()
+    assert "не назначен" in correction
+    assert value_was_read_back("phone", number, correction)
+    assert correction.endswith("верно?")
+    assert leg.audio_emitted()
+    if leg.name == "telephony":
+        assert await db_session.scalar(select(Message.content).where(Message.call_id == h.call.id)) == correction
+        assert await db_session.scalar(select(Call.id).where(Call.parent_call_id == h.call.id)) is None
+
+    h._cp_caller_turns += 1
+    h.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content="Да, теперь верно"))
+    h._control_task = _callback_fire()
+    await h._cp_drain_side_actions()
+
+    h._cp_create_callback.assert_awaited_once()
+    assert h._cp_create_callback.await_args.args[2] == number
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -3994,11 +4078,11 @@ async def test_parity_a_read_back_left_unconfirmed_is_asked_about_once(monkeypat
 
     leg.h._cp_create_callback.assert_not_awaited()
     assert SideActionEnum.SCHEDULE_CALLBACK not in _committed_actions(leg)
-    [request] = _reply_requests(leg)
-    [directive] = _reply_directives(leg)
-    assert request == {"type": "response.create", "response": {"tool_choice": "none"}}
-    assert CALLBACK_NOT_BOOKED_PREFIX in directive
-    assert "в 15:00" in directive
+    assert not _reply_requests(leg)
+    [question] = await leg.assistant_lines()
+    assert "не назначен" in question
+    assert "в 15:00" in question
+    assert question.endswith("верно?")
     assert any(CALLBACK_NOT_BOOKED_PREFIX in text for text in _injected(leg))
     assert leg.h._cp_drain_compensations().get("callback_confirmation_requested") == 1
 
@@ -4008,7 +4092,53 @@ async def test_parity_a_read_back_left_unconfirmed_is_asked_about_once(monkeypat
     await _replied_tail(leg, stay, TurnVerdictEnum.COMPLETE, "Конечно, жду.")
 
     leg.h._cp_create_callback.assert_not_awaited()
-    assert len(_reply_requests(leg)) == 1
+    assert not _reply_requests(leg)
+
+
+@pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
+async def test_callback_correction_rechecks_authority_and_does_not_claim_failed_delivery(
+    monkeypatch,
+    make_leg,
+    lifecycle_leg,
+):
+    async def prepare(replacement, h, dispatcher, text):
+        if replacement == "caller":
+            h._cp_caller_turns += 1
+        elif replacement == "socket":
+            h.provider_ws = AsyncMock()
+            h.provider_ws.state.name = "OPEN"
+        elif replacement == "assistant":
+            dispatcher.retarget(dispatcher.ctx)
+        else:
+            return None
+        return SynthesizedSpeech(b"\x00\x00" * 240, ())
+
+    _timed_callback(monkeypatch, 15, CallbackRequestEnum.ACTIVE, 0)
+    for replacement in ("caller", "socket", "assistant", "synthesis_failure"):
+        lifecycle = await lifecycle_leg(make_leg)
+        leg = _unconfirmed(_attach_callback(ParityLeg(lifecycle.name, lifecycle.h)), ASKED_NOTHING)
+        h = leg.h
+        h.state.waiting_for_initial_greeting = False
+        h.clock.mark_activity()
+        old_ws = h.provider_ws
+        dispatcher = h.dispatcher if leg.name == "web" else h.tools_executor._ensure_dispatcher()
+
+        synthesis = AsyncMock(side_effect=partial(prepare, replacement, h, dispatcher))
+        monkeypatch.setattr(h, "_cp_synthesize_reengagement", synthesis)
+        await _replied_tail(leg, STAY, TurnVerdictEnum.COMPLETE, ASKED_NOTHING)
+
+        assert synthesis.await_count == 1, (replacement, synthesis.await_args_list)
+        assert synthesis.await_args.args[0].startswith("Перезвон ещё не назначен")
+        assert not leg.audio_emitted()
+        assert not await leg.assistant_lines()
+        assert h._cp_callback_confirmation_asked_for is None
+        h._cp_create_callback.assert_not_awaited()
+        if replacement == "synthesis_failure":
+            assert len(_reply_requests(leg)) == 1
+            assert CALLBACK_NOT_BOOKED_PREFIX in _reply_directives(leg)[0]
+        else:
+            assert not old_ws.send.await_count
+            assert not h.provider_ws.send.await_count
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -4060,8 +4190,11 @@ async def test_parity_a_trailing_question_that_reads_nothing_back_still_gets_the
         reply,
     )
 
-    [directive] = _reply_directives(leg)
-    assert CALLBACK_NOT_BOOKED_PREFIX in directive
+    assert not _reply_requests(leg)
+    [question] = await leg.assistant_lines()
+    assert "не назначен" in question
+    assert "15:00" in question
+    assert question.endswith("верно?")
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -4137,8 +4270,8 @@ async def test_parity_the_provider_hearing_the_caller_withdraws_open_directives(
 async def test_parity_a_newer_directive_withdraws_the_one_still_open_before_it(make_leg):
     leg = make_leg()
     ws = leg.h.provider_ws
-    await leg.h._cp_send_provider(ws, fragment_continuation_command())
-    [invite] = [f for f in wire_frames(ws) if whisper_text(f) == FRAGMENT_CONTINUATION_INSTRUCTIONS]
+    await leg.h._cp_send_provider(ws, endpoint_uncertain_command())
+    [invite] = [f for f in wire_frames(ws) if whisper_text(f) == ENDPOINT_UNCERTAIN_INSTRUCTIONS]
     sent_before = len(wire_frames(ws))
 
     await leg.h._cp_send_provider(ws, dead_turn_recovery_command())
@@ -4153,8 +4286,8 @@ async def test_parity_a_newer_directive_withdraws_the_one_still_open_before_it(m
 async def test_parity_a_retracted_provisional_turn_withdraws_the_directive_its_reply_carried(make_leg):
     leg = make_leg()
     ws = leg.h.provider_ws
-    await leg.h._cp_send_provider(ws, fragment_continuation_command())
-    [invite] = [f for f in wire_frames(ws) if whisper_text(f) == FRAGMENT_CONTINUATION_INSTRUCTIONS]
+    await leg.h._cp_send_provider(ws, endpoint_uncertain_command())
+    [invite] = [f for f in wire_frames(ws) if whisper_text(f) == ENDPOINT_UNCERTAIN_INSTRUCTIONS]
     leg.h._cp_provisional_reply = ProvisionalReplyEnum.REQUESTED
 
     await leg.h._cp_retract_provisional_reply(WordlessReasonEnum.MISSING)
@@ -4296,8 +4429,8 @@ async def test_parity_a_team_turn_asks_only_after_its_held_reply_completes(monke
     await _replied_tail(leg, None, TurnVerdictEnum.COMPLETE, ASKED_NOTHING)
 
     leg.h._cp_create_callback.assert_not_awaited()
-    [directive] = _reply_directives(leg)
-    assert CALLBACK_NOT_BOOKED_PREFIX in directive
+    assert not _reply_requests(leg)
+    assert any(CALLBACK_NOT_BOOKED_PREFIX in text for text in _injected(leg))
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -4323,7 +4456,9 @@ async def test_parity_an_end_after_the_confirmation_question_neither_asks_again_
 
     ended.assert_not_awaited()
     leg.h._cp_create_callback.assert_not_awaited()
-    assert len(_reply_requests(leg)) == 1
+    assert not _reply_requests(leg)
+    [question] = await leg.assistant_lines()
+    assert question.endswith("верно?")
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -4399,8 +4534,8 @@ async def test_parity_a_team_goodbye_owing_a_confirmation_releases_its_held_repl
 
     ended.assert_not_awaited()
     leg.h._cp_create_callback.assert_not_awaited()
-    [directive] = _reply_directives(leg)
-    assert CALLBACK_NOT_BOOKED_PREFIX in directive
+    assert not _reply_requests(leg)
+    assert any(CALLBACK_NOT_BOOKED_PREFIX in text for text in _injected(leg))
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)

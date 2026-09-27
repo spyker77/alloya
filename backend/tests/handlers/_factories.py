@@ -56,8 +56,8 @@ def make_assistant_config(**overrides) -> AssistantConfig:
         "name": "Тест",
         "system_prompt": "Ты — ассистент.",
         "raw_system_prompt": "Ты — ассистент.",
-        "voice": YandexVoiceEnum.MARINA,
-        "amplua": YandexAmpluaEnum.FRIENDLY,
+        "voice": YandexVoiceEnum.SOFIA,
+        "amplua": YandexAmpluaEnum.CASUAL,
     }
     return AssistantConfig(**{**fields, **overrides})
 

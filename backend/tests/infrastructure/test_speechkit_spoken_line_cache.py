@@ -2,7 +2,7 @@ from src.infrastructure.speechkit import SpeechWord, SpokenLineCache, SpokenLine
 
 
 def key(text: str, rate: int = 24000) -> SpokenLineKey:
-    return SpokenLineKey(text, "alena", "neutral", rate)
+    return SpokenLineKey(text, "irina", "neutral", rate)
 
 
 def test_a_cached_line_comes_back_only_for_the_same_text_voice_role_and_rate():
@@ -14,7 +14,7 @@ def test_a_cached_line_comes_back_only_for_the_same_text_voice_role_and_rate():
     assert cache.get(key("Секунду, уточняю.")) is speech
     assert cache.get(key("Секунду, уточняю.", 8000)) is None
     assert cache.get(SpokenLineKey("Секунду, уточняю.", "filipp", "neutral", 24000)) is None
-    assert cache.get(SpokenLineKey("Секунду, уточняю.", "alena", "friendly", 24000)) is None
+    assert cache.get(SpokenLineKey("Секунду, уточняю.", "irina", "friendly", 24000)) is None
 
 
 def test_the_budget_evicts_the_least_recently_used_line_first():

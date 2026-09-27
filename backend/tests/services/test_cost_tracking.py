@@ -456,7 +456,7 @@ async def test_synthesis_is_priced_per_started_250_character_request(create_call
     event = (
         await db_session.execute(select(CostEvent).where(CostEvent.category == CostCategoryEnum.SPEECH_SYNTHESIS.value))
     ).scalar_one()
-    assert event.amount_minor == round(0.1626 * 2 * 100)
+    assert event.amount_minor == 50
     assert event.source == SYNTHESIS_MODEL
     assert event.call_id == call.id
 

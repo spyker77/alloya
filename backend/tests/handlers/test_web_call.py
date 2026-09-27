@@ -55,7 +55,7 @@ from tests.handlers._wire import context_before_directives, directed_requests, w
 
 KB_SEEDED_FACT = "Бесплатно 60 минут на пробу."
 
-_YANDEX_MODEL = "speech-realtime-260528"
+_YANDEX_MODEL = "speech-realtime-max-tts-live"
 _YANDEX_FIRST_TURN = {
     "input_token_details": {"cached_tokens_details": {"text_tokens": 0}, "text_tokens": 1185},
     "output_token_details": {"audio_tokens": 3, "text_tokens": 7},
@@ -742,7 +742,7 @@ async def test_a_caller_who_speaks_during_synthesis_is_not_talked_over(monkeypat
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.synthesize_timed_line", slow_synth)
     handler.assistant_config = SimpleNamespace(
         teammates=[],
-        voice=YandexVoiceEnum.MARINA,
+        voice=YandexVoiceEnum.SOFIA,
         amplua=YandexAmpluaEnum.NEUTRAL,
     )
 
@@ -782,7 +782,7 @@ async def test_web_silence_countdown_starts_when_the_assistant_stops_speaking(mo
 
 async def test_web_silence_monitor_nudges_then_ends_if_unanswered(monkeypatch):
     handler = make_openai_web_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
     handler._cp_play_reengagement = AsyncMock()
     handler._force_end = AsyncMock()
     clock = [0.0]
@@ -1121,7 +1121,7 @@ async def test_barge_in_truncates_at_playback_time_not_bytes_queued(monkeypatch)
 
 async def test_idle_silence_timeout_ends_session(monkeypatch):
     handler = make_openai_web_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
 
     clock = [0.0]
     monkeypatch.setattr("time.monotonic", lambda: clock[0])
@@ -1141,7 +1141,7 @@ async def test_idle_silence_timeout_ends_session(monkeypatch):
 
 async def test_silence_monitor_spares_a_caller_still_HEARING_the_answer(monkeypatch):
     handler = make_openai_web_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
     handler._cp_play_reengagement = AsyncMock()
     clock = [0.0]
     monkeypatch.setattr("time.monotonic", lambda: clock[0])
@@ -1207,7 +1207,7 @@ async def test_model_audio_during_a_nudge_still_holds_the_clock(monkeypatch):
 
 async def test_silence_monitor_spares_speaking_caller(monkeypatch):
     handler = make_openai_web_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
     handler.turn.on_speech_started()
     clock = [0.0]
     monkeypatch.setattr("time.monotonic", lambda: clock[0])
@@ -1697,7 +1697,7 @@ def test_pending_caller_none_when_assistant_answered_last():
 
 async def test_a_reconnect_bridge_is_not_stacked_on_a_line_already_in_flight(monkeypatch):
     handler = make_openai_web_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
     handler.system_message = "BASE PROMPT"
     handler.state.messages = [
         MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
@@ -1759,7 +1759,7 @@ async def test_a_denial_replacement_that_loses_the_turn_still_records_the_interr
 
 async def test_web_reconnect_resumes_without_regreeting(monkeypatch):
     handler = make_openai_web_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
     handler.system_message = "BASE PROMPT"
     handler.state.messages = [
         MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
@@ -1797,7 +1797,7 @@ async def test_web_reconnect_resumes_without_regreeting(monkeypatch):
 
 async def test_web_reconnect_skips_redrive_when_assistant_answered_last(monkeypatch):
     handler = make_openai_web_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
     handler.system_message = "BASE"
     handler.state.messages = [MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!")]
     handler._cp_mark_turn_answered(handler._cp_caller_turns)
@@ -1817,7 +1817,7 @@ async def test_web_reconnect_skips_redrive_when_assistant_answered_last(monkeypa
 
 async def test_web_reconnect_asks_again_when_the_session_never_answered_and_nobody_spoke(monkeypatch):
     handler = make_openai_web_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
     handler.system_message = "BASE"
     handler.state.messages = []
     handler._cp_play_reengagement = AsyncMock()
@@ -1835,7 +1835,7 @@ async def test_web_reconnect_asks_again_when_the_session_never_answered_and_nobo
 
 async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monkeypatch):
     handler = make_openai_web_handler(clock=DrivenClock())
-    handler.assistant_config.voice = YandexVoiceEnum.LERA
+    handler.assistant_config.voice = YandexVoiceEnum.SOFIA
     handler.system_message = "BASE PROMPT"
     handler.state.messages = [
         MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
@@ -1870,7 +1870,7 @@ async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monk
 
 async def test_web_reconnect_ends_gracefully_if_config_send_fails(monkeypatch):
     handler = make_openai_web_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
     handler.system_message = "BASE"
     handler.state.messages = []
     handler._cp_play_reengagement = AsyncMock()
@@ -1889,7 +1889,7 @@ async def test_web_reconnect_ends_gracefully_if_config_send_fails(monkeypatch):
 
 async def test_web_reconnect_drops_stale_control_state(monkeypatch):
     handler = make_openai_web_handler()
-    handler.assistant_config = SimpleNamespace(teammates=[], voice="marina")
+    handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
     handler.system_message = "BASE"
     handler.state.messages = []
     handler._cp_play_reengagement = AsyncMock()
@@ -2076,7 +2076,7 @@ async def test_web_initialize_session_folds_opening_line_into_first_push_only(mo
     handler = make_openai_web_handler()
     handler.system_message = "BASE PROMPT"
     handler.assistant_config = SimpleNamespace(
-        voice="marina",
+        voice="sofia",
         first_message="Здравствуйте!",
         first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
     )

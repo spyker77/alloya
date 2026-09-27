@@ -82,7 +82,7 @@ def _assistant(workspace_id: UUID, name: str, **overrides) -> Assistant:
         "name": name,
         "system_prompt": "Ты — помощник.",
         "specialty": "общие вопросы",
-        "voice": YandexVoiceEnum.MARINA.value,
+        "voice": YandexVoiceEnum.SOFIA.value,
         "first_message_mode": FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
         "first_message": "Здравствуйте!",
         "recording_enabled": False,

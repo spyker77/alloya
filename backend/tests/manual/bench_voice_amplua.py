@@ -309,7 +309,7 @@ async def collect(args: argparse.Namespace) -> int:
         "live_model": "gpt-live-1",
         "speechkit": "UtteranceSynthesis v3",
         "transport": "contextual readings with a frozen spoken trigger; no microphone, handler or PSTN",
-        "trigger": "Начинайте, пожалуйста.; SpeechKit zahar/neutral; PCM24",
+        "trigger": "Начинайте, пожалуйста.; SpeechKit LiveTTS denis/neutral; PCM24",
         "manual_reply_delay_ms": CONFIG.MANUAL_REPLY_DELAY_MS,
         "live_window_s": LIVE_CAPTURE_SECONDS,
         "audio_judge": AUDIO_JUDGE_MODEL,
@@ -326,7 +326,7 @@ async def collect(args: argparse.Namespace) -> int:
     try:
         trigger = b""
         if args.suite == "prosody":
-            trigger = (await synthesize_timed_line("Начинайте, пожалуйста.", "zahar", "neutral", RATE, TIMEOUT)).data
+            trigger = (await synthesize_timed_line("Начинайте, пожалуйста.", "denis", "neutral", RATE, TIMEOUT)).data
             (args.output / "trigger.wav").write_bytes(wav_bytes(trigger, RATE))
         write_json(args.output / "trigger.json", {"pcm_sha256": fingerprint(trigger)})
         for index, attempt in enumerate(manifest["attempts"]):
@@ -511,9 +511,9 @@ async def assess(args: argparse.Namespace) -> int:
 async def controls(args: argparse.Namespace) -> int:
     root = freeze_evaluation(args) / "controls"
     root.mkdir(exist_ok=False)
-    originals = sorted(args.output.glob("*-brief_price-realtime-lera-friendly/clean.wav"))
+    originals = sorted(args.output.glob("*-brief_price-realtime-*/clean.wav"))
     if not originals:
-        raise ValueError("Collect brief_price with realtime/lera/friendly before judge controls")
+        raise ValueError("Collect brief_price with a realtime voice before judge controls")
     with wave.open(str(originals[0]), "rb") as wav:
         pcm = wav.readframes(wav.getnframes())
     flattened = flatten_pitch(pcm)

@@ -72,6 +72,11 @@ export const assistants_form_amplua_good = (): string => 'Радостное';
 export const assistants_form_amplua_neutral = (): string => 'Нейтральное';
 export const assistants_form_amplua_strict = (): string => 'Строгое';
 export const assistants_form_amplua_whisper = (): string => 'Шёпот';
+export const assistants_form_amplua_casual = (): string => 'Разговорное';
+export const assistants_form_amplua_support = (): string => 'Поддержка';
+export const assistants_form_amplua_sales = (): string => 'Продажи';
+export const assistants_form_amplua_formal = (): string => 'Формальное';
+export const assistants_form_amplua_narrator = (): string => 'Рассказчик';
 export const assistants_form_basicinfo = (): string => 'Об ассистенте';
 export const assistants_form_consentmessagerequired = (): string =>
 	'Введите сообщение о согласии на запись или отключите запись разговора.';

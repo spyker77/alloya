@@ -31,7 +31,7 @@
 	import { StatusBadge } from '$lib/components/ui/status-badge';
 	import { MoodSection } from '$lib/components/ui/mood-section';
 	import { SummarySection } from '$lib/components/ui/summary-section';
-	import { RecordingSection } from '$lib/components/ui/recording-section';
+	import { RecordingSection, recordingState } from '$lib/components/ui/recording-section';
 	import { Spinner } from '$lib/components/ui/spinner';
 	import { MessageList } from '$lib/components/ui/message-list';
 	import { Alert } from '$lib/components/ui/alert';
@@ -753,7 +753,7 @@
 <div class="space-y-6">
 	<PageHeader {backHref} onBackClick={backToCalls} title={m.calls_calldetails()} actionLayout="stack">
 		{#snippet actions()}
-			{#if call?.status === CallStatus.COMPLETED}
+			{#if call?.status === CallStatus.COMPLETED && recordingState(call.recording_duration, call.assistant_config?.recording_enabled ?? true) === 'player'}
 				<Button variant="outline" onclick={handleDownloadRecording} disabled={downloadAction.isLoading}>
 					{#if downloadAction.isLoading}
 						<div class="mr-2 h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"></div>

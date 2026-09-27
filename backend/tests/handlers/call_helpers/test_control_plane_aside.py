@@ -14,11 +14,11 @@ from src.handlers.call_helpers.control_plane import (
     CLIP_RESUME_WINDOW_S,
     CutClip,
     WordlessReasonEnum,
-    resume_point,
 )
 from src.handlers.call_helpers.lines import ASIDE_CHECK_LINE
 from src.handlers.call_helpers.messages import MessageInput
-from src.handlers.call_helpers.response_output import ResponsePurposeEnum
+from src.handlers.call_helpers.pcm_audio import lin2ulaw
+from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
 from src.handlers.call_helpers.state import HeardSourceEnum
 from src.infrastructure.speechkit import SpeechWord, SynthesizedSpeech
 from tests.handlers._factories import DrivenClock
@@ -40,18 +40,6 @@ def _speech(rate: int) -> SynthesizedSpeech:
     return SynthesizedSpeech(bytes(range(256)) * (rate * 2 * 1700 // 1000 // 256), WORDS)
 
 
-def test_the_resume_point_starts_at_the_word_being_spoken_when_the_clip_was_cut():
-    speech = _speech(8000)
-
-    text, rest = resume_point(speech, 1000, 8000)
-
-    assert text == "шесть тысяч"
-    assert rest.words == (SpeechWord("шесть", 0, 400), SpeechWord("тысяч", 400, 800))
-    assert rest.data == speech.data[900 * 8000 * 2 // 1000 :]
-    assert resume_point(speech, 1700, 8000) is None
-    assert resume_point(speech, 0, 8000)[0] == TEXT
-
-
 def _stop_after(h, waits: int):
     seen = 0
 
@@ -65,7 +53,63 @@ def _stop_after(h, waits: int):
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_a_wordless_barge_resumes_the_cut_clip_from_the_cut_word(make_leg):
+@pytest.mark.parametrize("recognition_first", [False, True])
+async def test_livetts_noise_retraction_finishes_the_same_heard_reply(make_leg, recognition_first, monkeypatch):
+    leg = make_leg()
+    h = leg.h
+    h.clock = DrivenClock()
+    h._cp_on_caller_turn()
+    speech = SynthesizedSpeech(_speech(h._cp_audio_rate).data, ())
+    release = asyncio.Event()
+    started = asyncio.Event()
+
+    async def recognize(pcm, rate):
+        started.set()
+        await release.wait()
+        return WORDS[:1]
+
+    monkeypatch.setattr(control_plane, "transcribe_clip", recognize)
+    began = h.clock.now()
+
+    async def interrupt(seconds):
+        if h.clock.now() - began >= 0.6:
+            h._cp_stop_self_speech()
+
+    h.clock.on_wait = interrupt
+    assert not await h._cp_play_prepared_reengagement(
+        TEXT,
+        speech,
+        h._cp_caller_turns,
+        HeardSourceEnum.OFF_BAND_ANSWER,
+        ResponsePurposeEnum.ANSWER,
+    )
+    await asyncio.wait_for(started.wait(), 1)
+    cut = h._cp_cut_clip
+    assert cut is not None
+    offset = cut.played_ms * h._cp_audio_rate // 1000 * 2
+    initial_offset = cut.origin.history.audio_offset_ms
+    delivered = len(leg.audio_bytes())
+    if recognition_first:
+        release.set()
+        assert await leg.assistant_lines() == [WORDS[0].text]
+    h.clock.on_wait = None
+    h._cp_on_caller_turn()
+    await h._cp_drop_wordless_caller_turn(WordlessReasonEnum.EMPTY)
+    await asyncio.gather(*h._caller_side_tasks)
+    release.set()
+    assert await leg.assistant_lines() == [TEXT]
+    resumed = leg.audio_bytes()[delivered:]
+    if leg.name == "web":
+        assert resumed == speech.data[offset:]
+    else:
+        assert resumed == lin2ulaw(speech.data[offset:])
+    assert cut.origin.history.audio_offset_ms == initial_offset
+    assert cut.origin.history.interrupted is False
+    assert h._cp_compensations[CompensationEnum.CLIP_RESUMED.value] == 1
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_wordless_barge_resumes_audio_without_duplicating_the_transcript(make_leg):
     leg = make_leg()
     h = leg.h
     h.clock = DrivenClock()
@@ -99,11 +143,10 @@ async def test_parity_a_wordless_barge_resumes_the_cut_clip_from_the_cut_word(ma
 
     assert h._cp_cut_clip is None
     assert len(played) == 2
-    expected_text, expected_rest = resume_point(speech, cut.played_ms, h._cp_audio_rate)
-    assert played[1] == (expected_text, len(expected_rest.data))
+    assert played[1] == (TEXT, len(speech.data))
     assert h._cp_compensations[CompensationEnum.CLIP_RESUMED.value] == 1
     lines = await leg.assistant_lines()
-    assert lines[-1] == expected_text
+    assert lines == [TEXT]
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -112,7 +155,8 @@ async def test_parity_a_cut_clip_is_forgotten_by_a_real_turn_a_new_clip_or_the_w
     h = leg.h
     h.clock = DrivenClock()
     speech = _speech(h._cp_audio_rate)
-    cut = CutClip(speech, TEXT, 700, HeardSourceEnum.OFF_BAND_ANSWER, ResponsePurposeEnum.ANSWER, h.clock.now(), 0, 0)
+    origin = ResponseOrigin(h._cp_tool_generation(), 0, h._cp_tools, ResponsePurposeEnum.ANSWER)
+    cut = CutClip(speech, TEXT, 700, HeardSourceEnum.OFF_BAND_ANSWER, origin, h.clock.now(), 0)
 
     h._cp_cut_clip = cut
     h.clock.advance(CLIP_RESUME_WINDOW_S + 0.1)
@@ -129,9 +173,7 @@ async def test_parity_a_cut_clip_is_forgotten_by_a_real_turn_a_new_clip_or_the_w
     )
     assert h._cp_cut_clip is None
 
-    h._cp_cut_clip = CutClip(
-        speech, TEXT, 1700, HeardSourceEnum.OFF_BAND_ANSWER, ResponsePurposeEnum.ANSWER, h.clock.now(), 0, 0
-    )
+    h._cp_cut_clip = CutClip(speech, TEXT, 1700, HeardSourceEnum.OFF_BAND_ANSWER, origin, h.clock.now(), 0)
     await h._cp_drop_wordless_caller_turn(WordlessReasonEnum.EMPTY)
     await asyncio.gather(*h._caller_side_tasks)
     assert h._cp_compensations[CompensationEnum.CLIP_RESUME_SKIPPED.value] == 1

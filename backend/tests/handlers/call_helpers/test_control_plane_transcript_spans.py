@@ -6,7 +6,7 @@ import pytest
 
 from src.ai.agents.control_agent import CallerIntentEnum, ControlAction
 from src.ai.control import ControlOutcome
-from src.enums.telephony import TurnPlacementEnum
+from src.enums.telephony import SpeakerEnum, TurnPlacementEnum
 from src.handlers.call import PROVIDER_SESSION_CLOSED_MESSAGE
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.compensation import CompensationEnum
@@ -20,6 +20,7 @@ from src.infrastructure.speechkit import SynthesizedSpeech
 from src.services.knowledge_backends import KbAnswer
 from tests.handlers._parity import TEAM_LEG_IDS, TEAM_LEGS, _assert_lifecycle_history
 from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle_event, _Tape
+from tests.handlers._turn_replay import spoken_turn
 
 LEGS = pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
 
@@ -290,24 +291,27 @@ async def test_a_fresh_session_keeps_a_deliberately_repeated_question(make_leg, 
 
 
 @LEGS
-async def test_cumulative_echo_is_not_published_as_new_caller_speech(make_leg, lifecycle_leg, db_session):
+@pytest.mark.parametrize("initial", ["", FIRST])
+async def test_cumulative_echo_is_not_published_as_new_caller_speech(make_leg, initial, lifecycle_leg, db_session):
     leg = await lifecycle_leg(make_leg)
     h = leg.h
-    await transcribe(leg, FIRST)
+    if initial:
+        await transcribe(leg, initial)
     h._cp_play_reengagement = type(h)._cp_play_reengagement.__get__(h)
     h._cp_synthesize_reengagement = AsyncMock(return_value=SynthesizedSpeech(b"\x02\x00" * 1200, ()))
     await h._cp_play_reengagement(IDLE_REENGAGE_LINE, HeardSourceEnum.CHECK_IN, ResponsePurposeEnum.CONTROL)
     await h._cp_drain_history()
     history = [(m.content, m.audio_offset_ms, m.citations) for m in h.state.messages]
-    assert [row[0] for row in history] == [FIRST, IDLE_REENGAGE_LINE]
+    assert [row[0] for row in history] == ([initial] if initial else []) + [IDLE_REENGAGE_LINE]
     turn = h._cp_caller_turns
 
-    await transcribe(leg, f"{REVISED} {IDLE_REENGAGE_LINE}")
+    raw = f"{REVISED if initial else ''} {IDLE_REENGAGE_LINE}".strip()
+    await transcribe(leg, raw)
 
     assert h._cp_caller_turns == turn
     await _assert_lifecycle_history(leg, db_session, history)
 
-    await transcribe(leg, f"{REVISED} {IDLE_REENGAGE_LINE} {FAREWELL}")
+    await transcribe(leg, f"{raw} {FAREWELL}")
 
     assert h._launch_control_decision.call_args.args[0][-1].content == FAREWELL
     offset = None if leg.name == "web" else int(h.clock.now() * 1000) - AUDIO.OFFSET_REWIND_MS
@@ -385,6 +389,109 @@ async def test_a_new_spoken_repetition_is_not_a_late_revision(make_leg, realtime
         h._cp_mark_turn_answered(h._cp_caller_turns)
     offset = None if leg.name == "web" else 2000 - AUDIO.OFFSET_REWIND_MS
     await _assert_lifecycle_history(leg, db_session, [("Цена?", offset, None), ("Цена?", offset, None)])
+
+
+@LEGS
+@pytest.mark.parametrize("latest", ["нужно десять лицензий", "нет, пять лицензий"])
+@pytest.mark.parametrize("delayed", [False, True])
+async def test_delayed_words_and_a_spoken_repeat_reach_persisted_history(
+    make_leg,
+    latest,
+    delayed,
+    lifecycle_leg,
+    db_session,
+):
+    leg = await lifecycle_leg(make_leg)
+    h = leg.h
+    h._cp_provider_vad_forced = False
+    h._cp_launch_kb_prefetch = Mock()
+    h._cp_launch_kb_speculation = Mock()
+    first = "нужно десять лицензий"
+    await spoken_turn(h, 3.5, 0.99)
+    if delayed:
+        await spoken_turn(h, 3.5, 0.99)
+    await transcribe(leg, first)
+    assert len(h._cp_replay.segments()) == int(delayed)
+    if not delayed:
+        await spoken_turn(h, 3.5, 0.99)
+    await transcribe(leg, f"{first} {latest}")
+    await h._cp_drain_history()
+
+    expected = [f"{first} {latest}"] if delayed else [first, latest]
+    await _assert_lifecycle_history(
+        leg,
+        db_session,
+        [(text, message.audio_offset_ms, None) for text, message in zip(expected, h.state.messages, strict=True)],
+    )
+    assert h._launch_control_decision.call_count == 2
+    assert h._cp_replay.buffered_seconds() == 0.0
+
+
+@LEGS
+async def test_a_long_explanation_survives_replay_eviction_without_funding_the_next_turn(
+    make_leg,
+    lifecycle_leg,
+    db_session,
+):
+    leg = await lifecycle_leg(make_leg)
+    h = leg.h
+    h._cp_provider_vad_forced = False
+    h._cp_launch_kb_prefetch = Mock()
+    h._cp_launch_kb_speculation = Mock()
+    explanation = ("Расскажу подробно, что произошло с нашим заказом и почему нужна ваша помощь. " * 16)[:1100]
+    followup = "А сколько это стоит?"
+
+    await spoken_turn(h, 60.0, 0.99)
+    assert h._cp_replay.buffered_seconds() <= 30.0
+    await transcribe(leg, explanation)
+    await h._cp_drain_history()
+    assert [row.content for row in h.state.messages] == [explanation]
+    await _assert_lifecycle_history(leg, db_session, [(explanation, h.state.messages[0].audio_offset_ms, None)])
+
+    await answer(leg, ANSWER)
+    await spoken_turn(h, 0.2, 0.99)
+    await transcribe(leg, "Подскажите пожалуйста сколько стоит стрижка вместе с окрашиванием")
+    await spoken_turn(h, 2.0, 0.99)
+    await transcribe(leg, followup)
+    await h._cp_drain_history()
+
+    assert [row.content for row in h.state.messages if row.speaker is SpeakerEnum.CALLER] == [explanation, followup]
+    assert h._cp_compensations[CompensationEnum.WORDLESS_TURN_RETRACTED.value] == 1
+    await _assert_lifecycle_history(
+        leg,
+        db_session,
+        [(row.content, row.audio_offset_ms, row.citations) for row in h.state.messages],
+    )
+
+
+@LEGS
+async def test_coalesced_words_do_not_spend_the_followup_speech_allowance(make_leg, lifecycle_leg, db_session):
+    leg = await lifecycle_leg(make_leg)
+    h = leg.h
+    h._cp_provider_vad_forced = False
+    h._cp_launch_kb_prefetch = Mock()
+    h._cp_launch_kb_speculation = Mock()
+    first = "мне нужен мастер на завтра"
+    followup = "а подскажите пожалуйста сколько стоит стрижка вместе с окрашиванием"
+    await spoken_turn(h, 2.0, 0.99)
+    await spoken_turn(h, 0.6, 0.99)
+    await transcribe(leg, first)
+    assert len(h._cp_replay.segments()) == 1
+    await spoken_turn(h, 4.0, 0.99)
+    await transcribe(leg, f"{first} {followup}")
+    await h._cp_drain_history()
+
+    await _assert_lifecycle_history(
+        leg,
+        db_session,
+        [
+            (text, message.audio_offset_ms, None)
+            for text, message in zip((first, followup), h.state.messages, strict=True)
+        ],
+    )
+    assert h._launch_control_decision.call_args.args[0][-1].content == followup
+    assert h._cp_open_span_forwarded_ms < 1000
+    assert len(h._cp_replay.segments()) == 1
 
 
 @LEGS

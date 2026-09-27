@@ -135,7 +135,7 @@ def test_every_system_line_resolves_for_every_direction_and_voice(kind, directio
 @pytest.mark.parametrize("kind", sorted(SpokenLineEnum))
 @pytest.mark.parametrize("direction", sorted(CallDirectionEnum))
 def test_a_masculine_voice_never_hears_a_feminine_system_line(kind, direction):
-    masculine = spoken_line(kind, direction, YandexVoiceEnum.ANTON)
+    masculine = spoken_line(kind, direction, YandexVoiceEnum.SERGEY)
     feminine_only = {form for form in gendered_speaker_forms(masculine) if form in {pair[0] for pair in GENDERED_FORMS}}
     assert feminine_only == set()
 
@@ -155,7 +155,7 @@ def test_no_spoken_or_instruction_constant_assumes_one_gender(module):
 def test_the_persona_rule_covers_every_gender_and_never_falls_back_silently():
     assert set(prompt_assembler.PERSONA_RULES) == set(VoiceGenderEnum)
     assert prompt_assembler._build_persona_rule("a-voice-we-have-never-shipped").strip()
-    assert voice_gender(YandexVoiceEnum.ANTON) is VoiceGenderEnum.MASCULINE
+    assert voice_gender(YandexVoiceEnum.SERGEY) is VoiceGenderEnum.MASCULINE
 
 
 @pytest.mark.parametrize(

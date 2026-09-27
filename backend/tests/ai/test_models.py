@@ -1,6 +1,14 @@
 import pytest
 
-from src.ai.models import MODEL_REGISTRY, REALTIME_TO_CHAT_MODEL, ModelKind, Unit, price_usage
+from src.ai.models import (
+    MODEL_REGISTRY,
+    REALTIME_TO_CHAT_MODEL,
+    SYNTHESIS_MODEL,
+    ModelKind,
+    Unit,
+    price_usage,
+    synthesis_requests,
+)
 from src.config import CONFIG
 from src.enums.assistant import ModelProviderEnum, YandexVoiceEnum
 from src.enums.common import CurrencyEnum
@@ -132,11 +140,37 @@ def test_the_shipped_realtime_model_maps_to_a_chat_model():
     assert MODEL_REGISTRY[rescue_model].kind is ModelKind.CHAT
 
 
-def test_shipped_realtime_model_covers_every_storable_voice():
-    spec = MODEL_REGISTRY[CONFIG.REALTIME_MODEL]
-    orphaned = set(YandexVoiceEnum) - set(spec.voices)
+def test_the_default_call_stack_has_only_livetts_voices():
+    assert CONFIG.REALTIME_MODEL == "speech-realtime-max-tts-live"
+    assert {voice.value for voice in YandexVoiceEnum} == {"sofia", "vera", "vasily", "sergey", "denis", "irina"}
 
-    assert not orphaned
+
+def test_retired_yandex_tariffs_remain_priceable_but_cannot_be_deployed(monkeypatch):
+    assert MODEL_REGISTRY["speech-realtime-260528"].voices == ()
+    assert MODEL_REGISTRY["speech-realtime-max-tts-live"].voices == tuple(YandexVoiceEnum)
+    monkeypatch.setattr(CONFIG, "REALTIME_MODEL", "speech-realtime-260528")
+    with pytest.raises(RuntimeError):
+        verify_realtime_model()
+
+
+def test_livetts_costs_use_the_new_tariff_for_native_and_injected_speech():
+    assert price_usage(
+        "speech-realtime-max-tts-live",
+        {
+            Unit.INPUT_TEXT_TOKEN: 1000,
+            Unit.CACHED_INPUT_TEXT_TOKEN: 1000,
+            Unit.TOOL_TEXT_TOKEN: 1000,
+            Unit.OUTPUT_TEXT_TOKEN: 1000,
+            Unit.INPUT_AUDIO_SECOND: 60,
+            Unit.OUTPUT_AUDIO_SECOND: 20,
+        },
+    ) == pytest.approx(0.3 + 0.075 + 0.075 + 0.5 + 60 * 0.0264 + 20 * 0.05)
+    assert price_usage(SYNTHESIS_MODEL, {Unit.SYNTHESIS_REQUEST: synthesis_requests("а" * 251)}) == 0.5
+
+
+def test_livetts_model_passes_boot_validation(monkeypatch):
+    monkeypatch.setattr(CONFIG, "REALTIME_MODEL", "speech-realtime-max-tts-live")
+    verify_realtime_model()
 
 
 def test_every_billed_unit_a_model_can_emit_has_a_rate():

@@ -117,7 +117,7 @@ class AssistantCreate(BaseModel):
     description: str | None = Field(None, max_length=1000)
     voice: VoiceEnum = Field(..., description="Voice for the realtime model")
     amplua: YandexAmpluaEnum = Field(
-        default=YandexAmpluaEnum.NEUTRAL,
+        default=YandexAmpluaEnum.CASUAL,
         description="Yandex voice persona (амплуа); must be compatible with the selected voice.",
     )
     first_message: str | None = Field(None, description="AI speaks first with this message")

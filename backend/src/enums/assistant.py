@@ -23,19 +23,28 @@ class OpenAIVoiceEnum(StrEnum):
 
 
 class YandexVoiceEnum(StrEnum):
-    MARINA = "marina"
-    DASHA = "dasha"
+    SOFIA = "sofia"
+    VERA = "vera"
+    VASILY = "vasily"
+    SERGEY = "sergey"
+    DENIS = "denis"
+    IRINA = "irina"
+
+
+class RetiredYandexVoiceEnum(StrEnum):
     ALENA = "alena"
+    ALEXANDER = "alexander"
+    ANTON = "anton"
+    DASHA = "dasha"
+    ERMIL = "ermil"
     JANE = "jane"
     JULIA = "julia"
+    KIRILL = "kirill"
     LERA = "lera"
+    MARINA = "marina"
     MASHA = "masha"
     OMAZH = "omazh"
-    ERMIL = "ermil"
     ZAHAR = "zahar"
-    ALEXANDER = "alexander"
-    KIRILL = "kirill"
-    ANTON = "anton"
 
 
 class VoiceGenderEnum(StrEnum):
@@ -44,19 +53,12 @@ class VoiceGenderEnum(StrEnum):
 
 
 VOICE_GENDERS: dict[str, VoiceGenderEnum] = {
-    YandexVoiceEnum.MARINA: VoiceGenderEnum.FEMININE,
-    YandexVoiceEnum.DASHA: VoiceGenderEnum.FEMININE,
-    YandexVoiceEnum.ALENA: VoiceGenderEnum.FEMININE,
-    YandexVoiceEnum.JANE: VoiceGenderEnum.FEMININE,
-    YandexVoiceEnum.JULIA: VoiceGenderEnum.FEMININE,
-    YandexVoiceEnum.LERA: VoiceGenderEnum.FEMININE,
-    YandexVoiceEnum.MASHA: VoiceGenderEnum.FEMININE,
-    YandexVoiceEnum.OMAZH: VoiceGenderEnum.FEMININE,
-    YandexVoiceEnum.ERMIL: VoiceGenderEnum.MASCULINE,
-    YandexVoiceEnum.ZAHAR: VoiceGenderEnum.MASCULINE,
-    YandexVoiceEnum.ALEXANDER: VoiceGenderEnum.MASCULINE,
-    YandexVoiceEnum.KIRILL: VoiceGenderEnum.MASCULINE,
-    YandexVoiceEnum.ANTON: VoiceGenderEnum.MASCULINE,
+    YandexVoiceEnum.SOFIA: VoiceGenderEnum.FEMININE,
+    YandexVoiceEnum.VERA: VoiceGenderEnum.FEMININE,
+    YandexVoiceEnum.VASILY: VoiceGenderEnum.MASCULINE,
+    YandexVoiceEnum.SERGEY: VoiceGenderEnum.MASCULINE,
+    YandexVoiceEnum.DENIS: VoiceGenderEnum.MASCULINE,
+    YandexVoiceEnum.IRINA: VoiceGenderEnum.FEMININE,
     OpenAIVoiceEnum.CORAL: VoiceGenderEnum.FEMININE,
     OpenAIVoiceEnum.SAGE: VoiceGenderEnum.FEMININE,
     OpenAIVoiceEnum.SHIMMER: VoiceGenderEnum.FEMININE,
@@ -85,6 +87,14 @@ MASCULINE_YANDEX_VOICES: frozenset[YandexVoiceEnum] = frozenset(
 
 class YandexAmpluaEnum(StrEnum):
     NEUTRAL = "neutral"
+    CASUAL = "casual"
+    SUPPORT = "support"
+    SALES = "sales"
+    FORMAL = "formal"
+    NARRATOR = "narrator"
+
+
+class RetiredYandexAmpluaEnum(StrEnum):
     GOOD = "good"
     FRIENDLY = "friendly"
     STRICT = "strict"
@@ -93,25 +103,32 @@ class YandexAmpluaEnum(StrEnum):
 
 
 VOICE_AMPLUA_COMPATIBILITY: dict[YandexVoiceEnum, frozenset[YandexAmpluaEnum]] = {
-    YandexVoiceEnum.MARINA: frozenset({YandexAmpluaEnum.NEUTRAL, YandexAmpluaEnum.WHISPER, YandexAmpluaEnum.FRIENDLY}),
-    YandexVoiceEnum.DASHA: frozenset({YandexAmpluaEnum.NEUTRAL, YandexAmpluaEnum.GOOD, YandexAmpluaEnum.FRIENDLY}),
-    YandexVoiceEnum.ALENA: frozenset({YandexAmpluaEnum.NEUTRAL, YandexAmpluaEnum.GOOD}),
-    YandexVoiceEnum.JANE: frozenset({YandexAmpluaEnum.NEUTRAL, YandexAmpluaEnum.GOOD, YandexAmpluaEnum.EVIL}),
-    YandexVoiceEnum.JULIA: frozenset({YandexAmpluaEnum.NEUTRAL, YandexAmpluaEnum.STRICT}),
-    YandexVoiceEnum.LERA: frozenset({YandexAmpluaEnum.NEUTRAL, YandexAmpluaEnum.FRIENDLY}),
-    YandexVoiceEnum.MASHA: frozenset({YandexAmpluaEnum.GOOD, YandexAmpluaEnum.STRICT, YandexAmpluaEnum.FRIENDLY}),
-    YandexVoiceEnum.OMAZH: frozenset({YandexAmpluaEnum.NEUTRAL, YandexAmpluaEnum.EVIL}),
-    YandexVoiceEnum.ERMIL: frozenset({YandexAmpluaEnum.NEUTRAL, YandexAmpluaEnum.GOOD}),
-    YandexVoiceEnum.ZAHAR: frozenset({YandexAmpluaEnum.NEUTRAL, YandexAmpluaEnum.GOOD}),
-    YandexVoiceEnum.ALEXANDER: frozenset({YandexAmpluaEnum.NEUTRAL, YandexAmpluaEnum.GOOD}),
-    YandexVoiceEnum.KIRILL: frozenset({YandexAmpluaEnum.NEUTRAL, YandexAmpluaEnum.STRICT, YandexAmpluaEnum.GOOD}),
-    YandexVoiceEnum.ANTON: frozenset({YandexAmpluaEnum.NEUTRAL, YandexAmpluaEnum.GOOD}),
+    YandexVoiceEnum.SOFIA: frozenset({YandexAmpluaEnum.CASUAL, YandexAmpluaEnum.SUPPORT}),
+    YandexVoiceEnum.VERA: frozenset({YandexAmpluaEnum.CASUAL, YandexAmpluaEnum.SUPPORT}),
+    YandexVoiceEnum.VASILY: frozenset({YandexAmpluaEnum.SUPPORT, YandexAmpluaEnum.SALES}),
+    YandexVoiceEnum.SERGEY: frozenset({YandexAmpluaEnum.SUPPORT, YandexAmpluaEnum.SALES}),
+    YandexVoiceEnum.DENIS: frozenset(
+        {YandexAmpluaEnum.CASUAL, YandexAmpluaEnum.FORMAL, YandexAmpluaEnum.NEUTRAL, YandexAmpluaEnum.SALES}
+    ),
+    YandexVoiceEnum.IRINA: frozenset(
+        {
+            YandexAmpluaEnum.FORMAL,
+            YandexAmpluaEnum.SUPPORT,
+            YandexAmpluaEnum.NARRATOR,
+            YandexAmpluaEnum.SALES,
+            YandexAmpluaEnum.NEUTRAL,
+        }
+    ),
 }
 
 
 def default_amplua_for_voice(voice: YandexVoiceEnum) -> YandexAmpluaEnum:
     allowed = VOICE_AMPLUA_COMPATIBILITY[voice]
-    return YandexAmpluaEnum.NEUTRAL if YandexAmpluaEnum.NEUTRAL in allowed else next(iter(allowed))
+    return next(
+        amplua
+        for amplua in (YandexAmpluaEnum.NEUTRAL, YandexAmpluaEnum.CASUAL, YandexAmpluaEnum.SUPPORT)
+        if amplua in allowed
+    )
 
 
 VoiceEnum = OpenAIVoiceEnum | YandexVoiceEnum

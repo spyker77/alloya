@@ -47,14 +47,15 @@ def _echo_tokens(text: str) -> list[str]:
     return "".join(c if c.isalnum() or c.isspace() else " " for c in text.lower()).split()
 
 
+ECHO_OVERLAP_MIN_TOKENS = 3
+
+
 def is_self_echo(transcript: str, spoken: str | None) -> bool:
     if not spoken:
         return False
     heard = _echo_tokens(transcript)
-    return bool(heard) and _echo_tokens(spoken)[: len(heard)] == heard
-
-
-ECHO_OVERLAP_MIN_TOKENS = 3
+    ours = _echo_tokens(spoken)
+    return bool(heard) and (heard == ours or (len(heard) >= ECHO_OVERLAP_MIN_TOKENS and ours[: len(heard)] == heard))
 
 
 def echoes_our_words(transcript: str, spoken: str | None) -> bool:

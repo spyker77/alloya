@@ -18,19 +18,12 @@ from src.infrastructure.yandex import YANDEX_DATA_LOGGING_OFF
 logger = logging.getLogger(__name__)
 
 YANDEX_TO_OPENAI_VOICE = {
-    YandexVoiceEnum.MARINA: OpenAIVoiceEnum.SHIMMER,
-    YandexVoiceEnum.DASHA: OpenAIVoiceEnum.CORAL,
-    YandexVoiceEnum.ALENA: OpenAIVoiceEnum.SAGE,
-    YandexVoiceEnum.JANE: OpenAIVoiceEnum.ALLOY,
-    YandexVoiceEnum.JULIA: OpenAIVoiceEnum.BALLAD,
-    YandexVoiceEnum.LERA: OpenAIVoiceEnum.SHIMMER,
-    YandexVoiceEnum.MASHA: OpenAIVoiceEnum.CORAL,
-    YandexVoiceEnum.OMAZH: OpenAIVoiceEnum.SAGE,
-    YandexVoiceEnum.ERMIL: OpenAIVoiceEnum.ECHO,
-    YandexVoiceEnum.ZAHAR: OpenAIVoiceEnum.ASH,
-    YandexVoiceEnum.ALEXANDER: OpenAIVoiceEnum.CEDAR,
-    YandexVoiceEnum.KIRILL: OpenAIVoiceEnum.VERSE,
-    YandexVoiceEnum.ANTON: OpenAIVoiceEnum.MARIN,
+    YandexVoiceEnum.SOFIA: OpenAIVoiceEnum.SHIMMER,
+    YandexVoiceEnum.VERA: OpenAIVoiceEnum.CORAL,
+    YandexVoiceEnum.VASILY: OpenAIVoiceEnum.ECHO,
+    YandexVoiceEnum.SERGEY: OpenAIVoiceEnum.ASH,
+    YandexVoiceEnum.DENIS: OpenAIVoiceEnum.CEDAR,
+    YandexVoiceEnum.IRINA: OpenAIVoiceEnum.SAGE,
 }
 
 

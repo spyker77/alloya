@@ -10,6 +10,7 @@ import orjson
 import pytest
 import websockets
 
+from src.handlers.call_helpers.control_plane import transcript_outruns_forwarded_speech
 from src.handlers.call_helpers.messages import revises_transcript
 from src.handlers.call_helpers.pcm_audio import resample_pcm16
 from tests._servers import free_port
@@ -145,6 +146,7 @@ async def test_a_named_tape_voices_every_utterance_in_order():
 
 async def test_the_original_single_utterance_marker_still_works():
     assert FakeYandexRealtime(script="1").scripts == [DEFAULT_CALLER_SCRIPT]
+    assert not transcript_outruns_forwarded_speech(DEFAULT_CALLER_SCRIPT, CALLER_SPEECH_MS)
 
 
 async def test_a_raw_string_is_a_one_utterance_tape():

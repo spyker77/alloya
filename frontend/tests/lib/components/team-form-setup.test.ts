@@ -45,7 +45,7 @@ function assistant(id: string, name: string, documents: KnowledgeDocumentRespons
 		name,
 		description: null,
 		system_prompt: 'Уточните имя и цель обращения.',
-		voice: api.YandexVoiceEnum.ALEXANDER,
+		voice: api.YandexVoiceEnum.DENIS,
 		amplua: api.YandexAmpluaEnum.NEUTRAL,
 		first_message: null,
 		first_message_mode: api.FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,

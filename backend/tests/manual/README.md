@@ -111,9 +111,9 @@ price, corrected quantity, choice, frustration, reassurance, sensitive refusal,
 unknown action outcome, slow read-back, technical names, light humour and farewell.
 This is contextual reading, not an adaptive conversation or a production release gate.
 
-The matched bank uses Lera friendly (the current demo setting), Lera neutral,
-Marina neutral and Marina friendly separately through native Yandex realtime and
-buffered SpeechKit v3, plus GPT-Live/Marin as a reference, not an assumed winner.
+New captures use Sofia casual, Sofia support, Denis neutral and Irina support
+separately through native Yandex realtime and buffered SpeechKit LiveTTS v3,
+plus GPT-Live/Marin as a reference, not an assumed winner.
 Realtime providers receive the same frozen spoken cue; SpeechKit receives the
 same reply text and voice/role, but has no dialogue-context instruction input.
 The default two repeats give 216 planned captures. Orders rotate and reverse
@@ -182,7 +182,7 @@ includes production retrieval, endpointing or device playback. Live metering is 
 known subtotal, not the cost of the entire experiment. No production voice setting
 is changed by this harness.
 
-The 2026-09-21 pilot captured 216/216 recordings, but the grouped audio judge is
+The historical Lera/Marina 2026-09-21 pilot captured 216/216 recordings, but the grouped audio judge is
 **not calibrated for voice selection**: 405/432 verdicts returned and 102/125
 identical-audio groups had different ratings, despite passing the small explicit
 controls. The 2026-09-22 single-clip calibration also failed: 84 structured verdicts

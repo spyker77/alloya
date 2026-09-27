@@ -26,11 +26,11 @@ from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.provider import CONTEXT_PREFIX
 from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
 from src.handlers.call_helpers.response_output import (
-    FRAGMENT_CONTINUATION_INSTRUCTIONS,
+    ENDPOINT_UNCERTAIN_INSTRUCTIONS,
     ResponseOrigin,
     ResponsePurposeEnum,
     TurnVerdictEnum,
-    fragment_continuation_command,
+    endpoint_uncertain_command,
 )
 from src.handlers.call_helpers.speech_playback import (
     MAX_CONCURRENT_RECOVERIES,
@@ -310,8 +310,8 @@ async def test_parity_a_new_caller_turn_during_route_preparation_invalidates_the
 async def test_parity_a_handoff_withdraws_the_directive_the_previous_assistant_left_open(make_leg):
     leg = make_leg()
     ws = leg.h.provider_ws
-    await leg.h._cp_send_provider(ws, fragment_continuation_command())
-    [invite] = [f for f in wire_frames(ws) if whisper_text(f) == FRAGMENT_CONTINUATION_INSTRUCTIONS]
+    await leg.h._cp_send_provider(ws, endpoint_uncertain_command())
+    [invite] = [f for f in wire_frames(ws) if whisper_text(f) == ENDPOINT_UNCERTAIN_INSTRUCTIONS]
 
     await leg.route(B_REF)
 

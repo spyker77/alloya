@@ -1,16 +1,32 @@
 import pytest
 
 from src.enums.telephony import SpeakerEnum
+from src.handlers.call_helpers.lines import CALLBACK_SOON_WORDING
 from src.handlers.call_helpers.messages import MessageInput
 from src.handlers.call_helpers.readback import (
     READBACK_FIELDS,
     asks_to_confirm,
+    callback_confirmation_line,
     missing_readbacks,
     normalize_spoken,
     retained_assistant_speech,
     value_was_read_back,
 )
 from src.integrations import registry
+
+
+def test_callback_correction_preserves_every_digit_and_asks_without_claiming_a_booking():
+    for number in ("+70009530098", "80009530098", "+375291002003", "+77010002003"):
+        line = callback_confirmation_line({"datetime": CALLBACK_SOON_WORDING, "phone": number})
+        assert "Перезвонить в ближайшие минуты на номер" in line
+        assert normalize_spoken(number.lstrip("+")) in normalize_spoken(line)
+        assert value_was_read_back("phone", number, line)
+        assert line.startswith("Перезвон ещё не назначен")
+        assert line.endswith("всё верно?")
+        assert not any(char.isdigit() for char in line)
+    line = callback_confirmation_line({"datetime": "02.01 в 15:30"})
+    assert "02.01 в 15:30" in line
+    assert "номер" not in line
 
 
 def test_a_number_spoken_as_words_counts_as_read_back():

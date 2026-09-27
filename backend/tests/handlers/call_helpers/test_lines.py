@@ -31,17 +31,17 @@ def test_a_masculine_voice_never_speaks_of_itself_in_the_feminine(kind, voice):
 
 
 def test_a_callee_we_phoned_is_not_thanked_for_calling():
-    assert spoken_line(SpokenLineEnum.GOODBYE, CallDirectionEnum.INCOMING, "marina") == GOODBYE_LINE
-    assert spoken_line(SpokenLineEnum.GOODBYE, CallDirectionEnum.OUTGOING, "marina") == GOODBYE_LINE_OUTBOUND
+    assert spoken_line(SpokenLineEnum.GOODBYE, CallDirectionEnum.INCOMING, "sofia") == GOODBYE_LINE
+    assert spoken_line(SpokenLineEnum.GOODBYE, CallDirectionEnum.OUTGOING, "sofia") == GOODBYE_LINE_OUTBOUND
     assert "за звонок" not in GOODBYE_LINE_OUTBOUND
 
 
 def test_the_bare_constants_are_the_inbound_feminine_defaults():
     assert (
-        spoken_line(SpokenLineEnum.TRANSFER_UNAVAILABLE, CallDirectionEnum.INCOMING, "marina")
+        spoken_line(SpokenLineEnum.TRANSFER_UNAVAILABLE, CallDirectionEnum.INCOMING, "sofia")
         == TRANSFER_UNAVAILABLE_LINE
     )
     assert (
-        spoken_line(SpokenLineEnum.TRANSFER_UNAVAILABLE, CallDirectionEnum.INCOMING, "zahar")
+        spoken_line(SpokenLineEnum.TRANSFER_UNAVAILABLE, CallDirectionEnum.INCOMING, "denis")
         == TRANSFER_UNAVAILABLE_LINE_MASCULINE
     )

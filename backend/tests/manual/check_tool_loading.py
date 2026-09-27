@@ -257,7 +257,7 @@ async def run_attempt(
             False,
             False,
             PromptModeEnum.VOICE,
-            YandexVoiceEnum.MARINA,
+            YandexVoiceEnum.SOFIA,
             None,
             current_business_time(),
         ),
@@ -540,7 +540,11 @@ async def main(args) -> int:
     clips = {}
     for text in dict.fromkeys(step.text for case in cases for step in case.steps):
         pcm = await synthesize_injected_line(
-            text, YandexVoiceEnum.ALENA.value, "neutral", PCM_RATE, TTS_ANSWER_TIMEOUT_SECONDS
+            text,
+            YandexVoiceEnum.IRINA.value,
+            "neutral",
+            PCM_RATE,
+            TTS_ANSWER_TIMEOUT_SECONDS,
         )
         clips[text] = pcm
         save_wave(output / f"caller-{hashlib.sha256(text.encode()).hexdigest()[:12]}.wav", pcm)
@@ -552,7 +556,12 @@ async def main(args) -> int:
             raise RuntimeError("Source changed during frozen bank; remaining attempts not run")
         case = next(case for case in cases if case.key == attempt["case"])
         row = await run_attempt(
-            case, attempt["mode"], args.accounts, day, clips, output / f"{index:03d}-{case.key}-{attempt['mode']}"
+            case,
+            attempt["mode"],
+            args.accounts,
+            day,
+            clips,
+            output / f"{index:03d}-{case.key}-{attempt['mode']}",
         )
         results.append(row)
         save_json(output / "summary.json", summarize(results, cases))

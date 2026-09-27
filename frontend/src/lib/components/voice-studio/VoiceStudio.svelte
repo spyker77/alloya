@@ -1,5 +1,8 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
+	import { listVoices } from '$lib/api/generated';
+	import { createResource } from '$lib/utils/resource.svelte';
+	import { LoadError } from '$lib/components/ui/load-error';
 	import { Check, Pencil, Play } from '@lucide/svelte';
 	import { VoiceOrb } from '$lib/components/ui/voice-orb';
 	import { Equalizer } from '$lib/components/ui/equalizer';
@@ -27,15 +30,20 @@
 	let { voice = $bindable(), amplua = $bindable(), greeting = $bindable(''), disabled = false }: Props = $props();
 
 	const preview = new VoicePreview();
-	onDestroy(() => preview.destroy());
+	const catalog = createResource((signal) => listVoices({ signal, throwOnError: true }));
+	onMount(() => void catalog.run());
+	onDestroy(() => {
+		preview.destroy();
+		catalog.reset();
+	});
 
 	const PREVIEW_MAX = 250;
 	const previewText = $derived(greeting.trim().slice(0, PREVIEW_MAX) || undefined);
 
-	const groups = [
-		{ label: m.assistants_voicestudio_feminine(), voices: FEMININE_VOICES },
-		{ label: m.assistants_voicestudio_masculine(), voices: MASCULINE_VOICES }
-	];
+	const groups = $derived([
+		{ label: m.assistants_voicestudio_feminine(), voices: FEMININE_VOICES.filter((v) => catalog.data?.includes(v)) },
+		{ label: m.assistants_voicestudio_masculine(), voices: MASCULINE_VOICES.filter((v) => catalog.data?.includes(v)) }
+	]);
 
 	const selectedKey = $derived(voiceKey(voice, amplua, previewText));
 	const orbPlaying = $derived(preview.playingKey === selectedKey);
@@ -61,6 +69,11 @@
 </script>
 
 <div class="space-y-5">
+	{#if catalog.error}
+		<LoadError message={catalog.error} onRetry={() => void catalog.run()} retrying={catalog.isLoading} />
+	{:else if catalog.isLoading}
+		<Spinner size="sm" />
+	{/if}
 	<div class="flex flex-col items-center gap-1 pt-2 pb-4">
 		<button
 			type="button"

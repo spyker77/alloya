@@ -124,6 +124,18 @@ async def test_a_verdict_the_ledger_contradicts_is_refused(db_session, create_pa
     with pytest.raises(ValueError) as contradicted:
         await service.resolve_payment_review(payment.id, PaymentReviewVerdictEnum.NOT_CAPTURED, "", "ticket-10")
 
+    with pytest.raises(ValueError, match="captured_cash_not_fully_refunded"):
+        await service.resolve_payment_review(
+            payment.id,
+            PaymentReviewVerdictEnum.REFUNDED,
+            "cp-refund-partial",
+            "ticket-10",
+        )
+    await db_session.refresh(payment)
+    assert payment.refunded_amount == 1_500
+    assert payment.reconciliation_required is True
+    assert "review_verdict" not in payment.provider_data
+
     reviewed = await service.resolve_payment_review(
         payment.id,
         PaymentReviewVerdictEnum.REFUNDED,

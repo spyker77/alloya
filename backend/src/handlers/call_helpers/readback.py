@@ -9,6 +9,7 @@ TIME_FIELDS = ("datetime", "date", "time")
 
 READBACK_WINDOW_TURNS = 3
 MAX_READBACK_REFUSALS = 1
+SPOKEN_DIGITS = ("ноль", "один", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять")
 HOUR_LEAD_WORDS = frozenset({"в", "на", "к"})
 HOUR_TAIL_WORDS = frozenset({"час", "часа", "часов", "утра", "дня", "вечера", "ночи"})
 CLOCK_TIME_PATTERN = re.compile(r"(?<!\d)([01]?\d|2[0-3]):[0-5]\d(?!\d)")
@@ -53,6 +54,16 @@ def callback_readback_whisper(values: dict[str, str]) -> str:
         f"{CALLBACK_NOT_BOOKED_PREFIX} Сначала произнеси собеседнику вслух своими словами, когда и куда "
         f"перезвонить{detail}, и спроси, всё ли верно. Как только собеседник подтвердит, перезвон будет назначен."
     )
+
+
+def callback_confirmation_line(values: dict[str, str]) -> str:
+    number = values.get("phone")
+    destination = ""
+    if number:
+        digits = ", ".join(SPOKEN_DIGITS[int(digit)] for digit in digits_of(number))
+        prefix = "плюс " if number.startswith("+") else ""
+        destination = f" на номер {prefix}{digits}"
+    return f"Перезвон ещё не назначен. Перезвонить {values['datetime']}{destination}, всё верно?"
 
 
 def digits_of(text: str) -> str:

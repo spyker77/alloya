@@ -85,7 +85,7 @@ def _transfer_handler(call_sid: str | None, answers: bool) -> SimpleNamespace:
         update_call_messages=AsyncMock(),
         enter_monitor_mode=AsyncMock(),
         _cp_play_reengagement=AsyncMock(),
-        _cp_spoken_line=lambda kind: spoken_line(kind, CallDirectionEnum.INCOMING, "marina"),
+        _cp_spoken_line=lambda kind: spoken_line(kind, CallDirectionEnum.INCOMING, "sofia"),
         provider_ws=AsyncMock(),
     )
 

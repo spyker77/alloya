@@ -17,7 +17,7 @@ GREETING_TIMEOUT = 40.0
 REPLY_TIMEOUT = 30.0
 QUIET_S = 1.5
 END_TIMEOUT = 10.0
-CALLER_VOICE = YandexVoiceEnum.ALENA.value
+CALLER_VOICE = YandexVoiceEnum.IRINA.value
 
 QUESTIONS = [
     "Здравствуйте, а сколько стоит женская стрижка?",

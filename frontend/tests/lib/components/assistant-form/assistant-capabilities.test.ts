@@ -151,7 +151,7 @@ it('the form previews saved identity only, retains draft separation and invalida
 		},
 		description: '',
 		systemPrompt: '',
-		voice: 'alexander',
+		voice: 'denis',
 		amplua: 'neutral',
 		sendFirstMessage: false,
 		firstMessage: '',

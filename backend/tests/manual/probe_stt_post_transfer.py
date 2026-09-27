@@ -29,15 +29,15 @@ async def main() -> int:
     print("synthesising two legs at 8 kHz via our own TTS...")
     caller = await synthesize_injected_line(
         CALLER_LINE,
-        YandexVoiceEnum.ALENA.value,
+        YandexVoiceEnum.IRINA.value,
         "neutral",
         SAMPLE_RATE,
         TTS_ANSWER_TIMEOUT_SECONDS,
     )
     operator = await synthesize_injected_line(
         OPERATOR_LINE,
-        YandexVoiceEnum.ERMIL.value,
-        "neutral",
+        YandexVoiceEnum.VASILY.value,
+        "support",
         SAMPLE_RATE,
         TTS_ANSWER_TIMEOUT_SECONDS,
     )
