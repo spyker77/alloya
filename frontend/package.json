@@ -79,9 +79,9 @@
 		"@fontsource-variable/onest": "5.3.1",
 		"@fontsource-variable/unbounded": "5.3.0",
 		"@internationalized/date": "3.12.4",
-		"csv-parse": "7.0.2",
-		"isomorphic-dompurify": "4.1.0",
-		"libphonenumber-js": "1.13.13",
+		"csv-parse": "7.0.3",
+		"isomorphic-dompurify": "4.4.0",
+		"libphonenumber-js": "1.13.14",
 		"ogl": "1.0.11",
 		"qrcode": "1.5.4",
 		"refractor": "5.0.0"
