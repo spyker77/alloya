@@ -43,7 +43,7 @@ dependencies = [
     "opentelemetry-sdk==1.44.0",
     "opentelemetry-exporter-otlp-proto-http==1.44.0",
     "opentelemetry-instrumentation-fastapi==0.65b0",
-    "opentelemetry-instrumentation-httpx==0.65b0",
+    "opentelemetry-instrumentation-httpx==0.66b0",
     "opentelemetry-instrumentation-logging==0.65b0",
     "opentelemetry-instrumentation-sqlalchemy==0.65b0",
     "aiohttp==3.14.3",
