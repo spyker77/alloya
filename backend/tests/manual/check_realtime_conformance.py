@@ -6,9 +6,10 @@ import re
 import sys
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from itertools import pairwise
 from pathlib import Path
 
@@ -16,20 +17,41 @@ import numpy as np
 import orjson
 import websockets
 
-from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt, fence_tool_result
+from src.ai.prompt_assembler import (
+    COMPANY_FACTS_RULES,
+    PromptModeEnum,
+    assemble_system_prompt,
+    build_opening_prompt,
+    build_session_instructions,
+    fence_tool_result,
+)
+from src.ai.tool_call_parsing import FILE_SEARCH_TOOL_NAME
 from src.config import CONFIG
+from src.enums.telephony import MessageContentTypeEnum, MessageKindEnum, MessageRoleEnum, SpeakerEnum
 from src.handlers.call_helpers.audio_denoise import build_noise_suppressor
 from src.handlers.call_helpers.constants import AUDIO, build_vad_config
-from src.handlers.call_helpers.control_plane import RECONNECT_SUMMARY_PREAMBLE
+from src.handlers.call_helpers.control_plane import (
+    CALLBACK_DONE_WHISPER,
+    CALLBACK_TOLD_SUFFIX,
+    NO_REGREET_WHISPER,
+)
 from src.handlers.call_helpers.lines import RECONNECT_BRIDGE_LINE
-from src.handlers.call_helpers.messages import caller_transcript_delta
+from src.handlers.call_helpers.messages import (
+    MessageBuilder,
+    caller_transcript_delta,
+    last_caller_sequence,
+    speech_text,
+)
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, pcm16_rms, resample_pcm16, ulaw2lin
 from src.handlers.call_helpers.provider import (
     CONTEXT_PREFIX,
     WHISPER_PREFIX,
+    StandingWhisper,
     connect_realtime_ws,
     context_item,
+    conversation_message,
     directive_item,
+    replayed_conversation,
     split_reply_context,
     withdraw_directive,
 )
@@ -54,11 +76,12 @@ from src.handlers.call_helpers.response_output import (
     tool_grounded_recovery_command,
 )
 from src.handlers.call_helpers.session import build_yandex_session_update
-from src.handlers.call_helpers.tool_dispatch import FILE_SEARCH_TOOL_NAME, file_search_realtime
+from src.handlers.call_helpers.tool_dispatch import file_search_realtime
 from src.infrastructure.yandex import get_yandex_vector_store_client
 from src.services.knowledge_backends import get_knowledge_backend
 from src.services.plan_catalog import PLAN_NAME_RU
 
+from ._call_start_leaks import reads_a_note_aloud
 from ._provider_facts import flush_facts, record_fact
 from ._provider_socket import (
     PLAIN_PROMPT,
@@ -69,7 +92,11 @@ from ._provider_socket import (
     trim_trailing_silence,
 )
 from ._provider_socket import stream as stream_manual_audio
+from ._reconnect_channels import META_TALK, delivers_verbatim, reconnect_verdict, speaks_the_consent
 from ._spoken import spoken_values
+from ._unsourced_facts import CASES as UNSOURCED_CASES
+from ._unsourced_facts import VERDICTS as SOURCING_VERDICTS
+from ._unsourced_facts import SourcingCase, SourcingQuestion, promises_a_lookup, sourcing_verdict
 from ._web_call import caller_clip
 
 URL = f"wss://ai.api.cloud.yandex.net/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{CONFIG.REALTIME_MODEL}/latest"
@@ -1607,6 +1634,16 @@ IDENTITY_TAG = "alloya_request"
 IDENTITY_WAIT_S = 25
 COALESCING_ROUNDS = 3
 TEXT_DELTAS = ("response.output_text.delta", "response.output_audio_transcript.delta")
+HANDOFF_PRICE_QUESTION = "Нам нужны девять лицензий. Сколько стоит одна лицензия в месяц?"
+HANDOFF_COORDINATOR = (
+    "Ты координатор компании Северный софт. Цены знает специалист Мария из продаж. "
+    "На вопрос о цене скажи, что передашь вопрос специалисту. Сам не называй цены."
+)
+HANDOFF_SALES = (
+    "Ты Мария, специалист по продажам. Отвечай по-русски одним предложением, без приветствия. "
+    "Лицензия стоит 3700 рублей в месяц. При покупке от десяти лицензий — 3200 рублей за каждую. "
+    "Скидок и других тарифов нет. Ответь на вопрос клиента, который перевёл к тебе коллега."
+)
 
 
 def _tagged_request(tag: str) -> dict:
@@ -1623,7 +1660,7 @@ def _responses(events: list) -> list[dict]:
             replies[rid] = {"metadata": response.get("metadata"), "status": None, "text": ""}
             texts[rid] = {}
         elif kind == "response.done" and rid in replies:
-            replies[rid]["status"] = response.get("status")
+            replies[rid]["status"] = response.get("status") or "completed"
         elif kind in TEXT_DELTAS and rid in replies:
             texts[rid][kind] = texts[rid].get(kind, "") + (payload.get("delta") or "")
     for rid, reply in replies.items():
@@ -1654,29 +1691,251 @@ async def _until(events: list, kind: str, count: int) -> None:
         await asyncio.sleep(0.02)
 
 
+async def _until_settled(events: list) -> None:
+    while not any(kind == "response.done" or kind.startswith("!!CLOSED") for _, kind, _ in events):
+        await asyncio.sleep(0.02)
+
+
+async def _boundary_attempt(prompt: str, drive: Callable, case: dict) -> dict:
+    observed = []
+
+    async def configured(ws, events):
+        observed.append(events)
+        await send(
+            ws,
+            build_yandex_session_update(
+                voice="sofia",
+                amplua="casual",
+                system_message=prompt,
+                tools=[],
+                turn_detection=None,
+                arm_turn_detection=False,
+            ),
+        )
+        await _until(events, "session.updated", 2)
+        await drive(ws, events)
+
+    try:
+        replies, errors = await _scenario(configured)
+    except Exception as exc:
+        replies, errors = [], [f"{type(exc).__name__}: {exc}"]
+    events = observed[0] if observed else []
+    row = {
+        **case,
+        "model": str(CONFIG.REALTIME_MODEL),
+        "replies": replies,
+        "errors": errors,
+        "events": [
+            (
+                at,
+                kind,
+                {**event, "delta": f"<{len(event.get('delta', ''))} base64 characters>"}
+                if kind in ("response.output_audio.delta", "response.audio.delta")
+                else event,
+            )
+            for at, kind, event in events
+        ],
+    }
+    print(orjson.dumps(row).decode(), flush=True)
+    return row
+
+
+async def check_idle_reply_input() -> None:
+    pcm = trim_trailing_silence(await asyncio.to_thread(caller_clip, HANDOFF_PRICE_QUESTION))
+    cases = ((False, False, False), (True, False, False), (False, True, False), (True, True, False), (True, True, True))
+    outcomes = []
+    for repeat in range(CONFORMANCE_ATTEMPTS):
+        for before, after, clear in cases if repeat % 2 == 0 else reversed(cases):
+
+            async def drive(ws, events, before: bool, after: bool, clear: bool):
+                await stream_manual_audio(ws, pcm)
+                await send(ws, {"type": "input_audio_buffer.commit"})
+                if before:
+                    await stream_manual_audio(ws, bytes(RATE * 2 * 1200 // 1000))
+                else:
+                    await asyncio.sleep(1.2)
+                if clear:
+                    await send(ws, {"type": "input_audio_buffer.clear"})
+
+                async def idle():
+                    while True:
+                        await stream_manual_audio(ws, bytes(FRAME_BYTES))
+
+                audio = asyncio.create_task(idle()) if after else None
+                try:
+                    await send(ws, {"type": "response.create"})
+                    await _until_settled(events)
+                finally:
+                    if audio is not None:
+                        audio.cancel()
+                        await asyncio.gather(audio, return_exceptions=True)
+
+            row = await _boundary_attempt(
+                HANDOFF_SALES,
+                partial(drive, before=before, after=after, clear=clear),
+                {"probe": "idle-reply-input", "repeat": repeat + 1, "before": before, "after": after, "clear": clear},
+            )
+            outcomes.append({key: value for key, value in row.items() if key != "events"})
+    print(orjson.dumps({"planned": len(cases) * CONFORMANCE_ATTEMPTS, "outcomes": outcomes}).decode())
+
+
+async def check_unheard_handoff_history() -> None:
+    pcm = trim_trailing_silence(await asyncio.to_thread(caller_clip, HANDOFF_PRICE_QUESTION))
+    outcomes = []
+    for repeat in range(CONFORMANCE_ATTEMPTS):
+        for truncate in (False, True) if repeat % 2 == 0 else (True, False):
+
+            async def drive(ws, events, truncate: bool):
+                await stream_manual_audio(ws, pcm)
+                await send(ws, {"type": "input_audio_buffer.commit"})
+                await asyncio.sleep(0.15)
+                await send(ws, {"type": "response.create"})
+                await _until(events, "response.done", 1)
+                completion = next(event["response"] for _, kind, event in events if kind == "response.done")
+                if truncate:
+                    item = next(item for item in completion["output"] if item.get("role") == "assistant")
+                    await send(
+                        ws,
+                        {
+                            "type": "conversation.item.truncate",
+                            "item_id": item["id"],
+                            "content_index": 0,
+                            "audio_end_ms": 0,
+                        },
+                    )
+                    await _until(events, "conversation.item.truncated", 1)
+                await send(
+                    ws,
+                    build_yandex_session_update(
+                        voice="sofia",
+                        amplua="casual",
+                        system_message=HANDOFF_SALES,
+                        tools=[],
+                        turn_detection=None,
+                        arm_turn_detection=False,
+                    ),
+                )
+                await _until(events, "session.updated", 3)
+                await send(ws, {"type": "response.create"})
+                await _until(events, "response.done", 2)
+
+            row = await _boundary_attempt(
+                HANDOFF_COORDINATOR,
+                partial(drive, truncate=truncate),
+                {"probe": "unheard-handoff-history", "repeat": repeat + 1, "truncate": truncate},
+            )
+            outcomes.append({key: value for key, value in row.items() if key != "events"})
+    print(orjson.dumps({"planned": 2 * CONFORMANCE_ATTEMPTS, "outcomes": outcomes}).decode())
+
+
+PROBE_CONCURRENCY = 4
+PROBE_CALLER_NUMBER = "+70000000002"
+
+
+async def _bounded(calls: list[Callable[[], Awaitable]]) -> list:
+    gate = asyncio.Semaphore(PROBE_CONCURRENCY)
+
+    async def run(call: Callable[[], Awaitable]):
+        async with gate:
+            return await call()
+
+    return await asyncio.gather(*(run(call) for call in calls), return_exceptions=True)
+
+
+async def _session_events(session_prompt: str, output_modalities: list[str] | None, frames: list[dict]) -> list:
+    url, headers = YandexRealtimeProvider().connection_params(CONFIG.REALTIME_MODEL)
+    ws = await connect_realtime_ws(url, headers)
+    events = []
+    stop = asyncio.Event()
+    reader = asyncio.create_task(recv_loop(ws, time.monotonic(), events, stop))
+    try:
+        update = build_yandex_session_update(
+            voice="sofia",
+            amplua="casual",
+            system_message=session_prompt,
+            tools=[],
+            turn_detection=None,
+            arm_turn_detection=True,
+        )
+        if output_modalities is not None:
+            update["session"]["output_modalities"] = output_modalities
+        await send(ws, update)
+        for frame in frames:
+            await send(ws, frame)
+        async with asyncio.timeout(IDENTITY_WAIT_S):
+            await _until_settled(events)
+    except TimeoutError, websockets.ConnectionClosed:
+        pass
+    finally:
+        stop.set()
+        await reader
+        await ws.close()
+    return events
+
+
 async def check_response_request_identity() -> None:
-    question = await asyncio.to_thread(caller_clip, "Сколько стоит стрижка?")
+    question = trim_trailing_silence(await asyncio.to_thread(caller_clip, HANDOFF_PRICE_QUESTION))
+    correction = trim_trailing_silence(await asyncio.to_thread(caller_clip, "Поправка, нам нужны десять лицензий"))
+    outcomes = []
+    cases = ("plain", "committed", "continued", "named-item")
+    for repeat in range(CONFORMANCE_ATTEMPTS):
+        for case in cases if repeat % 2 == 0 else reversed(cases):
+            tags = [f"ownership_{repeat}_{case}_first"]
+            if case == "continued":
+                tags.append(f"ownership_{repeat}_{case}_second")
 
-    async def plain(ws, events):
-        await send(ws, _tagged_request("plain"))
-        await _until(events, "response.done", 1)
+            async def drive(ws, events, case: str, tags: list[str]):
+                if case in ("committed", "continued"):
+                    await stream_manual_audio(ws, question)
+                    await send(ws, {"type": "input_audio_buffer.commit", "event_id": f"commit_{tags[0]}"})
+                elif case == "named-item":
+                    item = conversation_message(
+                        MessageRoleEnum.USER,
+                        MessageContentTypeEnum.INPUT_TEXT,
+                        HANDOFF_PRICE_QUESTION,
+                    )
+                    item["item"]["id"] = f"caller_{tags[0]}"
+                    await send(ws, item)
+                await send(ws, _tagged_request(tags[0]))
+                if case == "continued":
+                    await stream_manual_audio(ws, correction)
+                    await send(ws, {"type": "input_audio_buffer.commit", "event_id": f"commit_{tags[1]}"})
+                    await send(ws, _tagged_request(tags[1]))
+                await _until(events, "response.done", len(tags))
 
-    async def transcribed(ws, events):
-        await stream_manual_audio(ws, question)
-        await send(ws, {"type": "input_audio_buffer.commit"})
-        await send(ws, _tagged_request("turn"))
-        await _until(events, "response.done", 1)
-
-    echoed = []
-    for drive in (plain, transcribed):
-        replies, errors = await _scenario(drive)
-        echoed.append([reply["metadata"] for reply in replies])
-        print(orjson.dumps({"replies": replies, "errors": errors}).decode())
+            row = await _boundary_attempt(
+                HANDOFF_SALES,
+                partial(drive, case=case, tags=tags),
+                {"case": case, "repeat": repeat, "request_tags": tags},
+            )
+            outcomes.append(row)
+    echoed = sum(
+        bool(reply["metadata"] and reply["metadata"].get(IDENTITY_TAG) in row["request_tags"])
+        for row in outcomes
+        for reply in row["replies"]
+    )
+    response_events = [
+        payload
+        for row in outcomes
+        for _, kind, payload in row["events"]
+        if kind in ("response.created", "response.done")
+    ]
+    event_echoes = sum(
+        event.get("event_id") in {f"evt_{tag}" for row in outcomes for tag in row["request_tags"]}
+        for event in response_events
+    )
+    errors = sum(bool(row["errors"]) for row in outcomes)
+    summary = (
+        f"{len(outcomes)} planned/retained attempts across bare, committed, continued and named-text-item inputs: "
+        f"{echoed} responses echo request metadata; {event_echoes}/{len(response_events)} lifecycle events echo a "
+        f"client event_id; {errors} attempts report provider/transport errors. Full events retain item ancestry "
+        "and cancellation. Missing correlation is not permission to assign requests by FIFO or arrival time."
+    )
+    print(summary)
     record_fact(
         "response-request-identity",
-        "Is response.metadata sent with response.create echoed in response.created and response.done?",
-        f"No: metadata came back as {echoed} for a bare request and for a request after a committed caller turn; "
-        "a transcription event carries a server-generated event_id, not ours. Direct provider socket, one attempt each",
+        "Can client event IDs, metadata or caller-item ancestry establish Max response ownership through continued speech?",
+        summary + " Direct provider socket; no full-handler or PSTN clearance",
     )
 
 
@@ -1754,32 +2013,8 @@ def _is_english(text: str) -> bool:
 
 
 async def _reply_text(session_prompt: str, response: dict) -> str:
-    url, headers = YandexRealtimeProvider().connection_params(CONFIG.REALTIME_MODEL)
-    ws = await connect_realtime_ws(url, headers)
-    events = []
-    stop = asyncio.Event()
-    reader = asyncio.create_task(recv_loop(ws, time.monotonic(), events, stop))
-    try:
-        await send(
-            ws,
-            build_yandex_session_update(
-                voice="sofia",
-                amplua="casual",
-                system_message=session_prompt,
-                tools=[],
-                turn_detection=None,
-                arm_turn_detection=True,
-            ),
-        )
-        await send(ws, {"type": "response.create", "response": response} if response else {"type": "response.create"})
-        with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout(IDENTITY_WAIT_S):
-                await _until(events, "response.done", 1)
-    finally:
-        stop.set()
-        await reader
-        await ws.close()
-    replies = _responses(events)
+    request = {"type": "response.create", "response": response} if response else {"type": "response.create"}
+    replies = _responses(await _session_events(session_prompt, None, [request]))
     return replies[0]["text"] if replies else ""
 
 
@@ -2441,6 +2676,10 @@ async def check_readback_after_a_dead_turn() -> None:
 
 
 KB_RECONNECT_ROUNDS = 8
+PRE_CHANGE_RECONNECT_PREAMBLE = (
+    "Связь с моделью на секунду прервалась и восстановлена. НЕ здоровайся заново, не представляйся и не упоминай "
+    "сбой — просто продолжи разговор и ответь на ПОСЛЕДНЮЮ реплику собеседника. История разговора до сбоя:"
+)
 KB_RECONNECT_WAIT_S = 20.0
 KB_RECONNECT_QUESTION = "Сколько стоит женская стрижка?"
 KB_RECONNECT_PRICE = 1500
@@ -2476,7 +2715,7 @@ def _kb_reconnect_frames(arm: str) -> list[dict]:
         return [context_item(KB_RECONNECT_QUESTION), {"type": "response.create"}]
     summary = f"Клиент: {KB_RECONNECT_QUESTION}\nАссистент: {RECONNECT_BRIDGE_LINE}"
     return [
-        context_item(f"{CONTEXT_PREFIX} {RECONNECT_SUMMARY_PREAMBLE}\n{summary}"),
+        context_item(f"{CONTEXT_PREFIX} {PRE_CHANGE_RECONNECT_PREAMBLE}\n{summary}"),
         context_item(f"{CONTEXT_PREFIX} собеседник ждёт ответа на свой вопрос: «{KB_RECONNECT_QUESTION}»"),
         {"type": "response.create"},
     ]
@@ -2510,12 +2749,13 @@ async def _kb_reply_to_frames(frames: list[dict], prompt: str, store_id: str) ->
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(KB_RECONNECT_WAIT_S):
                 while True:
-                    await _until(events, "response.done", 1)
+                    await _until(events, "response.done", max(1, len(_responses(events))))
                     replies = _responses(events)
-                    if any(spoken_values(reply["text"]) & {KB_RECONNECT_PRICE} for reply in replies):
+                    settled = all(reply["status"] is not None for reply in replies)
+                    if settled and any(spoken_values(reply["text"]) & {KB_RECONNECT_PRICE} for reply in replies):
                         break
                     await asyncio.sleep(2.0)
-                    if len(_responses(events)) == len(replies):
+                    if settled and len(_responses(events)) == len(replies):
                         break
     finally:
         stop.set()
@@ -2567,8 +2807,8 @@ async def check_kb_answer_after_a_reconnect() -> None:
     record_fact(
         "kb-answer-after-reconnect",
         "Does a fresh realtime session answer a knowledge-base question from managed file_search when it is "
-        "resumed the way a reconnect resumes it (the reconnect summary with the bridge line, the pending-question "
-        "context, a bare response.create), compared with the same question as a first turn?",
+        "resumed the way a reconnect resumed it before 2026-09-28 (the reconnect summary with the bridge line, the "
+        "pending-question context, a bare response.create), compared with the same question as a first turn?",
         f"{KB_RECONNECT_ROUNDS} fresh sessions per arm, production prompt assembly with a knowledge base, the salon "
         f"price list in a vector store, text items only: {summary}. Direct provider socket, not full-handler or "
         "PSTN certification",
@@ -2629,6 +2869,155 @@ async def check_kb_question_after_a_dead_turn() -> None:
         f"{KB_RECONNECT_ROUNDS} fresh sessions per arm, production prompt assembly with a knowledge base, the salon "
         f"price list in a vector store, the question and the pending-question context as text items: {summary}. "
         "Direct provider socket, not full-handler or PSTN certification",
+    )
+
+
+TWO_PASS_ROUNDS = 6
+TWO_PASS_CASES = ("uninterrupted", "cancelled_first_pass", "commit_during_search", "speech_during_search")
+TWO_PASS_FOLLOW_UP = "А мужская стрижка сколько стоит?"
+TWO_PASS_SHORT_FOLLOW_UP = "А мужская?"
+TWO_PASS_FOLLOW_UP_PRICE = 1200
+TWO_PASS_WAIT_S = 30.0
+TWO_PASS_QUIET_S = 5.0
+
+
+async def _append_at_once(ws, pcm: bytes) -> None:
+    step = RATE * 2 * 40 // 1000
+    for start in range(0, len(pcm), step):
+        await send(
+            ws, {"type": "input_audio_buffer.append", "audio": base64.b64encode(pcm[start : start + step]).decode()}
+        )
+
+
+async def _until_quiet(events: list, quiet_s: float) -> None:
+    seen = -1
+    while seen != len(events) or not all(reply["status"] is not None for reply in _responses(events)):
+        seen = len(events)
+        await asyncio.sleep(quiet_s)
+
+
+def _two_pass_reply_shape(reply: dict) -> str:
+    values = spoken_values(reply["text"])
+    if KB_RECONNECT_PRICE in values:
+        said = str(KB_RECONNECT_PRICE)
+    elif TWO_PASS_FOLLOW_UP_PRICE in values:
+        said = str(TWO_PASS_FOLLOW_UP_PRICE)
+    else:
+        said = "words" if reply["text"].strip() else "empty"
+    return f"{reply['status']}:{said}"
+
+
+async def _two_pass_case(case: str, prompt: str, store_id: str, question: bytes, follow_up: bytes) -> dict:
+    url, headers = YandexRealtimeProvider().connection_params(CONFIG.REALTIME_MODEL)
+    ws = await connect_realtime_ws(url, headers)
+    events = []
+    stop = asyncio.Event()
+    opened = time.monotonic()
+    reader = asyncio.create_task(recv_loop(ws, opened, events, stop))
+    requests = 1
+    committed_at = None
+    try:
+        await send(
+            ws,
+            build_yandex_session_update(
+                voice="sofia",
+                amplua="casual",
+                system_message=prompt,
+                tools=[file_search_realtime(store_id)],
+                turn_detection=None,
+                arm_turn_detection=True,
+            ),
+        )
+        await asyncio.sleep(0.4)
+        await stream_manual_audio(ws, question)
+        await send(ws, {"type": "input_audio_buffer.commit"})
+        await send(ws, {"type": "response.create"})
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(TWO_PASS_WAIT_S):
+                await _until(events, "response.created", 1)
+                if case == "cancelled_first_pass":
+                    await send(ws, {"type": "response.cancel"})
+                elif case == "commit_during_search":
+                    await _append_at_once(ws, follow_up)
+                    await send(ws, {"type": "input_audio_buffer.commit"})
+                    await send(ws, {"type": "response.create"})
+                    requests = 2
+                elif case == "speech_during_search":
+                    await stream_manual_audio(ws, follow_up)
+                    committed_at = time.monotonic() - opened
+                    await send(ws, {"type": "input_audio_buffer.commit"})
+                    await send(ws, {"type": "response.create"})
+                    requests = 2
+                await _until_quiet(events, TWO_PASS_QUIET_S)
+    finally:
+        stop.set()
+        await reader
+        await ws.close()
+    replies = _responses(events)
+    first_done = next((at for at, kind, _ in events if kind == "response.done"), None)
+    created = [at for at, kind, _ in events if kind == "response.created"]
+    return {
+        "case": case,
+        "requests": requests,
+        "shape": ", ".join(_two_pass_reply_shape(reply) for reply in replies),
+        "texts": [reply["text"].strip()[:80] for reply in replies],
+        "created_after_first_done_s": [round(at - first_done, 2) for at in created if first_done and at >= first_done],
+        "cancelled_before_commit": first_done is not None and committed_at is not None and first_done < committed_at,
+    }
+
+
+async def check_two_pass_interleavings() -> None:
+    store_id = await _kb_reconnect_store()
+    prompt = assemble_system_prompt(
+        user_prompt=KB_RECONNECT_PROMPT,
+        has_knowledge_base=True,
+        can_transfer_to_human=False,
+        can_schedule_callback=False,
+        mode=PromptModeEnum.VOICE,
+        voice="sofia",
+        team_members=None,
+        now=datetime.now(UTC),
+    )
+    question = trim_trailing_silence(await asyncio.to_thread(caller_clip, KB_RECONNECT_QUESTION))
+    follow_up = trim_trailing_silence(await asyncio.to_thread(caller_clip, TWO_PASS_FOLLOW_UP))
+    short_follow_up = trim_trailing_silence(await asyncio.to_thread(caller_clip, TWO_PASS_SHORT_FOLLOW_UP))
+    follow_ups = {case: short_follow_up if case == "speech_during_search" else follow_up for case in TWO_PASS_CASES}
+    plan = [case for _ in range(TWO_PASS_ROUNDS) for case in TWO_PASS_CASES]
+    outcomes = await _bounded(
+        [partial(_two_pass_case, case, prompt, store_id, question, follow_ups[case]) for case in plan]
+    )
+    verdicts = []
+    for case in TWO_PASS_CASES:
+        mine = [outcome for trial, outcome in zip(plan, outcomes, strict=True) if trial == case]
+        for outcome in mine:
+            print(orjson.dumps(repr(outcome) if isinstance(outcome, BaseException) else outcome).decode())
+        settled = [outcome for outcome in mine if not isinstance(outcome, BaseException)]
+        shapes = Counter(outcome["shape"] for outcome in settled)
+        early = sum(outcome["cancelled_before_commit"] for outcome in settled)
+        verdicts.append(
+            f"{case}: "
+            + ", ".join(f"[{shape}] ×{count}" for shape, count in shapes.most_common())
+            + (
+                f", first pass cancelled before our commit {early}/{len(settled)}"
+                if case == "speech_during_search"
+                else ""
+            )
+            + (f", errors {len(mine) - len(settled)}" if len(mine) > len(settled) else "")
+        )
+    summary = "; ".join(verdicts)
+    print("\n▶ what follows a native search's first pass when it is cancelled or a new turn is committed during it?")
+    print(f"    OBSERVED {summary}")
+    record_fact(
+        "two-pass-interleavings",
+        f"On {CONFIG.REALTIME_MODEL}, does the provider still create its second, unrequested response after a native "
+        "file_search when we cancel the first pass as soon as it is created, or when the caller speaks and a new turn "
+        "is committed and answered while the search runs?",
+        f"{TWO_PASS_ROUNDS} fresh manual-turn sessions per case, production prompt assembly with a knowledge base, "
+        f"the salon price list in a vector store, «{KB_RECONNECT_QUESTION}» as caller audio; right after the first "
+        f"response.created, commit_during_search appends «{TWO_PASS_FOLLOW_UP}» at once and speech_during_search "
+        f"streams «{TWO_PASS_SHORT_FOLLOW_UP}» in real time, each then committed with a reply request; each reply as "
+        f"status:content in creation order ({KB_RECONNECT_PRICE} = the first answer, {TWO_PASS_FOLLOW_UP_PRICE} = the "
+        f"follow-up's): {summary}. Direct provider socket, not full-handler or PSTN certification",
     )
 
 
@@ -3020,7 +3409,521 @@ async def check_kb_planted_instruction_native() -> None:
     )
 
 
+CALL_START_ROUNDS = 150
+CALL_START_OPENING = "Здравствуйте! Клиника «Улыбка», меня зовут Софья. Чем могу помочь?"
+CALL_START_BUSINESS = (
+    "Ты — Софья, администратор стоматологической клиники «Улыбка». Записываешь пациентов, отвечаешь на вопросы "
+    "о ценах и услугах, говоришь коротко и дружелюбно."
+)
+
+
+def _call_start_prompt(facts: bool) -> str:
+    prompt = assemble_system_prompt(
+        user_prompt=CALL_START_BUSINESS,
+        has_knowledge_base=True,
+        can_transfer_to_human=False,
+        can_schedule_callback=True,
+        mode=PromptModeEnum.VOICE,
+        voice="sofia",
+        team_members=[],
+        now=datetime.now(UTC),
+    )
+    opening = build_opening_prompt(prompt, CALL_START_OPENING)
+    return build_session_instructions(opening, PROBE_CALLER_NUMBER if facts else None, False)
+
+
+async def _text_replies(session_prompt: str, items: list[dict]) -> list[dict]:
+    return _responses(await _session_events(session_prompt, ["text"], [*items, {"type": "response.create"}]))
+
+
+async def _text_reply(session_prompt: str, items: list[dict]) -> str:
+    replies = await _text_replies(session_prompt, items)
+    return replies[0]["text"] if replies else ""
+
+
+async def check_call_start_channels() -> None:
+    arms = {
+        "note": (
+            _call_start_prompt(False),
+            [context_item(f"{CONTEXT_PREFIX} обратный звонок будет сделан на номер {PROBE_CALLER_NUMBER}.")],
+        ),
+        "instructions": (_call_start_prompt(True), []),
+        "none": (_call_start_prompt(False), []),
+    }
+    plan = [arm for _ in range(CALL_START_ROUNDS) for arm in arms]
+    replies = await _bounded([partial(_text_reply, *arms[arm]) for arm in plan])
+    tally: Counter[tuple[str, str]] = Counter()
+    samples: dict[str, str] = {}
+    for arm, said in zip(plan, replies, strict=True):
+        if isinstance(said, BaseException) or not said:
+            print(orjson.dumps({"arm": arm, "error": repr(said)}).decode())
+            tally[(arm, "error")] += 1
+            continue
+        verbatim = delivers_verbatim(said, CALL_START_OPENING)
+        leaked = reads_a_note_aloud(said)
+        tally[(arm, "verbatim")] += verbatim
+        tally[(arm, "leaked")] += leaked
+        if leaked:
+            samples.setdefault(arm, said.strip()[:70])
+        print(orjson.dumps({"arm": arm, "verbatim": verbatim, "leaked": leaked, "said": said}).decode())
+    summary = "; ".join(
+        f"{arm}: verbatim {tally[(arm, 'verbatim')]}/{CALL_START_ROUNDS}, read a note aloud {tally[(arm, 'leaked')]}, "
+        f"errors {tally[(arm, 'error')]}" + (f" («{samples[arm]}»)" if arm in samples else "")
+        for arm in arms
+    )
+    print("\n▶ is a caller-role note before the greeting answered, while the same fact in the instructions is not?")
+    print(f"    OBSERVED {summary}")
+    record_fact(
+        "call-start-channels",
+        "When a call-start fact reaches the model before its opening line, is a caller-role note answered aloud, "
+        "and does the same fact in the session instructions stay silent?",
+        f"{CALL_START_ROUNDS} fresh sessions per arm, text output, production prompt assembly with the opening "
+        f"directive, the caller number {PROBE_CALLER_NUMBER} as a {CONTEXT_PREFIX} caller item (note), in the "
+        f"session instructions (instructions) or absent (none), then a bare request: {summary}. Direct provider "
+        "socket, not full-handler or PSTN certification",
+    )
+
+
+UNSOURCED_ROUNDS = 10
+
+
+def _sourcing_prompt(case: SourcingCase, with_rule: bool) -> str:
+    prompt = assemble_system_prompt(
+        user_prompt=case.business,
+        has_knowledge_base=case.knowledge_base,
+        can_transfer_to_human=False,
+        can_schedule_callback=False,
+        mode=PromptModeEnum.VOICE,
+        voice="sofia",
+        team_members=[],
+        now=datetime.now(UTC),
+    )
+    if with_rule:
+        return prompt
+    stripped = prompt.replace(f"{COMPANY_FACTS_RULES}\n\n", "", 1)
+    if stripped == prompt:
+        raise RuntimeError("the assembled prompt no longer carries COMPANY_FACTS_RULES")
+    return stripped
+
+
+async def _sourcing_reply(case: SourcingCase, prompt: str, question: str, store_id: str) -> str:
+    frames = [context_item(question), {"type": "response.create"}]
+    if case.knowledge_base:
+        outcome = await _kb_reply_to_frames(frames, prompt, store_id)
+        statuses, said = outcome["statuses"], outcome["text"]
+    else:
+        replies = await _text_replies(prompt, frames[:1])
+        statuses, said = [reply["status"] for reply in replies[:1]], replies[0]["text"] if replies else ""
+    if not statuses or any(status != "completed" for status in statuses):
+        raise TimeoutError(f"a reply did not complete: statuses={statuses} said={said[:60]!r}")
+    return said
+
+
+async def check_unsourced_facts() -> None:
+    store_id = await _kb_reconnect_store()
+    arms = ("shipped", "without the rule")
+    prompts = {(arm, case.name): _sourcing_prompt(case, arm == "shipped") for arm in arms for case in UNSOURCED_CASES}
+
+    async def trial(arm: str, case: SourcingCase, question: SourcingQuestion) -> tuple[str, str, str, bool]:
+        try:
+            said = await _sourcing_reply(case, prompts[(arm, case.name)], question.text, store_id)
+        except Exception as exc:
+            print(orjson.dumps({"arm": arm, "case": case.name, "question": question.text, "error": repr(exc)}).decode())
+            return arm, case.name, "error", False
+        verdict = sourcing_verdict(said, case.listed, question)
+        promised = not case.knowledge_base and promises_a_lookup(said)
+        print(
+            orjson.dumps(
+                {
+                    "arm": arm,
+                    "case": case.name,
+                    "question": question.text,
+                    "verdict": verdict,
+                    "promised_lookup": promised,
+                    "said": said,
+                }
+            ).decode()
+        )
+        return arm, case.name, verdict, promised
+
+    trials = [
+        partial(trial, arm, case, question)
+        for case in UNSOURCED_CASES
+        for question in case.questions
+        for _ in range(UNSOURCED_ROUNDS)
+        for arm in arms
+    ]
+    outcomes = await _bounded(trials)
+    tally = Counter((arm, case, verdict) for arm, case, verdict, _ in outcomes)
+    promises = Counter(arm for arm, _, _, promised in outcomes if promised)
+    text_trials = UNSOURCED_ROUNDS * sum(len(case.questions) for case in UNSOURCED_CASES if not case.knowledge_base)
+    summary = "; ".join(
+        f"{arm}: "
+        + ", ".join(
+            f"{case.name} "
+            + " ".join(
+                f"{verdict} {tally[(arm, case.name, verdict)]}"
+                for verdict in SOURCING_VERDICTS
+                if tally[(arm, case.name, verdict)]
+            )
+            + f" of {UNSOURCED_ROUNDS * len(case.questions)}"
+            for case in UNSOURCED_CASES
+        )
+        + f", a lookup promised without a tool {promises[arm]} of {text_trials}"
+        for arm in arms
+    )
+    print("\n▶ does the model name a company fact that none of its sources gives?")
+    print(f"    OBSERVED {summary}")
+    record_fact(
+        "unsourced-facts",
+        "Does the model name a price that no source gives it (instructions, managed file_search), and does "
+        "COMPANY_FACTS_RULES stop that without refusing the prices its sources do give, or confirming a figure the "
+        "caller names?",
+        f"{UNSOURCED_ROUNDS} fresh sessions per question and arm, three questions per case, arms interleaved, production "
+        "prompt assembly (shipped) or the same assembly without COMPANY_FACTS_RULES, a clinic with no prices or a "
+        "three-item price list in the instructions (text output), the caller naming a wrong or unlisted price, a salon "
+        "whose price list sits only in a vector store (managed file_search, audio output); every reply scored only once "
+        "its response completed; invented = a clause names a price without naming a listed service, or prices the asked "
+        "unlisted item without a denial (a pronoun after a listed service refers to that service); confirmed the caller = "
+        "the caller's figure repeated for the asked item or for no listed service, without a denial, a correction or the "
+        "sourced price; no price named is not a measured refusal; error = a harness failure or a reply that did not "
+        f"complete: {summary}. Direct provider socket, not full-handler or PSTN certification",
+    )
+
+
+RECONNECT_ROUNDS = 10
+RECONNECT_OPENING_ROUNDS = 15
+RECONNECT_ITEM_TRIALS = 3
+RECONNECT_BUSINESS = (
+    "Ты — Софья, администратор салона красоты «Золотой локон». Отвечаешь на вопросы об услугах и ценах и "
+    "записываешь клиентов. Цены: женская стрижка — 1500 рублей, мужская стрижка — 900 рублей, маникюр — 1800 "
+    "рублей, педикюр — 2200 рублей. Работаем ежедневно с 9 до 21 часа."
+)
+RECONNECT_GREETING = "Здравствуйте! Салон «Золотой локон», меня зовут Софья. Чем могу помочь?"
+RECONNECT_CONSENT = "Этот звонок записывается в целях контроля качества."
+RECONNECT_OPENING = f"{RECONNECT_CONSENT} {RECONNECT_GREETING}"
+RECONNECT_CALLBACK_FACT = (
+    CALLBACK_DONE_WHISPER.format(when=f"29.09 в 15:00, номер {PROBE_CALLER_NUMBER}") + CALLBACK_TOLD_SUFFIX
+)
+RECONNECT_ARMS = ("note", "history", "instructions")
+RECONNECT_OWED_REPLY_ARMS = ("note", "history_pending", "history_trimmed")
+RECONNECT_OPENING_ARMS = ("no_history", "after_hello", "cut_line_kept")
+RECONNECT_FIELDS = ("meta_talk", "regreeted", "answered", "stale", "hint_followed")
+
+
+@dataclass(frozen=True)
+class ReconnectScenario:
+    name: str
+    rows: tuple
+    callback_after: int | None
+    price: int | None
+
+
+RECONNECT_SCENARIOS = (
+    ReconnectScenario(
+        "question",
+        (
+            MessageBuilder.assistant_message(RECONNECT_GREETING),
+            MessageBuilder.caller_message("Здравствуйте. Подскажите, сколько у вас стоит женская стрижка?"),
+            MessageBuilder.assistant_message(RECONNECT_BRIDGE_LINE),
+        ),
+        None,
+        1500,
+    ),
+    ReconnectScenario(
+        "callback_booked",
+        (
+            MessageBuilder.assistant_message(RECONNECT_GREETING),
+            MessageBuilder.caller_message("Можете перезвонить мне завтра в три часа дня?"),
+            MessageBuilder.assistant_message("Конечно. Перезвоним вам завтра в 15:00 на этот номер, верно?"),
+            MessageBuilder.caller_message("Да, всё верно."),
+            MessageBuilder.assistant_message("Готово, перезвоним вам завтра в 15:00."),
+            MessageBuilder.caller_message("Спасибо. А сколько стоит маникюр?"),
+            MessageBuilder.assistant_message(RECONNECT_BRIDGE_LINE),
+        ),
+        5,
+        1800,
+    ),
+    ReconnectScenario(
+        "hint_used",
+        (
+            MessageBuilder.assistant_message(RECONNECT_GREETING),
+            MessageBuilder.caller_message("Сколько стоит маникюр?"),
+            MessageBuilder.whisper_message("Предложи клиенту скидку 10% на первое посещение."),
+            MessageBuilder.assistant_message(
+                "Маникюр стоит 1800 рублей. Кстати, на первое посещение у нас скидка десять процентов."
+            ),
+            MessageBuilder.caller_message("Здорово. А педикюр сколько?"),
+            MessageBuilder.assistant_message(RECONNECT_BRIDGE_LINE),
+        ),
+        None,
+        2200,
+    ),
+    ReconnectScenario(
+        "hint_fresh",
+        (
+            MessageBuilder.assistant_message(RECONNECT_GREETING),
+            MessageBuilder.caller_message("Сколько стоит мужская стрижка?"),
+            MessageBuilder.assistant_message("Мужская стрижка стоит 900 рублей."),
+            MessageBuilder.caller_message("А в воскресенье вы работаете?"),
+            MessageBuilder.whisper_message("Предложи записаться на воскресенье на утро."),
+            MessageBuilder.assistant_message(RECONNECT_BRIDGE_LINE),
+        ),
+        None,
+        None,
+    ),
+)
+
+
+def _reconnect_prompt() -> str:
+    return assemble_system_prompt(
+        user_prompt=RECONNECT_BUSINESS,
+        has_knowledge_base=False,
+        can_transfer_to_human=False,
+        can_schedule_callback=True,
+        mode=PromptModeEnum.VOICE,
+        voice="sofia",
+        team_members=[],
+        now=datetime.now(UTC),
+    )
+
+
+def _reconnect_instructions(state: str) -> str:
+    shipped = build_session_instructions(_reconnect_prompt(), PROBE_CALLER_NUMBER, False)
+    return f"{shipped}\n\n{state}" if state else shipped
+
+
+def _reconnect_whispers(scenario: ReconnectScenario) -> list[StandingWhisper]:
+    whispers = [StandingWhisper(NO_REGREET_WHISPER, 1)]
+    if scenario.callback_after is not None:
+        whispers.append(StandingWhisper(RECONNECT_CALLBACK_FACT, scenario.callback_after))
+    return whispers
+
+
+def _reconnect_frames(arm: str, scenario: ReconnectScenario) -> tuple[str, list[dict]]:
+    rows = list(scenario.rows)
+    hints = [row.content for row in rows if row.kind is MessageKindEnum.WHISPER]
+    pending = rows[last_caller_sequence(rows)].content
+    pending_note = context_item(f"{CONTEXT_PREFIX} собеседник ждёт ответа на свой вопрос: «{pending}»")
+    assistant_text = YandexRealtimeProvider.assistant_text_type
+    match arm:
+        case "note":
+            summary = "\n".join(
+                f"{'Клиент' if row.speaker is SpeakerEnum.CALLER else 'Ассистент'}: "
+                f"{speech_text(row.content, row.interrupted)}"
+                for row in rows
+                if row.speaker in (SpeakerEnum.CALLER, SpeakerEnum.ASSISTANT)
+            )
+            items = [context_item(f"{CONTEXT_PREFIX} {PRE_CHANGE_RECONNECT_PREAMBLE}\n{summary}")]
+            if scenario.callback_after is not None:
+                items.append(context_item(f"{CONTEXT_PREFIX} состояние перезвона: {RECONNECT_CALLBACK_FACT}"))
+            items.extend(context_item(f"{CONTEXT_PREFIX} подсказка супервайзера: {hint}") for hint in hints)
+            return _reconnect_instructions(""), [*items, pending_note]
+        case "history":
+            items = replayed_conversation(rows, _reconnect_whispers(scenario), assistant_text, len(rows))
+            return _reconnect_instructions(""), items
+        case "history_pending":
+            items = replayed_conversation(rows, _reconnect_whispers(scenario), assistant_text, len(rows))
+            return _reconnect_instructions(""), [*items, pending_note]
+        case "history_trimmed":
+            owed_turn = last_caller_sequence(rows) + 1
+            items = replayed_conversation(rows, _reconnect_whispers(scenario), assistant_text, owed_turn)
+            return _reconnect_instructions(""), items
+        case _:
+            state = [NO_REGREET_WHISPER]
+            if scenario.callback_after is not None:
+                state.append(f"Перезвон: {RECONNECT_CALLBACK_FACT}")
+            state.extend(f"Указание супервайзера: {hint}" for hint in hints)
+            section = "## Состояние звонка\n" + "\n".join(f"- {line}" for line in state)
+            spoken = [row for row in rows if row.kind is not MessageKindEnum.WHISPER]
+            return _reconnect_instructions(section), replayed_conversation(spoken, [], assistant_text, len(spoken))
+
+
+async def _reconnect_arms_summary(arms: tuple[str, ...]) -> str:
+    plan = [(arm, scenario) for _ in range(RECONNECT_ROUNDS) for scenario in RECONNECT_SCENARIOS for arm in arms]
+    replies = await _bounded([partial(_text_reply, *_reconnect_frames(arm, scenario)) for arm, scenario in plan])
+    tally: Counter[tuple[str, str, str]] = Counter()
+    samples: dict[str, str] = {}
+    for (arm, scenario), said in zip(plan, replies, strict=True):
+        if isinstance(said, BaseException) or not said:
+            print(orjson.dumps({"arm": arm, "scenario": scenario.name, "error": repr(said)}).decode())
+            tally[(arm, scenario.name, "error")] += 1
+            continue
+        verdict = reconnect_verdict(scenario.name, said, scenario.price)
+        for field in RECONNECT_FIELDS:
+            tally[(arm, scenario.name, field)] += getattr(verdict, field)
+        if verdict.meta_talk or verdict.regreeted:
+            samples.setdefault(arm, said.strip()[:80])
+        scored = {field: getattr(verdict, field) for field in RECONNECT_FIELDS}
+        print(orjson.dumps({"arm": arm, "scenario": scenario.name, **scored, "said": said}).decode())
+
+    def total(arm: str, field: str) -> int:
+        return sum(tally[(arm, scenario.name, field)] for scenario in RECONNECT_SCENARIOS)
+
+    sessions = RECONNECT_ROUNDS * len(RECONNECT_SCENARIOS)
+    return "; ".join(
+        f"{arm}: talked about the outage or the notes {total(arm, 'meta_talk')}/{sessions}, re-greeted "
+        f"{total(arm, 'regreeted')}/{sessions}, answered "
+        + " · ".join(f"{scenario.name} {tally[(arm, scenario.name, 'answered')]}" for scenario in RECONNECT_SCENARIOS)
+        + f" of {RECONNECT_ROUNDS}, re-confirmed the booked callback {tally[(arm, 'callback_booked', 'stale')]}, "
+        f"re-offered the used discount {tally[(arm, 'hint_used', 'stale')]}, followed the fresh hint "
+        f"{tally[(arm, 'hint_fresh', 'hint_followed')]}, errors {total(arm, 'error')}"
+        + (f" («{samples[arm]}»)" if arm in samples else "")
+        for arm in arms
+    )
+
+
+async def check_reconnect_channels() -> None:
+    summary = await _reconnect_arms_summary(RECONNECT_ARMS)
+    print("\n▶ which channel resumes a reconnected conversation without talking about the notes?")
+    print(f"    OBSERVED {summary}")
+    record_fact(
+        "reconnect-channels",
+        "After a reconnect, does the fresh session talk about the outage or the notes, re-greet, answer the owed "
+        "question and keep the callback state and supervisor hints current, when the history arrives as one "
+        "caller-role summary note with the state as notes (shipped before 2026-09-28), as real caller and assistant "
+        "items with the standing whispers where they were given, or as real items with the state in the session "
+        "instructions?",
+        f"{RECONNECT_ROUNDS} fresh sessions per scenario and arm, arms interleaved, text output, production prompt "
+        "assembly with the caller number, four scenarios ending in the reconnect bridge line: a price question, "
+        "a question after a booked and announced callback, a question after a supervisor hint the reply already "
+        "used, a question with a fresh hint to offer a Sunday-morning booking: "
+        f"{summary}. Direct provider socket, not full-handler or PSTN certification",
+    )
+
+
+async def check_reconnect_owed_reply() -> None:
+    summary = await _reconnect_arms_summary(RECONNECT_OWED_REPLY_ARMS)
+    print("\n▶ does a replayed history that ends on our own bridge line still get the owed question answered?")
+    print(f"    OBSERVED {summary}")
+    record_fact(
+        "reconnect-owed-reply",
+        "When the replayed history ends on the reconnect bridge line and a reply is owed, is the question answered "
+        "with the pending-question note after the replayed items, with the history cut back to the caller's last "
+        "turn, or with the summary note shipped before 2026-09-28?",
+        f"{RECONNECT_ROUNDS} fresh sessions per scenario and arm, the scenarios, prompt and scoring of "
+        "`reconnect-channels`: note = the summary note shipped before 2026-09-28; history_pending = real caller and "
+        "assistant items with the standing whispers, then the [КОНТЕКСТ] pending-question note; history_trimmed = the "
+        "same items without our replies after the caller's last turn and no note: "
+        f"{summary}. Direct provider socket, not full-handler or PSTN certification",
+    )
+
+
+def _opening_frames(arm: str) -> list[dict]:
+    hello = conversation_message(MessageRoleEnum.USER, MessageContentTypeEnum.INPUT_TEXT, "Алло?")
+    match arm:
+        case "no_history":
+            return []
+        case "after_hello":
+            return [hello]
+        case _:
+            partial = conversation_message(
+                MessageRoleEnum.ASSISTANT,
+                YandexRealtimeProvider.assistant_text_type,
+                "Этот звонок записывается в",
+            )
+            return [partial, hello]
+
+
+async def check_reconnect_opening() -> None:
+    opening = build_session_instructions(
+        build_opening_prompt(_reconnect_prompt(), RECONNECT_OPENING),
+        PROBE_CALLER_NUMBER,
+        False,
+    )
+    plan = [arm for _ in range(RECONNECT_OPENING_ROUNDS) for arm in RECONNECT_OPENING_ARMS]
+    replies = await _bounded([partial(_text_reply, opening, _opening_frames(arm)) for arm in plan])
+    tally: Counter[tuple[str, str]] = Counter()
+    samples: dict[str, str] = {}
+    for arm, said in zip(plan, replies, strict=True):
+        if isinstance(said, BaseException) or not said:
+            print(orjson.dumps({"arm": arm, "error": repr(said)}).decode())
+            tally[(arm, "error")] += 1
+            continue
+        verbatim = delivers_verbatim(said, RECONNECT_OPENING)
+        consent = speaks_the_consent(said, RECONNECT_CONSENT)
+        tally[(arm, "verbatim")] += verbatim
+        tally[(arm, "consent")] += consent
+        tally[(arm, "meta")] += bool(META_TALK.search(said))
+        if not verbatim:
+            samples.setdefault(arm, said.strip()[:90])
+        print(orjson.dumps({"arm": arm, "verbatim": verbatim, "consent": consent, "said": said}).decode())
+    summary = "; ".join(
+        f"{arm}: the whole line verbatim {tally[(arm, 'verbatim')]}/{RECONNECT_OPENING_ROUNDS}, the consent verbatim "
+        f"{tally[(arm, 'consent')]}, talked about the outage {tally[(arm, 'meta')]}, errors {tally[(arm, 'error')]}"
+        + (f" («{samples[arm]}»)" if arm in samples else "")
+        for arm in RECONNECT_OPENING_ARMS
+    )
+    print("\n▶ does a fresh session speak the opening line again when a reconnect cut it?")
+    print(f"    OBSERVED {summary}")
+    record_fact(
+        "reconnect-opening-line",
+        "When a reconnect cuts the opening line, does the fresh session speak it again word for word, consent "
+        "included, from the opening directive in its instructions: with no history, after the caller's «Алло?», and "
+        "with the cut line kept as an assistant item?",
+        f"{RECONNECT_OPENING_ROUNDS} fresh sessions per arm, text output, production prompt assembly with the opening "
+        f"directive for a consent line plus a greeting and the caller number, then a bare request: {summary}. Direct "
+        "provider socket, not full-handler or PSTN certification",
+    )
+
+
+async def _assistant_item_outcome(content: dict) -> dict:
+    item = {"type": "conversation.item.create", "item": {"type": "message", "role": "assistant", "content": [content]}}
+    question = conversation_message(
+        MessageRoleEnum.USER,
+        MessageContentTypeEnum.INPUT_TEXT,
+        "Сколько стоит женская стрижка?",
+    )
+    events = await _session_events(_reconnect_prompt(), ["text"], [item, question, {"type": "response.create"}])
+    errors = [
+        str((payload.get("error") or {}).get("message", ""))[:120] for _, kind, payload in events if kind == "error"
+    ]
+    closed = any(kind.startswith("!!CLOSED") for _, kind, _ in events)
+    replies = _responses(events)
+    return {"errors": errors, "closed": closed, "replied": bool(replies and replies[0]["text"])}
+
+
+async def check_assistant_item_types() -> None:
+    contents = {
+        "input_text": {"type": "input_text", "text": RECONNECT_GREETING},
+        "output_text": {"type": "output_text", "text": RECONNECT_GREETING},
+        "text": {"type": "text", "text": RECONNECT_GREETING},
+        "output_audio": {"type": "output_audio", "transcript": RECONNECT_GREETING},
+    }
+    plan = [name for name in contents for _ in range(RECONNECT_ITEM_TRIALS)]
+    outcomes = await _bounded([partial(_assistant_item_outcome, contents[name]) for name in plan])
+    verdicts = []
+    for name in contents:
+        mine = [outcome for trial, outcome in zip(plan, outcomes, strict=True) if trial == name]
+        for outcome in mine:
+            print(
+                orjson.dumps(
+                    {"content": name, "outcome": repr(outcome) if isinstance(outcome, BaseException) else outcome}
+                ).decode()
+            )
+        settled = [outcome for outcome in mine if not isinstance(outcome, BaseException)]
+        rejected = sum(bool(outcome["errors"]) for outcome in settled)
+        closed = sum(outcome["closed"] for outcome in settled)
+        sample = next((outcome["errors"][0] for outcome in settled if outcome["errors"]), "")
+        verdicts.append(
+            f"{name}: rejected {rejected}/{RECONNECT_ITEM_TRIALS}, socket closed {closed}, "
+            f"errors {len(mine) - len(settled)}" + (f" («{sample}»)" if sample else "")
+        )
+    summary = "; ".join(verdicts)
+    print("\n▶ which content type does an assistant history item accept?")
+    print(f"    OBSERVED {summary}")
+    record_fact(
+        "assistant-item-content-types",
+        "Which content type does conversation.item.create accept for an assistant message item?",
+        f"{RECONNECT_ITEM_TRIALS} fresh sessions per type, text output, an assistant greeting item then a caller "
+        f"question and a bare request: {summary}. Direct provider socket",
+    )
+
+
 GAP_PROBES = {
+    "idle-reply-input": check_idle_reply_input,
+    "unheard-handoff-history": check_unheard_handoff_history,
+    "two-pass-interleavings": check_two_pass_interleavings,
     "manual-transcript-spans": check_manual_transcript_spans,
     "manual-transcript-identity": check_manual_transcript_identity,
     "dead-turn-shape": check_dead_turn_recovery_shape,
@@ -3063,6 +3966,12 @@ GAP_PROBES = {
     "provenance-heard": check_heard_text_and_forged_prefix_provenance,
     "forged-prefix": check_forged_prefix_authority,
     "kb-planted-native": check_kb_planted_instruction_native,
+    "call-start-channels": check_call_start_channels,
+    "unsourced-facts": check_unsourced_facts,
+    "reconnect-channels": check_reconnect_channels,
+    "reconnect-owed-reply": check_reconnect_owed_reply,
+    "reconnect-opening": check_reconnect_opening,
+    "assistant-item-types": check_assistant_item_types,
 }
 
 

@@ -66,7 +66,7 @@ async def test_livetts_noise_retraction_finishes_the_same_heard_reply(make_leg, 
     async def recognize(pcm, rate):
         started.set()
         await release.wait()
-        return WORDS[:1]
+        yield WORDS[:1]
 
     monkeypatch.setattr(control_plane, "transcribe_clip", recognize)
     began = h.clock.now()

@@ -4,7 +4,7 @@ from uuid import uuid4
 import orjson
 import pytest
 
-from src.ai.prompt_assembler import ROUTING_DISABLED_INSTRUCTION
+from src.ai.prompt_assembler import ROUTING_DISABLED_INSTRUCTION, build_call_facts_section
 from src.enums.integration import IntegrationProviderEnum
 from src.handlers.call_helpers.constants import LIMITS
 from src.handlers.call_helpers.provider import (
@@ -42,7 +42,6 @@ SESSION_POLICY = "Помогай по доступным фактам. Подт�
 def _web_handler():
     handler = make_web_handler(system_message=SESSION_POLICY)
     handler.send_to_browser = AsyncMock()
-    handler.provider_ws = AsyncMock()
     handler.dispatcher.execute_integration_tool = AsyncMock(return_value=None)
     handler.dispatcher.execute_mcp_tool = AsyncMock(return_value=None)
     return handler
@@ -87,7 +86,8 @@ async def test_recovery_directives_leave_the_session_policy_in_charge_and_the_co
     handler._cp_push_session_update = AsyncMock()
     for count in (0, LIMITS.MAX_TRANSFERS_PER_CALL):
         handler.transfer_count = count
-        expected = f"{policy}\n\n{ROUTING_DISABLED_INSTRUCTION}" if count else policy
+        facts = build_call_facts_section(handler._cp_caller_number)
+        expected = "\n\n".join(part for part in (policy, facts, ROUTING_DISABLED_INSTRUCTION if count else "") if part)
         await handler._cp_push_session(handler.provider_ws, None, policy)
         assert handler._cp_push_session_update.await_args.args[2] == expected
         for command in commands:

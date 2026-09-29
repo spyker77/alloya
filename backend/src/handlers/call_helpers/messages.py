@@ -139,6 +139,9 @@ class CallerTranscription:
         words = _revision_tokens(content)
         return bool(words) and words == _revision_tokens(self.open_span)
 
+    def reissues_the_span(self, content: str) -> bool:
+        return self.scope is TranscriptScopeEnum.CUMULATIVE and self.repeats_the_span(content)
+
     def extends_open_span(self, content: str, source: tuple[str, int] | None) -> bool:
         return (
             content != self.open_text

@@ -46,6 +46,23 @@ def test_produced_real_turn():
     assert ResponseOutput("", [], False, narrated_search=False).produced_real_turn(False) is False
 
 
+@pytest.mark.parametrize("text", ["", "Первый тариф стоит"])
+@pytest.mark.parametrize("heard", [False, True])
+def test_provider_cancelled_speech_is_not_a_complete_answer(text, heard):
+    out = ResponseOutput(text, [], False, narrated_search=False, status_cancelled=True)
+
+    assert out.verdict(heard, False) is TurnVerdictEnum.CANCELLED
+    assert out.produced_real_turn(heard) is False
+    assert out.answered_the_caller(heard) is False
+
+
+def test_provider_cancelled_speech_does_not_undo_a_dispatched_tool():
+    out = ResponseOutput("", [], True, narrated_search=False, status_cancelled=True)
+
+    assert out.produced_real_turn(True) is True
+    assert out.answered_the_caller(True) is False
+
+
 def test_dead_turn_recovery_command_forbids_tools():
     cmd = dead_turn_recovery_command()
     assert cmd["type"] == "response.create"

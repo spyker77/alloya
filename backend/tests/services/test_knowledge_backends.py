@@ -432,6 +432,21 @@ async def test_answer_validation_preserves_usage_and_search_contract(kb_answer_s
     assert closed == [True]
 
 
+async def test_the_managed_answer_turns_reasoning_off(kb_answer_server):
+    requests, _closed = kb_answer_server(["Приём стоит 2300 рублей."], "response.completed", False)
+
+    await VectorStoreBackend().answer(
+        "vs-1",
+        "Сколько стоит приём?",
+        "",
+        CONFIG.REALTIME_MODEL,
+        "Правила",
+        KbAnswerProgress(),
+    )
+
+    assert requests[0]["reasoning"] == {"effort": "none"}
+
+
 @pytest.mark.parametrize("terminal", ["response.completed", "response.incomplete", "response.failed", None])
 async def test_only_a_completed_managed_answer_can_reach_synthesis(kb_answer_server, terminal):
     requests, closed = kb_answer_server(["Приём стоит 2300 рублей"], terminal, False)

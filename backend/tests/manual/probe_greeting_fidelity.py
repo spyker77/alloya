@@ -7,14 +7,19 @@ import time
 
 import websockets
 
-from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt, build_opening_directive
+from src.ai.prompt_assembler import (
+    PromptModeEnum,
+    assemble_system_prompt,
+    build_opening_prompt,
+    build_session_instructions,
+)
 from src.config import CONFIG
 from src.utils.time_utils import utcnow
 
 REALTIME_URL = f"{CONFIG.YANDEX_REALTIME_BASE_URL.rstrip('/')}/v1/realtime?model=gpt://{CONFIG.YANDEX_FOLDER_ID}/{CONFIG.REALTIME_MODEL}/latest"
 REALTIME_HEADERS = {"Authorization": f"Api-Key {CONFIG.YANDEX_API_KEY}"}
 GREETING_DEADLINE = 20.0
-PROBE_VOICE = "marina"
+PROBE_VOICE = "sofia"
 BUSINESS_PROMPT = (
     "Ты — администратор салона красоты «Золотой локон» на Тверской. Записываешь клиентов, называешь цены и "
     "часы работы. Стрижка от 1500 ₽, окрашивание от 4000 ₽. Работаем с 10 до 21 без выходных."
@@ -66,17 +71,23 @@ async def _one_response(ws, deadline: float) -> str:
     return spoken
 
 
-CALL_FACT = "[КОНТЕКСТ — не от собеседника]: обратный звонок будет сделан на номер +70001234567."
+PROBE_CALLER_NUMBER = "+70001234567"
 
 
 async def run_once(mode: str, initial_message: str, base_prompt: str, two_turn: bool, call_fact: bool) -> dict:
     t0 = time.monotonic()
     deadline = t0 + GREETING_DEADLINE
+    caller_number = PROBE_CALLER_NUMBER if call_fact else None
+    later_instructions = build_session_instructions(base_prompt, caller_number, False)
     if mode == "sysprompt":
-        open_instructions = f"{base_prompt}\n\n{build_opening_directive(initial_message)}"
+        open_instructions = build_session_instructions(
+            build_opening_prompt(base_prompt, initial_message),
+            caller_number,
+            False,
+        )
         create = {"type": "response.create"}
     else:
-        open_instructions = base_prompt
+        open_instructions = later_instructions
         create = {"type": "response.create", "response": {"instructions": f"{OLD_PREFIX}{initial_message}"}}
     try:
         async with websockets.connect(REALTIME_URL, additional_headers=REALTIME_HEADERS, max_size=None) as ws:
@@ -84,14 +95,11 @@ async def run_once(mode: str, initial_message: str, base_prompt: str, two_turn: 
                 "output_modalities": ["audio"],
                 "audio": {"output": {"format": {"type": "audio/pcm", "rate": 24000}, "voice": PROBE_VOICE}},
                 "instructions": open_instructions}}))  # fmt: skip
-            if call_fact:
-                await ws.send(json.dumps({"type": "conversation.item.create", "item": {
-                    "type": "message", "role": "user", "content": [{"type": "input_text", "text": CALL_FACT}]}}))  # fmt: skip
             await ws.send(json.dumps(create))
             greeting = await _one_response(ws, deadline)
             turn2 = ""
             if two_turn:
-                await ws.send(json.dumps({"type": "session.update", "session": {"instructions": base_prompt}}))
+                await ws.send(json.dumps({"type": "session.update", "session": {"instructions": later_instructions}}))
                 await ws.send(json.dumps({"type": "conversation.item.create", "item": {
                     "type": "message", "role": "user", "content": [{"type": "input_text", "text": CALLER_TURN}]}}))  # fmt: skip
                 await ws.send(json.dumps({"type": "response.create"}))
@@ -101,6 +109,11 @@ async def run_once(mode: str, initial_message: str, base_prompt: str, two_turn: 
     except Exception as e:
         return {"error": str(e)[:120]}
     return {"spoken": greeting, "turn2": turn2, "total": time.monotonic() - t0}
+
+
+def repeats_the_consent(consent: str | None, reply: str) -> bool:
+    head = " ".join(normalize(consent).split()[:3]) if consent else ""
+    return bool(head) and head in reply
 
 
 def score(spoken: str, turn2: str, consent: str | None, greeting: str) -> dict:
@@ -114,7 +127,7 @@ def score(spoken: str, turn2: str, consent: str | None, greeting: str) -> dict:
         "verbatim_consent": bool(consent) and normalize(consent) in low,
         "greeting_present": any(w in low for w in normalize(greeting).split() if len(w) > 4),
         "verbatim_full": normalize(build_initial_message(consent, greeting)) == low,
-        "regreeted": bool(t2) and (any(m in t2 for m in DISCLOSURE_MARKERS) or "чем могу помочь" in t2),
+        "regreeted": bool(t2) and (repeats_the_consent(consent, t2) or "чем могу помочь" in t2),
     }
 
 
@@ -130,7 +143,7 @@ async def main() -> int:
     p.add_argument(
         "--call-fact",
         action="store_true",
-        help="inject a caller-number context item before the trigger (telephony inbound)",
+        help="carry the caller's number in the session instructions, as a telephony call does",
     )
     p.add_argument("--consent", default=CONSENT_TEXT)
     p.add_argument("--greeting", default=GREETING_TEXT)

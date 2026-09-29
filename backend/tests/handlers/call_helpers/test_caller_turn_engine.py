@@ -34,6 +34,7 @@ from src.handlers.call_helpers.constants import (
     MANUAL_REASK_AFTER_MS,
     MANUAL_RESUME_AFTER_COMMIT_MS,
     MANUAL_SPECULATIVE_SILENCE_MS,
+    MANUAL_SPEECH_LOOKBACK_MS,
     eou_rung_thresholds,
 )
 
@@ -65,8 +66,8 @@ def take(intents, wanted):
 
 
 def reach_endpointing(e):
-    e.caller_audio(FRAME, RATE)
     e.voice_started()
+    e.caller_audio(FRAME, RATE)
     return e.voice_ended()
 
 
@@ -82,6 +83,24 @@ def test_a_finished_utterance_commits_once_and_asks_for_the_reply():
     assert e.state is CallerTurnState.AWAITING_REPLY
 
 
+@pytest.mark.parametrize("echo_free", [False, True])
+@pytest.mark.parametrize("completed", [False, True])
+def test_idle_input_never_reaches_the_provider_but_the_next_onset_keeps_its_prefix(echo_free, completed):
+    e = engine(echo_free_input=echo_free)
+    if completed:
+        e.reply_started()
+        e.reply_finished()
+    frames = [index.to_bytes(2, "little") * 160 for index in range(MANUAL_MIC_BUFFER_FRAMES + 10)]
+    for frame in frames:
+        assert take(e.caller_audio(frame, RATE), ForwardCallerAudio) == []
+    e.voice_started()
+    forwarded = take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0]
+    kept = MANUAL_SPEECH_LOOKBACK_MS // 20
+    assert forwarded.frames == (*frames[-kept:], FRAME)
+    assert forwarded.speech_frames == kept + 1
+    assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].frames == (FRAME,)
+
+
 @pytest.mark.parametrize("awaiting_reply", [False, True])
 def test_only_speech_and_onset_lookback_fund_transcription(awaiting_reply):
     e = engine()
@@ -92,10 +111,22 @@ def test_only_speech_and_onset_lookback_fund_transcription(awaiting_reply):
     e.voice_started()
     forwarded = take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0]
 
-    assert forwarded.speech_frames == (17 if awaiting_reply else 1)
-    assert len(forwarded.frames) == (101 if awaiting_reply else 1)
+    assert forwarded.speech_frames == 17
+    assert len(forwarded.frames) == 17
     e.voice_ended()
     assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].speech_frames == 0
+
+
+def test_onset_lookback_bounds_large_transport_chunks_without_losing_their_tail():
+    e = engine()
+    audio = bytes(range(256)) * 100
+    assert take(e.caller_audio(audio, RATE), ForwardCallerAudio) == []
+    e.voice_started()
+
+    forwarded = take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0]
+
+    assert forwarded.frames == (audio[-RATE * MANUAL_SPEECH_LOOKBACK_MS // 1000 * 2 :], FRAME)
+    assert forwarded.speech_frames == 2
 
 
 def test_an_unfinished_utterance_is_left_open_and_rescored_rather_than_cut_off(monkeypatch):
@@ -659,21 +690,26 @@ def test_a_caller_who_stays_silent_through_our_clip_never_replays_the_echo():
 
     e.self_speech_finished()
 
-    assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].frames == (FRAME,)
+    assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio) == []
     assert e.state is CallerTurnState.LISTENING
+    e.voice_started()
+    assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].frames == (FRAME, FRAME)
 
 
-def test_audio_is_withheld_while_a_reply_is_owed_and_delivered_when_it_lands():
+def test_audio_stays_withheld_after_a_reply_until_the_caller_speaks():
     e = engine()
     reach_endpointing(e)
     e.endpoint_scored(e.score_in_flight, True, 0.9)
 
     held = e.caller_audio(FRAME, RATE)
     e.reply_finished()
+    idle = e.caller_audio(FRAME, RATE)
+    e.voice_started()
     drained = e.caller_audio(FRAME, RATE)
 
     assert take(held, ForwardCallerAudio) == []
-    assert take(drained, ForwardCallerAudio)[0].frames == (FRAME, FRAME)
+    assert take(idle, ForwardCallerAudio) == []
+    assert take(drained, ForwardCallerAudio)[0].frames == (FRAME, FRAME, FRAME)
 
 
 def test_audio_held_during_our_own_clip_is_discarded_not_replayed_at_the_provider():
@@ -684,6 +720,7 @@ def test_audio_held_during_our_own_clip_is_discarded_not_replayed_at_the_provide
 
     e.self_speech_started()
     e.self_speech_finished()
+    e.voice_started()
 
     assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].frames == (FRAME,)
 
@@ -696,8 +733,9 @@ def test_a_stuck_gate_cannot_grow_without_bound():
     for _ in range(MANUAL_MIC_BUFFER_FRAMES * 3):
         e.caller_audio(FRAME, RATE)
     e.reply_finished()
+    e.voice_started()
 
-    assert len(take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].frames) == MANUAL_MIC_BUFFER_FRAMES + 1
+    assert len(take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].frames) == MANUAL_SPEECH_LOOKBACK_MS // 20 + 1
 
 
 def test_a_stalled_reply_is_reasked_exactly_once():
@@ -1637,7 +1675,9 @@ def test_a_replaced_session_frees_a_turn_that_awaited_the_old_session_s_reply():
     clock.advance_ms(MANUAL_REASK_AFTER_MS * 2)
     emitted = e.caller_audio(FRAME, RATE)
     assert take(emitted, RequestReply) == []
-    assert take(emitted, ForwardCallerAudio)
+    assert take(emitted, ForwardCallerAudio) == []
+    e.voice_started()
+    assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].frames == (FRAME, FRAME)
 
 
 def test_a_turn_still_being_spoken_survives_a_replaced_session_and_commits_afterwards():

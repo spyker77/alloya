@@ -181,6 +181,7 @@ from src.utils.billing_dates import next_billing_date
 from src.utils.time_utils import utcnow
 from tests._bind_typing import install as install_bind_typing
 from tests._network_guard import EGRESS, GRPC_CHANNEL_FACTORIES
+from tests._transcript import clip_recognizer
 from tests._webhook_receiver import Receiver
 from tests.billing._money_debt import UNTRIAGED_MONEY_SPECIFICATION_DEBT
 from tests.e2e.fake_speechkit import FakeSynthesizer
@@ -382,7 +383,7 @@ def _control_plane_provider_seams(monkeypatch):
             )
         ),
     )
-    monkeypatch.setattr(control_plane_module, "transcribe_clip", AsyncMock(return_value=""))
+    monkeypatch.setattr(control_plane_module, "transcribe_clip", clip_recognizer(()))
 
 
 @pytest.fixture(autouse=True)

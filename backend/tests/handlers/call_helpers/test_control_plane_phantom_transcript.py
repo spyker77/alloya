@@ -27,6 +27,7 @@ from tests.handlers._factories import DrivenClock, make_call_handler, make_web_h
 from tests.handlers._turn_replay import hear, spoken_turn
 
 QUESTION = "сколько бесплатных минут я получу после регистрации"
+LATE_QUESTION = "а в субботу вы работаете с утра"
 
 LEGS = pytest.mark.parametrize("factory", [make_call_handler, make_web_handler], ids=["telephony", "web"])
 
@@ -293,6 +294,72 @@ async def test_a_delayed_spoken_repeat_is_a_new_caller_turn(factory):
     await caller_says(h, QUESTION, "item-2")
 
     assert caller_rows(h) == [QUESTION, QUESTION]
+
+
+@LEGS
+async def test_the_held_words_reissued_after_a_written_off_commit_are_not_booked_twice(factory):
+    h = quiet(factory(clock=DrivenClock()))
+    await onset(h)
+    await forward(h, 3.5)
+    await commit(h)
+    await caller_says(h, QUESTION, "item-1")
+    h._cp_mark_turn_answered(h._cp_last_accepted_turn)
+
+    h.clock.advance(9.0)
+    await onset(h)
+    await forward(h, 0.2)
+    await commit(h)
+    await h._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
+    await asyncio.gather(*h._caller_side_tasks)
+    await h._cp_on_response_created({"type": "response.created", "response": {"id": "resp-2"}})
+    h.turn.gate_audio("reply-2", "AAAA")
+    await h._words_task
+
+    await caller_says(h, QUESTION, "item-2")
+    await asyncio.gather(*h._caller_side_tasks)
+
+    assert caller_rows(h) == [QUESTION]
+
+
+@LEGS
+async def test_a_late_question_after_two_written_off_commits_is_still_answered(factory):
+    h = quiet(factory(clock=DrivenClock()))
+    await onset(h)
+    await forward(h, 3.5)
+    await commit(h)
+    await caller_says(h, QUESTION, "item-1")
+    h._cp_mark_turn_answered(h._cp_last_accepted_turn)
+
+    h.clock.advance(9.0)
+    for reply in ("resp-2", "resp-3"):
+        await onset(h)
+        await forward(h, 3.5 if reply == "resp-2" else 0.2)
+        await commit(h)
+        await h._cp_run_caller_intent(RequestReply(ReplyKindEnum.TURN, False))
+        await asyncio.gather(*h._caller_side_tasks)
+        await h._cp_on_response_created({"type": "response.created", "response": {"id": reply}})
+        h.turn.gate_audio(f"reply-{reply}", "AAAA")
+        await h._words_task
+
+    await caller_says(h, LATE_QUESTION, "item-2")
+    await asyncio.gather(*h._caller_side_tasks)
+
+    assert caller_rows(h) == [QUESTION, LATE_QUESTION]
+
+
+@LEGS
+async def test_a_reissue_with_no_commit_behind_it_is_never_booked_twice(factory):
+    h = quiet(factory(clock=DrivenClock()))
+    await onset(h)
+    await forward(h, 1.0)
+    await commit(h)
+    await caller_says(h, "алло", "item-1")
+
+    await onset(h)
+    await forward(h, 1.0)
+    await caller_says(h, "алло", "item-2")
+
+    assert caller_rows(h) == ["алло"]
 
 
 @LEGS

@@ -7,6 +7,7 @@ from uuid import uuid4
 import orjson
 from sqlalchemy import select
 
+from src.ai.tool_call_parsing import FILE_SEARCH_TOOL_NAME
 from src.enums.assistant import YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.telephony import CallDirectionEnum, MessageKindEnum, SpeakerEnum
 from src.handlers import call as call_module
@@ -16,7 +17,6 @@ from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, 
 from src.handlers.call_helpers.response_output import KB_DEAD_TURN_RECOVERY_INSTRUCTIONS, TurnVerdictEnum
 from src.handlers.call_helpers.state import CallState, HangupState, TokenUsage
 from src.handlers.call_helpers.tool_classification import ToolClassification
-from src.handlers.call_helpers.tool_dispatch import FILE_SEARCH_TOOL_NAME
 from src.handlers.web_call import WebCallState
 from src.models.call import Call
 from src.models.message import Message

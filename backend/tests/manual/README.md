@@ -1,5 +1,7 @@
 # Manual harnesses
 
+The reconnect-channel scorer checks fixture answers, not general semantic correctness. Opening-hours success requires an affirmative statement, not a bare «да», lookup narration or a denial (`test_reconnect_channels.py:test_sunday_denials_and_lookup_narration_are_not_answers`). Historical counts made before that guard are not current certification; retain the transcripts when rerunning.
+
 `make e2e-identity` exercises logged-out, existing-account, already-member,
 expired-invite, and zero-membership onboarding in a real browser against the
 local stack. It uses deterministic temporary users, cleans them on exit, spends
@@ -62,6 +64,15 @@ a product latency target. Its reply clock excludes retired audio and recognizes
 revised filler placeholders and handoffs, but measures receipt rather than device
 playout. Use the server's source-labelled answer timings and paced recordings
 together; negative or unavailable per-probe timing remains unknown.
+
+The direct Max protocol cases live in the existing conformance entry point:
+`make manual M=check_realtime_conformance ARGS="gaps idle-reply-input unheard-handoff-history"`.
+They retain every planned attempt and provider event (PCM is replaced with byte counts),
+including unsupported commands and incomplete replies. They do not score full customer journeys.
+For the measured idle-input cancellation shape, run
+`make simulate ARGS="--seeds 1000 --cancel-on-uncommitted-audio"` separately from the
+default completing shape. Its synthetic buffer threshold is not a provider timing guarantee;
+keep both banks, and do not relabel newly exposed violations as accepted findings.
 
 ## Reviewing retained evidence (offline)
 
@@ -617,7 +628,7 @@ writes the provider-evidence table.
 | `probe_kb_synth_brevity` | Does the off-band KB voice compress dense facts (rate tables, tariff grids) to a spoken headline + follow-up offer instead of reading them aloud — grounded, ≤4 sentences, no «Я узнала» narration? Also reports how many answers fit the 6s off-band deadline (informational: dense KBs ride the grounded redrive). | real Yandex (store + synthesis) — kopecks |
 | `probe_stt_post_transfer` | Can SpeechKit transcribe the caller↔operator legs from BYTES (no bucket), with per-channel attribution and word timings? | real SpeechKit — kopecks |
 | `probe_knowledge_contract` | Does `FakeKnowledgeBackend` still behave like the real Yandex vector store? Runs the CI contract against the real service. | real Yandex — kopecks |
-| `probe_speechkit_matrix` | Direct gRPC synthesis comparison (`--lane tts --voice lera --role friendly --repeats 3 --sample-rates 8000 24000 --output output/<new-directory>`): UtteranceSynthesis, complete-input StreamSynthesis and paced incremental input. Retains input/PCM timestamps, word timings, errors and WAVs; chunk count is not proof of progressivity. `--lane stt` compares recognition tiers. | real SpeechKit — paid |
+| `probe_speechkit_matrix` | Direct gRPC synthesis comparison (`--lane tts --voice sofia --role casual --repeats 3 --sample-rates 8000 24000 --output output/<new-directory>`): UtteranceSynthesis, complete-input StreamSynthesis and paced incremental input. Retains input/PCM timestamps, word timings, errors and WAVs; chunk count is not proof of progressivity. `--lane stt` compares recognition tiers. Opt-in `--lane chain --voice sofia --role casual --repeats 2 --output output/<new-directory>` compares raw realtime and streaming STT → chat → LiveTTS on two existing three-turn price-correction cases. Same synthetic G.711-degraded PCM, facts and voice; fixed specialists, explicit turn ends, no tools/KB/router/recovery or PSTN. Timestamps estimate paced playout, not caller-heard latency. Retains partial attempts and errors; no replacement retries. This component experiment does not certify a production cascade. | real Yandex — paid |
 | `probe_action_ux` | How a side action reads to the caller (filler → confirmation shape). | real model, dev stack up |
 | `probe_realtime_caller` | Realtime caller plus opt-in GPT-Live free caller driving `/web-call`; controlled beat tests remain Realtime-only. | OpenAI key, synthetic localhost workspace only; paid manual QA |
 | `probe_mcp_team` | MCP tools reaching a team assistant end to end. 2026-09-16: 0/5 on the dev stack — the provider cancels every response (`turn_detected`) before the tool or the route fires; see docs/quality.md. | **blocked**: same |
@@ -735,7 +746,7 @@ make manual M=probe_yandex_endpointing ARGS="--b4 --repeats 3"
 # C: run the session with turn_detection=null and close every turn ourselves, against a server_vad control
 make manual M=probe_yandex_endpointing ARGS="--manual --repeats 5 --turns 3"
 
-# Barge-in under manual turns, via truncate (--cancel shows why NOT response.cancel: it crashes the session)
+# Barge-in under manual turns; --cancel compares explicit cancellation on the current model
 make manual M=probe_yandex_endpointing ARGS="--bargein --repeats 3"
 ```
 
@@ -745,7 +756,7 @@ make manual M=probe_yandex_endpointing ARGS="--bargein --repeats 3"
 re-validation when Yandex changes under us; don't re-open the decision from scratch. Its arms: A — the realtime
 model with `file_search` offered, text in and out (grounding is unobservable from that stream, so correctness on
 buried and absent facts is the proxy); A_voice — the same model over the real `/web-call`, the only arm that sees
-`file_search` fire; D — the Responses API with server-side `file_search`, no longer shipped; E — retrieval owned in
+`file_search` fire; D — the Responses API with server-side `file_search`, which ships as the off-band answer (`KnowledgeBackend.answer`) and not as the primary path; E — retrieval owned in
 code: we search the store ourselves and hand the chunks over as fenced, untrusted context.
 
 `probe_yandex_endpointing`'s default run gives the A and B1–B3 verdicts: A — does `input_audio_buffer.commit` force
@@ -762,8 +773,10 @@ Two constraints came with it, both measured, both unsolved: any `input_audio_buf
 response is in flight wedges that response permanently (3/3 dead with appends, 3/3 alive without, for
 digital silence and for dither noise alike), and ~9% of manual turns (2/23) start a response that never
 produces audio. Barge-in itself is fine — `--bargein` recovers the interrupted turn 6/6 via
-`conversation.item.truncate`, the gesture prod already uses — but `--cancel` shows `response.cancel`
-crashes the Yandex session with a server-side NPE, so never send it. Those observations informed the
+`conversation.item.truncate`, the gesture prod already uses — while `--cancel` then crashed the older
+Yandex session with a server-side NPE. The 2026-09-29 Max probe cancelled a known active response safely
+3/3; completed/unknown-ID races remain unverified (`experiment-max-unheard-history` in the provider facts).
+Do not carry the old prohibition across model versions or enable cancellation from that small sample alone. Those observations informed the
 shipped mic gate and 400ms re-ask on 2026-08-30; they are not a general reliability guarantee. The
 re-ask covers a request with no response start, not every response that starts and then goes silent.
 The existing answer-debt recovery owns later failures. On 2026-09-16, tracing also showed that a

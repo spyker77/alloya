@@ -18,6 +18,7 @@ from sqlalchemy.orm import undefer
 from src.ai.agents.control_agent import ControlAction
 from src.ai.control import ControlOutcome
 from src.ai.models import Unit, price_usage
+from src.ai.prompt_assembler import build_call_facts_section
 from src.config import CONFIG
 from src.enums.assistant import ModelProviderEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.billing import CostCategoryEnum
@@ -36,11 +37,13 @@ from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.compensation import CompensationEnum
 from src.handlers.call_helpers.constants import AUDIO, LIMITS, REALTIME_WS, TIMEOUTS
+from src.handlers.call_helpers.control_plane import NO_REGREET_WHISPER
 from src.handlers.call_helpers.events import OpenAIEventDispatcher
 from src.handlers.call_helpers.lifecycle import CallLifecycleManager
 from src.handlers.call_helpers.lines import GOODBYE_LINE, IDLE_FAREWELL_LINE, IDLE_REENGAGE_LINE, RECONNECT_BRIDGE_LINE
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.persistence import persist_call_record, terminal_guarded_value
+from src.handlers.call_helpers.provider import WHISPER_PREFIX
 from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider, get_realtime_provider
 from src.handlers.call_helpers.response_output import (
     DEAD_TURN_RECOVERY_INSTRUCTIONS,
@@ -71,8 +74,8 @@ from src.services.live import LiveConnectionManager
 from src.services.telephony_cost import TransferLeg
 from src.utils.time_utils import utcnow
 from tests.conftest import TEST_USD_TO_RUB
-from tests.handlers._factories import DrivenClock, make_call_handler
-from tests.handlers._wire import directed_requests, wire_frames
+from tests.handlers._factories import DrivenClock, make_call_handler, make_call_row
+from tests.handlers._wire import conversation_turns, directed_requests, wire_frames
 
 _YANDEX_MODEL = "speech-realtime-max-tts-live"
 _YANDEX_FIRST_TURN = {
@@ -126,6 +129,7 @@ def _offline_provider():
         speaks_pcm=provider.speaks_pcm,
         meters_audio_seconds=provider.meters_audio_seconds,
         cached_tokens_inclusive=provider.cached_tokens_inclusive,
+        assistant_text_type=provider.assistant_text_type,
     )
 
 
@@ -2284,6 +2288,7 @@ async def test_telephony_reconnect_resumes_without_regreeting(monkeypatch):
     handler = make_call_handler()
     handler.call_id = "test-recon"
     handler.state = CallState()
+    handler._cp_on_accepted_caller_turn()
     handler.state.messages = [
         MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
         MessageInput(speaker=SpeakerEnum.CALLER, content="расскажи о сервисе"),
@@ -2291,9 +2296,7 @@ async def test_telephony_reconnect_resumes_without_regreeting(monkeypatch):
     handler.state.waiting_for_initial_greeting = True
     handler.hangup_state = HangupState()
     handler.system_message = "BASE PROMPT"
-    handler.assistant_config = SimpleNamespace(
-        teammates=[],
-    )
+    handler.assistant_config = SimpleNamespace(teammates=[])
     handler.realtime = _offline_provider()
     handler._cp_play_reengagement = AsyncMock()
     handler.finalize_call_once = AsyncMock()
@@ -2320,13 +2323,30 @@ async def test_telephony_reconnect_resumes_without_regreeting(monkeypatch):
     handler.finalize_call_once.assert_not_awaited()
 
     handler._cp_push_session_update.assert_awaited_once()
-    assert handler._cp_push_session_update.await_args.args[2] == "BASE PROMPT"
+    facts = build_call_facts_section(handler._cp_caller_number)
+    assert handler._cp_push_session_update.await_args.args[2] == f"BASE PROMPT\n\n{facts}"
 
-    sent = [orjson.loads(c.args[0]) for c in new_ws.send.await_args_list]
-    items = [c["item"]["content"][0]["text"] for c in sent if c["type"] == "conversation.item.create"]
-    assert any("НЕ здоровайся заново" in text and "Клиент: расскажи о сервисе" in text for text in items)
-    types = [c["type"] for c in sent]
-    assert "conversation.item.create" in types and "response.create" in types
+    sent = wire_frames(new_ws)
+    assert conversation_turns(sent) == [
+        ("assistant", "Здравствуйте!"),
+        ("user", "расскажи о сервисе"),
+        ("user", f"{WHISPER_PREFIX} {NO_REGREET_WHISPER}"),
+    ]
+    assert [c for c in sent if c["type"] == "response.create"] == [{"type": "response.create"}]
+
+
+@pytest.mark.parametrize(
+    ("direction", "number_field"),
+    [(CallDirectionEnum.INCOMING, "outgoing_number"), (CallDirectionEnum.OUTGOING, "called_number")],
+)
+def test_the_session_instructions_carry_the_other_partys_number_for_either_direction(direction, number_field):
+    row = make_call_row(direction=direction)
+    handler = make_call_handler(call=row)
+
+    instructions = handler._cp_session_policy("BASE PROMPT")
+
+    assert row.called_number != row.outgoing_number
+    assert instructions == f"BASE PROMPT\n\n{build_call_facts_section(getattr(row, number_field))}"
 
 
 async def test_telephony_reconnect_ends_call_if_reopen_fails(monkeypatch):
@@ -2356,6 +2376,7 @@ async def test_telephony_reconnect_redrives_pending_despite_persisted_bridge_lin
     handler = make_call_handler()
     handler.call_id = "recon-p0"
     handler.state = CallState()
+    handler._cp_on_accepted_caller_turn()
     handler.state.messages = [
         MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
         MessageInput(speaker=SpeakerEnum.CALLER, content="расскажи о сервисе"),
@@ -2396,8 +2417,8 @@ async def test_telephony_reconnect_redrives_pending_despite_persisted_bridge_lin
     record_cost.assert_awaited_once()
     assert any(m.content == RECONNECT_BRIDGE_LINE for m in handler.state.messages)
     driven = [orjson.loads(c.args[0]) for c in new_ws.send.await_args_list]
-    item = next(m for m in driven if m["type"] == "conversation.item.create")
-    assert "расскажи о сервисе" in item["item"]["content"][0]["text"]
+    restored = [m["item"]["content"][0]["text"] for m in driven if m["type"] == "conversation.item.create"]
+    assert restored == ["Здравствуйте!", "расскажи о сервисе", f"{WHISPER_PREFIX} {NO_REGREET_WHISPER}"]
     assert any(m["type"] == "response.create" for m in driven)
 
 

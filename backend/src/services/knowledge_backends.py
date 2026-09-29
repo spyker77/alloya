@@ -89,6 +89,7 @@ class KbAnswerProgress:
 FILE_SEARCH_MAX_RESULTS = 8
 KB_ANSWER_DEADLINE = 6.0
 KB_ANSWER_MAX_TOKENS = 500
+KB_ANSWER_REASONING_EFFORT = "none"
 
 
 class KbAnswer:
@@ -246,6 +247,7 @@ class VectorStoreBackend:
                     ],
                     tool_choice={"type": "file_search"},
                     max_output_tokens=KB_ANSWER_MAX_TOKENS,
+                    reasoning={"effort": KB_ANSWER_REASONING_EFFORT},
                     stream=True,
                 )
                 async with stream:

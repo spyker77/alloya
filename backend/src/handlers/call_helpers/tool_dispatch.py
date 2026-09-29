@@ -8,6 +8,7 @@ from uuid import UUID
 import orjson
 from sqlalchemy import select
 
+from src.ai.tool_call_parsing import FILE_SEARCH_TOOL_NAME
 from src.enums.assistant import CapabilityIssueEnum
 from src.enums.integration import IntegrationStatusEnum
 from src.enums.telephony import CallDirectionEnum
@@ -85,9 +86,6 @@ def _mcp_writes_external(annotations: dict | None) -> bool | None:
         return True
     read_only = annotations.get("read_only")
     return None if read_only is None else not read_only
-
-
-FILE_SEARCH_TOOL_NAME = "file_search"
 
 
 @dataclass(frozen=True)

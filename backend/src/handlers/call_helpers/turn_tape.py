@@ -40,6 +40,7 @@ class TurnStageEnum(StrEnum):
     FIRST_PART_PLAYBACK = "first_part_playback"
     FIRST_CLIP_DRAINED = "first_clip_drained"
     ANSWER_CONTINUED = "answer_continued"
+    PROVIDER_CONTINUED = "provider_continued"
     ANNOUNCEMENT_STARTED = "announcement_started"
     ANNOUNCEMENT_DONE = "announcement_done"
     SWAP_DONE = "swap_done"
@@ -204,6 +205,7 @@ class TurnTape:
 
 
 UNANSWERED_TURN_SECONDS = 10.0
+OUR_ANSWER_STAGES = frozenset({TurnStageEnum.RESCUE_PLAYBACK.value, TurnStageEnum.FIRST_PART_PLAYBACK.value})
 SLOW_REPLY_SECONDS = 3.0
 AUDIBLE_REPLY_MS = 200
 
@@ -286,7 +288,9 @@ def tape_anomalies(entries: list[dict]) -> list[TapeAnomaly]:
             )
         following = commits[index + 1]["at_ms"] if index + 1 < len(commits) else end_ms + 1
         replies = answered_responses(ordered, at_ms, following)
-        if len(replies) > 1:
+        ours = our_answer_start(ordered, at_ms, following)
+        spoken_over_ours = answered_responses(ordered, ours, following) if ours is not None else set()
+        if len(replies) - continued_replies(ordered, at_ms, following) > 1 or spoken_over_ours:
             anomalies.append(
                 TapeAnomaly(
                     TapeAnomalyEnum.DOUBLE_REPLY,
@@ -347,6 +351,29 @@ def first_audible_after(ordered: list[dict], at_ms: int) -> int | None:
         elif entry["kind"] in (TapeEventEnum.LINE.value, TapeEventEnum.DELIVERED.value) and entry["at_ms"] > at_ms:
             return entry["at_ms"]
     return None
+
+
+def our_answer_start(ordered: list[dict], since_ms: int, until_ms: int) -> int | None:
+    return next(
+        (
+            entry["at_ms"]
+            for entry in ordered
+            if entry["kind"] == TapeEventEnum.STAGE.value
+            and entry["stage"] in OUR_ANSWER_STAGES
+            and since_ms < entry["at_ms"] < until_ms
+        ),
+        None,
+    )
+
+
+def continued_replies(ordered: list[dict], since_ms: int, until_ms: int) -> int:
+    return sum(
+        1
+        for entry in ordered
+        if entry["kind"] == TapeEventEnum.STAGE.value
+        and entry["stage"] == TurnStageEnum.PROVIDER_CONTINUED.value
+        and since_ms < entry["at_ms"] < until_ms
+    )
 
 
 def answered_responses(ordered: list[dict], since_ms: int, until_ms: int) -> set[str]:

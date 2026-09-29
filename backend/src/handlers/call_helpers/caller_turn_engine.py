@@ -188,7 +188,7 @@ class CallerTurnEngine:
             if self.clock() + CLOCK_EPSILON_SECONDS < self._barge_started_at + MANUAL_BARGE_IN_MIN_VOICE_MS / 1000:
                 return []
             return [StopSelfSpeech(), *self._release_pending_speech(rate)]
-        if self.state in HOLDING_STATES:
+        if not self.voice_active:
             self._held.append(pcm)
             return self.tick()
         speech_frames = len(self._onset_frames()) + 1 if self.state is CallerTurnState.SPEAKING else 0
@@ -219,12 +219,13 @@ class CallerTurnEngine:
         if self.rate <= 0:
             return []
         frames: list[bytes] = []
-        seconds = 0.0
+        remaining = self.rate * MANUAL_SPEECH_LOOKBACK_MS // 1000 * 2
         for frame in reversed(self._held):
-            if seconds >= MANUAL_SPEECH_LOOKBACK_MS / 1000:
+            if not remaining:
                 break
-            frames.append(frame)
-            seconds += len(frame) / 2 / self.rate
+            kept = frame[-remaining:]
+            frames.append(kept)
+            remaining -= len(kept)
         frames.reverse()
         return frames
 
@@ -527,7 +528,7 @@ class CallerTurnEngine:
         return [] if self.echo_free_input else [ResetCallerVoiceSource()]
 
     def _take_held(self) -> tuple[bytes, ...]:
-        frames = tuple(self._held)
+        frames = tuple(self._onset_frames())
         self._held.clear()
         return frames
 

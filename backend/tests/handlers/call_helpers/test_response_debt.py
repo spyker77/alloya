@@ -74,6 +74,17 @@ def test_settling_clears_only_the_debt():
     assert debt.answered_turn == 2
 
 
+def test_reopening_owes_the_caller_again_only_for_the_turn_that_was_answered():
+    debt = ResponseDebt(answered_turn=2)
+
+    debt.reopen(1, 5.0)
+    assert debt.answered_turn == 2 and not debt.owed
+
+    debt.reopen(2, 5.0)
+    assert debt.answered_turn == -1
+    assert debt.owed_since == 5.0
+
+
 def test_the_remedy_is_taken_once_per_arming():
     debt = ResponseDebt()
     debt.owe_caller(1.0)

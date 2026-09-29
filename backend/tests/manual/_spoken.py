@@ -69,14 +69,12 @@ NUMBER_WORDS = {
 THOUSAND_WORDS = ("тысяч", "тысячи", "тысяча", "тысячу", "тыс")
 HALF_THOUSAND_WORDS = ("полторы", "полутора")
 UNICODE_SPACES = str.maketrans({"\u202f": " ", "\u00a0": " ", "\u2009": " ", "\u2007": " "})
-RUBLE_NUMBER_TOKEN = (
-    "(?:"
-    + "|".join((*NUMBER_WORDS, *THOUSAND_WORDS, *HALF_THOUSAND_WORDS, r"\d+(?:[.,]\d+)?"))
-    + r")(?=\s|руб(?:лей|ля|ль)?\b|₽|$)"
-)
+SPOKEN_NUMBER_TOKEN = "(?:" + "|".join((*NUMBER_WORDS, *THOUSAND_WORDS, *HALF_THOUSAND_WORDS, r"\d+(?:[.,]\d+)?")) + ")"
+RUBLE_NUMBER_TOKEN = SPOKEN_NUMBER_TOKEN + r"(?=\s|руб(?:лей|ля|ль)?\b|₽|$)"
 RUBLE_AMOUNT_PATTERN = re.compile(
     rf"(?<![\w.,])({RUBLE_NUMBER_TOKEN}(?:\s+{RUBLE_NUMBER_TOKEN})*)\s*(?:руб(?:лей|ля|ль)?(?!\w)|₽)"
 )
+SPOKEN_AMOUNT_PATTERN = re.compile(rf"(?<![\w.,]){SPOKEN_NUMBER_TOKEN}(?:\s+{SPOKEN_NUMBER_TOKEN})*(?!\w)")
 
 
 def normalize_spoken(text: str) -> str:
@@ -105,6 +103,29 @@ def normalize_ruble_amounts(text: str) -> str:
         return f" {amount} рублей "
 
     return RUBLE_AMOUNT_PATTERN.sub(replace_amount, text)
+
+
+def spoken_amounts(text: str) -> set[Decimal]:
+    amounts = set()
+    for match in SPOKEN_AMOUNT_PATTERN.finditer(normalize_spoken(text)):
+        words = []
+        previous = None
+        for word in match[0].split():
+            if word in THOUSAND_WORDS:
+                words.append(word)
+                previous = None
+                continue
+            value = Decimal(
+                "1.5" if word in HALF_THOUSAND_WORDS else str(NUMBER_WORDS.get(word, word)).replace(",", ".")
+            )
+            if previous is not None and not ((previous >= 100 and value < 100) or (previous >= 20 and value < 10)):
+                amounts.add(Decimal(normalize_ruble_amounts(f"{' '.join(words)} рублей").split()[0]))
+                words.clear()
+            words.append(word)
+            previous = value
+        if words:
+            amounts.add(Decimal(normalize_ruble_amounts(f"{' '.join(words)} рублей").split()[0]))
+    return amounts
 
 
 def spoken_values(text: str) -> set[int]:

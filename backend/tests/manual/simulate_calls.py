@@ -15,9 +15,9 @@ OUTPUT = Path(__file__).resolve().parents[2] / "output" / "simulation"
 CHUNK_SIZE = 8
 
 
-def run(job: tuple[int, str]) -> dict:
-    seed, leg = job
-    outcome = simulate(seed, leg)
+def run(job: tuple[int, str, bool]) -> dict:
+    seed, leg, cancel_on_uncommitted_audio = job
+    outcome = simulate(seed, leg, cancel_on_uncommitted_audio)
     return {
         "seed": seed,
         "leg": leg,
@@ -25,6 +25,7 @@ def run(job: tuple[int, str]) -> dict:
         "violations": [asdict(violation) for violation in outcome.violations],
         "reply_gaps": outcome.reply_gaps,
         "compensations": dict(outcome.compensations),
+        "knowledge": dict(outcome.knowledge),
         "scenario": asdict(outcome.scenario),
         "turn_tape": outcome.tape if outcome.violations else [],
     }
@@ -38,12 +39,14 @@ def percentile(values: list[float], share: float) -> float:
 def report(results: list[dict], wall: float, output: Path) -> int:
     kinds: dict[str, list[tuple[str, int]]] = defaultdict(list)
     compensations: Counter[str] = Counter()
+    knowledge: Counter[str] = Counter()
     gaps: list[float] = []
     virtual = 0.0
     for result in results:
         virtual += result["virtual_seconds"]
         gaps.extend(result["reply_gaps"])
         compensations.update(result["compensations"])
+        knowledge.update(result["knowledge"])
         for kind in sorted({violation["kind"] for violation in result["violations"]}):
             kinds[kind].append((result["leg"], result["seed"]))
         if result["violations"]:
@@ -60,6 +63,7 @@ def report(results: list[dict], wall: float, output: Path) -> int:
         f"mean {statistics.fmean(gaps) if gaps else 0.0:.2f} s"
     )
     print("compensations:", ", ".join(f"{kind}={count}" for kind, count in compensations.most_common()) or "none")
+    print("knowledge:", ", ".join(f"{kind}={count}" for kind, count in sorted(knowledge.items())) or "none")
     if not kinds:
         print("every invariant held")
         return 0
@@ -77,6 +81,7 @@ def main() -> int:
     parser.add_argument("--start", type=int, default=0)
     parser.add_argument("--legs", default=",".join(LEGS))
     parser.add_argument("--workers", type=int, default=os.cpu_count() or 1)
+    parser.add_argument("--cancel-on-uncommitted-audio", action="store_true")
     args = parser.parse_args()
     legs = [leg for leg in args.legs.split(",") if leg]
     if args.seeds <= 0 or args.workers <= 0 or not legs:
@@ -84,7 +89,11 @@ def main() -> int:
     unknown = sorted(set(legs) - set(LEGS))
     if unknown:
         parser.error(f"unknown legs {unknown}; known: {list(LEGS)}")
-    jobs = [(seed, leg) for seed in range(args.start, args.start + args.seeds) for leg in legs]
+    jobs = [
+        (seed, leg, args.cancel_on_uncommitted_audio)
+        for seed in range(args.start, args.start + args.seeds)
+        for leg in legs
+    ]
     started = time.perf_counter()
     with ProcessPoolExecutor(args.workers) as pool:
         results = list(pool.map(run, jobs, chunksize=CHUNK_SIZE))

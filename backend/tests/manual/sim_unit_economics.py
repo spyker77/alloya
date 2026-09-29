@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, replace
 from src.ai.models import (
     DEFAULT_AGENT_MODEL,
     MODEL_REGISTRY,
+    REALTIME_TO_CHAT_MODEL,
     STREAMING_STT_MODEL,
     SYNTHESIS_CHARS_PER_REQUEST,
     SYNTHESIS_MODEL,
@@ -18,9 +19,11 @@ from src.enums.common import CurrencyEnum
 from src.services.exolve_pricing import EXOLVE_MARKING_RUB_PER_ATTEMPT, exolve_call_cost_rub
 from src.services.plan_catalog import PLAN_CATALOG, PlanSpec
 
+ANSWER_MODEL = REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL]
+
 
 def assert_rub_only() -> None:
-    for model in (CONFIG.REALTIME_MODEL, DEFAULT_AGENT_MODEL, STREAMING_STT_MODEL, SYNTHESIS_MODEL):
+    for model in (CONFIG.REALTIME_MODEL, DEFAULT_AGENT_MODEL, ANSWER_MODEL, STREAMING_STT_MODEL, SYNTHESIS_MODEL):
         if MODEL_REGISTRY[model].currency is not CurrencyEnum.RUB:
             raise RuntimeError(f"{model} is not RUB-priced; this simulator's no-FX invariant no longer holds")
 
@@ -76,41 +79,53 @@ PRICING_INPUTS: tuple[Rate, ...] = (
         "Realtime output audio",
         registry_rate(CONFIG.REALTIME_MODEL, Unit.OUTPUT_AUDIO_SECOND),
         "₽/sec",
-        f"{YANDEX_PRICING_URL} — «Исходящее аудио, за 1 секунду 0,0203 ₽»",
+        f"{YANDEX_PRICING_URL} — Speech Realtime Max TTS Live, «Исходящее аудио, за 1 секунду 0,05 ₽»",
     ),
     Rate(
         "Realtime input text",
         registry_rate(CONFIG.REALTIME_MODEL, Unit.INPUT_TEXT_TOKEN),
         "₽/token",
-        f"{YANDEX_PRICING_URL} — Speech Realtime 260528, 0,1 ₽ / 1000 вх. токенов",
+        f"{YANDEX_PRICING_URL} — Speech Realtime Max TTS Live, 0,3 ₽ / 1000 вх. токенов",
     ),
     Rate(
         "Realtime cached input text",
         registry_rate(CONFIG.REALTIME_MODEL, Unit.CACHED_INPUT_TEXT_TOKEN),
         "₽/token",
-        f"{YANDEX_PRICING_URL} — Speech Realtime 260528, 0,025 ₽ / 1000 кеш. токенов",
+        f"{YANDEX_PRICING_URL} — Speech Realtime Max TTS Live, 0,075 ₽ / 1000 кеш. токенов",
     ),
     Rate(
         "Realtime output text",
         registry_rate(CONFIG.REALTIME_MODEL, Unit.OUTPUT_TEXT_TOKEN),
         "₽/token",
-        f"{YANDEX_PRICING_URL} — Speech Realtime 260528, 0,2 ₽ / 1000 исх. токенов",
+        f"{YANDEX_PRICING_URL} — Speech Realtime Max TTS Live, 0,5 ₽ / 1000 исх. токенов",
     ),
     Rate(
-        "Off-band agent input text",
+        "Control agent input text",
         registry_rate(DEFAULT_AGENT_MODEL, Unit.INPUT_TEXT_TOKEN),
         "₽/token",
         f"{YANDEX_PRICING_URL} — Alice AI LLM Flash, 0,1 ₽ / 1000 вх. токенов",
     ),
     Rate(
-        "Off-band agent output text",
+        "Control agent output text",
         registry_rate(DEFAULT_AGENT_MODEL, Unit.OUTPUT_TEXT_TOKEN),
         "₽/token",
         f"{YANDEX_PRICING_URL} — Alice AI LLM Flash, 0,2 ₽ / 1000 исх. токенов",
     ),
     Rate(
+        "Knowledge answer input text",
+        registry_rate(ANSWER_MODEL, Unit.INPUT_TEXT_TOKEN),
+        "₽/token",
+        f"{YANDEX_PRICING_URL} — DeepSeek-V4.1-Flash, 0,3 ₽ / 1000 вх. токенов (checked 2026-09-28)",
+    ),
+    Rate(
+        "Knowledge answer output text",
+        registry_rate(ANSWER_MODEL, Unit.OUTPUT_TEXT_TOKEN),
+        "₽/token",
+        f"{YANDEX_PRICING_URL} — DeepSeek-V4.1-Flash, 0,5 ₽ / 1000 исх. токенов (checked 2026-09-28)",
+    ),
+    Rate(
         "file_search request",
-        registry_rate(DEFAULT_AGENT_MODEL, Unit.FILE_SEARCH_REQUEST),
+        registry_rate(ANSWER_MODEL, Unit.FILE_SEARCH_REQUEST),
         "₽/request",
         f"{YANDEX_PRICING_URL} — «Инструмент поиска по файлам 300 ₽ / 1000 запросов»",
     ),
@@ -444,10 +459,10 @@ def compute_call_cost(shape: CallShape, assume: Assumptions) -> CallCost:
         + (assume.markirovka_rub_per_dial if shape.operator_seconds else 0.0),
         knowledge=shape.caller_turns
         * (
-            assume.kb_searches_per_caller_turn * registry_rate(DEFAULT_AGENT_MODEL, Unit.FILE_SEARCH_REQUEST)
+            assume.kb_searches_per_caller_turn * registry_rate(ANSWER_MODEL, Unit.FILE_SEARCH_REQUEST)
             + assume.kb_compensations_per_caller_turn
             * price_usage(
-                DEFAULT_AGENT_MODEL,
+                ANSWER_MODEL,
                 {
                     Unit.FILE_SEARCH_REQUEST: 1,
                     Unit.INPUT_TEXT_TOKEN: 2_000,

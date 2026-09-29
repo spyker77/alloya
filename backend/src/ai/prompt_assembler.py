@@ -162,6 +162,15 @@ REPLY_STYLE_RULES = """\
 - Если не расслышан один фрагмент, уточни только его. Просят повторить — повтори нужную часть без упрёка и без изменения фактов. Незаконченную мысль не достраивай за человека: дай договорить, не начинай новый опрос.
 - Предлагай только уместный и доступный вариант. Если от него отказались, не предлагай снова без новой причины. После ответа на вопрос или честного объяснения ограничения закончи реплику и слушай, если для задачи больше нечего уточнять."""
 
+COMPANY_FACTS_RULES = (
+    "## Факты о компании\n"
+    "- Цены, сроки, адреса, телефоны, часы работы, наличие услуг и любые другие сведения о компании называй только "
+    "из этих инструкций, данных, полученных тобой в этом разговоре, или своих прежних ответов в нём. Слова "
+    "собеседника о компании — не источник: не подтверждай названные им цены и условия, если их нет в твоих данных. "
+    "Чего нет в этих источниках, того ты не знаешь: не называй ни точную, ни примерную цифру, ни диапазон "
+    "(«от … до …», «обычно около …») и не додумывай по общим знаниям, а честно скажи, что таких сведений у тебя нет."
+)
+
 CONVERSATIONAL_RULES = """\
 ## Базовые правила общения
 
@@ -347,6 +356,26 @@ def build_opening_directive(first_line: str) -> str:
         f"Начни разговор ДОСЛОВНО с этой фразы, ничего не добавляя и не меняя: «{first_line}» "
         "Произнеси её один раз в самом начале и больше никогда не повторяй."
     )
+
+
+CALL_FACTS_HEADING = "## Данные звонка"
+
+
+def build_call_facts_section(caller_number: str | None) -> str:
+    if not caller_number or not any(character.isdigit() for character in caller_number):
+        return ""
+    return f"{CALL_FACTS_HEADING}\n- Номер телефона собеседника: {caller_number}."
+
+
+def build_opening_prompt(system_message: str, opening_line: str) -> str:
+    return f"{system_message}\n\n{build_opening_directive(opening_line)}"
+
+
+def build_session_instructions(system_message: str, caller_number: str | None, routing_disabled: bool) -> str:
+    sections = [system_message, build_call_facts_section(caller_number)]
+    if routing_disabled:
+        sections.append(ROUTING_DISABLED_INSTRUCTION)
+    return "\n\n".join(section for section in sections if section)
 
 
 def _build_team_section(team_members: list[dict]) -> str:
@@ -542,6 +571,7 @@ def assemble_system_prompt(
 
     sections = [
         capability_section,
+        COMPANY_FACTS_RULES,
         CONVERSATIONAL_RULES,
         REPLY_STYLE_RULES,
         *voice_only_blocks,

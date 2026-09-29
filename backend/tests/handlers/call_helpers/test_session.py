@@ -15,7 +15,7 @@ from src.handlers.call_helpers.session import (
 )
 from src.handlers.call_helpers.state import CallState
 from src.handlers.call_helpers.tool_classification import classify_tools
-from tests.handlers._factories import make_call_handler
+from tests.handlers._factories import make_call_handler, make_call_row
 
 
 def _real_handler(
@@ -34,9 +34,8 @@ def _real_handler(
         first_message=first_message,
         first_message_mode=first_message_mode,
     )
-    handler.call = SimpleNamespace(call_variables=None, parent_call_id=None)
+    handler.call = make_call_row(called_number=None, outgoing_number=None)
     handler._cp_push_session_update = AsyncMock()
-    handler._cp_inject_call_facts = AsyncMock()
     handler._cp_await_session_ack = AsyncMock()
     return handler
 

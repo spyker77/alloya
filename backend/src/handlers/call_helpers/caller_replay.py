@@ -67,7 +67,7 @@ class CallerReplay:
             speech_seconds = consumed.speech_seconds - self._settled_speech_seconds
             available_seconds = self._commits[-1].speech_seconds - self._settled_speech_seconds
             self._settled_speech_seconds = consumed.speech_seconds
-            self._uncertain = consumed.frame < self._commits[-1].frame
+            self._uncertain = self._commits[-1].speech_seconds > consumed.speech_seconds
             self._commits = [mark for mark in self._commits if mark.frame > consumed.frame]
             self._requests = [mark for mark in self._requests if mark.frame > consumed.frame]
             self._drop_frames(max(0, consumed.frame - self._frame_offset))

@@ -19,6 +19,14 @@ def whisper_text(frame: dict) -> str | None:
     return prefixed_text(frame, WHISPER_PREFIX)
 
 
+def conversation_turns(frames: list[dict]) -> list[tuple[str, str]]:
+    return [
+        (frame["item"]["role"], frame["item"]["content"][0]["text"])
+        for frame in frames
+        if frame.get("type") == "conversation.item.create"
+    ]
+
+
 def directed_requests(frames: list[dict]) -> list[str | None]:
     return [
         whisper_text(frames[index - 1]) if index else None

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import websockets
 
-from src.ai.models import DEFAULT_AGENT_MODEL
+from src.ai.models import REALTIME_TO_CHAT_MODEL
 from src.ai.prompt_assembler import (
     TOOL_RESULT_CLOSE,
     TOOL_RESULT_OPEN,
@@ -28,6 +28,7 @@ from src.config import CONFIG
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
 from src.handlers.call_helpers.tool_dispatch import file_search_realtime
 from src.infrastructure.yandex import get_yandex_vector_store_client
+from src.services.knowledge_backends import FILE_SEARCH_MAX_RESULTS, KB_ANSWER_REASONING_EFFORT
 from src.utils.time_utils import current_business_time
 
 from ._conversation_spec import KB_SALON_PROMPT, Expect, Scenario, _kb_config, _setup_assistant
@@ -62,7 +63,6 @@ KB_SYNTH_INSTRUCTIONS = (
     "клиента ПЕРЕД тем, как отвечать: без поиска ты фактов не знаешь. По найденным фактам дай живой разговорный "
     "ответ в одно-три предложения, без списков и разметки. Никогда не выдумывай факты, цены, телефоны или сроки."
 )
-FILE_SEARCH_MAX_RESULTS = 8
 
 
 def file_search_responses(store_id: str) -> dict:
@@ -230,6 +230,7 @@ async def run_responses(
                 input=[{"role": "user", "content": q.text}],
                 tools=[{**file_search_responses(store_id), **({"max_num_results": top_k} if top_k else {})}],
                 tool_choice={"type": "file_search"},
+                reasoning={"effort": KB_ANSWER_REASONING_EFFORT},
                 stream=True,
             )
             async for ev in stream:
@@ -570,8 +571,8 @@ def main() -> None:
     p.add_argument("--only", action="append", default=[], help="only these question labels")
     p.add_argument(
         "--synth-model",
-        default=DEFAULT_AGENT_MODEL,
-        help=f"D's synthesizer (default {DEFAULT_AGENT_MODEL})",
+        default=REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL],
+        help=f"D's synthesizer (default {REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL]}, the shipped answer model)",
     )
     p.add_argument(
         "--realtime-model",

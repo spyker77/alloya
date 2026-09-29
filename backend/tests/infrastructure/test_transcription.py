@@ -51,12 +51,45 @@ class ClipRecognizer(stt_service_pb2_grpc.RecognizerServicer):
             self.closed.set()
 
 
+class FinalThenStalledRecognizer(stt_service_pb2_grpc.RecognizerServicer):
+    def __init__(self):
+        self.closed = asyncio.Event()
+
+    async def RecognizeStreaming(self, request_iterator, context):
+        try:
+            async for _ in request_iterator:
+                pass
+            alternative = alternative_update("готовая фраза")
+            for index, word in enumerate(alternative.alternatives[0].words):
+                word.start_time_ms = index * 200
+                word.end_time_ms = word.start_time_ms + 150
+            yield stt_pb2.StreamingResponse(final=alternative)
+            await asyncio.Event().wait()
+        finally:
+            self.closed.set()
+
+
+async def test_a_clip_exposes_finalized_words_before_its_stream_times_out(start_recognizer, monkeypatch):
+    monkeypatch.setattr(transcription, "CLIP_TRANSCRIPTION_TIMEOUT_SECONDS", 1)
+    recognizer = await start_recognizer(FinalThenStalledRecognizer())
+    words = []
+    with pytest.raises((TimeoutError, ExceptionGroup)):
+        async for finalized in transcribe_clip(FRAME, SAMPLE_RATE):
+            words.extend(finalized)
+    assert words == [SpeechWord("готовая", 0, 150), SpeechWord("фраза", 200, 350)]
+    await asyncio.wait_for(recognizer.closed.wait(), 1)
+
+
+async def _recognize_clip(pcm, rate):
+    return tuple([word async for segment in transcribe_clip(pcm, rate) for word in segment])
+
+
 @pytest.mark.parametrize("rate", [8000, 24000])
 async def test_clip_recognition_keeps_only_final_words_and_finishes_the_stream(start_recognizer, rate):
     recognizer = await start_recognizer(ClipRecognizer(False))
     pcm = b"\x01\x00" * rate
 
-    result = await transcribe_clip(pcm, rate)
+    result = await _recognize_clip(pcm, rate)
 
     assert result == tuple(
         SpeechWord(word, index * 200, index * 200 + 150)
@@ -72,7 +105,7 @@ async def test_clip_recognition_keeps_only_final_words_and_finishes_the_stream(s
 async def test_speech_recognition_asks_yandex_not_to_log_the_audio(start_recognizer):
     recognizer = await start_recognizer(ClipRecognizer(False))
 
-    await transcribe_clip(b"\x01\x00" * SAMPLE_RATE, SAMPLE_RATE)
+    await _recognize_clip(b"\x01\x00" * SAMPLE_RATE, SAMPLE_RATE)
 
     assert recognizer.metadata["x-data-logging-enabled"] == "false"
 
@@ -82,7 +115,7 @@ async def test_clip_deadline_and_cancellation_release_the_remote_stream(start_re
         with subtests.test(cancelled=cancelled):
             monkeypatch.setattr(transcription, "CLIP_TRANSCRIPTION_TIMEOUT_SECONDS", 0.1 if not cancelled else 5.0)
             recognizer = await start_recognizer(ClipRecognizer(True))
-            task = asyncio.create_task(transcribe_clip(FRAME, SAMPLE_RATE))
+            task = asyncio.create_task(_recognize_clip(FRAME, SAMPLE_RATE))
             await asyncio.wait_for(recognizer.entered.wait(), 2)
             if cancelled:
                 task.cancel()

@@ -355,12 +355,12 @@ async def test_speculative_answer_settlement_tracks_audio_delivery(kb_web_handle
     assert [(message.speaker, message.content, message.audio_offset_ms) for message in handler.state.messages] == (
         expected_history
     )
-    restored = handler._build_reconnect_summary()
-    assert QUERY in restored
-    assert ("шесть тысяч" in restored) is (outcome == "complete")
-    assert ("около трёх часов" in restored) is (outcome == "complete")
+    transcript = handler._build_conversation_transcript()
+    assert QUERY in transcript
+    assert ("шесть тысяч" in transcript) is (outcome == "complete")
+    assert ("около трёх часов" in transcript) is (outcome == "complete")
     if outcome == "caller":
-        assert restored.index("[Реплика прервана, текст не распознан]") < restored.index(follow_up)
+        assert transcript.index("[Реплика прервана, текст не распознан]") < transcript.index(follow_up)
 
 
 async def test_a_bounded_wait_does_not_discard_preparation_that_recovery_can_adopt(kb_web_handler):

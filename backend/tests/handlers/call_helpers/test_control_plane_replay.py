@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import time
 from dataclasses import replace
@@ -15,6 +16,7 @@ from scripts.review_evaluation import extract_replay
 from src.ai.agents.control_agent import CallerIntentEnum, ControlAction
 from src.ai.control import ControlOutcome
 from src.enums.telephony import EndCallReasonEnum, SpeakerEnum
+from src.handlers import web_call as web_call_module
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.caller_turn_engine import CallerTurnState, ScoreEndpoint
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
@@ -39,6 +41,7 @@ from tests.handlers._replay import (
     _delivery_leg,
     _drive_clock,
     _HangUpTape,
+    _keep_session_open,
     _replay_config,
     _spoken,
     _Tape,
@@ -53,6 +56,7 @@ pytestmark = pytest.mark.usefixtures("replay_boundaries")
 
 async def test_web_replay_forwards_bargein_resumes_and_answers_an_unoffered_tool_as_unknown():
     h = _web_handler(OpenAIRealtimeProvider())
+    session_end = _keep_session_open(h)
     tool_result = asyncio.Event()
     follow_up = asyncio.Event()
 
@@ -102,13 +106,14 @@ async def test_web_replay_forwards_bargein_resumes_and_answers_an_unoffered_tool
     await h.tool_runner.drain()
 
     audio = [c.args[0] for c in h.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
-    assert [frame["item_id"] for frame in audio] == ["A", "A", "B"]
+    assert [frame["item_id"] for frame in audio] == ["A", "A", "B", "C"]
     assert all(frame["audio"] == _WEB_CHUNK for frame in audio)
 
     assert tape.truncates() and tape.truncates()[0]["item_id"] == "A"
-    assert any(event["item_id"] == "C" and event["audio_end_ms"] == 0 for event in tape.truncates())
+    assert not any(event["item_id"] == "C" for event in tape.truncates())
     assert any(c.args[0].get("type") == "transcript" for c in h.send_to_browser.call_args_list)
     assert h.state.finalized is False
+    assert session_end.await_count == 1
     assert any(
         m.get("item", {}).get("call_id") == "c1" for m in tape.sent if m.get("type") == "conversation.item.create"
     )
@@ -268,20 +273,134 @@ async def test_telephony_fatal_error_ends_call():
     h.request_hangup.assert_awaited_once()
 
 
-async def test_web_survives_provider_drop_mid_stream():
+@pytest.mark.parametrize("drop", [True, False], ids=["dropped", "closed-cleanly"])
+async def test_web_ends_the_call_after_its_audio_when_the_provider_session_goes(drop):
     h = _web_handler(OpenAIRealtimeProvider())
-    tape = _Tape([_audio("A", _WEB_CHUNK)], drop_at_end=True)
-    h.provider_ws = tape
+    h.provider_ws = _Tape([_audio("A", _WEB_CHUNK)], drop_at_end=drop)
 
     await h.send_to_browser_from_openai()
 
-    audio = [c.args[0] for c in h.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
-    assert len(audio) == 1
-    assert h.state.finalized is False
+    frames = [c.args[0] for c in h.send_to_browser.call_args_list]
+    assert [frame["type"] for frame in frames if frame["type"] in ("audio", "call_ended")] == ["audio", "call_ended"]
+    assert [frame["reason"] for frame in frames if frame["type"] == "call_ended"] == ["provider_closed"]
+    assert h.state.finalized is True
+
+
+async def test_web_lets_an_end_already_under_way_finish_when_the_provider_session_goes():
+    h = _web_handler(OpenAIRealtimeProvider())
+    drained = asyncio.Event()
+
+    async def goodbye_still_playing():
+        await drained.wait()
+
+    h._drain_assistant_audio = goodbye_still_playing
+    goodbye = asyncio.create_task(h._end_browser_call("assistant_request"))
+    await asyncio.sleep(0)
+    h.provider_ws = _Tape([_audio("A", _WEB_CHUNK)], drop_at_end=True)
+    pump = asyncio.create_task(h.send_to_browser_from_openai())
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+    assert not pump.done()
+    drained.set()
+    await asyncio.wait_for(asyncio.gather(goodbye, pump), 2)
+
+    endings = [c.args[0]["reason"] for c in h.send_to_browser.call_args_list if c.args[0]["type"] == "call_ended"]
+    assert endings == ["assistant_request"]
+    assert h.state.finalized is True
+
+
+async def test_web_teardown_stops_a_provider_closed_drain_once_the_caller_has_left(monkeypatch, caplog):
+    monkeypatch.setattr(
+        control_plane_module,
+        "REALTIME_WS",
+        replace(control_plane_module.REALTIME_WS, CLOSE_TIMEOUT=0.2),
+    )
+    h = _web_handler(OpenAIRealtimeProvider())
+    tape = _Tape([_audio("A", base64.b64encode(b"\x01\x00" * 24000 * 10).decode())], drop_at_end=True)
+    monkeypatch.setattr(web_call_module, "connect_realtime_ws", AsyncMock(return_value=tape))
+    draining = asyncio.Event()
+    drain = h._drain_assistant_audio
+
+    async def signalled_drain():
+        draining.set()
+        await drain()
+
+    async def caller_leaves():
+        await draining.wait()
+        return orjson.dumps({"type": "end"}).decode()
+
+    async def playing_until_cancelled(seconds):
+        await asyncio.Event().wait()
+
+    async def silence_monitor():
+        await asyncio.Event().wait()
+
+    async def max_duration(limit):
+        await asyncio.Event().wait()
+
+    h.clock.on_wait = playing_until_cancelled
+    h._drain_assistant_audio = signalled_drain
+    h.websocket.receive_text = AsyncMock(side_effect=caller_leaves)
+    h.initialize_session = AsyncMock()
+    h._silence_monitor_loop = silence_monitor
+    h._max_duration_loop = max_duration
+    h._record_session_cost = AsyncMock()
+
+    await asyncio.wait_for(h.handle_session(), 3)
+
+    assert draining.is_set()
+    assert "provider drain timed out" not in caplog.text
+    endings = [c.args[0]["reason"] for c in h.send_to_browser.call_args_list if c.args[0]["type"] == "call_ended"]
+    assert endings == ["client_end"]
+
+
+async def test_web_sends_exactly_one_call_ended_when_the_browser_ends_during_our_goodbye():
+    h = _web_handler(OpenAIRealtimeProvider())
+    drained = asyncio.Event()
+
+    async def goodbye_still_playing():
+        await drained.wait()
+
+    h._drain_assistant_audio = goodbye_still_playing
+    goodbye = asyncio.create_task(h._end_browser_call("assistant_request"))
+    await asyncio.sleep(0)
+    h.websocket.receive_text = AsyncMock(return_value=orjson.dumps({"type": "end"}).decode())
+
+    await h.receive_from_browser()
+    drained.set()
+    await asyncio.wait_for(goodbye, 2)
+
+    endings = [c.args[0]["reason"] for c in h.send_to_browser.call_args_list if c.args[0]["type"] == "call_ended"]
+    assert endings == ["client_end"]
+
+
+async def test_web_a_fatal_provider_error_drains_our_line_and_ends_the_call_once():
+    h = _web_handler(OpenAIRealtimeProvider())
+    drained = asyncio.Event()
+
+    async def line_still_playing():
+        await drained.wait()
+
+    h._drain_assistant_audio = line_still_playing
+    h.provider_ws = _Tape([_audio("A", _WEB_CHUNK), _ERR_FATAL])
+    pump = asyncio.create_task(h.send_to_browser_from_openai())
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+    assert not pump.done() and not h.state.finalized
+    drained.set()
+    await asyncio.wait_for(pump, 2)
+
+    frames = [c.args[0] for c in h.send_to_browser.call_args_list]
+    assert [frame["type"] for frame in frames if frame["type"] in ("error", "call_ended")] == ["error", "call_ended"]
+    assert [frame["reason"] for frame in frames if frame["type"] == "call_ended"] == ["provider_error"]
+    assert h.state.finalized is True
 
 
 async def test_web_recoverable_error_keeps_call_alive():
     h = _web_handler(OpenAIRealtimeProvider())
+    session_end = _keep_session_open(h)
     h._maybe_recover_dead_turn = AsyncMock()
     tape = _Tape([_audio("A", _WEB_CHUNK), _ERR_EMPTY_TEXT, _audio("B", _WEB_CHUNK)])
     h.provider_ws = tape
@@ -289,6 +408,7 @@ async def test_web_recoverable_error_keeps_call_alive():
     await h.send_to_browser_from_openai()
 
     assert h.state.finalized is False
+    assert session_end.await_count == 1
     audio = [c.args[0] for c in h.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
     assert len(audio) == 2
     h._maybe_recover_dead_turn.assert_awaited()
@@ -328,6 +448,7 @@ async def test_telephony_empty_text_loop_reconnects_and_resumes(monkeypatch):
 
 async def test_web_empty_text_loop_reconnects_and_resumes(monkeypatch):
     h = _web_handler(OpenAIRealtimeProvider())
+    session_end = _keep_session_open(h)
     h._cp_play_reengagement = AsyncMock()
     h._cp_push_session_update = AsyncMock()
     h.assistant_config = _replay_config()
@@ -346,6 +467,7 @@ async def test_web_empty_text_loop_reconnects_and_resumes(monkeypatch):
     audio = [c.args[0] for c in h.send_to_browser.call_args_list if c.args[0].get("type") == "audio"]
     assert len(audio) == 1
     assert h.state.finalized is False
+    assert session_end.await_count == 1
 
 
 async def test_a_provider_state_complaint_does_not_kill_the_call():
@@ -457,6 +579,7 @@ async def test_a_spurious_empty_response_does_not_re_prompt_an_answered_turn():
 
 async def test_a_new_caller_turn_reopens_the_dead_turn_ladder():
     h = _web_handler(OpenAIRealtimeProvider())
+    session_end = _keep_session_open(h)
     h._cp_play_reengagement = AsyncMock(return_value=True)
     tape = _Tape(
         [
@@ -476,6 +599,7 @@ async def test_a_new_caller_turn_reopens_the_dead_turn_ladder():
     await h._cp_await_tail()
 
     assert [m for m in tape.sent if m.get("type") == "response.create"]
+    assert session_end.await_count == 1
 
 
 async def test_a_tool_only_response_does_not_count_as_answering_the_caller():
@@ -652,6 +776,7 @@ async def test_transient_provider_reconnect_preserves_context_and_write_receipts
     monkeypatch,
 ):
     h, _chunk, texts = _delivery_leg(leg)
+    session_end = _keep_session_open(h) if leg == "web" else None
     h.realtime = YandexRealtimeProvider()
     h.assistant_config = assistant_config_factory(enabled_integration_connection_ids=[uuid4()])
     h.system_message = "Отвечай только по подтверждённым данным филиала"
@@ -668,7 +793,7 @@ async def test_transient_provider_reconnect_preserves_context_and_write_receipts
             MessageInput(speaker=SpeakerEnum.CALLER, content="Да, и подскажите адрес филиала"),
         ]
     )
-    h._cp_caller_turns = 1
+    h._cp_on_accepted_caller_turn()
     h._cp_play_reengagement = AsyncMock(return_value=True)
     old = _Tape([error])
     h.provider_ws = old
@@ -705,6 +830,7 @@ async def test_transient_provider_reconnect_preserves_context_and_write_receipts
     connect.assert_awaited_once()
     assert h.provider_ws is fresh and old.state.name == "CLOSED"
     assert not h.state.finalized and not h._reconnect_requested
+    assert session_end is None or session_end.await_count == 1
     config = next(event["session"] for event in fresh.sent if event["type"] == "session.update")
     assert h.system_message in config["instructions"]
     restored = [
@@ -814,7 +940,7 @@ async def test_the_debt_ladder_never_gives_up_on_a_session_the_reconnect_is_repl
 
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])
-async def test_a_reconnect_carries_the_callbacks_standing_fact_into_the_fresh_session(leg, monkeypatch):
+async def test_a_reconnect_replays_an_untold_callback_fact_as_the_whisper_it_was(leg, monkeypatch):
     h, _chunk, _texts = _delivery_leg(leg)
     h.realtime = YandexRealtimeProvider()
     h._cp_play_reengagement = AsyncMock(return_value=False)
@@ -831,18 +957,21 @@ async def test_a_reconnect_carries_the_callbacks_standing_fact_into_the_fresh_se
     restored = [
         event["item"]["content"][0]["text"] for event in fresh.sent if event["type"] == "conversation.item.create"
     ]
-    assert any(booked in text and CALLBACK_NOT_TOLD_SUFFIX in text for text in restored)
-    assert not any(text.startswith(WHISPER_PREFIX) for text in restored)
+    assert restored == [f"{WHISPER_PREFIX} {booked}{CALLBACK_NOT_TOLD_SUFFIX}"]
 
 
-async def test_a_reconnect_carries_the_supervisors_hints_into_the_fresh_session(monkeypatch):
+async def test_a_reconnect_replays_a_supervisor_hint_where_it_was_given(monkeypatch):
     h = _telephony_handler()
     h._cp_play_reengagement = AsyncMock(return_value=True)
     hint = "Предложи клиенту запись на субботу со скидкой."
     h.state.messages = [
         MessageInput(speaker=SpeakerEnum.CALLER, content="Хочу записаться на стрижку"),
         MessageBuilder.whisper_message(hint),
+        MessageBuilder.assistant_message("Конечно! На какой день вас записать?"),
+        MessageInput(speaker=SpeakerEnum.CALLER, content="На субботу"),
     ]
+    h._cp_caller_turns = 2
+    h._cp_mark_turn_answered(1)
     h.provider_ws = _Tape([PROVIDER_INTERNAL_ERROR])
     fresh = _Tape([])
     monkeypatch.setattr(control_plane_module, "connect_realtime_ws", AsyncMock(return_value=fresh))
@@ -852,7 +981,12 @@ async def test_a_reconnect_carries_the_supervisors_hints_into_the_fresh_session(
     restored = [
         event["item"]["content"][0]["text"] for event in fresh.sent if event["type"] == "conversation.item.create"
     ]
-    assert any(hint in text for text in restored)
+    assert restored == [
+        "Хочу записаться на стрижку",
+        f"{WHISPER_PREFIX} {hint}",
+        "Конечно! На какой день вас записать?",
+        "На субботу",
+    ]
 
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])
@@ -1158,6 +1292,7 @@ async def test_a_reconnected_failed_route_preserves_the_terminal_reply_contract(
     if leg == "telephony":
         h.call.called_number = "+74951234567"
         h.call.outgoing_number = "+79991234567"
+    h._cp_on_accepted_caller_turn()
     h.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content="Сколько стоят тринадцать лицензий?"))
     h._cp_route_repaired_turn = h._cp_caller_turns
     failure = control_plane_module.ROUTE_UNAVAILABLE_LINE
@@ -1190,7 +1325,7 @@ async def test_a_reconnected_failed_route_preserves_the_terminal_reply_contract(
     assert texts(h) == ([failure] if delivered or compliant else [])
     assert _delivered_audio_count(leg, h) == int(not delivered and compliant)
     assert (h.debt.answered_turn == h._cp_caller_turns) is (delivered or compliant)
-    assert "4500" not in h._build_reconnect_summary()
+    assert "4500" not in h._build_conversation_transcript()
     assert not h._reconnect_requested
 
 
@@ -1247,11 +1382,10 @@ async def test_a_fabricated_tool_result_without_evidence_answers_only_from_fresh
     assert h.provider_ws is replacement and not h.state.finalized
     redrives = [event for event in replacement.sent if event["type"] == "response.create"]
     assert len(redrives) == 1
-    restored = "\n".join(
+    restored = [
         event["item"]["content"][0]["text"] for event in replacement.sent if event["type"] == "conversation.item.create"
-    )
-    assert question in restored and restored.count(prefix) == 1
-    assert "10:00" not in restored and "tool_result" not in restored
+    ]
+    assert restored == [question]
     assert "придумал результат" not in orjson.dumps(redrives).decode()
     async for raw in replacement:
         await h._cp_dispatch_provider_event(raw)

@@ -17,6 +17,7 @@ ARM_TITLES = {
     "alloya": "alloya (our engine)",
     "provider_turns": "Yandex's own turn detection, our audio pipeline",
     "provider_raw": "Yandex's own turn detection, unprocessed caller audio",
+    "alice_answers": "alloya with Alice AI LLM Flash writing the off-band knowledge answers",
 }
 
 
@@ -174,10 +175,10 @@ def render(
         f"# Turn-taking benchmark {benchmark}",
         "",
         f"Real Yandex realtime over the loopback SIP leg into the production bridge and app. {callers}; the noise bed "
-        "of repeat k is identical in every arm, so the arms differ only in how the caller's turns are detected and "
-        "processed. Rates carry 95 % Wilson intervals; reply time runs from the end of the caller's speech to the "
-        "first audible reply. A call that keeps talking past the QA budget still counts in every rate; only a call "
-        "whose record never arrived is left out.",
+        "of repeat k is identical in every arm, so the arms differ only in what each arm below changes. Rates carry "
+        "95 % Wilson intervals; reply time runs from the end of the caller's speech to the first audible reply. A call "
+        "that keeps talking past the QA budget still counts in every rate; only a call whose record never arrived is "
+        "left out.",
         "",
         "Arms: " + "; ".join(f"`{arm}` — {ARM_TITLES.get(arm, arm)}" for arm in arms) + ".",
         "",

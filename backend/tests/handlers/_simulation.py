@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import bisect
+import contextvars
 import logging
 import random
 import selectors
@@ -8,17 +9,20 @@ import struct
 from collections import Counter
 from collections.abc import Callable
 from contextlib import ExitStack, asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
+from uuid import UUID
 
 import numpy as np
 import orjson
 import websockets
 from fastapi.websockets import WebSocketDisconnect
+from pydantic_ai.usage import RunUsage
 
+from src.ai.agents.kb_answer_agent import KbAnswerKindEnum, KbAnswerVerdict
 from src.ai.eou.detector import EndOfUtterance
 from src.config import CONFIG, Config
 from src.enums.assistant import FirstMessageModeEnum
@@ -33,7 +37,8 @@ from src.handlers.call_helpers.compensation import COMPENSATION_PREFIX, Compensa
 from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.pcm_audio import ulaw2lin
 from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
-from src.handlers.call_helpers.state import CallState
+from src.handlers.call_helpers.response_output import ResponseOrigin
+from src.handlers.call_helpers.state import ANSWER_SOURCES, CallState, HeardSourceEnum
 from src.handlers.call_helpers.telephony.events import (
     TelephonyCallerVadEvent,
     TelephonyMarkReceived,
@@ -42,13 +47,22 @@ from src.handlers.call_helpers.telephony.events import (
     TelephonyStreamStarted,
 )
 from src.handlers.call_helpers.telephony.livekit_bridge import PLAYOUT_TAIL_S, PLAYOUT_WATCH_S, WS_CLOSE_CALLER_LEFT
-from src.handlers.call_helpers.tool_dispatch import ToolDispatcher
+from src.handlers.call_helpers.tool_dispatch import ToolDispatcher, file_search_realtime
 from src.handlers.call_helpers.turn_tape import AUDIO_DELTA_EVENTS, TEXT_DELTA_EVENTS, base64_size
 from src.handlers.web_call import WebCallHandler, WebCallState
 from src.infrastructure.speechkit import SPOKEN_LINES, SynthesizedSpeech
 from src.services.cost_tracking import CostService
+from src.services.knowledge_backends import KbAnswer, KbAnswerProgress, finished_kb_answer
 from src.utils.time_utils import utcnow
-from tests.e2e.fake_yandex import FakeYandexRealtime, FaultEnum, SessionShape, WordlessEnum
+from tests._transcript import clip_recognizer
+from tests.e2e.fake_yandex import (
+    FakeYandexRealtime,
+    FaultEnum,
+    NativeSearchEnum,
+    NativeSearchPlan,
+    SessionShape,
+    WordlessEnum,
+)
 from tests.handlers._factories import make_call_handler, make_web_handler
 
 LEGS = ("web", "telephony")
@@ -116,6 +130,21 @@ FAULT_CHOICES = (
     (FaultEnum.NARRATED_SEARCH, (0.0, 0.03)),
 )
 WORDLESS_CHOICES = (WordlessEnum.REISSUE, WordlessEnum.REISSUE, WordlessEnum.EMPTY, WordlessEnum.MISSING)
+KNOWLEDGE_SHARE = 0.5
+KNOWLEDGE_STORE = "vs_simulated"
+KNOWLEDGE_SNIPPET = "Женская стрижка — 1500 рублей. Мужская стрижка — 1200 рублей."
+KNOWLEDGE_SENTENCES = ("Женская стрижка стоит тысячу пятьсот рублей. ", "Мужская стоит тысячу двести.")
+TWO_SENTENCE_SHARE = 0.5
+NATIVE_SEARCH_SHARES = (0.5, 0.8, 1.0)
+NATIVE_SEARCH_PAIRS = 542
+NARRATED_FIRST_PASSES = 26
+NARRATED_SHARE = NARRATED_FIRST_PASSES / NATIVE_SEARCH_PAIRS
+SEARCH_SECONDS = ((1.3, 2.0), (2.0, 3.0), (3.0, 5.8))
+SEARCH_WEIGHTS = (0.89, 0.1, 0.01)
+NARRATION_MS = (1500, 3000)
+SPEECH_CANCEL_SECONDS = (0.2, 0.6)
+UNANSWERED_FAULTS = frozenset({FaultEnum.SILENT, FaultEnum.EMPTY_TEXT})
+SPEAKING_CLIP: contextvars.ContextVar[str | None] = contextvars.ContextVar("speaking_clip", default=None)
 
 
 OPEN_FINDINGS = {
@@ -123,6 +152,15 @@ OPEN_FINDINGS = {
         "a reply requested for an early-committed fragment inherits the continuation's authority at response.created, "
         "and on the carrier a caller who talks over our playout in slow fragments has each fragment answered until "
         "the next one is confirmed; rebinding responses to requests awaits the founder (docs/quality.md)"
+    ),
+    "narration_unanswered_after_a_lost_request": (
+        "a request the provider never answered (a re-ask Yandex coalesced, a silent or failed request) stays counted "
+        "until the session ends, so Max's own answer after a spoken lookup is taken for the reply to it and silenced; "
+        "counting requests the way Yandex coalesces them awaits the founder with the rebinding above (docs/quality.md)"
+    ),
+    "narration_unanswered_after_reconnect": (
+        "a reconnect between Max's spoken lookup and the answer it creates by itself leaves the turn settled by the "
+        "lookup, so nothing re-drives the question (docs/voice.md, reconnect history)"
     ),
 }
 
@@ -157,6 +195,15 @@ class ProviderTiming:
 
 
 @dataclass(frozen=True)
+class KnowledgeTiming:
+    native_search: float
+    our_search: tuple[float, float]
+    first_sentence: tuple[float, float]
+    answer_rest: tuple[float, float]
+    verdict: tuple[float, float]
+
+
+@dataclass(frozen=True)
 class Scenario:
     seed: int
     leg: str
@@ -173,6 +220,7 @@ class Scenario:
     tts_latency: tuple[float, float]
     tts_failure: float
     warm_lines: bool
+    knowledge: KnowledgeTiming | None
 
 
 @dataclass(frozen=True)
@@ -191,6 +239,7 @@ class SimulationOutcome:
     compensations: Counter[str]
     faults: Counter[str]
     commands: Counter[str]
+    knowledge: Counter[str]
     tape: list[dict]
 
 
@@ -211,6 +260,19 @@ def caller_turn(rng: random.Random, phrase: str, chars_per_second: float) -> Cal
         pauses=tuple(round(rng.uniform(0.15, 1.4), 3) for _ in range(pieces - 1)),
         lead=round(rng.uniform(0.2, 2.5), 3),
         barge_after=round(rng.uniform(0.2, 1.5), 3) if rng.random() < 0.15 else None,
+    )
+
+
+def knowledge_timing(seed: int) -> KnowledgeTiming | None:
+    rng = random.Random(f"knowledge:{seed}")
+    if rng.random() >= KNOWLEDGE_SHARE:
+        return None
+    return KnowledgeTiming(
+        native_search=rng.choice(NATIVE_SEARCH_SHARES),
+        our_search=(0.3, round(rng.uniform(0.5, 1.2), 3)),
+        first_sentence=(0.4, round(rng.uniform(0.8, 2.5), 3)),
+        answer_rest=(0.0, 0.4),
+        verdict=(0.2, 0.6),
     )
 
 
@@ -242,6 +304,7 @@ def make_scenario(seed: int, leg: str) -> Scenario:
         tts_latency=(0.08, round(rng.uniform(0.2, 0.9), 3)),
         tts_failure=rng.choice((0.0, 0.0, 0.05)),
         warm_lines=rng.random() < 0.8,
+        knowledge=knowledge_timing(seed),
     )
 
 
@@ -341,8 +404,10 @@ class LogCapture(logging.Handler):
         if message.startswith(COMPENSATION_PREFIX):
             kind = message.split()[1]
             self.world.compensations[kind] += 1
-            if kind == CompensationEnum.SESSION_ABANDONED:
-                self.world.abandoned_at.append(self.world.now)
+            if kind == CompensationEnum.KB_ANSWER_CUT:
+                self.world.answer_cuts += 1
+            if kind == CompensationEnum.SESSION_ABANDONED and not any(link.live for link in self.world.links):
+                self.world.abandoned_between_sessions.append(self.world.now)
         if record.levelno < logging.ERROR:
             return
         error = record.exc_info[1] if record.exc_info else None
@@ -358,6 +423,7 @@ class ProviderLink:
         self.to_engine: asyncio.Queue[tuple[str, str] | None] = asyncio.Queue()
         self.to_fake: asyncio.Queue[tuple[str, float] | None] = asyncio.Queue()
         self.buffered: set[int] = set()
+        self.heard_words = 0
         self.last_down = world.now
         self.last_up = world.now
         self.streaming: set[str | None] = set()
@@ -366,6 +432,7 @@ class ProviderLink:
         self.opened_at = world.now
         self.adopted_at: float | None = None
         self.ended_at: float | None = None
+        self.lost_requests = 0
         self.engine = EngineEnd(self)
         self.peer = FakeEnd(self)
 
@@ -377,12 +444,9 @@ class ProviderLink:
         if self.ended_at is None:
             self.ended_at = self.world.now
 
-    def live_at(self, moment: float) -> bool:
-        return (
-            self.adopted_at is not None
-            and self.adopted_at <= moment
-            and (self.ended_at is None or self.ended_at > moment)
-        )
+    @property
+    def live(self) -> bool:
+        return self.adopted_at is not None and self.ended_at is None
 
     def down_time(self, event: dict) -> float:
         timing = self.world.scenario.provider
@@ -473,6 +537,7 @@ class FakeEnd:
         message, frame_id = delivered
         if frame_id:
             self.link.buffered.add(frame_id)
+            self.link.world.fake.heard_caller_speech()
         elif message.startswith('{"type":"input_audio_buffer.clear"'):
             self.link.buffered.clear()
         return message
@@ -493,6 +558,8 @@ class SimulatedYandex(FakeYandexRealtime):
         self.world = world
         self.drawn: FaultEnum | None = None
         self.implicit_pending = False
+        self.searching: str | None = None
+        self.heard_while_searching: set[str] = set()
         super().__init__()
         self.configure(world.scenario.shape)
 
@@ -503,8 +570,10 @@ class SimulatedYandex(FakeYandexRealtime):
         self._buffer_ms = 0.0
         self._buffer = bytearray()
         self.manual_turns = False
+        self.file_search = False
         self._streaming_rid = None
         self._cancelled_rid = None
+        self.searching = None
         await super()._handler(ws)
 
     async def _transcribe_committed_turn(self, ws) -> None:
@@ -512,7 +581,7 @@ class SimulatedYandex(FakeYandexRealtime):
         self._buffer.clear()
         self._item_seq += 1
         item = f"item_heard_{self._item_seq}"
-        words = self.world.take_heard_words(ws.link.buffered)
+        words = self.world.take_heard_words(ws.link)
         if words:
             self._script_idx += 1
         if self.transcribe_on_create:
@@ -529,7 +598,7 @@ class SimulatedYandex(FakeYandexRealtime):
         if self.implicit_pending:
             self.implicit_pending = False
             item = self._pending_items[-1][0]
-            if words := self.world.take_heard_words(ws.link.buffered):
+            if words := self.world.take_heard_words(ws.link):
                 self._pending_items[-1] = (item, words, True)
                 self._script_idx += 1
         self.world.emitted = " ".join(words for _, words, _ in self._pending_items if words)
@@ -538,7 +607,74 @@ class SimulatedYandex(FakeYandexRealtime):
     async def _respond(self, ws, answering_caller: bool) -> None:
         self.audio_ms = self.world.reply_ms()
         self.drawn = self.world.draw_fault()
+        if self.drawn in UNANSWERED_FAULTS:
+            ws.link.lost_requests += 1
+        self.native_search = self.world.draw_native_search()
+        if self.native_search is not None:
+            self.search_ms = self.world.search_ms()
+            self.narration_ms = self.world.narration_ms()
         await super()._respond(ws, answering_caller)
+
+    async def _search_natively(self, ws, rid: str, item: str, plan: NativeSearchPlan) -> None:
+        self.world.knowledge[f"first_pass_{plan.first_pass.value}"] += 1
+        if plan.first_pass is NativeSearchEnum.NARRATED:
+            self.world.narrations.add(item)
+        await super()._search_natively(ws, rid, item, plan)
+
+    async def _search_silently(self, ws, rid: str, search_ms: int) -> bool:
+        self.searching = rid
+        try:
+            searched = await super()._search_silently(ws, rid, search_ms)
+        finally:
+            if self.searching == rid:
+                self.searching = None
+        if not searched:
+            self.world.knowledge["search_cut"] += 1
+        return searched
+
+    async def _answer_unrequested(self, ws, rid: str, item: str, answer_ms: int) -> None:
+        self.world.knowledge["second_pass"] += 1
+        self.world.continuation_links[rid] = ws.link
+        await super()._answer_unrequested(ws, rid, item, answer_ms)
+
+    async def _speak(
+        self,
+        ws,
+        rid: str,
+        item: str,
+        chunks: tuple[str, ...],
+        audio_ms: int,
+        answering_caller: bool,
+    ) -> None:
+        self.world.item_responses[item] = rid
+        await super()._speak(ws, rid, item, chunks, audio_ms, answering_caller)
+
+    def _drop_request(self, ws) -> None:
+        super()._drop_request(ws)
+        ws.link.lost_requests += 1
+        self.world.knowledge["request_dropped"] += 1
+
+    def _release_continuation(self, ws, rid: str) -> None:
+        if self._cancelled_rid == rid or ws.link.ended_at is not None:
+            super()._release_continuation(ws, rid)
+            return
+        self.world.loop.call_at(ws.link.last_down, super()._release_continuation, ws, rid)
+
+    def heard_caller_speech(self) -> None:
+        rid = self.searching
+        if rid is None or rid in self.heard_while_searching:
+            return
+        self.heard_while_searching.add(rid)
+        self.world.loop.call_later(
+            draw(self.world.stream("speech-cancel"), SPEECH_CANCEL_SECONDS),
+            self.cut_search,
+            rid,
+        )
+
+    def cut_search(self, rid: str) -> None:
+        if self.searching == rid:
+            self._cancelled_rid = rid
+            self.world.knowledge["search_cut_by_speech"] += 1
 
     def _take_fault(self, fault: FaultEnum) -> bool:
         if self.drawn is not fault:
@@ -591,7 +727,7 @@ class Browser:
             self.world.sent_rows.append((self.world.now, data["sequence"], data["speaker"], data.get("text") or ""))
         kind = str(data.get("type"))
         self.last_down = max(self.world.now + self.world.client_delay(kind), self.last_down + DELIVERY_EPSILON)
-        self.world.loop.call_at(self.last_down, self.receive, data)
+        self.world.loop.call_at(self.last_down, self.receive, data, SPEAKING_CLIP.get())
 
     def send(self, message: str, kind: str) -> None:
         if not self.open:
@@ -602,12 +738,12 @@ class Browser:
     def report(self, message: dict) -> None:
         self.send(orjson.dumps(message).decode(), str(message["type"]))
 
-    def receive(self, data: dict) -> None:
+    def receive(self, data: dict, clip: str | None) -> None:
         if not self.open:
             return
         match data.get("type"):
             case "audio":
-                self.play(data["audio"], data.get("item_id"))
+                self.play(data["audio"], data.get("item_id"), clip)
             case "stop_playback":
                 self.stop()
             case "user_speaking":
@@ -624,7 +760,7 @@ class Browser:
             case _:
                 self.world.frames.append(data)
 
-    def play(self, audio: str, item: str | None) -> None:
+    def play(self, audio: str, item: str | None, clip: str | None) -> None:
         now = self.world.now
         idle = self.next_start < now
         if idle:
@@ -632,9 +768,7 @@ class Browser:
             self.world.audible_from = now
             self.world.spans.append([now, now])
         seconds = base64_size(audio) / (BROWSER_RATE * 2)
-        if item is not None:
-            first, total = self.world.items.get(item, (now, 0.0))
-            self.world.items[item] = (first, total + seconds)
+        self.world.heard(item or clip, now, seconds)
         if idle or (item is not None and item != self.item):
             self.item = item
             self.utterance_start = self.next_start
@@ -693,6 +827,50 @@ class Browser:
         while self.open:
             self.send(self.speech_frame() if self.world.speaking else self.silence, "audio")
             await asyncio.sleep(FRAME_SECONDS)
+
+
+async def knowledge_tools(dispatcher: ToolDispatcher) -> list[dict]:
+    dispatcher.has_knowledge = True
+    dispatcher.knowledge_checked = True
+    dispatcher.vector_store_id = KNOWLEDGE_STORE
+    return [file_search_realtime(KNOWLEDGE_STORE)]
+
+
+class SimulatedKnowledge:
+    def __init__(self, world: "World") -> None:
+        self.world = world
+
+    @property
+    def timing(self) -> KnowledgeTiming:
+        assert self.world.scenario.knowledge is not None
+        return self.world.scenario.knowledge
+
+    async def search(self, vector_store_id: str, query: str) -> str:
+        await asyncio.sleep(draw(self.world.stream("our-search"), self.timing.our_search))
+        return KNOWLEDGE_SNIPPET
+
+    async def answer(
+        self,
+        vector_store_id: str,
+        query: str,
+        history: str,
+        realtime_model: str,
+        instructions: str,
+        progress: KbAnswerProgress,
+    ) -> KbAnswer:
+        rng = self.world.stream("our-answer")
+        sentences = KNOWLEDGE_SENTENCES if rng.random() < TWO_SENTENCE_SHARE else KNOWLEDGE_SENTENCES[:1]
+        await asyncio.sleep(draw(rng, self.timing.first_sentence))
+        progress.note_delta(sentences[0])
+        for sentence in sentences[1:]:
+            await asyncio.sleep(draw(rng, self.timing.answer_rest))
+            progress.note_delta(sentence)
+        self.world.knowledge["our_answer_written"] += 1
+        return finished_kb_answer(progress.text, 1900, 20)
+
+    async def check(self, prompt: str) -> SimpleNamespace:
+        await asyncio.sleep(draw(self.world.stream("answer-check"), self.timing.verdict))
+        return SimpleNamespace(output=KbAnswerVerdict(kind=KbAnswerKindEnum.INFORMATION), usage=RunUsage())
 
 
 @dataclass(frozen=True)
@@ -766,7 +944,10 @@ class Carrier:
     async def send_audio(self, websocket: object, payload: str) -> bool:
         if not self.open:
             return False
-        self.down(partial(self.play, base64_size(payload) / CARRIER_RATE, self.world.sending_item), "media")
+        self.down(
+            partial(self.play, base64_size(payload) / CARRIER_RATE, self.world.sending_item, SPEAKING_CLIP.get()),
+            "media",
+        )
         return True
 
     async def send_mark(self, websocket: object, name: str) -> bool:
@@ -781,7 +962,7 @@ class Carrier:
         self.down(self.vad.reset, "reset_vad")
         return self.open
 
-    def play(self, seconds: float, item: str | None) -> None:
+    def play(self, seconds: float, item: str | None, clip: str | None) -> None:
         if not self.open:
             return
         now = self.world.now
@@ -789,9 +970,7 @@ class Carrier:
             self.queued_until = now
             self.world.audible_from = now
             self.world.spans.append([now, now])
-        if item is not None:
-            first, total = self.world.items.get(item, (now, 0.0))
-            self.world.items[item] = (first, total + seconds)
+        self.world.heard(item or clip, now, seconds)
         self.queued_until += seconds
         self.world.audible_until = self.queued_until
         self.world.spans[-1][1] = self.queued_until
@@ -869,17 +1048,26 @@ class World:
         self.speaking = False
         self.turn_complete = True
         self.spoken: list[tuple[float, float, str]] = []
-        self.heard_words = 0
         self.turn_starts: list[float] = []
         self.turn_ends: list[float] = []
         self.spans: list[list[float]] = []
         self.items: dict[str, tuple[float, float]] = {}
+        self.clips: dict[str, HeardSourceEnum] = {}
+        self.clip_turns: dict[str, int] = {}
+        self.unfinished_clips: set[str] = set()
+        self.answer_cuts = 0
+        self.item_responses: dict[str, str] = {}
+        self.response_origins: dict[str, ResponseOrigin | None] = {}
+        self.continuation_links: dict[str, ProviderLink] = {}
+        self.continuations_counted_as_requested: list[tuple[float, ProviderLink]] = []
+        self.narrations: set[str] = set()
+        self.knowledge: Counter[str] = Counter()
         self.audible_from = 0.0
         self.audible_until = 0.0
         self.hung_up_at: float | None = None
         self.engine_ended_at: float | None = None
         self.unplayed_at_close = 0.0
-        self.abandoned_at: list[float] = []
+        self.abandoned_between_sessions: list[float] = []
         self.transcribed: list[tuple[float, str]] = []
         self.emitted = ""
         self.commands: list[tuple[float, str]] = []
@@ -894,6 +1082,7 @@ class World:
         self.tasks: set[asyncio.Task] = set()
         self.links: list[ProviderLink] = []
         self.fake = SimulatedYandex(self)
+        self.knowledge_base = SimulatedKnowledge(self)
         self.client: Browser | Carrier = Browser(self) if scenario.leg == "web" else Carrier(self)
         self.handler: WebCallHandler | CallWebSocketHandler | None = None
         self.scorer = self.score_window
@@ -915,6 +1104,9 @@ class World:
             self.streams[name] = random.Random(f"{name}:{self.scenario.seed}")
         return self.streams[name]
 
+    def uuid(self) -> UUID:
+        return UUID(int=self.stream("uuid").getrandbits(128), version=4)
+
     def client_delay(self, kind: str) -> float:
         return self.scenario.client_network + self.stream(f"client-network:{kind}").expovariate(250.0)
 
@@ -924,6 +1116,65 @@ class World:
     def reply_ms(self) -> int:
         low, high = self.scenario.provider.reply_ms
         return self.stream("reply-length").randint(low, high)
+
+    def draw_native_search(self) -> NativeSearchEnum | None:
+        knowledge = self.scenario.knowledge
+        if knowledge is None:
+            return None
+        rng = self.stream("native-search")
+        if rng.random() >= knowledge.native_search:
+            return None
+        return NativeSearchEnum.NARRATED if rng.random() < NARRATED_SHARE else NativeSearchEnum.EMPTY
+
+    def search_ms(self) -> int:
+        rng = self.stream("native-search-time")
+        return round(draw(rng, rng.choices(SEARCH_SECONDS, SEARCH_WEIGHTS)[0]) * 1000)
+
+    def narration_ms(self) -> int:
+        return self.stream("narration-length").randint(*NARRATION_MS)
+
+    def heard(self, label: str | None, now: float, seconds: float) -> None:
+        if label is None:
+            return
+        first, total = self.items.get(label, (now, 0.0))
+        self.items[label] = (first, total + seconds)
+
+    def label_clip(self, source: HeardSourceEnum, caller_turn: int) -> str:
+        label = f"ours-{len(self.clips) + 1}"
+        self.clips[label] = source
+        self.clip_turns[label] = caller_turn
+        return label
+
+    def answer_turn(self, label: str) -> int | None:
+        if label in self.clips:
+            return self.clip_turns[label]
+        origin = self.response_origins.get(self.item_responses.get(label, ""))
+        return None if origin is None else origin.caller_turn
+
+    def is_answer(self, label: str) -> bool:
+        if label in self.clips:
+            return self.clips[label] in ANSWER_SOURCES and label not in self.unfinished_clips
+        return label not in self.narrations
+
+    def answers_between(self, start: float, end: float) -> list[tuple[float, str]]:
+        return sorted(
+            (first, label)
+            for label, (first, seconds) in self.items.items()
+            if start < first < end and seconds >= ANSWER_MIN_SECONDS and self.is_answer(label)
+        )
+
+    def narrations_between(self, start: float, end: float) -> list[float]:
+        return sorted(
+            first
+            for label, (first, seconds) in self.items.items()
+            if label in self.narrations and start < first < end and seconds >= ANSWER_MIN_SECONDS
+        )
+
+    def awaiting_the_answer(self, since: float) -> bool:
+        narrated = self.narrations_between(since, self.now + FRAME_SECONDS)
+        if not narrated:
+            return False
+        return not any(first > narrated[0] for first, _ in self.answers_between(since, self.now + FRAME_SECONDS))
 
     def draw_fault(self) -> FaultEnum | None:
         rng = self.stream("fault")
@@ -945,12 +1196,13 @@ class World:
         last = bisect.bisect_left(self.frame_starts, end - DELIVERY_EPSILON)
         return range(first, max(first, last + 1))
 
-    def take_heard_words(self, buffered: set[int]) -> str:
+    def take_heard_words(self, link: ProviderLink) -> str:
         taken = []
+        buffered = link.buffered
         newest = max(buffered, default=0)
         captured_until = self.frame_starts[-1] + FRAME_SECONDS if self.frame_starts else 0.0
-        while self.heard_words < len(self.spoken):
-            start, end, word = self.spoken[self.heard_words]
+        while link.heard_words < len(self.spoken):
+            start, end, word = self.spoken[link.heard_words]
             if end > captured_until + DELIVERY_EPSILON:
                 break
             frames = self.word_frames(start, end)
@@ -958,7 +1210,7 @@ class World:
                 taken.append(word)
             elif frames and frames[-1] > newest:
                 break
-            self.heard_words += 1
+            link.heard_words += 1
         buffered.clear()
         return " ".join(taken)
 
@@ -1027,12 +1279,20 @@ class World:
 
     def patches(self) -> ExitStack:
         stack = ExitStack()
+        if self.scenario.knowledge is None:
+            stack.enter_context(patch.object(ToolDispatcher, "build_tools", AsyncMock(return_value=[])))
+        else:
+            knowledge = self.knowledge_base
+            stack.enter_context(patch.object(ToolDispatcher, "build_tools", knowledge_tools))
+            stack.enter_context(patch.object(control_plane, "get_knowledge_backend", Mock(return_value=knowledge)))
+            stack.enter_context(patch.object(control_plane, "kb_answer_agent", SimpleNamespace(run=knowledge.check)))
         stack.enter_context(patch.object(control_plane, "score_caller_window", self.scorer))
+        stack.enter_context(patch.object(control_plane, "uuid4", self.uuid))
         stack.enter_context(patch.object(control_plane, "synthesize_timed_line", self.synthesize))
+        stack.enter_context(patch.object(control_plane, "transcribe_clip", clip_recognizer(())))
         stack.enter_context(patch.object(control_plane, "connect_realtime_ws", self.connect))
         stack.enter_context(patch.object(web_call_module, "connect_realtime_ws", self.connect))
         stack.enter_context(patch.object(CostService, "record_cost", self.record_cost))
-        stack.enter_context(patch.object(ToolDispatcher, "build_tools", AsyncMock(return_value=[])))
         stack.enter_context(patch.object(asyncio, "to_thread", self.to_thread))
         stack.enter_context(patch.object(CONFIG, "MANUAL_REPLY_DELAY_MS", PRODUCTION_REPLY_DELAY_MS))
         stack.enter_context(patch.object(call_module, "connect_realtime_ws", self.connect))
@@ -1104,7 +1364,11 @@ class World:
                 await self.until(lambda turn=turn: self.audible_for() >= turn.barge_after, scenario.patience)
             else:
                 await self.until(
-                    lambda since=since, turn=turn: self.heard_since(since) and self.quiet_for() >= turn.lead,
+                    lambda since=since, turn=turn: (
+                        self.heard_since(since)
+                        and self.quiet_for() >= turn.lead
+                        and not self.awaiting_the_answer(since)
+                    ),
                     scenario.patience,
                 )
             if not self.client.open:
@@ -1112,7 +1376,11 @@ class World:
             await self.say(turn)
         since = self.turn_ends[-1]
         await self.until(
-            lambda: self.heard_since(since) and self.quiet_for() >= scenario.hangup_lead,
+            lambda: (
+                self.heard_since(since)
+                and self.quiet_for() >= scenario.hangup_lead
+                and not self.awaiting_the_answer(since)
+            ),
             scenario.patience,
         )
         if self.client.open:
@@ -1156,15 +1424,57 @@ def engine_under_simulation(
     handler._control_task = None
     handler._routed_this_utterance = False
     handler._launch_control_decision = Mock()
-    handler._cp_launch_kb_prefetch = Mock()
-    handler._cp_launch_kb_speculation = Mock()
     forward = handler._cp_leg_forward_caller_pcm
+    play = handler._cp_play_pcm
+    note_started = handler._cp_note_response_started
+    deliver = handler._cp_deliver_off_band_answer
 
     async def forward_tracked(pcm: bytes, rate: int) -> None:
         world.forwarding = world.frame_id_of(pcm)
         await forward(pcm, rate)
 
+    async def play_labelled(
+        speech: SynthesizedSpeech,
+        rate: int,
+        text: str,
+        origin: ResponseOrigin | None,
+        source: HeardSourceEnum,
+        continuation: asyncio.Task | None,
+    ) -> bool:
+        turn = origin.caller_turn if origin is not None else handler._cp_caller_turns
+        token = SPEAKING_CLIP.set(world.label_clip(source, turn))
+        try:
+            return await play(speech, rate, text, origin, source, continuation)
+        finally:
+            SPEAKING_CLIP.reset(token)
+
+    async def deliver_tracked(
+        ws: object,
+        origin: tuple[int, int],
+        query: str,
+        prepared: control_plane.Playable,
+        source: str,
+    ) -> bool:
+        clips, cuts = len(world.clips), world.answer_cuts
+        delivered = await deliver(ws, origin, query, prepared, source)
+        if world.answer_cuts > cuts:
+            world.unfinished_clips.update(list(world.clips)[clips:])
+        return delivered
+
+    def note_started_tracked(response_id: str | None) -> None:
+        counted = handler.turn.reply_requests_outstanding > 0
+        note_started(response_id)
+        if response_id is None:
+            return
+        world.response_origins[response_id] = (handler._cp_response_origins or {}).get(response_id)
+        link = world.continuation_links.get(response_id)
+        if counted and link is not None:
+            world.continuations_counted_as_requested.append((world.now, link))
+
     handler._cp_leg_forward_caller_pcm = forward_tracked
+    handler._cp_play_pcm = play_labelled
+    handler._cp_note_response_started = note_started_tracked
+    handler._cp_deliver_off_band_answer = deliver_tracked
     return handler
 
 
@@ -1274,16 +1584,49 @@ def check_liveness(world: World) -> None:
 
 
 def check_single_answer(world: World) -> None:
-    ended = min(moment for moment in (world.hung_up_at, world.engine_ended_at, world.now) if moment is not None)
-    for index, finished in enumerate(world.turn_ends):
-        following = world.turn_starts[index + 1] if index + 1 < len(world.turn_starts) else ended
-        answers = sorted(
-            item
-            for item, (first, seconds) in world.items.items()
-            if finished < first < following and seconds >= ANSWER_MIN_SECONDS
+    for index, (_, finished, following) in enumerate(turn_windows(world)):
+        heard = world.answers_between(finished, following)
+        labels = [label for _, label in heard]
+        over_ours, before_ours = [], []
+        for began, ours in heard:
+            if ours not in world.clips:
+                continue
+            turn = world.answer_turn(ours)
+            for first, label in heard:
+                if label == ours or world.answer_turn(label) != turn:
+                    continue
+                if first > began:
+                    over_ours.append(label)
+                elif label not in world.clips:
+                    before_ours.append(label)
+        if over_ours:
+            world.violation("answer_over_ours", f"caller turn {index + 1} heard {over_ours} after our answer began")
+        elif before_ours:
+            world.violation("ours_over_an_answer", f"caller turn {index + 1} heard our answer after {before_ours}")
+        elif len(heard) > 1:
+            world.violation("double_answer", f"caller turn {index + 1} earned {len(heard)} answers: {sorted(labels)}")
+
+
+def check_narrations_answered(world: World) -> None:
+    turns = world.scenario.turns
+    for index, (_, finished, following) in enumerate(turn_windows(world)):
+        narrated = world.narrations_between(finished, following)
+        if not narrated or any(first > narrated[0] for first, _ in world.answers_between(finished, following)):
+            continue
+        if index + 1 < len(world.turn_starts) and turns[index + 1].barge_after is not None:
+            continue
+        reconnected = any(narrated[0] < link.opened_at < following for link in world.links[1:])
+        miscounted = any(
+            narrated[0] <= moment < following and link.lost_requests
+            for moment, link in world.continuations_counted_as_requested
         )
-        if len(answers) > 1:
-            world.violation("double_answer", f"caller turn {index + 1} earned {len(answers)} answers: {answers}")
+        if reconnected:
+            kind = "narration_unanswered_after_reconnect"
+        elif miscounted:
+            kind = "narration_unanswered_after_a_lost_request"
+        else:
+            kind = "narration_unanswered"
+        world.violation(kind, f"caller turn {index + 1} heard only the lookup that began at {narrated[0]:.2f} s")
 
 
 def check_transcript(world: World) -> None:
@@ -1350,13 +1693,17 @@ def check_browser_transcript(world: World) -> None:
 
 def check_caller_words(world: World) -> None:
     callers = [message.content for message in world.handler.state.messages if message.speaker is SpeakerEnum.CALLER]
+    rejected = [entry["raw"] for entry in world.handler.tape.to_list() if entry["kind"] == "reject"]
     ended = min(moment for moment in (world.hung_up_at, world.engine_ended_at, world.now) if moment is not None)
     for moment, words in world.transcribed:
         if moment >= ended - 1.0:
             continue
         holders = [text for text in callers if words in text]
         if not holders:
-            world.violation("caller_words_lost", f"{words!r} never reached the transcript {callers}")
+            kind = (
+                "caller_words_rejected_as_ambiguous" if any(words in raw for raw in rejected) else "caller_words_lost"
+            )
+            world.violation(kind, f"{words!r} never reached the transcript {callers}")
         elif len(holders) > 1 and len(words.split()) >= DUPLICATE_MIN_WORDS:
             world.violation("caller_words_duplicated", f"{words!r} in {len(holders)} rows")
 
@@ -1364,9 +1711,8 @@ def check_caller_words(world: World) -> None:
 def check_own_lines(world: World) -> None:
     if world.unplayed_at_close > CUT_TOLERANCE_SECONDS:
         world.violation("cut_own_line", f"the engine hung up with {world.unplayed_at_close:.2f} s of its line unplayed")
-    for moment in world.abandoned_at:
-        if not any(link.live_at(moment) for link in world.links):
-            world.violation("gave_up_during_reconnect", f"the session was abandoned at {moment:.3f} s between sessions")
+    for moment in world.abandoned_between_sessions:
+        world.violation("gave_up_during_reconnect", f"the session was abandoned at {moment:.3f} s between sessions")
 
 
 def check_tripwires(world: World) -> None:
@@ -1387,10 +1733,23 @@ async def simulated_call(world: World) -> SimulationOutcome:
     gaps = reply_gaps(world)
     check_liveness(world)
     check_single_answer(world)
+    check_narrations_answered(world)
     check_transcript(world)
     check_own_lines(world)
     check_tripwires(world)
     return outcome(world, gaps)
+
+
+def knowledge_heard(world: World) -> Counter[str]:
+    heard = Counter(world.knowledge)
+    for label, (_, seconds) in world.items.items():
+        if seconds < ANSWER_MIN_SECONDS:
+            continue
+        if label in world.narrations:
+            heard["narration_heard"] += 1
+        elif world.clips.get(label) is HeardSourceEnum.OFF_BAND_ANSWER:
+            heard["our_answer_cut" if label in world.unfinished_clips else "our_answer_heard"] += 1
+    return heard
 
 
 def outcome(world: World, gaps: list[float]) -> SimulationOutcome:
@@ -1402,13 +1761,16 @@ def outcome(world: World, gaps: list[float]) -> SimulationOutcome:
         compensations=world.compensations,
         faults=world.faults,
         commands=Counter(kind for _, kind in world.commands),
+        knowledge=knowledge_heard(world),
         tape=world.handler.tape.to_list() if world.handler is not None else [],
     )
 
 
-def simulate(seed: int, leg: str) -> SimulationOutcome:
+def simulate(seed: int, leg: str, cancel_on_uncommitted_audio: bool) -> SimulationOutcome:
     loop = SimulatedLoop()
-    world = World(make_scenario(seed, leg), loop)
+    scenario = make_scenario(seed, leg)
+    scenario = replace(scenario, shape=replace(scenario.shape, cancel_on_uncommitted_audio=cancel_on_uncommitted_audio))
+    world = World(scenario, loop)
     capture = LogCapture(world)
     SPOKEN_LINES.clear()
     root = logging.getLogger()

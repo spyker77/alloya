@@ -18,6 +18,7 @@ from tests.handlers._factories import DrivenClock, make_web_handler
 from tests.handlers._simulation import LEGS, simulate
 
 CROSS_CHECK_SEEDS = range(40)
+TAPE_VISIBLE_DOUBLES = frozenset({"double_answer", "answer_over_ours"})
 
 
 def test_the_tape_records_every_kind_in_order_with_milliseconds():
@@ -244,6 +245,25 @@ def test_two_delivered_replies_to_one_turn_are_a_double_reply():
     assert [anomaly.kind for anomaly in tape_anomalies([*tape, _end(8000)])] == [TapeAnomalyEnum.DOUBLE_REPLY]
 
 
+def test_a_reply_the_provider_continued_itself_is_one_reply():
+    continued = {"kind": "stage", "at_ms": 4800, "caller_turn": 1, "stage": TurnStageEnum.PROVIDER_CONTINUED.value}
+    tape = [*_spoke(2500), _commit(2600, False), _delivered(3500, "item_1", 1200), continued]
+
+    assert tape_anomalies([*tape, _delivered(5000, "item_2", 900), _end(8000)]) == []
+    doubled = [*tape, _delivered(5000, "item_2", 900), _delivered(6500, "item_3", 900), _end(9000)]
+    assert [anomaly.kind for anomaly in tape_anomalies(doubled)] == [TapeAnomalyEnum.DOUBLE_REPLY]
+
+
+def test_a_provider_reply_heard_after_our_answer_began_is_a_double_reply():
+    ours = {"kind": "stage", "at_ms": 3200, "caller_turn": 1, "stage": TurnStageEnum.RESCUE_PLAYBACK.value}
+    tape = [*_spoke(2500), _commit(2600, False)]
+
+    doubled = [*tape, ours, _delivered(4000, "item_1", 900), _end(8000)]
+    assert [anomaly.kind for anomaly in tape_anomalies(doubled)] == [TapeAnomalyEnum.DOUBLE_REPLY]
+    corrected = [*tape, _delivered(3000, "item_1", 900), ours, _end(8000)]
+    assert tape_anomalies(corrected) == []
+
+
 def test_speech_that_never_committed_and_met_silence_is_unanswered():
     tape = [*_spoke(2500), _end(2500 + UNANSWERED_MS)]
 
@@ -254,12 +274,12 @@ def test_the_tape_detector_finds_what_the_simulator_knows_happened():
     misses = []
     for leg in LEGS:
         for seed in CROSS_CHECK_SEEDS:
-            outcome = simulate(seed, leg)
+            outcome = simulate(seed, leg, False)
             truth = {violation.kind for violation in outcome.violations}
             found = {anomaly.kind.value for anomaly in tape_anomalies(outcome.tape)}
             if "provisional_turn_unheard" in truth and "provisional_turn_unheard" not in found:
                 misses.append((leg, seed, "provisional_turn_unheard"))
-            if ("double_answer" in truth) != ("double_reply" in found):
+            if "ours_over_an_answer" not in truth and bool(truth & TAPE_VISIBLE_DOUBLES) != ("double_reply" in found):
                 misses.append((leg, seed, "double_reply"))
             unheard = "unheard_caller" in truth
             if unheard and not found & {"caller_unanswered", "provisional_turn_unheard"}:

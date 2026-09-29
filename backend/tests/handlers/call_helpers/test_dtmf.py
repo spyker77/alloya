@@ -27,7 +27,7 @@ def _rig():
     handler._cp_supersede_playback = AsyncMock()
     handler._cp_on_caller_speech = MagicMock()
     handler._cp_mark_activity = MagicMock()
-    handler._cp_on_caller_turn = MagicMock()
+    handler._cp_on_accepted_caller_turn = MagicMock()
     handler._launch_control_decision = MagicMock()
     ws = SimpleNamespace(state=SimpleNamespace(name="OPEN"), send=AsyncMock())
     return CallDTMFHandler(handler), handler, ws, clock
@@ -43,7 +43,7 @@ async def test_hash_flushes_the_entry_as_a_full_caller_turn():
     for digit in "8953#":
         await dtmf.handle_digit(digit, ws)
 
-    handler._cp_on_caller_turn.assert_called_once()
+    handler._cp_on_accepted_caller_turn.assert_called_once()
     handler._launch_control_decision.assert_called_once()
     committed = handler.update_call_messages.await_args.args[0]
     assert committed.speaker == SpeakerEnum.CALLER
@@ -78,12 +78,12 @@ async def test_a_pause_after_the_last_key_flushes_without_hash():
     clock.advance(DTMF_INTERDIGIT_FLUSH_SECONDS - 1.0)
     await dtmf.tick(ws)
 
-    handler._cp_on_caller_turn.assert_not_called()
+    handler._cp_on_accepted_caller_turn.assert_not_called()
 
     clock.advance(2.0)
     await dtmf.tick(ws)
 
-    handler._cp_on_caller_turn.assert_called_once()
+    handler._cp_on_accepted_caller_turn.assert_called_once()
     assert "402" in handler.update_call_messages.await_args.args[0].content
 
 
@@ -94,7 +94,7 @@ async def test_an_empty_buffer_never_flushes():
     await dtmf.tick(ws)
     await dtmf.handle_digit("#", ws)
 
-    handler._cp_on_caller_turn.assert_not_called()
+    handler._cp_on_accepted_caller_turn.assert_not_called()
     assert ws.send.await_args_list == []
 
 
@@ -124,7 +124,7 @@ async def test_one_accidental_keypress_never_cuts_the_answer_and_is_never_read_b
 
     handler._cp_supersede_playback.assert_not_awaited()
     assert handler.turn.condemn_response is False
-    handler._cp_on_caller_turn.assert_not_called()
+    handler._cp_on_accepted_caller_turn.assert_not_called()
     assert ws.send.await_args_list == []
     assert dtmf.buffer == []
 
@@ -148,7 +148,7 @@ async def test_a_single_digit_the_caller_terminates_is_a_real_entry():
         await dtmf.handle_digit(digit, ws)
 
     handler._cp_supersede_playback.assert_awaited_once()
-    handler._cp_on_caller_turn.assert_called_once()
+    handler._cp_on_accepted_caller_turn.assert_called_once()
     assert "1" in handler.update_call_messages.await_args.args[0].content
 
 
@@ -159,7 +159,7 @@ async def test_keys_pressed_while_the_caller_talks_to_a_human_are_ignored():
     for digit in "123#":
         await dtmf.handle_digit(digit, ws)
 
-    handler._cp_on_caller_turn.assert_not_called()
+    handler._cp_on_accepted_caller_turn.assert_not_called()
     handler._cp_supersede_playback.assert_not_awaited()
     assert ws.send.await_args_list == []
 
@@ -170,7 +170,7 @@ async def test_a_runaway_entry_flushes_at_the_buffer_cap():
     for _ in range(DTMF_MAX_BUFFERED_DIGITS):
         await dtmf.handle_digit("7", ws)
 
-    handler._cp_on_caller_turn.assert_called_once()
+    handler._cp_on_accepted_caller_turn.assert_called_once()
     assert "7" * DTMF_MAX_BUFFERED_DIGITS in handler.update_call_messages.await_args.args[0].content
 
 
@@ -182,14 +182,14 @@ async def test_a_closed_provider_still_records_the_turn_for_the_transcript():
         await dtmf.handle_digit(digit, ws)
 
     handler.update_call_messages.assert_awaited_once()
-    handler._cp_on_caller_turn.assert_called_once()
+    handler._cp_on_accepted_caller_turn.assert_called_once()
     assert ws.send.await_args_list == []
 
 
 async def test_a_completed_lookup_cannot_ground_a_later_keypad_entry(monkeypatch):
     dtmf, handler, ws, _clock = _rig()
     del handler._cp_on_caller_speech
-    del handler._cp_on_caller_turn
+    del handler._cp_on_accepted_caller_turn
     handler.provider_ws = ws
     handler.update_call_messages.side_effect = handler.state.messages.append
     handler._cp_tool_prefetch = asyncio.create_task(AsyncMock(return_value=("lookup", "Старая заявка: 4500 рублей"))())
@@ -202,9 +202,8 @@ async def test_a_completed_lookup_cannot_ground_a_later_keypad_entry(monkeypatch
     replacement = AsyncMock()
     replacement.state.name = "OPEN"
     monkeypatch.setattr(control_plane_module, "connect_realtime_ws", AsyncMock(return_value=replacement))
-    handler._cp_send_reconnect_config = AsyncMock()
+    handler._cp_send_session_config = AsyncMock()
     handler._cp_play_reengagement = AsyncMock(return_value=True)
-    handler._cp_inject_call_facts = AsyncMock()
     await handler._cp_reconnect_session()
 
     assert handler.provider_ws is replacement

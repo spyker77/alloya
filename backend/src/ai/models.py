@@ -162,6 +162,21 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
             Unit.FILE_SEARCH_REQUEST: 0.3,
         },
     ),
+    "deepseek-v4.1-flash": ModelSpec(
+        id="deepseek-v4.1-flash",
+        display_name="DeepSeek V4.1 Flash",
+        provider=ModelProviderEnum.YANDEX,
+        kind=ModelKind.CHAT,
+        rpm=200,
+        currency=CurrencyEnum.RUB,
+        rates={
+            Unit.INPUT_TEXT_TOKEN: 300 / PER_M,
+            Unit.CACHED_INPUT_TEXT_TOKEN: 75 / PER_M,
+            Unit.OUTPUT_TEXT_TOKEN: 500 / PER_M,
+            Unit.TOOL_TEXT_TOKEN: 75 / PER_M,
+            Unit.FILE_SEARCH_REQUEST: 0.3,
+        },
+    ),
 }
 
 DEFAULT_CHAT_MODEL = "gpt-6-sol"
@@ -173,7 +188,7 @@ SYNTHESIS_CHARS_PER_REQUEST = 250
 
 REALTIME_TO_CHAT_MODEL: dict[str, str] = {
     "gpt-realtime-2.1": "gpt-6-sol",
-    "speech-realtime-max-tts-live": "aliceai-llm-flash",
+    "speech-realtime-max-tts-live": "deepseek-v4.1-flash",
 }
 
 

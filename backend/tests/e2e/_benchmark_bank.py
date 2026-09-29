@@ -74,7 +74,7 @@ QUESTIONS = (
     ),
     BenchmarkQuestion("brows", "Сколько стоит коррекция бровей?", ("600", "шестьсот")),
 )
-CALLER_VOICES = ("filipp", "vera", "vasily", "irina", "denis", "madirus")
+CALLER_VOICES = ("filipp", "jane", "ermil", "omazh", "zahar", "madirus")
 CALLER_SPEEDS = (1.0, 1.15)
 CALLER_VARIANTS = tuple((voice, speed) for speed in CALLER_SPEEDS for voice in CALLER_VOICES)
 

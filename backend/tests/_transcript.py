@@ -1,6 +1,15 @@
 from itertools import pairwise
+from unittest.mock import Mock
 
 from src.handlers.call_helpers.messages import revises_transcript
+from src.infrastructure.speechkit import SpeechWord
+
+
+def clip_recognizer(words: tuple[SpeechWord, ...]) -> Mock:
+    async def recognize(pcm, rate):
+        yield words
+
+    return Mock(side_effect=recognize)
 
 
 def echo_pairs(rows: list[tuple[str, str, str]]) -> list[tuple[str, str]]:

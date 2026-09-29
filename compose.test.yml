@@ -206,7 +206,7 @@ services:
       LIVEKIT_API_SECRET: e2e_secret_e2e_secret_e2e_secret0
       LIVEKIT_WEBHOOK_SECRET: e2e_webhook_secret_e2e_webhook_secret
       LIVEKIT_BACKEND_BASE_URL: http://app:8000
-    command: ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    command: ["uvicorn", "${E2E_BACKEND_APP:-src.main:app}", "--host", "0.0.0.0", "--port", "8000"]
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 5s

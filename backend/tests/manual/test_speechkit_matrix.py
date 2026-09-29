@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from yandex.cloud.ai.tts.v3 import tts_pb2
 
+from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum
+from tests.manual import _speech_chain as chain
 from tests.manual import probe_speechkit_matrix as probe
 
 
@@ -123,3 +125,123 @@ async def test_failed_tts_attempt_makes_the_cli_fail_and_close_transport(monkeyp
     assert await probe.main() == 1
     run.assert_awaited_once()
     close.assert_awaited_once()
+
+
+def test_chain_delivery_includes_playout_and_missing_audio_is_not_zero_latency():
+    events = [{"kind": "audio", "at_s": 2.0, "bytes": 48000}, {"kind": "audio", "at_s": 3.5, "bytes": 24000}]
+    assert chain.delivered_timing(events, 1.0, 24000) == {
+        "first_audio_s": 1.0,
+        "estimated_playout_s": 3.0,
+        "underflow_s": 0.5,
+    }
+    assert chain.delivered_timing([], 1.0, 24000)["first_audio_s"] is None
+
+
+def test_chain_price_checks_require_both_current_prices_and_reject_retained_wrong_prices():
+    assert chain.chain_outcome("threshold_down_10_to_9", 2, "3700 рублей за одну, за девять — 33300 рублей")
+    assert chain.chain_outcome(
+        "threshold_down_10_to_9",
+        2,
+        "Три тысячи семьсот рублей за одну, за девять — тридцать три тысячи триста рублей, девять на три тысячи семьсот",
+    )
+    assert chain.chain_outcome(
+        "threshold_up_9_to_10", 2, "Цена за одну три тысячи двести рублей, за все десять тридцать две тысячи рублей"
+    )
+    assert not chain.chain_outcome("threshold_down_10_to_9", 2, "3200 рублей за одну, за девять — 28800 рублей")
+    assert not chain.chain_outcome("threshold_down_10_to_9", 2, "3700 рублей за одну")
+    assert not chain.chain_outcome("threshold_down_10_to_9", 2, "Сейчас уточню")
+    assert not chain.chain_outcome("threshold_down_10_to_9", 2, "4500 за одну. 3700 за одну, 33300 за всех")
+    assert not chain.chain_outcome(
+        "threshold_down_10_to_9",
+        2,
+        "Четыре тысячи пятьсот за одну. Три тысячи семьсот за одну, тридцать три тысячи триста за всех",
+    )
+    assert not chain.chain_outcome("threshold_down_10_to_9", 2, "3700,50 за одну, 33300 за всех")
+
+
+@pytest.mark.parametrize("failure", [None, "chat", "synthesis", "truncated"])
+async def test_cascade_streams_before_chat_completion_and_preserves_partial_audio_on_failure(monkeypatch, failure):
+    emitted = asyncio.Event()
+    closed = []
+
+    class Chat:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            closed.append("chat")
+
+        async def __aiter__(self):
+            yield SimpleNamespace(
+                usage=None,
+                choices=[SimpleNamespace(delta=SimpleNamespace(content="Первый ответ. "), finish_reason=None)],
+            )
+            await emitted.wait()
+            if failure == "chat":
+                raise ValueError("chat failed")
+            yield SimpleNamespace(
+                usage=None,
+                choices=[
+                    SimpleNamespace(
+                        delta=SimpleNamespace(content="Второй ответ."),
+                        finish_reason="length" if failure == "truncated" else "stop",
+                    )
+                ],
+            )
+
+    class Synthesis:
+        def __init__(self, requests):
+            self.requests = requests
+
+        async def __aiter__(self):
+            async for request in self.requests:
+                if request.HasField("synthesis_input"):
+                    yield tts_pb2.StreamSynthesisResponse(audio_chunk=tts_pb2.AudioChunk(data=b"\x01\x00" * 80))
+                    emitted.set()
+                    if failure == "synthesis":
+                        raise ValueError("synthesis failed")
+
+        def cancel(self):
+            closed.append("synthesis")
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=AsyncMock(return_value=Chat()))))
+    monkeypatch.setattr(chain, "get_yandex_provider", lambda: SimpleNamespace(client=client))
+    monkeypatch.setattr(chain, "tts_channel", lambda: None)
+    monkeypatch.setattr(
+        chain,
+        "SynthesizerStub",
+        lambda channel: SimpleNamespace(StreamSynthesis=lambda requests, **kwargs: Synthesis(requests)),
+    )
+    capture = chain.ChainCapture(0)
+    prompt = chain.chain_prompt(chain.SALES)
+    if failure:
+        with pytest.raises(ExceptionGroup):
+            await chain.cascade_answer("test", prompt, [], capture, "sofia", "casual")
+        assert capture.status is not CompletionStatusEnum.COMPLETED
+    else:
+        await chain.cascade_answer("test", prompt, [], capture, "sofia", "casual")
+        assert capture.status is CompletionStatusEnum.COMPLETED
+        kinds = [event["kind"] for event in capture.events]
+        assert kinds.index("audio") < kinds.index("chat_done")
+    assert capture.audio
+    assert capture.text.startswith("Первый ответ.")
+    assert sorted(closed) == ["chat", "synthesis"]
+    native = chain.build_yandex_session_update("sofia", "casual", prompt, [], None, True)
+    assert (
+        client.chat.completions.create.call_args.kwargs["messages"][0]["content"] == native["session"]["instructions"]
+    )
+
+
+async def test_failed_chain_turn_fails_the_existing_probe_entrypoint(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        sys, "argv", ["probe_speechkit_matrix", "--lane", "chain", "--output", str(tmp_path / "unused")]
+    )
+    monkeypatch.setattr(probe.CONFIG, "YANDEX_API_KEY", "test")
+    monkeypatch.setattr(probe.CONFIG, "YANDEX_FOLDER_ID", "test")
+    monkeypatch.setattr(
+        probe,
+        "run_chain_lane",
+        AsyncMock(return_value=[{"error": None, "turns": [{"passed": True}, {"passed": True}, {"passed": False}]}]),
+    )
+    monkeypatch.setattr(probe, "close_tts_channels", AsyncMock())
+    assert await probe.main() == 1

@@ -10,7 +10,12 @@ from pathlib import Path
 from src.ai.models import REALTIME_TO_CHAT_MODEL
 from src.ai.prompt_assembler import kb_synth_instructions, kb_synth_prompt
 from src.config import CONFIG
-from src.services.knowledge_backends import FILE_SEARCH_MAX_RESULTS, KB_ANSWER_MAX_TOKENS, VectorStoreBackend
+from src.services.knowledge_backends import (
+    FILE_SEARCH_MAX_RESULTS,
+    KB_ANSWER_MAX_TOKENS,
+    KB_ANSWER_REASONING_EFFORT,
+    VectorStoreBackend,
+)
 
 from ._conversation_spec import KB_SALON_PROMPT
 from ._rag_questions import QUESTIONS
@@ -41,6 +46,7 @@ async def generate(backend: VectorStoreBackend, store_id: str, query: str) -> di
         tools=[{"type": "file_search", "vector_store_ids": [store_id], "max_num_results": FILE_SEARCH_MAX_RESULTS}],
         tool_choice={"type": "file_search"},
         max_output_tokens=KB_ANSWER_MAX_TOKENS,
+        reasoning={"effort": KB_ANSWER_REASONING_EFFORT},
         stream=True,
     )
     async with stream:

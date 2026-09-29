@@ -36,5 +36,10 @@ class SpeechPlayback:
             self.stopped_ms = self.played_ms(now)
 
     def heard_audio(self) -> bytes:
-        count = (self.stopped_ms or 0) * self.sample_rate * PCM16_BYTES_PER_SAMPLE // 1000
+        count = self.heard_limit_ms() * self.sample_rate * PCM16_BYTES_PER_SAMPLE // 1000
         return bytes(self.pcm[:count])
+
+    def heard_limit_ms(self) -> int:
+        if self.stopped_ms is not None:
+            return self.stopped_ms
+        return self.sent_bytes * 1000 // (self.sample_rate * PCM16_BYTES_PER_SAMPLE)

@@ -19,6 +19,7 @@ from src.infrastructure.speechkit import (
     synthesize_injected_line,
     tts_channel,
 )
+from tests.manual._speech_chain import run_chain_lane
 from tests.manual._speechkit_probe import CALLER_LINE, OPERATOR_LINE, SAMPLE_RATE, interleave, speech_seconds, to_wav
 
 PRICING_URL = "https://aistudio.yandex.ru/docs/ru/speechkit/pricing"
@@ -388,7 +389,7 @@ async def run_roles_lane() -> None:
 
 async def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lane", choices=["tts", "stt", "roles", "all"], default="all")
+    parser.add_argument("--lane", choices=["tts", "stt", "roles", "chain", "all"], default="all")
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument(
         "--voice",
@@ -401,6 +402,8 @@ async def main() -> int:
     args = parser.parse_args()
     if args.repeats < 1 or any(rate <= 0 for rate in args.sample_rates):
         parser.error("Repeats and sample rates must be positive")
+    if args.lane == "chain" and args.output is None:
+        parser.error("The chain comparison requires --output pointing to a new directory")
 
     if not CONFIG.YANDEX_API_KEY or not CONFIG.YANDEX_FOLDER_ID:
         print("YANDEX_API_KEY / YANDEX_FOLDER_ID required")
@@ -408,6 +411,15 @@ async def main() -> int:
 
     failed = False
     try:
+        if args.lane == "chain":
+            rows = await run_chain_lane(args.repeats, args.voice, args.role, args.output)
+            return int(
+                not rows
+                or any(
+                    row["error"] or len(row["turns"]) != 3 or not all(turn.get("passed") for turn in row["turns"])
+                    for row in rows
+                )
+            )
         if args.lane in ("tts", "all"):
             rows = await run_tts_lane(args.repeats, args.voice, args.role, args.sample_rates, args.output)
             print_tts(rows)

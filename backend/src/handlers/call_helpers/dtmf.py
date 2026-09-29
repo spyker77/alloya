@@ -2,8 +2,9 @@ import logging
 
 import orjson
 
-from src.enums.telephony import MessageRoleEnum, TurnPlacementEnum
+from src.enums.telephony import MessageContentTypeEnum, MessageRoleEnum, TurnPlacementEnum
 from src.handlers.call_helpers.messages import MessageBuilder
+from src.handlers.call_helpers.provider import conversation_message
 
 logger = logging.getLogger(__name__)
 
@@ -79,23 +80,15 @@ class CallDTMFHandler:
         logger.info(f"Call {self.handler.call_id} - DTMF input completed ({len(dtmf_input)} digits)")
 
         await self.handler.update_call_messages(MessageBuilder.dtmf_input_message(dtmf_input))
-        self.handler._cp_on_caller_turn()
+        self.handler._cp_on_accepted_caller_turn()
         self.handler._launch_control_decision(list(self.handler.state.messages), TurnPlacementEnum.NEW_TURN)
 
         if provider_ws and provider_ws.state.name == "OPEN":
-            conversation_item = {
-                "type": "conversation.item.create",
-                "item": {
-                    "type": "message",
-                    "role": MessageRoleEnum.USER,
-                    "content": [
-                        {
-                            "type": "input_text",
-                            "text": f"{DTMF_INPUT_PREFIX} {dtmf_input}. {DTMF_CONFIRM_STEER}",
-                        }
-                    ],
-                },
-            }
+            conversation_item = conversation_message(
+                MessageRoleEnum.USER,
+                MessageContentTypeEnum.INPUT_TEXT,
+                f"{DTMF_INPUT_PREFIX} {dtmf_input}. {DTMF_CONFIRM_STEER}",
+            )
             async with self.handler._cp_sending():
                 await self.handler._cp_withdraw_directives(provider_ws)
                 await provider_ws.send(orjson.dumps(conversation_item).decode())

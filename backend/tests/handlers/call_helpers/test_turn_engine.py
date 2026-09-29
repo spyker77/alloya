@@ -536,3 +536,11 @@ def test_a_barge_in_during_the_verdict_hold_discards_the_held_reply():
     assert engine.awaiting_verdict is False
     assert engine.held_deltas == []
     assert [t.item_id for t in truncates] == ["item-1"]
+
+
+def test_each_created_response_answers_one_outstanding_request():
+    eng = _engine()
+    eng.mark_response_requested()
+    eng.mark_response_requested()
+
+    assert [eng.take_reply_request() for _ in range(3)] == [True, True, False]

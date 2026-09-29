@@ -119,6 +119,22 @@ def test_replay_reports_uncertain_coverage_when_the_provider_may_have_coalesced_
     assert replay.buffered_seconds() == 0.0
 
 
+def test_a_silent_commit_after_the_settled_one_leaves_nothing_a_replay_could_repeat():
+    replay = CallerReplay(max_seconds=30.0)
+    replay.forwarded(frames(2, 1), RATE, 2)
+    replay.committed()
+    replay.requested()
+    replay.forwarded(frames(2, 2), RATE, 0)
+    replay.committed()
+    replay.requested()
+
+    assert replay.settled() == ReplaySettlement(0.04, 0.04, False)
+    replay.session_replaced()
+    replay.requested()
+
+    assert replay.settled() == ReplaySettlement(0.0, 0.0, False)
+
+
 def test_fully_evicted_commits_are_not_replayed():
     replay = CallerReplay(max_seconds=0.05)
     replay.forwarded(frames(2, 1), RATE, 2)

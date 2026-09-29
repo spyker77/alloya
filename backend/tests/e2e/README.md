@@ -79,7 +79,7 @@ provider shapes (`stall`, `acksilent`, `webstall`, `shapes`) in `test_provider_s
 | `make e2e-reroute` | Two-turn caller tape: routes once, then a waiting caller must NOT be routed again |
 | `make e2e-stall` | Stalled-provider e2e: caller speaks, model answers nothing → watchdog re-drives, reconnects, then ends |
 | `make e2e-telephony` | Full telephony e2e: real backend+dispatcher+livekit, fake Yandex only (no PSTN/Exolve) |
-| `make e2e-benchmark` | Turn-taking benchmark against real Yandex: the telephony noise bank per arm (alloya vs Yandex's own turn detection), 20 calls per condition on concurrent stacks, one comparison report (`tests/manual/noise_bank/README.md`) |
+| `make e2e-benchmark` | Turn-taking benchmark against real Yandex: the telephony noise bank per arm (alloya against a changed bridge or app, e.g. Yandex's own turn detection or another answer model), 20 calls per condition on concurrent stacks, one comparison report (`tests/manual/noise_bank/README.md`) |
 | `make e2e-transfer` | Probe LiveKit teardown on a transferred SIP leg: does delete_room drop the bridged call? |
 | `make e2e-webstall` | Web-leg stall e2e: drives the real /web-call socket against a provider that answers nothing |
 | `make e2e-webbarge` | Web-leg barge-in over an INJECTED clip on the manual engine: the caller's voice must stop our check-in within a second |
@@ -87,6 +87,8 @@ provider shapes (`stall`, `acksilent`, `webstall`, `shapes`) in `test_provider_s
 | `make e2e-write` | Write-safety e2e: real writes hit a real (fake) vendor over TLS — dedupe, cap, read-back, unknown outcome |
 
 ## Shared-stack rules
+
+`fake_yandex.py:FakeYandexRealtime._requested_reply` runs outside the receive loop: requests arriving while one waits for transcription are coalesced, rather than queued into extra replies. The wire guard is `test_fake_yandex.py:test_requests_waiting_for_the_same_transcript_are_coalesced`, based on `response-request-coalescing` in the provider facts. Server request arrival and delayed client response events are different timelines; a single pending bit in the production engine is not a proven replacement for response identity.
 
 One stack runs a whole marker group, so every suite is written as if another suite ran just before it:
 
@@ -117,8 +119,11 @@ still loads the root service-dependent fixtures and test-environment guard, so r
 with the isolated backend test services through `make backend-test`.
 
 - **`test_fake_yandex.py`** — verifies `fake_yandex.py` (the offline Yandex realtime stand-in) emits the real
-  event shapes and the `GREETING` transcript, and that a scripted tool tape puts a `function_call` item in
-  `response.done` and then speaks the turn that follows the app's `function_call_output`.
+  event shapes and the `GREETING` transcript, that a scripted tool tape puts a `function_call` item in
+  `response.done` and then speaks the turn that follows the app's `function_call_output`, and that a knowledge turn
+  in a session declaring `file_search` answers in Max's two passes (`native_search`: a silent or spoken first pass,
+  then an answer the fake creates itself; a commit cancels the silent search, a request during its own answer is
+  dropped).
 - The `YANDEX_REALTIME_BASE_URL` seam, covered by `tests/handlers/call_helpers/test_provider.py`.
 
 ## Layer 1 — signalling (`test_inbound_signalling.py`)

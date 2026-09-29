@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -12,7 +12,9 @@ from websockets.asyncio.client import ClientConnection
 from src.ai.prompt_assembler import fence_tool_result
 from src.ai.tool_call_parsing import is_unoffered_tool_error
 from src.enums.integration import IntegrationOutcomeStatusEnum
+from src.enums.telephony import MessageContentTypeEnum, MessageKindEnum, MessageRoleEnum, SpeakerEnum
 from src.handlers.call_helpers.constants import REALTIME_WS
+from src.handlers.call_helpers.messages import MessageInput
 from src.integrations.base import IntegrationOutcome
 
 logger = logging.getLogger(__name__)
@@ -116,11 +118,57 @@ def tool_outcome_command(outcome: IntegrationOutcome) -> dict:
     return {"type": "response.create", "response": {"tool_choice": "none", "instructions": instructions}}
 
 
-def context_item(text: str) -> dict:
+def conversation_message(role: MessageRoleEnum, content_type: MessageContentTypeEnum, text: str) -> dict:
     return {
         "type": "conversation.item.create",
-        "item": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]},
+        "item": {"type": "message", "role": role, "content": [{"type": content_type, "text": text}]},
     }
+
+
+def context_item(text: str) -> dict:
+    return conversation_message(MessageRoleEnum.USER, MessageContentTypeEnum.INPUT_TEXT, text)
+
+
+@dataclass(frozen=True)
+class StandingWhisper:
+    text: str
+    after_rows: int
+
+
+def replayed_conversation(
+    rows: Sequence[MessageInput],
+    whispers: Sequence[StandingWhisper],
+    assistant_text_type: MessageContentTypeEnum,
+    replies_before: int,
+) -> list[dict]:
+    due = sorted(whispers, key=lambda whisper: whisper.after_rows)
+    items: list[dict] = []
+    for index, row in enumerate(rows):
+        while due and due[0].after_rows <= index:
+            items.append(context_item(f"{WHISPER_PREFIX} {due.pop(0).text}"))
+        item = replayed_row(row, assistant_text_type, index < replies_before)
+        if item is not None:
+            items.append(item)
+    items.extend(context_item(f"{WHISPER_PREFIX} {whisper.text}") for whisper in due)
+    return items
+
+
+def replayed_row(row: MessageInput, assistant_text_type: MessageContentTypeEnum, reply_kept: bool) -> dict | None:
+    if not row.content:
+        return None
+    match row.speaker, row.kind:
+        case SpeakerEnum.CALLER, _:
+            return conversation_message(MessageRoleEnum.USER, MessageContentTypeEnum.INPUT_TEXT, row.content)
+        case SpeakerEnum.ASSISTANT, _:
+            return (
+                conversation_message(MessageRoleEnum.ASSISTANT, assistant_text_type, row.content)
+                if reply_kept
+                else None
+            )
+        case SpeakerEnum.SYSTEM, MessageKindEnum.WHISPER:
+            return context_item(f"{WHISPER_PREFIX} {row.content}")
+        case _:
+            return None
 
 
 @dataclass(frozen=True)
@@ -146,8 +194,8 @@ def directive_item(directive: str, item_id: str) -> dict:
         "item": {
             "id": item_id,
             "type": "message",
-            "role": "user",
-            "content": [{"type": "input_text", "text": f"{WHISPER_PREFIX} {directive}"}],
+            "role": MessageRoleEnum.USER,
+            "content": [{"type": MessageContentTypeEnum.INPUT_TEXT, "text": f"{WHISPER_PREFIX} {directive}"}],
         },
     }
 
@@ -164,14 +212,15 @@ async def send_tool_response(
     label: str,
     is_current: Callable[[], bool],
     send_directive: Callable[[Any, str], Awaitable[bool]],
-) -> None:
+    request_reply: Callable[[Any, dict], Awaitable[bool]],
+) -> bool:
     if not ws or not tool_call_id:
         logger.warning(f"{label} - Cannot send tool response: missing ws or call_id")
-        return
+        return False
 
     try:
         if not is_current():
-            return
+            return False
         await ws.send(
             orjson.dumps(
                 {
@@ -189,15 +238,16 @@ async def send_tool_response(
         context = split_reply_context(tool_outcome_command(outcome))
         if context.directive is not None:
             if not is_current():
-                return
+                return False
             if not await send_directive(ws, context.directive):
                 logger.warning(f"{label} - the outcome rule for {tool_name} was not sent; its reply is not requested")
-                return
+                return False
         if not is_current():
-            return
-        await ws.send(orjson.dumps(context.request).decode())
+            return False
+        return await request_reply(ws, context.request)
     except Exception:
         logger.exception(f"{label} - Error sending tool response for {tool_name}")
+        return False
 
 
 def trigger_response() -> dict:

@@ -9,24 +9,36 @@ from tests.manual import simulate_calls
 
 
 @pytest.mark.parametrize("kind", [None, next(iter(OPEN_FINDINGS)), "caller_words_lost"])
-def test_simulation_exit_status_and_retained_evidence(monkeypatch, tmp_path, kind):
+@pytest.mark.parametrize("cancel_on_audio", [False, True])
+def test_simulation_exit_status_and_retained_evidence(monkeypatch, tmp_path, kind, cancel_on_audio):
     result = {
         "seed": 42,
         "leg": "web",
         "virtual_seconds": 20.0,
         "reply_gaps": [0.5],
         "compensations": {},
+        "knowledge": {},
         "violations": [{"kind": kind}] if kind else [],
         "turn_tape": [{"kind": "commit", "at": 1.0}],
     }
-    monkeypatch.setattr(sys, "argv", ["simulate_calls", "--seeds", "1", "--legs", "web", "--workers", "1"])
+    jobs = []
+
+    def run(job):
+        jobs.append(job)
+        return result
+
+    args = ["simulate_calls", "--seeds", "1", "--legs", "web", "--workers", "1"]
+    if cancel_on_audio:
+        args.append("--cancel-on-uncommitted-audio")
+    monkeypatch.setattr(sys, "argv", args)
     monkeypatch.setattr(simulate_calls, "ProcessPoolExecutor", ThreadPoolExecutor)
-    monkeypatch.setattr(simulate_calls, "run", lambda job: result)
+    monkeypatch.setattr(simulate_calls, "run", run)
     monkeypatch.setattr(simulate_calls, "OUTPUT", tmp_path)
 
     status = simulate_calls.main()
 
     assert status == int(kind is not None and kind not in OPEN_FINDINGS)
+    assert jobs == [(0, "web", cancel_on_audio)]
     files = list(tmp_path.glob("*.json"))
     assert len(files) == int(kind is not None)
     if files:
@@ -41,3 +53,24 @@ def test_an_empty_or_invalid_simulation_cannot_report_success(monkeypatch, args)
         simulate_calls.main()
 
     assert stopped.value.code == 2
+
+
+def test_the_report_counts_what_the_knowledge_path_did(monkeypatch, tmp_path, capsys):
+    result = {
+        "seed": 7,
+        "leg": "telephony",
+        "virtual_seconds": 20.0,
+        "reply_gaps": [0.5],
+        "compensations": {},
+        "knowledge": {"narration_heard": 1, "first_pass_narrated": 2},
+        "violations": [],
+        "turn_tape": [],
+    }
+    monkeypatch.setattr(sys, "argv", ["simulate_calls", "--seeds", "2", "--legs", "telephony", "--workers", "1"])
+    monkeypatch.setattr(simulate_calls, "ProcessPoolExecutor", ThreadPoolExecutor)
+    monkeypatch.setattr(simulate_calls, "run", lambda job: result)
+    monkeypatch.setattr(simulate_calls, "OUTPUT", tmp_path)
+
+    simulate_calls.main()
+
+    assert "knowledge: first_pass_narrated=4, narration_heard=2" in capsys.readouterr().out

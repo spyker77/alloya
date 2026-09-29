@@ -135,7 +135,7 @@ def test_the_boot_check_rejects_a_realtime_model_the_registry_does_not_know(monk
 def test_the_shipped_realtime_model_maps_to_a_chat_model():
     rescue_model = REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL]
 
-    assert rescue_model == "aliceai-llm-flash"
+    assert rescue_model == "deepseek-v4.1-flash"
     assert rescue_model != CONFIG.REALTIME_MODEL
     assert MODEL_REGISTRY[rescue_model].kind is ModelKind.CHAT
 
@@ -166,6 +166,19 @@ def test_livetts_costs_use_the_new_tariff_for_native_and_injected_speech():
         },
     ) == pytest.approx(0.3 + 0.075 + 0.075 + 0.5 + 60 * 0.0264 + 20 * 0.05)
     assert price_usage(SYNTHESIS_MODEL, {Unit.SYNTHESIS_REQUEST: synthesis_requests("а" * 251)}) == 0.5
+
+
+def test_the_rescue_answer_model_costs_the_deepseek_v4_1_flash_tariff():
+    assert price_usage(
+        "deepseek-v4.1-flash",
+        {
+            Unit.INPUT_TEXT_TOKEN: 1000,
+            Unit.CACHED_INPUT_TEXT_TOKEN: 1000,
+            Unit.TOOL_TEXT_TOKEN: 1000,
+            Unit.OUTPUT_TEXT_TOKEN: 1000,
+            Unit.FILE_SEARCH_REQUEST: 1,
+        },
+    ) == pytest.approx(0.3 + 0.075 + 0.075 + 0.5 + 0.3)
 
 
 def test_livetts_model_passes_boot_validation(monkeypatch):

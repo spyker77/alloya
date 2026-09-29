@@ -23,6 +23,7 @@ from src.infrastructure.yandex import get_yandex_vector_store_client
 from src.schemas.call import AssistantConfig
 from src.services.call import CallService
 from src.services.demo import ensure_demo_assistant
+from src.services.knowledge_backends import KB_ANSWER_REASONING_EFFORT
 from src.utils.time_utils import current_business_time
 
 
@@ -52,6 +53,7 @@ class InjectionProbe:
             "model": self._model_uri,
             "instructions": self.system_instructions,
             "input": conv_input,
+            "reasoning": {"effort": KB_ANSWER_REASONING_EFFORT},
             "stream": True,
         }
         if tools:

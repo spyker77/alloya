@@ -173,6 +173,11 @@ class MessageRoleEnum(StrEnum):
     TOOL = "tool"
 
 
+class MessageContentTypeEnum(StrEnum):
+    INPUT_TEXT = "input_text"
+    OUTPUT_TEXT = "output_text"
+
+
 class SentimentEnum(StrEnum):
     POSITIVE = "positive"
     NEUTRAL = "neutral"

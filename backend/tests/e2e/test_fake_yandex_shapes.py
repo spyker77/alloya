@@ -52,6 +52,14 @@ def test_shape_parsing_validates_faults_counts_and_fields(monkeypatch):
         SessionShape.parse({"wordless": "meteor"})
     with pytest.raises(ValueError):
         SessionShape.parse({"stream_ms": -1})
+    assert SessionShape.parse({"native_search": "narrated", "search_ms": "40"}) == SessionShape(
+        native_search="narrated",
+        search_ms=40,
+    )
+    with pytest.raises(ValueError):
+        SessionShape.parse({"native_search": "meteor"})
+    with pytest.raises(ValueError):
+        SessionShape.parse({"search_ms": -1})
 
 
 async def test_a_cancelled_shape_cancels_the_configured_responses_then_answers():
@@ -182,9 +190,31 @@ class _ClosingSocket(_Socket):
 
 async def test_a_streaming_reply_whose_socket_closes_ends_quietly():
     fake = _fake(stream_ms=1, audio_ms=200)
+    fake.manual_turns = True
+    fake._script_idx = 1
     ws = _ClosingSocket()
 
-    await fake._stream_reply(ws, True)
+    await fake._requested_reply(ws)
 
     assert [event["type"] for event in ws.sent] == ["response.created", *["response.output_text.delta"] * 2]
     assert fake._voice_task is None
+
+
+@pytest.mark.parametrize(
+    ("content", "sent", "closed"),
+    [
+        ({"type": "input_text", "text": "Здравствуйте!"}, ["conversation.item.created"], False),
+        ({"type": "output_text", "text": "Здравствуйте!"}, ["error"], False),
+        ({"type": "output_audio", "transcript": "Здравствуйте!"}, ["error"], False),
+        ({"type": "text", "text": "Здравствуйте!"}, [], True),
+    ],
+    ids=["input_text", "output_text", "output_audio", "text"],
+)
+async def test_an_assistant_item_is_accepted_only_as_input_text_as_yandex_does(content, sent, closed):
+    fake = _fake()
+    ws = _Socket()
+
+    await fake._accept_conversation_item(ws, {"type": "message", "role": "assistant", "content": [content]})
+
+    assert [event["type"] for event in ws.sent] == sent
+    assert ws.closed is closed

@@ -73,6 +73,7 @@ class TurnEngine:
         self.last_provider_event_monotonic = 0.0
         self.last_provider_event_kind = ""
         self.last_response_request_monotonic = 0.0
+        self.reply_requests_outstanding = 0
         self.response_in_flight = False
         self.heard_ms: int | None = None
         self.patience_deadline: float | None = None
@@ -175,6 +176,9 @@ class TurnEngine:
             and not self.awaiting_verdict
         ):
             return None
+        return self.hold_audio(item_id, delta)
+
+    def hold_audio(self, item_id: str | None, delta: str) -> list[Intent]:
         if item_id and item_id != self.held_item:
             self.held_item = item_id
             self.held_deltas = []
@@ -258,6 +262,13 @@ class TurnEngine:
 
     def mark_response_requested(self) -> None:
         self.last_response_request_monotonic = self._now()
+        self.reply_requests_outstanding += 1
+
+    def take_reply_request(self) -> bool:
+        if not self.reply_requests_outstanding:
+            return False
+        self.reply_requests_outstanding -= 1
+        return True
 
     def mark_audio_out(self) -> None:
         self.audio_forwarded = True

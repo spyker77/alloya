@@ -14,6 +14,7 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from src.ai.tool_call_parsing import FILE_SEARCH_TOOL_NAME
 from src.handlers.call_helpers.constants import CALL_VAD_SILENCE_MS
 from src.handlers.call_helpers.lines import IDLE_REENGAGE_LINE
 from tests.e2e.audio import INJECTED_VOICE_HZ, REPLY_VOICE_HZ, VOICE_BASE_HZ, speech_like_pcm
@@ -88,10 +89,32 @@ class WordlessEnum(StrEnum):
 
 
 VALID_WORDLESS = frozenset(outcome.value for outcome in WordlessEnum)
+
+
+class NativeSearchEnum(StrEnum):
+    EMPTY = "empty"
+    NARRATED = "narrated"
+
+
+VALID_NATIVE_SEARCH = frozenset(first_pass.value for first_pass in NativeSearchEnum)
+NATIVE_LOOKUP_NARRATION_CHUNKS = ("Сейчас уточню ", "по базе ", "знаний.")
+NATIVE_LOOKUP_NARRATION = "".join(NATIVE_LOOKUP_NARRATION_CHUNKS)
+NATIVE_SEARCH_MS = 1550
+
+
+@dataclass(frozen=True)
+class NativeSearchPlan:
+    first_pass: NativeSearchEnum
+    search_ms: int
+    narration_ms: int
+    answer_ms: int
+
+
 NARRATED_SEARCH_TEXT = '{"query": "балаяж цена"}'
 CALLER_MUTING_FAULTS = frozenset({FaultEnum.EMPTY_TEXT, FaultEnum.WS_DROP})
 CANCEL_DELAY_S = 0.5
 CANCELLED_STATUS_DETAILS = {"type": "cancelled", "reason": "turn_detected", "error": None}
+ASSISTANT_CONTENT_NOT_SUPPORTED = "Invalid client event: this assistant message content is not supported yet"
 UNKNOWN_ITEM_ERROR = {
     "message": "Internal error.",
     "type": "server_error",
@@ -119,7 +142,10 @@ class SessionShape:
     cumulative: bool = True
     wordless: str = WordlessEnum.REISSUE.value
     implicit_commit: bool = True
+    cancel_on_uncommitted_audio: bool = False
     stream_ms: int = 0
+    native_search: str = ""
+    search_ms: int = NATIVE_SEARCH_MS
 
     @classmethod
     def parse(cls, payload: dict) -> "SessionShape":
@@ -131,7 +157,16 @@ class SessionShape:
             merged["fault_count"] = int(merged["fault_count"])
         merged["audio_ms"] = int(merged["audio_ms"])
         merged["stream_ms"] = int(merged["stream_ms"])
-        for flag in ("barge", "audible", "transcribe_on_create", "item_ids", "cumulative", "implicit_commit"):
+        merged["search_ms"] = int(merged["search_ms"])
+        for flag in (
+            "barge",
+            "audible",
+            "transcribe_on_create",
+            "item_ids",
+            "cumulative",
+            "implicit_commit",
+            "cancel_on_uncommitted_audio",
+        ):
             merged[flag] = bool(merged[flag])
         return cls(**merged).validated()
 
@@ -146,6 +181,10 @@ class SessionShape:
             raise ValueError(f"unknown wordless outcome {self.wordless!r}; valid: {sorted(VALID_WORDLESS)}")
         if self.stream_ms < 0:
             raise ValueError(f"stream_ms must not be negative, got {self.stream_ms}")
+        if self.native_search and self.native_search not in VALID_NATIVE_SEARCH:
+            raise ValueError(f"unknown native_search {self.native_search!r}; valid: {sorted(VALID_NATIVE_SEARCH)}")
+        if self.search_ms < 0:
+            raise ValueError(f"search_ms must not be negative, got {self.search_ms}")
         return self
 
     def as_dict(self) -> dict:
@@ -227,6 +266,8 @@ class FakeYandexRealtime:
         self.connections = 0
         self.unknown_item_deletes = 0
         self._items: set[str] = set()
+        self._passes: dict[object, set[asyncio.Task]] = {}
+        self._requesting: set[object] = set()
         self._configuration_generation = 0
         self._server: websockets.Server | None = None
         shape = SessionShape()
@@ -248,17 +289,23 @@ class FakeYandexRealtime:
         self.cumulative = shape.cumulative
         self.wordless = WordlessEnum(shape.wordless)
         self.implicit_commit = shape.implicit_commit
+        self._audio_cancelled_requests: set[object] = set()
         self.stream_ms = shape.stream_ms
+        self.native_search = NativeSearchEnum(shape.native_search) if shape.native_search else None
+        self.search_ms = shape.search_ms
+        self.narration_ms = shape.audio_ms
         self._pending_items: list[tuple[str, str, bool]] = []
         self._item_seq = 0
         self._heard = ""
         self._last_transcript = ""
         self._streaming_rid: str | None = None
         self._cancelled_rid: str | None = None
+        self._continuing: dict[object, str] = {}
         self._stream_task: asyncio.Task | None = None
         self.scripts = NAMED_SCRIPTS.get(shape.script, [shape.script] if shape.script else [])
         self.tool_calls = tool_calls if tool_calls is not None else parse_tool_calls(shape.tool_calls)
         self.manual_turns = False
+        self.file_search = False
         self._buffer_ms = 0.0
         self._buffer = bytearray()
         self._barged = False
@@ -268,6 +315,7 @@ class FakeYandexRealtime:
         self._reply_audible_until = 0.0
         self._reply_audio = b""
         self._tool_idx = 0
+        self.dropped_requests = 0
         self._chain_open = False
         self._chain_armed = False
         self._awaiting_tool_result = False
@@ -287,6 +335,7 @@ class FakeYandexRealtime:
             "shape": self.shape.as_dict(),
             "faulted": self._faulted,
             "answered": self._answered,
+            "dropped_requests": self.dropped_requests,
             "connections": self.connections,
             "unknown_item_deletes": self.unknown_item_deletes,
             "transcripts": self.transcripts,
@@ -317,6 +366,10 @@ class FakeYandexRealtime:
                         instructions = session.get("instructions")
                         if instructions:
                             self.session_instructions.append(instructions)
+                        if "tools" in session:
+                            self.file_search = any(
+                                tool.get("name") == FILE_SEARCH_TOOL_NAME for tool in session["tools"] or []
+                            )
                         if "turn_detection" in audio_in:
                             was_manual = self.manual_turns
                             self.manual_turns = audio_in.get("turn_detection") is None
@@ -329,6 +382,14 @@ class FakeYandexRealtime:
                         self._buffer_ms += len(pcm) / 2 / 24000 * 1000
                         self._buffer += pcm
                         del self._buffer[:-BUFFER_CAP_BYTES]
+                        if (
+                            self.shape.cancel_on_uncommitted_audio
+                            and self.manual_turns
+                            and self._buffer_ms >= IMPLICIT_COMMIT_MIN_MS
+                        ):
+                            if ws in self._requesting:
+                                self._audio_cancelled_requests.add(ws)
+                            await self._cancel_streaming_reply()
                     case "input_audio_buffer.commit" if self.manual_turns:
                         await self._cancel_streaming_reply()
                         await self._transcribe_committed_turn(ws)
@@ -336,24 +397,45 @@ class FakeYandexRealtime:
                         await self._accept_conversation_item(ws, msg.get("item") or {})
                     case "conversation.item.delete":
                         await self._delete_item(ws, msg.get("item_id") or "")
+                    case "response.create" if ws in self._continuing or ws in self._requesting:
+                        self._drop_request(ws)
                     case "response.create":
                         await self._cancel_streaming_reply()
                         if (
-                            self.implicit_commit
+                            self.shape.cancel_on_uncommitted_audio
                             and self.manual_turns
-                            and not self._pending_items
                             and self._buffer_ms >= IMPLICIT_COMMIT_MIN_MS
                         ):
-                            self._commit_implicitly()
-                        await self._transcribe_pending_items(ws)
-                        answering_caller = self.manual_turns and self._script_idx > 0
-                        if self.stream_ms:
-                            self._stream_task = asyncio.create_task(self._stream_reply(ws, answering_caller))
-                        else:
-                            await self._respond(ws, answering_caller)
-                            await self._maybe_voice_caller(ws)
+                            self._audio_cancelled_requests.add(ws)
+                        self._requesting.add(ws)
+                        self._start_pass(ws, self._requested_reply(ws))
         except websockets.ConnectionClosed:
             pass
+        finally:
+            self._continuing.pop(ws, None)
+            self._requesting.discard(ws)
+            self._audio_cancelled_requests.discard(ws)
+            for task in self._passes.pop(ws, set()):
+                task.cancel()
+
+    async def _requested_reply(self, ws) -> None:
+        try:
+            if (
+                self.implicit_commit
+                and self.manual_turns
+                and not self._pending_items
+                and self._buffer_ms >= IMPLICIT_COMMIT_MIN_MS
+            ):
+                self._commit_implicitly()
+            await self._transcribe_pending_items(ws)
+            answering_caller = self.manual_turns and self._script_idx > 0
+            await self._respond(ws, answering_caller)
+        except websockets.ConnectionClosed:
+            return
+        finally:
+            self._requesting.discard(ws)
+            self._audio_cancelled_requests.discard(ws)
+        self._voice_task = asyncio.ensure_future(self._maybe_voice_caller(ws))
 
     async def _delete_item(self, ws, item_id: str) -> None:
         if item_id not in self._items:
@@ -364,6 +446,13 @@ class FakeYandexRealtime:
         await _send(ws, {"type": "conversation.item.deleted", "item_id": item_id})
 
     async def _accept_conversation_item(self, ws, item: dict) -> None:
+        content_type = (item.get("content") or [{}])[0].get("type")
+        if item.get("role") == "assistant" and content_type == "text":
+            await ws.close()
+            return
+        if item.get("role") == "assistant" and content_type != "input_text":
+            await _send(ws, {"type": "error", "error": {"message": ASSISTANT_CONTENT_NOT_SUPPORTED}})
+            return
         if item.get("id"):
             self._items.add(item["id"])
         if item.get("type") == "function_call_output":
@@ -377,13 +466,6 @@ class FakeYandexRealtime:
         if self.audible and self._reply_text and time.monotonic() <= self._reply_audible_until + ECHO_WINDOW_S:
             return self._reply_text
         return spoken_clip_at(time.time())
-
-    async def _stream_reply(self, ws, answering_caller: bool) -> None:
-        try:
-            await self._respond(ws, answering_caller)
-        except websockets.ConnectionClosed:
-            return
-        self._voice_task = asyncio.ensure_future(self._maybe_voice_caller(ws))
 
     async def _cancel_streaming_reply(self) -> None:
         task = self._stream_task
@@ -504,6 +586,9 @@ class FakeYandexRealtime:
             await ws.close()
             return
         await _send(ws, {"type": "response.created", "response": {"id": rid, "status": "in_progress", "output": []}})
+        if ws in self._audio_cancelled_requests:
+            await _send_cancelled(ws, rid)
+            return
         if answering_caller and self._take_fault(FaultEnum.EMPTY_COMPLETION):
             await _send(
                 ws,
@@ -515,19 +600,7 @@ class FakeYandexRealtime:
             return
         if answering_caller and self._take_fault(FaultEnum.CANCELLED):
             await asyncio.sleep(CANCEL_DELAY_S)
-            await _send(
-                ws,
-                {
-                    "type": "response.done",
-                    "response": {
-                        "id": rid,
-                        "status": "cancelled",
-                        "status_details": dict(CANCELLED_STATUS_DETAILS),
-                        "output": [],
-                        "usage": {},
-                    },
-                },
-            )
+            await _send_cancelled(ws, rid)
             return
         if answering_caller and self._take_fault(FaultEnum.NARRATED_SEARCH):
             await self._narrate_search(ws, rid, item)
@@ -537,28 +610,32 @@ class FakeYandexRealtime:
             self._awaiting_tool_result = True
             await self._respond_with_tool_call(ws, rid, scripted)
             return
+        if answering_caller and self.native_search is not None and self.file_search and self.manual_turns:
+            plan = NativeSearchPlan(self.native_search, self.search_ms, self.narration_ms, self.audio_ms)
+            self._streaming_rid = rid
+            self._start_pass(ws, self._search_natively(ws, rid, item, plan))
+            return
         chunks = self._answer_chunks() if answering_caller else GREETING_CHUNKS
+        await self._speak(ws, rid, item, chunks, self.audio_ms, answering_caller)
+
+    async def _speak(
+        self,
+        ws,
+        rid: str,
+        item: str,
+        chunks: tuple[str, ...],
+        audio_ms: int,
+        answering_caller: bool,
+    ) -> None:
         self._reply_text = "".join(chunks)
-        self._reply_audible_until = time.monotonic() + self.audio_ms / 1000
+        self._reply_audible_until = time.monotonic() + audio_ms / 1000
         self._streaming_rid = rid
         for chunk in chunks:
             await _send(ws, {"type": "response.output_text.delta", "delta": chunk, "item_id": item, "response_id": rid})
-        for i in range(max(1, self.audio_ms // REPLY_FRAME_MS)):
+        for i in range(max(1, audio_ms // REPLY_FRAME_MS)):
             if self._cancelled_rid == rid:
-                self._streaming_rid = None
-                await _send(
-                    ws,
-                    {
-                        "type": "response.done",
-                        "response": {
-                            "id": rid,
-                            "status": "cancelled",
-                            "status_details": dict(CANCELLED_STATUS_DETAILS),
-                            "output": [],
-                            "usage": {},
-                        },
-                    },
-                )
+                self._stop_streaming(rid)
+                await _send_cancelled(ws, rid)
                 return
             if self.stream_ms:
                 await asyncio.sleep(self.stream_ms / 1000)
@@ -566,7 +643,7 @@ class FakeYandexRealtime:
                 ws,
                 {
                     "type": "response.output_audio.delta",
-                    "delta": base64.b64encode(self._reply_frame(i)).decode(),
+                    "delta": base64.b64encode(self._reply_frame(i, audio_ms)).decode(),
                     "item_id": item,
                     "response_id": rid,
                 },
@@ -580,7 +657,7 @@ class FakeYandexRealtime:
                 await _send(ws, {"type": "input_audio_buffer.speech_stopped", "audio_end_ms": 0})
                 self._item_seq += 1
                 await self._transcribe(ws, BARGE_UTTERANCE, True, f"item_heard_{self._item_seq}")
-        self._streaming_rid = None
+        self._stop_streaming(rid)
         await _send(ws, {"type": "response.output_audio.done", "item_id": item, "response_id": rid})
         await _send(
             ws,
@@ -600,6 +677,64 @@ class FakeYandexRealtime:
                 },
             },
         )
+
+    def _stop_streaming(self, rid: str) -> None:
+        if self._streaming_rid == rid:
+            self._streaming_rid = None
+
+    def _start_pass(self, ws, coroutine) -> None:
+        task = asyncio.create_task(coroutine)
+        self._passes.setdefault(ws, set()).add(task)
+        self._stream_task = task
+
+    async def _search_natively(self, ws, rid: str, item: str, plan: NativeSearchPlan) -> None:
+        try:
+            if plan.first_pass is NativeSearchEnum.NARRATED:
+                await self._speak(ws, rid, item, NATIVE_LOOKUP_NARRATION_CHUNKS, plan.narration_ms, True)
+            elif not await self._search_silently(ws, rid, plan.search_ms):
+                return
+        except websockets.ConnectionClosed:
+            return
+        self._resp_seq += 1
+        answer_rid, answer_item = f"resp_{self._resp_seq}", f"item_{self._resp_seq}"
+        self._streaming_rid = answer_rid
+        self._continuing[ws] = answer_rid
+        self._start_pass(ws, self._answer_unrequested(ws, answer_rid, answer_item, plan.answer_ms))
+
+    async def _search_silently(self, ws, rid: str, search_ms: int) -> bool:
+        for _ in range(round(search_ms / REPLY_FRAME_MS)):
+            if self._cancelled_rid == rid:
+                break
+            await asyncio.sleep(REPLY_FRAME_MS / 1000)
+        self._stop_streaming(rid)
+        if self._cancelled_rid == rid:
+            await _send_cancelled(ws, rid)
+            return False
+        await _send(
+            ws, {"type": "response.done", "response": {"id": rid, "status": "completed", "output": [], "usage": {}}}
+        )
+        return True
+
+    async def _answer_unrequested(self, ws, rid: str, item: str, answer_ms: int) -> None:
+        try:
+            if self._cancelled_rid == rid:
+                self._stop_streaming(rid)
+                return
+            await _send(
+                ws, {"type": "response.created", "response": {"id": rid, "status": "in_progress", "output": []}}
+            )
+            await self._speak(ws, rid, item, self._answer_chunks(), answer_ms, True)
+        except websockets.ConnectionClosed:
+            return
+        finally:
+            self._release_continuation(ws, rid)
+
+    def _drop_request(self, ws) -> None:
+        self.dropped_requests += 1
+
+    def _release_continuation(self, ws, rid: str) -> None:
+        if self._continuing.get(ws) == rid:
+            del self._continuing[ws]
 
     async def _narrate_search(self, ws, rid: str, item: str) -> None:
         await _send(
@@ -625,11 +760,11 @@ class FakeYandexRealtime:
             },
         )
 
-    def _reply_frame(self, index: int) -> bytes:
+    def _reply_frame(self, index: int, audio_ms: int) -> bytes:
         if not self.audible:
             return b"\x00" * REPLY_FRAME_BYTES
         if index == 0:
-            self._reply_audio = speech_like_pcm(max(REPLY_FRAME_MS, self.audio_ms), PROVIDER_RATE, REPLY_VOICE_HZ)
+            self._reply_audio = speech_like_pcm(max(REPLY_FRAME_MS, audio_ms), PROVIDER_RATE, REPLY_VOICE_HZ)
         start = index * REPLY_FRAME_BYTES
         return self._reply_audio[start : start + REPLY_FRAME_BYTES].ljust(REPLY_FRAME_BYTES, b"\x00")
 
@@ -666,6 +801,22 @@ class FakeYandexRealtime:
 
 async def _send(ws, obj: dict) -> None:
     await ws.send(orjson.dumps(obj).decode())
+
+
+async def _send_cancelled(ws, rid: str) -> None:
+    await _send(
+        ws,
+        {
+            "type": "response.done",
+            "response": {
+                "id": rid,
+                "status": "cancelled",
+                "status_details": dict(CANCELLED_STATUS_DETAILS),
+                "output": [],
+                "usage": {},
+            },
+        },
+    )
 
 
 INTROSPECTION_PORT = 9102

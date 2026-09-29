@@ -450,3 +450,16 @@ def test_a_reset_without_an_observed_onset_still_asks_for_a_repeat():
     unexplained = cursor.reconcile("Вернёмся к покупке", ("item_3", 0))
 
     assert unexplained.ambiguous
+
+
+@pytest.mark.parametrize(
+    ("scope", "reissued"),
+    [(TranscriptScopeEnum.CUMULATIVE, True), (TranscriptScopeEnum.ITEM, False)],
+)
+def test_only_a_running_transcript_can_reissue_the_held_words(scope, reissued):
+    cursor = CallerTranscription(scope)
+    cursor.accept("алло", "алло", ("item-1", 0))
+    cursor.speech_started()
+
+    assert cursor.reissues_the_span("Алло") is reissued
+    assert cursor.reissues_the_span("алло алло") is False

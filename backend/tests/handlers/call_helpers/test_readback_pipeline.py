@@ -5,6 +5,7 @@ import pytest
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.readback import missing_readbacks, retained_assistant_speech
 from src.infrastructure.speechkit import SpeechWord
+from tests._transcript import clip_recognizer
 from tests.handlers._parity import TEAM_LEG_IDS, TEAM_LEGS, _assert_lifecycle_history
 from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle_event
 
@@ -23,7 +24,7 @@ async def test_readback_uses_only_the_speech_retained_by_playback(
 ):
     leg = await lifecycle_leg(make_leg)
     h = leg.h
-    recognition = AsyncMock(return_value=(SpeechWord("Записываю:", 0, 200), SpeechWord("телефон", 200, 400)))
+    recognition = clip_recognizer((SpeechWord("Записываю:", 0, 200), SpeechWord("телефон", 200, 400)))
     monkeypatch.setattr(control_plane_module, "transcribe_clip", recognition)
     monkeypatch.setattr(control_plane_module.CostService, "record_cost", AsyncMock())
     await _lifecycle_event(leg, {"type": "response.created", "response": {"id": "resp_readback"}})

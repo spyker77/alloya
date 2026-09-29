@@ -1164,7 +1164,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         item_id = response.get("item_id")
         if item_id and item_id == self.turn.discarded_item_id:
             return
-        gated = self.turn.gate_audio(item_id, response["delta"])
+        gated = self._cp_gate_response_audio(item_id, response["delta"])
         if gated is not None:
             for intent in gated:
                 if isinstance(intent, TruncateResponse):
@@ -1172,6 +1172,8 @@ class CallWebSocketHandler(ControlPlaneMixin):
             return
         origin = (self._cp_response_origins or {}).get(self._cp_active_response_id)
         offset = self.recorder.get_offset_ms() if self.recorder else None
+        if origin is not None:
+            origin.audio_admitted = True
         if not await self._emit_audio_frame(response["delta"]):
             return
         if self.state.finalized or (origin is not None and not self._cp_response_origin_is_current(origin)):

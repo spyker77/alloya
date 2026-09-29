@@ -3,12 +3,15 @@ from datetime import UTC, datetime, timedelta, timezone
 import pytest
 
 from src.ai.prompt_assembler import (
+    CALL_FACTS_HEADING,
+    COMPANY_FACTS_RULES,
     CONVERSATIONAL_RULES,
     HUMAN_TRANSFER_HINT,
     KNOWLEDGE_BASE_HINT,
     NO_CALLBACK_RULE,
     NO_HUMAN_TRANSFER_RULE,
     REPLY_STYLE_RULES,
+    ROUTING_DISABLED_INSTRUCTION,
     SCHEDULE_CALLBACK_HINT,
     TOOL_RESULT_CLOSE,
     TOOL_RESULT_OPEN,
@@ -17,7 +20,10 @@ from src.ai.prompt_assembler import (
     _build_current_moment,
     _build_voice_contract,
     assemble_system_prompt,
+    build_call_facts_section,
     build_opening_directive,
+    build_opening_prompt,
+    build_session_instructions,
     call_context_block,
     callback_context_block,
     fence_tool_result,
@@ -278,6 +284,25 @@ def test_section_ordering_capabilities_rules_user():
     assert cap_idx < rules_idx < user_idx
 
 
+@pytest.mark.parametrize("has_knowledge_base", [False, True])
+@pytest.mark.parametrize("mode", [PromptModeEnum.VOICE, PromptModeEnum.TEXT])
+def test_company_facts_rule_follows_the_capabilities_and_leads_the_rules(mode, has_knowledge_base):
+    result = _assemble(
+        "## Role: Support Agent\n\nHelp the customer.",
+        has_knowledge_base=has_knowledge_base,
+        mode=mode,
+        voice="sofia",
+    )
+
+    assert result.count(COMPANY_FACTS_RULES) == 1
+    assert (
+        result.index("## Доступные возможности")
+        < result.index(COMPANY_FACTS_RULES)
+        < result.index("## Базовые правила общения")
+        < result.index("## Role: Support Agent")
+    )
+
+
 def test_text_mode_keeps_conversational_drops_voice_only():
     voice = _assemble(
         "Hello.",
@@ -510,6 +535,26 @@ def test_build_opening_directive_carries_the_line_verbatim_and_scopes_it():
     assert line in directive
     assert "больше никогда не повторяй" in directive
     assert directive.startswith("## Первая реплика")
+
+
+def test_call_facts_state_the_known_number_and_promise_nothing():
+    section = build_call_facts_section("+79991234567")
+
+    assert section.startswith(CALL_FACTS_HEADING)
+    assert "+79991234567" in section
+    assert "перезвон" not in section.lower() and "обратный звонок" not in section.lower()
+    assert build_call_facts_section(None) == ""
+    assert build_call_facts_section("anonymous") == ""
+
+
+def test_session_instructions_put_the_opening_line_before_the_call_facts_and_the_routing_limit_last():
+    opening = build_opening_prompt("BASE PROMPT", "Здравствуйте!")
+    instructions = build_session_instructions(opening, "+79991234567", True)
+
+    assert instructions.index("BASE PROMPT") < instructions.index(build_opening_directive("Здравствуйте!"))
+    assert instructions.index(build_opening_directive("Здравствуйте!")) < instructions.index(CALL_FACTS_HEADING)
+    assert instructions.endswith(ROUTING_DISABLED_INSTRUCTION)
+    assert build_session_instructions("BASE PROMPT", None, False) == "BASE PROMPT"
 
 
 def test_the_off_band_voice_carries_the_assistants_name_and_grammatical_gender():

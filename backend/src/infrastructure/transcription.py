@@ -88,9 +88,8 @@ def get_speech_transcriber() -> SpeechTranscriber:
     return YandexTranscriber()
 
 
-async def transcribe_clip(pcm16: bytes, sample_rate: int) -> tuple[SpeechWord, ...]:
+async def transcribe_clip(pcm16: bytes, sample_rate: int) -> AsyncIterator[tuple[SpeechWord, ...]]:
     stream = get_speech_transcriber().open(sample_rate, CLIP_TRANSCRIPTION_TIMEOUT_SECONDS)
-    final = []
 
     async def write() -> None:
         chunk_bytes = sample_rate * 2 // 10
@@ -98,12 +97,8 @@ async def transcribe_clip(pcm16: bytes, sample_rate: int) -> tuple[SpeechWord, .
             await stream.send(pcm16[start : start + chunk_bytes])
         await stream.finish()
 
-    async def read() -> None:
+    async with asyncio.timeout(CLIP_TRANSCRIPTION_TIMEOUT_SECONDS), asyncio.TaskGroup() as tasks:
+        tasks.create_task(write())
         async for update in stream:
             if update.is_final:
-                final.extend(update.words)
-
-    async with asyncio.timeout(CLIP_TRANSCRIPTION_TIMEOUT_SECONDS), asyncio.TaskGroup() as tasks:
-        tasks.create_task(read())
-        tasks.create_task(write())
-    return tuple(final)
+                yield update.words

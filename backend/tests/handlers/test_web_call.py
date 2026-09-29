@@ -42,6 +42,7 @@ from src.handlers.call_helpers.response_output import (
     TurnVerdictEnum,
 )
 from src.handlers.call_helpers.session import BROWSER_BYTES_PER_MS
+from src.handlers.call_helpers.speech_playback import SpeechPlayback
 from src.handlers.call_helpers.state import HeardSourceEnum
 from src.handlers.call_helpers.tool_classification import NO_TOOLS, ToolClassification
 from src.handlers.call_helpers.tool_runner import ToolCallRunner
@@ -51,9 +52,31 @@ from src.models.cost_event import CostEvent
 from src.services.cost_tracking import CostService
 from src.services.knowledge_backends import FakeKnowledgeBackend
 from tests.handlers._factories import DrivenClock, make_openai_web_handler, make_web_handler
-from tests.handlers._wire import context_before_directives, directed_requests, wire_frames
+from tests.handlers._wire import context_before_directives, conversation_turns, directed_requests, wire_frames
 
 KB_SEEDED_FACT = "Бесплатно 60 минут на пробу."
+
+
+async def test_hangup_drains_retired_session_audio_after_the_turn_engine_was_replaced():
+    clock = DrivenClock()
+    handler = make_web_handler(clock=clock)
+    playback = SpeechPlayback(24000)
+    playback.sent(b"\x00\x20" * 24000 * 3, clock.now())
+    handler._cp_response_origins = {
+        "resp_before_reconnect": ResponseOrigin(
+            0,
+            0,
+            NO_TOOLS,
+            ResponsePurposeEnum.ANSWER,
+            retired=True,
+            playback=playback,
+        )
+    }
+
+    await handler._drain_assistant_audio()
+
+    assert clock.now() >= playback.queued_until
+
 
 _YANDEX_MODEL = "speech-realtime-max-tts-live"
 _YANDEX_FIRST_TURN = {
@@ -193,7 +216,7 @@ async def test_a_cancelled_completion_releases_input_without_discarding_new_spee
         handler.provider_ws.send.reset_mock()
         pcm = b"\x01\x00" * 480
         await handler._cp_caller_turns_frame(pcm, 24000)
-        assert handler.provider_ws.send.await_count == 1
+        assert handler.provider_ws.send.await_count == int(resumed)
         await handler._cp_run_caller_intents(handler.caller_turn.voice_started())
         await handler._cp_caller_turns_frame(pcm, 24000)
         forwarded = b"".join(
@@ -1534,7 +1557,7 @@ async def test_end_drains_goodbye_audio_before_call_ended(monkeypatch):
 
     await handler._cp_apply_end()
 
-    assert slept and slept[0] >= 1.5
+    assert sum(slept) >= 1.5
     ended = [c.args[0] for c in handler.send_to_browser.call_args_list if c.args[0].get("type") == "call_ended"]
     assert [(m["reason"], sorted(m)) for m in ended] == [
         (
@@ -1669,7 +1692,7 @@ async def test_produced_turn_resets_empty_text_streak():
     assert handler.debt.empty_text_streak == 0
 
 
-def test_reconnect_summary_preserves_context_and_pending_turn():
+def test_the_conversation_transcript_keeps_the_context_and_the_pending_turn():
     handler = make_openai_web_handler()
     handler.state.messages = [
         MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
@@ -1678,9 +1701,9 @@ def test_reconnect_summary_preserves_context_and_pending_turn():
         MessageInput(speaker=SpeakerEnum.CALLER, content="расскажи о сервисе"),
     ]
 
-    summary = handler._build_reconnect_summary()
-    assert "Ассистент: Чем могу помочь?" in summary
-    assert "Клиент: расскажи о сервисе" in summary
+    transcript = handler._build_conversation_transcript()
+    assert "Ассистент: Чем могу помочь?" in transcript
+    assert "Клиент: расскажи о сервисе" in transcript
 
     assert handler._cp_pending_caller_text() == "расскажи о сервисе"
 
@@ -1761,6 +1784,7 @@ async def test_web_reconnect_resumes_without_regreeting(monkeypatch):
     handler = make_openai_web_handler()
     handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
     handler.system_message = "BASE PROMPT"
+    handler._cp_on_accepted_caller_turn()
     handler.state.messages = [
         MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
         MessageInput(speaker=SpeakerEnum.CALLER, content="расскажи о сервисе"),
@@ -1776,7 +1800,9 @@ async def test_web_reconnect_resumes_without_regreeting(monkeypatch):
     await handler._cp_reconnect_session()
 
     handler._cp_play_reengagement.assert_awaited_once_with(
-        RECONNECT_BRIDGE_LINE, HeardSourceEnum.FILLER, ResponsePurposeEnum.CONTROL
+        RECONNECT_BRIDGE_LINE,
+        HeardSourceEnum.FILLER,
+        ResponsePurposeEnum.CONTROL,
     )
     assert (
         handler.debt.reconnects == 1 and handler._reconnect_requested is False and handler.debt.empty_text_streak == 0
@@ -1788,11 +1814,13 @@ async def test_web_reconnect_resumes_without_regreeting(monkeypatch):
     assert handler._cp_push_session_update.await_args.args[2] == "BASE PROMPT"
 
     assert handler._cp_push_session_update.await_args.args[0] is new_ws
-    sent = [orjson.loads(c.args[0]) for c in new_ws.send.await_args_list]
-    history = next(c["item"]["content"][0]["text"] for c in sent if c["type"] == "conversation.item.create")
-    assert "НЕ здоровайся заново" in history and "Клиент: расскажи о сервисе" in history
-    types = [c["type"] for c in sent]
-    assert "conversation.item.create" in types and "response.create" in types
+    sent = wire_frames(new_ws)
+    assert conversation_turns(sent) == [
+        ("assistant", "Здравствуйте!"),
+        ("user", "расскажи о сервисе"),
+        ("user", f"{WHISPER_PREFIX} {NO_REGREET_WHISPER}"),
+    ]
+    assert [c for c in sent if c["type"] == "response.create"] == [{"type": "response.create"}]
 
 
 async def test_web_reconnect_skips_redrive_when_assistant_answered_last(monkeypatch):
@@ -1820,6 +1848,7 @@ async def test_web_reconnect_asks_again_when_the_session_never_answered_and_nobo
     handler.assistant_config = SimpleNamespace(teammates=[], voice="sofia")
     handler.system_message = "BASE"
     handler.state.messages = []
+    handler._cp_owe_the_caller()
     handler._cp_play_reengagement = AsyncMock()
     handler._cp_push_session_update = AsyncMock()
     new_ws = AsyncMock()
@@ -1837,6 +1866,7 @@ async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monk
     handler = make_openai_web_handler(clock=DrivenClock())
     handler.assistant_config.voice = YandexVoiceEnum.SOFIA
     handler.system_message = "BASE PROMPT"
+    handler._cp_on_accepted_caller_turn()
     handler.state.messages = [
         MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!"),
         MessageInput(speaker=SpeakerEnum.CALLER, content="расскажи о сервисе"),
@@ -1863,8 +1893,8 @@ async def test_web_reconnect_redrives_pending_despite_persisted_bridge_line(monk
 
     assert any(m.content == RECONNECT_BRIDGE_LINE for m in handler.state.messages)
     driven = [orjson.loads(c.args[0]) for c in new_ws.send.await_args_list]
-    item = next(m for m in driven if m["type"] == "conversation.item.create")
-    assert "расскажи о сервисе" in item["item"]["content"][0]["text"]
+    restored = [m["item"]["content"][0]["text"] for m in driven if m["type"] == "conversation.item.create"]
+    assert restored == ["Здравствуйте!", "расскажи о сервисе", f"{WHISPER_PREFIX} {NO_REGREET_WHISPER}"]
     assert any(m["type"] == "response.create" for m in driven)
 
 
@@ -1874,7 +1904,7 @@ async def test_web_reconnect_ends_gracefully_if_config_send_fails(monkeypatch):
     handler.system_message = "BASE"
     handler.state.messages = []
     handler._cp_play_reengagement = AsyncMock()
-    handler._cp_send_reconnect_config = AsyncMock(side_effect=RuntimeError("socket died on config"))
+    handler._cp_send_session_config = AsyncMock(side_effect=RuntimeError("socket died on config"))
     handler._cp_push_session_update = AsyncMock()
     monkeypatch.setattr(
         "src.handlers.call_helpers.control_plane.connect_realtime_ws",
@@ -2081,7 +2111,6 @@ async def test_web_initialize_session_folds_opening_line_into_first_push_only(mo
         first_message_mode=FirstMessageModeEnum.ASSISTANT_SPEAKS_FIRST,
     )
     handler._cp_push_session_update = AsyncMock()
-    handler._cp_inject_call_facts = AsyncMock()
     ws = _open_ws()
 
     await handler.initialize_session(ws)

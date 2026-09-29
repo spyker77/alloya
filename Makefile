@@ -217,11 +217,17 @@ BENCHMARK_ARMS ?= alloya provider_turns
 BENCHMARK_DISPATCHER_alloya = src.handlers.call_helpers.telephony.livekit_dispatcher:create_app
 BENCHMARK_DISPATCHER_provider_turns = tests.e2e.benchmark_arms:create_provider_turns_app
 BENCHMARK_DISPATCHER_provider_raw = tests.e2e.benchmark_arms:create_provider_raw_app
+BENCHMARK_DISPATCHER_alice_answers = $(BENCHMARK_DISPATCHER_alloya)
+BENCHMARK_BACKEND_alloya = src.main:app
+BENCHMARK_BACKEND_provider_turns = $(BENCHMARK_BACKEND_alloya)
+BENCHMARK_BACKEND_provider_raw = $(BENCHMARK_BACKEND_alloya)
+BENCHMARK_BACKEND_alice_answers = tests.e2e.benchmark_backends:alice_answers_app
 benchmark_stacks = $(foreach arm,$(BENCHMARK_ARMS),$(foreach shard,$(shell seq 0 $$(($(BENCHMARK_SHARDS) - 1))),e2e-benchmark-stack-$(arm).$(shard)))
 benchmark_arm = $(word 1,$(subst ., ,$*))
 benchmark_shard = $(word 2,$(subst ., ,$*))
 
-e2e-benchmark:  ## Turn-taking benchmark against REAL Yandex: the telephony noise bank once per arm (BENCHMARK_ARMS: alloya, provider_turns = Yandex's own turn detection, provider_raw = that plus unprocessed caller audio), BENCHMARK_REPEATS calls per case split over BENCHMARK_SHARDS concurrent stacks per arm; BENCHMARK_SUITE v2 (16 questions, 12 caller voices, three noise levels per bed, echo, bystanders, multi-turn scenarios: 17 cells; BENCHMARK_CASES=echo,hold narrows it to named cases, question/clean to one case/condition cell) or v1 (one question, 7 cells); writes backend/output/benchmark-<id>/REPORT.md (real spend: cells x repeats x arms calls)
+e2e-benchmark:  ## Turn-taking benchmark against REAL Yandex: the telephony noise bank once per arm (BENCHMARK_ARMS: alloya, provider_turns = Yandex's own turn detection, provider_raw = that plus unprocessed caller audio, alice_answers = Alice AI LLM Flash writes the off-band knowledge answers), BENCHMARK_REPEATS calls per case split over BENCHMARK_SHARDS concurrent stacks per arm; BENCHMARK_SUITE v2 (16 questions, 12 caller voices, three noise levels per bed, echo, bystanders, multi-turn scenarios: 17 cells; BENCHMARK_CASES=echo,hold narrows it to named cases, question/clean to one case/condition cell) or v1 (one question, 7 cells); writes backend/output/benchmark-<id>/REPORT.md (real spend: cells x repeats x arms calls)
+	@$(foreach arm,$(BENCHMARK_ARMS),test -n "$(BENCHMARK_DISPATCHER_$(arm))" -a -n "$(BENCHMARK_BACKEND_$(arm))" || { echo "Unknown benchmark arm $(arm): define BENCHMARK_DISPATCHER_$(arm) and BENCHMARK_BACKEND_$(arm)"; exit 2; };)
 	@HOST_UID=$$(id -u) HOST_GID=$$(id -g) $(dc) -f compose.test.yml --profile e2e build -q
 	@id=$$(date +%Y%m%d-%H%M%S); started=$$(date +%s); \
 	$(MAKE) -s --no-print-directory -k -j$(words $(benchmark_stacks)) $(benchmark_stacks) BENCHMARK_ID=$$id E2E_BUILD=--no-build E2E_QUIET=1; \
@@ -238,6 +244,7 @@ e2e-benchmark-stack-%:
 	NOISE_BANK_REPEATS=$(shell echo $$(($(BENCHMARK_REPEATS) / $(BENCHMARK_SHARDS)))) \
 	NOISE_BANK_OUTPUT=benchmark-$(BENCHMARK_ID)/$(benchmark_arm)/shard-$(benchmark_shard) \
 	E2E_DISPATCHER_APP=$(BENCHMARK_DISPATCHER_$(benchmark_arm)) \
+	E2E_BACKEND_APP=$(BENCHMARK_BACKEND_$(benchmark_arm)) \
 	E2E_SELECT="e2e and noisebank" $(e2e-run)
 
 e2e-concurrency: E2E_LIVE_FILE = -f compose.e2e-live.yml

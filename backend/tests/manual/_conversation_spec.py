@@ -7,7 +7,7 @@ from pathlib import Path
 import websockets
 from pydantic_evals.evaluators import Evaluator, EvaluatorContext
 
-from src.ai.models import REALTIME_TO_CHAT_MODEL
+from src.ai.models import DEFAULT_AGENT_MODEL
 from src.config import CONFIG
 from src.infrastructure.yandex import get_yandex_vector_store_client
 from tests._kb import require_attached_kb
@@ -382,7 +382,7 @@ SCENARIOS: list[Scenario] = [
 
 _client = None
 
-_MODEL_URI = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL]}/latest"
+PERSONA_MODEL_URI = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{DEFAULT_AGENT_MODEL}/latest"
 
 
 def _llm():
@@ -407,7 +407,7 @@ async def _persona_next(persona: str, transcript: list[dict]) -> str:
     messages = [{"role": "user" if m["role"] == "assistant" else "assistant", "content": m["text"]} for m in transcript]
     if not messages or messages[-1]["role"] == "assistant":
         messages.append({"role": "user", "content": "(ассистент поздоровался — задай свой вопрос как клиент)"})
-    resp = await _llm().responses.create(model=_MODEL_URI, instructions=instructions, input=messages)
+    resp = await _llm().responses.create(model=PERSONA_MODEL_URI, instructions=instructions, input=messages)
     return (resp.output_text or "").strip()
 
 

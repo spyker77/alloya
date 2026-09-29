@@ -48,8 +48,11 @@ messages), no_bystander_replies; the commit/onset counts are informational. Resu
 provider_turns`; `BENCHMARK_REPEATS`, default 20 calls per case and condition; `BENCHMARK_SHARDS`, default 2 concurrent stacks
 per arm). `alloya` is the shipped product. `provider_turns` is the same stack with the bridge announcing no caller-voice source
 (`tests/e2e/benchmark_arms.py`), so the app takes its production fallback to Yandex's own turn detection while the audio
-pipeline stays ours; `provider_raw` also passes the caller's audio through unprocessed. The noise bed of repeat k is identical in
-every arm, so the arms hear the same calls. `tests/manual/noise_bank/benchmark_report.py` writes
+pipeline stays ours; `provider_raw` also passes the caller's audio through unprocessed. An arm swaps the bridge through
+`BENCHMARK_DISPATCHER_<arm>` and the app through `BENCHMARK_BACKEND_<arm>`: `alice_answers` serves the app from
+`tests/e2e/benchmark_backends.py`, where Alice AI LLM Flash writes the off-band knowledge answers instead of the shipped answer
+model, so `BENCHMARK_ARMS="alloya alice_answers"` measures the answer model on the full handler. The noise bed of repeat k is
+identical in every arm, so the arms hear the same calls. `tests/manual/noise_bank/benchmark_report.py` writes
 `backend/output/benchmark-<id>/REPORT.md` and `report.json`: question answered, replied and then went quiet within the QA budget,
 first reply within the turn budget, reply time p50/p90, answers cut by noise, stray audio, and bystanders ignored and replied to
 in every call a bystander spoke in (the café question as well as bystander-only), per condition and overall, rates with 95 %

@@ -152,6 +152,11 @@ class ResponseDebt:
     def settle(self) -> None:
         self.owed_since = 0.0
 
+    def reopen(self, caller_turn: int, now: float) -> None:
+        if self.answered_turn == caller_turn:
+            self.answered_turn = -1
+            self.owe_caller(now)
+
     def take_narrated_recovery(self, caller_turn: int, now: float) -> None:
         if self.answered_turn == caller_turn:
             self.answered_turn = -1

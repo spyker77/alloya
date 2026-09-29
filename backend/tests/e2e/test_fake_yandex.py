@@ -13,6 +13,7 @@ import websockets
 from src.handlers.call_helpers.control_plane import transcript_outruns_forwarded_speech
 from src.handlers.call_helpers.messages import revises_transcript
 from src.handlers.call_helpers.pcm_audio import resample_pcm16
+from src.handlers.call_helpers.tool_dispatch import file_search_realtime
 from tests._servers import free_port
 from tests.e2e.audio import INJECTED_VOICE_HZ, REPLY_VOICE_HZ, attenuate, mix, rms, speech_like_pcm
 from tests.e2e.caller import CALLER_SPEECH_MS, caller_speech_pcm
@@ -24,6 +25,7 @@ from tests.e2e.fake_yandex import (
     ECHO_WINDOW_S,
     FOLLOWUP_ANSWER_CHUNKS,
     GREETING,
+    NATIVE_LOOKUP_NARRATION,
     ORDER_TURNS,
     WAITING_FOLLOWUP,
     FakeYandexRealtime,
@@ -297,9 +299,9 @@ def test_a_malformed_tool_tape_is_rejected_at_construction(raw, match):
 def test_the_fake_can_voice_its_replies_so_a_carrier_echo_carries_them_back():
     fake = FakeYandexRealtime(port=0)
     fake.configure(SessionShape(audible=True))
-    voiced = fake._reply_frame(0)
+    voiced = fake._reply_frame(0, fake.audio_ms)
     fake.configure(SessionShape())
-    silent = fake._reply_frame(0)
+    silent = fake._reply_frame(0, fake.audio_ms)
 
     assert len(voiced) == len(silent) == 960
     assert rms(voiced) > AUDIBLE_RMS
@@ -327,8 +329,7 @@ def test_our_own_synthetic_voice_is_not_caller_speech():
 def test_phase_continuous_reply_frames_are_not_caller_speech():
     fake = FakeYandexRealtime(port=0)
     fake.audible = True
-    fake.audio_ms = 1500
-    frames = b"".join(fake._reply_frame(i) for i in range(75))
+    frames = b"".join(fake._reply_frame(i, 1500) for i in range(75))
     assert caller_speech_present(frames) is False
 
 
@@ -625,6 +626,38 @@ async def test_a_streaming_reply_paces_its_audio_and_completes_when_left_alone()
     assert events[-2]["type"] == "response.output_audio.done"
 
 
+@pytest.mark.parametrize("cancel_on_audio", [False, True])
+@pytest.mark.parametrize("idle_position", ["none", "before", "after"])
+async def test_idle_input_can_cancel_a_reply_without_a_new_commit(cancel_on_audio, idle_position):
+    shape = SessionShape(script="orders", stream_ms=20, audio_ms=200, cancel_on_uncommitted_audio=cancel_on_audio)
+    idle = {"type": "input_audio_buffer.append", "audio": base64.b64encode(b"\x00" * 9600).decode()}
+    speech = caller_speech_pcm(CALLER_SPEECH_MS, 24000)
+    async with _manual_session(shape) as (ws, _):
+        await _commit(ws, speech)
+        if idle_position == "before":
+            await _send_event(ws, idle)
+        await _send_event(ws, {"type": "response.create"})
+        events = await _drain_until(ws, "response.created", 100)
+        if idle_position == "after":
+            await _send_event(ws, idle)
+        events += await _drain_until(ws, "response.done", 100)
+        await _commit(ws, speech)
+        await _send_event(ws, {"type": "response.create"})
+        following = await _drain_until(ws, "response.done", 100)
+
+    assert [event["transcript"] for event in events if event["type"] == TRANSCRIPTION] == [ORDER_TURNS[0]]
+    response = events[-1]["response"]
+    if cancel_on_audio and idle_position != "none":
+        assert response["status"] == "cancelled"
+        assert response["status_details"] == CANCELLED_STATUS_DETAILS
+    else:
+        assert response["status"] == "completed"
+    assert following[-1]["response"]["status"] == "completed"
+    assert [event["transcript"] for event in following if event["type"] == TRANSCRIPTION] == [
+        f"{ORDER_TURNS[0]} {ORDER_TURNS[1]}"
+    ]
+
+
 async def test_a_reply_requested_over_uncommitted_audio_transcribes_it_as_a_new_item():
     speech = caller_speech_pcm(CALLER_SPEECH_MS, 24000)
     async with _manual_session(SessionShape(script="orders")) as (ws, _):
@@ -673,3 +706,140 @@ async def test_no_implicit_item_without_enough_buffered_audio_or_with_the_behavi
         events = await _drain_until(ws, "response.done", 100)
 
     assert TRANSCRIPTION not in [event["type"] for event in events]
+
+
+def _responses(events: list[dict]) -> list[tuple[str, str]]:
+    return [
+        (event["type"], (event.get("response") or {}).get("id"))
+        for event in events
+        if event["type"] in ("response.created", "response.done")
+    ]
+
+
+def _transcript(done: dict) -> str:
+    return done["response"]["output"][0]["content"][0]["transcript"]
+
+
+async def _declare_file_search(ws) -> None:
+    await _send_event(ws, {"type": "session.update", "session": {"tools": [file_search_realtime("vs_fake")]}})
+    await _drain_until(ws, "session.updated")
+
+
+async def _ask_a_question(ws) -> None:
+    await _commit(ws, caller_speech_pcm(CALLER_SPEECH_MS, 24000))
+    await _send_event(ws, {"type": "response.create"})
+
+
+async def test_a_native_search_answers_in_a_second_response_the_provider_creates_itself():
+    async with _manual_session(SessionShape(script="orders", native_search="empty", search_ms=40)) as (ws, _):
+        await _declare_file_search(ws)
+        await _ask_a_question(ws)
+        first = await _drain_until(ws, "response.done", 100)
+        second = await _drain_until(ws, "response.done", 100)
+
+    (_, first_id), (_, first_done_id) = _responses(first)
+    (second_created, second_id), (_, second_done_id) = _responses(second)
+    assert first_id == first_done_id
+    assert first[-1]["response"]["status"] == "completed"
+    assert first[-1]["response"]["output"] == []
+    assert "response.output_audio.delta" not in [event["type"] for event in first]
+    assert second[0]["type"] == second_created == "response.created"
+    assert second_id == second_done_id != first_id
+    assert _transcript(second[-1]) == ANSWER
+
+
+async def test_a_narrated_native_search_speaks_its_lookup_before_the_provider_answers():
+    async with _manual_session(SessionShape(script="orders", native_search="narrated", search_ms=40)) as (ws, _):
+        await _declare_file_search(ws)
+        await _ask_a_question(ws)
+        first = await _drain_until(ws, "response.done", 100)
+        second = await _drain_until(ws, "response.done", 100)
+
+    assert _transcript(first[-1]) == NATIVE_LOOKUP_NARRATION
+    assert "response.output_audio.delta" in [event["type"] for event in first]
+    assert second[0]["type"] == "response.created"
+    assert _transcript(second[-1]) == ANSWER
+
+
+async def test_a_session_without_the_file_search_tool_answers_in_one_response():
+    async with _manual_session(SessionShape(script="orders", native_search="empty", search_ms=40)) as (ws, _):
+        await _ask_a_question(ws)
+        answered = await _drain_until(ws, "response.done", 100)
+        after = await _sent_since(ws)
+
+    assert _transcript(answered[-1]) == ANSWER
+    assert "response.created" not in after
+
+
+async def test_a_turn_committed_during_the_search_cancels_it_and_no_answer_follows():
+    shape = SessionShape(script="orders", native_search="empty", search_ms=5000)
+    async with _manual_session(shape) as (ws, _):
+        await _declare_file_search(ws)
+        await _ask_a_question(ws)
+        await _drain_until(ws, "response.created", 100)
+        await _commit(ws, caller_speech_pcm(CALLER_SPEECH_MS, 24000))
+        cut = await _drain_until(ws, "response.done", 100)
+        after = await _sent_since(ws)
+
+    assert cut[-1]["response"]["status"] == "cancelled"
+    assert cut[-1]["response"]["status_details"] == CANCELLED_STATUS_DETAILS
+    assert cut[-1]["response"]["output"] == []
+    assert "response.created" not in after
+
+
+async def test_a_narration_cut_by_the_callers_next_turn_is_still_followed_by_its_answer():
+    shape = SessionShape(script="orders", native_search="narrated", search_ms=40, audio_ms=400, stream_ms=20)
+    async with _manual_session(shape) as (ws, _):
+        await _declare_file_search(ws)
+        await _ask_a_question(ws)
+        await _drain_until(ws, "response.output_audio.delta", 100)
+        await _commit(ws, caller_speech_pcm(CALLER_SPEECH_MS, 24000))
+        cut = await _drain_until(ws, "response.done", 200)
+        answer = await _drain_until(ws, "response.done", 200)
+
+    assert cut[-1]["response"]["status"] == "cancelled"
+    assert answer[0]["type"] == "response.created"
+    assert answer[-1]["response"]["status"] == "completed"
+    assert _transcript(answer[-1]) == ANSWER
+
+
+async def test_a_request_sent_while_the_provider_answers_its_own_search_draws_no_reply_of_its_own():
+    shape = SessionShape(script="orders", native_search="empty", search_ms=40, audio_ms=400, stream_ms=20)
+    async with _manual_session(shape) as (ws, fake):
+        await _declare_file_search(ws)
+        await _ask_a_question(ws)
+        await _drain_until(ws, "response.done", 100)
+        await _drain_until(ws, "response.created", 100)
+        await _send_event(ws, {"type": "response.create"})
+        answer = await _drain_until(ws, "response.done", 200)
+        after = await _sent_since(ws)
+
+    assert answer[-1]["response"]["status"] == "completed"
+    assert _transcript(answer[-1]) == ANSWER
+    assert "response.created" not in after
+    assert fake.status()["dropped_requests"] == 1
+
+
+async def test_requests_waiting_for_the_same_transcript_are_coalesced(monkeypatch):
+    entered, release = asyncio.Event(), asyncio.Event()
+    shape = SessionShape(script="orders", transcribe_on_create=True)
+    async with _manual_session(shape) as (ws, fake):
+        transcribe = fake._transcribe_pending_items
+
+        async def delayed(socket):
+            entered.set()
+            await release.wait()
+            await transcribe(socket)
+
+        monkeypatch.setattr(fake, "_transcribe_pending_items", delayed)
+        await _ask_a_question(ws)
+        await asyncio.wait_for(entered.wait(), 2)
+        await _send_event(ws, {"type": "response.create"})
+        await asyncio.sleep(0.05)
+        release.set()
+        reply = await _drain_until(ws, "response.done", 100)
+        after = await _sent_since(ws)
+
+    assert _transcript(reply[-1]) == ANSWER
+    assert "response.created" not in after
+    assert fake.status()["dropped_requests"] == 1

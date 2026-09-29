@@ -4,7 +4,7 @@ from typing import Any, Protocol
 from src.ai.models import MODEL_REGISTRY, ModelProviderEnum
 from src.config import CONFIG
 from src.enums.assistant import OpenAIVoiceEnum, VadEngineEnum, YandexVoiceEnum
-from src.enums.telephony import TranscriptScopeEnum
+from src.enums.telephony import MessageContentTypeEnum, TranscriptScopeEnum
 from src.handlers.call_helpers.constants import build_vad_config
 from src.handlers.call_helpers.response_lifecycle import (
     ResponseCompletion,
@@ -33,6 +33,7 @@ def resolve_turn_detection(engine: VadEngineEnum) -> dict | None:
 
 class RealtimeProvider(Protocol):
     audio_rate: int
+    assistant_text_type: MessageContentTypeEnum
     cached_tokens_inclusive: bool
     meters_audio_seconds: bool
     speaks_pcm: bool
@@ -56,6 +57,7 @@ class RealtimeProvider(Protocol):
 
 class YandexRealtimeProvider:
     audio_rate = 24000
+    assistant_text_type = MessageContentTypeEnum.INPUT_TEXT
     cached_tokens_inclusive = False
     meters_audio_seconds = True
     speaks_pcm = True
@@ -99,6 +101,7 @@ class YandexRealtimeProvider:
 
 class OpenAIRealtimeProvider:
     audio_rate = 24000
+    assistant_text_type = MessageContentTypeEnum.OUTPUT_TEXT
     cached_tokens_inclusive = True
     meters_audio_seconds = False
     speaks_pcm = False

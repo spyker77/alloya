@@ -53,6 +53,7 @@ class WebCallState(ConversationState):
     start_time: datetime | None = None
     end_time: datetime | None = None
     ending: bool = False
+    call_ended_sent: bool = False
     tokens: TokenUsage = field(default_factory=TokenUsage)
 
 
@@ -82,6 +83,7 @@ class WebCallHandler(ControlPlaneMixin):
         self.realtime = get_realtime_provider(CONFIG.REALTIME_MODEL)
         self.silence_monitor_task: asyncio.Task | None = None
         self.max_duration_task: asyncio.Task | None = None
+        self.ending_task: asyncio.Task | None = None
         self.clock = ConversationClock()
         self._cp_init_caller_turns()
         self.voice_probe = CallerVoiceProbe()
@@ -142,6 +144,8 @@ class WebCallHandler(ControlPlaneMixin):
             self.state.end_time = utcnow()
             self.tape.note_end(self.clock.now(), self._cp_caller_turns, "session_closed")
             pending = tasks - {self._cp_provider_task}
+            if self.ending_task is not None:
+                pending.add(self.ending_task)
             for task in pending:
                 if not task.done():
                     task.cancel()
@@ -218,8 +222,7 @@ class WebCallHandler(ControlPlaneMixin):
 
                 elif event_type == "end":
                     logger.info(f"Web call {self.session_id} - Browser requested end")
-                    with contextlib.suppress(Exception):
-                        await self.send_to_browser(self._call_ended_payload("client_end"))
+                    await self._send_call_ended("client_end")
                     break
 
         except WebSocketDisconnect:
@@ -296,7 +299,7 @@ class WebCallHandler(ControlPlaneMixin):
                     return
                 logger.error(f"Web call {self.session_id} - provider error: {response}")
                 await self.send_to_browser({"type": "error", "message": "Realtime provider error"})
-                self.state.finalized = True
+                await self._end_the_session("provider_error", True)
             case "response.output_text.delta" if "delta" in response:
                 self._cp_on_text_delta(response["delta"], self.tools.names)
             case "response.audio.delta" | "response.output_audio.delta" if "delta" in response:
@@ -306,13 +309,15 @@ class WebCallHandler(ControlPlaneMixin):
                 item = response.get("item_id")
                 if self.turn.is_audio_dropped(item):
                     return
-                gated = self.turn.gate_audio(item, response["delta"])
+                gated = self._cp_gate_response_audio(item, response["delta"])
                 if gated is not None:
                     for intent in gated:
                         if isinstance(intent, TruncateResponse):
                             await send_truncate(self.provider_ws, intent, self._cp_label)
                     return
                 origin = (self._cp_response_origins or {}).get(self._cp_active_response_id)
+                if origin is not None:
+                    origin.audio_admitted = True
                 if not await self.send_to_browser({"type": "audio", "audio": response["delta"], "item_id": item}):
                     return
                 if self.state.finalized or (origin is not None and not self._cp_response_origin_is_current(origin)):
@@ -338,11 +343,27 @@ class WebCallHandler(ControlPlaneMixin):
                 pass
 
     async def _force_end(self, reason: str) -> None:
-        if self.state.finalized or self.state.ending:
-            return
-        self.state.ending = True
-        logger.info(f"Web call {self.session_id} - ending session: {reason}")
+        await self._end_the_session(reason, False)
+
+    async def _end_the_session(self, reason: str, drain: bool) -> None:
+        if self.ending_task is None:
+            if self.state.finalized:
+                return
+            self.state.ending = True
+            logger.info(f"Web call {self.session_id} - ending session: {reason}")
+            self.ending_task = asyncio.create_task(self._close_the_session(reason, drain))
+        await asyncio.shield(self.ending_task)
+
+    async def _close_the_session(self, reason: str, drain: bool) -> None:
+        if drain:
+            await self._drain_assistant_audio()
         await self._cp_flush_history()
+        await self._send_call_ended(reason)
+
+    async def _send_call_ended(self, reason: str) -> None:
+        if self.state.call_ended_sent:
+            return
+        self.state.call_ended_sent = True
         with contextlib.suppress(Exception):
             await self.send_to_browser(self._call_ended_payload(reason))
         self.state.finalized = True
@@ -600,17 +621,15 @@ class WebCallHandler(ControlPlaneMixin):
         }
 
     async def _end_browser_call(self, reason: str) -> None:
-        self.state.ending = True
-        await self._drain_assistant_audio()
-        await self._cp_flush_history()
-        await self.send_to_browser(self._call_ended_payload(reason))
-        self.state.finalized = True
+        await self._end_the_session(reason, True)
 
     async def _drain_assistant_audio(self) -> None:
-        remaining_s = self.turn.remaining_playback_ms(BROWSER_BYTES_PER_MS) / 1000
-        if remaining_s <= 0:
-            return
-        await self.clock.wait(min(remaining_s + TIMEOUTS.WEB_HANGUP_GRACE_BUFFER, TIMEOUTS.WEB_HANGUP_GRACE))
+        remaining_s = max(
+            self.turn.remaining_playback_ms(BROWSER_BYTES_PER_MS) / 1000,
+            self._cp_queued_audio_until() - self.clock.now(),
+        )
+        if remaining_s > 0:
+            await self.clock.wait(min(remaining_s + TIMEOUTS.WEB_HANGUP_GRACE_BUFFER, TIMEOUTS.WEB_HANGUP_GRACE))
 
     async def _cp_supersede_playback(self) -> None:
         self._cp_stop_self_speech()
@@ -669,6 +688,9 @@ class WebCallHandler(ControlPlaneMixin):
 
     async def _cp_on_reopen_failure(self) -> None:
         await self._force_end("reconnect_failed")
+
+    async def _cp_on_receive_fatal(self) -> None:
+        await self._end_the_session("provider_closed", True)
 
     async def _record_session_cost(self) -> None:
         await CostService.record_cost(

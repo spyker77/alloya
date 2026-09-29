@@ -42,12 +42,14 @@ class ResponseOrigin:
     history: MessageInput | None = None
     history_sequence: int | None = None
     history_task: asyncio.Task[None] | None = None
-    completed: bool = False
+    completion_status: CompletionStatusEnum | None = None
     contaminated: bool = False
     playback: SpeechPlayback | None = None
+    audio_admitted: bool = False
     recovery_started: bool = False
     item_id: str | None = None
     provisional: bool = False
+    dispatched_tool: bool = False
 
 
 class TurnVerdictEnum(StrEnum):
@@ -80,7 +82,7 @@ class ResponseOutput:
             return TurnVerdictEnum.NARRATED_SEARCH
         if self.fabricated_result:
             return TurnVerdictEnum.FABRICATED
-        if self.status_cancelled and not heard and not self.text:
+        if self.status_cancelled:
             return TurnVerdictEnum.CANCELLED
         if (self.status_incomplete or (self.text and ends_mid_sentence(self.text))) and heard and not interrupted:
             return TurnVerdictEnum.TRUNCATED
@@ -90,14 +92,21 @@ class ResponseOutput:
 
     def produced_real_turn(self, heard: bool) -> bool:
         return (
-            (heard or self.dispatched_tool)
+            ((heard and not self.status_cancelled) or self.dispatched_tool)
             and not self.narrated_search
             and not self.refused_write
             and not self.fabricated_result
         )
 
     def answered_the_caller(self, heard: bool) -> bool:
-        return heard and not self.narrated_search and not self.refused_write and not self.fabricated_result
+        return (
+            heard
+            and not self.status_cancelled
+            and not self.dispatched_tool
+            and not self.narrated_search
+            and not self.refused_write
+            and not self.fabricated_result
+        )
 
     def denied_the_knowledge_base(self) -> bool:
         return bool(KB_DENIAL_PATTERN.search(self.text))

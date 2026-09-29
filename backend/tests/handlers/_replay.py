@@ -68,6 +68,11 @@ class _HangUpTape(_Tape):
         self._state.finalized = True
 
 
+def _keep_session_open(h) -> AsyncMock:
+    h._cp_on_receive_fatal = AsyncMock()
+    return h._cp_on_receive_fatal
+
+
 def _web_handler(realtime) -> WebCallHandler:
     h = make_web_handler(
         session_id="replay-web",

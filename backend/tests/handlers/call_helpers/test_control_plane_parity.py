@@ -20,7 +20,12 @@ from src.ai.agents.call_end_agent import CallEnding
 from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.agents.control_agent import CallerIntentEnum, ControlAction, ControlDecision, SideActionEnum
 from src.ai.control import ControlOutcome
-from src.ai.prompt_assembler import NO_EXTERNAL_WRITES_RULE
+from src.ai.prompt_assembler import (
+    CALL_FACTS_HEADING,
+    NO_EXTERNAL_WRITES_RULE,
+    build_call_facts_section,
+    build_opening_directive,
+)
 from src.enums.assistant import EndpointReasonEnum
 from src.enums.billing import CostCategoryEnum
 from src.enums.campaign import ScheduleTypeEnum
@@ -37,6 +42,7 @@ from src.handlers.call_helpers.caller_turn_engine import CommitCallerTurn
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.compensation import CompensationEnum
 from src.handlers.call_helpers.constants import (
+    AUDIO,
     CONTROL_OUTAGE_THRESHOLD,
     LIMITS,
     MANUAL_PROVISIONAL_WAIT_MS,
@@ -45,7 +51,10 @@ from src.handlers.call_helpers.constants import (
 )
 from src.handlers.call_helpers.control_plane import (
     CALLBACK_ASAP_LEAD_MINUTES,
+    CALLBACK_DONE_WHISPER,
+    CALLBACK_TOLD_SUFFIX,
     CALLBACK_UNVERIFIED_WHISPER,
+    NO_REGREET_WHISPER,
     CallbackConsentEnum,
     ProvisionalReplyEnum,
     WordlessReasonEnum,
@@ -67,8 +76,9 @@ from src.handlers.call_helpers.lines import (
     MAX_LENGTH_FAREWELL_LINE,
     MAX_LENGTH_WARNING_LINE,
     PROVIDER_STALLED_LINE,
+    RECONNECT_BRIDGE_LINE,
 )
-from src.handlers.call_helpers.messages import MessageInput, last_caller_sequence
+from src.handlers.call_helpers.messages import MessageBuilder, MessageInput, last_caller_sequence
 from src.handlers.call_helpers.pcm_audio import lin2ulaw
 from src.handlers.call_helpers.provider import (
     BLOCKED_ACTION_INSTRUCTIONS,
@@ -82,13 +92,17 @@ from src.handlers.call_helpers.provider import (
 from src.handlers.call_helpers.readback import (
     CALLBACK_NOT_BOOKED_PREFIX,
     READBACK_REQUIRED_MESSAGE,
+    readback_whisper,
     value_was_read_back,
 )
+from src.handlers.call_helpers.realtime_provider import OpenAIRealtimeProvider, YandexRealtimeProvider
+from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum
 from src.handlers.call_helpers.response_output import (
     DEAD_TURN_RECOVERY_INSTRUCTIONS,
     ENDPOINT_UNCERTAIN_INSTRUCTIONS,
     KB_GROUNDED_FACTS_HEADING,
     TOOL_RESULT_HEADING,
+    ResponseOrigin,
     ResponseOutput,
     ResponsePurposeEnum,
     TurnVerdictEnum,
@@ -100,18 +114,19 @@ from src.handlers.call_helpers.response_output import (
     route_recovery_command,
     tool_grounded_recovery_command,
 )
+from src.handlers.call_helpers.speech_playback import SpeechPlayback
 from src.handlers.call_helpers.state import HeardSourceEnum
 from src.handlers.call_helpers.tool_classification import classify_tools
 from src.handlers.call_helpers.tool_dispatch import ToolContext, ToolDispatcher
 from src.handlers.call_helpers.tools import CallToolsExecutor
 from src.handlers.web_call import WebCallHandler
-from src.infrastructure.speechkit import SynthesizedSpeech, synthesize_timed_line
+from src.infrastructure.speechkit import SpeechWord, SynthesizedSpeech, synthesize_timed_line
 from src.integrations import registry
 from src.integrations.base import IntegrationOutcome
 from src.models import Call, Message
 from src.models.do_not_call import DoNotCallNumber
 from src.schemas.call import TeammateRef
-from src.services.knowledge_backends import VectorStoreBackend
+from src.services.knowledge_backends import KbAnswer, VectorStoreBackend
 from src.utils.time_utils import utcnow
 from tests.e2e.fake_speechkit import RETRY_AUDIO_CHUNKS, FaultingSynthesizer
 from tests.handlers._factories import DrivenClock
@@ -129,7 +144,7 @@ from tests.handlers._parity import (
 )
 from tests.handlers._replay import _lifecycle_audio, _lifecycle_done, _lifecycle_event
 from tests.handlers._tool_catalog import offer_integrations
-from tests.handlers._wire import directed_requests, whisper_text, wire_frames
+from tests.handlers._wire import conversation_turns, directed_requests, whisper_text, wire_frames
 
 pytestmark = pytest.mark.usefixtures("silent_line_synthesis", "no_idle_echo_tail", "parity_boundaries")
 
@@ -762,10 +777,9 @@ async def test_parity_reconnect_resumes_with_real_config_on_wire(make_leg, monke
     leg = _wire_reconnect(make_leg())
     leg.h.system_message = "BASE PROMPT"
     leg.h.state.waiting_for_initial_greeting = True
+    leg.h._cp_on_accepted_caller_turn()
     leg.h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="расскажи о сервисе")]
-    fresh = AsyncMock()
-    fresh.state.name = "OPEN"
-    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=fresh))
+    fresh = _fresh_session(monkeypatch)
 
     await leg.h._cp_reconnect_session()
 
@@ -775,24 +789,25 @@ async def test_parity_reconnect_resumes_with_real_config_on_wire(make_leg, monke
     types = [m["type"] for m in sent]
     assert "session.update" in types
     cfg = next(m for m in sent if m["type"] == "session.update")["session"]
-    assert cfg["instructions"] == f"BASE PROMPT\n\n{NO_EXTERNAL_WRITES_RULE}"
+    facts = build_call_facts_section(leg.h._cp_caller_number)
+    assert cfg["instructions"] == "\n\n".join(part for part in ("BASE PROMPT", facts, NO_EXTERNAL_WRITES_RULE) if part)
     assert cfg["audio"]["input"]["turn_detection"] == leg.h._cp_turn_detection()
-    assert "conversation.item.create" in types and "response.create" in types
-    items = [m["item"]["content"][0]["text"] for m in sent if m["type"] == "conversation.item.create"]
-    assert any("НЕ здоровайся заново" in t and "Клиент: расскажи о сервисе" in t for t in items)
-    assert any("расскажи о сервисе" in t for t in items)
+    assert "response.create" in types
+    assert conversation_turns(sent) == [
+        ("user", "расскажи о сервисе"),
+        ("user", f"{WHISPER_PREFIX} {NO_REGREET_WHISPER}"),
+    ]
     assert not any("Первая реплика" in orjson.dumps(m).decode() for m in sent)
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-@pytest.mark.parametrize("paused_type", ["conversation.item.create", "response.create"])
-async def test_parity_reconnect_keeps_response_debt_during_the_first_request(make_leg, paused_type, monkeypatch):
+async def test_parity_reconnect_keeps_response_debt_during_the_first_request(make_leg, monkeypatch):
     leg = _wire_reconnect(make_leg())
     h = leg.h
     h.clock = DrivenClock()
     h.clock.advance(50)
     h.state.messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="Сколько стоит услуга?")]
-    h._cp_caller_turns = 1
+    h._cp_on_accepted_caller_turn()
     h.debt.answered_turn = 0
     fresh = AsyncMock()
     fresh.state.name = "OPEN"
@@ -800,7 +815,7 @@ async def test_parity_reconnect_keeps_response_debt_during_the_first_request(mak
     finish = asyncio.Event()
 
     async def send(raw):
-        if h.debt.owed_since and orjson.loads(raw)["type"] == paused_type and not finish.is_set():
+        if h.debt.owed_since and orjson.loads(raw)["type"] == "response.create" and not finish.is_set():
             sending.set()
             await finish.wait()
 
@@ -2229,22 +2244,566 @@ async def test_parity_routing_is_capped_no_runaway_handoffs(make_leg):
     assert leg.h.transfer_count == LIMITS.MAX_TRANSFERS_PER_CALL
 
 
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_reconnect_injects_call_facts_into_the_fresh_socket(make_leg, monkeypatch):
+OPENING_LINE = "Здравствуйте! Салон «Золотой локон», меня зовут Софья. Чем могу помочь?"
+
+
+def _opening_leg(make_leg, monkeypatch, line: str | None) -> ParityLeg:
     leg = _wire_reconnect(make_leg())
     leg.h.system_message = "BASE PROMPT"
-    monkeypatch.setattr(type(leg.h), "_cp_caller_number", property(lambda _s: "+79991234567"))
+    leg.h._cp_await_session_ack = AsyncMock()
+    monkeypatch.setattr(type(leg.h), "_cp_opening_line", lambda _self: line)
+    return leg
+
+
+def _session_instructions(leg: ParityLeg) -> list[str]:
+    return [m["session"]["instructions"] for m in leg.reconnect_sent() if m.get("type") == "session.update"]
+
+
+def _notes(leg: ParityLeg) -> list[str]:
+    return [
+        m["item"]["content"][0]["text"] for m in leg.reconnect_sent() if m.get("type") == "conversation.item.create"
+    ]
+
+
+def _fresh_session(monkeypatch) -> AsyncMock:
     fresh = AsyncMock()
     fresh.state.name = "OPEN"
-    fresh.state.name = "OPEN"
     monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=fresh))
+    return fresh
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_silent_opening_survives_the_watchdog_reconnect(make_leg, monkeypatch):
+    clock = DrivenClock()
+    clock.advance(50)
+    leg = _opening_leg(partial(make_leg, clock=clock), monkeypatch, OPENING_LINE)
+    h = leg.h
+    h._cp_play_reengagement = control_plane.ControlPlaneMixin._cp_play_reengagement.__get__(h)
+    await h._cp_open_session(h.provider_ws)
+
+    for _ in range(3):
+        h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE + 0.1)
+        await h._cp_settle_response_debt()
+    assert h._reconnect_requested
+    assert h.debt.answered_turn == -1
+    fresh = _fresh_session(monkeypatch)
+
+    await h._cp_reconnect_session()
+
+    assert h.provider_ws is fresh
+    assert leg.audio_emitted()
+    assert await leg.assistant_lines() == [RECONNECT_BRIDGE_LINE]
+    assert sum(frame["type"] == "response.create" for frame in leg.reconnect_sent()) == 1
+    for _ in range(2):
+        h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE + 0.1)
+        await h._cp_settle_response_debt()
+    assert await leg.assistant_lines() == [RECONNECT_BRIDGE_LINE, PROVIDER_STALLED_LINE]
+    assert h._cp_call_over
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("line", [None, OPENING_LINE], ids=["caller-first", "greeted"])
+async def test_parity_reconnect_without_an_owed_opening_stays_quiet(make_leg, line, monkeypatch):
+    leg = _opening_leg(make_leg, monkeypatch, line)
+    if line is not None:
+        leg.h._cp_mark_turn_answered(0)
+    _fresh_session(monkeypatch)
 
     await leg.h._cp_reconnect_session()
 
-    texts = [
-        m["item"]["content"][0]["text"] for m in leg.reconnect_sent() if m.get("type") == "conversation.item.create"
+    assert not any(frame["type"] == "response.create" for frame in leg.reconnect_sent())
+    assert not leg.audio_emitted()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_the_model_speaks_the_opening_line_with_the_caller_number_in_its_instructions(
+    make_leg,
+    monkeypatch,
+):
+    leg = _opening_leg(make_leg, monkeypatch, OPENING_LINE)
+    monkeypatch.setattr(type(leg.h), "_cp_caller_number", property(lambda _s: "+79991234567"))
+
+    await leg.h._cp_open_session(leg.h.provider_ws)
+
+    (opening,) = _session_instructions(leg)
+    assert build_opening_directive(OPENING_LINE) in opening
+    assert build_call_facts_section("+79991234567") in opening
+    assert _notes(leg) == []
+    assert [m for m in leg.reconnect_sent() if m.get("type") == "response.create"] == [{"type": "response.create"}]
+    assert leg.h.state.waiting_for_initial_greeting is True
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_call_facts_ride_the_session_instructions_not_a_note(make_leg, monkeypatch):
+    known = _opening_leg(make_leg, monkeypatch, None)
+    monkeypatch.setattr(type(known.h), "_cp_caller_number", property(lambda _s: "+79991234567"))
+    await known.h._cp_open_session(known.h.provider_ws)
+
+    unknown = _opening_leg(make_leg, monkeypatch, None)
+    monkeypatch.setattr(type(unknown.h), "_cp_caller_number", property(lambda _s: None))
+    await unknown.h._cp_open_session(unknown.h.provider_ws)
+
+    assert _notes(known) == []
+    assert "+79991234567" in _session_instructions(known)[0]
+    assert _notes(unknown) == []
+    assert CALL_FACTS_HEADING not in _session_instructions(unknown)[0]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_failed_number_lookup_never_breaks_a_session_push(make_leg, monkeypatch):
+    leg = _opening_leg(make_leg, monkeypatch, None)
+    boom = property(lambda _self: (_ for _ in ()).throw(RuntimeError("no call row")))
+    monkeypatch.setattr(type(leg.h), "_cp_caller_number", boom)
+
+    await leg.h._cp_open_session(leg.h.provider_ws)
+
+    assert _notes(leg) == []
+    assert "BASE PROMPT" in _session_instructions(leg)[0]
+    assert CALL_FACTS_HEADING not in _session_instructions(leg)[0]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_reconnect_carries_call_facts_in_the_session_instructions(make_leg, monkeypatch):
+    leg = _wire_reconnect(make_leg())
+    leg.h.system_message = "BASE PROMPT"
+    monkeypatch.setattr(type(leg.h), "_cp_caller_number", property(lambda _s: "+79991234567"))
+    _fresh_session(monkeypatch)
+
+    await leg.h._cp_reconnect_session()
+
+    assert [text for text in _session_instructions(leg) if "+79991234567" in text]
+    assert not [text for text in _notes(leg) if "+79991234567" in text]
+
+
+ASSISTANT_TEXT_TYPE = {OpenAIRealtimeProvider: "output_text", YandexRealtimeProvider: "input_text"}
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_reconnect_restores_the_conversation_as_real_turns(make_leg, monkeypatch):
+    leg = _wire_reconnect(make_leg())
+    leg.h.state.messages = [
+        MessageBuilder.assistant_message(OPENING_LINE),
+        MessageBuilder.caller_message("Сколько стоит женская стрижка?"),
+        MessageBuilder.assistant_message("Полторы тысячи рублей."),
+        MessageBuilder.caller_message("А маникюр?"),
     ]
-    assert [t for t in texts if "+79991234567" in t]
+    leg.h._cp_on_accepted_caller_turn()
+    leg.h._cp_mark_turn_answered(leg.h._cp_caller_turns)
+    leg.h._cp_on_accepted_caller_turn()
+    _fresh_session(monkeypatch)
+
+    await leg.h._cp_reconnect_session()
+
+    sent = leg.reconnect_sent()
+    assert conversation_turns(sent) == [
+        ("assistant", OPENING_LINE),
+        ("user", "Сколько стоит женская стрижка?"),
+        ("assistant", "Полторы тысячи рублей."),
+        ("user", "А маникюр?"),
+    ]
+    spoken = ASSISTANT_TEXT_TYPE[type(leg.h.realtime)]
+    assert [m["item"]["content"][0]["type"] for m in sent if m["type"] == "conversation.item.create"] == [
+        spoken,
+        "input_text",
+        spoken,
+        "input_text",
+    ]
+    assert [m for m in leg.reconnect_sent() if m["type"] == "response.create"] == [{"type": "response.create"}]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_reconnect_ends_the_replay_on_the_callers_owed_turn(make_leg, monkeypatch):
+    leg = _wire_reconnect(make_leg())
+    leg.h.state.messages = [
+        MessageBuilder.assistant_message(OPENING_LINE),
+        MessageBuilder.caller_message("Сколько стоит женская стрижка?"),
+        MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Женская стрижка стоит", interrupted=True),
+        MessageBuilder.assistant_message(RECONNECT_BRIDGE_LINE),
+    ]
+    leg.h._cp_on_accepted_caller_turn()
+    _fresh_session(monkeypatch)
+
+    await leg.h._cp_reconnect_session()
+
+    assert _notes(leg) == [OPENING_LINE, "Сколько стоит женская стрижка?"]
+    assert [m for m in leg.reconnect_sent() if m["type"] == "response.create"] == [{"type": "response.create"}]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_reconnect_replays_the_callback_fact_where_it_was_whispered(make_leg, monkeypatch):
+    leg = _wire_reconnect(make_leg())
+    h = leg.h
+    h.state.messages = [
+        MessageBuilder.assistant_message(OPENING_LINE),
+        MessageBuilder.caller_message("Перезвоните мне завтра в три часа"),
+    ]
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    booked = CALLBACK_DONE_WHISPER.format(when="29.09 в 15:00")
+    await h._cp_callback_notice("Готово, перезвоним вам завтра в 15:00.", booked)
+    h.state.messages.append(MessageBuilder.caller_message("Спасибо. А сколько стоит маникюр?"))
+    h._cp_caller_turns = 2
+    h._cp_mark_turn_answered(1)
+    _fresh_session(monkeypatch)
+
+    await h._cp_reconnect_session()
+
+    assert _notes(leg) == [
+        OPENING_LINE,
+        "Перезвоните мне завтра в три часа",
+        f"{WHISPER_PREFIX} {booked}{CALLBACK_TOLD_SUFFIX}",
+        "Спасибо. А сколько стоит маникюр?",
+    ]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_reconnect_replays_the_greeting_follow_up_right_after_the_greeting(make_leg, monkeypatch):
+    leg = _wire_reconnect(make_leg())
+    h = leg.h
+    h._cp_enable_caller_vad = AsyncMock()
+    h.state.waiting_for_initial_greeting = True
+    greeting = [
+        {
+            "type": "message",
+            "role": "assistant",
+            "content": [{"type": "output_audio", "transcript": OPENING_LINE}],
+        }
+    ]
+    await leg.response_done(greeting, heard=True)
+    h.state.messages.append(MessageBuilder.caller_message("Сколько стоит маникюр?"))
+    h._cp_caller_turns = 1
+    _fresh_session(monkeypatch)
+
+    await h._cp_reconnect_session()
+
+    assert _notes(leg) == [
+        OPENING_LINE,
+        f"{WHISPER_PREFIX} {NO_REGREET_WHISPER}",
+        "Сколько стоит маникюр?",
+    ]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_reconnect_that_cut_the_opening_line_speaks_it_again(make_leg, monkeypatch):
+    leg = _opening_leg(make_leg, monkeypatch, OPENING_LINE)
+    h = leg.h
+    await h._cp_open_session(h.provider_ws)
+    h.state.messages.append(MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!", interrupted=True))
+    _fresh_session(monkeypatch)
+
+    await h._cp_reconnect_session()
+
+    (instructions,) = _session_instructions(leg)
+    assert build_opening_directive(OPENING_LINE) in instructions
+    assert _notes(leg) == []
+    assert [m for m in leg.reconnect_sent() if m["type"] == "response.create"] == [{"type": "response.create"}]
+    assert h.state.waiting_for_initial_greeting is True
+    h._cp_play_reengagement.assert_not_awaited()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_reconnect_lets_a_generated_greeting_play_out_instead_of_speaking_it_again(
+    make_leg,
+    monkeypatch,
+):
+    leg = _opening_leg(make_leg, monkeypatch, OPENING_LINE)
+    h = leg.h
+    playback = SpeechPlayback(24000)
+    playback.sent(b"\x00\x00" * 24000 * 3, h.clock.now())
+    h._cp_response_origins = {
+        "resp_greeting": ResponseOrigin(
+            h._cp_tool_generation(),
+            0,
+            h._cp_tools,
+            ResponsePurposeEnum.ANSWER,
+            completion_status=CompletionStatusEnum.COMPLETED,
+            playback=playback,
+        )
+    }
+    h._cp_active_response_id = "resp_greeting"
+    h.state.messages.append(MessageBuilder.assistant_message(OPENING_LINE))
+    _fresh_session(monkeypatch)
+
+    await h._cp_reconnect_session()
+
+    (instructions,) = _session_instructions(leg)
+    assert build_opening_directive(OPENING_LINE) not in instructions
+    assert conversation_turns(leg.reconnect_sent()) == [("assistant", OPENING_LINE)]
+    assert [m for m in leg.reconnect_sent() if m["type"] == "response.create"] == []
+    assert playback.stopped_ms is None
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_reconnect_counts_all_the_delivered_audio_of_a_reply_it_cut_as_heard(make_leg, monkeypatch):
+    leg = _wire_reconnect(make_leg())
+    h = leg.h
+    heard_ms = []
+
+    async def recognize(pcm, rate):
+        heard_ms.append(len(pcm) * 1000 // (rate * 2))
+        yield ()
+
+    monkeypatch.setattr(control_plane, "transcribe_clip", recognize)
+    playback = SpeechPlayback(24000)
+    playback.sent(b"\x00\x00" * 24000 * 3, h.clock.now())
+    h._cp_response_origins = {
+        "resp_answer": ResponseOrigin(
+            h._cp_tool_generation(),
+            0,
+            h._cp_tools,
+            ResponsePurposeEnum.ANSWER,
+            playback=playback,
+        )
+    }
+    h._cp_active_response_id = "resp_answer"
+    _fresh_session(monkeypatch)
+
+    await h._cp_reconnect_session()
+    await h._cp_drain_history()
+
+    assert playback.stopped_ms is None
+    assert h._cp_queued_audio_until() == playback.queued_until
+    assert heard_ms == [3000]
+
+
+@pytest.mark.parametrize("make_leg", TEAM_LEGS, ids=TEAM_LEG_IDS)
+async def test_reconnect_keeps_queued_speech_owned_until_a_later_interruption(
+    make_leg,
+    lifecycle_leg,
+    db_session,
+    monkeypatch,
+    subtests,
+):
+    async def recognize(entered, release, waiting, pcm, rate):
+        entered.set()
+        if waiting:
+            await release.wait()
+        yield (SpeechWord("Первое", 0, 500), SpeechWord("второе", 1500, 2100))
+
+    for completed, recognition_pending in ((False, False), (False, True), (True, True)):
+        with subtests.test(completed=completed, recognition_pending=recognition_pending):
+            lifecycle = await lifecycle_leg(make_leg)
+            leg = _wire_reconnect(ParityLeg(lifecycle.name, lifecycle.h))
+            h = leg.h
+            playback = SpeechPlayback(24000)
+            playback.sent(b"\x00\x20" * 24000 * 3, h.clock.now())
+            origin = ResponseOrigin(
+                h._cp_tool_generation(),
+                0,
+                h._cp_tools,
+                ResponsePurposeEnum.ANSWER,
+                playback=playback,
+                completion_status=CompletionStatusEnum.COMPLETED if completed else None,
+            )
+            h._cp_response_origins = {"resp_before_reconnect": origin}
+            h._cp_active_response_id = "resp_before_reconnect"
+            if completed:
+                await h._cp_record_response_history(MessageBuilder.assistant_message("Первое второе"), origin)
+            entered, release = asyncio.Event(), asyncio.Event()
+            monkeypatch.setattr(
+                control_plane,
+                "transcribe_clip",
+                partial(recognize, entered, release, recognition_pending),
+            )
+            _fresh_session(monkeypatch)
+
+            reconnect = asyncio.create_task(h._cp_reconnect_session())
+            try:
+                if recognition_pending and not completed:
+                    await asyncio.wait_for(entered.wait(), 2)
+                else:
+                    await asyncio.wait_for(asyncio.shield(reconnect), 2)
+                h.clock.advance(1)
+                h._cp_on_caller_speech()
+                release.set()
+                await asyncio.wait_for(reconnect, 2)
+                await h._cp_drain_history()
+            finally:
+                release.set()
+                await reconnect
+
+            assert playback.stopped_ms == 1000
+            assert origin.history is not None and origin.history.interrupted
+            await _assert_lifecycle_history(lifecycle, db_session, [("Первое", None, None)])
+
+            h._cp_on_accepted_caller_turn()
+            response_id = "resp_before_reconnect"
+            await _lifecycle_event(leg, {"type": "response.created", "response": {"id": response_id}})
+            assert h._cp_response_origins[response_id] is not origin
+            offset = int(h.clock.now() * 1000) - AUDIO.OFFSET_REWIND_MS if leg.name == "telephony" else None
+            await _lifecycle_event(leg, _lifecycle_audio(response_id))
+            done = _lifecycle_done(response_id, "Ответ из новой сессии")
+            done["response"]["output"][0]["content"][0]["annotations"] = []
+            await _lifecycle_event(leg, done)
+            await h._cp_drain_history()
+            await _assert_lifecycle_history(
+                lifecycle,
+                db_session,
+                [("Первое", None, None), ("Ответ из новой сессии", offset, None)],
+            )
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_an_off_band_answer_heard_while_the_session_was_replaced_settles_its_turn(make_leg):
+    h = make_leg().h
+    h._cp_on_accepted_caller_turn()
+    turn = h._cp_caller_turns
+    ws = h.provider_ws
+
+    async def replaced_while_playing(text, speech, turns_before, source, purpose):
+        h.provider_ws = None
+        return True
+
+    async def allowed() -> bool:
+        return True
+
+    h._cp_play_prepared_reengagement = AsyncMock(side_effect=replaced_while_playing)
+    generated = control_plane.KbGeneration(
+        KbAnswer("Маникюр стоит две тысячи рублей."),
+        100,
+        asyncio.create_task(allowed()),
+        None,
+    )
+
+    delivered = await h._cp_deliver_off_band_answer(
+        ws,
+        (h._cp_tool_generation(), turn),
+        "Сколько стоит маникюр?",
+        control_plane.PreparedAnswer(generated, SynthesizedSpeech(b"\x00\x00", ()), None),
+        "recovered",
+    )
+
+    assert delivered is True
+    assert h.debt.answered_turn == turn
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_callback_notice_heard_while_the_session_was_replaced_settles_its_turn_and_is_remembered(
+    make_leg,
+):
+    h = make_leg().h
+    h._cp_on_accepted_caller_turn()
+    turn = h._cp_caller_turns
+    booked = CALLBACK_DONE_WHISPER.format(when="29.09 в 15:00")
+
+    async def replaced_while_playing(text, source, purpose):
+        h.provider_ws = None
+        return True
+
+    h._cp_play_reengagement = AsyncMock(side_effect=replaced_while_playing)
+
+    spoken = await h._cp_callback_notice("Готово, перезвоним вам завтра в 15:00.", booked)
+
+    assert spoken is True
+    assert h.debt.answered_turn == turn
+    assert [whisper.text for whisper in h._cp_standing_whispers] == [f"{booked}{CALLBACK_TOLD_SUFFIX}"]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_reconnect_that_cut_the_opening_line_does_not_wait_on_the_cut_lines_history(
+    make_leg,
+    monkeypatch,
+):
+    leg = _opening_leg(make_leg, monkeypatch, OPENING_LINE)
+    h = leg.h
+    await h._cp_open_session(h.provider_ws)
+    h._cp_drain_history = AsyncMock(side_effect=asyncio.Event().wait)
+    _fresh_session(monkeypatch)
+
+    await asyncio.wait_for(h._cp_reconnect_session(), 2)
+
+    h._cp_drain_history.assert_not_awaited()
+    assert [m for m in leg.reconnect_sent() if m["type"] == "response.create"] == [{"type": "response.create"}]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_reconnect_never_restarts_a_greeting_the_caller_already_spoke_over(make_leg, monkeypatch):
+    leg = _opening_leg(make_leg, monkeypatch, OPENING_LINE)
+    h = leg.h
+    await h._cp_open_session(h.provider_ws)
+    h._cp_on_caller_speech()
+    _fresh_session(monkeypatch)
+
+    await h._cp_reconnect_session()
+
+    (instructions,) = _session_instructions(leg)
+    assert build_opening_directive(OPENING_LINE) not in instructions
+    assert h.state.waiting_for_initial_greeting is False
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_reconnect_after_the_caller_spoke_over_the_greeting_gives_its_follow_up(make_leg, monkeypatch):
+    leg = _opening_leg(make_leg, monkeypatch, OPENING_LINE)
+    h = leg.h
+    await h._cp_open_session(h.provider_ws)
+    h.state.messages.append(MessageInput(speaker=SpeakerEnum.ASSISTANT, content="Здравствуйте!", interrupted=True))
+    h._cp_on_accepted_caller_turn()
+    h.state.messages.append(MessageBuilder.caller_message("Алло? Кто это?"))
+    _fresh_session(monkeypatch)
+
+    await h._cp_reconnect_session()
+
+    assert _notes(leg) == ["Здравствуйте!", "Алло? Кто это?", f"{WHISPER_PREFIX} {NO_REGREET_WHISPER}"]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_reconnect_keeps_our_answer_when_the_owed_turn_has_no_words_yet(make_leg, monkeypatch):
+    leg = _wire_reconnect(make_leg())
+    h = leg.h
+    h.state.messages = [
+        MessageBuilder.assistant_message(OPENING_LINE),
+        MessageBuilder.caller_message("Сколько стоит женская стрижка?"),
+        MessageBuilder.assistant_message("Полторы тысячи рублей."),
+    ]
+    h._cp_on_accepted_caller_turn()
+    h._cp_mark_turn_answered(h._cp_caller_turns)
+    h._cp_on_caller_speech()
+    _fresh_session(monkeypatch)
+
+    await h._cp_reconnect_session()
+
+    assert _notes(leg) == [OPENING_LINE, "Сколько стоит женская стрижка?", "Полторы тысячи рублей."]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_reconnect_replays_a_write_read_back_where_it_was_given(make_leg, monkeypatch):
+    leg = _wire_reconnect(make_leg())
+    h = leg.h
+    h.state.messages = [
+        MessageBuilder.assistant_message(OPENING_LINE),
+        MessageBuilder.caller_message("Запишите меня на стрижку на завтра"),
+    ]
+    await h._cp_request_readback("book", {"phone": "+70001234567"}, ("phone",))
+    h.state.messages.extend(
+        [
+            MessageBuilder.assistant_message("Записываю на номер плюс семь, ноль ноль ноль, верно?"),
+            MessageBuilder.caller_message("Да, верно"),
+        ]
+    )
+    h._cp_on_accepted_caller_turn()
+    _fresh_session(monkeypatch)
+
+    await h._cp_reconnect_session()
+
+    assert _notes(leg) == [
+        OPENING_LINE,
+        "Запишите меня на стрижку на завтра",
+        f"{WHISPER_PREFIX} {readback_whisper('book', {'phone': '+70001234567'}, ['phone'])}",
+        "Записываю на номер плюс семь, ноль ноль ноль, верно?",
+        "Да, верно",
+    ]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_reconnect_before_anyone_spoke_stays_quiet_when_the_caller_speaks_first(make_leg, monkeypatch):
+    leg = _opening_leg(make_leg, monkeypatch, None)
+    h = leg.h
+    await h._cp_open_session(h.provider_ws)
+    _fresh_session(monkeypatch)
+
+    await h._cp_reconnect_session()
+
+    h._cp_play_reengagement.assert_not_awaited()
+    assert [m for m in leg.reconnect_sent() if m["type"] == "response.create"] == []
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -2259,37 +2818,6 @@ async def test_parity_context_injection_is_silent_and_user_role(monkeypatch, mak
     assert items[0]["item"]["role"] == "user"
     assert items[0]["item"]["content"][0]["type"] == "input_text"
     assert not [e for e in sent if e.get("type") == "response.create"]
-
-
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_context_injection_never_breaks_a_call(monkeypatch, make_leg):
-    leg = make_leg()
-    leg.h.provider_ws.state.name = "OPEN"
-    boom = property(lambda _self: (_ for _ in ()).throw(RuntimeError("no call row")))
-    monkeypatch.setattr(type(leg.h), "_cp_caller_number", boom)
-
-    await leg.h._cp_inject_call_facts(leg.h.provider_ws)
-
-    sent = [orjson.loads(c.args[0]) for c in leg.h.provider_ws.send.await_args_list]
-    assert not [e for e in sent if e.get("type") == "conversation.item.create"]
-
-
-@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
-async def test_parity_call_facts_supply_the_number_only_when_known(monkeypatch, make_leg):
-    leg = make_leg()
-    leg.h.provider_ws.state.name = "OPEN"
-    monkeypatch.setattr(type(leg.h), "_cp_caller_number", property(lambda _s: "+79991234567"))
-    await leg.h._cp_inject_call_facts(leg.h.provider_ws)
-    sent = [orjson.loads(c.args[0]) for c in leg.h.provider_ws.send.await_args_list]
-    texts = [e["item"]["content"][0]["text"] for e in sent if e.get("type") == "conversation.item.create"]
-    assert len(texts) == 1 and "+79991234567" in texts[0]
-
-    leg2 = make_leg()
-    leg2.h.provider_ws.state.name = "OPEN"
-    monkeypatch.setattr(type(leg2.h), "_cp_caller_number", property(lambda _s: None))
-    await leg2.h._cp_inject_call_facts(leg2.h.provider_ws)
-    sent2 = [orjson.loads(c.args[0]) for c in leg2.h.provider_ws.send.await_args_list]
-    assert not [e for e in sent2 if e.get("type") == "conversation.item.create"]
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -4387,6 +4915,15 @@ async def test_parity_a_concurrent_request_never_lands_between_a_tool_rule_and_i
         {"type": "response.create", "response": {"tool_choice": "none"}},
         {"type": "response.create"},
     ]
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_parity_a_tool_results_reply_is_counted_as_one_we_requested(make_leg):
+    leg = make_leg()
+
+    await leg.h._cp_send_tool_response("call_1", "book", IntegrationOutcome.written("записано"), lambda: True)
+
+    assert leg.h.turn.reply_requests_outstanding == 1
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
