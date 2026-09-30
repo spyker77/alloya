@@ -23,6 +23,7 @@ MODELS = {
 }
 PINNED_MODEL = _judge.JUDGE_MODEL
 PINNED_EFFORT = _judge.JUDGE_REASONING_EFFORT
+PINNED_PROVIDER = _judge.JUDGE_PROVIDER
 EFFORT_DEFAULT = "default"
 GATEWAY_EFFORTS = ("max", "xhigh", "high", "medium", "low", "minimal", "none")
 TRIALS = int(os.environ.get("JUDGE_TRIALS", "3"))
@@ -429,6 +430,7 @@ class Row:
 async def run_trial(model_id: str, effort: str) -> Trial:
     _judge.JUDGE_MODEL = model_id
     _judge.JUDGE_REASONING_EFFORT = None if effort == EFFORT_DEFAULT else effort
+    _judge.JUDGE_PROVIDER = PINNED_PROVIDER if model_id == PINNED_MODEL else None
     _judge.judge_agent.cache_clear()
     semaphore = asyncio.Semaphore(IN_FLIGHT)
 
@@ -473,14 +475,22 @@ def outcome(
 
 
 async def list_model_facts(model_ids: set[str]) -> dict[str, ModelFacts]:
+    pinned_pricing = None
     async with httpx2.AsyncClient(timeout=30) as client:
         response = await client.get(MODELS_URL)
         response.raise_for_status()
+        if PINNED_PROVIDER is not None and PINNED_MODEL in model_ids:
+            endpoints = await client.get(f"{MODELS_URL}/{PINNED_MODEL}/endpoints")
+            endpoints.raise_for_status()
+            pinned_pricing = next(
+                item["pricing"] for item in endpoints.json()["data"]["endpoints"] if item["tag"] == PINNED_PROVIDER
+            )
     facts = {}
     for item in response.json()["data"]:
         if item["id"] not in model_ids:
             continue
-        price = (float(item["pricing"]["prompt"]) * 1e6, float(item["pricing"]["completion"]) * 1e6)
+        pricing = pinned_pricing if item["id"] == PINNED_MODEL and pinned_pricing is not None else item["pricing"]
+        price = (float(pricing["prompt"]) * 1e6, float(pricing["completion"]) * 1e6)
         reasoning = item.get("reasoning")
         if reasoning is None:
             supported: tuple[str, ...] = ()
@@ -501,7 +511,8 @@ def verdict_cost_usd(trial: Trial, price: tuple[float, float] | None) -> float |
 
 def print_trials(row: Row) -> None:
     pinned = "  (pinned)" if row.pinned else ""
-    print(f"\n── {row.name}  {row.model_id}{pinned} ──")
+    provider = f" via {PINNED_PROVIDER}" if row.model_id == PINNED_MODEL and PINNED_PROVIDER else ""
+    print(f"\n── {row.name}  {row.model_id}{provider}{pinned} ──")
     price = row.facts.price if row.facts else None
     for index, trial in enumerate(row.trials, 1):
         latencies = trial.latencies

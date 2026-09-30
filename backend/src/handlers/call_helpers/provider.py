@@ -28,6 +28,10 @@ RECOVERABLE_ERROR_MARKERS = ("WAITING_FOR_TOOL_RESULT", EMPTY_TEXT_MARKER, ILLEG
 TRANSIENT_STATUS_PATTERN = re.compile(r"(?:^|[\s:])(5[0-9]{2})\s*:")
 
 
+def provider_event(raw: str | bytes | dict) -> dict:
+    return raw if isinstance(raw, dict) else orjson.loads(raw)
+
+
 def _error_text(error: Any) -> str:
     return str(error.get("message") if isinstance(error, dict) and error.get("message") else error)
 
@@ -133,6 +137,7 @@ def context_item(text: str) -> dict:
 class StandingWhisper:
     text: str
     after_rows: int
+    caller_turn: int
 
 
 def replayed_conversation(
@@ -211,7 +216,7 @@ async def send_tool_response(
     outcome: IntegrationOutcome,
     label: str,
     is_current: Callable[[], bool],
-    send_directive: Callable[[Any, str], Awaitable[bool]],
+    send_item: Callable[[Any, dict], Awaitable[bool]],
     request_reply: Callable[[Any, dict], Awaitable[bool]],
 ) -> bool:
     if not ws or not tool_call_id:
@@ -221,30 +226,24 @@ async def send_tool_response(
     try:
         if not is_current():
             return False
-        await ws.send(
-            orjson.dumps(
-                {
-                    "type": "conversation.item.create",
-                    "item": {
-                        "type": "function_call_output",
-                        "call_id": tool_call_id,
-                        "output": fence_tool_result(
-                            orjson.dumps({"status": outcome.status, "result": outcome.text}).decode()
-                        ),
-                    },
-                }
-            ).decode()
-        )
-        context = split_reply_context(tool_outcome_command(outcome))
-        if context.directive is not None:
-            if not is_current():
-                return False
-            if not await send_directive(ws, context.directive):
-                logger.warning(f"{label} - the outcome rule for {tool_name} was not sent; its reply is not requested")
-                return False
+        if not await send_item(
+            ws,
+            {
+                "type": "conversation.item.create",
+                "item": {
+                    "type": "function_call_output",
+                    "call_id": tool_call_id,
+                    "output": fence_tool_result(
+                        orjson.dumps({"status": outcome.status, "result": outcome.text}).decode()
+                    ),
+                },
+            },
+        ):
+            logger.warning(f"{label} - the result for {tool_name} was not sent; its reply is not requested")
+            return False
         if not is_current():
             return False
-        return await request_reply(ws, context.request)
+        return await request_reply(ws, tool_outcome_command(outcome))
     except Exception:
         logger.exception(f"{label} - Error sending tool response for {tool_name}")
         return False

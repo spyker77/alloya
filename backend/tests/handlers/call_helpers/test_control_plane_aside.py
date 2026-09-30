@@ -5,7 +5,7 @@ import orjson
 import pytest
 
 from src.ai.agents.control_agent import CallerIntentEnum, ControlAction
-from src.ai.control import ControlOutcome
+from src.ai.control import ControlOutcome, IntentOutcome
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers import control_plane
 from src.handlers.call_helpers.compensation import CompensationEnum
@@ -182,6 +182,9 @@ async def test_parity_a_cut_clip_is_forgotten_by_a_real_turn_a_new_clip_or_the_w
 def _aside(monkeypatch):
     outcome = ControlOutcome(ControlAction.STAY, None, None, intent=CallerIntentEnum.ASIDE)
     monkeypatch.setattr(control_plane, "decide_action", AsyncMock(return_value=outcome))
+    monkeypatch.setattr(
+        control_plane, "decide_intent", AsyncMock(return_value=IntentOutcome(CallerIntentEnum.ASIDE, 0.95, None, False))
+    )
     return outcome
 
 
@@ -202,7 +205,7 @@ async def test_parity_an_aside_verdict_cuts_the_reply_owes_nothing_and_checks_in
     h.turn.audio_forwarded = True
     messages = [MessageInput(speaker=SpeakerEnum.CALLER, content="Маш, подожди, я на телефоне")]
 
-    outcome = await h._run_control(messages, False)
+    outcome = await h._start_control(messages, False)
 
     assert outcome.intent is CallerIntentEnum.ASIDE
     assert h.debt.answered_turn == turn
@@ -214,7 +217,7 @@ async def test_parity_an_aside_verdict_cuts_the_reply_owes_nothing_and_checks_in
     assert h._cp_compensations[CompensationEnum.ASIDE_CHECK_IN.value] == 1
 
     h._cp_on_caller_turn()
-    await h._run_control(messages, False)
+    await h._start_control(messages, False)
     await asyncio.gather(*h._caller_side_tasks)
     assert h._cp_compensations[CompensationEnum.ASIDE_CHECK_IN.value] == 1
     assert h._cp_compensations[CompensationEnum.ASIDE_HELD.value] == 2
@@ -230,11 +233,12 @@ async def test_parity_the_aside_check_in_yields_to_a_caller_who_speaks_first(mak
     waits: list[float] = []
 
     async def speak_before_the_check(seconds):
-        waits.append(seconds)
-        h._cp_on_caller_turn()
+        if seconds == ASIDE_CHECK_DELAY_S:
+            waits.append(seconds)
+            h._cp_on_caller_turn()
 
     h.clock.on_wait = speak_before_the_check
-    await h._run_control([MessageInput(speaker=SpeakerEnum.CALLER, content="Не трогай, положи на место")], False)
+    await h._start_control([MessageInput(speaker=SpeakerEnum.CALLER, content="Не трогай, положи на место")], False)
     await asyncio.gather(*h._caller_side_tasks)
 
     assert waits == [ASIDE_CHECK_DELAY_S]
@@ -254,7 +258,7 @@ async def test_parity_an_aside_on_a_team_drops_the_held_reply_without_releasing_
     h.turn.held_deltas = ["QUJD"]
     h.turn.last_assistant_item = "item_held"
 
-    await h._run_control([MessageInput(speaker=SpeakerEnum.CALLER, content="Маш, подожди, я на телефоне")], False)
+    await h._start_control([MessageInput(speaker=SpeakerEnum.CALLER, content="Маш, подожди, я на телефоне")], False)
     await asyncio.gather(*h._caller_side_tasks)
 
     assert h.turn.routing_pending is False

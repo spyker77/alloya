@@ -9,7 +9,17 @@ from pydantic_ai.usage import RunUsage
 
 from src.ai import control
 from src.ai.agents.control_agent import CallerIntentEnum, ControlAction, ControlDecision, SideActionEnum
-from src.ai.control import TRANSCRIPT_TURNS, ControlOutcome, _format_transcript, _roster_line, decide_action
+from src.ai.agents.team_agent import TeamSelection
+from src.ai.control import (
+    TRANSCRIPT_TURNS,
+    ControlOutcome,
+    IntentOutcome,
+    _format_transcript,
+    _roster_line,
+    decide_action,
+    decide_route,
+    with_caller_intent,
+)
 from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.messages import MessageInput
 from src.schemas.call import TeammateRef
@@ -28,6 +38,49 @@ def test_control_outcome_acted(action, acted):
     assert ControlOutcome(action=action, target=None, usage=None).acted is acted
 
 
+def test_caller_intent_settles_conversation_without_reversing_routing_or_action_guards():
+    for intent in CallerIntentEnum:
+        for action in ControlAction:
+            for actions in ([], [SideActionEnum.OPT_OUT]):
+                outcome = ControlOutcome(
+                    action,
+                    SALES,
+                    RunUsage(),
+                    actions=actions,
+                    pending_actions=[SideActionEnum.SCHEDULE_CALLBACK],
+                    intent=CallerIntentEnum.OTHER,
+                )
+                result = with_caller_intent(outcome, IntentOutcome(intent, 1.0, RunUsage(), False))
+                expected_intent = intent
+                expected_action = (
+                    ControlAction.STAY
+                    if expected_intent is CallerIntentEnum.ASIDE
+                    or (
+                        action is ControlAction.END
+                        and expected_intent in (CallerIntentEnum.QUESTION, CallerIntentEnum.HOLD)
+                    )
+                    else action
+                )
+                assert result.action is expected_action
+                assert result.actions == ([] if intent is CallerIntentEnum.ASIDE else outcome.actions)
+                assert result.pending_actions == ([] if intent is CallerIntentEnum.ASIDE else outcome.pending_actions)
+                assert result.target == (None if intent is CallerIntentEnum.ASIDE else outcome.target)
+                assert result.usage is outcome.usage
+                assert result.intent is expected_intent
+
+
+def test_a_failed_caller_intent_leaves_the_routing_decision_whole():
+    for action in ControlAction:
+        outcome = ControlOutcome(
+            action,
+            None,
+            RunUsage(),
+            actions=[SideActionEnum.OPT_OUT],
+            intent=CallerIntentEnum.HOLD,
+        )
+        assert with_caller_intent(outcome, IntentOutcome(CallerIntentEnum.UNKNOWN, 0.0, None, True)) == outcome
+
+
 SALES = TeammateRef(assistant_id=uuid4(), name="Эмма из продаж", description="покупка, цены, тарифы")
 TECH = TeammateRef(assistant_id=uuid4(), name="Техподдержка", description="ошибки, настройка")
 TEAM = [SALES, TECH]
@@ -44,6 +97,41 @@ def _mock_run(monkeypatch, action: ControlAction, target_index: int = 0, confide
         usage=MagicMock(),
     )
     monkeypatch.setattr(control.control_agent, "run", AsyncMock(return_value=result))
+
+
+async def test_native_team_selection_can_only_select_a_captured_specialist(monkeypatch, subtests):
+    for index in (0, 1, 2, 3):
+        with subtests.test(index=index):
+            usage = RunUsage(input_tokens=20, output_tokens=2)
+            run = AsyncMock(return_value=SimpleNamespace(output=TeamSelection(target_index=index), usage=usage))
+            monkeypatch.setattr(control.team_agent, "run", run)
+            outcome = await decide_route([_caller("Помогите с ошибкой")], TEAM, CUR, CUR_DESC)
+            assert outcome.failed is (index == 3)
+            assert outcome.target is (TEAM[index - 1] if index in (1, 2) else None)
+            assert outcome.action is (ControlAction.ROUTE if index in (1, 2) else ControlAction.STAY)
+            assert outcome.usage is usage and not outcome.actions and not outcome.pending_actions
+            prompt = orjson.loads(run.await_args.args[0])
+            assert prompt["current"] == {"name": CUR, "scope": CUR_DESC}
+            assert prompt["conversation"][-1] == {
+                "speaker": "caller",
+                "content": "Помогите с ошибкой",
+                "interrupted": False,
+            }
+            assert [teammate["index"] for teammate in prompt["teammates"]] == [1, 2]
+
+
+async def test_native_team_selection_skips_absent_work_and_preserves_failures(monkeypatch, subtests):
+    run = AsyncMock(side_effect=TimeoutError())
+    monkeypatch.setattr(control.team_agent, "run", run)
+    for messages, team in (([], TEAM), ([_caller("Здравствуйте")], [])):
+        outcome = await decide_route(messages, team, CUR, CUR_DESC)
+        assert not outcome.failed and outcome.usage is None
+    run.assert_not_awaited()
+    for error in (TimeoutError(), RuntimeError("provider unavailable")):
+        with subtests.test(error=type(error).__name__):
+            run.side_effect = error
+            outcome = await decide_route([_caller("Помогите")], TEAM, CUR, CUR_DESC)
+            assert outcome.failed and outcome.usage is None and outcome.target is None
 
 
 async def test_route_resolves_by_index(monkeypatch):
@@ -301,6 +389,7 @@ def _capture_prompt(monkeypatch) -> dict:
 
     async def run(prompt, **kwargs):
         seen["prompt"] = prompt
+        seen["instructions"] = kwargs["instructions"]
         return SimpleNamespace(
             output=ControlDecision(action=ControlAction.STAY, target_index=0, confidence=0.9, reason="t"),
             usage=MagicMock(),
@@ -308,6 +397,23 @@ def _capture_prompt(monkeypatch) -> dict:
 
     monkeypatch.setattr(control.control_agent, "run", run)
     return seen
+
+
+async def test_routing_clarification_is_scoped_to_the_server_roster(monkeypatch):
+    seen = _capture_prompt(monkeypatch)
+    for teammates in ([], TEAM, []):
+        await decide_action(
+            [_caller("У вас есть продажи и техподдержка. Исправляю количество и прошу помочь с ошибкой")],
+            teammates,
+            CUR,
+            CUR_DESC,
+            False,
+            {},
+            False,
+        )
+        assert ("Отделяй исправление" in seen["instructions"]) is bool(teammates)
+        if not teammates:
+            assert seen["instructions"] == control.TRANSCRIPT_INSTRUCTIONS
 
 
 async def test_current_assistant_identity_is_separate_from_route_destinations(monkeypatch):

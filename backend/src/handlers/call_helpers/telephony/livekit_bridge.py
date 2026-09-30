@@ -14,7 +14,6 @@ from livekit import api, rtc
 
 from src.config import CONFIG
 from src.handlers.call_helpers.audio_denoise import build_noise_suppressor
-from src.handlers.call_helpers.audio_echo import FarEndReference, build_echo_canceller
 from src.handlers.call_helpers.caller_vad import APM_CHUNK_MS, CallerVad, VadEvent
 from src.handlers.call_helpers.constants import TIMEOUTS
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, ulaw2lin
@@ -298,10 +297,9 @@ async def run_bridge(
         stream = rtc.AudioStream(track, sample_rate=SAMPLE_RATE, num_channels=1, frame_size_ms=FRAME_MS)
         await stack.enter_async_context(contextlib.aclosing(stream))
         suppressor = build_noise_suppressor()
-        canceller = build_echo_canceller()
-        far_end = FarEndReference(clock=time.monotonic)
         caller_vad = CallerVad()
         speech_gate = SpeechGate(SAMPLE_RATE, speech_gate_model())
+        playout_active = False
         caller_frames = 0
         started_at = time.monotonic()
 
@@ -310,14 +308,12 @@ async def run_bridge(
             async for ev in stream:
                 caller_frames += 1
                 near = bytes(ev.frame.data)
-                if canceller is not None:
-                    near = canceller.process(near, far_end.frame_at(time.monotonic()))
                 frame, voiced = suppressor.process_with_voice(near)
                 speech_gate.observe(near)
                 await ws.send(orjson.dumps(encode_media_for_ws(frame, TRACK_CALLER)).decode())
                 for is_speech in voiced:
                     event = caller_vad.observe(
-                        admitted_onset(is_speech, speech_gate.open, caller_vad.speaking),
+                        admitted_onset(is_speech, speech_gate.open, caller_vad.speaking and not playout_active),
                         APM_CHUNK_MS,
                     )
                     if event is VadEvent.SILENCE_STARTED:
@@ -328,8 +324,6 @@ async def run_bridge(
         async def operator_to_ws() -> None:
             track = await operator_track
             op_stream = rtc.AudioStream(track, sample_rate=SAMPLE_RATE, num_channels=1, frame_size_ms=FRAME_MS)
-            if canceller is not None:
-                canceller.reset()
             async with contextlib.aclosing(op_stream):
                 async for ev in op_stream:
                     await ws.send(orjson.dumps(encode_media_for_ws(bytes(ev.frame.data), TRACK_OPERATOR)).decode())
@@ -346,7 +340,6 @@ async def run_bridge(
                         while not playout.empty():
                             playout.get_nowait()
                         source.clear_queue()
-                        far_end.clear()
                         while not marks.empty():
                             marks.get_nowait()
                     case "reset_vad":
@@ -363,25 +356,24 @@ async def run_bridge(
                 if isinstance(item, str):
                     await marks.put(item)
                     continue
-                far_end.record(item, source.queued_duration)
                 await source.capture_frame(rtc.AudioFrame(item, SAMPLE_RATE, 1, len(item) // 2))
                 captured_at = time.monotonic()
 
         async def playout_watch() -> None:
-            active = False
+            nonlocal playout_active
             idle_since: float | None = None
             while True:
                 await asyncio.sleep(PLAYOUT_WATCH_S)
                 now = time.monotonic()
                 if source.queued_duration > 0 or now - captured_at < 2 * PLAYOUT_WATCH_S:
                     idle_since = None
-                    if not active:
-                        active = True
+                    if not playout_active:
+                        playout_active = True
                         await ws.send(orjson.dumps(playout_event(True)).decode())
-                elif active:
+                elif playout_active:
                     idle_since = now if idle_since is None else idle_since
                     if now - idle_since >= PLAYOUT_TAIL_S:
-                        active = False
+                        playout_active = False
                         await ws.send(orjson.dumps(playout_event(False)).decode())
 
         async def echo_marks() -> None:

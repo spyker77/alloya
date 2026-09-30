@@ -166,6 +166,15 @@ def _tool_annotations(tool: Any) -> dict | None:
     return present or None
 
 
+def mcp_writes_external(annotations: dict | None) -> bool | None:
+    if not annotations:
+        return None
+    if annotations.get("destructive") is True:
+        return True
+    read_only = annotations.get("read_only")
+    return None if read_only is None else not read_only
+
+
 async def _assert_url_allowed(url: str) -> None:
     try:
         await asyncio.to_thread(assert_safe_url, url)
@@ -390,6 +399,7 @@ class McpClientService:
         name: str,
         arguments: dict,
         is_current: Callable[[], bool],
+        writes_external: bool,
     ) -> McpToolResult | None:
         attempted = False
 
@@ -399,6 +409,8 @@ class McpClientService:
             offered = [tool for tool in listing.tools if tool.name == name]
             if len(offered) != 1:
                 raise McpClientError("Инструмент больше недоступен")
+            if (mcp_writes_external(_tool_annotations(offered[0])) is not False) != writes_external:
+                raise McpClientError("Права инструмента изменились после подключения")
             LocalToolValidator(_field(offered[0], "input_schema", "inputSchema")).validate_arguments(arguments)
             output_schema = _field(offered[0], "output_schema", "outputSchema")
             if output_schema is not None:

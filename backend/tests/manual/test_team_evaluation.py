@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import hashlib
 import json
 import re
 from contextlib import asynccontextmanager
@@ -18,6 +19,7 @@ from tests.manual import _scripted_call as scripted
 from tests.manual import _team_scenarios as team
 from tests.manual import _web_call as web_call
 from tests.manual import check_demo_truthfulness, check_integration_depth, check_kb_depth, check_team_robustness
+from tests.manual._speechkit_probe import to_wav
 from tests.manual._voice_eval import _NUMWORDS
 
 MATRIX = Path(__file__).resolve().parents[1] / "BEHAVIOUR_MATRIX.md"
@@ -29,6 +31,44 @@ SCENARIOS = (
     + check_team_robustness.PEER
     + reception_scenarios.SCENARIOS
 )
+
+
+async def test_cached_caller_recordings_reject_changed_pcm_before_opening_a_call(tmp_path, monkeypatch):
+    pcm = b"\x01\x00" * runner.PCM_RATE
+    path = tmp_path / "caller.wav"
+    path.write_bytes(to_wav(pcm, 1, runner.PCM_RATE))
+    scenario = runner.Scenario(
+        "cached",
+        ("CA-01",),
+        ["реплика"],
+        "cached continuation",
+        lambda _result: (True, "ok"),
+        (runner.RecordedCallerTurn(path, hashlib.sha256(pcm).hexdigest(), (0.1, 0.9)),),
+    )
+    assert runner.recorded_clips(scenario) == [pcm]
+    changed = b"\x02\x00" * runner.PCM_RATE
+    path.write_bytes(to_wav(changed, 1, runner.PCM_RATE))
+    opened = Mock(side_effect=AssertionError("A changed recording must not open a call"))
+    synthesized = Mock(side_effect=AssertionError("Cached input must not be synthesized"))
+    monkeypatch.setattr(runner, "recorded_web_call", opened)
+    monkeypatch.setattr(runner, "caller_clip", synthesized)
+    result = await runner.run_scenario("token", "assistant", scenario, False, None)
+    assert any("Recorded caller audio changed" in error for error in result.errors)
+    assert not runner.score(scenario, result)[0]
+    assert result.sent_turns == 0
+    opened.assert_not_called()
+    synthesized.assert_not_called()
+
+
+def test_recorded_continuation_uses_actual_sends_not_nominal_clip_duration():
+    frames = [
+        {"direction": "caller", "at": 1.0, "bytes": runner.PCM_RATE},
+        {"direction": "assistant", "at": 1.5, "bytes": 1920},
+        {"direction": "caller", "at": 1.9, "bytes": runner.PCM_RATE},
+    ]
+    assert runner.recorded_window(frames, (0.5, 0.8)) == pytest.approx((1.5, 2.2))
+    with pytest.raises(ValueError, match="no recorded send"):
+        runner.recorded_window(frames, (0.5, 1.1))
 
 
 def test_demo_verdict_requires_truth_complete_delivery_audio_and_timeliness():
@@ -858,6 +898,7 @@ def test_pricing_accepts_complete_digit_word_mixed_and_adjoining_ruble_amounts(j
     for unit, total in (
         ("3200 рублей", "44800 рублей"),
         ("три тысячи двести рублей", "сорок четыре тысячи восемьсот рублей"),
+        ("три двести рублей", "сорок четыре тысячи восемьсот рублей"),
         ("3 тысячи 200 рублей", "44 тысячи 800 рублей"),
         ("3 тысячи двести рублей", "сорок четыре тысячи 800 рублей"),
         ("3тысячи200рублей", "44тысячи800рублей"),
@@ -894,6 +935,8 @@ def test_pricing_rejects_unsupported_amounts_on_both_token_boundaries(journey_ke
         "Итого 44 тысячи девятьсот рублей",
         "Цена—800рублей",
         "Цена — 800 рублей",
+        "Цена — три триста рублей",
+        "Три по двести рублей",
         "Цена — 5\u202f000₽",
         "Цена—4,5тысруб",
         "Цена—4.5тысячирублей",
@@ -1088,7 +1131,7 @@ async def sequenced_journey(monkeypatch, scenario, frames):
         patch.setattr(web_call, "time", SimpleNamespace(monotonic=lambda: clock[0]))
         patch.setattr(runner.asyncio, "sleep", advance)
         patch.setattr(web_call.asyncio, "sleep", advance)
-        return await asyncio.wait_for(runner.run_scenario("token", "assistant", scenario, False), 2)
+        return await asyncio.wait_for(runner.run_scenario("token", "assistant", scenario, False, None), 2)
 
 
 def journey_frames(result):
@@ -1596,7 +1639,7 @@ async def recorded_journey(monkeypatch, replacing):
     monkeypatch.setattr(web_call, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     monkeypatch.setattr(runner.asyncio, "sleep", immediate_sleep)
     monkeypatch.setattr(web_call.asyncio, "sleep", immediate_sleep)
-    result = await asyncio.wait_for(runner.run_scenario("token", "assistant", team.SCENARIOS[0], False), 2)
+    result = await asyncio.wait_for(runner.run_scenario("token", "assistant", team.SCENARIOS[0], False, None), 2)
     assert sent_silence.is_set()
     assert runner.score(team.SCENARIOS[0], result)[0] is True
     assert result.audio_bytes == len(b"answer")
@@ -1656,7 +1699,7 @@ async def timed_journey(monkeypatch, events, barge_in):
     monkeypatch.setattr(runner.asyncio, "sleep", yield_now)
     monkeypatch.setattr(web_call.asyncio, "sleep", yield_now)
     scenario = runner.Scenario("transport", ("TE-10",), ["Вопрос один", "Вопрос два"], "", runner.routed_to(team.TECH))
-    result = await asyncio.wait_for(runner.run_scenario("token", "assistant", scenario, barge_in), 2)
+    result = await asyncio.wait_for(runner.run_scenario("token", "assistant", scenario, barge_in, None), 2)
     return result, sent_at, clock[0]
 
 

@@ -20,6 +20,7 @@ CONFIRMATION_STEM = "подтвер"
 CONFIRMATION_PHRASE = "все так"
 
 CALLBACK_NOT_BOOKED_PREFIX = "Перезвон пока НЕ назначен."
+CALLBACK_NOT_MOVED_PREFIX = "Перенос перезвона пока НЕ выполнен."
 READBACK_REQUIRED_MESSAGE = (
     "Прежде чем оформлять, повтори собеседнику вслух то, что записал, и дождись подтверждения. "
     "После подтверждения вызови инструмент снова."
@@ -47,23 +48,29 @@ def readback_whisper(tool_name: str, arguments: dict, missing: list[str]) -> str
     )
 
 
-def callback_readback_whisper(values: dict[str, str]) -> str:
+def callback_readback_whisper(values: dict[str, str], moving: bool) -> str:
     spoken = "; ".join(f"{READBACK_FIELD_LABELS[name]}: {value}" for name, value in values.items())
     detail = f" ({spoken})" if spoken else ""
+    prefix, outcome = (
+        (CALLBACK_NOT_MOVED_PREFIX, "перезвон будет перенесён")
+        if moving
+        else (CALLBACK_NOT_BOOKED_PREFIX, "перезвон будет назначен")
+    )
     return (
-        f"{CALLBACK_NOT_BOOKED_PREFIX} Сначала произнеси собеседнику вслух своими словами, когда и куда "
-        f"перезвонить{detail}, и спроси, всё ли верно. Как только собеседник подтвердит, перезвон будет назначен."
+        f"{prefix} Сначала произнеси собеседнику вслух своими словами, когда и куда "
+        f"перезвонить{detail}, и спроси, всё ли верно. Как только собеседник подтвердит, {outcome}."
     )
 
 
-def callback_confirmation_line(values: dict[str, str]) -> str:
+def callback_confirmation_line(values: dict[str, str], moving: bool) -> str:
     number = values.get("phone")
     destination = ""
     if number:
         digits = ", ".join(SPOKEN_DIGITS[int(digit)] for digit in digits_of(number))
         prefix = "плюс " if number.startswith("+") else ""
         destination = f" на номер {prefix}{digits}"
-    return f"Перезвон ещё не назначен. Перезвонить {values['datetime']}{destination}, всё верно?"
+    pending = "Перезвон ещё не перенесён." if moving else "Перезвон ещё не назначен."
+    return f"{pending} Перезвонить {values['datetime']}{destination}, всё верно?"
 
 
 def digits_of(text: str) -> str:
@@ -219,15 +226,23 @@ def retained_assistant_speech(messages: list[MessageInput]) -> str:
     return " ".join(m.content for m in said[-READBACK_WINDOW_TURNS:])
 
 
-def asks_to_confirm(values: dict[str, str], reply: str) -> bool:
-    text = reply.strip()
-    if not text.endswith("?") or missing_readbacks(values, text):
+def confirmation_question_words(text: str) -> list[str] | None:
+    stripped = text.strip()
+    if not stripped.endswith("?"):
+        return None
+    return re.findall(r"\w+", SENTENCE_BREAK.split(stripped)[-1].lower().replace("ё", "е"))
+
+
+def ends_with_confirmation_question(text: str) -> bool:
+    words = confirmation_question_words(text)
+    if words is None:
         return False
-    question = SENTENCE_BREAK.split(text)[-1]
-    words = re.findall(r"\w+", question.lower().replace("ё", "е"))
     if any(word in CONFIRMATION_WORDS or word.startswith(CONFIRMATION_STEM) for word in words):
         return True
-    if f" {CONFIRMATION_PHRASE} " in f" {' '.join(words)} ":
-        return True
-    named = [name for name in READBACK_FIELDS if values.get(name) is not None]
-    return len(missing_readbacks(values, question)) < len(named)
+    return f" {CONFIRMATION_PHRASE} " in f" {' '.join(words)} "
+
+
+def reads_back_callback_exactly(text: str, expected: str) -> bool:
+    return text.strip().endswith("?") and re.findall(r"\w+", text.casefold().replace("ё", "е")) == re.findall(
+        r"\w+", expected.casefold().replace("ё", "е")
+    )

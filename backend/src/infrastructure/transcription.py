@@ -35,7 +35,7 @@ class SpeechTranscriber(Protocol):
     def open(self, sample_rate: int, timeout: float) -> TranscriptionStream: ...
 
 
-class YandexTranscriptionStream:
+class YandexTranscriptionStream(TranscriptionStream):
     def __init__(self, stream) -> None:
         self.stream = stream
 

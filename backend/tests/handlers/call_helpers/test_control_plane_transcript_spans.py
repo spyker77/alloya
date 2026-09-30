@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 
 from src.ai.agents.control_agent import CallerIntentEnum, ControlAction
-from src.ai.control import ControlOutcome
+from src.ai.control import ControlOutcome, IntentOutcome
 from src.enums.telephony import SpeakerEnum, TurnPlacementEnum
 from src.handlers.call import PROVIDER_SESSION_CLOSED_MESSAGE
 from src.handlers.call_helpers import control_plane as control_plane_module
@@ -607,8 +607,13 @@ async def test_late_intent_cannot_extend_silence_in_a_replacement_context(make_l
         return ControlOutcome(ControlAction.STAY, None, None, intent=CallerIntentEnum.HOLD)
 
     monkeypatch.setattr(control_plane_module, "decide_action", classify)
+    monkeypatch.setattr(
+        control_plane_module,
+        "decide_intent",
+        AsyncMock(return_value=IntentOutcome(CallerIntentEnum.HOLD, 0.95, None, False)),
+    )
     await h._cp_commit_caller_turn("Подождите, посмотрю календарь", TurnPlacementEnum.NEW_TURN)
-    task = asyncio.create_task(h._run_control(list(h.state.messages), False))
+    task = h._start_control(list(h.state.messages), False)
     try:
         await asyncio.wait_for(entered.wait(), 1)
         match change:

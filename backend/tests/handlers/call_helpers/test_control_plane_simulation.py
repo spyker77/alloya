@@ -1,31 +1,49 @@
 import asyncio
+import base64
+import struct
 from dataclasses import replace
 from unittest.mock import Mock
 
 import orjson
 import pytest
 
+from src.enums.assistant import VoiceEngineEnum
 from src.handlers.call import CallWebSocketHandler
 from src.handlers.call_helpers import control_plane
 from src.handlers.call_helpers.caller_replay import CallerReplay, ReplaySettlement
 from src.handlers.call_helpers.caller_turn_engine import CallerTurnEngine, CallerTurnState, ForwardCallerAudio
 from src.handlers.call_helpers.compensation import CompensationEnum
 from src.handlers.call_helpers.control_plane import ControlPlaneMixin
+from src.handlers.call_helpers.pcm_audio import PcmResampler, lin2ulaw, ulaw2lin
 from src.handlers.call_helpers.provider import withdraw_directive
+from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
+from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum
+from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
 from src.handlers.call_helpers.state import ANSWER_SOURCES
+from src.handlers.call_helpers.tool_classification import NO_TOOLS
 from src.handlers.web_call import WebCallHandler
 from src.infrastructure import transcription
+from src.infrastructure.speechkit import SpeechWord
 from tests.handlers._simulation import (
+    CARRIER_RATE,
     FRAME_SECONDS,
     LEGS,
     OPEN_FINDINGS,
+    PROVIDER_RATE,
     EngineEnd,
+    NativeRecognition,
+    NativeWorld,
     ProviderLink,
     SimulatedLoop,
+    SimulatedOutage,
     SimulationStalled,
     World,
+    check_native,
     make_scenario,
     simulate,
+    simulate_engine,
+    telephony_handler,
+    web_handler,
 )
 
 SEEDS_PER_BLOCK = 50
@@ -37,13 +55,30 @@ RECONNECT_SEEDS = [
 TEARDOWN_WRITE_SEEDS = [("telephony", 10216)]
 GIVE_UP_SEEDS = [("telephony", 1052)]
 GIVE_UP_ON_A_LIVE_SESSION_SEEDS = [("web", 10216)]
-CUT_LINE_SEEDS = [("telephony", 3314)]
+CUT_LINE_SEEDS = [("telephony", 28120)]
 WEB_END_SEEDS = [("web", 8671)]
 REISSUE_SEEDS = [("telephony", 1601), ("telephony", 4849), ("telephony", 12673), ("web", 55723)]
 NARRATION_SEEDS = [("web", 41), ("telephony", 41)]
 OFF_BAND_CLAIM_SEEDS = [("web", 10), ("telephony", 10)]
-YIELD_SEEDS = [("web", 32)]
+YIELD_SEEDS = [("web", 34)]
+COALESCED_REQUEST_SEEDS = [
+    ("web", 34),
+    ("web", 320),
+    ("web", 925),
+    ("telephony", 34),
+    ("telephony", 925),
+    ("telephony", 949),
+]
 CONTINUED_SPEECH_SEEDS = [("telephony", 4798)]
+NATIVE_TRAJECTORIES = [
+    ("telephony", 3314),
+    ("web", 5189),
+    ("telephony", 5189),
+    ("web", 6476),
+    ("telephony", 6476),
+    ("web", 8447),
+    ("telephony", 8447),
+]
 
 
 def _restore_idle_forwarding(monkeypatch):
@@ -62,6 +97,20 @@ def test_a_native_second_pass_finishes_with_continuous_idle_microphone_input():
 
     assert outcome.knowledge["narration_heard"] >= 1
     assert [v for v in outcome.violations if v.kind not in OPEN_FINDINGS] == []
+
+
+@pytest.mark.parametrize(("leg", "seed"), COALESCED_REQUEST_SEEDS)
+def test_coalesced_requests_do_not_silence_the_answer_after_a_lookup(leg, seed):
+    assert simulate(seed, leg, False).violations == []
+
+
+@pytest.mark.parametrize(("leg", "seed"), COALESCED_REQUEST_SEEDS)
+def test_a_coalesced_request_seed_still_silences_the_answer_when_the_engine_ignores_coalescing(leg, seed, monkeypatch):
+    monkeypatch.setattr(YandexRealtimeProvider, "coalesces_reply_requests", False)
+
+    broken = {v.kind for v in simulate(seed, leg, False).violations if v.kind not in OPEN_FINDINGS}
+
+    assert broken == {"narration_unanswered_after_a_lost_request"}
 
 
 @pytest.mark.parametrize("seed", [780, 9983])
@@ -88,7 +137,7 @@ def test_a_cancelled_second_pass_leaves_only_the_lookup_if_partial_audio_counts_
     process = control_plane.process_response_output
 
     async def cancellation_ignored(*args, **kwargs):
-        return replace(await process(*args, **kwargs), status_cancelled=False)
+        return replace(await process(*args, **kwargs), status=control_plane.CompletionStatusEnum.COMPLETED)
 
     monkeypatch.setattr(control_plane, "process_response_output", cancellation_ignored)
     outcome = simulate(320, "telephony", True)
@@ -449,3 +498,248 @@ def test_simulated_time_jumps_instead_of_sleeping():
         assert loop.time() == 3600
     finally:
         loop.close()
+
+
+@pytest.mark.parametrize(("leg", "seed"), NATIVE_TRAJECTORIES)
+def test_native_cascade_preserves_the_seven_retained_caller_trajectories(leg, seed):
+    outcome = simulate_engine(seed, leg, VoiceEngineEnum.CASCADE, False)
+
+    assert outcome.violations == []
+    assert outcome.engine is VoiceEngineEnum.CASCADE
+    generations = [entry for entry in outcome.native if entry["kind"] == "generation"]
+    assert generations
+    assert all(entry["request"]["tool_choice"] == "required" for entry in generations)
+    result = next(entry for entry in outcome.native if entry["kind"] == "result")
+    assert sum(item["complete"] and item["origin"]["caller_turn"] > 0 for item in result["playback"]) >= len(
+        outcome.scenario.turns
+    )
+    assert any(entry["kind"] == "recognition" and entry["frames"] and entry["text"] for entry in outcome.native)
+    completed = [
+        entry["event"]["response"]
+        for entry in outcome.native
+        if entry["kind"] == "event" and entry["event"]["type"] == "response.done"
+    ]
+    assert any(reply["status"] == "cancelled" for reply in completed)
+
+
+@pytest.mark.parametrize("leg", LEGS)
+def test_native_simulation_does_not_invent_words_across_dropped_recognizer_intake(leg, monkeypatch):
+    async def discard(self, pcm):
+        return None
+
+    monkeypatch.setattr(NativeRecognition, "send", discard)
+
+    outcome = simulate_engine(8447, leg, VoiceEngineEnum.CASCADE, False)
+
+    assert "native_recognition_lost" in {violation.kind for violation in outcome.violations}
+    assert "pre_admission_speech_loss" not in {violation.kind for violation in outcome.violations}
+    assert all(not entry["text"] for entry in outcome.native if entry["kind"] == "recognition")
+    result = next(entry for entry in outcome.native if entry["kind"] == "result")
+    assert not any(row["speaker"] == "caller" for row in result["history"])
+
+
+@pytest.mark.parametrize("leg", LEGS)
+@pytest.mark.parametrize("frames", [0, 5])
+def test_native_simulation_rejects_generated_text_without_complete_synthesis(leg, frames, monkeypatch):
+    synthesize = NativeWorld.stream_speech
+
+    async def fails(self, *args):
+        received = 0
+        async for pcm in synthesize(self, *args):
+            if received == frames:
+                raise SimulatedOutage("synthesis failed")
+            received += 1
+            yield pcm
+
+    monkeypatch.setattr(NativeWorld, "stream_speech", fails)
+
+    outcome = simulate_engine(5189, leg, VoiceEngineEnum.CASCADE, False)
+
+    assert "native_answer_unheard" in {violation.kind for violation in outcome.violations}
+    result = next(entry for entry in outcome.native if entry["kind"] == "result")
+    assert not any(item["complete"] for item in result["playback"])
+    assert (
+        outcome.commands["response.create"]
+        <= 2 * (outcome.commands["input_audio_buffer.commit"] + 1) + sum(outcome.compensations.values()) + 2
+    )
+
+
+@pytest.mark.parametrize("leg", LEGS)
+def test_native_simulation_replays_identical_origin_and_canonical_context(leg):
+    first = simulate_engine(8447, leg, VoiceEngineEnum.CASCADE, False)
+    second = simulate_engine(8447, leg, VoiceEngineEnum.CASCADE, False)
+
+    assert first.violations == second.violations == []
+    assert first.scenario == make_scenario(8447, leg)
+    assert orjson.dumps(first.tape) == orjson.dumps(second.tape)
+    assert orjson.dumps(first.native) == orjson.dumps(second.native)
+
+
+@pytest.mark.parametrize(("leg", "seed"), [("telephony", 31), ("web", 37)])
+def test_native_measurement_retains_codec_and_true_interruption_boundaries(leg, seed):
+    outcome = simulate_engine(seed, leg, VoiceEngineEnum.CASCADE, False)
+
+    assert outcome.violations == []
+    result = next(entry for entry in outcome.native if entry["kind"] == "result")
+    partial = [item for item in result["playback"] if not item["complete"]]
+    assert partial
+    assert all(item["text"] == item["expected_heard_text"] for item in partial)
+    assert all(item["interrupted"] for item in partial)
+    if leg == "web":
+        assert any(item["played_seconds"] >= 0.3 and item["text"] == "" for item in partial)
+
+
+def test_native_measurement_keeps_short_barge_preadmission_loss_hard():
+    outcome = simulate_engine(28, "web", VoiceEngineEnum.CASCADE, False)
+
+    assert {violation.kind for violation in outcome.violations} == {"pre_admission_speech_loss"}
+    intake = next(entry for entry in outcome.native if entry["kind"] == "intake")
+    assert intake["pre_admission_words"] == {"а": 1}
+    assert all(frame not in intake["admitted_frames"] for frame in (57, 58, 59))
+
+
+@pytest.mark.parametrize("rate", [PROVIDER_RATE, CARRIER_RATE])
+@pytest.mark.parametrize("milliseconds", [400, 600, 1000])
+def test_native_codec_recognition_never_completes_a_partial_code_run(rate, milliseconds):
+    loop = SimulatedLoop()
+    try:
+        world = NativeWorld(make_scenario(31, "telephony"), loop)
+        first = world.speech_code(SpeechWord("Первое", 0, 500))
+        second = world.speech_code(SpeechWord("второе", 500, 1000))
+        pcm = struct.pack("<h", first) * 12000 + struct.pack("<h", second) * 12000
+        if rate == CARRIER_RATE:
+            resampler = PcmResampler(PROVIDER_RATE, CARRIER_RATE)
+            pcm = ulaw2lin(
+                lin2ulaw(b"".join(resampler.push(pcm[index : index + 960]) for index in range(0, len(pcm), 960)))
+            )
+        prefix = pcm[: milliseconds * rate * 2 // 1000]
+
+        words = world.recognized_words(prefix, rate)
+
+        assert words == tuple(
+            word
+            for word in (SpeechWord("Первое", 0, 500), SpeechWord("второе", 500, 1000))
+            if word.end_ms <= milliseconds
+        )
+        assert world.recognized_words(bytes(len(prefix)), rate) == ()
+    finally:
+        loop.close()
+
+
+def _native_terminal_playback(leg, drained, server_close):
+    loop = SimulatedLoop()
+    try:
+        world = NativeWorld(make_scenario(37, leg), loop)
+        world.item_responses["item_terminal"] = "resp_terminal"
+        world.native_lengths["item_terminal"] = 1.0
+        world.response_origins["resp_terminal"] = ResponseOrigin(
+            0,
+            1,
+            NO_TOOLS,
+            ResponsePurposeEnum.ANSWER,
+            completion_status=CompletionStatusEnum.COMPLETED,
+        )
+
+        async def play_and_close():
+            await asyncio.sleep(FRAME_SECONDS)
+            if leg == "web":
+                world.client.play(base64.b64encode(bytes(PROVIDER_RATE * 2)).decode(), "item_terminal", None)
+            else:
+                world.client.play(1.0, "item_terminal", None)
+            await asyncio.sleep(1.1 if drained else 0.1)
+            if server_close:
+                if leg == "web":
+                    world.client.disconnect()
+                else:
+                    await world.client.close()
+            else:
+                world.client.hang_up()
+            await asyncio.sleep(5)
+
+        with world.patches():
+            loop.run_until_complete(play_and_close())
+        return world.played("item_terminal"), world.is_answer("item_terminal")
+    finally:
+        loop.close()
+
+
+@pytest.mark.parametrize("leg", LEGS)
+@pytest.mark.parametrize("drained", [False, True])
+@pytest.mark.parametrize("server_close", [False, True])
+def test_native_terminal_lifecycle_never_credits_queued_unheard_audio(leg, drained, server_close):
+    played, complete = _native_terminal_playback(leg, drained, server_close)
+
+    assert played == pytest.approx(1.0 if drained else 0.1)
+    assert complete is drained
+
+
+def test_native_terminal_keeper_detects_an_untrimmed_disconnect_ledger(monkeypatch):
+    monkeypatch.setattr(NativeWorld, "stop_playout", Mock())
+
+    played, complete = _native_terminal_playback("web", False, True)
+
+    assert played == pytest.approx(1.0)
+    assert complete is True
+
+
+def test_native_current_question_keeper_detects_progress_from_the_opening(monkeypatch):
+    monkeypatch.setattr(NativeWorld, "heard_since", World.heard_since)
+
+    outcome = simulate_engine(31, "telephony", VoiceEngineEnum.CASCADE, False)
+
+    assert "native_answer_unheard" in {violation.kind for violation in outcome.violations}
+
+
+@pytest.mark.parametrize("leg", LEGS)
+@pytest.mark.parametrize("answer_turn", [16, 17])
+def test_native_final_scorer_requires_the_observed_question_origin(leg, answer_turn):
+    loop = SimulatedLoop()
+    try:
+        scenario = make_scenario(37, leg)
+        world = NativeWorld(replace(scenario, turns=scenario.turns[:1]), loop)
+        world.handler = web_handler(world) if leg == "web" else telephony_handler(world)
+        world.handler._cp_caller_turns = 17
+        world.turn_starts = [0.5]
+        world.turn_ends = [1.0]
+        world.item_responses["item_answer"] = "resp_answer"
+        world.native_lengths["item_answer"] = 0.5
+        world.response_origins["resp_answer"] = ResponseOrigin(
+            0,
+            answer_turn,
+            NO_TOOLS,
+            ResponsePurposeEnum.ANSWER,
+            completion_status=CompletionStatusEnum.COMPLETED,
+        )
+
+        async def play_and_score():
+            await asyncio.sleep(1.5)
+            if leg == "web":
+                world.client.play(base64.b64encode(bytes(PROVIDER_RATE)).decode(), "item_answer", None)
+            else:
+                world.client.play(0.5, "item_answer", None)
+            await asyncio.sleep(1.0)
+            assert world.heard_since(1.0) is (answer_turn == 17)
+            world.handler._cp_caller_turns = 23
+            check_native(world)
+
+        loop.run_until_complete(play_and_score())
+
+        assert {violation.kind for violation in world.violations} == (
+            set() if answer_turn == 17 else {"native_answer_unheard"}
+        )
+        world.native_question_turns.clear()
+        assert world.question_answered(1.0, world.now) is False
+    finally:
+        loop.close()
+
+
+@pytest.mark.parametrize("leg", LEGS)
+def test_native_interruption_keeper_detects_lost_complete_pcm_words(leg, monkeypatch):
+    async def empty(self, pcm, rate):
+        yield ()
+
+    monkeypatch.setattr(NativeWorld, "recognize_clip", empty)
+
+    outcome = simulate_engine(31 if leg == "telephony" else 37, leg, VoiceEngineEnum.CASCADE, False)
+
+    assert "native_interrupted_history_lost" in {violation.kind for violation in outcome.violations}

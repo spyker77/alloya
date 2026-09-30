@@ -9,7 +9,7 @@ from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.usage import RunUsage
 
 from src.ai.agents.control_agent import ControlDecision, control_agent
-from src.ai.control import ControlOutcome
+from src.ai.control import ControlOutcome, IntentOutcome
 from src.ai.models import DEFAULT_AGENT_MODEL, MODEL_REGISTRY, Unit
 from src.config import CONFIG
 from src.enums.common import CurrencyEnum
@@ -22,10 +22,14 @@ def _isolated_conformance(monkeypatch):
     monkeypatch.delenv("AGENT_PROVIDER_OVERRIDE", raising=False)
     monkeypatch.delenv("AGENT_MODEL_OVERRIDE", raising=False)
     monkeypatch.setattr(
-        yandex, "get_yandex_provider", lambda: OpenAIProvider(api_key="test", base_url=CONFIG.YANDEX_BASE_URL)
+        yandex,
+        "get_yandex_provider",
+        lambda: OpenAIProvider(api_key="test", base_url=CONFIG.YANDEX_BASE_URL),
     )
     monkeypatch.setattr(
-        yandex, "get_timeweb_provider", lambda: OpenAIProvider(api_key="test", base_url=TIMEWEB_BASE_URL)
+        yandex,
+        "get_timeweb_provider",
+        lambda: OpenAIProvider(api_key="test", base_url=TIMEWEB_BASE_URL),
     )
     monkeypatch.setattr(control_agent, "model", yandex.build_default_agent_model())
     monkeypatch.setattr(conformance, "TURN_SAMPLES", [])
@@ -55,7 +59,7 @@ def test_complete_banks_retain_every_repeat_and_reset_cost_samples(monkeypatch, 
         if drifted:
             outcomes = [replace(outcome, action=harness.ControlAction.END, actions=[]) for outcome in outcomes]
         decide = AsyncMock(side_effect=outcomes)
-        monkeypatch.setattr(harness, "decide_action", decide)
+        monkeypatch.setattr(harness, "_classify", decide)
         monkeypatch.setattr(sys, "argv", ["check_control_conformance", "--repeats", str(repeats)])
         if drifted:
             with pytest.raises(SystemExit) as error:
@@ -81,7 +85,7 @@ def test_intent_cases_reject_a_correct_action_with_the_wrong_intent(monkeypatch)
         for wrong in harness.CallerIntentEnum:
             if wrong is scenario.expect_intent:
                 continue
-            monkeypatch.setattr(harness, "decide_action", AsyncMock(return_value=replace(correct, intent=wrong)))
+            monkeypatch.setattr(harness, "_classify", AsyncMock(return_value=replace(correct, intent=wrong)))
             result = asyncio.run(harness.run_scenario(scenario, 1))
             assert (result.hits, result.errors) == (0, 0), scenario.label
 
@@ -92,7 +96,7 @@ def test_one_unrequested_action_fails_even_when_all_category_floors_pass(monkeyp
     outcomes = [correct_outcome(scenario) for scenario in harness.SCENARIOS]
     index = next(i for i, scenario in enumerate(harness.SCENARIOS) if scenario.category == "end")
     outcomes[index] = replace(outcomes[index], actions=[harness.SideActionEnum.SCHEDULE_CALLBACK])
-    monkeypatch.setattr(harness, "decide_action", AsyncMock(side_effect=outcomes))
+    monkeypatch.setattr(harness, "_classify", AsyncMock(side_effect=outcomes))
     monkeypatch.setattr(sys, "argv", ["check_control_conformance", "--repeats", "1"])
 
     with pytest.raises(SystemExit) as error:
@@ -110,11 +114,11 @@ def test_pending_request_loss_and_narrated_completion_fail_at_scenario_entry(mon
             continue
         correct = correct_outcome(scenario)
         wrong = [] if scenario.expect_pending else [harness.CALLBACK]
-        monkeypatch.setattr(harness, "decide_action", AsyncMock(return_value=replace(correct, pending_actions=wrong)))
+        monkeypatch.setattr(harness, "_classify", AsyncMock(return_value=replace(correct, pending_actions=wrong)))
         result = asyncio.run(harness.run_scenario(scenario, 1))
         assert (result.hits, result.errors) == (0, 0), scenario.label
-        assert harness.decide_action.await_args.args[-2] == dict(scenario.completed_actions)
-        assert harness.decide_action.await_args.args[-1] is False
+        assert harness._classify.await_args.args[-3] == dict(scenario.completed_actions)
+        assert harness._classify.await_args.args[-2] is False
         checked.add(scenario.label)
     assert {
         "hold callback despite an unsupported refusal",
@@ -137,7 +141,7 @@ def test_inconclusive_banks_neither_retry_nor_hide_exhausted_attempts(monkeypatc
             for _ in range(3)
         ]
         decide = AsyncMock(side_effect=[failed] * invocations + later * 2)
-        monkeypatch.setattr(harness, "decide_action", decide)
+        monkeypatch.setattr(harness, "_classify", decide)
         monkeypatch.setattr(sys, "argv", ["check_control_conformance", "--repeats", "3"])
         with pytest.raises(SystemExit) as error:
             asyncio.run(harness.main())
@@ -161,7 +165,7 @@ def test_failed_invocations_remain_ordered_and_cannot_be_scored_as_stay(monkeypa
             correct_outcome(scenario),
         ]
     )
-    monkeypatch.setattr(harness, "decide_action", decide)
+    monkeypatch.setattr(harness, "_classify", decide)
     result = asyncio.run(harness.run_scenario(scenario, 4))
     assert result.outcomes == ("ERROR:RuntimeError", "ERROR", "ERROR", "stay pending=[]")
     assert (result.hits, result.errors) == (1, 3)
@@ -173,7 +177,7 @@ def test_invalid_repeat_counts_are_rejected_before_any_invocation(monkeypatch):
     isolated_conformance = _isolated_conformance(monkeypatch)
     harness = isolated_conformance
     decide = AsyncMock()
-    monkeypatch.setattr(harness, "decide_action", decide)
+    monkeypatch.setattr(harness, "_classify", decide)
     for repeats in (0, -1):
         monkeypatch.setattr(sys, "argv", ["check_control_conformance", "--repeats", str(repeats)])
         with pytest.raises(SystemExit) as error:
@@ -209,7 +213,7 @@ def test_cli_identity_and_cost_use_bound_model_provider_and_cached_usage(monkeyp
         monkeypatch.setattr(control_agent, "model", model)
         monkeypatch.setenv("AGENT_MODEL_OVERRIDE", "not-the-already-bound-model")
         outcomes = [correct_outcome(scenario) for scenario in harness.SCENARIOS]
-        monkeypatch.setattr(harness, "decide_action", AsyncMock(side_effect=outcomes))
+        monkeypatch.setattr(harness, "_classify", AsyncMock(side_effect=outcomes))
         monkeypatch.setattr(sys, "argv", ["check_control_conformance", "--repeats", "1"])
         asyncio.run(harness.main())
         output = capsys.readouterr().out
@@ -230,7 +234,7 @@ def test_missing_rates_are_unknown_and_explicit_zero_and_currency_are_preserved(
         (dict.fromkeys(units, 1.0), CurrencyEnum.USD, "110.000000 USD"),
     ]
     scenario = harness.SCENARIOS[0]
-    monkeypatch.setattr(harness, "decide_action", AsyncMock(return_value=correct_outcome(scenario)))
+    monkeypatch.setattr(harness, "_classify", AsyncMock(return_value=correct_outcome(scenario)))
     asyncio.run(harness.run_scenario(scenario, 1))
     for rates, currency, expected in variants:
         monkeypatch.setitem(MODEL_REGISTRY, DEFAULT_AGENT_MODEL, replace(spec, rates=rates, currency=currency))
@@ -275,7 +279,7 @@ def test_every_scenario_requires_exact_side_actions_at_the_scorer_entry(monkeypa
         if good.actions:
             variants.append(replace(good, actions=[]))
         for index, outcome in enumerate(variants):
-            monkeypatch.setattr(harness, "decide_action", AsyncMock(return_value=outcome))
+            monkeypatch.setattr(harness, "_classify", AsyncMock(return_value=outcome))
             result = asyncio.run(harness.run_scenario(scenario, 1))
             assert (result.hits, result.errors) == (int(index == 0), 0), (scenario.label, outcome.actions)
             if index == 1:
@@ -310,7 +314,7 @@ def test_a_repeat_of_the_completed_booking_is_reported_and_absorbed_only_where_d
     for scenario in completed:
         good = correct_outcome(scenario)
         repeat = replace(good, actions=[*good.actions, harness.SideActionEnum.SCHEDULE_CALLBACK])
-        monkeypatch.setattr(harness, "decide_action", AsyncMock(return_value=repeat))
+        monkeypatch.setattr(harness, "_classify", AsyncMock(return_value=repeat))
         result = asyncio.run(harness.run_scenario(scenario, 1))
         absorbed = scenario.label in ABSORBING
         assert (result.hits, result.unexpected_actions, result.absorbed_repeats) == (
@@ -328,7 +332,7 @@ def test_an_absorbed_repeat_booking_is_reported_without_failing_the_bank(monkeyp
         if scenario.label in ABSORBING:
             good = replace(good, actions=[*good.actions, harness.SideActionEnum.SCHEDULE_CALLBACK])
         outcomes.append(good)
-    monkeypatch.setattr(harness, "decide_action", AsyncMock(side_effect=outcomes))
+    monkeypatch.setattr(harness, "_classify", AsyncMock(side_effect=outcomes))
     monkeypatch.setattr(sys, "argv", ["check_control_conformance", "--repeats", "1"])
 
     asyncio.run(harness.main())
@@ -363,6 +367,11 @@ class SuspendingTimeout:
 def test_concurrent_arms_each_answer_with_their_own_agent(monkeypatch):
     isolated_conformance = _isolated_conformance(monkeypatch)
     harness = isolated_conformance
+    monkeypatch.setattr(
+        harness,
+        "decide_intent",
+        AsyncMock(return_value=IntentOutcome(harness.CallerIntentEnum.OTHER, 1.0, None, False)),
+    )
     monkeypatch.setattr(harness.control_module.asyncio, "timeout", SuspendingTimeout)
     scenario = next(scenario for scenario in harness.SCENARIOS if scenario.label == "end clear goodbye")
     arms = {
@@ -376,12 +385,51 @@ def test_concurrent_arms_each_answer_with_their_own_agent(monkeypatch):
     assert results[harness.CANDIDATE_ARM][0].outcomes == ("stay pending=[]",) * 4
 
 
+def test_conformance_uses_the_same_intent_owner_without_reviving_a_blocked_end(monkeypatch):
+    harness = _isolated_conformance(monkeypatch)
+    broad = ControlOutcome(
+        harness.ControlAction.STAY,
+        None,
+        RunUsage(input_tokens=10),
+        intent=harness.CallerIntentEnum.QUESTION,
+    )
+    monkeypatch.setattr(harness, "decide_action", AsyncMock(return_value=broad))
+    narrow = IntentOutcome(harness.CallerIntentEnum.OTHER, 1.0, RunUsage(input_tokens=5), False)
+    monkeypatch.setattr(harness, "decide_intent", AsyncMock(return_value=narrow))
+    outcome = asyncio.run(harness._classify([], [], "Ассистент", None, False, {}, False, True))
+    assert outcome.action is harness.ControlAction.STAY
+    assert outcome.intent is harness.CallerIntentEnum.OTHER
+    assert outcome.usage is broad.usage
+    assert harness.decide_action.await_count == harness.decide_intent.await_count == 1
+
+
+def test_a_failed_intent_call_is_inconclusive_only_where_intent_is_scored(monkeypatch):
+    harness = _isolated_conformance(monkeypatch)
+    broad = ControlOutcome(
+        harness.ControlAction.STAY,
+        None,
+        RunUsage(input_tokens=10),
+        intent=harness.CallerIntentEnum.QUESTION,
+    )
+    monkeypatch.setattr(harness, "decide_action", AsyncMock(return_value=broad))
+    failed = IntentOutcome(harness.CallerIntentEnum.UNKNOWN, 0.0, None, True)
+    monkeypatch.setattr(harness, "decide_intent", AsyncMock(return_value=failed))
+    scored = asyncio.run(harness._classify([], [], "Ассистент", None, False, {}, False, True))
+    routing = asyncio.run(harness._classify([], [], "Ассистент", None, False, {}, False, False))
+    assert scored.failed
+    assert not routing.failed
+    assert routing.intent is harness.CallerIntentEnum.QUESTION
+    scenario = next(scenario for scenario in harness.SCENARIOS if scenario.expect_intent is not None)
+    result = asyncio.run(harness.run_scenario(scenario, 2))
+    assert (result.errors, result.hits) == (2, 0)
+
+
 def test_only_runs_the_named_scenarios_in_suite_order(monkeypatch, capsys):
     isolated_conformance = _isolated_conformance(monkeypatch)
     harness = isolated_conformance
     first, second = harness.SCENARIOS[1], harness.SCENARIOS[3]
     outcomes = [correct_outcome(scenario) for scenario in (first, second) for _ in range(2)]
-    monkeypatch.setattr(harness, "decide_action", AsyncMock(side_effect=outcomes))
+    monkeypatch.setattr(harness, "_classify", AsyncMock(side_effect=outcomes))
     monkeypatch.setattr(
         sys,
         "argv",
@@ -391,7 +439,7 @@ def test_only_runs_the_named_scenarios_in_suite_order(monkeypatch, capsys):
     asyncio.run(harness.main())
 
     output = capsys.readouterr().out
-    assert harness.decide_action.await_count == 4
+    assert harness._classify.await_count == 4
     assert output.count("outcomes=") == 2
     assert output.index(first.label) < output.index(second.label)
     assert "scenarios=2" in output

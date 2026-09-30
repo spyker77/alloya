@@ -16,16 +16,18 @@ from tests.manual._caller_stream import (
     FRAME_BYTES,
     PCM_RATE,
     AudioBuffer,
+    CallerCoach,
     CallerModel,
     StreamingPhoneAudio,
     live_caller_cost,
+    live_coach_cost,
     live_session_start,
     live_transcript_events,
     record_pcm,
 )
 from tests.manual._turn_scores import grade
 
-LIVE = bridge.OpenAICaller(CallerModel.LIVE, "medium", ())
+LIVE = bridge.OpenAICaller(CallerModel.LIVE, "medium", (), CallerCoach.OFF)
 
 
 def connect_pair(monkeypatch, assistant, caller_socket):
@@ -189,11 +191,137 @@ def test_live_fragments_keep_exact_text_and_timeline_without_claiming_completed_
     assert "".join(row["text"] for row in rows) == "Мне нужно нужно"
     assert all(row["fragment"] and "sequence" not in row for row in rows)
     assert [(row["start_ms"], row["end_ms"]) for row in rows] == [(100, 300), (300, 500), (700, 900)]
-    session = live_session_start("Синтетический клиент", "cedar")["session"]
+    session = live_session_start("Синтетический клиент", "cedar", CallerCoach.OFF)["session"]
     assert session["instructions"] == "Синтетический клиент"
     assert session["store"] is False
     assert session["delegation"] == {"type": "client"}
     assert session["model"] == CallerModel.LIVE
+
+
+def test_coach_has_only_the_private_agenda_and_usage_requires_each_terminal_response():
+    session = live_session_start("Исправь девять на двенадцать", "cedar", CallerCoach.MANAGED)["session"]
+    config = session["delegation"]["responses"]
+    assert config["tools"] == [] and config["tool_choice"] == "none"
+    assert "Исправь девять на двенадцать" in config["instructions"]
+    created = {
+        "type": "session.delegation.created",
+        "delegation": {"id": "item_coach_1", "target": "responses", "response_id": "resp_coach_1"},
+    }
+    completed = {
+        "type": "response.event",
+        "delegation_id": "item_coach_1",
+        "event": {
+            "type": "response.completed",
+            "response": {
+                "id": "resp_coach_1",
+                "model": config["model"],
+                "usage": {
+                    "input_tokens": 1000,
+                    "input_tokens_details": {"cached_tokens": 200, "cache_write_tokens": 0},
+                    "output_tokens": 100,
+                },
+            },
+        },
+    }
+    assert live_coach_cost([]) == 0
+    assert live_coach_cost([created]) is None
+    assert config["model"] == "gpt-6-luna"
+    assert live_coach_cost([created, completed, completed]) == pytest.approx(0.000132)
+    assert live_coach_cost([completed]) is None
+    completed["event"]["response"]["usage"]["input_tokens_details"]["cache_write_tokens"] = 100
+    assert live_coach_cost([created, completed]) == pytest.approx(0.0001345)
+    completed["event"]["response"]["usage"]["input_tokens_details"]["cached_tokens"] = 1001
+    assert live_coach_cost([created, completed]) is None
+
+
+@pytest.mark.parametrize(
+    "coach,failed", [(CallerCoach.OFF, False), (CallerCoach.MANAGED, False), (CallerCoach.MANAGED, True)]
+)
+async def test_coaching_events_never_execute_tools_or_block_continuous_audio(monkeypatch, coach, failed):
+    pcm = np.full(FRAME_BYTES // 2 * 4, 5000, dtype=np.int16).tobytes()
+    assistant = Socket([])
+    caller = Socket(
+        [
+            {"type": "session.started"},
+            {
+                "type": "session.delegation.created",
+                "delegation": {"id": "item_qa_coach", "target": "responses", "response_id": "resp_qa_coach"},
+            },
+            {
+                "type": "response.event",
+                "delegation_id": "item_qa_coach",
+                "event": {
+                    "type": "response.output_item.done",
+                    "item": {"type": "function_call" if failed else "message"},
+                },
+            },
+            {"type": "session.output_audio.delta", "delta": base64.b64encode(pcm).decode()},
+            {
+                "type": "response.event",
+                "delegation_id": "item_qa_coach",
+                "event": {
+                    "type": "response.completed",
+                    "response": {
+                        "id": "resp_qa_coach",
+                        "model": "gpt-6-luna",
+                        "usage": {
+                            "input_tokens": 10,
+                            "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+                            "output_tokens": 5,
+                        },
+                    },
+                },
+            },
+        ]
+    )
+
+    def finish(message):
+        if message["type"] == "audio" and any(base64.b64decode(message["audio"])):
+            assistant.messages.put_nowait({"type": "call_ended", "reason": "assistant_request"})
+
+    def close(message):
+        if message["type"] == "session.close":
+            caller.messages.put_nowait({"type": "session.closed", "usage": {"seconds": 2}})
+
+    assistant.on_send, caller.on_send = finish, close
+    connect_pair(monkeypatch, assistant, caller)
+    before = asyncio.all_tasks()
+    run = await asyncio.wait_for(
+        bridge.bridge_run(
+            {"Authorization": "Bearer fixture"},
+            "qa",
+            "Синтетический клиент",
+            bridge.OpenAICaller(CallerModel.LIVE, "medium", (), coach),
+            [],
+            False,
+            None,
+        ),
+        3,
+    )
+    assert bool(run.error) == (failed or coach == CallerCoach.OFF)
+    if not failed and coach == CallerCoach.MANAGED:
+        assert any(frame["direction"] == "caller" and frame["rms"] > 100 for frame in run.audio_frames)
+        assert run.caller_coach_usd == pytest.approx(0.0000035)
+        assert run.caller_usd == pytest.approx(run.caller_voice_usd + run.caller_coach_usd)
+    assert not asyncio.all_tasks() - before
+
+
+async def test_fidelity_setup_failure_keeps_the_planned_denominator_without_starting_a_call(monkeypatch, tmp_path):
+    def fail_setup(_auth):
+        raise RuntimeError("fixture unavailable")
+
+    monkeypatch.setattr(probe, "setup_team", fail_setup)
+    monkeypatch.setattr(probe, "frozen_sources", lambda: {})
+    call = AsyncMock()
+    monkeypatch.setattr(probe, "bridge_run", call)
+    output = tmp_path / "bank"
+    config = probe.RunConfig([], "medium", 2, False, False, None, CallerModel.LIVE, CallerCoach.OFF, output, True)
+    assert await probe._run_fidelity("http://localhost:8000", {}, config) == 1
+    bank = json.loads((output / "bank.json").read_text())
+    assert len(bank["planned"]) == 16
+    assert all(attempt["status"] == "unstarted" for attempt in bank["planned"])
+    assert bank["setup_error"] == "RuntimeError: fixture unavailable"
+    call.assert_not_awaited()
 
 
 class Socket:
@@ -240,7 +368,7 @@ async def test_live_smoke_uses_selected_protocol_and_requires_terminal_usage(mon
     assert await probe._smoke("medium", CallerModel.LIVE) == (0 if terminal else 1)
     assert urls == [probe.LIVE_WS_URL]
     assert socket.sent == [
-        live_session_start("Ты синтетический клиент для проверки связи", probe.CALLER_VOICE),
+        live_session_start("Ты синтетический клиент для проверки связи", probe.CALLER_VOICE, CallerCoach.OFF),
         {"type": "session.close"},
     ]
 
@@ -359,7 +487,7 @@ async def test_live_rejects_beat_or_tool_contracts_before_connecting(monkeypatch
     connect = AsyncMock()
     monkeypatch.setattr(bridge.websockets, "connect", connect)
     monkeypatch.setattr(web_call.websockets, "connect", connect)
-    armed = bridge.OpenAICaller(CallerModel.LIVE, "medium", (bridge.HANG_UP_TOOL,))
+    armed = bridge.OpenAICaller(CallerModel.LIVE, "medium", (bridge.HANG_UP_TOOL,), CallerCoach.OFF)
     for leg, beats in [(LIVE, [bridge.Ask("скажи привет")]), (armed, []), (bridge.GeminiCaller(), [bridge.Ask("x")])]:
         with pytest.raises(ValueError):
             await bridge.bridge_run({}, "qa", "Клиент", leg, beats, False, None)

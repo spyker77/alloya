@@ -5,6 +5,7 @@ import pytest
 from src.ai.models import (
     DEFAULT_AGENT_MODEL,
     MODEL_REGISTRY,
+    POST_CALL_MODEL,
     REALTIME_TO_CHAT_MODEL,
     STREAMING_STT_MODEL,
     SYNTHESIS_MODEL,
@@ -13,7 +14,9 @@ from src.config import CONFIG
 from src.enums.common import CurrencyEnum
 from tests.manual.sim_unit_economics import (
     CALL_SHAPES,
+    POST_CALL_AGENT,
     active_plans,
+    agent_call_rub,
     assert_rub_only,
     central_assumptions,
     compute_call_cost,
@@ -53,6 +56,18 @@ def test_knowledge_answers_are_priced_at_the_shipped_answer_model_not_the_agent_
         spec = MODEL_REGISTRY[model]
         monkeypatch.setitem(MODEL_REGISTRY, model, replace(spec, rates=dict.fromkeys(spec.rates, 0.0)))
         after = compute_call_cost(shape, assume).knowledge
+        assert (after == before) is (model == DEFAULT_AGENT_MODEL)
+    assert after == 0
+    assert before > 0
+
+
+def test_post_call_estimate_uses_its_qualified_role_model_not_the_default_agent(monkeypatch):
+    shape, assume = CALL_SHAPES[1], central_assumptions()
+    before = agent_call_rub(POST_CALL_AGENT, shape, assume)
+    for model in (DEFAULT_AGENT_MODEL, POST_CALL_MODEL):
+        spec = MODEL_REGISTRY[model]
+        monkeypatch.setitem(MODEL_REGISTRY, model, replace(spec, rates=dict.fromkeys(spec.rates, 0.0)))
+        after = agent_call_rub(POST_CALL_AGENT, shape, assume)
         assert (after == before) is (model == DEFAULT_AGENT_MODEL)
     assert after == 0
     assert before > 0

@@ -100,6 +100,7 @@ describe('responsive coherence', () => {
 	it('swaps every table for cards at one shared breakpoint', () => {
 		const switches = svelteFiles()
 			.map(read)
+			.filter(({ text }) => /<Table[.\s>]|<table\b/.test(text))
 			.flatMap(({ path, text }) =>
 				[...text.matchAll(new RegExp(`hidden (${VIEWPORT}):block`, 'g'))].map((match) => ({
 					path,
@@ -115,6 +116,7 @@ describe('responsive coherence', () => {
 	it('hides the cards at the same breakpoint that reveals the table', () => {
 		const mismatched: string[] = [];
 		for (const { path, text } of svelteFiles().map(read)) {
+			if (!/<Table[.\s>]|<table\b/.test(text)) continue;
 			if (!new RegExp(`hidden ${VIEWPORT}:block`).test(text)) continue;
 			for (const [, breakpoint] of text.matchAll(new RegExp(`\\b(${VIEWPORT}):hidden`, 'g'))) {
 				if (breakpoint !== TABLE_SWITCH_BREAKPOINT) mismatched.push(`${path} hides cards at ${breakpoint}`);

@@ -44,7 +44,7 @@ from src.schemas.assistant import AssistantCapabilities, CapabilityIssue, ToolCa
 from src.schemas.call import AssistantConfig
 from src.services.knowledge import KnowledgeService
 from src.services.mcp import connection_auth_headers
-from src.services.mcp_client import McpClientError, McpToolExecutionError, get_mcp_client_service
+from src.services.mcp_client import McpClientError, McpToolExecutionError, get_mcp_client_service, mcp_writes_external
 from src.services.mcp_schema import McpArgumentsError, McpSchemaError, validate_tool_arguments, validate_tool_schema
 
 logger = logging.getLogger(__name__)
@@ -77,15 +77,6 @@ def retain_read_tool_defs(tools: list[dict], writes: frozenset[str], unknown: fr
 
 def _mcp_prefix(connection_id: UUID) -> str:
     return f"{MCP_TOOL_PREFIX}{connection_id.hex[:8]}_"
-
-
-def _mcp_writes_external(annotations: dict | None) -> bool | None:
-    if not annotations:
-        return None
-    if annotations.get("destructive") is True:
-        return True
-    read_only = annotations.get("read_only")
-    return None if read_only is None else not read_only
 
 
 @dataclass(frozen=True)
@@ -289,7 +280,7 @@ class ToolDispatcher:
                     "name": prefix + tool["name"],
                     "description": tool.get("description", ""),
                     "parameters": tool.get("parameters") or {"type": "object", "properties": {}},
-                    WRITES_EXTERNAL_KEY: _mcp_writes_external(tool.get("annotations")),
+                    WRITES_EXTERNAL_KEY: mcp_writes_external(tool.get("annotations")),
                 }
                 for tool in discovered
             )
@@ -407,6 +398,7 @@ class ToolDispatcher:
                 original,
                 arguments,
                 lambda: generation == self.generation and is_current(),
+                is_write,
             )
         except McpToolExecutionError as e:
             logger.warning(f"Session {self.ctx.session_id} - mcp tool '{tool_name}' failed: {e}")
@@ -435,7 +427,11 @@ class ToolDispatcher:
                 self.ledger.abandon(key)
             return None
         if result.is_error:
-            outcome = IntegrationOutcome.declined(result.text)
+            outcome = (
+                IntegrationOutcome.unknown(f"{UNCONFIRMED_WRITE_MESSAGE}\n{result.text}")
+                if reserved
+                else IntegrationOutcome.declined(result.text)
+            )
         elif reserved:
             outcome = IntegrationOutcome.accepted(result.text)
         else:
@@ -677,4 +673,10 @@ def _to_realtime(tool_def) -> dict:
 
 
 def file_search_realtime(store_id: str) -> dict:
-    return {"type": "function", "name": FILE_SEARCH_TOOL_NAME, "description": store_id, "parameters": {}}
+    return {
+        "type": "function",
+        "name": FILE_SEARCH_TOOL_NAME,
+        "description": store_id,
+        "parameters": {},
+        WRITES_EXTERNAL_KEY: False,
+    }

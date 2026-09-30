@@ -580,7 +580,7 @@
 
 	/* Sidebar layout — widths & inset for floating card pattern */
 	--spacing-sidebar-expanded: 16rem;
-	--spacing-sidebar-collapsed: 4rem;
+	--spacing-sidebar-collapsed: 4.5rem;
 	--spacing-sidebar-inset: 0.75rem;
 
 	/* Easing curves */

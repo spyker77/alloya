@@ -1,6 +1,11 @@
 from enum import StrEnum
 
 
+class VoiceEngineEnum(StrEnum):
+    REALTIME = "realtime"
+    CASCADE = "cascade"
+
+
 class CapabilityIssueEnum(StrEnum):
     UNAVAILABLE = "unavailable"
     UNSUPPORTED_SCHEMA = "unsupported_schema"

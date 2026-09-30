@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, replace
 from src.ai.models import (
     DEFAULT_AGENT_MODEL,
     MODEL_REGISTRY,
+    POST_CALL_MODEL,
     REALTIME_TO_CHAT_MODEL,
     STREAMING_STT_MODEL,
     SYNTHESIS_CHARS_PER_REQUEST,
@@ -23,7 +24,14 @@ ANSWER_MODEL = REALTIME_TO_CHAT_MODEL[CONFIG.REALTIME_MODEL]
 
 
 def assert_rub_only() -> None:
-    for model in (CONFIG.REALTIME_MODEL, DEFAULT_AGENT_MODEL, ANSWER_MODEL, STREAMING_STT_MODEL, SYNTHESIS_MODEL):
+    for model in (
+        CONFIG.REALTIME_MODEL,
+        DEFAULT_AGENT_MODEL,
+        POST_CALL_MODEL,
+        ANSWER_MODEL,
+        STREAMING_STT_MODEL,
+        SYNTHESIS_MODEL,
+    ):
         if MODEL_REGISTRY[model].currency is not CurrencyEnum.RUB:
             raise RuntimeError(f"{model} is not RUB-priced; this simulator's no-FX invariant no longer holds")
 
@@ -116,6 +124,18 @@ PRICING_INPUTS: tuple[Rate, ...] = (
         registry_rate(ANSWER_MODEL, Unit.INPUT_TEXT_TOKEN),
         "₽/token",
         f"{YANDEX_PRICING_URL} — DeepSeek-V4.1-Flash, 0,3 ₽ / 1000 вх. токенов (checked 2026-09-28)",
+    ),
+    Rate(
+        "Post-call input text",
+        registry_rate(POST_CALL_MODEL, Unit.INPUT_TEXT_TOKEN),
+        "₽/token",
+        f"{YANDEX_PRICING_URL} — {MODEL_REGISTRY[POST_CALL_MODEL].display_name}, MODEL_REGISTRY",
+    ),
+    Rate(
+        "Post-call output text",
+        registry_rate(POST_CALL_MODEL, Unit.OUTPUT_TEXT_TOKEN),
+        "₽/token",
+        f"{YANDEX_PRICING_URL} — {MODEL_REGISTRY[POST_CALL_MODEL].display_name}, MODEL_REGISTRY",
     ),
     Rate(
         "Knowledge answer output text",
@@ -308,6 +328,7 @@ CALL_SHAPES: tuple[CallShape, ...] = (
 @dataclass(frozen=True)
 class AgentSpec:
     label: str
+    model: str
     instruction_chars: int
     schema_chars: int
     fixed_extra_chars: int
@@ -317,10 +338,50 @@ class AgentSpec:
     output_tokens_per_caller_turn: float
 
 
-CONTROL_AGENT = AgentSpec("Control plane (route/end/escalate)", 7_441, 1_598, 195, 12, False, 60, 0.0)
-POST_CALL_AGENT = AgentSpec("Post-call analysis (sentiment+summary+outcome)", 5_077, 3_110, 120, 0, True, 280, 12.0)
-FRAUD_AGENT = AgentSpec("Fraud detection", 2_551, 1_208, 95, 0, False, 60, 0.0)
-REFLECTION_AGENT = AgentSpec("Self-learning reflection", 5_204, 1_809, 41, 0, False, 300, 0.0)
+CONTROL_AGENT = AgentSpec(
+    "Control plane (route/end/escalate)",
+    DEFAULT_AGENT_MODEL,
+    7_441,
+    1_598,
+    195,
+    12,
+    False,
+    60,
+    0.0,
+)
+POST_CALL_AGENT = AgentSpec(
+    "Post-call analysis (sentiment+summary+outcome)",
+    POST_CALL_MODEL,
+    7_017,
+    4_034,
+    120,
+    0,
+    True,
+    280,
+    12.0,
+)
+FRAUD_AGENT = AgentSpec(
+    "Fraud detection",
+    DEFAULT_AGENT_MODEL,
+    2_551,
+    1_208,
+    95,
+    0,
+    False,
+    60,
+    0.0,
+)
+REFLECTION_AGENT = AgentSpec(
+    "Self-learning reflection",
+    DEFAULT_AGENT_MODEL,
+    5_204,
+    1_809,
+    41,
+    0,
+    False,
+    300,
+    0.0,
+)
 
 
 def tokens(chars: float, assume: Assumptions) -> float:
@@ -340,7 +401,7 @@ def agent_call_rub(spec: AgentSpec, shape: CallShape, assume: Assumptions) -> fl
         prompt_chars += assume.system_prompt_chars
     out = spec.output_tokens_base + spec.output_tokens_per_caller_turn * shape.caller_turns
     return price_usage(
-        DEFAULT_AGENT_MODEL,
+        spec.model,
         {Unit.INPUT_TEXT_TOKEN: tokens(prompt_chars, assume), Unit.OUTPUT_TEXT_TOKEN: out},
     )
 

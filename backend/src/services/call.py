@@ -12,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.ai.prompt_assembler import PromptModeEnum, assemble_system_prompt
+from src.config import CONFIG
+from src.enums.assistant import VoiceEngineEnum
 from src.enums.campaign import ScheduleTypeEnum
 from src.enums.common import CurrencyEnum
 from src.enums.telephony import (
@@ -30,7 +32,14 @@ from src.models.assistant import Assistant
 from src.models.call import Call
 from src.models.message import Message
 from src.models.workspace import Workspace
-from src.schemas.call import AssistantConfig, CallMatch, HangupResponse, QueueStatus, TeammateRef
+from src.schemas.call import (
+    AssistantConfig,
+    AssistantConfigSnapshot,
+    CallMatch,
+    HangupResponse,
+    QueueStatus,
+    TeammateRef,
+)
 from src.services.billing import can_workspace_make_calls
 from src.services.call_session import CallSessionService
 from src.services.call_state import cancel_pending_call, terminalize_call
@@ -652,11 +661,7 @@ class CallService:
         ]
 
     async def load_assistant_config(self, assistant_id: UUID, workspace_id: UUID) -> AssistantConfig | None:
-        query = (
-            select(Assistant)
-            .options(selectinload(Assistant.knowledge_documents))
-            .where(Assistant.id == assistant_id, Assistant.workspace_id == workspace_id)
-        )
+        query = select(Assistant).where(Assistant.id == assistant_id, Assistant.workspace_id == workspace_id)
 
         result = await self.db.execute(query)
         assistant = result.scalar_one_or_none()
@@ -667,20 +672,7 @@ class CallService:
         teammates = await self._load_teammates(assistant_id, workspace_id)
 
         user_prompt = assistant.enhanced_system_prompt or assistant.system_prompt
-        can_schedule_callback, _ = await can_workspace_make_calls(self.db, assistant.workspace_id)
-
-        final_prompt = assemble_system_prompt(
-            user_prompt,
-            has_knowledge_base=len(assistant.knowledge_documents) > 0 and assistant.vector_store_id is not None,
-            can_transfer_to_human=bool(assistant.forward_phone_number),
-            can_schedule_callback=can_schedule_callback,
-            mode=PromptModeEnum.VOICE,
-            voice=assistant.voice,
-            team_members=[{"name": t.name, "description": t.covers} for t in teammates],
-            now=current_business_time(),
-        )
-
-        return AssistantConfig(
+        snapshot = AssistantConfigSnapshot(
             workspace_id=assistant.workspace_id,
             assistant_id=assistant.id,
             team_id=assistant.team_id,
@@ -688,7 +680,6 @@ class CallService:
             name=assistant.name,
             description=assistant.description,
             specialty=assistant.specialty,
-            system_prompt=final_prompt,
             raw_system_prompt=user_prompt,
             voice=assistant.voice,
             amplua=assistant.amplua,
@@ -704,6 +695,31 @@ class CallService:
             enabled_integration_connection_ids=assistant.enabled_integration_connection_ids,
             enabled_mcp_connection_ids=assistant.enabled_mcp_connection_ids,
         )
+        return await self.prepare_assistant_config(snapshot)
+
+    async def prepare_assistant_config(self, snapshot: AssistantConfigSnapshot) -> AssistantConfig:
+        has_knowledge_base = bool(
+            await self.db.scalar(
+                select(Assistant.id).where(
+                    Assistant.id == snapshot.assistant_id,
+                    Assistant.workspace_id == snapshot.workspace_id,
+                    Assistant.vector_store_id.is_not(None),
+                    Assistant.knowledge_documents.any(),
+                )
+            )
+        )
+        can_schedule_callback, _ = await can_workspace_make_calls(self.db, snapshot.workspace_id)
+        prompt = assemble_system_prompt(
+            snapshot.raw_system_prompt,
+            has_knowledge_base=has_knowledge_base,
+            can_transfer_to_human=bool(snapshot.forward_phone_number),
+            can_schedule_callback=can_schedule_callback,
+            mode=PromptModeEnum.CASCADE if CONFIG.VOICE_ENGINE is VoiceEngineEnum.CASCADE else PromptModeEnum.VOICE,
+            voice=snapshot.voice,
+            team_members=[{"name": member.name, "description": member.covers} for member in snapshot.teammates],
+            now=current_business_time(),
+        )
+        return AssistantConfig(**snapshot.model_dump(), system_prompt=prompt)
 
 
 async def get_call_service(db: AsyncSession = Depends(get_db)) -> CallService:

@@ -160,7 +160,15 @@ async def test_a_legacy_server_can_still_run_a_tool(monkeypatch):
     with _hostile_server(monkeypatch, {"discover": "method_not_found"}) as hostile:
         server, url = hostile
 
-        out = await McpClientService().call_tool(url, McpTransportEnum.STREAMABLE_HTTP, AUTH, "book", {}, lambda: True)
+        out = await McpClientService().call_tool(
+            url,
+            McpTransportEnum.STREAMABLE_HTTP,
+            AUTH,
+            "book",
+            {},
+            lambda: True,
+            True,
+        )
 
         assert out.is_error is False
         assert "booked" in out.text
@@ -172,7 +180,15 @@ async def test_an_input_required_server_cannot_re_run_the_vendor_call(monkeypatc
         server, url = hostile
 
         with pytest.raises(McpClientError) as caught:
-            await McpClientService().call_tool(url, McpTransportEnum.STREAMABLE_HTTP, AUTH, "book", {}, lambda: True)
+            await McpClientService().call_tool(
+                url,
+                McpTransportEnum.STREAMABLE_HTTP,
+                AUTH,
+                "book",
+                {},
+                lambda: True,
+                True,
+            )
 
         if not server.tool_calls:
             raise caught.value
@@ -218,6 +234,7 @@ async def test_a_loopback_address_is_refused_too():
             "book",
             {},
             lambda: True,
+            True,
         )
 
 

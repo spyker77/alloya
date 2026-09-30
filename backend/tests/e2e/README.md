@@ -24,10 +24,11 @@ These suites are deliberately a **risk-triggered local gate**, not part of `make
 target after changing the path it owns (telephony signalling, media teardown/playback, VAD, control-plane
 recovery, provider protocol, recording or deployment wiring). Run `make e2e-matrix` when a cross-cutting
 change spans several of those seams. This keeps the fast gate fast without pretending the expensive stack
-has no value. The matrix is six stacks that run at the same time: `e2e-core`, `e2e-faults`, `e2e-journeys`,
+has no value. The matrix is five stacks that run at the same time: `e2e-core`, `e2e-faults`, `e2e-journeys`,
 `e2e-carrier-echo` and `e2e-carrier-monologue` partition the fake-provider suites by marker (`E2E_*_MARKERS` in the Makefile; `e2e-all` is
-their union on one stack, sequentially, for a machine that cannot host six), and `e2e-replyecho-noaec` keeps its
-own stack for the app-level echo-cancellation switch. Each stack is its own compose project with no published
+their union on one stack, sequentially, for a machine that cannot host five). The bridge no longer applies
+server-side AEC; `e2e-replyecho` retains the engine's echo-rejection coverage without a duplicate switch arm.
+Each stack is its own compose project with no published
 host ports, and everything a stack writes through the `./backend` bind mount — the spoken ledger, the fake
 knowledge store, the fake vendor's TLS certificate — lives under `backend/output/e2e/<project>/` (`E2E_STACK`),
 because a fake that resets or re-mints a shared file would reach into a neighbouring stack. The matrix builds the
@@ -40,10 +41,26 @@ recording, accounting and analysis; it is not the final outcome boundary. Timeou
 fails the wait rather than returning another call or an unsettled result.
 
 Carrier echo journeys also wait for the warm-up answer's observed audio and its end
-before measuring the idle check-in. `test_carrier_leg.py:line_settled` requires audio
+before measuring the idle check-in. `turn_tape.py:line_settled` requires audio
 inside that caller-send window; an earlier greeting, transcript persistence or silence
 alone cannot establish it. Missing answer audio fails setup rather than relabelling
 a late answer as the check-in.
+
+The talk-over journey binds its expected answer to the fake provider's latest
+caller input item. Rejected echo responses still consume generated replies; their
+counter cannot identify which text answered the caller. The fake retains response
+identity, input identity and completion separately, and scorer controls reject a
+reply belonging to an earlier input.
+
+The paid grounding and concurrency probes share `conftest.py:seeded_kb_workspace`:
+after their calls close, it removes its assistant store and knowledge documents through
+the normal services, including on assertion failure. Container teardown alone cannot
+clean provider-side resources. `_kb_probe.py:hits` reuses spoken-number parsing for
+numeric targets; digit substrings and different Russian inflections are not price evidence.
+`_kb_probe.py:heard_answer` waits for post-question receiver audio to settle and recognizes
+that PCM: persisted text or the presence of some audio cannot establish a heard price.
+Cleanup waits for owned media sessions to finish before removing their assistant and KB;
+an unowned CONNECTING row from failed media admission cannot write late call history.
 
 ## Every suite, and what it is for
 
@@ -57,10 +74,9 @@ provider shapes (`stall`, `acksilent`, `webstall`, `shapes`) in `test_provider_s
 | `make e2e-acksilent` | Ack-then-silent e2e: provider acknowledges the turn then dies; the caller must still be carried |
 | `make e2e-monologue` | Monologue e2e: a caller hesitates through a 21 s request on the echoing carrier leg; the hesitations must not split the turn, the answer must arrive once, and nothing of ours may play while they hold the floor. |
 | `make e2e-replyecho` | Reply-echo e2e: the fake model voices its replies on the echoing carrier leg; a silent caller must yield no caller turn and one utterance exactly one — the assistant never answers its own echo. |
-| `make e2e-replyecho-noaec` | Reply-echo e2e with the bridge canceller OFF: proves the engine alone never answers our own echo (onsets inside our playout are provisional, confirmed only by a transcript that is not our words). |
 | `make e2e-barge` | Barge-in e2e: caller interrupts a streaming answer; persisted history records the interruption before the caller's turn, without claiming the full answer was heard |
 | `make e2e-chain` | Tool-chain e2e: one caller turn, lookup -> our follow-up turn -> the write lands at the vendor |
-| `make e2e-concurrency` | Load probe: `CALL_CONCURRENCY` simultaneous inbound calls; reports which stage sheds them (rooms / ACTIVE sessions / heard / grounded). Live arm — real Yandex. A red result on the local stack measures the RIG (51 RTP ports vs prod's 201); do not read it as prod capacity |
+| `make e2e-concurrency` | Load probe: `CALL_CONCURRENCY` simultaneous inbound calls; requires distinct calls with recognized input and the grounded price recognized from each receiver's post-question audio. Repeated messages cannot cover missing calls. The local LiveKit RTC range has 101 ports, matching the production configuration's range size; SIP RTP remains a separate range. Real Yandex on a local SIP rig, not physical PSTN or production-capacity certification |
 | `make e2e-echo` | Carrier-echo e2e: the caller's line mirrors our check-in back at 6 dB loss and the provider hears our own words; the clip must play through and we must never answer ourselves. |
 | `make e2e-echotalk` | Carrier talk-over e2e: a caller speaks over our check-in on the echoing line; the clip keeps playing on sound alone, is cut only once their turn is confirmed, and what they said is answered. |
 | `make e2e-escalate` | Real inbound call escalated to a human: nothing hangs up, the operator leg is recorded |
@@ -70,8 +86,8 @@ provider shapes (`stall`, `acksilent`, `webstall`, `shapes`) in `test_provider_s
 | `make e2e-live` | Live-event conformance: a REAL inbound call watched on the dashboard socket — proves Мониторинг is fed |
 | `make e2e-manualturn` | Manual-turn e2e: real caller audio into the room -> bridge APM -> our endpointer -> commit -> answer. |
 | `make e2e-manualhandoff` | Manual-turn routing e2e: real caller audio -> our endpointer -> classifier ROUTE -> specialist. |
-| `make e2e-all` | Every fake-provider suite on ONE stack, sequentially (the matrix minus the no-AEC variant) |
-| `make e2e-matrix` | The pre-release gate: `e2e-core`, `e2e-faults`, `e2e-journeys`, `e2e-carrier` and `e2e-replyecho-noaec`, concurrently, one stack each |
+| `make e2e-all` | Every fake-provider suite on ONE stack, sequentially |
+| `make e2e-matrix` | The pre-release gate: `e2e-core`, `e2e-faults`, `e2e-journeys`, `e2e-carrier-echo` and `e2e-carrier-monologue`, concurrently, one stack each |
 | `make e2e-core` | Telephony, media loss, transfer, write, chain and recording journeys on one stack |
 | `make e2e-medialoss` | Media-loss e2e: the bridge is torn out from under a live caller; the call must record MEDIA_LOST, and a real hangup must NOT |
 | `make e2e-playback` | Playback-clock e2e: a LONG answer must not trip the idle check-in while the carrier is still playing it |

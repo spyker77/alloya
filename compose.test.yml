@@ -223,7 +223,6 @@ services:
         condition: service_healthy
     env_file: .env.test
     environment:
-      TELEPHONY_ECHO_CANCELLATION: ${E2E_ECHO_CANCELLATION:-true} # "false" lets a tape prove the engine's own guard without the canceller
       LIVEKIT_API_URL: http://livekit-server:7880
       LIVEKIT_API_KEY: devkey
       LIVEKIT_API_SECRET: e2e_secret_e2e_secret_e2e_secret0

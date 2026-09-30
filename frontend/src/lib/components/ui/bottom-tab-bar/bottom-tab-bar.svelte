@@ -143,7 +143,7 @@
 <div
 	bind:this={navEl}
 	class={cn(
-		'fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[calc(0.5rem+env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] z-50 [view-transition-name:bottom-tab-bar] sm:right-[max(1.5rem,env(safe-area-inset-right))] sm:left-[max(1.5rem,env(safe-area-inset-left))] lg:hidden',
+		'fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[calc(0.5rem+env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] z-50 sm:right-[max(1.5rem,env(safe-area-inset-right))] sm:left-[max(1.5rem,env(safe-area-inset-left))] lg:hidden',
 		hidden && 'pointer-events-none opacity-0'
 	)}
 >
@@ -209,7 +209,7 @@
 
 	<nav
 		class={cn(
-			'glass border-surface-border shadow-soft-lg duration-fast relative overflow-hidden rounded-xl border transition-opacity',
+			'glass border-surface-border shadow-soft-lg duration-fast relative overflow-hidden rounded-xl border transition-opacity [view-transition-name:bottom-tab-bar]',
 			className
 		)}
 		aria-label={m.aria_navigation()}

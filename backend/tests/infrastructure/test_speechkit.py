@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import time
 from unittest.mock import AsyncMock
 
@@ -17,7 +18,9 @@ from src.infrastructure.speechkit import (
     STT_SERVICE_NAME,
     TTS_INJECTED_TIMEOUT_SECONDS,
     TTS_SERVICE_NAME,
+    StreamingSynthesisUsage,
     get_ai_studio,
+    stream_speech,
     synthesize_injected_line,
     synthesize_preview_clip,
     synthesize_timed_line,
@@ -30,6 +33,85 @@ from tests.e2e.fake_speechkit import (
     FaultingSynthesizer,
     build_server,
 )
+
+
+class StreamingSynthesizer(FakeSynthesizer):
+    def __init__(self, fail: bool, empty: bool):
+        super().__init__()
+        self.fail = fail
+        self.empty = empty
+        self.closed = asyncio.Event()
+        self.metadata = {}
+
+    async def StreamSynthesis(self, request_iterator, context):
+        self.metadata = dict(context.invocation_metadata())
+        try:
+            async for request in request_iterator:
+                self.requests.append(request)
+                if request.HasField("synthesis_input") and not self.empty:
+                    yield tts_pb2.StreamSynthesisResponse(audio_chunk=tts_pb2.AudioChunk(data=EXPECTED_AUDIO))
+                    if self.fail:
+                        await context.abort(grpc.StatusCode.UNAVAILABLE, "injected failure")
+        finally:
+            self.closed.set()
+
+
+async def test_streaming_synthesis_starts_before_the_last_text_and_accounts_submitted_input(start_synthesizer):
+    service = await start_synthesizer(StreamingSynthesizer(False, False))
+    first_heard = asyncio.Event()
+
+    async def fragments():
+        yield "Первый ответ. "
+        await first_heard.wait()
+        yield "Продолжение."
+
+    usage = StreamingSynthesisUsage()
+    chunks = []
+    async with asyncio.timeout(2):
+        async for pcm in stream_speech(fragments(), "sofia", "casual", 24000, 2, usage):
+            chunks.append(pcm)
+            first_heard.set()
+    assert chunks == [EXPECTED_AUDIO, EXPECTED_AUDIO]
+    assert usage.submitted_characters == len("Первый ответ. Продолжение.")
+    assert usage.received_bytes == 2 * len(EXPECTED_AUDIO)
+    assert usage.completed
+    assert service.requests[0].options.model == "livetts"
+    assert service.requests[0].options.output_audio_spec.raw_audio.sample_rate_hertz == 24000
+    assert service.metadata["x-data-logging-enabled"] == "false"
+
+
+@pytest.mark.parametrize("fail,empty", [(True, False), (False, True)])
+async def test_streaming_synthesis_never_retries_an_audible_prefix(start_synthesizer, fail, empty):
+    service = await start_synthesizer(StreamingSynthesizer(fail, empty))
+
+    async def fragments():
+        yield "Первый ответ."
+
+    usage = StreamingSynthesisUsage()
+    chunks = []
+    with pytest.raises((grpc.aio.AioRpcError, RuntimeError)):
+        async for pcm in stream_speech(fragments(), "sofia", "casual", 8000, 2, usage):
+            assert pcm == EXPECTED_AUDIO
+            chunks.append(pcm)
+    assert chunks == ([] if empty else [EXPECTED_AUDIO])
+    assert not usage.completed
+    assert sum(request.HasField("options") for request in service.requests) == 1
+    await asyncio.wait_for(service.closed.wait(), 1)
+
+
+async def test_stopping_streamed_speech_cancels_its_rpc_but_not_the_shared_channel(start_synthesizer):
+    service = await start_synthesizer(StreamingSynthesizer(False, False))
+
+    async def fragments():
+        yield "Начало."
+        await asyncio.Event().wait()
+
+    usage = StreamingSynthesisUsage()
+    async with contextlib.aclosing(stream_speech(fragments(), "sofia", "casual", 24000, 2, usage)) as speech:
+        assert await anext(speech) == EXPECTED_AUDIO
+    await asyncio.wait_for(service.closed.wait(), 1)
+    assert not usage.completed
+    assert speechkit.tts_channel().get_state() is not grpc.ChannelConnectivity.SHUTDOWN
 
 
 def hints_of(request) -> dict:

@@ -5,12 +5,10 @@ from src.ai.agents.post_call_agent import PostCallAnalysis
 from src.enums.telephony import CallOutcomeEnum
 
 JUDGED = {
-    "summary": "Собеседник спросил цену педикюра, ассистент назвал её.",
+    "conclusions": [],
     "sentiment": "neutral",
     "sentiment_score": 0.0,
     "outcome": "resolved",
-    "outcome_summary": "Спрашивал про педикюр — получил цену",
-    "confidence": 0.9,
 }
 
 

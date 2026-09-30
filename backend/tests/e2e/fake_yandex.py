@@ -321,6 +321,7 @@ class FakeYandexRealtime:
         self._awaiting_tool_result = False
         self._answered = 0
         self.transcripts: list[dict] = []
+        self.replies: list[dict] = []
 
     def _take_fault(self, fault: FaultEnum) -> bool:
         if self.fault != fault:
@@ -339,6 +340,7 @@ class FakeYandexRealtime:
             "connections": self.connections,
             "unknown_item_deletes": self.unknown_item_deletes,
             "transcripts": self.transcripts,
+            "replies": self.replies,
         }
 
     async def start(self) -> None:
@@ -628,6 +630,13 @@ class FakeYandexRealtime:
         answering_caller: bool,
     ) -> None:
         self._reply_text = "".join(chunks)
+        reply = {
+            "response_id": rid,
+            "input_item_id": self.transcripts[-1]["item_id"] if answering_caller and self.transcripts else None,
+            "text": self._reply_text,
+            "completed": False,
+        }
+        self.replies.append(reply)
         self._reply_audible_until = time.monotonic() + audio_ms / 1000
         self._streaming_rid = rid
         for chunk in chunks:
@@ -677,6 +686,7 @@ class FakeYandexRealtime:
                 },
             },
         )
+        reply["completed"] = True
 
     def _stop_streaming(self, rid: str) -> None:
         if self._streaming_rid == rid:

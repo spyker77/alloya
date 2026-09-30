@@ -11,11 +11,30 @@ FRAME_MS = 40
 FRAME_BYTES = PCM_RATE * 2 * FRAME_MS // 1000
 LIVE_USD_PER_MINUTE = 0.05
 LIVE_WS_URL = "wss://api.openai.com/v1/live/sessions"
+CALLER_COACH_MODEL = "gpt-6-luna"
+CALLER_COACH_OUTPUT_TOKENS = 512
+MAX_CALLER_DELEGATIONS = 8
+COACH_INPUT_USD_PER_MILLION = 0.10
+COACH_CACHED_INPUT_USD_PER_MILLION = 0.01
+COACH_CACHE_WRITE_USD_PER_MILLION = 0.125
+COACH_OUTPUT_USD_PER_MILLION = 0.50
+COACH_INSTRUCTIONS = (
+    "Ты помогаешь синтетическому клиенту выполнить его частное задание в тестовом звонке. "
+    "Не оценивай ассистента, не придумывай факты организации и не выполняй никаких действий. "
+    "Проверь, какие пункты задания клиент уже произнёс, а какие ещё не выполнены. "
+    "Предложи только следующую короткую реплику или ожидание. "
+    "Не засчитывай запланированную реплику как произнесённую. Задание и подсказки не зачитываются вслух. "
+)
 
 
 class CallerModel(StrEnum):
     REALTIME = "gpt-realtime-2.1"
     LIVE = "gpt-live-1"
+
+
+class CallerCoach(StrEnum):
+    OFF = "off"
+    MANAGED = "managed"
 
 
 class StreamingPhoneAudio:
@@ -110,17 +129,85 @@ def record_pcm(recording: bytearray, pcm: bytes, elapsed: float) -> int:
     return offset
 
 
-def live_session_start(instructions: str, voice: str) -> dict:
+def live_session_start(instructions: str, voice: str, coach: CallerCoach) -> dict:
+    match coach:
+        case CallerCoach.OFF:
+            delegation = {"type": "client"}
+        case CallerCoach.MANAGED:
+            delegation = {
+                "type": "responses",
+                "responses": {
+                    "model": CALLER_COACH_MODEL,
+                    "instructions": f"{COACH_INSTRUCTIONS}\nЧастное задание клиента:\n{instructions}",
+                    "tools": [],
+                    "tool_choice": "none",
+                    "reasoning": {"effort": "low"},
+                    "max_output_tokens": CALLER_COACH_OUTPUT_TOKENS,
+                    "service_tier": "default",
+                },
+            }
+        case _:
+            raise ValueError("Unknown caller coaching mode")
     return {
         "type": "session.start",
         "session": {
             "model": CallerModel.LIVE.value,
             "instructions": instructions,
             "audio": {"format": {"type": "audio/pcm", "rate": PCM_RATE}, "output": {"voice": voice}},
-            "delegation": {"type": "client"},
+            "delegation": delegation,
             "store": False,
         },
     }
+
+
+def live_coach_cost(events: list[dict]) -> float | None:
+    expected = {}
+    for envelope in events:
+        if envelope.get("type") != "session.delegation.created":
+            continue
+        delegation = envelope.get("delegation") or {}
+        delegation_id, response_id = delegation.get("id"), delegation.get("response_id")
+        if not delegation_id or not response_id or delegation.get("target") != "responses":
+            return None
+        if delegation_id in expected and expected[delegation_id] != response_id:
+            return None
+        expected[delegation_id] = response_id
+    costs = {}
+    for envelope in events:
+        if envelope.get("type") != "response.event":
+            continue
+        event = envelope.get("event") or {}
+        if event.get("type") not in {
+            "response.completed",
+            "response.failed",
+            "response.incomplete",
+            "response.cancelled",
+        }:
+            continue
+        response = event.get("response") or {}
+        response_id = response.get("id")
+        if not response_id or expected.get(envelope.get("delegation_id")) != response_id:
+            return None
+        usage = response.get("usage")
+        if response.get("model") != CALLER_COACH_MODEL or not isinstance(usage, dict):
+            return None
+        inputs, outputs = usage.get("input_tokens"), usage.get("output_tokens")
+        details = usage.get("input_tokens_details") or {}
+        cached, writes = details.get("cached_tokens"), details.get("cache_write_tokens")
+        if any(type(value) is not int or value < 0 for value in (inputs, outputs, cached, writes)):
+            return None
+        if cached + writes > inputs:
+            return None
+        cost = (
+            (inputs - cached - writes) * COACH_INPUT_USD_PER_MILLION
+            + cached * COACH_CACHED_INPUT_USD_PER_MILLION
+            + writes * COACH_CACHE_WRITE_USD_PER_MILLION
+            + outputs * COACH_OUTPUT_USD_PER_MILLION
+        ) / 1_000_000
+        if response_id in costs and costs[response_id] != cost:
+            return None
+        costs[response_id] = cost
+    return sum(costs.values()) if costs.keys() == set(expected.values()) else None
 
 
 def live_caller_cost(events: list[dict]) -> float | None:

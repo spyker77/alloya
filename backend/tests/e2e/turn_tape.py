@@ -1,5 +1,7 @@
 import array
+import asyncio
 import math
+import time
 
 from tests.e2e.audio import SAMPLE_RATE, VOICE_TONE_GAIN
 
@@ -52,3 +54,14 @@ def longest_run_from(heard: list[tuple[float, float]], since: float) -> float:
 
 def first_audible_at(heard: list[tuple[float, float]], since: float, floor: float = AUDIBLE_RMS) -> float | None:
     return next((t for t, level in sorted(heard) if t >= since and level >= floor), None)
+
+
+async def line_settled(line, since: float, quiet_for_s: float = 1.5, timeout_s: float = 10.0) -> float:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        now = time.monotonic()
+        audible = [t for t, level in line.heard if level >= AUDIBLE_RMS and t >= since]
+        if audible and now - max(audible) >= quiet_for_s:
+            return now
+        await asyncio.sleep(0.1)
+    raise AssertionError(f"the answer audio never settled: {line.describe()}")

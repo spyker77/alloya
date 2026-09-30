@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.routing import APIRoute
 from pydantic.json_schema import models_json_schema
 
-from src.ai.models import MODEL_REGISTRY, REALTIME_TO_CHAT_MODEL
+from src.ai.models import MODEL_REGISTRY, REALTIME_TO_CHAT_MODEL, ModelKind
 from src.api.analytics import router as analytics_router
 from src.api.api_keys import router as api_keys_router
 from src.api.assistants import router as assistants_router
@@ -40,6 +40,7 @@ from src.api.webhook import router as webhook_router
 from src.api.webhooks import router as webhooks_router
 from src.api.workspaces import router as workspaces_router
 from src.config import CONFIG
+from src.enums.assistant import ModelProviderEnum, VoiceEngineEnum
 from src.handlers.call_helpers.endpointer import require_manual_turns_servable
 from src.handlers.drain_token import issue_drain_token
 from src.handlers.shutdown import ShutdownManager
@@ -76,6 +77,10 @@ shutdown_event = asyncio.Event()
 
 
 def verify_realtime_model() -> None:
+    if CONFIG.VOICE_ENGINE is VoiceEngineEnum.CASCADE:
+        model = MODEL_REGISTRY.get(CONFIG.VOICE_ANSWER_MODEL)
+        if model is None or model.provider is not ModelProviderEnum.YANDEX or model.kind is not ModelKind.CHAT:
+            raise RuntimeError("VOICE_ANSWER_MODEL must name a registered Yandex chat model")
     if CONFIG.REALTIME_MODEL not in MODEL_REGISTRY:
         raise RuntimeError(f"REALTIME_MODEL '{CONFIG.REALTIME_MODEL}' is not in MODEL_REGISTRY")
     if CONFIG.REALTIME_MODEL not in REALTIME_TO_CHAT_MODEL:

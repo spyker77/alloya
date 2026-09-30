@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, EndCallReasonEnum
-from src.infrastructure.db import get_db
+from src.infrastructure.db import get_db, lock_and_refresh
 from src.models.call import Call
 from src.models.call_session import CallSession
 from src.services.call_state import terminalize_call
@@ -80,7 +80,19 @@ class CallSessionService:
             stmt = stmt.where(CallSession.workspace_id == workspace_id)
         return (await self.db.execute(stmt)).scalar_one()
 
-    async def activate_session(self, call_id: UUID) -> CallSession | None:
+    async def activate_session(self, call_id: UUID, assistant_config: dict) -> CallSession | None:
+        await self.db.flush()
+        call = (
+            await lock_and_refresh(
+                self.db,
+                select(Call).where(
+                    Call.id == call_id,
+                    Call.status == CallStatusEnum.PROCESSING,
+                ),
+            )
+        ).scalar_one_or_none()
+        if call is None:
+            return None
         result = await self.db.execute(
             update(CallSession)
             .where(
@@ -98,6 +110,7 @@ class CallSessionService:
         if not session:
             return None
 
+        call.assistant_config = assistant_config
         await self.db.commit()
 
         logger.info(f"Activated call session {session.id} for call {call_id}")

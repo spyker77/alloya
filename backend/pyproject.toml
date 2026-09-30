@@ -53,7 +53,6 @@ dependencies = [
     "python-docx==1.2.0",
     "onnxruntime==1.30.0",
     "py-vapid==1.9.4",
-    "pywebrtc-audio==0.2.0",
 ]
 
 [dependency-groups]

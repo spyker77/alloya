@@ -33,6 +33,7 @@ from src.handlers.call_helpers.tools import CallToolsExecutor
 from src.handlers.call_helpers.turn_engine import TurnEngine
 from src.handlers.web_call import WebCallHandler, WebCallState
 from src.models.call import Call
+from src.models.call_session import CallSession
 from src.schemas.call import AssistantConfig
 
 
@@ -71,6 +72,17 @@ def make_telephony_provider() -> MagicMock:
     provider.send_clear = AsyncMock(return_value=True)
     provider.send_reset_vad = AsyncMock(return_value=True)
     return provider
+
+
+def make_initialized_call_handler() -> CallWebSocketHandler:
+    call = make_call_row()
+    return CallWebSocketHandler(
+        str(call.id), call, AsyncMock(), make_assistant_config(), make_telephony_provider(), AsyncMock(), CallSession()
+    )
+
+
+def make_initialized_web_handler() -> WebCallHandler:
+    return WebCallHandler(AsyncMock(), make_assistant_config(), uuid4(), uuid4())
 
 
 class DrivenClock(ConversationClock):
@@ -188,6 +200,7 @@ async def drain_handlers(handlers: list[CallWebSocketHandler | WebCallHandler]) 
         handler._cp_stop_self_speech()
         pending.update(value for value in vars(handler).values() if isinstance(value, asyncio.Future))
         pending.update(handler._caller_side_tasks or ())
+        pending.update(handler._cp_inference_tasks or ())
         if isinstance(handler, CallWebSocketHandler):
             pending.update(value for value in vars(handler.tasks).values() if isinstance(value, asyncio.Future))
         admitted.update(handler.tool_runner._in_flight)

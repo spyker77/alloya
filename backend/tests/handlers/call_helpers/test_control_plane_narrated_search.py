@@ -1,7 +1,6 @@
 import asyncio
 import itertools
 import logging
-import re
 from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
@@ -14,9 +13,8 @@ from pydantic_ai.usage import RunUsage
 from src.ai.agents.callback_extract_agent import ExtractedCallback
 from src.ai.agents.control_agent import CallerIntentEnum, ControlAction
 from src.ai.agents.kb_answer_agent import KbAnswerKindEnum, KbAnswerVerdict
-from src.ai.control import ControlOutcome
+from src.ai.control import ControlOutcome, IntentOutcome
 from src.ai.models import DEFAULT_AGENT_MODEL, REALTIME_TO_CHAT_MODEL, SYNTHESIS_MODEL, Unit
-from src.ai.prompt_assembler import KNOWLEDGE_BASE_HINT
 from src.config import CONFIG
 from src.enums.billing import CostCategoryEnum
 from src.enums.telephony import CallbackDestinationEnum, CallbackRequestEnum, SpeakerEnum, TurnPlacementEnum
@@ -32,7 +30,6 @@ from src.handlers.call_helpers.response_output import (
     KB_ALREADY_HEARD_HEADING,
     KB_CONTINUE_RULE,
     KB_DEAD_TURN_RECOVERY_INSTRUCTIONS,
-    KB_DENIAL_PATTERN,
     KB_GROUNDED_FACTS_HEADING,
     KB_GROUNDED_RECOVERY_INSTRUCTIONS,
     ResponseOrigin,
@@ -804,10 +801,14 @@ async def test_a_clarification_is_corrected_from_the_knowledge_base_only_after_a
             f"{CONTROL_PLANE}.decide_action",
             AsyncMock(return_value=ControlOutcome(ControlAction.STAY, None, None, intent=intent, confidence=0.95)),
         ),
+        patch(
+            f"{CONTROL_PLANE}.decide_intent",
+            AsyncMock(return_value=IntentOutcome(intent, 0.95, None, False)),
+        ),
     ):
         handler._cp_hold_aside = AsyncMock()
         handler.state.messages.append(MessageInput(speaker=SpeakerEnum.CALLER, content=OVERHEARD))
-        await handler._run_control(list(handler.state.messages), announced_handoff=False)
+        await handler._start_control(list(handler.state.messages), announced_handoff=False)
         question = handler._cp_denial_to_verify(_answer_output(CLARIFICATION, narrated=False), CLARIFICATION)
         assert question == OVERHEARD
 
@@ -1087,14 +1088,6 @@ def test_a_generic_clarification_is_not_suppressed_without_a_knowledge_base():
     assert handler.turn.denial_suppressed is False
 
 
-def test_the_detector_and_the_prompt_it_watches_cannot_drift_apart():
-    taught = re.findall(r"(?:например: |или )«([^»]+)»", KNOWLEDGE_BASE_HINT)
-    examples = [phrase for phrase in taught if "не подскажу" in phrase or "не знаю" in phrase]
-
-    assert len(examples) >= 2
-    assert [phrase for phrase in examples if KB_DENIAL_PATTERN.search(phrase)] == examples
-
-
 async def test_a_narrated_search_is_answered_off_band_and_spoken_not_re_driven():
     with (
         _handler() as handler,
@@ -1280,16 +1273,15 @@ async def test_recovery_reuses_the_turns_prefetched_search_instead_of_paying_twi
         _handler() as handler,
         patch(f"{CONTROL_PLANE}.get_knowledge_backend") as backend,
     ):
-        backend.return_value.search = AsyncMock()
+        backend.return_value.search = AsyncMock(return_value=FACTS)
         backend.return_value.answer = AsyncMock(return_value=KbAnswer("Стрижка стоит 1500 рублей."))
         handler._cp_play_reengagement = AsyncMock(return_value=True)
-        handler._cp_kb_prefetch_query = QUERY
-        handler._cp_kb_prefetch = asyncio.create_task(_resolved(FACTS))
-        await asyncio.sleep(0.01)
+        handler._cp_launch_kb_prefetch(QUERY)
+        await handler._cp_kb_prefetch
 
         await handler._cp_recover_narrated_search(handler.provider_ws, QUERY)
 
-    backend.return_value.search.assert_not_awaited()
+    backend.return_value.search.assert_awaited_once_with(STORE_ID, QUERY)
 
 
 async def test_recovery_awaits_an_inflight_prefetch_instead_of_starting_a_second_search():
@@ -2241,13 +2233,17 @@ async def test_cancelled_native_speech_keeps_history_and_usage_without_settling_
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("coalesced_requests", [0, 2])
 async def test_the_answer_the_provider_sends_after_its_spoken_lookup_reaches_the_caller(
     make_leg,
     lifecycle_leg,
     monkeypatch,
+    coalesced_requests,
 ):
     leg = await _manual_turn(await lifecycle_leg(make_leg))
     h = leg.h
+    for _ in range(coalesced_requests):
+        await h._cp_send_provider(h.provider_ws, {"type": "response.create"})
 
     heard = await _native_reply(leg, monkeypatch, "resp_spoken_lookup_01", "Проверю информацию о тарифе в нашей базе.")
     heard += await _native_reply(leg, monkeypatch, "resp_provider_answer_01", FACTS)

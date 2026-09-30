@@ -1,13 +1,27 @@
 import argparse
 import asyncio
+import json
 import sys
+from datetime import UTC, datetime
+from pathlib import Path
 
 import httpx2
 
 from src.handlers.call_helpers.tool_dispatch import MCP_TOOL_PREFIX
 
-from ._caller_bridge import FREE_PREAMBLE, BridgeRun, OpenAICaller, bridge_run, format_caller_cost
+from ._caller_bridge import (
+    FREE_PREAMBLE,
+    HANG_UP_TOOL,
+    BridgeRun,
+    OpenAICaller,
+    bridge_run,
+    format_caller_cost,
+    save_bridge_run,
+)
+from ._caller_stream import CallerCoach, CallerModel
 from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, AuthHeaders, check_server, get_auth_headers
+from ._judge import judge_goal
+from ._speech_chain import frozen_sources, sources_unchanged
 
 BITRIX_SERVER = "Bitrix24 Docs MCP"
 DEEPWIKI_SERVER = "DeepWiki"
@@ -15,7 +29,7 @@ BITRIX_ASSISTANT = "QA Битрикс-эксперт"
 DEEPWIKI_ASSISTANT = "QA DeepWiki-эксперт"
 TEAM_NAME = "QA Команда MCP"
 BITRIX_TOOL = "bitrix-search"
-DEEPWIKI_TOOL = "ask_question"
+DEEPWIKI_TOOL = "ask_wiki_question"
 
 
 class ProbeFailure(Exception):
@@ -24,6 +38,30 @@ class ProbeFailure(Exception):
 
 def _expected_tool(connection_id: str, tool: str) -> str:
     return f"{MCP_TOOL_PREFIX}{connection_id.replace('-', '')[:8]}_{tool}"
+
+
+def _require_capability(auth: AuthHeaders, assistant_id: str, tool: str) -> None:
+    response = httpx2.get(f"{API_BASE_URL}/api/assistants/{assistant_id}/capabilities", headers=auth, timeout=30)
+    response.raise_for_status()
+    if tool not in {item["name"] for item in response.json()["tools"]}:
+        raise ProbeFailure(f"{tool} is absent from the saved assistant's discovered catalog")
+
+
+def _execution_checks(run: BridgeRun, tools: dict[str, str]) -> dict[str, bool]:
+    outcomes = [event["action_outcome"] for event in run.events if event.get("action_outcome")]
+    successful = {"read", "accepted", "confirmed"}
+    return {
+        "transport": run.error is None and run.termination is not None,
+        "tool_execution": all(
+            any(
+                item["tool_name"] == name and item["assistant_id"] == owner and item["outcome"] in successful
+                for item in outcomes
+            )
+            for name, owner in tools.items()
+        ),
+        "no_failed_actions": bool(outcomes) and all(item["outcome"] in successful for item in outcomes),
+        "scoped_actions": all(tools.get(item["tool_name"]) == item["assistant_id"] for item in outcomes),
+    }
 
 
 def _assistants(base_url: str, auth: dict) -> dict[str, str]:
@@ -62,7 +100,15 @@ def _require_server(servers: dict[str, dict], wanted: str) -> dict:
 async def _call(auth: AuthHeaders, assistant_id: str, persona: str) -> BridgeRun:
     auth.refresh_if_needed()
     instructions = f"{FREE_PREAMBLE}\n\nТвоя цель в этом звонке: {persona}"
-    return await bridge_run(auth, assistant_id, instructions, OpenAICaller(), [], False, None)
+    return await bridge_run(
+        auth,
+        assistant_id,
+        instructions,
+        OpenAICaller(CallerModel.REALTIME, "medium", (HANG_UP_TOOL,), CallerCoach.OFF),
+        [],
+        False,
+        None,
+    )
 
 
 def _report(label: str, run: BridgeRun) -> None:
@@ -76,17 +122,34 @@ def _handoffs(run: BridgeRun) -> int:
     return sum(1 for _, kind in run.rec_a if kind == "handoff")
 
 
-async def _probe_single(auth: AuthHeaders, assistant_id: str, tool: str, persona: str, label: str) -> bool:
+async def _probe_single(
+    auth: AuthHeaders,
+    assistant_id: str,
+    tool: str,
+    persona: str,
+    label: str,
+    output: Path,
+    sources: dict,
+) -> dict[str, bool]:
     run = await _call(auth, assistant_id, persona)
     _report(label, run)
-    if tool not in run.conv.tools:
-        print(f"    ✗ {tool} never fired — the workspace's MCP server did not reach the model")
-        return False
-    print(f"    ✓ {tool} fired against the live server")
-    return True
+    checks = _execution_checks(run, {tool: assistant_id})
+    save_bridge_run(run, output / label, {"goal": persona, "tools": {tool: assistant_id}, "sources": sources})
+    checks["customer_outcome"] = (
+        (await judge_goal(persona, run.conv.dialogue)).passed if all(checks.values()) else False
+    )
+    checks["source_stable"] = sources_unchanged(sources)
+    print(f"    checks: {checks}")
+    return checks
 
 
-async def _probe_team(auth: AuthHeaders, entry_id: str, bitrix_tool: str, deepwiki_tool: str) -> bool:
+async def _probe_team(
+    auth: AuthHeaders,
+    entry_id: str,
+    tools: dict[str, str],
+    output: Path,
+    sources: dict,
+) -> dict[str, bool]:
     persona = (
         "Сначала спроси, какой метод REST API Битрикс24 создаёт сделку. Получив ответ, скажи, что у тебя есть "
         "второй вопрос — уже не про Битрикс, а про открытый репозиторий на GitHub: спроси, как в репозитории "
@@ -94,23 +157,18 @@ async def _probe_team(auth: AuthHeaders, entry_id: str, bitrix_tool: str, deepwi
     )
     run = await _call(auth, entry_id, persona)
     _report("team", run)
-
-    ok = True
-    if bitrix_tool not in run.conv.tools:
-        print(f"    ✗ {bitrix_tool} never fired — the entry member did not use its own server")
-        ok = False
-    if deepwiki_tool not in run.conv.tools:
-        print(f"    ✗ {deepwiki_tool} never fired — routing never reached the DeepWiki member")
-        ok = False
-    if _handoffs(run) == 0:
-        print("    ✗ no handoff — the call never left the entry member")
-        ok = False
-    if ok:
-        print(f"    ✓ both servers used across {_handoffs(run)} handoff(s) — per-member MCP scoping holds")
-    return ok
+    checks = _execution_checks(run, tools)
+    checks["handoff"] = _handoffs(run) > 0
+    save_bridge_run(run, output / "team", {"goal": persona, "tools": tools, "sources": sources})
+    checks["customer_outcome"] = (
+        (await judge_goal(persona, run.conv.dialogue)).passed if all(checks.values()) else False
+    )
+    checks["source_stable"] = sources_unchanged(sources)
+    print(f"    checks: {checks}")
+    return checks
 
 
-async def _main_async(suites: list[str]) -> int:
+async def _main_async(suites: list[str], output: Path) -> int:
     check_server(API_BASE_URL)
     auth = get_auth_headers(API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD)
 
@@ -123,7 +181,15 @@ async def _main_async(suites: list[str]) -> int:
     bitrix_tool = _expected_tool(_require_server(servers, BITRIX_SERVER)["id"], BITRIX_TOOL)
     deepwiki_tool = _expected_tool(_require_server(servers, DEEPWIKI_SERVER)["id"], DEEPWIKI_TOOL)
     names = _assistants(API_BASE_URL, auth)
-    results: list[tuple[str, bool]] = []
+    tools = {
+        bitrix_tool: _require(names, BITRIX_ASSISTANT),
+        deepwiki_tool: _require(names, DEEPWIKI_ASSISTANT),
+    }
+    for tool, assistant_id in tools.items():
+        _require_capability(auth, assistant_id, tool)
+    sources = frozen_sources()
+    output.mkdir(parents=True, exist_ok=False)
+    results: list[tuple[str, dict[str, bool]]] = []
 
     if "bitrix" in suites:
         results.append(
@@ -135,6 +201,8 @@ async def _main_async(suites: list[str]) -> int:
                     bitrix_tool,
                     "Спроси, какой метод REST API Битрикс24 создаёт сделку.",
                     "bitrix",
+                    output,
+                    sources,
                 ),
             )
         )
@@ -149,18 +217,21 @@ async def _main_async(suites: list[str]) -> int:
                     deepwiki_tool,
                     "Спроси, как в репозитории tiangolo/fastapi устроена система зависимостей.",
                     "deepwiki",
+                    output,
+                    sources,
                 ),
             )
         )
 
     if "team" in suites:
         team = _team(API_BASE_URL, auth, TEAM_NAME)
-        results.append(("team", await _probe_team(auth, team["entry_assistant_id"], bitrix_tool, deepwiki_tool)))
+        results.append(("team", await _probe_team(auth, team["entry_assistant_id"], tools, output, sources)))
 
     print(f"\n{'=' * 92}")
-    for label, ok in results:
-        print(f"  {label:10s} {'PASS' if ok else 'FAIL'}")
-    return 0 if all(ok for _, ok in results) else 1
+    for label, checks in results:
+        print(f"  {label:10s} {'PASS' if all(checks.values()) else 'FAIL'}")
+    (output / "checks.json").write_text(json.dumps(dict(results), ensure_ascii=False, indent=2))
+    return 0 if all(all(checks.values()) for _, checks in results) else 1
 
 
 def main() -> None:
@@ -175,7 +246,8 @@ def main() -> None:
     args = parser.parse_args()
     suites = ["bitrix", "deepwiki", "team"] if "all" in args.suite else args.suite
     try:
-        sys.exit(asyncio.run(_main_async(suites)))
+        output = Path(__file__).resolve().parents[2] / "output" / f"mcp-team-{datetime.now(UTC):%Y%m%d-%H%M%S}"
+        sys.exit(asyncio.run(_main_async(suites, output)))
     except ProbeFailure as e:
         print(f"❌ {e}")
         sys.exit(2)

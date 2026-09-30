@@ -8,6 +8,7 @@ from src.enums.telephony import SpeakerEnum
 from src.handlers.call_helpers.pcm_audio import lin2ulaw, ulaw2lin
 from src.models import Message
 from tests.e2e import test_carrier_leg as carrier
+from tests.e2e import turn_tape
 from tests.e2e.audio import (
     FRAME_MS,
     INJECTED_VOICE_HZ,
@@ -19,6 +20,7 @@ from tests.e2e.audio import (
     speech_like_pcm,
 )
 from tests.e2e.conftest import _assistant_transcripts
+from tests.e2e.fake_yandex import FOLLOWUP_ANSWER_CHUNKS
 from tests.e2e.turn_tape import (
     AUDIBLE_RMS,
     MARKER_RMS_FLOOR,
@@ -81,12 +83,23 @@ def test_carrier_tones_separate_adjacent_clips_after_codec_without_a_silence_gap
 
 @pytest.mark.parametrize("cumulative", [False, True], ids=["per-item", "cumulative"])
 @pytest.mark.parametrize(
-    "fault", [None, "adjacent_answer", "raw_onset", "no_answer_audio", "notice_only", "talks_over", "lost_continuation"]
+    "fault",
+    [
+        None,
+        "adjacent_answer",
+        "shifted_reply",
+        "wrong_input",
+        "raw_onset",
+        "no_answer_audio",
+        "notice_only",
+        "talks_over",
+        "lost_continuation",
+    ],
 )
 async def test_carrier_talkover_checks_confirmation_and_the_complete_heard_journey(monkeypatch, fault, cumulative):
     now = 100.0
     sends = 0
-    followup = "".join(carrier.FOLLOWUP_ANSWER_CHUNKS[0])
+    followup = "".join(FOLLOWUP_ANSWER_CHUNKS[1 if fault == "shifted_reply" else 0])
 
     async def advance(seconds):
         nonlocal now
@@ -125,6 +138,16 @@ async def test_carrier_talkover_checks_confirmation_and_the_complete_heard_journ
         {"at": 113.5 if fault == "raw_onset" else 112.65, "text": carrier.ORDER_TURNS[1], "caller": True},
         {"at": 115.8, "text": carrier.ORDER_TURNS[2], "caller": True},
     ]
+    for index, event in enumerate(transcripts):
+        event["item_id"] = f"item_heard_{index}"
+    replies = [
+        {
+            "response_id": "resp_followup",
+            "input_item_id": transcripts[0 if fault == "wrong_input" else -1]["item_id"],
+            "text": followup,
+            "completed": True,
+        }
+    ]
     if fault == "adjacent_answer":
         transcripts[1]["at"] = 115.85
         transcripts[2]["at"] = 115.87
@@ -140,16 +163,16 @@ async def test_carrier_talkover_checks_confirmation_and_the_complete_heard_journ
     monkeypatch.setattr(carrier, "caller_phrase", lambda: b"\x00" * (carrier.SAMPLE_RATE * 7))
     monkeypatch.setattr(carrier, "line_settled", settled)
     monkeypatch.setattr(carrier, "check_in_started", AsyncMock(return_value=110.0))
-    with nullcontext() if fault in (None, "adjacent_answer") else pytest.raises(AssertionError):
+    with nullcontext() if fault in (None, "adjacent_answer", "shifted_reply") else pytest.raises(AssertionError):
         await carrier.test_a_caller_who_talks_over_the_check_in_on_the_carrier_is_still_answered(
             "workspace",
             AsyncMock(return_value="room"),
-            AsyncMock(side_effect=[[carrier.ANSWER], [carrier.ANSWER, followup]]),
+            AsyncMock(side_effect=[[carrier.ANSWER], *[[carrier.ANSWER, followup]] * 20]),
             AsyncMock(return_value=messages),
             AsyncMock(return_value=SimpleNamespace(cost_details={"caller_turns": {"model": 3}})),
             AsyncMock(),
             AsyncMock(),
-            AsyncMock(return_value={"transcripts": transcripts}),
+            AsyncMock(return_value={"transcripts": transcripts, "replies": replies}),
         )
     assert sends == 2
 
@@ -166,8 +189,8 @@ async def test_carrier_warmup_waits_for_its_answer_audio_before_waiting_for_the_
         if answer_delay is not None and now >= 100.0 + answer_delay and first_audible_at(heard, 100.0) is None:
             heard.extend(_frames(100.0 + answer_delay, 1.0, 1000.0))
 
-    monkeypatch.setattr(carrier, "time", SimpleNamespace(monotonic=lambda: now))
-    monkeypatch.setattr(carrier, "asyncio", SimpleNamespace(sleep=advance))
+    monkeypatch.setattr(turn_tape, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(turn_tape, "asyncio", SimpleNamespace(sleep=advance))
     with nullcontext() if answer_delay is not None else pytest.raises(AssertionError, match="answer audio"):
         settled_at = await carrier.line_settled(line, 100.0)
         assert settled_at >= 100.0 + answer_delay + 1.0 + 1.4

@@ -82,7 +82,7 @@ PUSH_POLICIES: dict[NotificationEventEnum, PushPolicy] = {
 
 OUTCOME_BODIES: dict[CallOutcomeEnum, str] = {
     CallOutcomeEnum.RESOLVED: "Ассистент решил вопрос собеседника",
-    CallOutcomeEnum.PARTIAL: "Ассистент договорился о следующем шаге",
+    CallOutcomeEnum.PARTIAL: "Вопрос пока не закрыт",
     CallOutcomeEnum.UNRESOLVED: "Ассистент не смог помочь собеседнику",
     CallOutcomeEnum.NO_CONNECTION: "Дозвониться не удалось",
     CallOutcomeEnum.ERROR: "Звонок прервался по технической причине",

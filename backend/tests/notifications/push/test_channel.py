@@ -96,6 +96,8 @@ def test_a_push_message_carries_no_personal_data_from_the_payload():
     assert "Иван" not in flat and "балаяж" not in flat
     assert message["url"] == f"/dashboard/calls/{payload.facts.call_id}"
     assert message["body"] == OUTCOME_BODIES[CallOutcomeEnum.RESOLVED]
+    partial = push_message(_personal_payload(facts=NotificationFacts(outcome=CallOutcomeEnum.PARTIAL.value)))
+    assert partial["body"] == "Вопрос пока не закрыт"
 
 
 def test_a_new_call_without_an_outcome_or_id_still_lands_on_the_calls_list():

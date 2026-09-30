@@ -8,7 +8,6 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any, assert_never
 
-import orjson
 from fastapi import WebSocket
 from fastapi.websockets import WebSocketDisconnect
 from sqlalchemy import func, select, update
@@ -16,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.ai.call_analyst import analyze_post_call
 from src.ai.models import (
-    DEFAULT_AGENT_MODEL,
+    POST_CALL_MODEL,
     STREAMING_STT_MODEL,
     Unit,
     serialize_units,
@@ -61,8 +60,8 @@ from src.handlers.call_helpers.messages import (
 )
 from src.handlers.call_helpers.pcm_audio import PcmResampler, lin2ulaw, resample_pcm16, ulaw2lin
 from src.handlers.call_helpers.persistence import persist_call_record, persist_turn_tape
-from src.handlers.call_helpers.provider import WHISPER_PREFIX, connect_realtime_ws
-from src.handlers.call_helpers.realtime_provider import get_realtime_provider
+from src.handlers.call_helpers.provider import WHISPER_PREFIX, provider_event
+from src.handlers.call_helpers.realtime_provider import get_voice_provider
 from src.handlers.call_helpers.response_lifecycle import ResponseCompletion
 from src.handlers.call_helpers.response_output import ResponseOrigin, ResponsePurposeEnum
 from src.handlers.call_helpers.session import TELEPHONY_AUDIO_FORMAT, TELEPHONY_BYTES_PER_MS, build_opening_line
@@ -191,7 +190,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
         self.recorder: CallRecorder | None = None
         self.provider_ws: Any | None = None
-        self.realtime = get_realtime_provider(CONFIG.REALTIME_MODEL)
+        self.realtime = get_voice_provider(self._cp_effective_vad_engine)
         self.active_assistant_id = call.assistant_id
         self.pcm_mirror_warned: set[AudioSourceEnum] = set()
         self.handover_transcriber: HandoverTranscriber | None = None
@@ -256,8 +255,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             if not isinstance(event, TelephonyStreamStarted):
                 raise ValueError("Media stream must begin with its start frame")
             await self._handle_start_event(event)
-            ws_url, ws_headers = self.realtime.connection_params(CONFIG.REALTIME_MODEL)
-            self.provider_ws = await connect_realtime_ws(ws_url, ws_headers)
+            self.provider_ws = await self._cp_connect_fresh_session()
             self._cp_provider_task = asyncio.create_task(self.receive_from_provider())
             await self.initialize_session(self.provider_ws)
             await self._cp_provider_availability_changed()
@@ -453,7 +451,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
     ) -> None:
         self.assistant_config = target_config
         self.system_message = prepend_handoff_preamble(call_system_message(target_config, self.call))
-        self.realtime = get_realtime_provider(CONFIG.REALTIME_MODEL)
+        self.realtime = get_voice_provider(self._cp_effective_vad_engine)
         self.active_assistant_id = target_config.assistant_id
         self.tools_executor.retarget()
 
@@ -563,11 +561,12 @@ class CallWebSocketHandler(ControlPlaneMixin):
                     "type": "input_audio_buffer.append",
                     "audio": base64.b64encode(pcm16_24k).decode(),
                 }
-                await ws.send(orjson.dumps(audio_append).decode())
-                self.tokens.add_input_audio(len(pcm16_24k), 24000)
+                await self.realtime.send(ws, audio_append)
+                if self.realtime.meters_audio_seconds:
+                    self.tokens.add_input_audio(len(pcm16_24k), 24000)
             else:
                 audio_append = {"type": "input_audio_buffer.append", "audio": event.audio_payload}
-                await ws.send(orjson.dumps(audio_append).decode())
+                await self.realtime.send(ws, audio_append)
 
         await self._mirror_pcm(event.audio_payload, AudioSourceEnum.CALLER)
 
@@ -696,11 +695,12 @@ class CallWebSocketHandler(ControlPlaneMixin):
             return
         if self.realtime.speaks_pcm:
             pcm24k = self._caller_upsampler().push(pcm) if rate == 8000 else resample_pcm16(pcm, rate, 24000)
-            payload = base64.b64encode(pcm24k).decode()
-            self.tokens.add_input_audio(len(pcm24k), 24000)
+            await self.realtime.send_audio(ws, pcm24k)
+            if self.realtime.meters_audio_seconds:
+                self.tokens.add_input_audio(len(pcm24k), 24000)
         else:
             payload = base64.b64encode(lin2ulaw(resample_pcm16(pcm, rate, 8000) if rate != 8000 else pcm)).decode()
-        await ws.send(orjson.dumps({"type": "input_audio_buffer.append", "audio": payload}).decode())
+            await self.realtime.send(ws, {"type": "input_audio_buffer.append", "audio": payload})
 
     async def _handle_mark_event(self, event: TelephonyMarkReceived) -> None:
         if self.state.marks_pending:
@@ -712,8 +712,8 @@ class CallWebSocketHandler(ControlPlaneMixin):
     async def receive_from_provider(self) -> None:
         await self._cp_pump_provider()
 
-    async def _cp_dispatch_provider_event(self, raw_message: str) -> None:
-        response = orjson.loads(raw_message)
+    async def _cp_dispatch_provider_event(self, raw_message: str | bytes | dict) -> None:
+        response = provider_event(raw_message)
         self.tape.note_provider(self.clock.now(), self._cp_caller_turns, response)
         kind = response.get("type", "")
         if self.realtime.meters_audio_seconds and kind in ("response.audio.delta", "response.output_audio.delta"):
@@ -914,6 +914,10 @@ class CallWebSocketHandler(ControlPlaneMixin):
         await self.tools_executor.handle_tool_call(item, is_current)
 
     @property
+    def _cp_conversation_cost_category(self) -> CostCategoryEnum:
+        return CostCategoryEnum.REALTIME_TOKENS
+
+    @property
     def _cp_vector_store_id(self) -> str | None:
         dispatcher = self.tools_executor.dispatcher
         return dispatcher.vector_store_id if dispatcher else None
@@ -1083,7 +1087,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
             arm_turn_detection=arm_turn_detection,
             audio_format=TELEPHONY_AUDIO_FORMAT,
         )
-        await ws.send(orjson.dumps(session_update).decode())
+        await self.realtime.send(ws, session_update)
 
     @property
     def _cp_call_over(self) -> bool:
@@ -1221,7 +1225,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
         await self._cp_amend_interrupted_history(origin)
 
     async def _send_zero_truncate(self, item: str) -> None:
-        await send_truncate(self.provider_ws, TruncateResponse(item, 0), self._cp_label)
+        await send_truncate(self.provider_ws, TruncateResponse(item, 0), self._cp_label, self.realtime.send)
 
     async def _deliver_released_audio(self, released: list[Intent]) -> tuple[bool, int | None]:
         if self.state.finalized or self._cp_ending:
@@ -1241,7 +1245,12 @@ class CallWebSocketHandler(ControlPlaneMixin):
         started = self.state.response_start_timestamp
         self.turn.heard_ms = max(0, self.state.latest_media_timestamp - started) if started is not None else 0
         if self.provider_ws:
-            await send_truncate(self.provider_ws, TruncateResponse(item, self.turn.heard_ms), self._cp_label)
+            await send_truncate(
+                self.provider_ws,
+                TruncateResponse(item, self.turn.heard_ms),
+                self._cp_label,
+                self.realtime.send,
+            )
 
         await self._clear_carrier_queue()
         self.state.response_start_timestamp = None
@@ -1348,6 +1357,8 @@ class CallWebSocketHandler(ControlPlaneMixin):
             return
 
         self.state.finalized = True
+        if self.state.call_end_time is None:
+            self.state.call_end_time = utcnow()
         self._cp_stop_self_speech()
         self.tasks.cancel_all()
         self._cp_cancel_caller_turn_tasks()
@@ -1361,9 +1372,6 @@ class CallWebSocketHandler(ControlPlaneMixin):
             await self.handover_transcriber.aclose()
             await self._record_transcription_cost(self.handover_transcriber.billed_seconds())
             self.handover_transcriber = None
-
-        if self.state.call_end_time is None:
-            self.state.call_end_time = utcnow()
 
         logger.info(f"Finalizing call {self.call_id}")
 
@@ -1484,7 +1492,12 @@ class CallWebSocketHandler(ControlPlaneMixin):
 
         analysis = None
         try:
-            analysis = await analyze_post_call(messages, end_call_reason, system_prompt=self.system_message)
+            analysis = await analyze_post_call(
+                messages,
+                end_call_reason,
+                system_prompt=self.system_message,
+                completed_actions=dict(self._completed_side_actions),
+            )
             self.call.outcome = analysis.outcome
             self.call.outcome_summary = analysis.outcome_summary
             self.call.outcome_extracted_data = analysis.extracted_data
@@ -1507,7 +1520,7 @@ class CallWebSocketHandler(ControlPlaneMixin):
                 self.call.workspace_id,
                 self.call.id,
                 CostCategoryEnum.POST_CALL_ANALYSIS,
-                DEFAULT_AGENT_MODEL,
+                POST_CALL_MODEL,
                 analysis.usage.input_tokens,
                 analysis.usage.output_tokens,
                 cached_tokens=analysis.usage.cache_read_tokens,

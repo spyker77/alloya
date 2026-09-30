@@ -1,7 +1,5 @@
 import logging
 
-import orjson
-
 from src.enums.telephony import MessageContentTypeEnum, MessageRoleEnum, TurnPlacementEnum
 from src.handlers.call_helpers.messages import MessageBuilder
 from src.handlers.call_helpers.provider import conversation_message
@@ -91,5 +89,6 @@ class CallDTMFHandler:
             )
             async with self.handler._cp_sending():
                 await self.handler._cp_withdraw_directives(provider_ws)
-                await provider_ws.send(orjson.dumps(conversation_item).decode())
+                if not await self.handler._cp_send_item(provider_ws, conversation_item):
+                    return
                 await self.handler._cp_send_provider_sequence(provider_ws, {"type": "response.create"})

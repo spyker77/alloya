@@ -26,15 +26,13 @@ e2e_log      = $${TMPDIR:-/tmp}/alloya-e2e-$$$$.log
 # The one list of fake-stack e2e suites. E2E stays OUT of `make all` and CI by product decision
 # (developer velocity + credits). Run the affected target locally when a change touches its risk surface;
 # use `make e2e-matrix` for cross-cutting telephony/media changes or a release whose delta warrants it.
-# One stack runs every fake-provider suite: each test shapes the fake provider, classifier and SpeechKit per call,
-# so only the app-level echo-cancellation switch still needs a stack of its own (e2e-replyecho-noaec).
 E2E_CORE_MARKERS     = telephony or medialoss or transfer or write or chain or recording
 E2E_FAULTS_MARKERS   = shapes or stall or webstall or acksilent or kbrace or barge or playback
 E2E_JOURNEYS_MARKERS = handoff or escalate or reroute or liveevents or manualturn or manualhandoff or webturns or webbarge
 E2E_ECHO_MARKERS     = echo or echotalk or replyecho
 E2E_MONOLOGUE_MARKERS = monologue
 E2E_MATRIX_SELECT = e2e and ($(E2E_CORE_MARKERS) or $(E2E_FAULTS_MARKERS) or $(E2E_JOURNEYS_MARKERS) or $(E2E_ECHO_MARKERS) or $(E2E_MONOLOGUE_MARKERS))
-E2E_MATRIX_STACKS = e2e-core e2e-faults e2e-journeys e2e-carrier-echo e2e-carrier-monologue e2e-replyecho-noaec
+E2E_MATRIX_STACKS = e2e-core e2e-faults e2e-journeys e2e-carrier-echo e2e-carrier-monologue
 # Single-suite targets (e2e-stall, e2e-handoff, e2e-echo, ...) stay for focused runs.
 # Suites held out of the matrix: they bill real vendor spend.
 E2E_SPEND_SUITES = e2e-kb-grounding e2e-concurrency
@@ -157,12 +155,28 @@ manual:  ## Run a manual harness: make manual M=check_web_call [ARGS="..."] — 
 	@test -n "$(M)" || { echo 'Set M=<harness>. Harnesses, costs and prerequisites: backend/tests/manual/README.md'; exit 2; }
 	uv run --directory backend python -u -m tests.manual.$(M) $(ARGS)
 
-vitals:  ## Product vitals in one run: extractor probe + classifier floors + 2 live data-capture calls (REAL spend ~1$, dev stack up; CALLER=gemini to skip OpenAI)
+vitals:  ## Selected voice-engine vitals: extractor, control/outcome gate and 2 live capture calls (REAL spend; CALLER=gemini to skip OpenAI)
 	@set -a; . ./.env 2>/dev/null; set +a; red=""; \
+	if [ -n "$(VOICE_ENGINE)" ]; then export VOICE_ENGINE="$(VOICE_ENGINE)"; fi; \
+	engine=$$(uv run --directory backend python -c 'from src.config import CONFIG; print(CONFIG.VOICE_ENGINE.value)'); \
 	echo "── 1/3 callback extractor (real agent model) ──"; \
 	uv run --directory backend python -u -m tests.manual.probe_callback_extract || red="$$red extractor"; \
-	echo "── 2/3 control-plane classifier floors ──"; \
-	uv run --directory backend python -u -m tests.manual.check_control_conformance --repeats 1 || red="$$red classifier"; \
+	case "$$engine" in \
+	  cascade) \
+		echo "── 2/3 native cascade customer outcomes ──"; \
+		mkdir -p backend/output; \
+		artifact=$$(mktemp -d "$(CURDIR)/backend/output/vitals.XXXXXX"); \
+		echo "Native evidence: $$artifact/bank"; \
+		DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/alloya" \
+		REDIS_URL="redis://localhost:6379/0" \
+		uv run --directory backend python -u -m tests.manual.probe_speechkit_matrix \
+		  --lane handler-chain --handler-arms cascade --handler-cases qualification no_booking callback callback_question \
+		  --repeats 1 --output "$$artifact/bank" || red="$$red native-outcomes" ;; \
+	  realtime) \
+		echo "── 2/3 realtime control-plane classifier floors ──"; \
+		uv run --directory backend python -u -m tests.manual.check_control_conformance --repeats 1 || red="$$red classifier" ;; \
+	  *) echo "Unsupported voice engine: $$engine"; exit 2 ;; \
+	esac; \
 	echo "── 3/3 data capture over a live /web-call (caller: $(or $(CALLER),openai)) ──"; \
 	DATABASE_URL="postgresql+asyncpg://postgres:postgres@localhost:5432/alloya" \
 	REDIS_URL="redis://localhost:6379/0" \
@@ -302,7 +316,7 @@ e2e-faults:  ## Provider-shape e2e on ONE stack: every test configures the fake 
 e2e-journeys:  ## Handoff, escalation, reroute, live events, manual-turn and web-leg journeys on ONE stack: each test shapes the fake provider, classifier and SpeechKit per call.
 	E2E_SELECT="e2e and ($(E2E_JOURNEYS_MARKERS))" $(e2e-run)
 
-e2e-carrier:  ## Carrier-leg audio journeys on ONE stack (echo, talk-over, monologue, reply echo); each test shapes the fakes per call. The no-AEC reply-echo variant keeps its own stack.
+e2e-carrier:  ## Carrier-leg audio journeys on ONE stack (echo, talk-over, monologue, reply echo); each test shapes the fakes per call.
 	E2E_SELECT="e2e and ($(E2E_ECHO_MARKERS) or $(E2E_MONOLOGUE_MARKERS))" $(e2e-run)
 
 e2e-carrier-echo:  ## Carrier-leg echo, talk-over and reply-echo journeys on one stack (the matrix's half of e2e-carrier).
@@ -317,7 +331,7 @@ e2e-clean:  ## Remove any orphaned test/e2e stacks (a SIGKILL cannot run the tea
 	@rm -rf backend/output/e2e
 	@echo "no orphaned alloya test stacks remain"
 
-e2e-all:  ## Every fake-provider e2e suite on ONE stack, sequentially (the matrix minus the no-AEC variant); use when the machine cannot host the matrix's concurrent stacks.
+e2e-all:  ## Every fake-provider e2e suite on ONE stack, sequentially; use when the machine cannot host the matrix's concurrent stacks.
 	E2E_SELECT="$(E2E_MATRIX_SELECT)" $(e2e-run)
 
 e2e-matrix:  ## The pre-release gate: E2E_MATRIX_STACKS run CONCURRENTLY, one compose project and one output dir each; each prints one verdict line and a failed stack keeps its log.
@@ -344,10 +358,6 @@ e2e-monologue:  ## Monologue e2e: a caller hesitates through a 21 s request on t
 
 e2e-replyecho:  ## Reply-echo e2e: the fake model voices its replies on the echoing carrier leg; a silent caller must yield no caller turn and one utterance exactly one — the assistant never answers its own echo.
 	E2E_SELECT="e2e and replyecho" $(e2e-run)
-
-e2e-replyecho-noaec:  ## Reply-echo e2e with the bridge canceller OFF: proves the engine alone never answers our own echo (onsets inside our playout are provisional, confirmed only by a transcript that is not our words).
-	E2E_ECHO_CANCELLATION=false E2E_SELECT="e2e and replyecho" $(e2e-run)
-
 
 
 e2e-manualhandoff:  ## Manual-turn routing e2e: real caller audio -> our endpointer -> classifier ROUTE -> specialist.

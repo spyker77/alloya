@@ -72,6 +72,10 @@
 	const navGroups = NAV_GROUPS;
 	const navItems = NAV_ENTRIES;
 	const accountItem = ACCOUNT_ENTRY;
+	const SIDEBAR_ITEM_CLASS =
+		'relative flex min-w-0 w-full cursor-pointer touch-manipulation items-center overflow-hidden rounded-full px-4 py-2.5 text-sm font-medium transition-colors pointer-coarse:min-h-11';
+	const SIDEBAR_LABEL_CLASS =
+		'duration-fast ml-3 min-w-0 truncate transition-opacity group-data-[collapsed=true]/sidebar:opacity-0';
 
 	const bottomTabItems = $derived([
 		...navItems,
@@ -169,16 +173,20 @@
 	let navEl = $state<HTMLElement | null>(null);
 	let navScrolls = $state(false);
 
-	onMount(() => {
+	$effect(() => {
+		const element = navEl;
+		if (!element) return;
 		const measure = () => {
-			navScrolls = !!navEl && navEl.scrollHeight > navEl.clientHeight;
+			navScrolls = element.scrollHeight > element.clientHeight;
 		};
 		const ro = new ResizeObserver(measure);
-		if (navEl) ro.observe(navEl);
+		ro.observe(element);
 		measure();
+		return () => ro.disconnect();
+	});
 
+	onMount(() => {
 		return () => {
-			ro.disconnect();
 			liveCalls.stop();
 			liveWebSocket.disconnect();
 		};
@@ -188,7 +196,7 @@
 <svelte:window onkeydown={handleWindowKeydown} />
 
 {#snippet navGroup(items: NavItem[], activeIndex: number)}
-	<div class="relative grid gap-1" style:grid-template-rows="repeat({items.length}, 1fr)">
+	<div class="relative grid grid-cols-1 gap-1" style:grid-template-rows="repeat({items.length}, 1fr)">
 		{#if activeIndex >= 0}
 			<div
 				class="bg-sidebar-accent ease-spring duration-fast pointer-events-none absolute inset-x-0 rounded-full transition-[top]"
@@ -202,22 +210,18 @@
 				page.url.pathname === item.href || (item.href !== '/dashboard' && page.url.pathname.startsWith(item.href))}
 			<a
 				href={item.href}
+				title={isSidebarCollapsed ? item.label() : undefined}
 				aria-current={isActive ? 'page' : undefined}
 				data-pressable
 				class={cn(
-					'relative flex touch-manipulation items-center rounded-full px-4 py-2.5 text-sm font-medium transition-colors',
+					SIDEBAR_ITEM_CLASS,
 					isActive
 						? 'text-sidebar-accent-foreground'
 						: 'text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent'
 				)}
 			>
 				<item.icon class="h-5 w-5 shrink-0" />
-				<span
-					class={cn(
-						'duration-slow ml-3 overflow-hidden whitespace-nowrap transition-[max-width,opacity]',
-						isSidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-40 opacity-100'
-					)}
-				>
+				<span class={SIDEBAR_LABEL_CLASS}>
 					{item.label()}
 				</span>
 			</a>
@@ -244,20 +248,24 @@
 		<BottomTabBar items={bottomTabItems} />
 
 		<aside
+			data-collapsed={isSidebarCollapsed}
 			class={cn(
-				'bg-sidebar border-surface-border shadow-soft duration-slow fixed top-[max(var(--spacing-sidebar-inset),env(safe-area-inset-top))] bottom-[max(var(--spacing-sidebar-inset),env(safe-area-inset-bottom))] left-[max(var(--spacing-sidebar-inset),env(safe-area-inset-left))] z-40 hidden rounded-2xl border transition-[width] lg:block',
+				'group/sidebar bg-sidebar border-surface-border shadow-soft duration-slow fixed top-[max(var(--spacing-sidebar-inset),env(safe-area-inset-top))] bottom-[max(var(--spacing-sidebar-inset),env(safe-area-inset-bottom))] left-[max(var(--spacing-sidebar-inset),env(safe-area-inset-left))] z-40 hidden rounded-2xl border transition-[width] lg:block',
 				isSidebarCollapsed ? 'w-(--spacing-sidebar-collapsed)' : 'w-(--spacing-sidebar-expanded)'
 			)}
 		>
 			<div class="flex h-full flex-col">
-				<div class="flex h-16 shrink-0 items-center justify-between px-4">
-					{#if !isSidebarCollapsed}
+				<div class="relative flex h-16 shrink-0 items-center justify-end px-3">
+					<div
+						class="duration-fast absolute left-4 transition-opacity group-data-[collapsed=true]/sidebar:opacity-0"
+						inert={isSidebarCollapsed}
+					>
 						<Logo href="/dashboard" current={page.url.pathname === '/dashboard'} />
-					{/if}
+					</div>
 					<button
 						type="button"
 						onclick={toggleSidebar}
-						class="text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors pointer-coarse:h-11 pointer-coarse:w-11"
+						class="text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground relative inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors"
 						aria-label={isSidebarCollapsed ? m.nav_expandsidebar() : m.nav_collapsesidebar()}
 						aria-keyshortcuts={sidebarShortcutAria}
 						title={`${isSidebarCollapsed ? m.nav_expandsidebar() : m.nav_collapsesidebar()} · ${modifierKey}B`}
@@ -296,7 +304,7 @@
 
 				<nav
 					bind:this={navEl}
-					class="min-h-0 flex-1 scrollbar-thin space-y-1 overflow-y-auto p-2"
+					class="min-h-0 flex-1 scrollbar-thin [scrollbar-gutter:stable] space-y-1 overflow-x-hidden overflow-y-auto p-2"
 					class:scroll-fade-y={navScrolls}
 					aria-label={m.nav_sidebar()}
 				>
@@ -304,25 +312,19 @@
 						type="button"
 						onclick={openCommandPalette}
 						class={cn(
-							'text-sidebar-foreground/40 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground flex w-full cursor-pointer items-center rounded-full px-4 py-2.5 text-sm transition-colors',
+							SIDEBAR_ITEM_CLASS,
+							'text-sidebar-foreground/40 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
 							!isSidebarCollapsed && 'ring-sidebar-border ring-1'
 						)}
 						title={m.commandpalette_hint()}
 					>
 						<Search class="h-5 w-5 shrink-0" />
-						<span
-							class={cn(
-								'duration-slow ml-3 flex-1 overflow-hidden text-left whitespace-nowrap transition-[max-width,opacity]',
-								isSidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-40 opacity-100'
-							)}
-						>
+						<span class={cn(SIDEBAR_LABEL_CLASS, 'flex-1 text-left')}>
 							{m.commandpalette_hint()}
 						</span>
 						<span
-							class={cn(
-								'duration-slow flex shrink-0 items-center gap-0.5 overflow-hidden transition-[max-width,opacity]',
-								isSidebarCollapsed ? 'max-w-0 opacity-0' : 'ml-auto max-w-40 opacity-100'
-							)}
+							aria-hidden="true"
+							class="ml-auto flex shrink-0 items-center gap-0.5 group-data-[collapsed=true]/sidebar:hidden"
 						>
 							<kbd
 								class="bg-sidebar-accent text-sidebar-foreground/50 rounded-sm border px-1.5 py-0.5 font-mono text-[10px]"
@@ -349,17 +351,15 @@
 					<button
 						type="button"
 						onclick={toggleTheme}
-						class="text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent flex w-full cursor-pointer touch-manipulation items-center rounded-full px-4 py-2.5 text-sm font-medium transition-colors"
+						class={cn(
+							SIDEBAR_ITEM_CLASS,
+							'text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent'
+						)}
 						data-pressable
 						title={theme.resolved === 'dark' ? m.nav_lightmode() : m.nav_darkmode()}
 					>
 						<ThemeIcon class="h-5 w-5 shrink-0" />
-						<span
-							class={cn(
-								'duration-slow ml-3 overflow-hidden whitespace-nowrap transition-[max-width,opacity]',
-								isSidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-40 opacity-100'
-							)}
-						>
+						<span class={SIDEBAR_LABEL_CLASS}>
 							<ThemeLabel />
 						</span>
 					</button>
@@ -368,17 +368,15 @@
 						href={accountItem.href}
 						aria-current={page.url.pathname.startsWith(accountItem.href) ? 'page' : undefined}
 						data-sveltekit-preload-data="hover"
-						class="text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent flex w-full cursor-pointer touch-manipulation items-center rounded-full px-4 py-2.5 text-sm font-medium transition-colors"
+						class={cn(
+							SIDEBAR_ITEM_CLASS,
+							'text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent'
+						)}
 						data-pressable
 						title={m.nav_account()}
 					>
 						<CircleUser class="h-5 w-5 shrink-0" />
-						<span
-							class={cn(
-								'duration-slow ml-3 overflow-hidden whitespace-nowrap transition-[max-width,opacity]',
-								isSidebarCollapsed ? 'max-w-0 opacity-0' : 'max-w-40 opacity-100'
-							)}
-						>
+						<span class={SIDEBAR_LABEL_CLASS}>
 							{m.nav_account()}
 						</span>
 					</a>

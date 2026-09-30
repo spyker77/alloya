@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from src.handlers.call_helpers.clock import ConversationClock
-from src.handlers.call_helpers.response_lifecycle import parse_completion
+from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum, parse_completion
 from src.handlers.call_helpers.response_output import (
     KB_DEAD_TURN_RECOVERY_INSTRUCTIONS,
     KB_GROUNDED_RECOVERY_INSTRUCTIONS,
@@ -48,8 +48,11 @@ def test_produced_real_turn():
 
 @pytest.mark.parametrize("text", ["", "Первый тариф стоит"])
 @pytest.mark.parametrize("heard", [False, True])
-def test_provider_cancelled_speech_is_not_a_complete_answer(text, heard):
-    out = ResponseOutput(text, [], False, narrated_search=False, status_cancelled=True)
+@pytest.mark.parametrize(
+    "status", [CompletionStatusEnum.CANCELLED, CompletionStatusEnum.FAILED, CompletionStatusEnum.UNKNOWN]
+)
+def test_provider_cancelled_speech_is_not_a_complete_answer(text, heard, status):
+    out = ResponseOutput(text, [], False, narrated_search=False, status=status)
 
     assert out.verdict(heard, False) is TurnVerdictEnum.CANCELLED
     assert out.produced_real_turn(heard) is False
@@ -57,14 +60,27 @@ def test_provider_cancelled_speech_is_not_a_complete_answer(text, heard):
 
 
 def test_provider_cancelled_speech_does_not_undo_a_dispatched_tool():
-    out = ResponseOutput("", [], True, narrated_search=False, status_cancelled=True)
+    out = ResponseOutput("", [], True, narrated_search=False, status=CompletionStatusEnum.CANCELLED)
 
     assert out.produced_real_turn(True) is True
     assert out.answered_the_caller(True) is False
 
 
+@pytest.mark.parametrize("status", list(CompletionStatusEnum))
+@pytest.mark.parametrize("nested", [False, True])
+async def test_only_a_completed_generation_can_dispatch_a_new_tool(status, nested):
+    call = {"type": "function_call", "name": "create_booking", "call_id": "call_51fe", "arguments": "{}"}
+    output = [{"content": [call]}] if nested else [call]
+    dispatch = AsyncMock()
+
+    out = await process_response_output(_completed(output, status), writes("create_booking"), dispatch)
+
+    assert dispatch.await_count == int(status is CompletionStatusEnum.COMPLETED)
+    assert out.dispatched_tool is (status is CompletionStatusEnum.COMPLETED)
+
+
 def test_dead_turn_recovery_command_forbids_tools():
-    cmd = dead_turn_recovery_command()
+    cmd = dead_turn_recovery_command(False)
     assert cmd["type"] == "response.create"
     assert cmd["response"]["tool_choice"] == "none"
     assert cmd["response"]["instructions"]
@@ -458,7 +474,7 @@ def test_the_turn_verdict_table(narrated, fabricated, status_incomplete, text, h
         dispatched_tool=False,
         narrated_search=narrated,
         fabricated_result=fabricated,
-        status_incomplete=status_incomplete,
+        status=CompletionStatusEnum.INCOMPLETE if status_incomplete else CompletionStatusEnum.COMPLETED,
     )
 
     assert out.verdict(heard, interrupted) is want

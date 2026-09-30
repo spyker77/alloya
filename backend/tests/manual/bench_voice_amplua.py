@@ -21,7 +21,7 @@ from src.handlers.call_helpers.session import build_yandex_session_update
 from src.infrastructure.speechkit import close_tts_channels, synthesize_timed_line
 from src.utils.time_utils import utcnow
 
-from ._caller_stream import FRAME_BYTES, FRAME_MS, LIVE_WS_URL, live_caller_cost, live_session_start
+from ._caller_stream import FRAME_BYTES, FRAME_MS, LIVE_WS_URL, CallerCoach, live_caller_cost, live_session_start
 from ._judge import AUDIO_JUDGE_MODEL, AUDIO_JUDGE_VERSION, AUDIO_RATING_FIELDS, AudioJudgeError, judge_audio
 from ._voice_sound import (
     CASES,
@@ -181,7 +181,7 @@ async def capture(case: VoiceCase, lane: VoiceLane, voice: str, role: str, trigg
                     additional_headers={"Authorization": f"Bearer {CONFIG.OPENAI_API_KEY}"},
                     max_size=4 * 1024**2,
                 ) as ws:
-                    await ws.send(json.dumps(live_session_start(instruction(case), voice)))
+                    await ws.send(json.dumps(live_session_start(instruction(case), voice, CallerCoach.OFF)))
                     while True:
                         event = json.loads(await ws.recv())
                         observe_audio(row, pcm, event, started)

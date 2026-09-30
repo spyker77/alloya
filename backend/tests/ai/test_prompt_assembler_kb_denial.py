@@ -1,6 +1,8 @@
+import re
+
 import pytest
 
-from src.ai.prompt_assembler import KB_DENIAL_PATTERN, KB_FACT_DENIAL_PATTERN
+from src.ai.prompt_assembler import KB_DENIAL_PATTERN, KB_FACT_DENIAL_PATTERN, KNOWLEDGE_BASE_HINT
 
 DENIALS = [
     "К сожалению, я этого не знаю.",
@@ -39,3 +41,11 @@ def test_a_denial_the_model_actually_speaks_is_detected(line):
 @pytest.mark.parametrize("line", ANSWERS)
 def test_a_real_answer_is_never_mistaken_for_a_denial(line):
     assert not KB_DENIAL_PATTERN.search(line)
+
+
+def test_the_detector_and_the_prompt_it_watches_cannot_drift_apart():
+    taught = re.findall(r"(?:например: |или )«([^»]+)»", KNOWLEDGE_BASE_HINT)
+    examples = [phrase for phrase in taught if "не подскажу" in phrase or "не знаю" in phrase]
+
+    assert len(examples) >= 2
+    assert [phrase for phrase in examples if KB_DENIAL_PATTERN.search(phrase)] == examples

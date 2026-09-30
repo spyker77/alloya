@@ -14,16 +14,17 @@ from sqlalchemy import select
 from src.ai.agents.control_agent import ControlAction
 from src.ai.control import CONTROL_TIMEOUT, ControlOutcome
 from src.ai.prompt_assembler import ROUTING_DISABLED_INSTRUCTION
+from src.config import CONFIG
+from src.enums.assistant import VoiceEngineEnum
 from src.enums.telephony import SpeakerEnum, TurnPlacementEnum
 from src.handlers import call as call_module
-from src.handlers import web_call as web_call_module
 from src.handlers.call import PROVIDER_SESSION_CLOSED_MESSAGE
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.caller_turn_engine import CallerTurnState, ReplyKindEnum, RequestReply, ScoreEndpoint
 from src.handlers.call_helpers.constants import AUDIO, LIMITS, REALTIME_WS, TIMEOUTS
 from src.handlers.call_helpers.lines import PROVIDER_STALLED_LINE
 from src.handlers.call_helpers.messages import MessageBuilder
-from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
+from src.handlers.call_helpers.realtime_provider import CascadeProvider, YandexRealtimeProvider
 from src.handlers.call_helpers.response_output import (
     ENDPOINT_UNCERTAIN_INSTRUCTIONS,
     ResponseOrigin,
@@ -1266,7 +1267,7 @@ async def test_parity_the_last_allowed_route_disables_further_routing_on_every_s
     assert all(text.count(ROUTING_DISABLED_INSTRUCTION) == 1 for text in instructions)
     decision = AsyncMock(return_value=ControlOutcome(action=ControlAction.STAY, target=None, usage=None))
     monkeypatch.setattr(control_plane_module, "decide_action", decision)
-    await leg.h._run_control([MessageBuilder.caller_message("Теперь хочу поговорить о цене")], False)
+    await leg.h._start_control([MessageBuilder.caller_message("Теперь хочу поговорить о цене")], False)
     assert decision.await_args.args[1] == []
 
 
@@ -1391,7 +1392,7 @@ async def test_parity_a_tool_call_authored_after_the_swap_still_runs(make_leg):
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
 async def test_parity_no_forced_steering_between_the_swap_and_its_ack(make_leg):
-    leg = make_leg()
+    leg = make_leg(clock=DrivenClock())
     await leg.route(B_REF)
     leg.h._cancel_post_swap_fallback()
 
@@ -1401,6 +1402,7 @@ async def test_parity_no_forced_steering_between_the_swap_and_its_ack(make_leg):
     assert leg.h.debt.remedy_attempted is False
 
     await leg.session_updated()
+    leg.h.clock.advance(TIMEOUTS.PROVIDER_QUIET_DEADLINE)
     await leg.dead_turn()
 
     assert leg.forced_steering() != []
@@ -1428,6 +1430,80 @@ async def test_parity_tool_prewarm_overlaps_the_playback_supersede(make_leg):
 
     assert order.index("prewarm-start") < order.index("drain-end")
     assert leg.active_name == "Техподдержка"
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("search_finished", [False, True])
+@pytest.mark.parametrize("change", ["unchanged", "announcement", "swap", "before_ack", "repeat", "socket", "store"])
+async def test_composed_handoff_reuses_only_current_destination_search(make_leg, monkeypatch, search_finished, change):
+    monkeypatch.setattr(CONFIG, "VOICE_ENGINE", VoiceEngineEnum.CASCADE)
+    leg = make_leg()
+    h = leg.h
+    h.realtime = CascadeProvider()
+    question = "Двенадцать, не одиннадцать. Сколько за все лицензии?"
+    entered, release = asyncio.Event(), asyncio.Event()
+    searched = []
+
+    async def search(store, query):
+        searched.append((store, query))
+        entered.set()
+        await release.wait()
+        return f"{store}: {query}"
+
+    h._cp_search_with_cost = search
+    monkeypatch.setattr(
+        "src.services.knowledge.KnowledgeService.get_assistant_vector_store_id",
+        AsyncMock(return_value="vs-sales"),
+    )
+
+    async def knowledge(dispatcher):
+        dispatcher.vector_store_id = "vs-replacement" if change == "store" else "vs-sales"
+        return True
+
+    monkeypatch.setattr(type(leg.dispatcher), "check_knowledge", knowledge)
+
+    async def announce(_name, _turn):
+        async with asyncio.timeout(1):
+            await entered.wait()
+        if search_finished:
+            release.set()
+            await asyncio.sleep(0)
+        if change == "announcement":
+            h._cp_on_caller_turn()
+        return True
+
+    h._cp_prepare_route = announce
+    swap = h._cp_swap
+
+    async def swap_and_correct(*args):
+        await swap(*args)
+        if change == "swap":
+            h._cp_on_caller_turn()
+        elif change == "socket":
+            h.provider_ws = AsyncMock()
+            h.provider_ws.state.name = "OPEN"
+
+    h._cp_swap = swap_and_correct
+    h._cp_on_caller_turn()
+    h.state.messages.append(MessageBuilder.caller_message(question))
+    await leg.route(D_REF)
+    assert entered.is_set()
+    adopted = change in {"unchanged", "before_ack", "repeat"}
+    assert (h._cp_kb_prefetch is not None) is adopted
+    if change in {"before_ack", "repeat"}:
+        h._cp_on_caller_turn()
+        if change == "before_ack":
+            question = "Тринадцать лицензий"
+        h.state.messages.append(MessageBuilder.caller_message(question))
+    release.set()
+    if change != "announcement":
+        await leg.session_updated()
+        assert await h._cp_kb_snippets(question) == f"{h._cp_vector_store_id}: {question}"
+        expected = [("vs-sales", "Двенадцать, не одиннадцать. Сколько за все лицензии?")]
+        if change != "unchanged":
+            expected.append((h._cp_vector_store_id, question))
+        assert searched == expected
+    assert h._cp_kb_speculation is None
 
 
 @pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
@@ -1474,7 +1550,7 @@ async def test_handoff_adopts_only_current_target_preparation(make_leg, lifecycl
         return True
 
     h._cp_synthesize_line = AsyncMock(side_effect=synthesize)
-    h._cp_announce_route = announce
+    h._cp_prepare_route = announce
     swap = h._cp_swap
 
     async def swap_and_correct(*args):
@@ -1543,7 +1619,7 @@ async def test_handoff_never_waits_for_or_speaks_unavailable_target_preparation(
         await entered.wait()
         return True
 
-    h._cp_announce_route = announce
+    h._cp_prepare_route = announce
     h._cp_on_caller_turn()
     h.state.messages.append(MessageBuilder.caller_message("Сколько стоят восемь лицензий?"))
     async with asyncio.timeout(2):
@@ -3009,7 +3085,8 @@ async def test_parity_completion_tail_rechecks_retired_origin(make_leg, retire_a
     started = asyncio.Event()
     resume = asyncio.Event()
 
-    async def classify():
+    async def classify(captured_origin):
+        assert captured_origin is origin
         started.set()
         await resume.wait()
         return decision
@@ -3033,7 +3110,7 @@ async def test_parity_completion_tail_rechecks_retired_origin(make_leg, retire_a
         )
     )
     if retire_at == "classifier":
-        await started.wait()
+        await asyncio.wait_for(started.wait(), 5)
     if retired_by == "response":
         h._cp_retire_response()
     else:
@@ -3474,7 +3551,7 @@ async def test_native_delivery_is_persisted_before_post_call_analysis(
         provider.close = close
         ending = None
         if leg.name == "web":
-            monkeypatch.setattr(web_call_module, "connect_realtime_ws", AsyncMock(return_value=provider))
+            monkeypatch.setattr(control_plane_module, "connect_realtime_ws", AsyncMock(return_value=provider))
             h.send_to_browser.side_effect = send
             h.initialize_session = AsyncMock()
             h.receive_from_browser = wait_for_end
@@ -3815,6 +3892,66 @@ async def test_a_sub_syllable_interruption_is_recorded_without_paying_for_recogn
     recognized.assert_not_called()
     assert [(m.content, m.interrupted) for m in h.state.messages] == [("", True)]
     assert h._cp_drain_compensations()["transcript_recovery_brief"] == 1
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+async def test_composed_handoff_changes_authority_without_an_announcement(make_leg, monkeypatch):
+    monkeypatch.setattr(CONFIG, "VOICE_ENGINE", VoiceEngineEnum.CASCADE)
+    leg = make_leg()
+    h = leg.h
+    h.realtime = CascadeProvider()
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+
+    await leg.route(B_REF)
+
+    assert leg.active_name == "Техподдержка"
+    assert h.transfer_count == 1
+    h._cp_play_reengagement.assert_not_awaited()
+    assert _routing_audio_bytes(leg) == 0
+    assert not any(message.speaker is SpeakerEnum.ASSISTANT for message in h.state.messages)
+    await leg.session_updated()
+    assert leg.reply_driven()
+
+
+@pytest.mark.parametrize("make_leg", LEGS, ids=LEG_IDS)
+@pytest.mark.parametrize("provider", [YandexRealtimeProvider, CascadeProvider])
+async def test_handoff_floor_keeps_carrier_resolution_without_native_grace_for_composed_replies(make_leg, provider):
+    async def check(resolution):
+        leg = make_leg()
+        h = leg.h
+        h.realtime = provider()
+        h.clock = DrivenClock()
+        h.clock.advance(1)
+        started = h.clock.now()
+
+        async def supersede():
+            if resolution in ("echo", "caller", "unresolved"):
+                h._cp_orphan_until = h.clock.now() + 1
+
+        async def resolve(seconds):
+            if resolution == "echo":
+                h._cp_orphan_until = 0
+            elif resolution == "caller":
+                h._cp_on_caller_turn()
+
+        h.clock.on_wait = resolve
+        h._cp_supersede_playback = supersede
+        h._cp_play_reengagement = AsyncMock(return_value=resolution != "unplayed")
+        survived = await h._cp_prepare_route("Мария", h._cp_caller_turns)
+        assert survived is (resolution in ("quiet", "echo"))
+        if provider is CascadeProvider:
+            h._cp_play_reengagement.assert_not_awaited()
+        if resolution == "quiet":
+            elapsed = h.clock.now() - started
+            assert elapsed == 0 if provider is CascadeProvider else elapsed >= TIMEOUTS.ACTION_GRACE
+        if resolution == "echo":
+            assert h.clock.now() > started
+
+    resolutions = ["quiet", "echo", "caller", "unresolved"]
+    if provider is YandexRealtimeProvider:
+        resolutions.append("unplayed")
+    for resolution in resolutions:
+        await check(resolution)
 
 
 async def _routing_leg(make_leg, lifecycle_leg):

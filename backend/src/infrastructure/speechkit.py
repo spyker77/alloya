@@ -1,5 +1,6 @@
 import asyncio
 from collections import OrderedDict
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from functools import cache
 
@@ -172,6 +173,71 @@ def get_ai_studio() -> AsyncAIStudio:
     )
 
 
+@dataclass
+class StreamingSynthesisUsage:
+    submitted_characters: int = 0
+    received_bytes: int = 0
+    completed: bool = False
+
+
+async def stream_speech(
+    fragments: AsyncIterator[str],
+    voice: str,
+    role: str,
+    sample_rate: int,
+    timeout: float,
+    usage: StreamingSynthesisUsage,
+) -> AsyncIterator[bytes]:
+    async def requests():
+        yield tts_pb2.StreamSynthesisRequest(
+            options=tts_pb2.SynthesisOptions(
+                model="livetts",
+                voice=voice,
+                role=role,
+                output_audio_spec=pcm_audio_format(sample_rate),
+                loudness_normalization_type=LOUDNESS_NORMALIZATION,
+            )
+        )
+        async for text in fragments:
+            usage.submitted_characters += len(text)
+            yield tts_pb2.StreamSynthesisRequest(synthesis_input=tts_pb2.SynthesisInput(text=text))
+
+    call = SynthesizerStub(tts_channel()).StreamSynthesis(
+        requests(),
+        metadata=speechkit_metadata(),
+        timeout=timeout,
+        wait_for_ready=True,
+    )
+    try:
+        async for part in call:
+            pcm = part.audio_chunk.data
+            if pcm:
+                usage.received_bytes += len(pcm)
+                yield pcm
+        if not usage.received_bytes:
+            raise RuntimeError("SpeechKit returned no audio")
+        usage.completed = True
+    finally:
+        call.cancel()
+
+
+def speechkit_metadata() -> tuple[tuple[str, str], ...]:
+    return (
+        ("authorization", f"Api-Key {CONFIG.YANDEX_API_KEY}"),
+        ("x-folder-id", CONFIG.YANDEX_FOLDER_ID),
+        (YANDEX_DATA_LOGGING_HEADER, "false"),
+    )
+
+
+def pcm_audio_format(sample_rate: int) -> tts_pb2.AudioFormatOptions:
+    return tts_pb2.AudioFormatOptions(
+        raw_audio=tts_pb2.RawAudio(
+            audio_encoding=tts_pb2.RawAudio.LINEAR16_PCM,
+            sample_rate_hertz=sample_rate,
+        )
+    )
+
+
 async def synthesize(
     text: str,
     voice: str,
@@ -201,11 +267,7 @@ async def synthesize(
             with attempt:
                 call = stub.UtteranceSynthesis(
                     request,
-                    metadata=(
-                        ("authorization", f"Api-Key {CONFIG.YANDEX_API_KEY}"),
-                        ("x-folder-id", CONFIG.YANDEX_FOLDER_ID),
-                        (YANDEX_DATA_LOGGING_HEADER, "false"),
-                    ),
+                    metadata=speechkit_metadata(),
                     timeout=max(0, deadline - loop.time()),
                     wait_for_ready=True,
                 )
@@ -231,10 +293,7 @@ async def synthesize_timed_line(
     sample_rate: int,
     timeout: float,
 ) -> SynthesizedSpeech:
-    audio_format = tts_pb2.AudioFormatOptions(
-        raw_audio=tts_pb2.RawAudio(audio_encoding=tts_pb2.RawAudio.LINEAR16_PCM, sample_rate_hertz=sample_rate)
-    )
-    return await synthesize(text, voice, role, audio_format, timeout)
+    return await synthesize(text, voice, role, pcm_audio_format(sample_rate), timeout)
 
 
 async def synthesize_injected_line(text: str, voice: str, role: str, sample_rate: int, timeout: float) -> bytes:

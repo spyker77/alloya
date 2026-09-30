@@ -24,7 +24,7 @@ from src.ai.tool_call_parsing import (
 )
 from src.config import CONFIG
 from src.enums.knowledge import KnowledgeBackendEnum
-from src.infrastructure.yandex import get_yandex_vector_store_client
+from src.infrastructure.yandex import get_yandex_vector_store_client, yandex_model_uri
 
 logger = logging.getLogger(__name__)
 
@@ -227,7 +227,7 @@ class VectorStoreBackend:
         if not query.strip() or not vector_store_id:
             progress.finish()
             return KbAnswer(None)
-        model_uri = f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{REALTIME_TO_CHAT_MODEL[realtime_model]}/latest"
+        model_uri = yandex_model_uri(REALTIME_TO_CHAT_MODEL[realtime_model])
         prompt = kb_synth_prompt(history, query)
         text = ""
         input_tokens = output_tokens = 0

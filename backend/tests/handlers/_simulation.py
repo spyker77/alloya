@@ -2,6 +2,7 @@ import asyncio
 import base64
 import bisect
 import contextvars
+import copy
 import logging
 import random
 import selectors
@@ -20,23 +21,24 @@ import numpy as np
 import orjson
 import websockets
 from fastapi.websockets import WebSocketDisconnect
+from openai.types.chat import ChatCompletion
 from pydantic_ai.usage import RunUsage
 
 from src.ai.agents.kb_answer_agent import KbAnswerKindEnum, KbAnswerVerdict
 from src.ai.eou.detector import EndOfUtterance
 from src.config import CONFIG, Config
-from src.enums.assistant import FirstMessageModeEnum
+from src.enums.assistant import FirstMessageModeEnum, VoiceEngineEnum
 from src.enums.telephony import SpeakerEnum
 from src.handlers import call as call_module
-from src.handlers import web_call as web_call_module
 from src.handlers.call import CallWebSocketHandler
-from src.handlers.call_helpers import control_plane
+from src.handlers.call_helpers import cascade, control_plane
 from src.handlers.call_helpers.caller_vad import APM_CHUNK_MS, CallerVad, VadEvent
 from src.handlers.call_helpers.clock import ConversationClock
 from src.handlers.call_helpers.compensation import COMPENSATION_PREFIX, CompensationEnum
 from src.handlers.call_helpers.constants import TIMEOUTS
-from src.handlers.call_helpers.pcm_audio import ulaw2lin
-from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
+from src.handlers.call_helpers.pcm_audio import lin2ulaw, ulaw2lin
+from src.handlers.call_helpers.realtime_provider import CascadeProvider, YandexRealtimeProvider
+from src.handlers.call_helpers.response_lifecycle import CompletionStatusEnum
 from src.handlers.call_helpers.response_output import ResponseOrigin
 from src.handlers.call_helpers.state import ANSWER_SOURCES, CallState, HeardSourceEnum
 from src.handlers.call_helpers.telephony.events import (
@@ -50,7 +52,8 @@ from src.handlers.call_helpers.telephony.livekit_bridge import PLAYOUT_TAIL_S, P
 from src.handlers.call_helpers.tool_dispatch import ToolDispatcher, file_search_realtime
 from src.handlers.call_helpers.turn_tape import AUDIO_DELTA_EVENTS, TEXT_DELTA_EVENTS, base64_size
 from src.handlers.web_call import WebCallHandler, WebCallState
-from src.infrastructure.speechkit import SPOKEN_LINES, SynthesizedSpeech
+from src.infrastructure.speechkit import SPOKEN_LINES, SpeechWord, SynthesizedSpeech
+from src.infrastructure.transcription import TranscriptUpdate
 from src.services.cost_tracking import CostService
 from src.services.knowledge_backends import KbAnswer, KbAnswerProgress, finished_kb_answer
 from src.utils.time_utils import utcnow
@@ -96,6 +99,11 @@ GREETING = "Здравствуйте! Чем могу помочь?"
 MACHINERY_TOKENS = ('{"', "<tool_result", "[TOOL_CALL_START]", "```")
 DUPLICATE_MIN_WORDS = 3
 ANSWER_MIN_SECONDS = 0.2
+NATIVE_CODE_START = 1000
+NATIVE_CODE_STEP = 100
+NATIVE_CODE_LIMIT = 32000
+NATIVE_CODE_TOLERANCE = 2
+NATIVE_WORD_COVERAGE = 0.9
 CALLER_CHARS_PER_SECOND = (10.0, 18.0)
 IN_FLIGHT_SECONDS = 0.05
 CUT_TOLERANCE_SECONDS = 0.3
@@ -152,11 +160,6 @@ OPEN_FINDINGS = {
         "a reply requested for an early-committed fragment inherits the continuation's authority at response.created, "
         "and on the carrier a caller who talks over our playout in slow fragments has each fragment answered until "
         "the next one is confirmed; rebinding responses to requests awaits the founder (docs/quality.md)"
-    ),
-    "narration_unanswered_after_a_lost_request": (
-        "a request the provider never answered (a re-ask Yandex coalesced, a silent or failed request) stays counted "
-        "until the session ends, so Max's own answer after a spoken lookup is taken for the reply to it and silenced; "
-        "counting requests the way Yandex coalesces them awaits the founder with the rebinding above (docs/quality.md)"
     ),
     "narration_unanswered_after_reconnect": (
         "a reconnect between Max's spoken lookup and the answer it creates by itself leaves the turn settled by the "
@@ -232,6 +235,7 @@ class Violation:
 
 @dataclass
 class SimulationOutcome:
+    engine: VoiceEngineEnum
     scenario: Scenario
     violations: list[Violation]
     virtual_seconds: float
@@ -241,6 +245,7 @@ class SimulationOutcome:
     commands: Counter[str]
     knowledge: Counter[str]
     tape: list[dict]
+    native: list[dict]
 
 
 def draw(rng: random.Random, bounds: tuple[float, float]) -> float:
@@ -1037,6 +1042,8 @@ class Carrier:
 
 
 class World:
+    engine = VoiceEngineEnum.REALTIME
+
     def __init__(self, scenario: Scenario, loop: SimulatedLoop) -> None:
         self.scenario = scenario
         self.loop = loop
@@ -1291,11 +1298,9 @@ class World:
         stack.enter_context(patch.object(control_plane, "synthesize_timed_line", self.synthesize))
         stack.enter_context(patch.object(control_plane, "transcribe_clip", clip_recognizer(())))
         stack.enter_context(patch.object(control_plane, "connect_realtime_ws", self.connect))
-        stack.enter_context(patch.object(web_call_module, "connect_realtime_ws", self.connect))
         stack.enter_context(patch.object(CostService, "record_cost", self.record_cost))
         stack.enter_context(patch.object(asyncio, "to_thread", self.to_thread))
         stack.enter_context(patch.object(CONFIG, "MANUAL_REPLY_DELAY_MS", PRODUCTION_REPLY_DELAY_MS))
-        stack.enter_context(patch.object(call_module, "connect_realtime_ws", self.connect))
         stack.enter_context(patch.object(call_module, "db_context", no_database))
         stack.enter_context(patch.object(call_module, "capture_call_billing", AsyncMock(side_effect=billed_now)))
         stack.enter_context(patch.object(call_module, "persist_call_record", AsyncMock()))
@@ -1388,6 +1393,228 @@ class World:
             self.client.hang_up()
 
 
+class NativeRecognition:
+    def __init__(self, world: "NativeWorld") -> None:
+        self.world = world
+        self.buffered: set[int] = set()
+        self.heard_words = 0
+        self.finished = asyncio.Event()
+
+    async def send(self, pcm: bytes) -> None:
+        registered, frame = self.world.native_pcm[id(pcm)]
+        assert registered is pcm
+        if frame:
+            self.buffered.add(frame)
+
+    async def finish(self) -> None:
+        self.finished.set()
+
+    async def __aiter__(self):
+        await self.finished.wait()
+        frames = sorted(self.buffered)
+        words = self.world.take_heard_words(self)
+        timing = self.world.scenario.provider
+        rng = self.world.stream("native-recognition")
+        delay = timing.slow_transcription if rng.random() < timing.slow_share else timing.transcription
+        await asyncio.sleep(draw(rng, delay))
+        self.world.native.append({"kind": "recognition", "at": self.world.now, "frames": frames, "text": words})
+        if words:
+            yield TranscriptUpdate(words, True)
+
+
+class NativeWorld(World):
+    engine = VoiceEngineEnum.CASCADE
+
+    def __init__(self, scenario: Scenario, loop: SimulatedLoop) -> None:
+        super().__init__(scenario, loop)
+        self.native: list[dict] = []
+        self.native_pcm: dict[int, tuple[bytes, int]] = {}
+        self.native_speech: dict[int, SpeechWord] = {}
+        self.native_word_items: dict[str, tuple[int, ...]] = {}
+        self.native_lengths: dict[str, float] = {}
+        self.native_playout: list[tuple[float, float, str]] = []
+        self.native_question_turns: dict[float, int] = {}
+
+    def open(self, sample_rate: int, timeout: float) -> NativeRecognition:
+        assert sample_rate == PROVIDER_RATE
+        return NativeRecognition(self)
+
+    async def generate(self, **request) -> ChatCompletion:
+        reply = self.handler.provider_ws.reply
+        self.native.append(
+            {
+                "kind": "generation",
+                "at": self.now,
+                "response_id": reply.identity,
+                "origin": {"generation": reply.origin.generation, "caller_turn": reply.origin.caller_turn},
+                "request": copy.deepcopy(request),
+                "history": [
+                    {"speaker": row.speaker.value, "text": row.content, "interrupted": row.interrupted}
+                    for row in self.handler.state.messages
+                ],
+            }
+        )
+        await asyncio.sleep(draw(self.stream("native-generation"), self.scenario.provider.text))
+        question = next(
+            (message["content"] for message in reversed(request["messages"]) if message["role"] == "user"),
+            "",
+        )
+        speech = GREETING if question == "Начни разговор с заданной первой реплики." else f"Ваш вопрос: {question}."
+        return ChatCompletion.model_validate(
+            {
+                "id": f"chatcmpl_{self.uuid().hex}",
+                "object": "chat.completion",
+                "created": 0,
+                "model": CONFIG.VOICE_ANSWER_MODEL,
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "tool_calls",
+                        "message": {
+                            "role": "assistant",
+                            "tool_calls": [
+                                {
+                                    "id": f"call_{self.uuid().hex}",
+                                    "type": "function",
+                                    "function": {
+                                        "name": cascade.CONVERSATION_TURN_TOOL_NAME,
+                                        "arguments": orjson.dumps(
+                                            {"action": "stay", "actions": [], "intent": "question", "speech": speech}
+                                        ).decode(),
+                                    },
+                                }
+                            ],
+                        },
+                    }
+                ],
+                "usage": {"prompt_tokens": 100, "completion_tokens": len(speech), "total_tokens": 100 + len(speech)},
+            }
+        )
+
+    async def stream_speech(self, fragments, voice, role, rate, timeout, usage):
+        item = self.handler.provider_ws.reply.item_id
+        async for text in fragments:
+            usage.submitted_characters += len(text)
+            await asyncio.sleep(draw(self.stream("native-synthesis"), self.scenario.provider.first_audio))
+            frames = max(len(text.split()), round(self.reply_ms() / (FRAME_SECONDS * 1000)))
+            words = text.split()
+            codes = []
+            for index, word in enumerate(words):
+                start = (index * frames + len(words) - 1) // len(words)
+                end = ((index + 1) * frames + len(words) - 1) // len(words)
+                codes.append(
+                    self.speech_code(
+                        SpeechWord(word, round(start * FRAME_SECONDS * 1000), round(end * FRAME_SECONDS * 1000))
+                    )
+                )
+            self.native_word_items[item] = tuple(codes)
+            for index in range(frames):
+                code = codes[min(len(words) - 1, index * len(words) // frames)]
+                pcm = struct.pack("<h", code) * round(rate * FRAME_SECONDS)
+                usage.received_bytes += len(pcm)
+                yield pcm
+                await asyncio.sleep(FRAME_SECONDS / self.scenario.provider.stream_speed)
+        usage.completed = True
+
+    def speech_code(self, word: SpeechWord) -> int:
+        code = max(self.native_speech, default=NATIVE_CODE_START - NATIVE_CODE_STEP) + NATIVE_CODE_STEP
+        while code < NATIVE_CODE_LIMIT:
+            transformed = native_code(code, CARRIER_RATE)
+            if all(
+                abs(transformed - native_code(known, CARRIER_RATE)) > 2 * NATIVE_CODE_TOLERANCE
+                for known in self.native_speech
+            ):
+                self.native_speech[code] = word
+                return code
+            code += NATIVE_CODE_STEP
+        raise ValueError("Native simulation speech codebook exhausted")
+
+    def recognized_words(self, pcm: bytes, rate: int) -> tuple[SpeechWord, ...]:
+        samples = np.frombuffer(pcm, dtype=np.int16).astype(np.int32)
+        words = []
+        for code, word in self.native_speech.items():
+            start, end = word.start_ms * rate // 1000, word.end_ms * rate // 1000
+            if end > len(samples) or end <= start:
+                continue
+            matched = np.count_nonzero(np.abs(samples[start:end] - native_code(code, rate)) <= NATIVE_CODE_TOLERANCE)
+            if matched >= (end - start) * NATIVE_WORD_COVERAGE:
+                words.append(word)
+        return tuple(sorted(words, key=lambda word: word.start_ms))
+
+    async def recognize_clip(self, pcm: bytes, rate: int):
+        yield self.recognized_words(pcm, rate)
+
+    def heard_since(self, moment: float) -> bool:
+        if not self.turn_ends:
+            return super().heard_since(moment)
+        self.native_question_turns[moment] = self.handler._cp_caller_turns
+        return self.question_answered(moment, self.now + FRAME_SECONDS)
+
+    def question_answered(self, finished: float, until: float) -> bool:
+        caller_turn = self.native_question_turns.get(finished)
+        return any(
+            caller_turn is not None and self.answer_turn(label) == caller_turn
+            for _, label in self.answers_between(finished, until)
+        )
+
+    def heard(self, label: str | None, now: float, seconds: float) -> None:
+        super().heard(label, now, seconds)
+        if label is not None:
+            queued = self.client.next_start if isinstance(self.client, Browser) else self.client.queued_until
+            start = max(now, queued)
+            self.native_playout.append((start, start + seconds, label))
+
+    def stop_playout(self) -> None:
+        self.native_playout = [
+            (start, min(end, self.now), label) for start, end, label in self.native_playout if start < self.now
+        ]
+
+    def played(self, label: str) -> float:
+        return sum(max(0, min(end, self.now) - start) for start, end, item in self.native_playout if item == label)
+
+    def is_answer(self, label: str) -> bool:
+        if label in self.clips:
+            return super().is_answer(label)
+        origin = self.response_origins.get(self.item_responses.get(label, ""))
+        return (
+            origin is not None
+            and origin.completion_status is CompletionStatusEnum.COMPLETED
+            and self.played(label) + DELIVERY_EPSILON >= self.native_lengths.get(label, float("inf"))
+        )
+
+    def stop_client(self, stop: Callable[[], None]) -> None:
+        self.stop_playout()
+        stop()
+
+    async def close_client(self, close) -> None:
+        self.stop_playout()
+        await close()
+
+    def patches(self) -> ExitStack:
+        stack = super().patches()
+        stack.enter_context(patch.object(cascade, "uuid4", self.uuid))
+        stack.enter_context(patch.object(cascade, "get_speech_transcriber", Mock(return_value=self)))
+        client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=self.generate)))
+        stack.enter_context(patch.object(cascade, "get_yandex_vector_store_client", Mock(return_value=client)))
+        stack.enter_context(patch.object(cascade, "stream_speech", self.stream_speech))
+        stack.enter_context(patch.object(control_plane, "transcribe_clip", self.recognize_clip))
+        stack.enter_context(patch.object(CostService, "record_estimate", self.record_cost))
+        stops = ("stop", "disconnect", "hang_up") if isinstance(self.client, Browser) else ("stop_playout", "hang_up")
+        for name in stops:
+            stack.enter_context(patch.object(self.client, name, partial(self.stop_client, getattr(self.client, name))))
+        if isinstance(self.client, Carrier):
+            stack.enter_context(patch.object(self.client, "close", partial(self.close_client, self.client.close)))
+        return stack
+
+
+def native_code(code: int, rate: int) -> int:
+    if rate == PROVIDER_RATE:
+        return code
+    if rate == CARRIER_RATE:
+        return struct.unpack("<h", ulaw2lin(lin2ulaw(struct.pack("<h", code))))[0]
+    raise ValueError(f"Unknown native simulation recognition rate: {rate}")
+
+
 def line_speech(text: str, sample_rate: int) -> SynthesizedSpeech:
     return SynthesizedSpeech(b"\x00\x00" * (sample_rate * len(text) * LINE_MS_PER_CHAR // 1000), ())
 
@@ -1420,10 +1647,46 @@ def engine_under_simulation(
     world: World,
     handler: WebCallHandler | CallWebSocketHandler,
 ) -> WebCallHandler | CallWebSocketHandler:
-    handler.realtime = YandexRealtimeProvider()
+    handler.realtime = CascadeProvider() if world.engine is VoiceEngineEnum.CASCADE else YandexRealtimeProvider()
     handler._control_task = None
     handler._routed_this_utterance = False
-    handler._launch_control_decision = Mock()
+    if world.engine is VoiceEngineEnum.REALTIME:
+        handler._launch_control_decision = Mock()
+    else:
+        send = handler.realtime.send
+        send_audio = handler.realtime.send_audio
+        dispatch = handler._cp_dispatch_provider_event
+
+        async def send_tracked(session, command):
+            world.commands.append((world.now, command["type"]))
+            await send(session, command)
+
+        async def audio_tracked(session, pcm):
+            world.native_pcm[id(pcm)] = (pcm, world.forwarding)
+            await send_audio(session, pcm)
+
+        async def dispatch_tracked(event):
+            kind = event["type"]
+            recorded = copy.deepcopy(event)
+            if kind == "response.audio.delta":
+                recorded["audio_bytes"] = base64_size(recorded.pop("delta"))
+            world.native.append({"kind": "event", "at": world.now, "event": recorded})
+            if kind == "response.audio.delta":
+                item = event["item_id"]
+                world.item_responses[item] = event["response_id"]
+                world.native_lengths[item] = world.native_lengths.get(item, 0) + base64_size(event["delta"]) / (
+                    PROVIDER_RATE * 2
+                )
+            if kind == TRANSCRIPTION_COMPLETED and event["transcript"]:
+                world.transcribed.append((world.now, event["transcript"]))
+            await dispatch(event)
+            if kind == "response.created":
+                identity = event["response"]["id"]
+                world.response_origins[identity] = handler._cp_response_origins[identity]
+
+        handler.realtime.send = send_tracked
+        handler.realtime.send_audio = audio_tracked
+        handler._cp_dispatch_provider_event = dispatch_tracked
     forward = handler._cp_leg_forward_caller_pcm
     play = handler._cp_play_pcm
     note_started = handler._cp_note_response_started
@@ -1728,6 +1991,96 @@ def check_tripwires(world: World) -> None:
         world.violation("redrive_runaway", f"{creates} reply requests for {commits} commits")
 
 
+def check_native(world: NativeWorld) -> None:
+    ended = min(moment for moment in (world.hung_up_at, world.engine_ended_at, world.now) if moment is not None)
+    caller = " ".join(row.content for row in world.handler.state.messages if row.speaker is SpeakerEnum.CALLER)
+    admitted = {frame for _, frame in world.native_pcm.values() if frame}
+    forwarded, lost = Counter(), Counter()
+    for start, end, word in world.spoken:
+        if end >= ended - 1:
+            continue
+        frames = world.word_frames(start, end)
+        (forwarded if frames and sum(frame in admitted for frame in frames) * 2 >= len(frames) else lost)[word] += 1
+    if lost:
+        world.violation("pre_admission_speech_loss", f"spoken words absent at the adapter frontier: {dict(lost)}")
+    events = [entry["event"] for entry in world.native if entry["kind"] == "event"]
+    recognized = Counter(
+        word for event in events if event["type"] == TRANSCRIPTION_COMPLETED for word in event["transcript"].split()
+    )
+    missing = forwarded - recognized
+    if missing:
+        world.violation("native_recognition_lost", f"adapter-admitted words absent from recognition: {dict(missing)}")
+    missing = (forwarded & recognized) - Counter(caller.split())
+    if missing:
+        world.violation("native_history_lost", f"recognized words absent from canonical history: {dict(missing)}")
+    world.native.append(
+        {
+            "kind": "intake",
+            "admitted_frames": sorted(admitted),
+            "forwarded_words": dict(forwarded),
+            "pre_admission_words": dict(lost),
+            "recognized_words": dict(recognized),
+        }
+    )
+    created = {
+        event["response"]["id"]: event["response"]["origin"] for event in events if event["type"] == "response.created"
+    }
+    for entry in world.native:
+        if entry["kind"] == "generation" and entry["origin"] != created.get(entry["response_id"]):
+            world.violation("native_origin_changed", f"generation {entry['response_id']} lost its captured origin")
+    for index, (_, finished, following) in enumerate(turn_windows(world)):
+        if index + 1 < len(world.scenario.turns) and world.scenario.turns[index + 1].barge_after is not None:
+            continue
+        if not world.question_answered(finished, following):
+            world.violation("native_answer_unheard", f"caller trajectory {index + 1} had no completed drained answer")
+    playback = []
+    for item, identity in world.item_responses.items():
+        origin = world.response_origins.get(identity)
+        played = world.played(item)
+        history = origin.history if origin is not None else None
+        complete = world.is_answer(item)
+        expected = " ".join(
+            world.native_speech[code].text
+            for code in world.native_word_items.get(item, ())
+            if world.native_speech[code].end_ms <= played * 1000 + DELIVERY_EPSILON
+        )
+        if (
+            played >= control_plane.MIN_RECOVERY_AUDIO_SECONDS
+            and not complete
+            and (history is None or not history.interrupted or history.content != expected)
+        ):
+            world.violation(
+                "native_interrupted_history_lost",
+                f"heard partial {item} has no verified interrupted history",
+            )
+        playback.append(
+            {
+                "item_id": item,
+                "response_id": identity,
+                "played_seconds": played,
+                "complete": complete,
+                "origin": created.get(identity),
+                "text": history.content if history is not None else "",
+                "interrupted": history.interrupted if history is not None else False,
+                "expected_heard_text": expected,
+            }
+        )
+    world.native.append(
+        {
+            "kind": "result",
+            "question_turns": [
+                {"finished": finished, "caller_turn": caller_turn}
+                for finished, caller_turn in world.native_question_turns.items()
+            ],
+            "playback": playback,
+            "history": [
+                {"speaker": row.speaker.value, "text": row.content, "interrupted": row.interrupted}
+                for row in world.handler.state.messages
+            ],
+        }
+    )
+
+
 async def simulated_call(world: World) -> SimulationOutcome:
     await run_call(world)
     gaps = reply_gaps(world)
@@ -1737,6 +2090,8 @@ async def simulated_call(world: World) -> SimulationOutcome:
     check_transcript(world)
     check_own_lines(world)
     check_tripwires(world)
+    if isinstance(world, NativeWorld):
+        check_native(world)
     return outcome(world, gaps)
 
 
@@ -1754,6 +2109,7 @@ def knowledge_heard(world: World) -> Counter[str]:
 
 def outcome(world: World, gaps: list[float]) -> SimulationOutcome:
     return SimulationOutcome(
+        engine=world.engine,
         scenario=world.scenario,
         violations=world.violations,
         virtual_seconds=round(world.now, 3),
@@ -1763,14 +2119,30 @@ def outcome(world: World, gaps: list[float]) -> SimulationOutcome:
         commands=Counter(kind for _, kind in world.commands),
         knowledge=knowledge_heard(world),
         tape=world.handler.tape.to_list() if world.handler is not None else [],
+        native=world.native if isinstance(world, NativeWorld) else [],
     )
 
 
 def simulate(seed: int, leg: str, cancel_on_uncommitted_audio: bool) -> SimulationOutcome:
+    return simulate_engine(seed, leg, VoiceEngineEnum.REALTIME, cancel_on_uncommitted_audio)
+
+
+def simulate_engine(
+    seed: int,
+    leg: str,
+    engine: VoiceEngineEnum,
+    cancel_on_uncommitted_audio: bool,
+) -> SimulationOutcome:
     loop = SimulatedLoop()
     scenario = make_scenario(seed, leg)
     scenario = replace(scenario, shape=replace(scenario.shape, cancel_on_uncommitted_audio=cancel_on_uncommitted_audio))
-    world = World(scenario, loop)
+    match engine:
+        case VoiceEngineEnum.REALTIME:
+            world = World(scenario, loop)
+        case VoiceEngineEnum.CASCADE:
+            world = NativeWorld(scenario, loop)
+        case _:
+            raise ValueError(f"Unknown simulation engine: {engine}")
     capture = LogCapture(world)
     SPOKEN_LINES.clear()
     root = logging.getLogger()

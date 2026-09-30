@@ -591,7 +591,7 @@ async def test_a_wordless_commit_resolves_each_measured_way_under_a_new_item(wor
 
 async def test_a_commit_during_a_streaming_reply_cancels_it_as_a_detected_turn():
     speech = caller_speech_pcm(CALLER_SPEECH_MS, 24000)
-    async with _manual_session(SessionShape(script="orders", stream_ms=20, audio_ms=2000)) as (ws, _):
+    async with _manual_session(SessionShape(script="orders", stream_ms=20, audio_ms=2000)) as (ws, fake):
         await _commit(ws, speech)
         await _send_event(ws, {"type": "response.create"})
         await _drain_until(ws, "response.output_audio.delta")
@@ -609,6 +609,11 @@ async def test_a_commit_during_a_streaming_reply_cancels_it_as_a_detected_turn()
         f"{ORDER_TURNS[0]} {ORDER_TURNS[1]}"
     ]
     assert answered[-1]["response"]["status"] == "completed"
+    assert [reply["completed"] for reply in fake.status()["replies"]] == [False, True]
+    assert [reply["input_item_id"] for reply in fake.status()["replies"]] == [
+        event["item_id"] for event in fake.status()["transcripts"]
+    ]
+    assert fake.status()["replies"][-1]["text"] == "".join(FOLLOWUP_ANSWER_CHUNKS[0])
 
 
 async def test_a_streaming_reply_paces_its_audio_and_completes_when_left_alone():

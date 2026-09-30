@@ -64,7 +64,7 @@ def test_the_real_model_drives_the_turn_engine_in_the_direction_it_scores():
     frames = tuple(bytes(320) for _ in range(50))
     decision = score_caller_window(frames, 8000, FIRST_RUNG)
 
-    engine = CallerTurnEngine(clock=lambda: 1000.0, echo_free_input=True)
+    engine = CallerTurnEngine(clock=lambda: 1000.0, echo_free_input=True, reasks_unanswered_requests=True)
     engine.caller_audio(frames[0], 8000)
     engine.voice_started()
     engine.voice_ended()

@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
+from src.ai.control import ControlOutcome
+
 
 class CompletionStatusEnum(StrEnum):
     COMPLETED = "completed"
@@ -32,6 +34,7 @@ class ReplyRequestOrigin:
 @dataclass(frozen=True, slots=True)
 class ResponseStart:
     response_id: str | None
+    origin: ReplyRequestOrigin | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +45,7 @@ class ResponseCompletion:
     output: tuple[dict, ...]
     usage: dict
     error: str | None
+    control: ControlOutcome | None = None
 
     @property
     def has_output(self) -> bool:
@@ -55,7 +59,7 @@ class ResponseCompletion:
 def parse_start(event: dict) -> ResponseStart:
     body = event.get("response") or {}
     response_id = body.get("id")
-    return ResponseStart(str(response_id) if response_id is not None else None)
+    return ResponseStart(str(response_id) if response_id is not None else None, None)
 
 
 def parse_completion(event: dict) -> ResponseCompletion:

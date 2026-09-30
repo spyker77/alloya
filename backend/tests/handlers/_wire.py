@@ -1,10 +1,8 @@
-import orjson
-
-from src.handlers.call_helpers.provider import CONTEXT_PREFIX, WHISPER_PREFIX
+from src.handlers.call_helpers.provider import CONTEXT_PREFIX, WHISPER_PREFIX, provider_event
 
 
 def wire_frames(ws) -> list[dict]:
-    return [orjson.loads(call.args[0]) for call in ws.send.await_args_list]
+    return [provider_event(call.args[0]) for call in ws.send.await_args_list]
 
 
 def prefixed_text(frame: dict, prefix: str) -> str | None:
@@ -29,7 +27,7 @@ def conversation_turns(frames: list[dict]) -> list[tuple[str, str]]:
 
 def directed_requests(frames: list[dict]) -> list[str | None]:
     return [
-        whisper_text(frames[index - 1]) if index else None
+        (frame.get("response") or {}).get("instructions") or (whisper_text(frames[index - 1]) if index else None)
         for index, frame in enumerate(frames)
         if frame.get("type") == "response.create"
     ]

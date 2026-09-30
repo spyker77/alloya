@@ -16,7 +16,7 @@ from src.handlers.call_helpers.telephony.livekit_sip_trunks import outbound_call
 from src.handlers.call_helpers.telephony.livekit_webhook import LiveKitWebhookAdapter, disconnect_reason_to_end_reason
 from src.infrastructure.db import db_context
 from src.models.call import Call
-from src.schemas.call import AssistantConfig
+from src.schemas.call import AssistantConfigSnapshot
 from src.security.auth import bearer_token, reject_handshake, reject_websocket
 from src.security.jwt import create_stream_token, decode_stream_token
 from src.services.call import CallService
@@ -143,12 +143,14 @@ async def handle_media_stream(call_id: UUID, websocket: WebSocket) -> None:
         await reject_websocket(websocket, WebSocketCloseEnum.NO_ASSISTANT_CONFIG)
         return
 
-    assistant_config = AssistantConfig(**call.assistant_config)
+    snapshot = AssistantConfigSnapshot(**call.assistant_config)
     concurrency = None
     async with db_context() as db:
+        assistant_config = await CallService(db).prepare_assistant_config(snapshot)
         session_service = CallSessionService(db)
-        call_session = await session_service.activate_session(call_id)
+        call_session = await session_service.activate_session(call_id, assistant_config.model_dump(mode="json"))
         if call_session is not None:
+            call.assistant_config = assistant_config.model_dump(mode="json")
             try:
                 concurrency = {
                     "platform": await session_service.count_active(),

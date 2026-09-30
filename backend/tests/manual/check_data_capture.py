@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from src.config import CONFIG
 from src.handlers.call_helpers.compensation import CompensationEnum
+from src.handlers.call_helpers.control_plane import callback_scheduled_line
 
 from ._caller_bridge import (
     FREE_PREAMBLE,
@@ -24,6 +25,7 @@ from ._caller_bridge import (
 from ._conversation_spec import SALON_PROMPT, Expect, Scenario, _salon_config, _setup_assistant
 from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, check_server, get_auth_headers
 from ._judge import judge_goal
+from ._web_call import fold_transcript_events
 
 CALLBACK_CALLER_RULES = (
     " Ты ХОЧЕШЬ, чтобы звонок оформили: на вопрос о времени повторяй время из своей задачи, не меняй его; "
@@ -329,8 +331,9 @@ def _expected_local(expect_at: tuple[int, int, int], now: datetime) -> datetime:
     return (now + timedelta(days=days_ahead)).replace(hour=hour, minute=minute, second=0, microsecond=0)
 
 
-def score_callback_notice(
+def score_callback_result(
     notices: list[str],
+    transcript_events: list[dict],
     now: datetime,
     expect_phone: str | None,
     expect_at: tuple[int, int, int] | None,
@@ -348,6 +351,15 @@ def score_callback_notice(
         problems.append(f"time: want {_expected_local(expect_at, now):%d.%m %H:%M} got {booked:%d.%m %H:%M}")
     if expect_asap_minutes is not None and not (timedelta(0) <= booked - now <= timedelta(minutes=expect_asap_minutes)):
         problems.append(f"time: want within {expect_asap_minutes}m of now, got {booked:%d.%m %H:%M}")
+    if not problems:
+        confirmation = callback_scheduled_line(booked, now, phone is not None, False)
+        if not any(
+            event.get("speaker") == "assistant"
+            and not event.get("interrupted", False)
+            and event.get("text", "").strip() == confirmation
+            for event in fold_transcript_events(transcript_events)
+        ):
+            problems.append("callback confirmation was not heard completely")
     return problems
 
 
@@ -386,8 +398,8 @@ async def score_case(case: Case, run: BridgeRun, now: datetime) -> list[str]:
     if not terminal_received:
         problems.append("missing server terminal evidence")
     if case.expect_phone is not None or case.expect_at is not None or case.expect_asap_minutes is not None:
-        problems += score_callback_notice(
-            run.conv.notices, now, case.expect_phone, case.expect_at, case.expect_asap_minutes
+        problems += score_callback_result(
+            run.conv.notices, run.transcript_events, now, case.expect_phone, case.expect_at, case.expect_asap_minutes
         )
     if case.expect_digits is not None and case.expect_digits not in spoken_digit_string(run.conv.assistant_text):
         problems.append(f"readback: {case.expect_digits} not heard in the assistant's speech")
@@ -459,6 +471,7 @@ async def main_async(
             evidence = {
                 "termination": run.termination,
                 "events": run.events,
+                "notices": run.conv.notices,
                 "transcripts": run.transcript_events,
                 "caller_usage": run.caller_usage,
                 "caller_events": run.caller_events,
@@ -500,15 +513,27 @@ def _selftest() -> int:
     assert spoken_digit_string("без цифр вовсе") == ""
 
     now = datetime(2026, 8, 23, 10, 0, tzinfo=ZoneInfo("Europe/Moscow"))
-    ok = score_callback_notice(
-        ["Перезвон на +70009530098 23.08 в 10:05 — в тестовом звонке не создаётся."], now, "+70009530098", None, 30
+    heard = [
+        {
+            "type": "transcript",
+            "speaker": "assistant",
+            "text": "Готово, перезвоним на продиктованный номер в ближайшие минуты.",
+        }
+    ]
+    ok = score_callback_result(
+        ["Перезвон на +70009530098 23.08 в 10:05 — в тестовом звонке не создаётся."],
+        heard,
+        now,
+        "+70009530098",
+        None,
+        30,
     )
     assert ok == []
-    late = score_callback_notice(["Перезвон на +70009530098 24.08 в 10:05 — …"], now, "+70009530098", None, 30)
+    late = score_callback_result(["Перезвон на +70009530098 24.08 в 10:05 — …"], heard, now, "+70009530098", None, 30)
     assert late and "within 30m" in late[0]
-    wrong = score_callback_notice(["Перезвон 24.08 в 15:00 — …"], now, "+70009530098", (1, 15, 0), None)
+    wrong = score_callback_result(["Перезвон 24.08 в 15:00 — …"], heard, now, "+70009530098", (1, 15, 0), None)
     assert wrong == ["phone: want +70009530098 got None"]
-    missing = score_callback_notice([], now, None, (1, 15, 0), None)
+    missing = score_callback_result([], heard, now, None, (1, 15, 0), None)
     assert missing and "no callback" in missing[0]
     print("selftest OK (spoken-digit folding, callback-notice scoring)")
     return 0

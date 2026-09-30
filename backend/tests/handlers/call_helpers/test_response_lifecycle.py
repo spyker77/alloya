@@ -99,9 +99,9 @@ def test_every_provider_hands_the_plane_the_same_typed_completion(provider):
     ],
 )
 def test_a_response_start_carries_only_the_provider_id(event, response_id):
-    assert parse_start(event) == ResponseStart(response_id)
+    assert parse_start(event) == ResponseStart(response_id, None)
 
 
 @pytest.mark.parametrize("provider", [YandexRealtimeProvider(), OpenAIRealtimeProvider()])
 def test_every_provider_hands_the_plane_the_same_typed_start(provider):
-    assert provider.start({"type": "response.created", "response": {"id": "resp_1"}}) == ResponseStart("resp_1")
+    assert provider.start({"type": "response.created", "response": {"id": "resp_1"}}) == ResponseStart("resp_1", None)

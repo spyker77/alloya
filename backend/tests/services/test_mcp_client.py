@@ -127,6 +127,7 @@ async def test_total_timeout_retains_whether_a_write_was_sent(monkeypatch, phase
             "book",
             {},
             lambda: True,
+            True,
         )
 
     assert received.is_set()
@@ -152,7 +153,7 @@ async def test_a_real_server_round_trips_on_both_transports(monkeypatch, wire):
         tools = await svc.discover_tools(url, transport, AUTH)
         assert "add" in {t["name"] for t in tools}
 
-        assert "42" in (await svc.call_tool(url, transport, AUTH, "add", {"a": 2, "b": 40}, lambda: True)).text
+        assert "42" in (await svc.call_tool(url, transport, AUTH, "add", {"a": 2, "b": 40}, lambda: True, True)).text
 
 
 @pytest.mark.parametrize("wire", TRANSPORTS, ids=["streamable_http", "sse"])
@@ -192,7 +193,7 @@ async def test_an_unbounded_real_result_is_capped(monkeypatch, wire):
     with _probe_server(monkeypatch, *wire) as probe_server:
         transport, url = probe_server
 
-        out = await McpClientService().call_tool(url, transport, AUTH, "flood", {}, lambda: True)
+        out = await McpClientService().call_tool(url, transport, AUTH, "flood", {}, lambda: True, True)
 
         assert len(out.text) == mc.MCP_MAX_RESULT_LEN
 
@@ -202,7 +203,7 @@ async def test_structured_content_wins_over_prose(monkeypatch, wire):
     with _probe_server(monkeypatch, *wire) as probe_server:
         transport, url = probe_server
 
-        out = await McpClientService().call_tool(url, transport, AUTH, "structured", {}, lambda: True)
+        out = await McpClientService().call_tool(url, transport, AUTH, "structured", {}, lambda: True, True)
 
         assert '"ok":true' in out.text.replace(" ", "")
 
@@ -212,7 +213,7 @@ async def test_a_failing_tool_is_labelled_not_passed_off_as_the_answer(monkeypat
     with _probe_server(monkeypatch, *wire) as probe_server:
         transport, url = probe_server
 
-        out = await McpClientService().call_tool(url, transport, AUTH, "explode", {}, lambda: True)
+        out = await McpClientService().call_tool(url, transport, AUTH, "explode", {}, lambda: True, True)
 
         assert out.is_error is True
         assert "ошибку" in out.text

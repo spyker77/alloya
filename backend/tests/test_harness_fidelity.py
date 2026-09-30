@@ -31,7 +31,7 @@ from src.infrastructure.payments.cloudpayments import CloudPaymentsProvider
 from src.infrastructure.payments.tbank_business import TBankBusinessProvider
 from src.infrastructure.payments.tochka_business import TochkaBusinessProvider
 from src.models.assistant import Assistant
-from src.schemas.call import AssistantConfig
+from src.schemas.call import AssistantConfigSnapshot
 from src.services.knowledge_backends import FakeKnowledgeBackend, KnowledgeBackend, VectorStoreBackend
 from tests.handlers._factories import make_call_handler, make_web_handler
 
@@ -40,7 +40,7 @@ E2E_SEED = Path(tests.e2e.__file__).parent / "seed.py"
 SRC = Path(tests.manual.__file__).parents[2] / "src"
 ASSEMBLER = "assemble_system_prompt"
 
-PROMPT_FORWARDERS = {"_voice_eval.py", "_caller_stream.py"}
+PROMPT_FORWARDERS = {"_voice_eval.py", "_caller_stream.py", "_retrieval_contract.py"}
 SPEECH_STYLE_SENDERS = {"voice_corpus.py"}
 REQUIRED_KWARGS = {"TeammateRef": ("specialty",)}
 PRODUCTION_LOADERS = {
@@ -214,14 +214,21 @@ def test_dashboards_only_chart_metrics_the_code_emits(name):
 
 def test_the_call_config_loader_drops_no_stored_assistant_field():
     tree = ast.parse((SRC / "services/call.py").read_text(encoding="utf-8"))
+    loader = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "load_assistant_config"
+    )
     passed = {
         kw.arg
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "AssistantConfig"
+        for node in ast.walk(loader)
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "AssistantConfigSnapshot"
         for kw in node.keywords
         if kw.arg
     }
-    stored = {c.name for c in Assistant.__table__.columns} & set(AssistantConfig.model_fields)
+    stored = ({c.name for c in Assistant.__table__.columns} & set(AssistantConfigSnapshot.model_fields)) | {
+        "raw_system_prompt"
+    }
     dropped = stored - passed
     assert not dropped
 

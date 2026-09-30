@@ -161,6 +161,7 @@ async def test_build_tools_realtime_emits_file_search_with_vector_store(tool_dis
     assert fs["type"] == "function"
     assert fs["description"] == "vs-test"
     assert fs["parameters"] == {}
+    assert fs["writes_external"] is False
 
 
 async def test_build_tools_no_file_search_without_store(tool_dispatcher):

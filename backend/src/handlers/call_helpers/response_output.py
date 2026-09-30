@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
+from src.ai.control import ControlOutcome
 from src.ai.prompt_assembler import KB_DENIAL_PATTERN
 from src.ai.tool_call_parsing import (
     FILE_SEARCH_TOOL_NAME,
@@ -50,6 +51,7 @@ class ResponseOrigin:
     item_id: str | None = None
     provisional: bool = False
     dispatched_tool: bool = False
+    control: ControlOutcome | None = None
 
 
 class TurnVerdictEnum(StrEnum):
@@ -74,17 +76,28 @@ class ResponseOutput:
     narrated_search: bool
     refused_write: bool = False
     fabricated_result: bool = False
-    status_incomplete: bool = False
-    status_cancelled: bool = False
+    status: CompletionStatusEnum = CompletionStatusEnum.COMPLETED
+
+    @property
+    def speech_cut(self) -> bool:
+        return self.status in (
+            CompletionStatusEnum.CANCELLED,
+            CompletionStatusEnum.FAILED,
+            CompletionStatusEnum.UNKNOWN,
+        )
 
     def verdict(self, heard: bool, interrupted: bool) -> TurnVerdictEnum:
         if self.narrated_search:
             return TurnVerdictEnum.NARRATED_SEARCH
         if self.fabricated_result:
             return TurnVerdictEnum.FABRICATED
-        if self.status_cancelled:
+        if self.speech_cut:
             return TurnVerdictEnum.CANCELLED
-        if (self.status_incomplete or (self.text and ends_mid_sentence(self.text))) and heard and not interrupted:
+        if (
+            (self.status is CompletionStatusEnum.INCOMPLETE or (self.text and ends_mid_sentence(self.text)))
+            and heard
+            and not interrupted
+        ):
             return TurnVerdictEnum.TRUNCATED
         if self.produced_real_turn(heard):
             return TurnVerdictEnum.COMPLETE
@@ -92,7 +105,7 @@ class ResponseOutput:
 
     def produced_real_turn(self, heard: bool) -> bool:
         return (
-            ((heard and not self.status_cancelled) or self.dispatched_tool)
+            ((heard and not self.speech_cut) or self.dispatched_tool)
             and not self.narrated_search
             and not self.refused_write
             and not self.fabricated_result
@@ -101,7 +114,7 @@ class ResponseOutput:
     def answered_the_caller(self, heard: bool) -> bool:
         return (
             heard
-            and not self.status_cancelled
+            and self.status is CompletionStatusEnum.COMPLETED
             and not self.dispatched_tool
             and not self.narrated_search
             and not self.refused_write
@@ -121,7 +134,9 @@ DEAD_TURN_RECOVERY_INSTRUCTIONS = (
 )
 
 
-def dead_turn_recovery_command() -> dict:
+def dead_turn_recovery_command(native_turns: bool) -> dict:
+    if native_turns:
+        return {"type": "response.create"}
     return {
         "type": "response.create",
         "response": {"tool_choice": "none", "instructions": DEAD_TURN_RECOVERY_INSTRUCTIONS},
@@ -302,7 +317,7 @@ async def process_response_output(
 
     async def dispatch_unless_server_side(call: dict) -> None:
         nonlocal dispatched_real_tool
-        if (call.get("name") or "") == FILE_SEARCH_TOOL_NAME:
+        if completion.status is not CompletionStatusEnum.COMPLETED or (call.get("name") or "") == FILE_SEARCH_TOOL_NAME:
             return
         dispatched_real_tool = True
         await dispatch_tool_call(call)
@@ -338,8 +353,7 @@ async def process_response_output(
                     logger.error(f"{log_id} - refused NARRATED external write: {leaked.name}")
             else:
                 logger.info(f"{log_id} - Recovered leaked tool call: {leaked.name}")
-                dispatched_real_tool = True
-                await dispatch_tool_call(
+                await dispatch_unless_server_side(
                     {"name": leaked.name, "arguments": leaked.arguments, "call_id": leaked.call_id}
                 )
 
@@ -358,6 +372,5 @@ async def process_response_output(
         narrated_server_tool,
         refused_write,
         fabricated,
-        completion.status is CompletionStatusEnum.INCOMPLETE,
-        completion.status is CompletionStatusEnum.CANCELLED,
+        completion.status,
     )

@@ -75,7 +75,7 @@ async def test_recovery_directives_leave_the_session_policy_in_charge_and_the_co
     policy = handler.system_message
     assert policy
     commands = (
-        dead_turn_recovery_command(),
+        dead_turn_recovery_command(False),
         endpoint_uncertain_command(),
         kb_dead_turn_recovery_command(False),
         kb_grounded_recovery_command("Адрес: улица Ленина, 5", ""),
@@ -102,6 +102,7 @@ async def test_recovery_directives_leave_the_session_policy_in_charge_and_the_co
                 }
                 assert directed_requests(_sent_frames(handler.provider_ws)) == [original["response"]["instructions"]]
                 assert command == original
+                assert handler.turn.take_reply_request() is True
     assert handler.system_message == policy
 
 

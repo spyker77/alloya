@@ -9,7 +9,7 @@
 	import { theme } from '$lib/stores/theme.svelte';
 	import { cn } from '$lib/utils';
 	import { onMount } from 'svelte';
-	import { Popover } from 'bits-ui';
+	import { NavigationMenu } from 'bits-ui';
 	import { ChevronDown } from '@lucide/svelte';
 	import { ThemeIcon } from '$lib/components/ui/theme';
 	import { Logo } from '$lib/components/ui/logo';
@@ -17,8 +17,7 @@
 	import { ASSISTANT_ROLES } from '$lib/data/assistant-roles';
 	import { SOLUTIONS_NAV_GROUPS } from '$lib/data/solutions-nav';
 
-	let isAssistantsOpen = $state(false);
-	let isSolutionsOpen = $state(false);
+	let openMenu = $state('');
 	let scrollY = $state(0);
 
 	let navContainerEl = $state<HTMLElement | null>(null);
@@ -36,6 +35,10 @@
 	function isActivePrefix(prefix: string) {
 		const path = page.url.pathname;
 		return path.startsWith(prefix);
+	}
+
+	function dismissOutside(event: PointerEvent) {
+		if (!navContainerEl?.contains(event.target as Node)) openMenu = '';
 	}
 
 	const activeNavIndex = $derived.by(() => {
@@ -73,8 +76,7 @@
 	onMount(() => {
 		const observer = new ResizeObserver(() => {
 			if (!navContainerEl?.clientWidth) {
-				isAssistantsOpen = false;
-				isSolutionsOpen = false;
+				openMenu = '';
 			}
 			measureIndicator();
 		});
@@ -87,180 +89,194 @@
 <svelte:window bind:scrollY />
 
 <header
-	class="absolute inset-x-0 top-0 z-50 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] [view-transition-name:site-header] lg:fixed lg:top-[max(0.75rem,env(safe-area-inset-top))] lg:right-[max(0.75rem,env(safe-area-inset-right))] lg:left-[max(0.75rem,env(safe-area-inset-left))] lg:p-0"
+	class="absolute inset-x-0 top-0 z-50 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] lg:fixed lg:top-[max(0.75rem,env(safe-area-inset-top))] lg:right-[max(0.75rem,env(safe-area-inset-right))] lg:left-[max(0.75rem,env(safe-area-inset-left))] lg:p-0"
 >
-	<nav
-		aria-label={m.nav_mainnavigation()}
-		class={cn(
-			'duration-fast relative flex h-14 items-center justify-center transition-[background-color,box-shadow] lg:h-16 lg:justify-between lg:rounded-2xl lg:px-5',
-			scrollY > 0 && 'lg:glass lg:border-surface-border lg:shadow-soft lg:border'
-		)}
-	>
+	<div class="relative isolate flex h-14 items-center justify-center lg:h-16 lg:justify-between lg:px-5">
+		<div
+			aria-hidden="true"
+			class={cn(
+				'duration-fast pointer-events-none absolute inset-0 -z-10 hidden rounded-2xl transition-[background-color,box-shadow] [view-transition-name:site-header] lg:block',
+				scrollY > 0 && 'glass border-surface-border shadow-soft border'
+			)}
+		></div>
 		<Logo href="/" current={isActive('/')} />
 
-		<div bind:this={navContainerEl} class="relative hidden items-center gap-1 lg:flex">
-			{#if indicatorReady && activeNavIndex >= 0}
-				<div
-					class="bg-muted ease-spring duration-fast pointer-events-none absolute inset-y-0 rounded-full transition-[left,width]"
-					style:left="{indicatorLeft}px"
-					style:width="{indicatorWidth}px"
-				></div>
-			{/if}
-
-			<a
-				bind:this={navItemEls[0]}
-				href="/platform"
-				aria-current={isActive('/platform') ? 'page' : undefined}
-				data-pressable
-				class={cn(
-					'relative rounded-full px-4 py-2 text-sm font-medium transition-colors',
-					isActive('/platform') ? 'text-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
-				)}
-			>
-				{m.website_nav_platform()}
-			</a>
-
-			<a
-				bind:this={navItemEls[1]}
-				href="/technology"
-				aria-current={isActive('/technology') ? 'page' : undefined}
-				data-pressable
-				class={cn(
-					'relative rounded-full px-4 py-2 text-sm font-medium transition-colors',
-					isActive('/technology') ? 'text-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
-				)}
-			>
-				{m.website_nav_technology()}
-			</a>
-
-			<Popover.Root bind:open={isSolutionsOpen}>
-				<Popover.Trigger
-					bind:ref={navItemEls[2]}
-					data-pressable
-					aria-current={isActivePrefix('/solutions') ? 'page' : undefined}
-					class={cn(
-						'relative flex cursor-pointer items-center gap-1 rounded-full px-4 py-2 text-sm font-medium transition-colors',
-						isActivePrefix('/solutions')
-							? 'text-foreground'
-							: 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
-					)}
-				>
-					{m.website_nav_solutions()}
-					<ChevronDown
-						class={cn('h-3.5 w-3.5 transition-transform', isSolutionsOpen && 'rotate-180')}
+		<NavigationMenu.Root bind:value={openMenu} aria-label={m.nav_mainnavigation()} class="hidden lg:flex">
+			<NavigationMenu.List bind:ref={navContainerEl} class="relative flex items-center gap-1">
+				{#if indicatorReady && activeNavIndex >= 0}
+					<li
 						aria-hidden="true"
-					/>
-				</Popover.Trigger>
-				<Popover.Portal>
-					<Popover.Content
-						side="bottom"
-						sideOffset={24}
-						class="dropdown-panel glass border-border shadow-soft-lg z-50 w-[720px] rounded-xl border p-3"
+						class="bg-muted ease-spring duration-fast pointer-events-none absolute inset-y-0 rounded-full transition-[left,width]"
+						style:left="{indicatorLeft}px"
+						style:width="{indicatorWidth}px"
+					></li>
+				{/if}
+
+				<NavigationMenu.Item>
+					<NavigationMenu.Link
+						bind:ref={navItemEls[0]}
+						href="/platform"
+						active={isActive('/platform')}
+						data-pressable
+						class={cn(
+							'relative inline-flex items-center rounded-full px-4 py-2 text-sm font-medium transition-colors pointer-coarse:min-h-11',
+							isActive('/platform')
+								? 'text-foreground'
+								: 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
+						)}
 					>
-						{#each SOLUTIONS_NAV_GROUPS as group, groupIndex (group.key)}
-							<p
-								class={cn(
-									'text-muted-foreground px-3 pb-2 text-xs font-semibold tracking-wider uppercase',
-									groupIndex === 0 ? 'pt-1' : 'border-border mt-2 border-t pt-3'
-								)}
-							>
-								{group.heading()}
-							</p>
+						{m.website_nav_platform()}
+					</NavigationMenu.Link>
+				</NavigationMenu.Item>
+
+				<NavigationMenu.Item>
+					<NavigationMenu.Link
+						bind:ref={navItemEls[1]}
+						href="/technology"
+						active={isActive('/technology')}
+						data-pressable
+						class={cn(
+							'relative inline-flex items-center rounded-full px-4 py-2 text-sm font-medium transition-colors pointer-coarse:min-h-11',
+							isActive('/technology')
+								? 'text-foreground'
+								: 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
+						)}
+					>
+						{m.website_nav_technology()}
+					</NavigationMenu.Link>
+				</NavigationMenu.Item>
+
+				<NavigationMenu.Item value="solutions">
+					<NavigationMenu.Trigger
+						bind:ref={navItemEls[2]}
+						data-pressable
+						aria-current={isActivePrefix('/solutions') ? 'page' : undefined}
+						class={cn(
+							'relative flex cursor-pointer items-center gap-1 rounded-full px-4 py-2 text-sm font-medium transition-colors pointer-coarse:min-h-11',
+							isActivePrefix('/solutions')
+								? 'text-foreground'
+								: 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
+						)}
+					>
+						{m.website_nav_solutions()}
+						<ChevronDown
+							class={cn('h-3.5 w-3.5 transition-transform', openMenu === 'solutions' && 'rotate-180')}
+							aria-hidden="true"
+						/>
+					</NavigationMenu.Trigger>
+					<NavigationMenu.Content
+						onInteractOutside={dismissOutside}
+						class="absolute top-full left-1/2 z-50 w-[720px] -translate-x-1/2 pt-6"
+					>
+						<div
+							class="glass border-border shadow-soft-lg max-h-[calc(100dvh-7rem)] overflow-y-auto rounded-xl border p-3"
+						>
+							{#each SOLUTIONS_NAV_GROUPS as group, groupIndex (group.key)}
+								<p
+									class={cn(
+										'text-muted-foreground px-3 pb-2 text-xs font-semibold tracking-wider uppercase',
+										groupIndex === 0 ? 'pt-1' : 'border-border mt-2 border-t pt-3'
+									)}
+								>
+									{group.heading()}
+								</p>
+								<div class="grid grid-cols-3 gap-1">
+									{#each group.entries as entry (entry.href)}
+										<NavigationMenu.Link
+											href={entry.href}
+											active={isActive(entry.href)}
+											data-pressable
+											class="hover:bg-muted flex items-center gap-3 rounded-full px-3 py-2.5 transition-colors"
+										>
+											<div
+												class={cn(
+													'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white',
+													entry.colorClass
+												)}
+											>
+												<entry.icon class="h-4 w-4" aria-hidden="true" />
+											</div>
+											<div class="min-w-0">
+												<p class="text-foreground text-sm font-medium">{entry.label()}</p>
+												<p class="text-muted-foreground truncate text-xs">{entry.tagline()}</p>
+											</div>
+										</NavigationMenu.Link>
+									{/each}
+								</div>
+							{/each}
+						</div>
+					</NavigationMenu.Content>
+				</NavigationMenu.Item>
+
+				<NavigationMenu.Item value="assistants">
+					<NavigationMenu.Trigger
+						bind:ref={navItemEls[3]}
+						data-pressable
+						aria-current={isActivePrefix('/assistants') ? 'page' : undefined}
+						class={cn(
+							'relative flex cursor-pointer items-center gap-1 rounded-full px-4 py-2 text-sm font-medium transition-colors pointer-coarse:min-h-11',
+							isActivePrefix('/assistants')
+								? 'text-foreground'
+								: 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
+						)}
+					>
+						{m.website_nav_assistants()}
+						<ChevronDown
+							class={cn('h-3.5 w-3.5 transition-transform', openMenu === 'assistants' && 'rotate-180')}
+							aria-hidden="true"
+						/>
+					</NavigationMenu.Trigger>
+					<NavigationMenu.Content
+						onInteractOutside={dismissOutside}
+						class="absolute top-full left-1/2 z-50 w-[720px] -translate-x-1/2 pt-6"
+					>
+						<div
+							class="glass border-border shadow-soft-lg max-h-[calc(100dvh-7rem)] overflow-y-auto rounded-xl border p-3"
+						>
 							<div class="grid grid-cols-3 gap-1">
-								{#each group.entries as entry (entry.href)}
-									<a
-										href={entry.href}
-										aria-current={isActive(entry.href) ? 'page' : undefined}
-										onclick={() => (isSolutionsOpen = false)}
+								{#each ASSISTANT_ROLES as role (role.slug)}
+									{@const roleMsgs = websiteRoleMessages(role.i18nKey)}
+									<NavigationMenu.Link
+										href={`/assistants/${role.slug}`}
+										active={isActive(`/assistants/${role.slug}`)}
 										data-pressable
 										class="hover:bg-muted flex items-center gap-3 rounded-full px-3 py-2.5 transition-colors"
 									>
 										<div
 											class={cn(
 												'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white',
-												entry.colorClass
+												role.colorClass
 											)}
 										>
-											<entry.icon class="h-4 w-4" aria-hidden="true" />
+											<role.icon class="h-4 w-4" aria-hidden="true" />
 										</div>
 										<div class="min-w-0">
-											<p class="text-foreground text-sm font-medium">{entry.label()}</p>
-											<p class="text-muted-foreground truncate text-xs">{entry.tagline()}</p>
+											<p class="text-foreground text-sm font-medium">{roleMsgs?.name()}</p>
+											<p class="text-muted-foreground truncate text-xs">{roleMsgs?.tagline()}</p>
 										</div>
-									</a>
+									</NavigationMenu.Link>
 								{/each}
 							</div>
-						{/each}
-					</Popover.Content>
-				</Popover.Portal>
-			</Popover.Root>
-
-			<Popover.Root bind:open={isAssistantsOpen}>
-				<Popover.Trigger
-					bind:ref={navItemEls[3]}
-					data-pressable
-					aria-current={isActivePrefix('/assistants') ? 'page' : undefined}
-					class={cn(
-						'relative flex cursor-pointer items-center gap-1 rounded-full px-4 py-2 text-sm font-medium transition-colors',
-						isActivePrefix('/assistants')
-							? 'text-foreground'
-							: 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
-					)}
-				>
-					{m.website_nav_assistants()}
-					<ChevronDown
-						class={cn('h-3.5 w-3.5 transition-transform', isAssistantsOpen && 'rotate-180')}
-						aria-hidden="true"
-					/>
-				</Popover.Trigger>
-				<Popover.Portal>
-					<Popover.Content
-						side="bottom"
-						sideOffset={24}
-						class="dropdown-panel glass border-border shadow-soft-lg z-50 w-[720px] rounded-xl border p-3"
-					>
-						<div class="grid grid-cols-3 gap-1">
-							{#each ASSISTANT_ROLES as role (role.slug)}
-								{@const roleMsgs = websiteRoleMessages(role.i18nKey)}
-								<a
-									href={`/assistants/${role.slug}`}
-									aria-current={isActive(`/assistants/${role.slug}`) ? 'page' : undefined}
-									onclick={() => (isAssistantsOpen = false)}
-									data-pressable
-									class="hover:bg-muted flex items-center gap-3 rounded-full px-3 py-2.5 transition-colors"
-								>
-									<div
-										class={cn(
-											'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white',
-											role.colorClass
-										)}
-									>
-										<role.icon class="h-4 w-4" aria-hidden="true" />
-									</div>
-									<div class="min-w-0">
-										<p class="text-foreground text-sm font-medium">{roleMsgs?.name()}</p>
-										<p class="text-muted-foreground truncate text-xs">{roleMsgs?.tagline()}</p>
-									</div>
-								</a>
-							{/each}
 						</div>
-					</Popover.Content>
-				</Popover.Portal>
-			</Popover.Root>
+					</NavigationMenu.Content>
+				</NavigationMenu.Item>
 
-			<a
-				bind:this={navItemEls[4]}
-				href="/pricing"
-				aria-current={isActive('/pricing') ? 'page' : undefined}
-				data-pressable
-				class={cn(
-					'relative rounded-full px-4 py-2 text-sm font-medium transition-colors',
-					isActive('/pricing') ? 'text-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
-				)}
-			>
-				{m.website_nav_pricing()}
-			</a>
-		</div>
+				<NavigationMenu.Item>
+					<NavigationMenu.Link
+						bind:ref={navItemEls[4]}
+						href="/pricing"
+						active={isActive('/pricing')}
+						data-pressable
+						class={cn(
+							'relative inline-flex items-center rounded-full px-4 py-2 text-sm font-medium transition-colors pointer-coarse:min-h-11',
+							isActive('/pricing') ? 'text-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
+						)}
+					>
+						{m.website_nav_pricing()}
+					</NavigationMenu.Link>
+				</NavigationMenu.Item>
+			</NavigationMenu.List>
+		</NavigationMenu.Root>
 
 		<div class="hidden items-center gap-3 lg:flex">
 			<button
@@ -283,5 +299,5 @@
 				</Button>
 			{/if}
 		</div>
-	</nav>
+	</div>
 </header>

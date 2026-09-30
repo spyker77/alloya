@@ -1,9 +1,9 @@
 import asyncio
 import contextlib
 import logging
-import math
 from collections import deque
 
+from src.ai.models import stt_billed_seconds
 from src.enums.telephony import AudioSourceEnum, SpeakerEnum
 from src.infrastructure.transcription import (
     STT_STREAM_TIMEOUT_SECONDS,
@@ -19,7 +19,6 @@ TRANSCRIBED_LEGS: dict[AudioSourceEnum, SpeakerEnum] = {
     AudioSourceEnum.OPERATOR: SpeakerEnum.OPERATOR,
 }
 
-BILLING_BLOCK_SECONDS = 15
 PCM16_BYTES_PER_SAMPLE = 2
 
 MAX_QUEUED_SECONDS = 5
@@ -63,9 +62,7 @@ class TranscribedLeg:
     def billed_seconds(self) -> float:
         if not self.ever_opened:
             return 0.0
-        return (
-            max(1, math.ceil(self.sent_bytes / self.bytes_per_second / BILLING_BLOCK_SECONDS)) * BILLING_BLOCK_SECONDS
-        )
+        return stt_billed_seconds(self.sent_bytes / self.bytes_per_second)
 
     async def _pump(self) -> None:
         while True:

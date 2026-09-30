@@ -129,6 +129,7 @@ class CostCategoryEnum(StrEnum):
     KB_RETRIEVAL = "kb_retrieval"
     TOOL_SELECTION = "tool_selection"
     SPEECH_SYNTHESIS = "speech_synthesis"
+    SPEECH_RECOGNITION = "speech_recognition"
 
 
 REVENUE_COST_CATEGORIES = frozenset({CostCategoryEnum.CUSTOMER_CALL_CHARGE})
@@ -153,6 +154,7 @@ VENDOR_SPEND_CATEGORIES = frozenset(
         CostCategoryEnum.KB_RETRIEVAL,
         CostCategoryEnum.TOOL_SELECTION,
         CostCategoryEnum.SPEECH_SYNTHESIS,
+        CostCategoryEnum.SPEECH_RECOGNITION,
     }
 )
 

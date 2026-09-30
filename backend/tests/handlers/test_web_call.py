@@ -1354,7 +1354,7 @@ async def test_supervisor_debounce_cancels_in_flight_decision(monkeypatch):
         await asyncio.sleep(5)
         return None
 
-    monkeypatch.setattr(handler, "_run_control", _slow)
+    monkeypatch.setattr(handler, "_cp_classify", _slow)
     transcription = "conversation.item.input_audio_transcription.completed"
 
     await handler._handle_openai_message({"type": transcription, "transcript": "первый запрос"})
@@ -1367,6 +1367,7 @@ async def test_supervisor_debounce_cancels_in_flight_decision(monkeypatch):
     assert first.cancelled()
 
     handler._control_task.cancel()
+    await asyncio.gather(handler._control_task, return_exceptions=True)
 
 
 async def test_web_call_records_session_cost(test_user, db_session):
@@ -1498,7 +1499,7 @@ async def test_a_forced_end_delivers_its_last_transcript_and_call_ended_while_th
     provider = AsyncMock()
     provider.state.name = "OPEN"
     provider.close = AsyncMock(side_effect=closed.set)
-    monkeypatch.setattr("src.handlers.web_call.connect_realtime_ws", AsyncMock(return_value=provider))
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=provider))
     monkeypatch.setattr(handler, "initialize_session", AsyncMock())
     monkeypatch.setattr(handler, "_record_session_cost", AsyncMock())
 
@@ -2547,7 +2548,7 @@ async def test_web_finalize_settles_a_consented_callback_before_draining(monkeyp
     monkeypatch.setattr(handler, "_record_session_cost", AsyncMock())
     provider = AsyncMock()
     provider.state.name = "OPEN"
-    monkeypatch.setattr("src.handlers.web_call.connect_realtime_ws", AsyncMock(return_value=provider))
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=provider))
 
     await handler.handle_session()
 

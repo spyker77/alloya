@@ -39,8 +39,8 @@ describe('app shell accessibility', () => {
 	it('marks current destinations on desktop, mobile, and website navigation', () => {
 		expect(DASHBOARD_LAYOUT).toContain('aria-current={isActive');
 		expect(BOTTOM_TABS).toContain('aria-current={isActive');
-		expect(WEBSITE_HEADER).toContain("aria-current={isActive('/platform')");
-		expect(WEBSITE_HEADER).toContain("aria-current={isActive('/technology')");
+		expect(WEBSITE_HEADER).toContain("active={isActive('/platform')}");
+		expect(WEBSITE_HEADER).toContain("active={isActive('/technology')}");
 	});
 
 	it('uses the same rejection-safe transition coordinator on both app shells', () => {

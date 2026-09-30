@@ -6,6 +6,8 @@ import pytest
 
 from src.ai.prompt_assembler import NO_EXTERNAL_WRITES_RULE
 from src.enums.assistant import FirstMessageModeEnum
+from src.handlers.call_helpers.provider import provider_event
+from src.handlers.call_helpers.realtime_provider import CascadeProvider, YandexRealtimeProvider
 from src.handlers.call_helpers.session import (
     BROWSER_AUDIO_FORMAT,
     TELEPHONY_AUDIO_FORMAT,
@@ -15,7 +17,8 @@ from src.handlers.call_helpers.session import (
 )
 from src.handlers.call_helpers.state import CallState
 from src.handlers.call_helpers.tool_classification import classify_tools
-from tests.handlers._factories import make_call_handler, make_call_row
+from src.handlers.call_helpers.tool_dispatch import file_search_realtime
+from tests.handlers._factories import make_call_handler, make_call_row, make_web_handler
 
 
 def _real_handler(
@@ -202,6 +205,7 @@ def test_every_provider_session_carries_the_effective_catalog_policy():
     policy = "Помогай по доступным фактам"
     for tools, can_write in (
         ([], False),
+        ([file_search_realtime("vs-read-only")], False),
         ([{"name": "crm_search", "writes_external": False}], False),
         ([{"name": "crm_book", "writes_external": True}], True),
         ([{"name": "mcp_unclassified"}], True),
@@ -225,6 +229,26 @@ def test_every_provider_session_carries_the_effective_catalog_policy():
             assert update["session"]["tools"] == [
                 {k: v for k, v in tool.items() if k != "writes_external"} for tool in tools
             ]
+
+
+@pytest.mark.parametrize("factory", [make_web_handler, make_call_handler], ids=["web", "telephony"])
+@pytest.mark.parametrize("provider", [YandexRealtimeProvider, CascadeProvider], ids=["realtime", "cascade"])
+async def test_knowledge_only_handlers_keep_the_no_external_action_policy(monkeypatch, factory, provider):
+    handler = factory()
+    handler.realtime = provider()
+    dispatcher = handler._cp_tool_dispatcher
+    dispatcher.has_knowledge = dispatcher.knowledge_checked = True
+    dispatcher.vector_store_id = "vs-read-only"
+    monkeypatch.setattr(dispatcher, "_integration_tool_definitions", AsyncMock(return_value=[]))
+    monkeypatch.setattr(dispatcher, "_mcp_tool_definitions", AsyncMock(return_value=[]))
+    connection = AsyncMock()
+    await handler._cp_push_session_update(connection, None, "Помоги по базе", True)
+    session = provider_event(connection.send.await_args.args[0])["session"]
+    assert NO_EXTERNAL_WRITES_RULE in session["instructions"]
+    assert session["tools"] == [
+        {"type": "function", "name": "file_search", "description": "vs-read-only", "parameters": {}}
+    ]
+    assert handler._cp_tools.writes == frozenset()
 
 
 async def test_initialize_session_folds_opening_line_into_first_push_only():

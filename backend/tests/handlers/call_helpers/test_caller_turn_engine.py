@@ -5,6 +5,7 @@ import pytest
 from src.ai.eou.detector import SAMPLE_RATE, WINDOW_SAMPLES
 from src.config import CONFIG
 from src.enums.assistant import EndpointReasonEnum
+from src.handlers.call_helpers.caller_replay import CallerReplay
 from src.handlers.call_helpers.caller_turn_engine import (
     EOU_WINDOW_SECONDS,
     CallerResumedAfterCommit,
@@ -54,7 +55,11 @@ class FakeClock:
 
 
 def engine(clock=None, echo_free_input=True):
-    return CallerTurnEngine(clock=clock or FakeClock(), echo_free_input=echo_free_input)
+    return CallerTurnEngine(
+        clock=clock or FakeClock(),
+        echo_free_input=echo_free_input,
+        reasks_unanswered_requests=True,
+    )
 
 
 def kinds(intents):
@@ -127,6 +132,53 @@ def test_onset_lookback_bounds_large_transport_chunks_without_losing_their_tail(
 
     assert forwarded.frames == (audio[-RATE * MANUAL_SPEECH_LOOKBACK_MS // 1000 * 2 :], FRAME)
     assert forwarded.speech_frames == 2
+
+
+def test_pending_commit_continuation_preserves_unsubmitted_audio_without_minting_speech_credit():
+    for echo_free in (False, True):
+        for chunk_ms in (20, 400):
+            clock = FakeClock()
+            e = engine(clock, echo_free_input=echo_free)
+            reach_endpointing(e)
+            e.endpoint_scored(e.score_in_flight, True, 0.99)
+            e.reply_started()
+            frames = [index.to_bytes(2, "little") * (RATE * chunk_ms // 1000) for index in range(1, 5)]
+            for frame in frames:
+                assert not take(e.caller_audio(frame, RATE), ForwardCallerAudio)
+            clock.advance_ms(400)
+
+            intents = e.voice_started()
+            forwarded = take(intents, ForwardCallerAudio)[0]
+
+            assert kinds(intents)[:2] == [NotifyCallerSpeaking, CallerResumedAfterCommit]
+            assert b"".join(forwarded.frames) == b"".join(frames)
+            replay = CallerReplay(30)
+            replay.forwarded(forwarded.frames, RATE, forwarded.speech_frames)
+            replay.committed()
+            credit = min(len(b"".join(frames)) / (RATE * 2), MANUAL_SPEECH_LOOKBACK_MS / 1000)
+            assert replay.settled().consumed_speech_seconds == pytest.approx(credit)
+            assert take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0].frames == (FRAME,)
+
+
+def test_pending_commit_audio_cannot_survive_a_reply_session_or_own_speech_boundary():
+    for boundary in ("reply_finished", "session_replaced", "self_speech_started", "playout_started"):
+        clock = FakeClock()
+        e = engine(clock)
+        reach_endpointing(e)
+        e.endpoint_scored(e.score_in_flight, True, 0.99)
+        getattr(e, boundary)()
+        if boundary == "self_speech_started":
+            e.self_speech_finished()
+        if boundary == "playout_started":
+            e.playout_finished()
+        e.reply_started()
+        frames = [index.to_bytes(2, "little") * 160 for index in range(1, 41)]
+        for frame in frames:
+            e.caller_audio(frame, RATE)
+
+        assert not take(e.voice_started(), ForwardCallerAudio)
+        forwarded = take(e.caller_audio(FRAME, RATE), ForwardCallerAudio)[0]
+        assert forwarded.frames == (*frames[-MANUAL_SPEECH_LOOKBACK_MS // 20 :], FRAME)
 
 
 def test_an_unfinished_utterance_is_left_open_and_rescored_rather_than_cut_off(monkeypatch):
@@ -754,6 +806,15 @@ def test_a_stalled_reply_is_reasked_exactly_once():
     assert early == []
     assert take(due, RequestReply)[0].kind is ReplyKindEnum.REASK
     assert again == []
+
+
+def test_a_provider_that_coalesces_requests_is_never_reasked():
+    clock = FakeClock()
+    e = CallerTurnEngine(clock=clock, echo_free_input=True, reasks_unanswered_requests=False)
+    reach_endpointing(e)
+    e.endpoint_scored(e.score_in_flight, True, 0.9)
+    clock.advance_ms(MANUAL_REASK_AFTER_MS * 3)
+    assert e.tick() == []
 
 
 def test_a_reply_request_sent_later_restarts_the_reask_window():

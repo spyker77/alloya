@@ -7,6 +7,8 @@ from uuid import uuid4
 import orjson
 from sqlalchemy import select
 
+from src.ai.agents.control_agent import ControlAction
+from src.ai.control import ControlOutcome
 from src.ai.tool_call_parsing import FILE_SEARCH_TOOL_NAME
 from src.enums.assistant import YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.telephony import CallDirectionEnum, MessageKindEnum, SpeakerEnum
@@ -313,7 +315,7 @@ class ParityLeg:
             await self.h._handle_provider_error_event(payload)
 
     async def apply_end(self) -> None:
-        await self.h._apply_end_decision()
+        await self.h._apply_end_decision(ControlOutcome(ControlAction.END, None, None))
 
     def set_ending(self) -> None:
         if self.name == "web":
@@ -551,21 +553,18 @@ class TeamLeg:
         )
 
     def reply_driven(self) -> bool:
-        return any(
-            c.args and orjson.loads(c.args[0]).get("type") == "response.create"
-            for c in self.h.provider_ws.send.call_args_list
-        )
+        return any(frame.get("type") == "response.create" for frame in wire_frames(self.h.provider_ws))
 
     def session_updates(self) -> list[dict]:
-        sent = [orjson.loads(c.args[0]) for c in self.h.provider_ws.send.call_args_list if c.args]
+        sent = wire_frames(self.h.provider_ws)
         return [p for p in sent if p.get("type") == "session.update"]
 
     def forced_steering(self) -> list[dict]:
-        sent = [orjson.loads(c.args[0]) for c in self.h.provider_ws.send.call_args_list if c.args]
+        sent = wire_frames(self.h.provider_ws)
         return [p for p in sent if p.get("type") == "response.create" and p.get("response")]
 
     def steering_directives(self) -> list[str | None]:
-        sent = [orjson.loads(c.args[0]) for c in self.h.provider_ws.send.call_args_list if c.args]
+        sent = wire_frames(self.h.provider_ws)
         requests = [p for p in sent if p.get("type") == "response.create"]
         return [
             directive

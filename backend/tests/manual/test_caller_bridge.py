@@ -15,10 +15,10 @@ import pytest
 from tests.manual import _caller_bridge as bridge
 from tests.manual import _web_call as web_call
 from tests.manual import check_data_capture as capture
-from tests.manual._caller_stream import AudioBuffer, CallerModel
+from tests.manual._caller_stream import AudioBuffer, CallerCoach, CallerModel
 
 GEMINI = bridge.GeminiCaller("test")
-REALTIME = bridge.OpenAICaller(CallerModel.REALTIME, "medium", ())
+REALTIME = bridge.OpenAICaller(CallerModel.REALTIME, "medium", (), CallerCoach.OFF)
 
 
 def connect_pair(monkeypatch, assistant, caller_socket):
@@ -342,6 +342,31 @@ def test_termination_source_and_pending_audio_are_observed_not_inferred(monkeypa
         assert {"type": "end"} in sent
 
 
+def test_bridge_retains_typed_tool_outcomes_without_treating_selection_as_execution(monkeypatch):
+    receipt = {
+        "type": "tool_call",
+        "name": "mcp_server_search",
+        "action_outcome": {
+            "assistant_id": "specialist",
+            "assistant_name": "Специалист",
+            "tool_name": "mcp_server_search",
+            "outcome": "blocked",
+            "summary": "Тестовый звонок",
+        },
+    }
+    run, _ = asyncio.run(
+        observed_bridge(
+            monkeypatch,
+            [receipt, {"type": "call_ended", "reason": "assistant_request"}],
+            [],
+            lambda *_: None,
+        )
+    )
+    assert receipt["name"] in run.conv.tools
+    outcomes = [event["action_outcome"] for event in run.events if event.get("action_outcome")]
+    assert outcomes == [receipt["action_outcome"]]
+
+
 def test_late_sequence_amendment_updates_its_original_row_but_keeps_raw_claims(monkeypatch):
     messages = [
         {"type": "transcript", "speaker": "assistant", "sequence": 4, "text": "Старая цена"},
@@ -380,7 +405,10 @@ def test_drain_failure_and_failure_during_cancellation_are_not_swallowed(monkeyp
         with monkeypatch.context() as patch:
             run, _ = asyncio.run(
                 observed_bridge(
-                    patch, [], [audio_message(b"\x01\x02" * 1000, True)], partial(fail_audio, during_cleanup)
+                    patch,
+                    [],
+                    [audio_message(b"\x01\x02" * 1000, True)],
+                    partial(fail_audio, during_cleanup),
                 )
             )
         assert "drain" in run.error
@@ -551,6 +579,29 @@ def test_capture_accepts_callback_with_normal_hangup_and_cleanup():
         assert asyncio.run(capture.score_case(case, run, now)) == []
 
 
+def test_capture_requires_a_complete_callback_confirmation_after_transcript_revisions():
+    case, successful, now = _callback_capture()
+    for failure in ("missing", "interrupted", "late_revision", "promise"):
+        run = deepcopy(successful)
+        confirmation = run.transcript_events[2]
+        if failure == "missing":
+            run.transcript_events.remove(confirmation)
+        elif failure == "interrupted":
+            confirmation["interrupted"] = True
+        elif failure == "late_revision":
+            run.transcript_events.append({**confirmation, "text": "готовы", "interrupted": True})
+        else:
+            confirmation["text"] = "Я передала ваш номер для перезвона — платформа сообщит о результате"
+        assert asyncio.run(capture.score_case(case, run, now)) == ["callback confirmation was not heard completely"], (
+            failure
+        )
+    run = deepcopy(successful)
+    confirmation = run.transcript_events[2]
+    confirmation["text"] = ""
+    run.transcript_events.append({**confirmation, "text": successful.transcript_events[2]["text"]})
+    assert asyncio.run(capture.score_case(case, run, now)) == []
+
+
 def test_capture_rejects_adverse_actions_despite_an_earlier_successful_notice():
     callback_capture = _callback_capture()
     case, successful, now = callback_capture
@@ -606,6 +657,7 @@ def test_capture_still_requires_callback_destination_time_and_readback(monkeypat
     run = deepcopy(successful)
     dated = next(case for case in capture.CASES if case.name == "time-tomorrow-afternoon")
     run.conv.notices = ["Перезвон 11.09 в 15:00 — в тестовом звонке не создаётся."]
+    run.transcript_events[2]["text"] = "Готово, перезвоним вам завтра в 15:00."
     assert asyncio.run(capture.score_case(dated, run, now)) == []
     run.conv.notices = ["Перезвон 11.09 в 16:00 — в тестовом звонке не создаётся."]
     assert any("time: want" in message for message in asyncio.run(capture.score_case(dated, run, now)))
@@ -637,6 +689,7 @@ def test_missing_and_mixed_costs_print_unknown_without_erasing_real_zero(monkeyp
                 ),
                 caller_usd=cost,
                 events=deepcopy(captured.events),
+                transcript_events=deepcopy(captured.transcript_events),
             )
             for cost in costs
         ]

@@ -111,12 +111,24 @@ describe('dashboard navigation completeness', () => {
 
 		expect(nav).toContain('min-h-0');
 		expect(nav).toContain('overflow-y-auto');
+		expect(nav).toContain('overflow-x-hidden');
+		expect(nav).toContain('[scrollbar-gutter:stable]');
 		expect(nav).toContain('flex-1');
+	});
+
+	it('shares the collapsed sizing and accessible label treatment across all sidebar controls', () => {
+		expect(LAYOUT.match(/SIDEBAR_ITEM_CLASS,/g)).toHaveLength(4);
+		expect(LAYOUT.match(/class=\{(?:cn\()?SIDEBAR_LABEL_CLASS/g)).toHaveLength(4);
+		expect(LAYOUT).toContain('group-data-[collapsed=true]/sidebar:opacity-0');
+		expect(LAYOUT).not.toContain('group-data-[collapsed=true]/sidebar:justify-center');
+		expect(LAYOUT).not.toMatch(/group-data-\[collapsed=true\]\/sidebar:px-/);
+		expect(LAYOUT).toContain('pointer-coarse:min-h-11');
+		expect(LAYOUT).not.toContain('max-w-0 opacity-0');
 	});
 
 	it('pins the sidebar header and footer so only the nav takes the squeeze', () => {
 		const aside = LAYOUT.slice(LAYOUT.indexOf('<aside'), LAYOUT.indexOf('</aside>'));
-		const header = aside.match(/<div class="flex h-16([^"]*)"/)?.[1] ?? '';
+		const header = aside.match(/<div\s+class="([^"]*\bh-16\b[^"]*)"/)?.[1] ?? '';
 		const footer = aside.slice(aside.indexOf('</nav>')).match(/<div class="([^"]+)"/)?.[1] ?? '';
 
 		expect(header).toContain('shrink-0');

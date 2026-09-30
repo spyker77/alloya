@@ -1,10 +1,8 @@
 import logging
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
-
-import orjson
 
 from src.ai.tool_call_parsing import RealtimeLeakGuard
 from src.handlers.call_helpers.turn_patience import unfinished_caller_turn
@@ -47,11 +45,16 @@ def truncate_command(intent: TruncateResponse) -> dict:
     }
 
 
-async def send_truncate(ws: Any, intent: TruncateResponse, label: str) -> bool:
+async def send_truncate(
+    ws: Any,
+    intent: TruncateResponse,
+    label: str,
+    send: Callable[[Any, dict], Awaitable[None]],
+) -> bool:
     if ws is None:
         return False
     try:
-        await ws.send(orjson.dumps(truncate_command(intent)).decode())
+        await send(ws, truncate_command(intent))
     except Exception:
         logger.warning(f"{label} - could not cut the provider's audio at {intent.audio_end_ms}ms", exc_info=True)
         return False

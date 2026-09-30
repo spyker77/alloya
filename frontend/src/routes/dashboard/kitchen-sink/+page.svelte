@@ -906,6 +906,11 @@
 
 	<section class="space-y-4">
 		<h2 class="text-xl font-semibold">Navigation and structure</h2>
+		<p class="text-muted-foreground text-sm">
+			The surrounding sidebar is the live specimen: check expanded and collapsed states in a short window, including
+			search, theme and account. Icons stay in place while the right edge contracts and labels fade; only the navigation
+			scrolls vertically. Website flyouts add delayed mouse hover without replacing touch or keyboard activation.
+		</p>
 		<Card>
 			<CardContent class="space-y-5 p-6">
 				<PageHeader backHref="/dashboard" title="Заголовок страницы">

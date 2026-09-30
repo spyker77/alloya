@@ -1,16 +1,20 @@
+import asyncio
 from datetime import timedelta
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from src.enums.campaign import CampaignStatusEnum
 from src.enums.telephony import CallSessionStatusEnum, CallStatusEnum, EndCallReasonEnum
+from src.infrastructure.db import async_session_maker
+from src.models.call import Call
 from src.models.call_session import CallSession
 from src.models.workspace import Workspace
 from src.services.call_session import HANDLER_ID, STALE_THRESHOLD_SECONDS, CallSessionService
 from src.services.campaign import CampaignService
 from src.utils.time_utils import utcnow
 from tests.conftest import active_session_for
+from tests.handlers._factories import make_call_row
 
 
 async def test_acquire_slot_creates_connecting_session(create_call, create_phone_number, test_user, db_session):
@@ -61,7 +65,7 @@ async def test_acquire_slot_is_idempotent_and_allows_the_owned_platform_caller_i
 async def test_activate_session_changes_status_to_active(create_call, create_phone_number, test_user, db_session):
     session_service = CallSessionService(db_session)
     phone = await create_phone_number()
-    call = await create_call(status=CallStatusEnum.QUEUED, phone_number_id=phone.id)
+    call = await create_call(status=CallStatusEnum.PROCESSING, phone_number_id=phone.id)
     await db_session.commit()
 
     await session_service.acquire_slot(
@@ -70,7 +74,7 @@ async def test_activate_session_changes_status_to_active(create_call, create_pho
         workspace_id=test_user.workspace_id,
     )
 
-    session = await session_service.activate_session(call.id)
+    session = await session_service.activate_session(call.id, call.assistant_config)
 
     assert session is not None
     assert session.status == CallSessionStatusEnum.ACTIVE
@@ -79,7 +83,7 @@ async def test_activate_session_changes_status_to_active(create_call, create_pho
 
 async def test_activate_session_returns_none_if_no_connecting_session(db_session):
     session_service = CallSessionService(db_session)
-    result = await session_service.activate_session(uuid4())
+    result = await session_service.activate_session(uuid4(), {})
 
     assert result is None
 
@@ -89,12 +93,69 @@ async def test_activate_session_has_one_owner(create_call, test_user, db_session
     service = CallSessionService(db_session)
     await service.acquire_slot(call.id, None, test_user.workspace_id)
 
-    first = await service.activate_session(call.id)
-    second = await service.activate_session(call.id)
+    first = await service.activate_session(call.id, call.assistant_config)
+    second = await service.activate_session(call.id, {"system_prompt": "Не должно попасть в звонок"})
 
     assert first is not None
     assert first.handler_id == HANDLER_ID
     assert second is None
+    await db_session.refresh(call)
+    assert call.assistant_config.get("system_prompt") != "Не должно попасть в звонок"
+
+
+async def test_runtime_configuration_is_persisted_only_by_the_independent_media_claimant(committed_billing_world):
+    configs = ({"system_prompt": "Первый"}, {"system_prompt": "Второй"})
+    for winner in (0, 1):
+        async with async_session_maker() as db:
+            call = make_call_row(
+                workspace_id=committed_billing_world.workspace_id,
+                assistant_id=None,
+                status=CallStatusEnum.PROCESSING,
+                assistant_config={"system_prompt": "Старый профиль"},
+            )
+            db.add(call)
+            await db.commit()
+            await CallSessionService(db).acquire_slot(call.id, None, call.workspace_id)
+            call_id = call.id
+
+        async with (
+            async_session_maker() as first,
+            async_session_maker() as second,
+            async_session_maker() as observer,
+        ):
+            owner, contender = (first, second) if winner == 0 else (second, first)
+            await owner.execute(select(Call).where(Call.id == call_id).with_for_update())
+            owner_pid = await owner.scalar(select(func.pg_backend_pid()))
+            contender_pid = await contender.scalar(select(func.pg_backend_pid()))
+            assert owner_pid != contender_pid
+            async with asyncio.TaskGroup() as tasks:
+                losing_claim = tasks.create_task(
+                    CallSessionService(contender).activate_session(call_id, configs[1 - winner])
+                )
+                async with asyncio.timeout(5):
+                    while owner_pid not in await observer.scalar(select(func.pg_blocking_pids(contender_pid))):
+                        await asyncio.sleep(0.01)
+                winning_claim = await CallSessionService(owner).activate_session(call_id, configs[winner])
+            assert winning_claim is not None
+            assert losing_claim.result() is None
+        async with async_session_maker() as db:
+            persisted = await db.get_one(Call, call_id)
+            sessions = list((await db.scalars(select(CallSession).where(CallSession.call_id == call_id))).all())
+            assert persisted.assistant_config == configs[winner]
+            assert len(sessions) == 1
+            assert sessions[0].status is CallSessionStatusEnum.ACTIVE
+
+
+async def test_terminal_media_admission_never_changes_the_profile(create_call, test_user, db_session):
+    call = await create_call(status=CallStatusEnum.COMPLETED)
+    original = dict(call.assistant_config)
+    service = CallSessionService(db_session)
+    await service.acquire_slot(call.id, None, test_user.workspace_id)
+
+    assert await service.activate_session(call.id, {"system_prompt": "Новый профиль"}) is None
+
+    await db_session.refresh(call)
+    assert call.assistant_config == original
 
 
 async def test_heartbeat_updates_timestamp(create_call, create_phone_number, test_user, db_session):
@@ -108,7 +169,7 @@ async def test_heartbeat_updates_timestamp(create_call, create_phone_number, tes
         phone_number_id=phone.id,
         workspace_id=test_user.workspace_id,
     )
-    await session_service.activate_session(call.id)
+    await session_service.activate_session(call.id, call.assistant_config)
 
     result = await session_service.heartbeat(call.id)
 

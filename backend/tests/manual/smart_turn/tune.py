@@ -31,10 +31,8 @@ CONDITIONS = {
     "clean-16k": lambda a: a,
     "via-8k": degrade_via_8k,
     "8k+noise10dB": lambda a: add_noise(degrade_via_8k(a), 10),
-    "via-leg-none": lambda a: through_carrier_leg(a, False, False),
-    "via-leg-aec": lambda a: through_carrier_leg(a, True, False),
-    "via-leg-ns": lambda a: through_carrier_leg(a, False, True),
-    "via-leg": lambda a: through_carrier_leg(a, True, True),
+    "via-leg-none": lambda a: through_carrier_leg(a, False),
+    "via-leg": lambda a: through_carrier_leg(a, True),
 }
 
 

@@ -16,7 +16,6 @@ from scripts.review_evaluation import extract_replay
 from src.ai.agents.control_agent import CallerIntentEnum, ControlAction
 from src.ai.control import ControlOutcome
 from src.enums.telephony import EndCallReasonEnum, SpeakerEnum
-from src.handlers import web_call as web_call_module
 from src.handlers.call_helpers import control_plane as control_plane_module
 from src.handlers.call_helpers.caller_turn_engine import CallerTurnState, ScoreEndpoint
 from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
@@ -221,17 +220,19 @@ PROVIDER_INTERNAL_ERROR = {
 
 @pytest.mark.parametrize("drop", [True, False], ids=["dropped", "closed-cleanly"])
 async def test_telephony_ends_the_call_after_its_audio_when_the_provider_session_goes(drop):
-    h = _telephony_handler()
-    h.request_hangup = AsyncMock()
-    tape = _Tape([_audio("A", _PCM24)], drop_at_end=drop)
-    h.provider_ws = tape
+    for premature_finalization in (False, True):
+        h = _telephony_handler()
+        h.request_hangup = AsyncMock()
+        if premature_finalization:
+            h._cp_on_receive_fatal = h.finalize_call_once
+        h.provider_ws = _Tape([_audio("A", _PCM24)], drop_at_end=drop)
 
-    await h.receive_from_provider()
+        await h.receive_from_provider()
 
-    assert h.telephony.send_audio.await_count == 1
-    assert h.hangup_state.provider_error is True
-    h.request_hangup.assert_awaited_once()
-    h.finalize_call_once.assert_not_awaited()
+        assert h.telephony.send_audio.await_count == 1
+        assert h.hangup_state.provider_error is not premature_finalization
+        assert h.request_hangup.await_count == int(not premature_finalization)
+        assert h.finalize_call_once.await_count == int(premature_finalization)
 
 
 async def test_telephony_lets_a_goodbye_already_hanging_up_finish_when_the_provider_session_goes():
@@ -318,7 +319,7 @@ async def test_web_teardown_stops_a_provider_closed_drain_once_the_caller_has_le
     )
     h = _web_handler(OpenAIRealtimeProvider())
     tape = _Tape([_audio("A", base64.b64encode(b"\x01\x00" * 24000 * 10).decode())], drop_at_end=True)
-    monkeypatch.setattr(web_call_module, "connect_realtime_ws", AsyncMock(return_value=tape))
+    monkeypatch.setattr(control_plane_module, "connect_realtime_ws", AsyncMock(return_value=tape))
     draining = asyncio.Event()
     drain = h._drain_assistant_audio
 
@@ -1871,7 +1872,8 @@ async def test_new_speech_cannot_rebind_the_previous_reply_to_its_transcript(leg
 
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])
-async def test_an_announced_handoff_the_classifier_missed_is_rechecked_and_routed(leg: str):
+@pytest.mark.parametrize("intent", [CallerIntentEnum.QUESTION, CallerIntentEnum.ASIDE])
+async def test_an_announced_handoff_is_rechecked_before_routing(leg: str, intent: CallerIntentEnum):
     h, chunk, _texts = _delivery_leg(leg)
     h._cp_play_reengagement = AsyncMock(return_value=True)
     clock = _drive_clock(h)
@@ -1879,7 +1881,8 @@ async def test_an_announced_handoff_the_classifier_missed_is_rechecked_and_route
     h.assistant_config.teammates = [teammate]
     stay = ControlOutcome(action=ControlAction.STAY, target=None, usage=None)
     route = ControlOutcome(action=ControlAction.ROUTE, target=teammate, usage=None, confidence=1.0)
-    h._run_control = AsyncMock(side_effect=[stay, route])
+    recheck = route if intent is CallerIntentEnum.QUESTION else replace(stay, intent=intent)
+    h._run_control = AsyncMock(side_effect=[stay, recheck])
     h._apply_control_decision = AsyncMock()
     tape = _Tape(
         [
@@ -1900,7 +1903,61 @@ async def test_an_announced_handoff_the_classifier_missed_is_rechecked_and_route
 
     assert h._run_control.await_count == 2
     applied = [c.args[0] for c in h._apply_control_decision.await_args_list]
-    assert applied[-1] is route
+    if intent is CallerIntentEnum.QUESTION:
+        assert applied[-1] is route
+    else:
+        assert all(decision.action is ControlAction.STAY for decision in applied)
+        h._cp_play_reengagement.assert_not_awaited()
+
+
+@pytest.mark.parametrize("leg", ["web", "telephony"])
+@pytest.mark.parametrize("rechecked", [ControlAction.STAY, ControlAction.ROUTE])
+async def test_a_recheck_cannot_steer_a_session_replaced_while_it_ran(leg: str, rechecked: ControlAction):
+    h, chunk, _texts = _delivery_leg(leg)
+    h._cp_play_reengagement = AsyncMock(return_value=True)
+    clock = _drive_clock(h)
+    teammate = TeammateRef(assistant_id=uuid4(), name="QA Продажи", specialty="цены и тарифы")
+    h.assistant_config.teammates = [teammate]
+    stay = ControlOutcome(action=ControlAction.STAY, target=None, usage=None)
+    recheck = ControlOutcome(
+        action=rechecked,
+        target=teammate if rechecked is ControlAction.ROUTE else None,
+        usage=None,
+        confidence=1.0,
+    )
+    replacement = AsyncMock()
+    replacement.state = SimpleNamespace(name="OPEN")
+
+    async def control(messages, announced_handoff, context):
+        if not announced_handoff:
+            return stay
+        h.provider_ws = replacement
+        return recheck
+
+    h._run_control = AsyncMock(side_effect=control)
+    h._apply_control_decision = AsyncMock()
+    h._cp_keep_current_assistant = AsyncMock()
+    tape = _Tape(
+        [
+            {"type": "input_audio_buffer.speech_started"},
+            {"type": "input_audio_buffer.speech_stopped"},
+            _caller_said("Хочу узнать про тарифы и цены."),
+            {"type": "response.created"},
+            _audio("A", chunk),
+            _spoken("Секунду, передаю вас Ирине, она занимается тарифами — не кладите трубку."),
+        ]
+    )
+    h.provider_ws = tape
+
+    async for raw in tape:
+        await h._cp_dispatch_provider_event(raw)
+        clock.advance(0.4)
+    await h._cp_await_tail()
+
+    assert h._run_control.await_count == 2
+    assert recheck not in [c.args[0] for c in h._apply_control_decision.await_args_list]
+    h._cp_keep_current_assistant.assert_not_awaited()
+    replacement.send.assert_not_awaited()
 
 
 @pytest.mark.parametrize("leg", ["web", "telephony"])

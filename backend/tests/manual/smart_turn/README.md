@@ -37,8 +37,8 @@ PYTHONPATH=. uv run python -m tests.manual.smart_turn.tune --model output/smart-
 PYTHONPATH=. uv run --with pyarrow python -m tests.manual.smart_turn.tune --model output/smart-turn-v3.2.onnx \
   --data-dir output/stdata --lang eng --policy-sweep --condition via-8k --partial-rung-survival 1.0 0.10 0.03 \
   --candidate 0.99,0.96,0.77 --candidate 0.97,0.96,0.77
-# 6. the same clips through the telephony leg's own processing (AEC3, level-2 suppressor, resampler): the
-#    production condition is via-leg; via-leg-none / via-leg-aec / via-leg-ns isolate each stage
+# 6. the same clips through the telephony leg's level-2 suppressor and resampler:
+#    via-leg-none is the resampling control; via-leg adds suppression (not a complete SIP/PSTN replay)
 PYTHONPATH=. uv run python -m tests.manual.smart_turn.tune --model output/smart-turn-v3.2.onnx \
   --ru-cache-dir output/ru-corpus --policy-sweep --condition via-leg --holdout 0.5 --partial-rung-survival 1.0 0.10 0.03
 ```
@@ -96,7 +96,7 @@ scores materially worse than this table implies.
 
 ## Contents
 
-- `audio.py` — ffmpeg decode / 8k-telephony / noise helpers.
+- `_audio.py` — ffmpeg decode / 8k-telephony / noise helpers.
 - `ru_corpus.py` (the builder CLI; the corpus functions live in `_corpus.py`) — the **self-labelling Russian corpus**: TTS a full line, get word timestamps from STT, cut
   at boundaries whose label is not in doubt. No human, no VAD and no judge touches a label.
 - `yandex_eou.py` — scores SpeechKit's OWN `eou_classifier` on the same clips.
@@ -110,6 +110,166 @@ scores materially worse than this table implies.
 - `tune.py` — the threshold-tuning harness: sweeps P(complete) threshold on real clips across telephony
   conditions, prints the false-cutoff↔missed-endpoint tradeoff, and recommends an operating point per
   false-cutoff budget.
+
+## Frozen ElevenLabs v4 caller extension
+
+`voice_corpus --engine elevenlabs --phase freeze|generate|diagnose|settle` extends this corpus owner with
+fresh Russian caller texts. Freeze into an empty `mktemp -d backend/output/el-v4-holdout.XXXXXX` directory
+before generation. Each text has an intended complete/unfinished label and optional explicit unfinished
+prefixes; these are distinct from `_corpus.py:UTTERANCES` and `DISFLUENT_UTTERANCES`. All texts, labels,
+request settings/seeds, stock-voice metadata, model rates, source hashes and planned attempts are frozen.
+This is an author-written holdout against old calibration, not independently authored human evidence.
+
+| Existing matrix contract | Extension | Protected instrument boundary |
+| --- | --- | --- |
+| CA-01, CA-02 | Unfinished phrases and explicit prefix boundaries | A synthesized unfinished source must never inherit the old builder's complete label; a recognition mismatch cannot certify alignment |
+| CA-05, CA-15 | Fillers, hesitations and self-repair | Retain actual recognized words; TTS punctuation does not prove natural pauses |
+| CA-04, CA-53 | Unusual names, numbers and quiet corrections | Preserve recognition substitutions and deliberately reduced caller level |
+| CA-07 | Topic changes and return | Fresh wording only; offline endpoint scores cannot certify conversational context retention |
+| All extension rows | Failed/unstarted synthesis, quota lag, deterministic codec/noise reuse | One dispatch per attempt, no replacement retry; reserve credits before I/O, retain charge headers and reconcile delayed quota |
+
+The dedicated controls in `test_el_holdout.py` protect paid dispatch/persistence, frozen labels and noise
+replay. Existing detector/engine tests remain the policy owners. No production test seam is introduced.
+
+```sh
+PYTHONPATH=backend uv run --project backend python -m tests.manual.smart_turn.voice_corpus \
+  --engine elevenlabs --root backend/output/<new-run> --phase freeze \
+  --eou-model backend/output/<retained-fp32-model>.onnx
+PYTHONPATH=backend uv run --project backend python -m tests.manual.smart_turn.voice_corpus \
+  --engine elevenlabs --root backend/output/<new-run> --phase generate
+PYTHONPATH=backend uv run --project backend python -m tests.manual.smart_turn.voice_corpus \
+  --engine elevenlabs --root backend/output/<new-run> --phase diagnose
+PYTHONPATH=backend uv run --project backend python -m tests.manual.smart_turn.voice_corpus \
+  --engine elevenlabs --root backend/output/<new-run> --phase settle
+```
+
+ElevenLabs credentials are read without changing environment files. Missing credentials, unavailable v4/Russian,
+non-stock voices, enabled/unknown overage or insufficient included quota abort before spending. The fixed hard
+limits are 96 source attempts and 4,000 credits; the default 24 texts × three stock voices reserve 125% of
+the undiscounted, live-model character rate. No synthesis request is retried, including 429s or unknown network outcomes.
+An existing attempt record prevents resynthesis. Interrupted requests retain their reservation and uncertain
+charge. Charge headers, raw response bytes, clean PCM and every unstarted attempt remain under the run directory.
+Only `audio/pcm` and `audio/x-pcm` responses can become cached PCM; a compressed response retains its bytes
+and charge, fails the attempt and stops subsequent dispatch.
+`settle` is read-only and records bounded delayed quota samples; unchanged immediate quota is never zero spend.
+Concurrent account usage or a reset prevents exact run attribution. No overage is enabled.
+
+Diagnostics reuse `_corpus.py:transcribe_words`/`cut_at` and `noise_bank/_mixer.py` for G.711 and hashed DEMAND
+offsets. Clean recognition is separate from intended script labels. Only exact normalized recognition with
+usable timestamps certifies word cuts; mismatches and recognition errors remain in the denominator and carry
+unverified labels. Conditions reuse cached synthesis: clean 16 kHz, 8 kHz G.711, and street/café noise changing
+from 20 to 5 to 15 dB SNR. Quiet corrections have an explicit −12 dB gain, not a claimed TTS whisper.
+All conditions retain audio hashes, clipping counts, background offsets and seeds. Noise continues through
+the appended scoring pause; no new noise realization is drawn for a rung. Scores use the shipped detector
+and current default ladder only. Policy delays use the existing 86 ms offline inference assumption and
+900/1,800 ms caps; they are diagnostics, not measured live timing or acoustic-VAD admission.
+
+Live diagnosis requires the strict source freeze and a new diagnostic directory. After interruption,
+`_holdout_diagnostics.py:diagnose` can rebuild from retained recognition without any provider requests:
+
+```sh
+PYTHONPATH=backend uv run --project backend python -m tests.manual.smart_turn.voice_corpus \
+  --engine elevenlabs --root backend/output/<retained-run> --phase diagnose --diagnostic-mode cache-only
+```
+
+Cache-only recovery writes a separate `diagnostics-recovery-*` directory and labels the result derivative
+analysis. It retains the original manifest/cache, checks source snapshots, audio/model/noise hashes and
+recognition input identity, rejects incompatible sample-rate or diagnostic configuration, and records
+original/current analysis source hashes, changed files and recognition-cache hashes. Completed and failed
+recognition is reused; uncertain and unstarted recognition stays explicit and is never dispatched. The new
+instrument does not claim the original measurement implementation is unchanged or byte-identical.
+
+Stock voices may have non-Russian language/accent labels; retain them explicitly. Neither model agreement nor
+synthetic codec/noise establishes human speech, natural hesitation, native-Russian preference, real PSTN,
+full-conversation success or release clearance. No tuning, training, filter promotion or default/VAD change.
+Retain post-run analysis separately from raw capture; fixes to analysis never replace failed attempts.
+
+## Cached audio through the caller engine and complete conversations
+
+`voice_corpus --engine elevenlabs --phase screen` extends the existing diagnostic owner with a bounded
+`CallerTurnEngine` comparison. It verifies the frozen source/recognition, labels, clip/variant hashes and
+cached score configuration before using them. Twelve unverified full clips remain in the retained trace
+count, outside label aggregates; unavailable prefixes are not guessed. The cached classifier table and
+the actual engine traces are separate artifacts, with distinct denominators.
+
+```sh
+PYTHONPATH=backend uv run --project backend python -m tests.manual.smart_turn.voice_corpus \
+  --engine elevenlabs --phase screen --root backend/output/<corpus> \
+  --diagnostics backend/output/<corpus>/<completed-diagnostics> \
+  --candidate .97,.96,.90 --output backend/output/<new-screen-directory>
+```
+
+The screen feeds real retained PCM in 20 ms frames through `caller_vad.py:CallerVad` and
+`caller_turn_engine.py:CallerTurnEngine`, driven by a local clock. Activity intervals are scripted from
+verified cuts: this does not exercise APM/Silero acoustic admission. Scores use the shipped local model
+on the engine's actual PCM snapshots, cached by input hash within the run. `--score-cache <prior-screen>`
+reuses those threshold-independent local probabilities on identical PCM and model identity; the new
+run retains its own source snapshots. No provider, database or Docker access is needed.
+
+All eight verified prefixes get their same-recording remainder after 80/120/800/1100/1900 ms gaps.
+Both `echo_free_input` capabilities run; quiet corrections additionally run through four seconds of
+injected-speech ownership. The screen records speculative-score invalidation, commits, ordinary/extended
+caps, resume intents, provisional commits and forwarded-PCM coverage. Inference return assumes 86 ms;
+frame quantization and PCM conversion can change a score relative to the original classifier table.
+These are synthetic timing probes, not measured audible cuts. Provisional commits are left unconfirmed;
+there is no provider ASR, patience hold, text rejoin, reply spacing or answer playback in this lane.
+
+Prefix and full-remainder variants retain their original independently fitted noise beds. The join is
+synthetic and may have a background discontinuity. The 1900 ms pause adds 100 ms of zeros beyond the
+retained 1800 ms bed; terminal draining adds 400 ms of zeros. No recording is replaced.
+
+`--phase prepare-conversations --screen <completed-screen>`, with the same root/diagnostics and a new
+`--output`, writes a six-case bank and hash-checked 24 kHz WAVs, without synthesis. The selected account
+prefix covers G.711 pauses of 800/1100/1900 ms and a café 1100 ms control; quiet surname correction and
+digit correction add clean/G.711 continuations. Each case then asks for a receipt and how to collect the
+existing order, using cached recordings from the same voice. The fixture supplies the facts and exposes
+no integration/MCP/built-in writes.
+
+The prepared bank runs through the existing complete-conversation owner, not a second live driver:
+
+```sh
+make manual M=check_team_collaboration ARGS="--set caller-holdout \
+  --caller-bank output/<prepared-bank>/bank.json --runs 1 --output output/<new-live-result>.json"
+```
+
+This command is paid and belongs to the coordinated live-run owner. Six cases mean six calls per arm and
+repeat, in addition to any fixture/control work. State the bounded spend authority before running. The
+client never sets endpoint thresholds: main must record the served backend's effective configuration,
+models, hashes and arm identity, restart its controlled development backend when changing an arm, and
+keep production defaults unchanged. `--only` selects a smaller matched comparison.
+
+`_conversation_runner.py:recorded_clips` rejects changed PCM before opening a call. Its recorded branch
+uses `_caller_bridge.py:recorded_web_call` for paced playback and WAV/event capture, waits for queue drain,
+and retains failures. `_holdout_diagnostics.py:conversation_check` rejects assistant audio during the
+inserted pause/continuation, fragmented canonical caller rows, stale correction-only answers, missing
+receipt/pickup facts and the bounded denial/cancellation controls. These deterministic checks are
+fixture-specific; inspect the retained speech, latest transcript revisions and turn tape. PCM-frame
+timing is not word-level alignment or physical-device playout.
+
+Existing CA-01/CA-05/CA-07/CA-53 instrument rows cover this extension. The new keepers in
+`test_el_holdout.py` protect the screen's resumed-PCM/score trace and the conversation scorer's failing
+controls. `test_team_evaluation.py:test_cached_caller_recordings_reject_changed_pcm_before_opening_a_call`
+protects the new recorded transport entry. Production engine tests still own endpoint policy; no
+production seam is added. Docker/pytest coordination and independent review remain with main.
+
+The full-conversation lane is browser transport, even for G.711/noise WAVs. It does not qualify carrier
+echo handling, physical PSTN, native Russian naturalness or a new threshold. Those require their own
+matched evidence. No model/default change follows from either offline lane.
+
+October 3 continuation (`backend/output/el-reuse-20261003.vvB5Ej`) reused the same six
+cached journeys: browser API 6/6; telephone handler/live providers at memory-persistence
+and paced-carrier seams 5/6. Both additional telephone barge-in cases lost correction
+content; browser counterparts passed. Whole-clip recognition retained the critical
+phrases before and after current preprocessing, so the turn/admission boundary remains
+open. This telephone diagnostic is not the SIP bridge, billing lifecycle or PSTN.
+
+Forced alignment uses supplied text and cannot establish that it was spoken. Keep
+independent recognition alongside raw timings; wrong-script and silence controls
+returned timestamps and were rejected locally. The separate offline isolation reference
+completed 12/12 silence-padded clips after retaining the original short-input rejection.
+Recognition matched raw on 11/12, with the two-speaker overlap worse; no streaming
+filter, target-speaker selection or threshold was promoted. Failed instrument runs
+remain separate, and post-VAD delivered-reply duration is not word-level task completion.
 
 ## Measured on our own Russian, self-labelled (2026-08-30)
 

@@ -7,10 +7,10 @@ import math
 import re
 import sys
 import time
+import wave
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
-from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -20,6 +20,7 @@ import websockets
 from src.config import CONFIG
 from src.handlers.call_helpers.lines import ROUTE_ANNOUNCEMENT_LINE, ROUTE_UNAVAILABLE_LINE
 
+from ._caller_bridge import AUDIBLE_RMS, BridgeRun, recorded_web_call, save_bridge_run
 from ._helper import (
     API_BASE_URL,
     DEFAULT_EMAIL,
@@ -27,7 +28,7 @@ from ._helper import (
     get_auth_headers,
     get_or_create_assistant_by_name,
 )
-from ._spoken import normalize_ruble_amounts
+from ._spoken import normalize_ruble_amounts, ruble_amounts
 from ._voice_eval import _wer
 from ._web_call import (
     PCM_RATE,
@@ -59,6 +60,10 @@ class RunResult:
     turn_replies: list[list[str]] = field(default_factory=list)
     interrupted_turns: list[int] = field(default_factory=list)
     terminal_received: bool = False
+    playback_complete: bool | None = None
+    playback_frames: list[dict] = field(default_factory=list)
+    continuation_windows: list[tuple[float, float]] = field(default_factory=list)
+    recording_directory: str | None = None
 
     def assistant_turns(self) -> list[str]:
         return [t for r, t in self.transcript if r == "assistant" and t]
@@ -184,11 +189,7 @@ def ruble_amounts_within(*amounts: int) -> Check:
     def check(result: RunResult) -> tuple[bool, str]:
         unexpected = []
         for text in assistant_price_claims(result):
-            unexpected.extend(
-                value
-                for value in re.findall(r"(?<![\w.,])(\d+(?:\.\d+)?) рублей\b", normalize_ruble_amounts(text))
-                if Decimal(value) not in amounts
-            )
+            unexpected.extend(str(value) for value in ruble_amounts(text) if value not in amounts)
         return not unexpected, f"unsupported ruble amounts: {unexpected}"
 
     return check
@@ -225,12 +226,55 @@ def all_of(*checks: Check) -> Check:
 
 
 @dataclass
+class RecordedCallerTurn:
+    path: Path
+    pcm_sha256: str
+    continuation_window: tuple[float, float] | None
+
+
+@dataclass
 class Scenario:
     key: str
     scenario_ids: tuple[str, ...]
     turns: list[str]
     expect: str
     check: Check
+    recordings: tuple[RecordedCallerTurn, ...] = ()
+
+
+def recorded_clips(scenario: Scenario) -> list[bytes]:
+    if len(scenario.recordings) != len(scenario.turns):
+        raise ValueError("Recorded caller turn count differs from the scenario")
+    clips = []
+    for turn in scenario.recordings:
+        with wave.open(str(turn.path), "rb") as audio:
+            if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, PCM_RATE):
+                raise ValueError("Recorded caller format changed")
+            pcm = audio.readframes(audio.getnframes())
+        if hashlib.sha256(pcm).hexdigest() != turn.pcm_sha256:
+            raise ValueError("Recorded caller audio changed")
+        if turn.continuation_window is not None:
+            begin, end = turn.continuation_window
+            if not 0 <= begin < end <= len(pcm) / 2 / PCM_RATE:
+                raise ValueError("Recorded continuation boundary changed")
+        clips.append(pcm)
+    return clips
+
+
+def recorded_window(frames: list[dict], window: tuple[float, float]) -> tuple[float, float]:
+    boundaries = []
+    for target in (round(value * PCM_RATE) * 2 for value in window):
+        offset = 0
+        for frame in frames:
+            if frame["direction"] != "caller":
+                continue
+            if offset <= target <= offset + frame["bytes"]:
+                boundaries.append(frame["at"] + (target - offset) / 2 / PCM_RATE)
+                break
+            offset += frame["bytes"]
+        else:
+            raise ValueError("Continuation boundary has no recorded send")
+    return tuple(boundaries)
 
 
 def configured_assistant(auth: dict, name: str, config: dict) -> str:
@@ -290,10 +334,17 @@ def turn_settled(events: list[dict], now: float) -> bool:
     )
 
 
-async def run_scenario(token: str, assistant_id: str, scenario: Scenario, barge_in: bool) -> RunResult:
+async def run_scenario(
+    token: str,
+    assistant_id: str,
+    scenario: Scenario,
+    barge_in: bool,
+    recording_directory: Path | None,
+) -> RunResult:
     result = RunResult()
     state = {"turn": -1, "handoff_turn": -1}
     started = time.monotonic()
+    recording = BridgeRun() if scenario.recordings else None
 
     def observe(frame: dict, raw_event: dict) -> None:
         event = {key: value for key, value in frame.items() if key != "audio"}
@@ -340,10 +391,19 @@ async def run_scenario(token: str, assistant_id: str, scenario: Scenario, barge_
                 result.errors.append(frame.get("message", "unknown"))
 
     try:
-        clips = [await asyncio.to_thread(caller_clip, turn) for turn in scenario.turns]
+        clips = (
+            recorded_clips(scenario)
+            if scenario.recordings
+            else [await asyncio.to_thread(caller_clip, turn) for turn in scenario.turns]
+        )
         result.caller_audio_sha256 = [hashlib.sha256(clip).hexdigest() for clip in clips]
         started = time.monotonic()
-        async with web_call(token, assistant_id) as call:
+        connection = (
+            recorded_web_call(token, assistant_id, recording, RESPONSE_TIMEOUT, API_BASE_URL)
+            if recording is not None
+            else web_call(token, assistant_id)
+        )
+        async with connection as call:
             call.hooks.append(observe)
             try:
                 await call.wait_started(SESSION_START_TIMEOUT)
@@ -355,7 +415,14 @@ async def run_scenario(token: str, assistant_id: str, scenario: Scenario, barge_
                     result.turn_replies.append([])
                     result.turn_audio_bytes.append(0)
                     audio_before = len(call.of_type("audio"))
+                    caller_frame_before = len(recording.audio_frames) if recording is not None else 0
                     await call.speak(clip)
+                    if recording is not None and scenario.recordings[index].continuation_window is not None:
+                        window = recorded_window(
+                            recording.audio_frames[caller_frame_before:],
+                            scenario.recordings[index].continuation_window,
+                        )
+                        result.continuation_windows.append(tuple(value - started for value in window))
                     deadline = time.monotonic() + RESPONSE_TIMEOUT
                     silence = asyncio.create_task(call.linger(RESPONSE_TIMEOUT))
                     interrupt = barge_in and index < len(clips) - 1
@@ -373,7 +440,7 @@ async def run_scenario(token: str, assistant_id: str, scenario: Scenario, barge_
                                 turn_events = [
                                     e for e in fold_transcript_events(result.events) if e["caller_turn"] == index
                                 ]
-                                complete = turn_settled(turn_events, now - started)
+                                complete = turn_settled(turn_events, now - started) and call.playback_drained(now)
                                 if complete:
                                     break
                                 if call.ended:
@@ -395,12 +462,36 @@ async def run_scenario(token: str, assistant_id: str, scenario: Scenario, barge_
                 result.errors.append(f"connection closed before completion: {exc}")
     except Exception as e:
         result.errors.append(f"ws: {type(e).__name__}: {e}")
+    if recording is not None:
+        result.playback_complete = any(
+            event["type"] == "playback_drained" and event["complete"] for event in recording.events
+        )
+        result.playback_frames = [
+            {
+                "at": row["at"] - started,
+                "duration": row["bytes"] / 2 / PCM_RATE,
+                "audible": row["rms"] > AUDIBLE_RMS,
+            }
+            for row in recording.audio_frames
+            if row["direction"] == "assistant"
+        ]
+        if recording.error:
+            result.errors.append(recording.error)
+        if recording_directory is not None:
+            save_bridge_run(
+                recording,
+                recording_directory,
+                {"scenario": scenario.key, "caller_audio_sha256": result.caller_audio_sha256},
+            )
+            result.recording_directory = str(recording_directory.resolve())
     return result
 
 
 def score(scenario: Scenario, result: RunResult) -> tuple[bool, str]:
     if result.errors:
         return False, f"errors={result.errors}"
+    if scenario.recordings and result.playback_complete is not True:
+        return False, "recorded playback did not drain"
     if result.sent_turns != len(scenario.turns) or not result.terminal_received:
         return False, "incomplete caller journey"
     caller_events = [
@@ -551,7 +642,15 @@ async def run_batch(
         Path(sys.modules["__main__"].__file__),
         Path(caller_clip.__code__.co_filename),
         Path(get_or_create_assistant_by_name.__code__.co_filename),
+        Path(__file__).with_name("_caller_bridge.py"),
+        Path(__file__).with_name("_caller_stream.py"),
+        Path(__file__).with_name("_web_call.py"),
+        Path(__file__).with_name("_voice_eval.py"),
+        Path(__file__).with_name("_spoken.py"),
     }
+    if bank := getattr(args, "caller_bank", None):
+        sources.add(bank)
+    sources.update(Path(scenario.check.__code__.co_filename) for scenario in scenarios)
     source_hashes = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(sources)}
     for scenario in scenarios:
         passes = 0
@@ -559,7 +658,17 @@ async def run_batch(
             started_at = datetime.now(UTC).isoformat()
             try:
                 token = bearer_token(get_auth_headers(API_BASE_URL, args.email, args.password))
-                result = await run_scenario(token, entry_id, scenario, barge_in=scenario.key == "noise_bargein_shift")
+                result = await run_scenario(
+                    token,
+                    entry_id,
+                    scenario,
+                    barge_in=scenario.key == "noise_bargein_shift",
+                    recording_directory=args.output.parent
+                    / f"{args.output.stem}-audio"
+                    / f"{scenario.key}-{repeat + 1}"
+                    if scenario.recordings
+                    else None,
+                )
             except Exception as exc:
                 result = RunResult(errors=[f"attempt failed: {type(exc).__name__}: {exc}"])
             passed, detail = score(scenario, result)
@@ -570,6 +679,15 @@ async def run_batch(
                 "turns": scenario.turns,
                 "expect": scenario.expect,
             }
+            if scenario.recordings:
+                case["caller_recordings"] = [
+                    {
+                        "path": str(turn.path),
+                        "pcm_sha256": turn.pcm_sha256,
+                        "continuation_window": turn.continuation_window,
+                    }
+                    for turn in scenario.recordings
+                ]
             rows.append(
                 {
                     **case,

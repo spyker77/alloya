@@ -12,21 +12,31 @@ from uuid import uuid4
 import orjson
 import pytest
 from fastapi.websockets import WebSocketDisconnect
-from sqlalchemy import String, literal, select, update
+from pydantic_ai.usage import RunUsage
+from sqlalchemy import String, func, literal, select, update
 from sqlalchemy.orm import undefer
 
-from src.ai.agents.control_agent import ControlAction
+from src.ai.agents.control_agent import ControlAction, SideActionEnum
+from src.ai.agents.post_call_agent import (
+    CallConclusion,
+    ConclusionKindEnum,
+    PostCallAnalysis,
+    post_call_agent,
+)
 from src.ai.control import ControlOutcome
-from src.ai.models import Unit, price_usage
+from src.ai.models import POST_CALL_MODEL, Unit, price_usage
 from src.ai.prompt_assembler import build_call_facts_section
 from src.config import CONFIG
 from src.enums.assistant import ModelProviderEnum, YandexAmpluaEnum, YandexVoiceEnum
 from src.enums.billing import CostCategoryEnum
+from src.enums.integration import IntegrationOutcomeStatusEnum
 from src.enums.telephony import (
     AudioSourceEnum,
     CallDirectionEnum,
+    CallOutcomeEnum,
     CallStatusEnum,
     EndCallReasonEnum,
+    SentimentEnum,
     SpeakerEnum,
     TurnPlacementEnum,
 )
@@ -44,7 +54,7 @@ from src.handlers.call_helpers.lines import GOODBYE_LINE, IDLE_FAREWELL_LINE, ID
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
 from src.handlers.call_helpers.persistence import persist_call_record, terminal_guarded_value
 from src.handlers.call_helpers.provider import WHISPER_PREFIX
-from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider, get_realtime_provider
+from src.handlers.call_helpers.realtime_provider import CascadeProvider, YandexRealtimeProvider, get_realtime_provider
 from src.handlers.call_helpers.response_output import (
     DEAD_TURN_RECOVERY_INSTRUCTIONS,
     ResponsePurposeEnum,
@@ -68,7 +78,7 @@ from src.infrastructure.speechkit import SynthesizedSpeech
 from src.models.call import Call
 from src.models.cost_event import CostEvent
 from src.models.message import Message
-from src.schemas.call import AssistantConfig, TeammateRef
+from src.schemas.call import ActionOutcome, AssistantConfig, TeammateRef
 from src.services.call_session import HEARTBEAT_INTERVAL_SECONDS, HEARTBEAT_RETRY_SECONDS
 from src.services.live import LiveConnectionManager
 from src.services.telephony_cost import TransferLeg
@@ -121,16 +131,8 @@ def _function_call(name: str) -> dict:
 
 def _offline_provider():
     provider = get_realtime_provider(CONFIG.REALTIME_MODEL)
-    return SimpleNamespace(
-        connection_params=lambda _m: ("ws://fake", {}),
-        turn_detection=provider.turn_detection,
-        build_session_update=provider.build_session_update,
-        audio_rate=provider.audio_rate,
-        speaks_pcm=provider.speaks_pcm,
-        meters_audio_seconds=provider.meters_audio_seconds,
-        cached_tokens_inclusive=provider.cached_tokens_inclusive,
-        assistant_text_type=provider.assistant_text_type,
-    )
+    provider.open_session = lambda host, connect: connect("ws://fake", {})
+    return provider
 
 
 async def test_transcription_launches_control_plane_for_single_assistant():
@@ -553,6 +555,17 @@ async def test_finalize_skips_when_no_usage(create_call, test_user, db_session):
     assert result.scalar_one_or_none() is None
 
 
+async def test_cascade_input_is_not_also_priced_as_native_realtime(create_call, db_session):
+    call = await create_call()
+    await db_session.commit()
+    handler = _make_yandex_handler(call)
+    handler.realtime = CascadeProvider()
+    await handler._cp_leg_forward_caller_pcm(b"\x01\x00" * 8000, 8000)
+    await handler._record_realtime_cost()
+    assert handler.tokens.input_audio_seconds == 0
+    assert await db_session.scalar(select(func.count(CostEvent.id)).where(CostEvent.call_id == call.id)) == 0
+
+
 async def test_update_token_usage_ignores_empty(create_call, test_user, db_session):
     call = await create_call()
     await db_session.commit()
@@ -819,9 +832,10 @@ async def test_run_control_books_control_plane_cost(monkeypatch, control_handler
     record = AsyncMock()
     monkeypatch.setattr(control_plane_module.CostService, "record_chat_completion", record)
 
-    result = await handler._run_control([MessageInput(speaker=SpeakerEnum.CALLER, content="хочу")], False)
+    result = await handler._start_control([MessageInput(speaker=SpeakerEnum.CALLER, content="хочу")], False)
 
-    assert result is outcome
+    assert result.action is outcome.action
+    assert result.usage is usage
     await handler._cp_drain_costs()
     record.assert_awaited_once()
     assert CostCategoryEnum.CONTROL_PLANE in record.await_args.args
@@ -837,7 +851,7 @@ async def test_run_control_skips_cost_without_usage(monkeypatch, control_handler
     record = AsyncMock()
     monkeypatch.setattr(control_plane_module.CostService, "record_chat_completion", record)
 
-    await handler._run_control([MessageInput(speaker=SpeakerEnum.CALLER, content="хочу")], False)
+    await handler._start_control([MessageInput(speaker=SpeakerEnum.CALLER, content="хочу")], False)
     await handler._cp_drain_costs()
 
     record.assert_not_called()
@@ -851,9 +865,9 @@ async def test_resolve_pending_control_consumes_task(control_handler):
         return outcome
 
     handler._control_task = asyncio.create_task(_decided())
-    assert await handler._resolve_pending_control() is outcome
+    assert await handler._resolve_pending_control(None) is outcome
     assert handler._control_task is None
-    assert await handler._resolve_pending_control() is None
+    assert await handler._resolve_pending_control(None) is None
 
 
 async def test_cancel_pending_control_cancels_inflight(control_handler):
@@ -1453,6 +1467,118 @@ async def test_post_call_artefacts_go_to_the_assistant_that_answered_not_the_one
     reflect.assert_awaited_once()
 
 
+@pytest.mark.parametrize(
+    "has_receipt,has_callback,heard_confirmation,has_caller",
+    [
+        (False, False, False, True),
+        (True, True, False, True),
+        (True, True, True, True),
+        (True, False, False, False),
+        (False, True, False, False),
+    ],
+)
+async def test_post_call_analysis_persists_receipts_and_its_actual_model_tariff(
+    committed_handler,
+    monkeypatch,
+    has_receipt,
+    has_callback,
+    heard_confirmation,
+    has_caller,
+):
+    handler = committed_handler
+    receipt = ActionOutcome(
+        assistant_id=None,
+        assistant_name="Анна",
+        tool_name="crm_create_booking",
+        outcome=IntegrationOutcomeStatusEnum.UNKNOWN,
+        summary="Результат не подтверждён",
+    )
+    messages = [MessageInput(SpeakerEnum.CALLER, "Запишите меня завтра")] if has_caller else []
+    if has_receipt:
+        messages.append(MessageBuilder.action_message(receipt, None))
+    if heard_confirmation:
+        messages.append(MessageInput(SpeakerEnum.ASSISTANT, "Вы записаны"))
+    for message in messages:
+        await handler.update_call_messages(message)
+    await handler._cp_drain_history()
+    callback = "2026-10-04T12:00:00+00:00|"
+    if has_callback:
+        handler._mark_side_action_committed(SideActionEnum.SCHEDULE_CALLBACK, callback)
+    prompts = []
+    usage = RunUsage(input_tokens=4000, output_tokens=200, cache_read_tokens=1000)
+    summary = ". ".join(
+        part
+        for present, part in (
+            (has_caller, 'Собеседник: "Запишите меня завтра"'),
+            (has_receipt, "Действие 1: результат действия не подтверждён"),
+            (has_callback, "Назначен перезвон"),
+            (has_caller and not has_receipt and not has_callback, "Подтверждений выполнения нет"),
+        )
+        if present
+    )
+    outcome_summary = summary
+    outcome = CallOutcomeEnum.PARTIAL if has_receipt or has_callback else CallOutcomeEnum.UNRESOLVED
+
+    async def analyze(prompt):
+        prompts.append(prompt)
+        return SimpleNamespace(
+            output=PostCallAnalysis(
+                conclusions=[
+                    CallConclusion(
+                        kind=ConclusionKindEnum.ACTION,
+                        caller_turn=0,
+                        caller_excerpt=None,
+                        answer_turn=None,
+                    )
+                ]
+                if has_caller
+                else [],
+                outcome=outcome,
+                sentiment=SentimentEnum.NEUTRAL,
+                sentiment_score=0,
+            ),
+            usage=usage,
+        )
+
+    monkeypatch.setattr(post_call_agent, "run", analyze)
+    await handler._run_post_call_analysis(EndCallReasonEnum.USER_HANGUP)
+
+    async with db_context() as db:
+        stored = await db.get(Call, handler.call.id)
+        actions = list((await db.scalars(select(Message).where(Message.call_id == handler.call.id))).all())
+        cost = await db.scalar(
+            select(CostEvent).where(
+                CostEvent.call_id == handler.call.id,
+                CostEvent.category == CostCategoryEnum.POST_CALL_ANALYSIS,
+            )
+        )
+    assert stored.outcome is outcome
+    assert stored.outcome_summary == outcome_summary
+    assert stored.summary == summary
+    assert len(actions) == has_caller + has_receipt + heard_confirmation
+    assert len(prompts) == 1
+    assert ('"outcome":"unknown"' in prompts[0]) is has_receipt
+    assert ('["schedule_callback"]' in prompts[0]) is has_callback
+    assert callback not in prompts[0]
+    assert cost.source == POST_CALL_MODEL
+    assert cost.detail["usage"] == {
+        Unit.INPUT_TEXT_TOKEN.value: 3000,
+        Unit.CACHED_INPUT_TEXT_TOKEN.value: 1000,
+        Unit.OUTPUT_TEXT_TOKEN.value: 200,
+    }
+    assert cost.amount_minor == round(
+        price_usage(
+            POST_CALL_MODEL,
+            {
+                Unit.INPUT_TEXT_TOKEN: 3000,
+                Unit.CACHED_INPUT_TEXT_TOKEN: 1000,
+                Unit.OUTPUT_TEXT_TOKEN: 200,
+            },
+        )
+        * 100
+    )
+
+
 async def test_enforce_max_call_length_terminates_without_recording_the_end(monkeypatch):
     handler = _make_lifecycle_handler()
     handler.finalize_call_once = AsyncMock()
@@ -1895,7 +2021,9 @@ async def test_handle_call_publishes_whisper_available_only_after_initialization
     handler.finalize_call_with_error = AsyncMock()
     provider_ws = _open_ws()
     published = AsyncMock()
-    monkeypatch.setattr(call_module, "connect_realtime_ws", AsyncMock(return_value=provider_ws))
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=provider_ws)
+    )
     monkeypatch.setattr("src.services.live.publish_workspace_event", published)
 
     def availability():
@@ -1961,7 +2089,7 @@ async def test_provider_start_waits_for_persisted_call_billing_terms(
             observed.append((persisted.billing_plan_id, persisted.billing_included_seconds, persisted.started_at))
         raise RuntimeError("Provider unavailable after billing capture")
 
-    monkeypatch.setattr(call_module, "connect_realtime_ws", connect_after_capture)
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", connect_after_capture)
     monkeypatch.setattr(call_module, "publish_workspace_event", AsyncMock())
     monkeypatch.setattr(call_module, "kick_webhook_dispatch", AsyncMock())
     try:
@@ -1987,7 +2115,7 @@ async def test_failed_billing_capture_never_opens_the_voice_provider(create_call
     )
     handler.finalize_call_with_error = AsyncMock()
     provider = AsyncMock()
-    monkeypatch.setattr(call_module, "connect_realtime_ws", provider)
+    monkeypatch.setattr("src.handlers.call_helpers.control_plane.connect_realtime_ws", provider)
     monkeypatch.setattr(
         call_module,
         "capture_call_billing",
@@ -2945,7 +3073,9 @@ async def test_a_provider_drain_timeout_is_the_drain_outcome_not_the_handlers_ow
     handler._end_call_session = AsyncMock()
     handler._broadcast_and_notify = AsyncMock()
     provider_ws = _open_ws()
-    monkeypatch.setattr(call_module, "connect_realtime_ws", AsyncMock(return_value=provider_ws))
+    monkeypatch.setattr(
+        "src.handlers.call_helpers.control_plane.connect_realtime_ws", AsyncMock(return_value=provider_ws)
+    )
     monkeypatch.setattr(control_plane_module, "REALTIME_WS", replace(REALTIME_WS, CLOSE_TIMEOUT=0.01))
 
     async def pump_still_awaiting_after_the_close():
@@ -2980,11 +3110,23 @@ async def test_telephony_finalize_settles_a_consented_callback_before_draining(c
     handler._run_post_call_analysis = AsyncMock()
     handler._end_call_session = AsyncMock()
     handler._broadcast_and_notify = AsyncMock()
+    ended = utcnow()
+    handler.state.call_start_time = ended - timedelta(seconds=30)
+    handler.state.call_end_time = None
+    now = MagicMock(return_value=ended)
+    monkeypatch.setattr("src.handlers.call.utcnow", now)
     order: list[str] = []
+
+    def drain():
+        order.append("drain")
+        now.return_value = ended + timedelta(seconds=45)
+
     monkeypatch.setattr(handler, "_cp_settle_consented_callback", AsyncMock(side_effect=lambda: order.append("settle")))
-    monkeypatch.setattr(handler, "_cp_drain_history", AsyncMock(side_effect=lambda: order.append("drain")))
+    monkeypatch.setattr(handler, "_cp_drain_history", AsyncMock(side_effect=drain))
 
     await handler.finalize_call_once()
 
     assert order[:2] == ["settle", "drain"]
     assert handler.state.finalized is True
+    assert handler.call.ended_at == ended
+    assert handler.call.duration == 30

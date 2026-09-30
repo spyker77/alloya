@@ -1,9 +1,9 @@
 import asyncio
 
+from src.ai.models import STT_BILLING_BLOCK_SECONDS
 from src.enums.telephony import AudioSourceEnum, SpeakerEnum
 from src.handlers.call_helpers import handover_transcript
 from src.handlers.call_helpers.handover_transcript import (
-    BILLING_BLOCK_SECONDS,
     PCM16_BYTES_PER_SAMPLE,
     HandoverTranscriber,
 )
@@ -269,7 +269,7 @@ async def test_billed_seconds_rounds_each_leg_up_to_a_whole_block():
         await asyncio.sleep(0)
     assert await eventually(lambda: sum(leg.sent_bytes for leg in transcriber.legs.values()) == 17 * BYTES_PER_SECOND)
 
-    assert transcriber.billed_seconds() == BILLING_BLOCK_SECONDS + 2 * BILLING_BLOCK_SECONDS
+    assert transcriber.billed_seconds() == STT_BILLING_BLOCK_SECONDS + 2 * STT_BILLING_BLOCK_SECONDS
     await transcriber.aclose()
 
 
@@ -280,7 +280,7 @@ async def test_an_opened_stream_bills_its_first_block_even_when_the_leg_stays_qu
     transcriber.feed(AudioSourceEnum.CALLER, b"\x00" * 320)
     assert await eventually(lambda: transcriber.legs[AudioSourceEnum.CALLER].ever_opened)
 
-    assert transcriber.billed_seconds() == BILLING_BLOCK_SECONDS
+    assert transcriber.billed_seconds() == STT_BILLING_BLOCK_SECONDS
     await transcriber.aclose()
 
 
@@ -299,7 +299,7 @@ async def test_audio_that_never_reached_yandex_is_not_billed():
     transcriber.feed(AudioSourceEnum.CALLER, b"\x00" * BYTES_PER_SECOND)
     assert await eventually(lambda: transcriber.legs[AudioSourceEnum.CALLER].ever_opened)
 
-    assert transcriber.billed_seconds() == BILLING_BLOCK_SECONDS
+    assert transcriber.billed_seconds() == STT_BILLING_BLOCK_SECONDS
     await transcriber.aclose()
 
 

@@ -14,7 +14,6 @@ def _handler():
     h = make_web_handler()
     h.session_id = "web-tools"
     h.send_to_browser = AsyncMock()
-    h.provider_ws = AsyncMock()
     h.dispatcher.execute_integration_tool = AsyncMock(return_value=None)
     h.dispatcher.execute_mcp_tool = AsyncMock(return_value=None)
     return h

@@ -1,5 +1,7 @@
 import hashlib
 import json
+from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 
 import numpy as np
@@ -154,6 +156,59 @@ DISFLUENT_UTTERANCES = [
 ]
 
 VOICES = [("sofia", "casual"), ("denis", "neutral"), ("irina", "formal"), ("vera", "casual")]
+
+
+class HoldoutGroup(StrEnum):
+    QUIET = "quiet_correction"
+    UNFINISHED = "unfinished"
+    HESITATION = "hesitation_repair"
+    ENTITY = "names_numbers"
+    TOPIC = "topic_change"
+
+
+@dataclass(frozen=True)
+class HoldoutCase:
+    key: str
+    group: HoldoutGroup
+    text: str
+    complete: bool
+    prefixes: tuple[str, ...]
+
+
+CALLER_HOLDOUT = (
+    HoldoutCase("day", HoldoutGroup.QUIET, "Нет, не среда. Лучше в пятницу.", True, ()),
+    HoldoutCase("delivery_only", HoldoutGroup.QUIET, "Тише скажу: нужна только доставка.", True, ()),
+    HoldoutCase("quantity", HoldoutGroup.QUIET, "Не две коробки, одну, пожалуйста.", True, ()),
+    HoldoutCase("surname_repair", HoldoutGroup.QUIET, "Фамилия не Лукина, а Лунёва.", True, ("Фамилия не Лукина, а",)),
+    HoldoutCase("certificate", HoldoutGroup.UNFINISHED, "Мне нужна справка для...", False, ()),
+    HoldoutCase("permission", HoldoutGroup.UNFINISHED, "Я хотела уточнить, можно ли...", False, ()),
+    HoldoutCase("destination", HoldoutGroup.UNFINISHED, "Доставьте заказ туда, где...", False, ()),
+    HoldoutCase("condition", HoldoutGroup.UNFINISHED, "Я согласен, но только если...", False, ()),
+    HoldoutCase("next_name", HoldoutGroup.UNFINISHED, "Имя записали верно, а...", False, ()),
+    HoldoutCase(
+        "account", HoldoutGroup.HESITATION, "Ну... я насчёт счёта за прошлый месяц.", True, ("Ну... я насчёт",)
+    ),
+    HoldoutCase("window", HoldoutGroup.HESITATION, "Э-э... второе, нет, третье окно.", True, ()),
+    HoldoutCase("cancel", HoldoutGroup.HESITATION, "Я бы... как это... отменить доставку.", True, ("Я бы",)),
+    HoldoutCase("pickup_repair", HoldoutGroup.HESITATION, "Сначала самовывоз... хотя нет, курьер.", True, ()),
+    HoldoutCase("address_hold", HoldoutGroup.HESITATION, "Секунду, я... ну... адрес посмотрю.", True, ()),
+    HoldoutCase("unusual_name", HoldoutGroup.ENTITY, "Меня зовут Евдокия Лунёва.", True, ()),
+    HoldoutCase("order_letter", HoldoutGroup.ENTITY, "Заказ сорок два, буква жэ.", True, ()),
+    HoldoutCase("code", HoldoutGroup.ENTITY, "Код: ноль восемь, семь ноль.", True, ()),
+    HoldoutCase("building", HoldoutGroup.ENTITY, "Дом семнадцать, корпус два.", True, ()),
+    HoldoutCase("digit_repair", HoldoutGroup.ENTITY, "Не восемь ноль, а семь ноль.", True, ("Не восемь ноль, а",)),
+    HoldoutCase(
+        "reserved_phone",
+        HoldoutGroup.ENTITY,
+        "Телефон: восемь, ноль ноль ноль, сто один, двадцать, тридцать.",
+        True,
+        (),
+    ),
+    HoldoutCase("receipt", HoldoutGroup.TOPIC, "Теперь другой вопрос: где получить чек?", True, ()),
+    HoldoutCase("invoice_later", HoldoutGroup.TOPIC, "Про счёт потом. Сейчас нужна доставка.", True, ()),
+    HoldoutCase("price_return", HoldoutGroup.TOPIC, "Вернёмся к цене: сколько за две штуки?", True, ("Вернёмся к",)),
+    HoldoutCase("keep_order", HoldoutGroup.TOPIC, "Заказ отменять не надо. Как его забрать?", True, ()),
+)
 
 
 def stt_handle():

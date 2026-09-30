@@ -54,6 +54,20 @@ class ChainCapture:
     events: list[dict] = field(default_factory=list)
 
 
+def frozen_sources() -> dict[str, str]:
+    return {
+        str(path): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted([*Path("src").rglob("*.py"), *Path("tests/manual").glob("*.py")])
+    }
+
+
+def sources_unchanged(frozen: dict[str, str]) -> bool:
+    return all(
+        Path(path).is_file() and hashlib.sha256(Path(path).read_bytes()).hexdigest() == digest
+        for path, digest in frozen.items()
+    )
+
+
 def chain_prompt(specialist: str) -> str:
     return (
         MEMBERS[specialist][1]
@@ -264,10 +278,7 @@ async def run_chain_lane(repeats: int, voice: str, role: str, output: Path) -> l
             specialist: with_tool_capabilities(chain_prompt(specialist), False) for specialist in CHAIN_SPECIALISTS
         },
         "planned_attempts": repeats * len(scenarios) * len(arms),
-        "source_sha256": {
-            str(path): hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in sorted([*Path("src").rglob("*.py"), *Path("tests/manual").glob("*.py")])
-        },
+        "source_sha256": frozen_sources(),
     }
     (output / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
     clips = {}

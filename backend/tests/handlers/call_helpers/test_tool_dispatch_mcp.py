@@ -121,7 +121,7 @@ async def test_execute_mcp_tool_routes_and_strips_prefix(assistant_config_factor
         out = await d.execute_mcp_tool(f"{_mcp_prefix(conn.id)}echo", {"x": 1}, d.generation, lambda: True)
 
     assert out.text == "OUTPUT"
-    call.assert_awaited_once_with(conn.server_url, conn.transport, {}, "echo", {"x": 1}, ANY)
+    call.assert_awaited_once_with(conn.server_url, conn.transport, {}, "echo", {"x": 1}, ANY, False)
     assert call.await_args.args[5]() is True
 
 
@@ -266,7 +266,7 @@ async def test_a_failed_mcp_read_may_still_be_retried(assistant_config_factory):
     assert client.call_tool.await_count == 2
 
 
-async def test_an_mcp_tool_that_reports_its_own_failure_is_not_settled_as_a_write(assistant_config_factory):
+async def test_an_mcp_write_error_does_not_prove_rollback_or_authorize_a_duplicate(assistant_config_factory):
     conn = _FakeConn(id=uuid4())
     name = f"{_mcp_prefix(conn.id)}create_deal"
     d = _write_dispatcher(assistant_config_factory, name)
@@ -279,8 +279,9 @@ async def test_an_mcp_tool_that_reports_its_own_failure_is_not_settled_as_a_writ
         await d.execute_mcp_tool(name, {"title": "Сделка"}, d.generation, lambda: True)
 
     assert "ошибку" in first.text
-    assert d.ledger.writes == 0
-    assert client.call_tool.await_count == 2
+    assert first.status is IntegrationOutcomeStatusEnum.UNKNOWN
+    assert d.ledger.writes == 1
+    assert client.call_tool.await_count == 1
 
 
 async def test_build_tools_revokes_a_tool_absent_from_the_current_catalogue(assistant_config_factory):

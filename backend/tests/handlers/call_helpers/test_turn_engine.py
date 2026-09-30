@@ -8,6 +8,7 @@ import orjson
 import pytest
 
 from src.handlers.call_helpers import turn_engine
+from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
 from src.handlers.call_helpers.session import BROWSER_BYTES_PER_MS
 from src.handlers.call_helpers.turn_engine import (
     ForwardAudio,
@@ -358,7 +359,7 @@ CUT = TruncateResponse("item-7", 1200)
 async def test_a_cut_reaches_the_provider_in_the_shared_shape():
     ws = AsyncMock()
 
-    sent = await send_truncate(ws, CUT, "Call test")
+    sent = await send_truncate(ws, CUT, "Call test", YandexRealtimeProvider().send)
 
     assert sent is True
     assert orjson.loads(ws.send.await_args.args[0]) == truncate_command(CUT)
@@ -368,13 +369,13 @@ async def test_a_failed_cut_never_takes_the_call_down_with_it():
     ws = AsyncMock()
     ws.send = AsyncMock(side_effect=ConnectionResetError("socket gone"))
 
-    sent = await send_truncate(ws, CUT, "Call test")
+    sent = await send_truncate(ws, CUT, "Call test", YandexRealtimeProvider().send)
 
     assert sent is False
 
 
 async def test_a_closed_leg_is_not_a_failure_to_report():
-    assert await send_truncate(None, CUT, "Call test") is False
+    assert await send_truncate(None, CUT, "Call test", YandexRealtimeProvider().send) is False
 
 
 def test_production_never_builds_a_clockless_turn_engine():
@@ -538,7 +539,7 @@ def test_a_barge_in_during_the_verdict_hold_discards_the_held_reply():
     assert [t.item_id for t in truncates] == ["item-1"]
 
 
-def test_each_created_response_answers_one_outstanding_request():
+def test_a_created_response_consumes_one_admitted_request():
     eng = _engine()
     eng.mark_response_requested()
     eng.mark_response_requested()

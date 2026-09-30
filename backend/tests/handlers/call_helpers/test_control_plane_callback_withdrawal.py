@@ -2,6 +2,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import orjson
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -57,6 +58,7 @@ async def consenting_handler(assistant):
         MessageInput(speaker=SpeakerEnum.CALLER, content="Да, верно"),
     ]
     h._cp_callback_request_sequence = 0
+    h._cp_callback_readback = cp.CallbackReadback(h._cp_callback_terms(CONFIRMED), None, 1, h.state.messages[1].content)
     h._cp_caller_turns = 2
     return h
 
@@ -88,6 +90,23 @@ async def callback_states(parent: Call) -> list[str]:
     async with db_context() as db:
         rows = list((await db.execute(select(Call).where(Call.parent_call_id == parent.id))).scalars())
     return sorted(row.status.value for row in rows)
+
+
+async def test_booking_persists_the_read_back_date_when_confirmation_extraction_changes_it(
+    committed_billing_assistant, monkeypatch
+):
+    h = await consenting_handler(committed_billing_assistant)
+    promised = h._cp_callback_readback.terms.callback_dt
+    extract = extractor(monkeypatch)
+    extract.return_value.output = CONFIRMED.model_copy(update={"datetime_iso": "2099-01-01T15:15:00"})
+
+    assert await h._cp_schedule_callback(cp.CallbackConsentEnum.EXTRACTED) is True
+
+    async with db_context() as db:
+        child = (await db.scalars(select(Call).where(Call.parent_call_id == h.call.id))).one()
+        assert child.scheduled_at == promised
+        assert child.called_number == h.call.called_number
+        assert child.status is CallStatusEnum.SCHEDULED
 
 
 def cancellations(h) -> list[str]:
@@ -243,13 +262,19 @@ async def test_speech_that_lands_during_the_hang_up_extraction_cannot_move_an_ol
         MessageInput(speaker=SpeakerEnum.CALLER, content="Нет, всё-таки перезвоните"),
     ]
     h._cp_callback_request_sequence = 14
+    h._cp_callback_readback = cp.CallbackReadback(
+        h._cp_callback_terms(CONFIRMED), None, 17, h.state.messages[17].content
+    )
     extract = extractor(monkeypatch)
-    extract.return_value = SimpleNamespace(output=CONFIRMED.model_copy(update={"request_turn": 15}), usage=None)
+    extract.return_value = SimpleNamespace(output=CONFIRMED.model_copy(update={"request_turn": 18}), usage=None)
     assert await h._cp_schedule_callback(cp.CallbackConsentEnum.CLASSIFIED) is True
-    older_withdrawal = WITHDRAWN.model_copy(update={"request_turn": 13})
+    older_withdrawal = WITHDRAWN.model_copy(update={"request_turn": 16})
     late = ["Спасибо", "Всего доброго", "До свидания"]
 
-    async def extract_while_the_last_words_land(*args, **kwargs):
+    async def extract_while_the_last_words_land(prompt, **kwargs):
+        captured = orjson.loads(prompt)
+        assert captured[16]["content"] == WITHDRAWAL
+        assert all(message["content"] not in late for message in captured)
         h.state.messages.extend(MessageInput(speaker=SpeakerEnum.CALLER, content=text) for text in late)
         return SimpleNamespace(output=older_withdrawal, usage=None)
 

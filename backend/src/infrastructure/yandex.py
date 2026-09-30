@@ -25,6 +25,10 @@ YANDEX_DATA_LOGGING_OFF = {YANDEX_DATA_LOGGING_HEADER: "false"}
 TIMEWEB_PROVIDER = "timeweb"
 
 
+def yandex_model_uri(model: str) -> str:
+    return f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{model}/latest"
+
+
 def unwrapped_arguments(arguments: str, schema: dict[str, Any]) -> str:
     try:
         call = orjson.loads(arguments)
@@ -89,6 +93,15 @@ def get_yandex_vector_store_client() -> AsyncOpenAI:
     )
 
 
+def build_yandex_agent_model(model: str) -> YandexChatModel:
+    return YandexChatModel(
+        yandex_model_uri(model),
+        provider=get_yandex_provider(),
+        settings=OpenAIChatModelSettings(openai_reasoning_effort="none"),
+        profile={"json_schema_transformer": InlineDefsJsonSchemaTransformer},
+    )
+
+
 def build_default_agent_model() -> OpenAIChatModel:
     model = os.environ.get("AGENT_MODEL_OVERRIDE") or DEFAULT_AGENT_MODEL
     if os.environ.get("AGENT_PROVIDER_OVERRIDE") == TIMEWEB_PROVIDER:
@@ -97,8 +110,4 @@ def build_default_agent_model() -> OpenAIChatModel:
             settings=OpenAIChatModelSettings(openai_reasoning_effort="none"),
             provider=get_timeweb_provider(),
         )
-    return YandexChatModel(
-        f"gpt://{CONFIG.YANDEX_FOLDER_ID}/{model}/latest",
-        provider=get_yandex_provider(),
-        profile={"json_schema_transformer": InlineDefsJsonSchemaTransformer},
-    )
+    return build_yandex_agent_model(model)

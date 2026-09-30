@@ -6,6 +6,7 @@ import httpx2
 import orjson
 import pytest
 
+from src.handlers.call_helpers.caller_turn_engine import CallerTurnEngine, ForwardCallerAudio
 from src.handlers.call_helpers.telephony import livekit_bridge as lb
 
 _WS_URL = "ws://media.host/api/webhook/call/abc/media-stream"
@@ -59,6 +60,30 @@ class _FakeWS:
             return self._incoming.pop(0)
         await self._blocked.wait()
         raise StopAsyncIteration
+
+
+class _QueuedStream(_FakeStream):
+    def __init__(self, incoming: asyncio.Queue[_Frame]) -> None:
+        super().__init__([])
+        self._incoming = incoming
+
+    async def __anext__(self):
+        return await self._incoming.get()
+
+
+class _QueuedWS(_FakeWS):
+    def __init__(self, controls: asyncio.Queue[str]) -> None:
+        super().__init__()
+        self._controls = controls
+
+    async def __anext__(self):
+        return await self._controls.get()
+
+
+async def _until(predicate):
+    async with asyncio.timeout(1):
+        while not predicate():
+            await asyncio.sleep(0.005)
 
 
 class _FakeRoom:
@@ -305,6 +330,145 @@ async def test_ws_media_is_captured_into_room(monkeypatch):
     source.capture_frame.assert_awaited()
     forwarded = [call.args[0] for call in lb.rtc.AudioFrame.call_args_list if call.args]
     assert lb.ulaw2lin(lb.lin2ulaw(b"\x10\x00" * 160)) in forwarded
+
+
+async def test_own_playout_and_clear_preserve_caller_frames_before_suppression(monkeypatch):
+    incoming = asyncio.Queue()
+    controls = asyncio.Queue()
+    original = []
+    observed = []
+    output = b"\x45\x00" * 160
+
+    class Suppressor:
+        def process_with_voice(self, pcm):
+            original.append(pcm)
+            return output, [False, False]
+
+    class Gate:
+        open = True
+
+        def observe(self, pcm):
+            observed.append(pcm)
+
+    room = _FakeRoom({"sip": _sip_participant()})
+    source = _fake_source()
+    source.queued_duration = 1.0
+    ws = _QueuedWS(controls)
+    _patch_sdk(monkeypatch, room, source, _QueuedStream(incoming), ws)
+    monkeypatch.setattr(lb, "build_noise_suppressor", Suppressor)
+    monkeypatch.setattr(lb, "SpeechGate", lambda *args: Gate())
+    monkeypatch.setattr(lb, "speech_gate_model", lambda: None)
+    task = await _start(room)
+    frames = [b"\x21\x00" * 160, b"\x32\x00" * 160]
+    try:
+        payload = lb.encode_media_for_ws(b"\x65\x00" * 160, lb.TRACK_CALLER)
+        await controls.put(orjson.dumps({"event": "media", "media": payload["media"]}).decode())
+        await _until(lambda: source.capture_frame.await_count == 1)
+        await _until(lambda: any(orjson.loads(row).get("event") == "playout" for row in ws.sent))
+        await incoming.put(_Frame(frames[0]))
+        await _until(lambda: len(original) == 1)
+        await controls.put(orjson.dumps({"event": "clear"}).decode())
+        await _until(lambda: source.clear_queue.call_count == 1)
+        source.queued_duration = 0
+        await _until(lambda: lb.playout_event(False) in [orjson.loads(row) for row in ws.sent])
+        await incoming.put(_Frame(frames[1]))
+        await _until(lambda: len(original) == 2)
+    finally:
+        await _hangup(room, task)
+
+    assert original == observed == frames
+    wire = [orjson.loads(row) for row in ws.sent]
+    assert wire[0]["echo_free_input"] is False
+    assert [row for row in wire if "media" in row] == [lb.encode_media_for_ws(output, lb.TRACK_CALLER)] * 2
+    assert [row for row in wire if row.get("event") == "playout"] == [lb.playout_event(True), lb.playout_event(False)]
+
+
+@pytest.mark.parametrize("playout_ends_first", [False, True])
+async def test_own_playout_cannot_latch_voice_activity_or_discard_the_caller_tail(monkeypatch, playout_ends_first):
+    incoming = asyncio.Queue()
+    controls = asyncio.Queue()
+    processed = []
+
+    class Suppressor:
+        def process_with_voice(self, pcm):
+            processed.append(pcm)
+            return pcm, [any(pcm)] * 2
+
+    class Gate:
+        open = True
+
+        def observe(self, pcm):
+            pass
+
+    room = _FakeRoom({"sip": _sip_participant()})
+    source = _fake_source()
+    source.queued_duration = 1.0
+    ws = _QueuedWS(controls)
+    gate = Gate()
+    _patch_sdk(monkeypatch, room, source, _QueuedStream(incoming), ws)
+    monkeypatch.setattr(lb, "build_noise_suppressor", Suppressor)
+    monkeypatch.setattr(lb, "SpeechGate", lambda *args: gate)
+    monkeypatch.setattr(lb, "speech_gate_model", lambda: None)
+    task = await _start(room)
+    frames = []
+
+    def wire():
+        return [orjson.loads(row) for row in ws.sent]
+
+    async def feed(level, count):
+        for _ in range(count):
+            frame = bytes([level, 0]) * 160
+            frames.append(frame)
+            await incoming.put(_Frame(frame))
+        await _until(lambda: len(processed) == len(frames))
+
+    try:
+        payload = lb.encode_media_for_ws(b"\x65\x00" * 160, lb.TRACK_CALLER)
+        await controls.put(orjson.dumps({"event": "media", "media": payload["media"]}).decode())
+        await _until(lambda: lb.playout_event(True) in wire())
+        await feed(31, 3)
+        assert lb.voice_event(True) in wire()
+        if playout_ends_first:
+            source.queued_duration = 0.0
+            await _until(lambda: lb.playout_event(False) in wire())
+        gate.open = False
+        await feed(15, 5)
+        assert (lb.voice_event(False) in wire()) is (not playout_ends_first)
+        if not playout_ends_first:
+            source.queued_duration = 0.0
+            await _until(lambda: lb.playout_event(False) in wire())
+        gate.open = True
+        await feed(7, 3)
+        assert sum(row == lb.voice_event(True) for row in wire()) == (1 if playout_ends_first else 2)
+        await feed(0, 5)
+    finally:
+        await _hangup(room, task)
+
+    assert processed == frames
+    source.clear_queue.assert_not_called()
+    rows = wire()
+    assert (rows.index(lb.playout_event(False)) < rows.index(lb.voice_event(False))) is playout_ends_first
+    clock = [0.0]
+    engine = CallerTurnEngine(clock=lambda: clock[0], echo_free_input=False, reasks_unanswered_requests=True)
+    forwarded = []
+    for row in wire():
+        intents = []
+        if row.get("event") == "playout":
+            if row["active"]:
+                engine.playout_started()
+            else:
+                intents = engine.playout_finished()
+        elif "media" in row:
+            clock[0] += 0.02
+            intents = engine.caller_audio(lb.decode_media_from_ws(row), lb.SAMPLE_RATE)
+        elif row.get("event") == "voice":
+            intents = engine.voice_started() if row["speaking"] else engine.voice_ended()
+        elif row.get("event") == "voice_pending":
+            intents = engine.silence_began()
+        for intent in intents:
+            if isinstance(intent, ForwardCallerAudio):
+                forwarded.extend(intent.frames)
+    assert b"".join(forwarded) == b"".join(lb.ulaw2lin(lb.lin2ulaw(frame)) for frame in frames)
 
 
 def test_the_rejection_asset_is_committed_playable_pcm():

@@ -5,9 +5,12 @@ import contextlib
 import json
 import shutil
 import sys
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 
+import httpx2
 import numpy as np
 import websockets
 
@@ -38,10 +41,21 @@ from ._caller_bridge import (
     clip_end_after,
     format_caller_cost,
     preflight,
+    save_bridge_run,
     score_emission_overlap,
     telephony_degrade,
 )
-from ._caller_stream import LIVE_WS_URL, PCM_RATE, CallerModel, live_caller_cost, live_session_start
+from ._caller_fidelity import assess_caller, recognize_utterances
+from ._caller_scenarios import CALLER_CASES, CallerFixture
+from ._caller_stream import (
+    CALLER_COACH_MODEL,
+    LIVE_WS_URL,
+    PCM_RATE,
+    CallerCoach,
+    CallerModel,
+    live_caller_cost,
+    live_session_start,
+)
 from ._conversation_spec import (
     PRICE_LIST_MD,
     ConvResult,
@@ -56,6 +70,8 @@ from ._conversation_spec import (
 from ._conversation_spec import SCENARIOS as BEHAVIOR_SCENARIOS
 from ._helper import API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD, AuthHeaders, check_server, get_auth_headers
 from ._judge import judge_goal
+from ._speech_chain import frozen_sources, sources_unchanged
+from ._team_scenarios import setup_team
 from ._turn_scores import (
     VERDICT_SEVERITY,
     grade,
@@ -151,6 +167,9 @@ class RunConfig:
     telephony: bool
     snr_db: float | None
     caller_model: CallerModel
+    coach: CallerCoach
+    output: Path | None
+    compare_coach: bool
 
 
 def _trace_dump(name: str, run: BridgeRun) -> None:
@@ -206,7 +225,7 @@ async def _run_turn_taking(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> 
                     auth,
                     assistant_id,
                     instructions,
-                    OpenAICaller(cfg.caller_model, cfg.eagerness, (HANG_UP_TOOL,)),
+                    OpenAICaller(cfg.caller_model, cfg.eagerness, (HANG_UP_TOOL,), cfg.coach),
                     scn.beats,
                     cfg.telephony,
                     cfg.snr_db,
@@ -266,7 +285,7 @@ async def _run_behavior(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int
                     auth,
                     assistant_id,
                     instructions,
-                    OpenAICaller(cfg.caller_model, cfg.eagerness, caller_tools),
+                    OpenAICaller(cfg.caller_model, cfg.eagerness, caller_tools, cfg.coach),
                     [],
                     cfg.telephony,
                     cfg.snr_db,
@@ -276,6 +295,8 @@ async def _run_behavior(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int
                 spend = None
                 continue
             spend = add_caller_cost(spend, run.caller_usd)
+            if cfg.output is not None:
+                save_bridge_run(run, cfg.output / f"{scn.name}-{r + 1}", {"scenario": scn.name, "coach": cfg.coach})
             ok, reason = run.error is None and _deterministic_ok(run.conv, scn.expect), run.error or ""
             if ok and scn.expect.goal:
                 verdict = await judge_goal(scn.expect.goal, run.conv.dialogue)
@@ -315,7 +336,7 @@ async def _run_action(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int:
                     auth,
                     assistant_id,
                     f"{preamble}\n\nТвоя цель: {persona}",
-                    OpenAICaller(cfg.caller_model, cfg.eagerness, (HANG_UP_TOOL,) if realtime else ()),
+                    OpenAICaller(cfg.caller_model, cfg.eagerness, (HANG_UP_TOOL,) if realtime else (), cfg.coach),
                     [],
                     cfg.telephony,
                     cfg.snr_db,
@@ -325,6 +346,8 @@ async def _run_action(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int:
                 spend = None
                 continue
             spend = add_caller_cost(spend, run.caller_usd)
+            if cfg.output is not None:
+                save_bridge_run(run, cfg.output / f"{name}-{r + 1}", {"scenario": name, "coach": cfg.coach})
             if not run.conv.assistant_text.strip():
                 run.error = "no assistant speech"
             fired = fired_markers(run.conv.assistant_text)
@@ -344,6 +367,137 @@ async def _run_action(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int:
                 print(f"    → {reason}")
         summary.append((name, passes, cfg.repeat, spend))
     return _print_suite_rates("ACTION", summary)
+
+
+async def _run_fidelity(base_url: str, auth: AuthHeaders, cfg: RunConfig) -> int:
+    if cfg.output is None:
+        raise ValueError("Caller fidelity requires an output directory")
+    cases = [case for case in CALLER_CASES if not cfg.only or case.name in cfg.only]
+    if not cases or set(cfg.only) - {case.name for case in cases}:
+        raise ValueError("Unknown or empty caller fidelity selection")
+    cfg.output.mkdir(parents=True, exist_ok=False)
+    frozen = frozen_sources()
+    arms = [CallerCoach.OFF, CallerCoach.MANAGED] if cfg.compare_coach else [cfg.coach]
+    attempts = [
+        {"case": case.name, "repeat": repeat + 1, "coach": coach, "status": "unstarted"}
+        for repeat in range(cfg.repeat)
+        for case in cases
+        for coach in (arms if repeat % 2 == 0 else list(reversed(arms)))
+    ]
+    bank = {
+        "created_at": datetime.now(UTC).isoformat(),
+        "sources": frozen,
+        "caller_model": CallerModel.LIVE,
+        "coach_model": CALLER_COACH_MODEL,
+        "coach_reasoning": "low",
+        "telephony_degradation": cfg.telephony,
+        "snr_db": cfg.snr_db,
+        "cases": [asdict(case) for case in cases],
+        "planned": attempts,
+    }
+    report = cfg.output / "bank.json"
+    report.write_text(json.dumps(bank, ensure_ascii=False, indent=2))
+    fixtures = {}
+    try:
+        if any(case.fixture == CallerFixture.TEAM for case in cases):
+            fixtures[CallerFixture.TEAM] = setup_team(auth)
+            opening = {
+                "first_message_mode": "assistant-speaks-first",
+                "first_message": "Здравствуйте! Чем могу помочь?",
+            }
+            response = httpx2.patch(
+                f"{base_url}/api/assistants/{fixtures[CallerFixture.TEAM]}",
+                headers=auth,
+                json=opening,
+                timeout=10,
+            )
+            response.raise_for_status()
+            bank["team_opening"] = opening
+        if any(case.fixture == CallerFixture.KNOWLEDGE for case in cases):
+            fixtures[CallerFixture.KNOWLEDGE] = await _setup_assistant(
+                base_url,
+                auth,
+                Scenario("caller-fidelity", "", Expect(), _kb_config(), PRICE_LIST_MD),
+            )
+    except Exception as error:
+        bank["setup_error"] = f"{type(error).__name__}: {error}"
+        bank["fixtures"] = fixtures
+        report.write_text(json.dumps(bank, ensure_ascii=False, indent=2))
+        print(f"Preflight failed; all attempts remain unstarted: {bank['setup_error']}", flush=True)
+        return 1
+    bank["fixtures"] = fixtures
+    report.write_text(json.dumps(bank, ensure_ascii=False, indent=2))
+    for attempt in attempts:
+        if not sources_unchanged(frozen):
+            bank["stopped"] = "source changed"
+            break
+        case = next(case for case in cases if case.name == attempt["case"])
+        name = f"{case.name}-{attempt['repeat']}-{attempt['coach']}"
+        attempt["status"] = "started"
+        report.write_text(json.dumps(bank, ensure_ascii=False, indent=2))
+        auth.refresh_if_needed()
+        print(f"▶ {name}", flush=True)
+        try:
+            run = await bridge_run(
+                auth,
+                fixtures[case.fixture],
+                f"{FREE_PREAMBLE_NO_HANGUP}\nЧастное задание: {case.agenda}",
+                OpenAICaller(CallerModel.LIVE, cfg.eagerness, (), attempt["coach"]),
+                [],
+                cfg.telephony,
+                cfg.snr_db,
+            )
+            save_bridge_run(
+                run,
+                cfg.output / name,
+                {
+                    "case": case.name,
+                    "scenario_ids": case.scenario_ids,
+                    "coach": attempt["coach"],
+                    "agenda": case.agenda,
+                },
+            )
+            attempt["caller_voice_usd"] = run.caller_voice_usd
+            attempt["caller_coach_usd"] = run.caller_coach_usd
+            attempt["caller_total_usd"] = run.caller_usd
+            attempt["delegations"] = sum(event["type"] == "session.delegation.created" for event in run.caller_events)
+            attempt["status"] = "instrument_error" if run.error else "completed"
+            attempt["error"] = run.error
+            if not sources_unchanged(frozen):
+                bank["stopped"] = "source changed during call"
+                attempt["status"] = "source_changed"
+            if attempt["status"] == "completed":
+                attempt["assessment_status"] = "started"
+                utterances = await recognize_utterances(run)
+                attempt["utterances"] = utterances
+                attempt["fidelity"] = await assess_caller(run, case.stimuli, utterances)
+                qualified = all(check["met"] for check in attempt["fidelity"].values())
+                attempt["stimuli_qualified"] = qualified
+                attempt["assessment_status"] = "completed"
+                if qualified:
+                    attempt["assistant_verdict"] = (await judge_goal(case.outcome, run.conv.dialogue)).model_dump()
+            print(
+                f"  {attempt['status']} fidelity={attempt.get('stimuli_qualified')} delegations={attempt['delegations']}",
+                flush=True,
+            )
+        except Exception as error:
+            if attempt["status"] == "completed":
+                attempt["assessment_status"] = "error"
+            else:
+                attempt["status"] = "instrument_error"
+            attempt["error"] = f"{type(error).__name__}: {error}"
+            print(f"  {attempt['error']}", flush=True)
+        report.write_text(json.dumps(bank, ensure_ascii=False, indent=2))
+    report.write_text(json.dumps(bank, ensure_ascii=False, indent=2))
+    print(f"Retained {len(attempts)} planned attempts in {report}")
+    return int(
+        any(
+            attempt["status"] != "completed"
+            or not attempt.get("stimuli_qualified")
+            or not (attempt.get("assistant_verdict") or {}).get("passed")
+            for attempt in attempts
+        )
+    )
 
 
 def _print_suite_rates(title: str, summary: list[tuple[str, int, int, float | None]]) -> int:
@@ -424,7 +578,9 @@ async def _smoke(eagerness: str, caller_model: CallerModel) -> int:
                 websockets.connect(LIVE_WS_URL, additional_headers=headers, max_size=None) as ws,
             ):
                 await ws.send(
-                    json.dumps(live_session_start("Ты синтетический клиент для проверки связи", CALLER_VOICE))
+                    json.dumps(
+                        live_session_start("Ты синтетический клиент для проверки связи", CALLER_VOICE, CallerCoach.OFF)
+                    )
                 )
                 async for raw in ws:
                     event = json.loads(raw)
@@ -523,8 +679,13 @@ async def _main_async(suite: str, cfg: RunConfig) -> int:
     preflight()
     check_server(API_BASE_URL)
     auth = get_auth_headers(API_BASE_URL, DEFAULT_EMAIL, DEFAULT_PASSWORD)
-    runners = {"turn-taking": _run_turn_taking, "behavior": _run_behavior, "action": _run_action}
-    suites = list(runners) if suite == "all" else [suite]
+    runners = {
+        "turn-taking": _run_turn_taking,
+        "behavior": _run_behavior,
+        "action": _run_action,
+        "fidelity": _run_fidelity,
+    }
+    suites = [name for name in runners if name != "fidelity"] if suite == "all" else [suite]
     rc = 0
     for name in suites:
         rc = max(rc, await runners[name](API_BASE_URL, auth, cfg))
@@ -535,8 +696,13 @@ def main() -> None:
     p = argparse.ArgumentParser(
         description="Bridge an OpenAI QA caller to the real local /web-call assistant (manual)."
     )
-    p.add_argument("--suite", choices=["turn-taking", "behavior", "action", "all"], default="turn-taking")
+    p.add_argument("--suite", choices=["turn-taking", "behavior", "action", "fidelity", "all"], default="turn-taking")
     p.add_argument("--caller-model", type=CallerModel, choices=list(CallerModel), default=CallerModel.REALTIME)
+    p.add_argument("--coach", type=CallerCoach, choices=list(CallerCoach), default=CallerCoach.OFF)
+    p.add_argument("--output", type=Path, help="Retain each completed attempt's audio and events in a new directory")
+    p.add_argument(
+        "--compare-coach", action="store_true", help="Interleave voice-only and coached GPT-Live on the fidelity cases"
+    )
     p.add_argument("--only", nargs="+", default=[], help="Run only these scenario names within the suite.")
     p.add_argument(
         "--eagerness",
@@ -561,6 +727,12 @@ def main() -> None:
         "--snr", type=float, default=None, help="Telephony-band noise SNR in dB on top of --telephony (e.g. 10)."
     )
     args = p.parse_args()
+    if args.suite == "fidelity" and (args.caller_model != CallerModel.LIVE or args.output is None):
+        p.error("--suite fidelity requires --caller-model gpt-live-1 and --output")
+    if args.compare_coach and args.suite != "fidelity":
+        p.error("--compare-coach requires --suite fidelity")
+    if args.coach != CallerCoach.OFF and (args.caller_model != CallerModel.LIVE or args.smoke):
+        p.error("--coach requires GPT-Live continuous conversation mode")
     if args.selftest:
         sys.exit(_selftest())
     if args.smoke:
@@ -580,6 +752,9 @@ def main() -> None:
         telephony=args.telephony,
         snr_db=args.snr,
         caller_model=args.caller_model,
+        coach=args.coach,
+        output=args.output,
+        compare_coach=args.compare_coach,
     )
     sys.exit(asyncio.run(_main_async(args.suite, cfg)))
 

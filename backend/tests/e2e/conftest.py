@@ -20,8 +20,11 @@ from src.infrastructure.db import engine
 from src.infrastructure.livekit import livekit_api
 from src.models.call import Call
 from src.models.call_session import CallSession
+from src.models.knowledge_document import KnowledgeDocument
 from src.models.message import Message
 from src.security.auth import APP_SUBPROTOCOL, TOKEN_SUBPROTOCOL_PREFIX
+from src.services.assistant import AssistantService
+from src.services.knowledge import KnowledgeService
 from tests._transcript import echo_pairs
 from tests.e2e.caller import BETWEEN_TURNS_SECONDS, speaking_caller
 from tests.e2e.fake_vendor import INTROSPECTION_PORT, RECEIVED_PATH
@@ -32,6 +35,7 @@ from tests.e2e.seed import (
     seed_escalating_assistant,
     seed_inbound_assistant,
     seed_inbound_team,
+    seed_kb_assistant,
     seed_recording_assistant,
     seed_web_caller,
     seed_writing_assistant,
@@ -65,6 +69,38 @@ async def seeded_team():
 @pytest.fixture
 async def seeded_recording_workspace():
     return await seed_recording_assistant(CALLED)
+
+
+@pytest.fixture(scope="module")
+async def seeded_kb_workspace():
+    workspace_id, assistant_id = await seed_kb_assistant(CALLED, False)
+    try:
+        yield workspace_id, assistant_id
+    finally:
+        async with asyncio.timeout(90):
+            while True:
+                async with AsyncSession(engine) as db:
+                    pending = await db.scalar(
+                        select(CallSession.id)
+                        .where(
+                            CallSession.workspace_id == workspace_id,
+                            CallSession.status.in_([CallSessionStatusEnum.CONNECTING, CallSessionStatusEnum.ACTIVE]),
+                            CallSession.handler_id.is_not(None),
+                        )
+                        .limit(1)
+                    )
+                if pending is None:
+                    break
+                await asyncio.sleep(0.25)
+        async with AsyncSession(engine, expire_on_commit=False) as db:
+            documents = list(
+                await db.scalars(select(KnowledgeDocument.id).where(KnowledgeDocument.workspace_id == workspace_id))
+            )
+            await db.commit()
+            await AssistantService(db).delete_assistant(assistant_id, workspace_id)
+            service = KnowledgeService(db)
+            for document_id in documents:
+                await service.delete_document(document_id, workspace_id)
 
 
 @pytest.fixture

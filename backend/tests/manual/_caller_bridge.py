@@ -24,11 +24,14 @@ from ._caller_stream import (
     FRAME_BYTES,
     FRAME_MS,
     LIVE_WS_URL,
+    MAX_CALLER_DELEGATIONS,
     PCM_RATE,
     AudioBuffer,
+    CallerCoach,
     CallerModel,
     StreamingPhoneAudio,
     live_caller_cost,
+    live_coach_cost,
     live_session_start,
     live_transcript_events,
     record_pcm,
@@ -117,6 +120,8 @@ class BridgeRun:
     marks: dict = field(default_factory=dict)
     conv: ConvResult = field(default_factory=lambda: ConvResult("", "", []))
     caller_usd: float | None = None
+    caller_voice_usd: float | None = None
+    caller_coach_usd: float | None = None
     overlap_s: float = 0.0
     error: str | None = None
     termination: dict | None = None
@@ -346,9 +351,10 @@ def preflight() -> None:
 
 @dataclass(frozen=True)
 class OpenAICaller:
-    model: CallerModel = CallerModel.REALTIME
-    eagerness: str = "medium"
-    tools: tuple[dict, ...] = (HANG_UP_TOOL,)
+    model: CallerModel
+    eagerness: str
+    tools: tuple[dict, ...]
+    coach: CallerCoach
 
     @property
     def live(self) -> bool:
@@ -364,7 +370,13 @@ class OpenAICaller:
 
     def start_frame(self, instructions: str, free: bool) -> dict:
         if self.live:
-            return live_session_start(instructions, CALLER_VOICE)
+            if self.coach == CallerCoach.MANAGED:
+                instructions += (
+                    "\nУ тебя есть частный помощник по заданию. Перед изменением условий или возвращением "
+                    "к незавершённому вопросу делегируй ему проверку следующего шага. "
+                    "Пока он думает, слушай собеседника. Не озвучивай внутренние подсказки."
+                )
+            return live_session_start(instructions, CALLER_VOICE, self.coach)
         return build_openai_session_update(
             model=CallerModel.REALTIME.value,
             voice=CALLER_VOICE,
@@ -446,9 +458,9 @@ def caller_leg(caller: str, caller_model: str, eagerness: str, hang_up: bool) ->
         case "gemini":
             return GeminiCaller(caller_model)
         case "live":
-            return OpenAICaller(CallerModel.LIVE, eagerness, ())
+            return OpenAICaller(CallerModel.LIVE, eagerness, (), CallerCoach.OFF)
         case _:
-            return OpenAICaller(CallerModel.REALTIME, eagerness, (HANG_UP_TOOL,) if hang_up else ())
+            return OpenAICaller(CallerModel.REALTIME, eagerness, (HANG_UP_TOOL,) if hang_up else (), CallerCoach.OFF)
 
 
 async def bridge_run(
@@ -461,6 +473,8 @@ async def bridge_run(
     snr_db: float | None,
 ) -> BridgeRun:
     free = not beats
+    if isinstance(caller, OpenAICaller) and caller.coach != CallerCoach.OFF and not caller.live:
+        raise ValueError("Caller coaching is a GPT-Live-only experiment")
     if caller.live and (not free or caller.tools):
         raise ValueError(
             "GPT-Live supports continuous free callers without caller tools; beat completion is not a Live event"
@@ -476,6 +490,7 @@ async def bridge_run(
     turn_chunks: asyncio.Queue[bytes | CallerHangUp | None] = asyncio.Queue()
     turn_pcm = bytearray()
     caller_text = bytearray()
+    delegations: dict[str, str] = {}
     state = {
         "ended": False,
         "queued_audio_chunks": 0,
@@ -593,6 +608,7 @@ async def bridge_run(
                 run.transcript_events.append({**frame, "at": t})
             case "tool_call":
                 rec_a.append((t, "tool_call"))
+                run.events.append({**frame, "at": t})
                 name = frame.get("name", "")
                 tools.append(name)
                 if frame.get("arguments"):
@@ -656,11 +672,39 @@ async def bridge_run(
                         terminate({"type": "server_error", "source": "caller", "frame": m})
                     return
                 case "session.delegation.created":
-                    run.error = "QA caller requested unsupported backend work"
-                    terminate({"type": "server_error", "source": "caller", "frame": m})
+                    delegation = m.get("delegation") or {}
+                    delegation_id, response_id = delegation.get("id"), delegation.get("response_id")
+                    if (
+                        caller.coach != CallerCoach.MANAGED
+                        or delegation.get("target") != "responses"
+                        or not delegation_id
+                        or not response_id
+                        or (delegation_id in delegations and delegations[delegation_id] != response_id)
+                    ):
+                        run.error = "QA caller requested unsupported or excess backend work"
+                        terminate({"type": "server_error", "source": "caller", "frame": m})
+                    else:
+                        delegations[delegation_id] = response_id
+                        if len(delegations) > MAX_CALLER_DELEGATIONS:
+                            run.error = "QA caller exceeded its delegation budget"
+                            terminate({"type": "server_error", "source": "caller", "frame": m})
                 case "response.event":
-                    run.error = "Unexpected billed backend work in voice-only QA caller"
-                    terminate({"type": "server_error", "source": "caller", "frame": m})
+                    event = m.get("event") or {}
+                    if (
+                        caller.coach != CallerCoach.MANAGED
+                        or m.get("delegation_id") not in delegations
+                        or event.get("type") in {"response.failed", "response.incomplete"}
+                        or (
+                            event.get("type") == "response.output_item.done"
+                            and (event.get("item") or {}).get("type") not in {"message", "reasoning"}
+                        )
+                        or (
+                            event.get("response") is not None
+                            and event["response"].get("id") != delegations.get(m.get("delegation_id"))
+                        )
+                    ):
+                        run.error = "Unexpected or failed caller coaching work"
+                        terminate({"type": "server_error", "source": "caller", "frame": m})
                 case "error":
                     run.error = f"caller error: {(m.get('error') or {}).get('message') or 'caller error frame'}"
                     run.events.append({"type": "server_error", "source": "caller", "frame": m, "at": time.monotonic()})
@@ -946,7 +990,11 @@ async def bridge_run(
         for raw_usage in run.caller_usage:
             run.caller_usd = add_caller_cost(run.caller_usd, caller_usd(caller_usage(raw_usage)))
         if caller.live:
-            run.caller_usd = live_caller_cost(run.caller_events)
+            run.caller_voice_usd = live_caller_cost(
+                [event for event in run.caller_events if event["type"] != "response.event"]
+            )
+            run.caller_coach_usd = live_coach_cost(run.caller_events) if caller.coach == CallerCoach.MANAGED else 0.0
+            run.caller_usd = add_caller_cost(run.caller_voice_usd, run.caller_coach_usd)
             run.transcript_events.extend(live_transcript_events(run.caller_events))
             run.transcript_events.sort(key=lambda event: event["at"])
     run.overlap_s = score_emission_overlap(rec_a, rec_c)

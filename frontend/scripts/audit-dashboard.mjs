@@ -65,6 +65,42 @@ const BRANDS = new Set([
 	't2'
 ]);
 
+async function auditSidebarMotion(page) {
+	return page.evaluate(async () => {
+		const sidebar = document.querySelector('aside');
+		const nav = sidebar.querySelector('nav');
+		const controls = [...sidebar.querySelectorAll('nav a, nav button, nav + div a, nav + div button')];
+		const icons = controls.map((control) =>
+			[...control.querySelectorAll('svg')].find((icon) => icon.getBoundingClientRect().width > 0)
+		);
+		const positions = icons.map((icon) => icon.getBoundingClientRect().left);
+		const coarse = matchMedia('(pointer: coarse)').matches;
+		let movement = 0;
+		let overflow = 0;
+		let undersized = false;
+		sidebar.querySelector('[aria-keyshortcuts]').click();
+		await new Promise(requestAnimationFrame);
+		const animations = sidebar.getAnimations();
+		const deadline = performance.now() + 2000;
+		do {
+			movement = Math.max(
+				movement,
+				...icons.map((icon, index) => Math.abs(icon.getBoundingClientRect().left - positions[index]))
+			);
+			overflow = Math.max(overflow, nav.scrollWidth - nav.clientWidth);
+			undersized ||=
+				coarse &&
+				controls.some((control) => {
+					const rect = control.getBoundingClientRect();
+					return rect.width < 44 || rect.height < 44;
+				});
+			await new Promise(requestAnimationFrame);
+			if (performance.now() > deadline) throw new Error('Sidebar transition did not finish');
+		} while (animations.some((animation) => animation.playState === 'running'));
+		return { movement, overflow, undersized };
+	});
+}
+
 async function auditPage(page, path, viewport) {
 	const errors = [];
 	const onConsole = (m) => m.type() === 'error' && errors.push(m.text().slice(0, 120));
@@ -77,6 +113,7 @@ async function auditPage(page, path, viewport) {
 
 	const found = await page.evaluate(() => {
 		const visible = (el) => {
+			if (el.closest('[inert]')) return false;
 			const r = el.getBoundingClientRect();
 			return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
 		};
@@ -118,8 +155,26 @@ async function auditPage(page, path, viewport) {
 						getComputedStyle(headerActions).display !== 'none'
 				}
 			: null;
+		const sidebar = document.querySelector('aside');
+		const sidebarNav = sidebar?.querySelector('nav');
+		const sidebarLayout =
+			sidebar && sidebarNav && visible(sidebar)
+				? {
+						collapsed: sidebar.dataset.collapsed === 'true',
+						overflow: sidebarNav.scrollWidth - sidebarNav.clientWidth,
+						clippedControls: [...sidebar.querySelectorAll('a, button')]
+							.filter(visible)
+							.filter((control) => {
+								const rect = control.getBoundingClientRect();
+								const bounds = (sidebarNav.contains(control) ? sidebarNav : sidebar).getBoundingClientRect();
+								return rect.left < bounds.left || rect.right > bounds.right;
+							})
+							.map((control) => control.getAttribute('title') || control.textContent.trim())
+					}
+				: null;
 		return {
 			pageHeader,
+			sidebarLayout,
 			texts,
 			clipped,
 			duplicateControls,
@@ -160,17 +215,33 @@ const bad = [];
 const review = [];
 for (const path of PAGES) {
 	const desktop = await auditPage(page, path, { width: 1440, height: 1000 });
+	const variants = [['desktop', desktop]];
+	if (path === '/dashboard') {
+		const collapse = await auditSidebarMotion(page);
+		variants.push(['toggled sidebar, short window', await auditPage(page, path, { width: 1440, height: 466 })]);
+		const expand = await auditSidebarMotion(page);
+		for (const [direction, result] of [
+			['collapse', collapse],
+			['expand', expand]
+		]) {
+			if (result.movement > 1 || result.overflow > 0 || result.undersized)
+				bad.push(`sidebar ${direction}: ${JSON.stringify(result)}`);
+		}
+	}
 	const mobile = await auditPage(page, path, { width: 390, height: 844 });
+	variants.push(['mobile', mobile]);
 	const issues = [];
-	for (const [label, result] of [
-		['desktop', desktop],
-		['mobile', mobile]
-	]) {
+	for (const [label, result] of variants) {
 		if (!result.pageHeader) issues.push(`${label}: missing page header`);
 		else {
 			if (result.pageHeader.titleHeight < 44) issues.push(`${label}: title row below 44px`);
 			if (result.pageHeader.emptyActionsVisible) issues.push(`${label}: empty actions reserve layout space`);
 		}
+		if (result.sidebarLayout?.overflow > 0)
+			issues.push(`${label}: sidebar overflow ${result.sidebarLayout.overflow}px`);
+		if (result.sidebarLayout?.clippedControls.length)
+			issues.push(`${label}: sidebar clips ${result.sidebarLayout.clippedControls.join(', ')}`);
+		if (result.errors.length) issues.push(`${label}: console: ${[...new Set(result.errors)].join(' | ')}`);
 	}
 	if (desktop.identifiers.length) issues.push(`identifier on screen: ${desktop.identifiers.join(' | ')}`);
 	if (desktop.latin.length) issues.push(`latin in russian copy: ${desktop.latin.join(' | ')}`);
@@ -178,8 +249,6 @@ for (const path of PAGES) {
 		issues.push(`duplicate control in a row: ${desktop.duplicateControls.join(' | ')}`);
 	if (desktop.deadEnds.length) issues.push(`empty state with no action: ${desktop.deadEnds.join(' | ')}`);
 	if (mobile.overflow > 0) issues.push(`MOBILE overflow ${mobile.overflow}px`);
-	if (desktop.errors.length || mobile.errors.length)
-		issues.push(`console: ${[...new Set([...desktop.errors, ...mobile.errors])].join(' | ')}`);
 	if (issues.length) bad.push(`${path}\n    ${issues.join('\n    ')}`);
 	if (mobile.clipped.length) review.push(`${path}: truncated at 390px — ${mobile.clipped.slice(0, 3).join(' | ')}`);
 }

@@ -75,6 +75,8 @@ RUBLE_AMOUNT_PATTERN = re.compile(
     rf"(?<![\w.,])({RUBLE_NUMBER_TOKEN}(?:\s+{RUBLE_NUMBER_TOKEN})*)\s*(?:руб(?:лей|ля|ль)?(?!\w)|₽)"
 )
 SPOKEN_AMOUNT_PATTERN = re.compile(rf"(?<![\w.,]){SPOKEN_NUMBER_TOKEN}(?:\s+{SPOKEN_NUMBER_TOKEN})*(?!\w)")
+NORMALIZED_RUBLE_PATTERN = re.compile(r"(?<![\w.,])(\d+(?:\.\d+)?) рублей\b")
+HALF_NUMBER_PATTERN = re.compile(r"\b(" + "|".join(NUMBER_WORDS) + r"|\d+)\s+с\s+половиной\b")
 
 
 def normalize_spoken(text: str) -> str:
@@ -82,14 +84,21 @@ def normalize_spoken(text: str) -> str:
     return re.sub(r"(?<=\d) (?=\d{3}(?!\d))", "", lowered)
 
 
+def normalize_numeric_speech(text: str) -> str:
+    return HALF_NUMBER_PATTERN.sub(
+        lambda match: str(Decimal(str(NUMBER_WORDS.get(match[1], match[1]))) + Decimal("0.5")),
+        normalize_spoken(text),
+    )
+
+
 def normalize_ruble_amounts(text: str) -> str:
-    text = re.sub(r"(?<=\d)(?=[а-яё])|(?<=[а-яё])(?=\d)", " ", normalize_spoken(text))
+    text = re.sub(r"(?<=\d)(?=[а-яё])|(?<=[а-яё])(?=\d)", " ", normalize_numeric_speech(text))
     text = re.sub(r"\bтыс\.(?=\s|руб|$)", "тыс ", text)
 
     def replace_amount(match: re.Match) -> str:
         total = Decimal(0)
         pending = None
-        for word in match[1].split():
+        for index, word in enumerate(match[1].split()):
             if word in THOUSAND_WORDS:
                 total += (Decimal(1) if pending is None else pending) * 1000
                 pending = None
@@ -97,7 +106,11 @@ def normalize_ruble_amounts(text: str) -> str:
                 value = Decimal(
                     "1.5" if word in HALF_THOUSAND_WORDS else str(NUMBER_WORDS.get(word, word)).replace(",", ".")
                 )
-                pending = (Decimal(0) if pending is None else pending) + value
+                if index == 1 and pending is not None and pending in range(1, 10) and 100 <= value < 1000:
+                    total = pending * 1000
+                    pending = value
+                else:
+                    pending = (Decimal(0) if pending is None else pending) + value
         value = total + (Decimal(0) if pending is None else pending)
         amount = str(int(value)) if value == int(value) else format(value, "f")
         return f" {amount} рублей "
@@ -107,7 +120,7 @@ def normalize_ruble_amounts(text: str) -> str:
 
 def spoken_amounts(text: str) -> set[Decimal]:
     amounts = set()
-    for match in SPOKEN_AMOUNT_PATTERN.finditer(normalize_spoken(text)):
+    for match in SPOKEN_AMOUNT_PATTERN.finditer(normalize_numeric_speech(text)):
         words = []
         previous = None
         for word in match[0].split():
@@ -161,3 +174,7 @@ def spoken_values(text: str) -> set[int]:
             continue
         pending = carry = 0
     return values
+
+
+def ruble_amounts(text: str) -> set[Decimal]:
+    return {Decimal(value) for value in NORMALIZED_RUBLE_PATTERN.findall(normalize_ruble_amounts(text))}

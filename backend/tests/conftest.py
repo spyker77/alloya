@@ -54,6 +54,7 @@ from src.ai.agents.kb_answer_agent import KbAnswerKindEnum, KbAnswerVerdict, kb_
 from src.ai.agents.kb_qualifier_agent import kb_qualifier_agent
 from src.ai.agents.reflection_agent import ExcerptTurn
 from src.ai.agents.specialty_agent import specialty_agent
+from src.ai.agents.team_agent import team_agent
 from src.ai.control import ControlOutcome, IntentOutcome
 from src.ai.eou.detector import end_of_utterance_detector
 from src.ai.tool_definitions import ToolDefinition
@@ -363,6 +364,7 @@ def _stay_wire(messages, info):
 @pytest.fixture(autouse=True)
 def _control_plane_provider_seams(monkeypatch):
     monkeypatch.setattr(control_agent, "model", FunctionModel(_stay_wire))
+    monkeypatch.setattr(team_agent, "model", TestModel(call_tools=[], custom_output_args={"target_index": 0}))
     monkeypatch.setattr(
         control_plane_module,
         "decide_intent",

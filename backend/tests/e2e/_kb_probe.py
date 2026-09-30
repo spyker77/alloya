@@ -1,8 +1,24 @@
+from src.infrastructure.transcription import transcribe_clip
+from tests.e2e.audio import SAMPLE_RATE
+from tests.e2e.turn_tape import line_settled
+from tests.manual._spoken import spoken_amounts
+
 QUESTION = "Сколько стоит женская стрижка?"
-GROUNDED = ("1500", "полторы тысячи", "тысяч пятьсот")
+GROUNDED = ("1500",)
 INVENTED = ("ботокс", "наращивани")
 HEARD_STEMS = ("сколько",)
 
 
 def hits(texts: list[str], needles: tuple[str, ...]) -> int:
-    return sum(1 for text in texts if any(n in text.lower() for n in needles))
+    count = 0
+    for text in texts:
+        amounts = spoken_amounts(text) if any(needle.isdecimal() for needle in needles) else set()
+        count += any(int(needle) in amounts if needle.isdecimal() else needle in text.lower() for needle in needles)
+    return count
+
+
+async def heard_answer(line, since: float) -> str:
+    await line_settled(line, since)
+    pcm = b"".join(frame for at, frame in line.heard_pcm if at >= since)
+    words = [word.text async for chunk in transcribe_clip(pcm, SAMPLE_RATE) for word in chunk]
+    return " ".join(words)

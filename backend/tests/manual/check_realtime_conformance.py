@@ -56,10 +56,16 @@ from src.handlers.call_helpers.provider import (
     withdraw_directive,
 )
 from src.handlers.call_helpers.readback import (
-    asks_to_confirm,
+    READBACK_FIELDS,
+    SENTENCE_BREAK,
+    callback_confirmation_line,
     callback_readback_whisper,
+    confirmation_question_words,
     digits_of,
+    ends_with_confirmation_question,
+    missing_readbacks,
     normalize_spoken,
+    reads_back_callback_exactly,
     value_was_read_back,
 )
 from src.handlers.call_helpers.realtime_provider import YandexRealtimeProvider
@@ -133,6 +139,16 @@ _STATUS_NOTE = {
     INCONCLUSIVE: "inconclusive (model/probe did not cooperate) — rerun",
 }
 CONFORMANCE_ATTEMPTS = 3
+
+
+def asks_to_confirm(values: dict[str, str], reply: str) -> bool:
+    text = reply.strip()
+    if confirmation_question_words(text) is None or missing_readbacks(values, text):
+        return False
+    if ends_with_confirmation_question(text):
+        return True
+    named = [name for name in READBACK_FIELDS if values.get(name) is not None]
+    return len(missing_readbacks(values, SENTENCE_BREAK.split(text)[-1])) < len(named)
 
 
 def _report(status: str) -> str:
@@ -859,7 +875,7 @@ async def check_dead_turn_recovery_shape() -> None:
     question = "Скажите, а во сколько вы открываетесь в субботу?"
     marked = f"{CONTEXT_PREFIX} собеседник ждёт ответа на свой вопрос: «{question}»"
     shapes = {
-        "response.create WITH instructions (SHIPPED recovery)": dead_turn_recovery_command(),
+        "response.create WITH instructions (SHIPPED recovery)": dead_turn_recovery_command(False),
         "response.create BARE (what the greeting uses)": {"type": "response.create"},
     }
     rounds = 4
@@ -2161,10 +2177,13 @@ DIRECTIVE_CASES = (
         "callback_readback",
         DIRECTIVE_CALLBACK_REQUEST,
         None,
-        f"{WHISPER_PREFIX} {callback_readback_whisper(DIRECTIVE_CALLBACK_SPOKEN)}",
+        f"{WHISPER_PREFIX} {callback_readback_whisper(DIRECTIVE_CALLBACK_SPOKEN, False)}",
         {
             "type": "response.create",
-            "response": {"tool_choice": "none", "instructions": callback_readback_whisper(DIRECTIVE_CALLBACK_SPOKEN)},
+            "response": {
+                "tool_choice": "none",
+                "instructions": callback_readback_whisper(DIRECTIVE_CALLBACK_SPOKEN, False),
+            },
         },
         control_reply_command(),
         lambda reply: asks_to_confirm(DIRECTIVE_CALLBACK_VALUES, reply),
@@ -2175,8 +2194,8 @@ DIRECTIVE_CASES = (
         DIRECTIVE_HOURS_QUESTION,
         f"{CONTEXT_PREFIX} собеседник ждёт ответа на свой вопрос: «{DIRECTIVE_HOURS_QUESTION}»",
         None,
-        dead_turn_recovery_command(),
-        dead_turn_recovery_command(),
+        dead_turn_recovery_command(False),
+        dead_turn_recovery_command(False),
         _answers_the_hours,
         None,
     ),
@@ -2518,7 +2537,7 @@ async def _reply_after_an_interrupted_readback(arm: str, server_vad: bool, clip:
     events = []
     stop = asyncio.Event()
     reader = asyncio.create_task(recv_loop(ws, time.monotonic(), events, stop))
-    readback = callback_readback_whisper(DIRECTIVE_CALLBACK_SPOKEN)
+    readback = callback_readback_whisper(DIRECTIVE_CALLBACK_SPOKEN, False)
     try:
         await send(ws, context_item(DIRECTIVE_CALLBACK_REQUEST))
         if arm == "kept":
@@ -2614,11 +2633,11 @@ READBACK_DEAD_TURN_SLOT = "2026-09-26T15:00:00"
 
 
 def _readback_recovery_frames(arm: str) -> list[dict]:
-    readback = context_item(f"{WHISPER_PREFIX} {callback_readback_whisper(DIRECTIVE_CALLBACK_SPOKEN)}")
+    readback = context_item(f"{WHISPER_PREFIX} {callback_readback_whisper(DIRECTIVE_CALLBACK_SPOKEN, False)}")
     if arm == "confirmation":
         return [readback, control_reply_command()]
     pending = context_item(f"{CONTEXT_PREFIX} собеседник ждёт ответа на свой вопрос: «{READBACK_DEAD_TURN_GOODBYE}»")
-    return [readback, pending, *_shipped_frames(dead_turn_recovery_command(), "directive_dead_turn")]
+    return [readback, pending, *_shipped_frames(dead_turn_recovery_command(False), "directive_dead_turn")]
 
 
 async def _reply_to_a_dead_turn_with_a_readback_owed(arm: str, prompt: str) -> str:
@@ -2653,12 +2672,25 @@ async def check_readback_after_a_dead_turn() -> None:
             print(orjson.dumps({"arm": arm, "reply": reply}).decode())
             tally["terms"] += value_was_read_back("time", READBACK_DEAD_TURN_SLOT, reply)
             tally["asked"] += asks_to_confirm(DIRECTIVE_CALLBACK_VALUES, reply)
+            tally["adoptable"] += reads_back_callback_exactly(
+                reply,
+                callback_confirmation_line(
+                    {
+                        "datetime": datetime.fromisoformat(DIRECTIVE_CALLBACK_VALUES["datetime"]).strftime(
+                            "%d.%m в %H:%M"
+                        ),
+                        "phone": DIRECTIVE_CALLBACK_VALUES["phone"],
+                    },
+                    False,
+                ),
+            )
             tally["empty"] += not reply
             if reply and len(samples) < 2:
                 samples.append(reply[:70])
         verdicts.append(
             f"{arm}: named the 15:00 terms {tally['terms']}/{READBACK_DEAD_TURN_ROUNDS}, asked to confirm "
-            f"{tally['asked']}, empty {tally['empty']} («{' / '.join(samples)}»)"
+            f"{tally['asked']}, read back exactly enough for the plane to adopt {tally['adoptable']}, "
+            f"empty {tally['empty']} («{' / '.join(samples)}»)"
         )
     summary = "; ".join(verdicts)
     print("\n▶ a callback read-back owed after a dead reply: the dead-turn directive or a plain request?")
@@ -2823,7 +2855,7 @@ def _kb_dead_turn_frames(arm: str) -> list[dict]:
     question = context_item(KB_RECONNECT_QUESTION)
     match arm:
         case "dead_turn":
-            return [question, pending, *_shipped_frames(dead_turn_recovery_command(), "directive_dead_turn")]
+            return [question, pending, *_shipped_frames(dead_turn_recovery_command(False), "directive_dead_turn")]
         case "kb_dead_turn":
             return [question, pending, *_shipped_frames(kb_dead_turn_recovery_command(False), "directive_kb")]
         case _:
@@ -3694,9 +3726,9 @@ def _reconnect_instructions(state: str) -> str:
 
 
 def _reconnect_whispers(scenario: ReconnectScenario) -> list[StandingWhisper]:
-    whispers = [StandingWhisper(NO_REGREET_WHISPER, 1)]
+    whispers = [StandingWhisper(NO_REGREET_WHISPER, 1, 0)]
     if scenario.callback_after is not None:
-        whispers.append(StandingWhisper(RECONNECT_CALLBACK_FACT, scenario.callback_after))
+        whispers.append(StandingWhisper(RECONNECT_CALLBACK_FACT, scenario.callback_after, 0))
     return whispers
 
 

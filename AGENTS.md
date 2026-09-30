@@ -88,7 +88,7 @@ Financial locks follow Workspace → Subscription/Payment, then PhoneNumber; arc
 
 ## Verification and handoff
 
-1. Update the relevant matrix before expanding tests. Prefer the behavioral middle: real services/DB, dual-handler `ParityLeg`, fake providers at the external seam.
+1. Before adding or changing tests, name the protected contract, credible failing regression, gap in existing proof and any test-only production seam; use the [test-value gate](docs/quality.md#test-value-gate-and-bounded-audits). Update the relevant matrix before expanding tests. Prefer the behavioral middle: real services/DB, dual-handler `ParityLeg`, fake providers at the external seam.
 2. Construct handlers through `tests/handlers/_factories.py`. A test module is `tests/<src path>/test_<module>[_<facet>].py`; only repo-wide guards and script tests sit at the `tests/` root, and `billing/`, `e2e/` and `manual/` are the concern suites. Fixtures live only in `tests/conftest.py` (Docker suite: `tests/e2e/conftest.py`); setup one module needs is a private function there, a helper several modules share is a `_*.py` module. Never import another test module, reuse a fixture name or add unrelated root-autouse work; `tests/test_suite_layout.py` enforces the layout (frontend: `frontend/tests/suite-layout.test.ts`).
 3. Assert persisted rows, caller-heard results and wire outcomes—not just flags, instruction strings or mock calls. Use provider-shaped IDs and real ORM objects where identity/lazy-loading matters.
 4. Races need both arrival orders and independent sessions. Prove fixtures reach the intended branch. Scorers need failing controls at the scenario entry point.

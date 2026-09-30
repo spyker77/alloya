@@ -12,7 +12,7 @@ from src.handlers.call_helpers.messages import is_meaningful_transcript
 from tests.e2e.actors.corpus import ACTORS_BY_ID
 from tests.e2e.audio import INJECTED_VOICE_HZ, REPLY_VOICE_HZ
 from tests.e2e.caller import CALLER_RECORDING
-from tests.e2e.fake_yandex import ANSWER, FOLLOWUP_ANSWER_CHUNKS, ORDER_TURNS
+from tests.e2e.fake_yandex import ANSWER, ORDER_TURNS
 from tests.e2e.speaking_participant import (
     CARRIER_ECHO_DELAY_MS,
     CARRIER_ECHO_GAIN,
@@ -21,10 +21,10 @@ from tests.e2e.speaking_participant import (
     speaking_participant,
 )
 from tests.e2e.turn_tape import (
-    AUDIBLE_RMS,
     MARKER_RMS_FLOOR,
     audio_runs,
     first_audible_at,
+    line_settled,
     longest_run_from,
     tone_levels,
 )
@@ -55,17 +55,6 @@ async def answered(call_assistant_transcripts, workspace_id, call_sid, text: str
             return seen
         await asyncio.sleep(1)
     return seen
-
-
-async def line_settled(line, since: float, quiet_for_s: float = 1.5, timeout_s: float = 10.0) -> float:
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        now = time.monotonic()
-        audible = [t for t, level in line.heard if level >= AUDIBLE_RMS and t >= since]
-        if audible and now - max(audible) >= quiet_for_s:
-            return now
-        await asyncio.sleep(0.1)
-    raise AssertionError(f"the warm-up answer audio never settled: {line.describe()}")
 
 
 async def check_in_started(line, since: float) -> float:
@@ -191,7 +180,18 @@ async def test_a_caller_who_talks_over_the_check_in_on_the_carrier_is_still_answ
         assert clips, "check-in audio was not retained"
         played = clips[0][1] - clips[0][0]
         logger.info(f"talk-over tape: check-in played {played:.1f}s of {CLIP_SECONDS:.0f}s, {say.line.describe()}")
-        followup = "".join(FOLLOWUP_ANSWER_CHUNKS[0])
+        provider = await provider_status()
+        caller_transcripts = [event for event in provider["transcripts"] if event["caller"]]
+        assert caller_transcripts and caller_transcripts[-1]["at"] >= caller_started
+        replies = [
+            reply
+            for reply in provider["replies"]
+            if reply["input_item_id"] == caller_transcripts[-1]["item_id"] and reply["completed"]
+        ]
+        assert replies
+        logger.info(f"talk-over answer: {replies[-1]}")
+        followup = replies[-1]["text"]
+        assert is_meaningful_transcript(followup)
         seen = await answered(call_assistant_transcripts, seeded_workspace, dispatch_room, followup)
         messages = await workspace_messages(seeded_workspace, dispatch_room)
         provider = await provider_status()

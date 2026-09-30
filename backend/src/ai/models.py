@@ -147,6 +147,21 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
             Unit.FILE_SEARCH_REQUEST: 0.3,
         },
     ),
+    "aliceai-llm": ModelSpec(
+        id="aliceai-llm",
+        display_name="Alice AI LLM",
+        provider=ModelProviderEnum.YANDEX,
+        kind=ModelKind.CHAT,
+        rpm=200,
+        currency=CurrencyEnum.RUB,
+        rates={
+            Unit.INPUT_TEXT_TOKEN: 500 / PER_M,
+            Unit.CACHED_INPUT_TEXT_TOKEN: 500 / PER_M,
+            Unit.OUTPUT_TEXT_TOKEN: 1200 / PER_M,
+            Unit.TOOL_TEXT_TOKEN: 130 / PER_M,
+            Unit.FILE_SEARCH_REQUEST: 0.3,
+        },
+    ),
     "aliceai-llm-flash": ModelSpec(
         id="aliceai-llm-flash",
         display_name="Alice AI LLM Flash",
@@ -181,10 +196,12 @@ MODEL_REGISTRY: dict[str, ModelSpec] = {
 
 DEFAULT_CHAT_MODEL = "gpt-6-sol"
 DEFAULT_AGENT_MODEL = "aliceai-llm-flash"
+POST_CALL_MODEL = "deepseek-v4.1-flash"
 DEFAULT_TRANSCRIPTION_MODEL = "gpt-transcribe"
 STREAMING_STT_MODEL = "speechkit-stt-streaming"
 SYNTHESIS_MODEL = "speechkit-livetts-v3"
 SYNTHESIS_CHARS_PER_REQUEST = 250
+STT_BILLING_BLOCK_SECONDS = 15
 
 REALTIME_TO_CHAT_MODEL: dict[str, str] = {
     "gpt-realtime-2.1": "gpt-6-sol",
@@ -194,6 +211,10 @@ REALTIME_TO_CHAT_MODEL: dict[str, str] = {
 
 def synthesis_requests(text: str) -> int:
     return max(1, math.ceil(len(text) / SYNTHESIS_CHARS_PER_REQUEST))
+
+
+def stt_billed_seconds(seconds: float) -> int:
+    return max(1, math.ceil(seconds / STT_BILLING_BLOCK_SECONDS)) * STT_BILLING_BLOCK_SECONDS
 
 
 def price_usage(model_id: str, units: dict[Unit, float]) -> float:

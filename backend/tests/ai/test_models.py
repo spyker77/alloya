@@ -10,7 +10,7 @@ from src.ai.models import (
     synthesis_requests,
 )
 from src.config import CONFIG
-from src.enums.assistant import ModelProviderEnum, YandexVoiceEnum
+from src.enums.assistant import ModelProviderEnum, VoiceEngineEnum, YandexVoiceEnum
 from src.enums.common import CurrencyEnum
 from src.handlers.call_helpers.realtime_provider import get_realtime_provider
 from src.main import verify_realtime_model
@@ -184,6 +184,17 @@ def test_the_rescue_answer_model_costs_the_deepseek_v4_1_flash_tariff():
 def test_livetts_model_passes_boot_validation(monkeypatch):
     monkeypatch.setattr(CONFIG, "REALTIME_MODEL", "speech-realtime-max-tts-live")
     verify_realtime_model()
+
+
+@pytest.mark.parametrize("model", ["unknown", "gpt-6-sol", "speech-realtime-max-tts-live", "deepseek-v4.1-flash"])
+def test_composed_voice_boot_requires_a_registered_ru_chat_model(monkeypatch, model):
+    monkeypatch.setattr(CONFIG, "VOICE_ENGINE", VoiceEngineEnum.CASCADE)
+    monkeypatch.setattr(CONFIG, "VOICE_ANSWER_MODEL", model)
+    if model == "deepseek-v4.1-flash":
+        verify_realtime_model()
+    else:
+        with pytest.raises(RuntimeError, match="Yandex chat"):
+            verify_realtime_model()
 
 
 def test_every_billed_unit_a_model_can_emit_has_a_rate():

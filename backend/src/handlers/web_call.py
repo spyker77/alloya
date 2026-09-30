@@ -24,8 +24,8 @@ from src.handlers.call_helpers.constants import LIMITS, TIMEOUTS
 from src.handlers.call_helpers.control_plane import ControlPlaneMixin
 from src.handlers.call_helpers.messages import MessageBuilder, MessageInput, TranscriptAction, transcript_action
 from src.handlers.call_helpers.pcm_audio import resample_pcm16
-from src.handlers.call_helpers.provider import connect_realtime_ws
-from src.handlers.call_helpers.realtime_provider import get_realtime_provider
+from src.handlers.call_helpers.provider import provider_event
+from src.handlers.call_helpers.realtime_provider import get_voice_provider
 from src.handlers.call_helpers.response_lifecycle import ResponseCompletion
 from src.handlers.call_helpers.response_output import ResponseOrigin
 from src.handlers.call_helpers.session import BROWSER_AUDIO_FORMAT, BROWSER_BYTES_PER_MS
@@ -80,7 +80,7 @@ class WebCallHandler(ControlPlaneMixin):
         self.system_message = assistant_config.system_prompt
         self.state = WebCallState(session_id=self.session_id)
         self.provider_ws: Any | None = None
-        self.realtime = get_realtime_provider(CONFIG.REALTIME_MODEL)
+        self.realtime = get_voice_provider(self._cp_effective_vad_engine)
         self.silence_monitor_task: asyncio.Task | None = None
         self.max_duration_task: asyncio.Task | None = None
         self.ending_task: asyncio.Task | None = None
@@ -115,8 +115,7 @@ class WebCallHandler(ControlPlaneMixin):
         tasks: set[asyncio.Task] = set()
 
         try:
-            ws_url, ws_headers = self.realtime.connection_params(CONFIG.REALTIME_MODEL)
-            self.provider_ws = await connect_realtime_ws(ws_url, ws_headers)
+            self.provider_ws = await self._cp_connect_fresh_session()
 
             await self.send_to_browser({"type": "session.started", "session_id": self.session_id})
             self._cp_provider_task = asyncio.create_task(self.send_to_browser_from_openai())
@@ -190,7 +189,7 @@ class WebCallHandler(ControlPlaneMixin):
             arm_turn_detection=arm_turn_detection,
             audio_format=BROWSER_AUDIO_FORMAT,
         )
-        await ws.send(orjson.dumps(session_update).decode())
+        await self.realtime.send(ws, session_update)
 
     async def receive_from_browser(self) -> None:
         try:
@@ -210,7 +209,7 @@ class WebCallHandler(ControlPlaneMixin):
                                 await self._cp_caller_vad_event(voice)
                         else:
                             audio_append = {"type": "input_audio_buffer.append", "audio": data["audio"]}
-                            await ws.send(orjson.dumps(audio_append).decode())
+                            await self.realtime.send(ws, audio_append)
                             if self.realtime.meters_audio_seconds:
                                 self.state.tokens.add_input_audio(len(base64.b64decode(data["audio"])), 24000)
 
@@ -249,7 +248,7 @@ class WebCallHandler(ControlPlaneMixin):
         origin = self._cp_on_caller_speech()
         for intent in self.turn.on_speech_started():
             if isinstance(intent, TruncateResponse):
-                await send_truncate(self.provider_ws, intent, self._cp_label)
+                await send_truncate(self.provider_ws, intent, self._cp_label, self.realtime.send)
         await self.send_to_browser({"type": "user_speaking", "speaking": True})
         await self._cp_amend_interrupted_history(origin)
 
@@ -262,22 +261,15 @@ class WebCallHandler(ControlPlaneMixin):
         if ws is None or ws.state.name != "OPEN":
             return
         pcm24k = pcm if rate == 24000 else resample_pcm16(pcm, rate, 24000)
-        await ws.send(
-            orjson.dumps(
-                {
-                    "type": "input_audio_buffer.append",
-                    "audio": base64.b64encode(pcm24k).decode(),
-                },
-            ).decode()
-        )
+        await self.realtime.send_audio(ws, pcm24k)
         if self.realtime.meters_audio_seconds:
             self.state.tokens.add_input_audio(len(pcm24k), 24000)
 
     async def send_to_browser_from_openai(self) -> None:
         await self._cp_pump_provider()
 
-    async def _cp_dispatch_provider_event(self, raw_message: str) -> None:
-        event = orjson.loads(raw_message)
+    async def _cp_dispatch_provider_event(self, raw_message: str | bytes | dict) -> None:
+        event = provider_event(raw_message)
         self.tape.note_provider(self.clock.now(), self._cp_caller_turns, event)
         await self._handle_openai_message(event)
 
@@ -313,7 +305,7 @@ class WebCallHandler(ControlPlaneMixin):
                 if gated is not None:
                     for intent in gated:
                         if isinstance(intent, TruncateResponse):
-                            await send_truncate(self.provider_ws, intent, self._cp_label)
+                            await send_truncate(self.provider_ws, intent, self._cp_label, self.realtime.send)
                     return
                 origin = (self._cp_response_origins or {}).get(self._cp_active_response_id)
                 if origin is not None:
@@ -578,6 +570,10 @@ class WebCallHandler(ControlPlaneMixin):
         await self._end_browser_call("assistant_request")
 
     @property
+    def _cp_conversation_cost_category(self) -> CostCategoryEnum:
+        return CostCategoryEnum.PLAYGROUND
+
+    @property
     def _cp_vector_store_id(self) -> str | None:
         return self.dispatcher.vector_store_id
 
@@ -637,7 +633,7 @@ class WebCallHandler(ControlPlaneMixin):
         if item is not None and self.provider_ws is not None:
             self.turn.heard_ms = self.turn.played_ms()
             cut = TruncateResponse(item, self.turn.heard_ms)
-            await send_truncate(self.provider_ws, cut, self._cp_label)
+            await send_truncate(self.provider_ws, cut, self._cp_label, self.realtime.send)
         await self.send_to_browser({"type": "stop_playback"})
 
     def _cp_tool_generation(self) -> int:
@@ -674,7 +670,7 @@ class WebCallHandler(ControlPlaneMixin):
         self.assistant_config = target_config
         self.assistant_id = target_config.assistant_id
         self.system_message = prepend_handoff_preamble(target_config.system_prompt)
-        self.realtime = get_realtime_provider(CONFIG.REALTIME_MODEL)
+        self.realtime = get_voice_provider(self._cp_effective_vad_engine)
         self.dispatcher.retarget(
             ToolContext(
                 assistant_config=target_config,

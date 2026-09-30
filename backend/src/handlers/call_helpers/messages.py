@@ -44,7 +44,7 @@ def speech_text(content: str, interrupted: bool) -> str:
 
 
 def _echo_tokens(text: str) -> list[str]:
-    return "".join(c if c.isalnum() or c.isspace() else " " for c in text.lower()).split()
+    return "".join(c if c.isalnum() or c.isspace() else " " for c in text.lower().replace("ё", "е")).split()
 
 
 ECHO_OVERLAP_MIN_TOKENS = 3

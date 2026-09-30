@@ -40,6 +40,8 @@ A compare-and-set captures `Call.started_at`, `billing_plan_id`, `billing_cycle_
 `billing_included_seconds` and currency together. The handler uses the returned persisted start
 as its duration origin; database lock wait is not billed. Refused admission writes no start or terms.
 Repeated capture returns the original snapshot/start without admitting or repricing the call again.
+Finalization captures the end instant before draining admitted work and cost writes, preserving an earlier
+transport end instant. Post-call inference, persistence and cleanup time never extend the call duration.
 Settlement uses that immutable tariff version and starting cycle, not whichever
 tariff or month is current when the call ends or a retry finally succeeds.
 

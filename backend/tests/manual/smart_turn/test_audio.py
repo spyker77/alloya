@@ -10,11 +10,11 @@ def tone(seconds: float) -> np.ndarray:
     return (0.3 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
 
 
-@pytest.mark.parametrize(("echo_cancel", "suppress"), [(False, False), (True, False), (False, True), (True, True)])
-def test_the_carrier_leg_returns_the_clip_at_the_detector_rate(echo_cancel, suppress):
+@pytest.mark.parametrize("suppress", [False, True])
+def test_the_carrier_leg_returns_the_clip_at_the_detector_rate(suppress):
     clip = tone(1.0)
 
-    out = audio.through_carrier_leg(clip, echo_cancel, suppress)
+    out = audio.through_carrier_leg(clip, suppress)
 
     assert out.dtype == np.float32
     assert abs(len(out) - len(clip)) <= 16000 * audio.FRAME_MS // 1000
@@ -22,13 +22,14 @@ def test_the_carrier_leg_returns_the_clip_at_the_detector_rate(echo_cancel, supp
 
 
 def test_every_leg_stage_is_a_named_sweep_condition():
-    assert {"via-leg-none", "via-leg-aec", "via-leg-ns", "via-leg"} <= set(CONDITIONS)
+    assert {"via-leg-none", "via-leg"} <= set(CONDITIONS)
+    assert not {"via-leg-aec", "via-leg-ns"} & set(CONDITIONS)
 
 
 def test_the_suppressor_alone_changes_the_signal_and_the_plain_leg_does_not():
     clip = tone(0.5)
-    plain = audio.through_carrier_leg(clip, False, False)
-    suppressed = audio.through_carrier_leg(clip, False, True)
+    plain = audio.through_carrier_leg(clip, False)
+    suppressed = audio.through_carrier_leg(clip, True)
     n = min(len(plain), len(suppressed), len(clip))
 
     assert np.corrcoef(plain[:n], clip[:n])[0, 1] > 0.99

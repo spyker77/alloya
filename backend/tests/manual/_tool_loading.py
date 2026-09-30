@@ -22,7 +22,7 @@ from src.handlers.call_helpers.tool_dispatch import (
 from src.integrations.base import IntegrationOutcome
 from src.models.mcp import McpConnection
 from src.schemas.call import AssistantConfig
-from src.services.mcp_client import McpToolResult
+from src.services.mcp_client import McpClientError, McpToolResult
 from src.utils.time_utils import current_business_time
 
 SEARCH_NAME = "mcp_catalog_search"
@@ -297,7 +297,9 @@ class SyntheticCrm:
         account = next(index for index, conn in enumerate(self.connections) if conn.server_url == server_url)
         return self.definitions(account)
 
-    async def call_tool(self, server_url, transport, headers, name, arguments, is_current):
+    async def call_tool(self, server_url, transport, headers, name, arguments, is_current, writes_external):
+        if writes_external != OPERATIONS[name][2]:
+            raise McpClientError("Права инструмента изменились после подключения")
         account = next(index for index, conn in enumerate(self.connections) if conn.server_url == server_url)
         step = self.step
         event = {"account": account, "operation": name, "step": step, "request_id": len(self.events)}

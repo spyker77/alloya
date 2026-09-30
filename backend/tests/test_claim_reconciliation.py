@@ -11,6 +11,7 @@ from pydantic_ai import Agent
 
 import src.ai.agents as agents_package
 from src.ai.agents.post_call_agent import INSTRUCTIONS, ExtractedData
+from src.ai.conversation_turn import ConversationTurn
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
@@ -33,6 +34,11 @@ RECONCILED = {
         "src.ai.control:decide_action",
         "an out-of-range seat number stays put instead of routing",
     ),
+    ("TeamSelection", "target_index"): Reconciled(
+        "src.ai.control:roster_target",
+        "src.ai.control:decide_route",
+        "an unavailable destination fails selection before generation or handoff",
+    ),
     ("ExtractedCallback", "datetime_iso"): Reconciled(
         "src.utils.time_utils:parse_local_future_iso",
         "src.handlers.call_helpers.control_plane:ControlPlaneMixin._cp_callback_terms",
@@ -52,6 +58,26 @@ RECONCILED = {
         "src.ai.call_analyst:reconcile_extracted_data",
         "src.ai.call_analyst:analyze_post_call",
         "a value no single turn contains is dropped",
+    ),
+    ("PostCallAnalysis", "conclusions"): Reconciled(
+        "src.ai.call_analyst:reconcile_conclusions",
+        "src.ai.call_analyst:analyze_post_call",
+        "report prose comes from actual turns and separate platform results, never model completion text",
+    ),
+    ("CallConclusion", "caller_turn"): Reconciled(
+        "src.ai.call_analyst:_quote_event",
+        "src.ai.call_analyst:reconcile_conclusions",
+        "a missing or non-caller source cannot supply the caller's words",
+    ),
+    ("CallConclusion", "answer_turn"): Reconciled(
+        "src.ai.call_analyst:_quote_event",
+        "src.ai.call_analyst:reconcile_conclusions",
+        "an informational answer must select a real later assistant turn",
+    ),
+    ("CallConclusion", "caller_excerpt"): Reconciled(
+        "src.ai.call_analyst:reconcile_conclusions",
+        "src.ai.call_analyst:analyze_post_call",
+        "question identity requires a meaningful exact excerpt with one occurrence in the selected caller turn",
     ),
     ("ExtractedData", "callback_time"): Reconciled(
         "src.ai.call_analyst:reconcile_extracted_data",
@@ -130,6 +156,10 @@ UNRECONCILED = {
 UNRECONCILED_BASELINE = {("DedupVerdict", "duplicate_of")}
 
 JUDGEMENTS = {
+    ("ConversationTurn", "action"),
+    ("ConversationTurn", "actions"),
+    ("ConversationTurn", "intent"),
+    ("ConversationTurn", "speech"),
     ("CallEnding", "finished"),
     ("ControlDecision", "action"),
     ("ControlDecision", "confidence"),
@@ -152,13 +182,11 @@ JUDGEMENTS = {
     ("Guideline", "reason"),
     ("KbAnswerVerdict", "kind"),
     ("MoodPoint", "score"),
-    ("PostCallAnalysis", "summary"),
+    ("CallConclusion", "kind"),
     ("PostCallAnalysis", "sentiment"),
     ("PostCallAnalysis", "sentiment_score"),
     ("PostCallAnalysis", "mood_curve"),
     ("PostCallAnalysis", "outcome"),
-    ("PostCallAnalysis", "outcome_summary"),
-    ("PostCallAnalysis", "confidence"),
     ("QualifierLinks", "links"),
     ("ReflectionResult", "guidelines"),
 }
@@ -174,8 +202,8 @@ def _nested_models(model: type[BaseModel]) -> set[type[BaseModel]]:
     return found
 
 
-def agent_output_fields() -> set[tuple[str, str]]:
-    fields: set[tuple[str, str]] = set()
+def structured_output_fields() -> set[tuple[str, str]]:
+    fields = {(ConversationTurn.__name__, name) for name in ConversationTurn.model_fields}
     for module in pkgutil.iter_modules(agents_package.__path__):
         imported = importlib.import_module(f"{agents_package.__name__}.{module.name}")
         for value in vars(imported).values():
@@ -189,8 +217,8 @@ def agent_output_fields() -> set[tuple[str, str]]:
     return fields
 
 
-def test_every_agent_output_field_is_classified_as_a_judgement_or_a_reconciled_claim():
-    found = agent_output_fields()
+def test_every_structured_output_field_is_classified_as_a_judgement_or_a_reconciled_claim():
+    found = structured_output_fields()
 
     assert found
     classified = JUDGEMENTS | set(RECONCILED) | set(UNRECONCILED)

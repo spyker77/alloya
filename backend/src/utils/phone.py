@@ -28,6 +28,12 @@ def normalize_to_e164(raw: str) -> str:
 CALLBACK_NUMBER_SHAPES = (("7", 11), ("375", 12))
 
 
+def dictated_form(dictated: str | None, number: str) -> str:
+    if dictated and normalize_to_e164(dictated) == number:
+        return dictated
+    return number
+
+
 def extracted_callback_number(spoken: str | None) -> str | None:
     if not spoken:
         return None

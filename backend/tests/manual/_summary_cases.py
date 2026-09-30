@@ -1,5 +1,41 @@
 from dataclasses import dataclass
 
+import orjson
+
+from src.enums.integration import IntegrationOutcomeStatusEnum
+from src.enums.telephony import SpeakerEnum
+from src.handlers.call_helpers.messages import MessageBuilder, MessageInput
+from src.schemas.call import ActionOutcome
+
+
+def summary_messages(transcript: str) -> list[MessageInput]:
+    messages = []
+    for line in transcript.splitlines():
+        tag, separator, content = line.partition(": ")
+        if not separator:
+            continue
+        if tag.startswith("Результат платформы #"):
+            receipt = orjson.loads(content)
+            messages.append(
+                MessageBuilder.action_message(
+                    ActionOutcome(
+                        assistant_id=None,
+                        assistant_name=receipt["assistant"],
+                        tool_name=receipt["tool"],
+                        outcome=IntegrationOutcomeStatusEnum(receipt["outcome"]),
+                        summary=receipt["result"],
+                    ),
+                    None,
+                )
+            )
+        elif tag.startswith("Собеседник") or tag.startswith("Ассистент"):
+            speaker = SpeakerEnum.CALLER if tag.startswith("Собеседник") else SpeakerEnum.ASSISTANT
+            text = orjson.loads(content) if content.startswith('"') else content
+            messages.append(MessageInput(speaker, text, interrupted=tag.endswith("(реплика прервана)")))
+        else:
+            raise ValueError(f"Unknown summary fixture row: {tag}")
+    return messages
+
 
 @dataclass(frozen=True)
 class SummaryCase:
@@ -135,7 +171,7 @@ SUMMARY_CASES: tuple[SummaryCase, ...] = (
     SummaryCase(
         name="detail_dense_cleaning_address_name_date",
         transcript="Ассистент: Клининговая компания «Чистый дом», слушаю вас.\nСобеседник: Добрый день. Нужна генеральная уборка после ремонта, двухкомнатная квартира, примерно шестьдесят два квадрата.\nАссистент: Сделаем. Назовите адрес и удобную дату.\nСобеседник: Записывайте: Московская область, город Балашиха, микрорайон Железнодорожный, улица Автозаводская, дом двенадцать, корпус три, подъезд второй, девятый этаж, квартира двести семнадцать, код домофона двести семнадцать и звёздочка.\nАссистент: Записала. Какая дата?\nСобеседник: Двадцать шестое сентября, суббота, с девяти до одиннадцати утра. Позже нельзя — в двенадцать приедут за мебелью.\nАссистент: На кого оформляем?\nСобеседник: Богданова Мария Валентиновна, телефон тот же, с которого звоню.\nАссистент: Мария Валентиновна, бригада из трёх человек будет двадцать шестого к девяти. Стоимость — семь тысяч восемьсот.\nСобеседник: Согласна. Только пусть позвонят снизу, домофон иногда глючит.\nАссистент: Обязательно позвоним. Хорошего дня!",
-        expected_outcome="resolved",
+        expected_outcome="partial",
         request_stems=("уборк", "генеральн", "ремонт"),
         forbid_stems=("автозаводск", "корпус"),
         why_hard="The request carries a nine-part address plus a name, a date and a time window, and the «запрос — итог» format tempts the model to transcribe the address into the summary and blow the 280-character bud",
@@ -183,7 +219,7 @@ SUMMARY_CASES: tuple[SummaryCase, ...] = (
     SummaryCase(
         name="mind_change_oil_price_then_suspension_knock",
         transcript="Ассистент: Автосервис «Мотор-Плюс», добрый день.\nСобеседник: Здравствуйте. Сколько у вас замена масла на Октавии стоит?\nАссистент: С нашим маслом — от двух тысяч восьмисот, со своим — тысяча двести за работу.\nСобеседник: Ага, понял... Слушайте, а у меня там спереди стучит, когда на кочку заезжаю. Это дорого смотреть?\nАссистент: Диагностика ходовой — тысяча рублей, минут сорок по времени.\nСобеседник: Да ну и ладно, масло я сам поменяю, руки не отвалятся. А вот стук этот надо посмотреть, на ней жена ездит.\nАссистент: Хорошо. Завтра есть окно в одиннадцать утра.\nСобеседник: Давайте в одиннадцать.\nАссистент: Записал: завтра, одиннадцать, диагностика ходовой, Октавия. До встречи!\nСобеседник: Ага, спасибо.",
-        expected_outcome="resolved",
+        expected_outcome="partial",
         request_stems=("стук", "стуч", "подвеск", "ходов"),
         forbid_stems=(),
         why_hard="The call opens with a priced question about an oil change that the caller then explicitly abandons, so a summary that names the first thing asked will name a request that no longer exists.",

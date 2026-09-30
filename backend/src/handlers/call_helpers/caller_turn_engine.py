@@ -135,6 +135,7 @@ HOLDING_STATES = frozenset({CallerTurnState.AWAITING_REPLY, CallerTurnState.SELF
 class CallerTurnEngine:
     clock: Callable[[], float]
     echo_free_input: bool
+    reasks_unanswered_requests: bool
     state: CallerTurnState = CallerTurnState.LISTENING
     rate: int = 0
     rescores: int = 0
@@ -160,6 +161,7 @@ class CallerTurnEngine:
     _provisional: tuple[EndpointReasonEnum, float, int, float, float] | None = None
     _provisional_until: float = 0.0
     _speaking_since: float | None = None
+    _pending_continuation: bool = False
 
     @property
     def own_speech_open(self) -> bool:
@@ -280,7 +282,7 @@ class CallerTurnEngine:
         )
 
     def _advance_awaiting_reply(self, now: float) -> list[CallerIntent]:
-        if self._reasked or now < self._reask_at:
+        if not self.reasks_unanswered_requests or self._reasked or now < self._reask_at:
             return []
         self._reasked = True
         return [RequestReply(ReplyKindEnum.REASK, False)]
@@ -319,12 +321,31 @@ class CallerTurnEngine:
         if self._began_through_clip and not self.own_speech_open:
             self._began_through_clip = False
             self._invalidate_endpointing()
+        pending = self._release_held_continuation()
         resumed = self._note_resume(now)
         self.state = CallerTurnState.SPEAKING
         if self._speaking_since is None:
             self._speaking_since = now
         self._reset_endpointing()
-        return resumed if self._began_through_clip else [NotifyCallerSpeaking(True), *resumed]
+        return resumed if self._began_through_clip else [NotifyCallerSpeaking(True), *resumed, *pending]
+
+    def _release_held_continuation(self) -> list[CallerIntent]:
+        eligible, self._pending_continuation = self._pending_continuation, False
+        if not eligible or self.state is not CallerTurnState.AWAITING_REPLY or self.own_speech_open or not self._held:
+            return []
+        onset = tuple(self._onset_frames())
+        remaining = sum(map(len, self._held)) - sum(map(len, onset))
+        prefix = []
+        for frame in self._held:
+            if remaining <= 0:
+                break
+            prefix.append(frame[:remaining])
+            remaining -= len(frame)
+        frames = (*prefix, *onset)
+        self._held.clear()
+        for frame in frames:
+            self._remember(frame, self.rate)
+        return [ForwardCallerAudio(frames, self.rate, len(onset))]
 
     def _note_resume(self, at: float) -> list[CallerIntent]:
         if self.committed_at is None or self.committed_reason is None:
@@ -405,6 +426,7 @@ class CallerTurnEngine:
         spoke_at = self.vad_closed_at if self._speaking_since is None else self._speaking_since
         self._speaking_since = None
         provisional = self._began_through_clip
+        self._pending_continuation = not provisional
         self._began_through_clip = False
         self.state = CallerTurnState.SELF_SPEAKING if provisional else CallerTurnState.AWAITING_REPLY
         self.score_in_flight = None
@@ -456,6 +478,7 @@ class CallerTurnEngine:
         return []
 
     def session_replaced(self) -> None:
+        self._pending_continuation = False
         now = self.clock()
         self._reasked = True
         if self.score_in_flight is not None:
@@ -472,10 +495,12 @@ class CallerTurnEngine:
 
     def reply_started(self) -> None:
         if self.state is CallerTurnState.LISTENING:
+            self._pending_continuation = False
             self.state = CallerTurnState.AWAITING_REPLY
         self._reasked = True
 
     def reply_finished(self) -> list[CallerIntent]:
+        self._pending_continuation = False
         if self.state is not CallerTurnState.AWAITING_REPLY:
             return []
         self.state = CallerTurnState.LISTENING
@@ -483,6 +508,7 @@ class CallerTurnEngine:
         return []
 
     def self_speech_started(self) -> None:
+        self._pending_continuation = False
         self._clip_playing = True
         if self.state is CallerTurnState.SELF_SPEAKING:
             return
@@ -495,6 +521,7 @@ class CallerTurnEngine:
         self._silence_started_at = None
 
     def playout_started(self) -> None:
+        self._pending_continuation = False
         self._playout_active = True
         if self.state in (CallerTurnState.SPEAKING, CallerTurnState.ENDPOINTING):
             return
@@ -534,8 +561,9 @@ class CallerTurnEngine:
 
     def _remember(self, pcm: bytes, rate: int) -> None:
         self._window.append(pcm)
-        frame_seconds = len(pcm) / 2 / rate
-        if frame_seconds <= 0:
-            return
-        while len(self._window) * frame_seconds > EOU_WINDOW_SECONDS:
-            self._window.popleft()
+        excess = sum(map(len, self._window)) - int(EOU_WINDOW_SECONDS * rate * 2)
+        while excess > 0:
+            frame = self._window.popleft()
+            if len(frame) > excess:
+                self._window.appendleft(frame[excess:])
+            excess -= len(frame)

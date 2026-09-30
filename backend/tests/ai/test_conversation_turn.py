@@ -1,0 +1,116 @@
+from itertools import product
+
+import pytest
+from jsonschema import Draft202012Validator
+from pydantic import ValidationError
+
+from src.ai.agents.control_agent import CallerIntentEnum, ControlAction, SideActionEnum
+from src.ai.conversation_turn import ConversationTurn, conversation_turn_schema
+
+
+def _turn(**changes):
+    return {
+        "action": "stay",
+        "actions": [],
+        "intent": "question",
+        "speech": "3200 рублей",
+        **changes,
+    }
+
+
+def test_turns_admit_only_speech_or_control_or_waiting():
+    invalid = [
+        {"speech": ""},
+        {"speech": "\u200b\u200d…"},
+        *(
+            {"speech": f"Цена 3200 рублей. {marker}Скрытый текст"}
+            for marker in ("<think>", "</think>", "<｜", "<ds_safety>")
+        ),
+        {"action": "route", "target_index": 1},
+        {"action": "route", "speech": ""},
+        {"target_index": 1},
+        {"actions": ["schedule_callback"]},
+        {"actions": ["opt_out", "schedule_callback"], "speech": ""},
+        {"actions": ["opt_out", "opt_out"], "speech": ""},
+        {"action": "end", "speech": ""},
+        {"intent": "hold"},
+        {"intent": "aside", "actions": ["schedule_callback"], "speech": ""},
+        {"action": "unknown"},
+        {"target_index": -1},
+        {"other": True},
+    ]
+    for case in invalid:
+        with pytest.raises(ValidationError):
+            ConversationTurn.model_validate(_turn(**case))
+    assert ConversationTurn.model_validate(_turn()).speech == "3200 рублей"
+    assert ConversationTurn.model_validate(_turn(speech="x < 10")).speech == "x < 10"
+    for action in SideActionEnum:
+        turn = ConversationTurn.model_validate(_turn(actions=[action], speech=""))
+        assert turn.actions == [action] and turn.intent is CallerIntentEnum.QUESTION
+    for intent in (CallerIntentEnum.HOLD, CallerIntentEnum.ASIDE):
+        turn = ConversationTurn.model_validate(_turn(intent=intent, speech=""))
+        assert not turn.speech and not turn.actions and turn.action is ControlAction.STAY
+
+
+def test_answer_generation_cannot_override_the_team_selector():
+    with pytest.raises(ValidationError):
+        ConversationTurn.model_validate(_turn(action="route", speech=""))
+    outcome = ConversationTurn.model_validate(_turn()).outcome()
+    assert outcome.target is None and outcome.action is ControlAction.STAY
+    assert "target_index" not in conversation_turn_schema(False)["properties"]
+
+
+def test_the_wire_schema_expresses_the_same_silent_control_boundary():
+    validator = Draft202012Validator(conversation_turn_schema(False))
+    for control in (
+        {"action": "route", "target_index": 1},
+        {"action": "end", "intent": "other"},
+        {"actions": ["schedule_callback"]},
+        {"intent": "hold"},
+        {"intent": "aside"},
+    ):
+        assert not validator.is_valid(_turn(**control))
+    assert validator.is_valid(_turn())
+    assert validator.is_valid(_turn(actions=["schedule_callback"], speech=""))
+
+
+def test_the_wire_schema_rejects_empty_answers_and_conflicting_controls():
+    validator = Draft202012Validator(conversation_turn_schema(False))
+    for invalid in (
+        _turn(speech=""),
+        _turn(intent="other", speech=""),
+        _turn(action="end", speech=""),
+        _turn(actions=["opt_out", "schedule_callback"], speech=""),
+        _turn(actions=["opt_out", "opt_out"], speech=""),
+    ):
+        assert not validator.is_valid(invalid), invalid
+
+
+def test_wire_and_runtime_agree_on_bounded_conversation_states():
+    for awaiting in (False, True):
+        schema = conversation_turn_schema(awaiting)
+        Draft202012Validator.check_schema(schema)
+        validator = Draft202012Validator(schema)
+        for action, actions, intent, speech in product(
+            (ControlAction.STAY, ControlAction.END, ControlAction.ESCALATE),
+            ([], *([action] for action in SideActionEnum), list(SideActionEnum), [SideActionEnum.OPT_OUT] * 2),
+            CallerIntentEnum,
+            ("", "Ответ"),
+        ):
+            value = _turn(action=action, actions=actions, intent=intent, speech=speech)
+            try:
+                ConversationTurn.model_validate(value, context={"allow_silence": awaiting})
+                valid = True
+            except ValidationError:
+                valid = False
+            assert validator.is_valid(value) is valid, (awaiting, value)
+
+
+def test_silence_requires_an_authoritative_platform_obligation():
+    silent = _turn(intent="other", speech="")
+    for context in (None, {"allow_silence": False}):
+        with pytest.raises(ValidationError):
+            ConversationTurn.model_validate(silent, context=context)
+    assert not ConversationTurn.model_validate(silent, context={"allow_silence": True}).speech
+    with pytest.raises(ValidationError):
+        ConversationTurn.model_validate(_turn(speech=""), context={"allow_silence": True})

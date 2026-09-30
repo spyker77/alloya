@@ -31,6 +31,11 @@ PROD_CALL_TAIL = """\
 собеседник: в ближайшее время сейчас
 """
 
+INTERRUPTED_READBACK_HISTORY = (
+    "собеседник: Перезвоните поскорее на другой номер: 8 000 953 00 98.\n"
+    + "ассистент: Перезвон ещё не назначен. [реплика прервана]\nсобеседник: Да, я жду.\n" * 10
+)
+
 
 @dataclass(frozen=True)
 class Case:
@@ -44,6 +49,24 @@ class Case:
 
 
 CASES = [
+    Case(
+        frozenset({CallbackRequestEnum.ACTIVE}),
+        "interrupted-readbacks-retain-alternate-number",
+        INTERRUPTED_READBACK_HISTORY,
+        "+375009530098",
+        "asap",
+        CallbackDestinationEnum.ALTERNATE,
+        None,
+    ),
+    Case(
+        frozenset({CallbackRequestEnum.WITHDRAWN}),
+        "interrupted-readbacks-then-withdrawal",
+        INTERRUPTED_READBACK_HISTORY + "собеседник: Перезванивать уже не нужно, отмените мою просьбу. До свидания.",
+        None,
+        "none",
+        CallbackDestinationEnum.UNCHANGED,
+        None,
+    ),
     Case(
         frozenset({CallbackRequestEnum.ACTIVE}),
         "unverified-booking-time-change-keeps-number",
@@ -396,7 +419,7 @@ async def run_case(case: Case, now) -> list[str]:
     extracted = result.output
     problems = []
     if not callback_output_valid(extracted, transcript):
-        problems.append(f"invalid callback source or destination: turn {extracted.request_turn}")
+        problems.append(f"invalid callback source or destination: {extracted.model_dump_json()}")
     if extracted.request_state not in case.states:
         wanted = "/".join(sorted(state.value for state in case.states))
         problems.append(f"request_state: want {wanted} got {extracted.request_state}")

@@ -13,14 +13,19 @@ from src.handlers.call_helpers.messages import MessageInput
 from src.infrastructure import yandex
 
 ANALYSIS = {
-    "confidence": 1.0,
+    "conclusions": [
+        {
+            "kind": "information",
+            "caller_turn": 0,
+            "caller_excerpt": "Сколько стоит педикюр?",
+            "answer_turn": 1,
+        }
+    ],
     "extracted_data": None,
     "mood_curve": [{"caller_turn_index": 0, "score": 0.0}],
     "outcome": "resolved",
-    "outcome_summary": "Спрашивал про стоимость педикюра — получил цену 2500 рублей",
     "sentiment": "neutral",
     "sentiment_score": 0.0,
-    "summary": "Собеседник спросил стоимость педикюра. Ассистент сообщил, что педикюр стоит 2500 рублей. Вопрос решён.",
 }
 
 
@@ -52,7 +57,8 @@ def tool_call_completion(arguments: str, usage: dict | None) -> dict:
 
 
 @pytest.mark.parametrize("malformed", [False, True], ids=["enum", "object-is-not-consent"])
-async def test_yandex_wire_schema_retains_enum_constraints_and_strict_result_validation(monkeypatch, malformed):
+@pytest.mark.parametrize("model", ["aliceai-llm-flash", "deepseek-v4.1-flash"])
+async def test_yandex_wire_schema_retains_enum_constraints_and_strict_result_validation(monkeypatch, malformed, model):
     requests = []
     pending = {"action": "schedule_callback"} if malformed else "schedule_callback"
 
@@ -62,6 +68,7 @@ async def test_yandex_wire_schema_retains_enum_constraints_and_strict_result_val
         return httpx2.Response(200, json=tool_call_completion(orjson.dumps(arguments).decode(), None))
 
     monkeypatch.delenv("AGENT_PROVIDER_OVERRIDE", raising=False)
+    monkeypatch.setenv("AGENT_MODEL_OVERRIDE", model)
     async with AsyncOpenAI(
         api_key="test-key",
         base_url="https://stub.invalid/v1",
@@ -84,6 +91,8 @@ async def test_yandex_wire_schema_retains_enum_constraints_and_strict_result_val
     assert outcome.pending_actions == ([] if malformed else [SideActionEnum.SCHEDULE_CALLBACK])
     assert len(requests) == (2 if malformed else 1)
     for request in requests:
+        assert request["model"] == yandex.yandex_model_uri(model)
+        assert request["reasoning_effort"] == "none"
         schema = request["tools"][0]["function"]["parameters"]
         assert b'"$ref"' not in orjson.dumps(schema)
         for name in ("actions", "pending_actions"):
@@ -167,13 +176,14 @@ async def test_a_post_call_analysis_the_provider_wraps_in_a_schema_envelope_stil
                 ],
                 EndCallReasonEnum.USER_HANGUP,
                 "",
+                {},
             )
 
     assert (result.summary, result.sentiment, result.outcome, result.outcome_summary) == (
-        ANALYSIS["summary"],
+        'Собеседник: "Сколько стоит педикюр?". Ассистент ответил: "Педикюр стоит 2500 рублей."',
         SentimentEnum.NEUTRAL,
         CallOutcomeEnum.RESOLVED,
-        ANALYSIS["outcome_summary"],
+        'Собеседник: "Сколько стоит педикюр?". Ассистент ответил: "Педикюр стоит 2500 рублей."',
     )
     assert len(requests) == 1
 

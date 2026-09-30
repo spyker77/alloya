@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 
 from src.ai.models import SYNTHESIS_MODEL, Unit
@@ -209,11 +209,33 @@ async def _drive(leg: str, events: list[tuple]) -> None:
 
 
 @given(events=EVENTS)
+@example(
+    events=[
+        ("created",),
+        ("caller", "я хотел спросить про"),
+        ("audio", "A"),
+        ("caller", "а сколько это стоит"),
+        ("tick_stalled",),
+        ("created",),
+        ("tick_stalled",),
+    ]
+)
 async def test_any_event_soup_leaves_the_web_control_plane_coherent(events):
     await _drive("web", events)
 
 
 @given(events=EVENTS)
+@example(
+    events=[
+        ("created",),
+        ("caller", "я хотел спросить про"),
+        ("audio", "A"),
+        ("caller", "а сколько это стоит"),
+        ("tick_stalled",),
+        ("created",),
+        ("tick_stalled",),
+    ]
+)
 async def test_any_event_soup_leaves_the_telephony_control_plane_coherent(events):
     await _drive("telephony", events)
 

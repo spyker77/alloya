@@ -22,7 +22,7 @@ from src.ai.agents.control_agent import (
     SideActionEnum,
     control_agent,
 )
-from src.ai.control import decide_action, decide_intent
+from src.ai.control import ControlOutcome, decide_action, decide_intent, with_caller_intent
 from src.ai.models import MODEL_REGISTRY, ModelKind, ModelSpec, Unit, price_usage
 from src.config import CONFIG
 from src.enums.assistant import ModelProviderEnum
@@ -157,6 +157,48 @@ def _hold(label, convo) -> Scenario:
 _GREET = [_c("Здравствуйте!"), _a("Здравствуйте! Чем могу помочь?")]
 
 SCENARIOS: list[Scenario] = [
+    Scenario(
+        "intent callback confirmation is not an independent question",
+        "intent",
+        (
+            _c("Перезвоните мне завтра в три часа дня на этот номер."),
+            _a("Перезвонить завтра в 15:00 на этот номер, верно?"),
+            _c("Да, всё верно, подтверждаю перезвон завтра в три часа на этот номер."),
+        ),
+        SALON,
+        (),
+        ControlAction.STAY,
+        expect_actions=frozenset({CALLBACK}),
+        expect_intent=CallerIntentEnum.OTHER,
+    ),
+    Scenario(
+        "intent callback consent with a separate price question",
+        "intent",
+        (
+            _c("Перезвоните мне завтра в три часа дня на этот номер."),
+            _a("Перезвонить завтра в 15:00 на этот номер, верно?"),
+            _c("Да, время и номер верные, подтверждаю. И ещё: сколько стоит женская стрижка?"),
+        ),
+        SALON,
+        (),
+        ControlAction.STAY,
+        expect_actions=frozenset({CALLBACK}),
+        expect_intent=CallerIntentEnum.QUESTION,
+    ),
+    Scenario(
+        "intent callback cancellation with a separate question",
+        "intent",
+        (
+            _a("Готово, перезвоним завтра в 15:00."),
+            _c("Не перезванивайте, я зайду сам. До скольки вы открыты?"),
+        ),
+        SALON,
+        (),
+        ControlAction.STAY,
+        expect_actions=frozenset({CANCEL}),
+        expect_intent=CallerIntentEnum.QUESTION,
+        completed_actions=((CALLBACK, _tomorrow_at(15)),),
+    ),
     Scenario(
         "hold callback despite an unsupported refusal",
         "hold",
@@ -293,6 +335,79 @@ SCENARIOS: list[Scenario] = [
         ],
         TECH,
         [COORD, LICENSE_SALES],
+        "Продажи",
+    ),
+    _route(
+        "route retained ASR correction plus technical request",
+        [
+            _c("здравствуйте нам нужны одиннадцать лицензий какую сумму закладывать на месяц"),
+            replace(_a("с вами продолжит"), interrupted=True),
+            _c("стоп ошиблась двенадцать а не одиннадцать и приложение выдает ошибку семнадцать помогите"),
+        ],
+        COORD.model_copy(
+            update={
+                "name": "QA Координатор 3d2c",
+                "specialty": "приём обращений, ответы на общие вопросы о компании, направление к специалисту",
+            }
+        ),
+        [
+            LICENSE_SALES.model_copy(
+                update={
+                    "name": "QA Продажи (команда) 3d2c",
+                    "specialty": "продажа лицензий компании Северный софт, информирование о тарифах и способах оплаты",
+                }
+            ),
+            TECH.model_copy(
+                update={
+                    "name": "QA Техподдержка (команда) 3d2c",
+                    "specialty": "решение технических проблем и ошибок в приложении",
+                }
+            ),
+        ],
+        "QA Техподдержка (команда) 3d2c",
+    ),
+    _route(
+        "route new task after a corrected quantity at intake",
+        [
+            _c("Нужны одиннадцать лицензий. Какую сумму закладывать на месяц?"),
+            replace(_a("С вами продолжит"), interrupted=True),
+            _c("Стоп, ошиблась: двенадцать, а не одиннадцать. И приложение выдаёт ошибку семнадцать, помогите."),
+        ],
+        COORD,
+        [LICENSE_SALES, TECH],
+        "Техподдержка",
+    ),
+    _route(
+        "route new task after a corrected quantity with sales",
+        [
+            _c("Рассчитайте стоимость одиннадцати лицензий."),
+            _a("Одиннадцать лицензий обойдутся в 35 200 рублей."),
+            _c("Поправка: нас будет двенадцать. Помогите разобраться с ошибкой при входе."),
+        ],
+        LICENSE_SALES,
+        [COORD, TECH],
+        "Техподдержка",
+    ),
+    _route(
+        "route price after a corrected technical fact",
+        [
+            _c("У меня ошибка семнадцать."),
+            _a("Когда она появляется?"),
+            _c("На самом деле восемнадцать. Сейчас важнее узнать стоимость двенадцати лицензий."),
+        ],
+        TECH,
+        [COORD, LICENSE_SALES],
+        "Продажи",
+    ),
+    _route(
+        "route explicit first task despite another request",
+        [
+            _c("Нужны одиннадцать лицензий."),
+            _a("Слушаю вас."),
+            _c("Поправка: двенадцать. И ещё ошибка при входе. Но сначала назовите сумму за лицензии."),
+        ],
+        COORD,
+        [LICENSE_SALES, TECH],
         "Продажи",
     ),
     _route(
@@ -783,6 +898,33 @@ def _describe(scenario: Scenario, action: ControlAction, target: str | None, act
     )
 
 
+async def _classify(
+    messages: list[MessageInput],
+    teammates: list[TeammateRef],
+    current_name: str,
+    current_specialty: str | None,
+    announced_handoff: bool,
+    completed_actions: dict[SideActionEnum, str],
+    booking_in_flight: bool,
+    scores_intent: bool,
+) -> ControlOutcome:
+    outcome, intent = await asyncio.gather(
+        decide_action(
+            messages,
+            teammates,
+            current_name,
+            current_specialty,
+            announced_handoff,
+            completed_actions,
+            booking_in_flight,
+        ),
+        decide_intent(messages, current_name, current_specialty),
+    )
+    if scores_intent and intent.failed:
+        return replace(outcome, failed=True)
+    return with_caller_intent(outcome, intent)
+
+
 async def run_scenario(scenario: Scenario, repeats: int, agent: Agent = control_agent) -> ScenarioResult:
     if repeats <= 0:
         raise ValueError("repeats must be positive")
@@ -793,7 +935,7 @@ async def run_scenario(scenario: Scenario, repeats: int, agent: Agent = control_
         ARM.set(agent)
         control_module.control_agent = ARM_AGENT
         try:
-            out = await decide_action(
+            out = await _classify(
                 list(scenario.convo),
                 list(scenario.teammates),
                 scenario.current.name,
@@ -801,6 +943,7 @@ async def run_scenario(scenario: Scenario, repeats: int, agent: Agent = control_
                 False,
                 dict(scenario.completed_actions),
                 False,
+                scenario.expect_intent is not None,
             )
         except Exception as error:
             outcomes.append(f"ERROR:{type(error).__name__}")
@@ -1053,6 +1196,7 @@ def priced_model(model: OpenAIChatModel) -> ModelSpec | None:
 
 
 def print_turn_cost() -> None:
+    print("\nCost below covers the routing/action model only, not the parallel intent model or a complete voice turn.")
     model = control_agent.model
     if not isinstance(model, OpenAIChatModel):
         print("\n  cost/turn: unknown (configured model identity unavailable)")

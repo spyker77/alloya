@@ -183,7 +183,7 @@ class CostService:
     @staticmethod
     async def record_estimate(
         workspace_id: UUID,
-        call_id: UUID,
+        call_id: UUID | None,
         category: CostCategoryEnum,
         source: str,
         amount: float | None,

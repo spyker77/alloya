@@ -19,6 +19,9 @@ from src.infrastructure.speechkit import (
     synthesize_injected_line,
     tts_channel,
 )
+from tests.manual._cascade_bank import HANDLER_CASES, HandlerArm, run_handler_lane
+from tests.manual._grounded_chain import GROUNDED_CASES, GroundedArm, GroundedPolicy, run_grounded_lane
+from tests.manual._retrieval_contract import CONTRACT_ARMS, CONTRACT_CASES, run_retrieval_contract
 from tests.manual._speech_chain import run_chain_lane
 from tests.manual._speechkit_probe import CALLER_LINE, OPERATOR_LINE, SAMPLE_RATE, interleave, speech_seconds, to_wav
 
@@ -389,7 +392,20 @@ async def run_roles_lane() -> None:
 
 async def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lane", choices=["tts", "stt", "roles", "chain", "all"], default="all")
+    parser.add_argument(
+        "--lane",
+        choices=[
+            "tts",
+            "stt",
+            "roles",
+            "chain",
+            "grounded-chain",
+            "retrieval-contract",
+            "handler-chain",
+            "all",
+        ],
+        default="all",
+    )
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument(
         "--voice",
@@ -399,11 +415,42 @@ async def main() -> int:
     parser.add_argument("--role", default="neutral")
     parser.add_argument("--sample-rates", type=int, nargs="+", default=[8000, 24000])
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--reference", type=Path)
+    parser.add_argument("--handler-cases", choices=[case.name for case in HANDLER_CASES], nargs="+")
+    parser.add_argument(
+        "--handler-arms",
+        type=HandlerArm,
+        choices=list(HandlerArm),
+        nargs="+",
+        default=[HandlerArm.MAX, HandlerArm.CASCADE],
+    )
+    parser.add_argument(
+        "--grounded-arms", type=GroundedArm, choices=list(GroundedArm), nargs="+", default=list(GroundedArm)
+    )
+    parser.add_argument(
+        "--grounded-policy", type=GroundedPolicy, choices=list(GroundedPolicy), default=GroundedPolicy.CURRENT
+    )
+    parser.add_argument("--grounded-cases", choices=[case.name for case in GROUNDED_CASES], nargs="+")
+    parser.add_argument(
+        "--contract-cases",
+        choices=[case[0] for case in CONTRACT_CASES],
+        nargs="+",
+        default=[case[0] for case in CONTRACT_CASES],
+    )
+    parser.add_argument(
+        "--contract-policies",
+        type=GroundedPolicy,
+        choices=list(GroundedPolicy),
+        nargs="+",
+        default=[GroundedPolicy.CURRENT, GroundedPolicy.CONVERSATION_ONLY],
+    )
     args = parser.parse_args()
     if args.repeats < 1 or any(rate <= 0 for rate in args.sample_rates):
         parser.error("Repeats and sample rates must be positive")
-    if args.lane == "chain" and args.output is None:
+    if args.lane in {"chain", "grounded-chain", "retrieval-contract", "handler-chain"} and args.output is None:
         parser.error("The chain comparison requires --output pointing to a new directory")
+    if args.lane == "retrieval-contract" and args.reference is None:
+        parser.error("Text contracts require --reference pointing to the retained run")
 
     if not CONFIG.YANDEX_API_KEY or not CONFIG.YANDEX_FOLDER_ID:
         print("YANDEX_API_KEY / YANDEX_FOLDER_ID required")
@@ -411,6 +458,35 @@ async def main() -> int:
 
     failed = False
     try:
+        if args.lane == "handler-chain":
+            cases = [case for case in HANDLER_CASES if args.handler_cases is None or case.name in args.handler_cases]
+            rows = await run_handler_lane(args.output, args.repeats, cases, args.handler_arms, args.reference)
+            return int(
+                not rows
+                or any(row["error"] or not row.get("checks") or not all(row["checks"].values()) for row in rows)
+            )
+        if args.lane == "retrieval-contract":
+            rows = await run_retrieval_contract(
+                args.reference,
+                args.output,
+                args.repeats,
+                args.contract_cases,
+                [arm for arm in args.grounded_arms if arm in CONTRACT_ARMS],
+                args.contract_policies,
+            )
+            return int(
+                not rows
+                or any(row["error"] or not row.get("checks") or not all(row["checks"].values()) for row in rows)
+            )
+        if args.lane == "grounded-chain":
+            cases = [case for case in GROUNDED_CASES if args.grounded_cases is None or case.name in args.grounded_cases]
+            rows = await run_grounded_lane(
+                args.repeats, args.voice, args.role, args.output, args.grounded_arms, args.grounded_policy, cases
+            )
+            return int(
+                not rows
+                or any(row["error"] or not row.get("checks") or not all(row["checks"].values()) for row in rows)
+            )
         if args.lane == "chain":
             rows = await run_chain_lane(args.repeats, args.voice, args.role, args.output)
             return int(
